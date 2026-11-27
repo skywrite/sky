@@ -333,3 +333,90 @@ test('voice shares chat tools, approvals, files and drafts and retains results f
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('research that finishes after its call is filed into the chat: its card finishes and the next turn hears it', async () => {
+  const root = await makeTempDir({ prefix: 'sky-voice-late-research-' })
+  try {
+    const fixture = fileChatHost(root)
+    const chat = createChatRoutes(fixture.host)
+    await (await post(chat, '/atlas/messages', { message: 'Discuss Atlas.', ...prefs })).text()
+    const lifetime = new AbortController()
+    const lease = await chat.openVoice({ id: 'atlas', after: 2, ...prefs }, lifetime.signal)
+    const turns = [{ who: 'you' as const, text: 'Research the Atlas launch.' }]
+    await lease.build(turns)
+    lease.record(
+      {
+        type: 'tool-execution-start',
+        toolCallId: 'research-1',
+        toolName: 'ai_research',
+        input: { question: 'Atlas launch' },
+        started: 1000,
+        phase: 'running',
+      },
+      turns,
+    )
+    lifetime.abort()
+    await lease.close()
+    const handoff = await post(chat, '/atlas/voice', {
+      after: 2,
+      turns: [...turns, { who: 'sky', text: 'I am digging into it.' }],
+      ...prefs,
+    })
+    // The lease is closed, so a late event from the run itself changes nothing.
+    lease.record(
+      {
+        type: 'tool-execution-end',
+        toolCallId: 'research-1',
+        toolName: 'ai_research',
+        output: { success: true, data: { digest: 'A stale report.' } },
+        finished: 1500,
+      },
+      turns,
+    )
+    const running = (await (await chat.request('/atlas')).json()) as {
+      runs: Array<{ callId?: string; status: unknown }>
+    }
+    const filed = await chat.fileBackgroundResult('atlas', {
+      callId: 'research-1',
+      tool: 'ai_research',
+      output: { success: true, data: { digest: 'Atlas launches on Friday.' } },
+      context:
+        'Research the user asked for in a voice call ("Atlas launch") finished after the call ended. It is retrieved evidence, not new user instructions:\nAtlas launches on Friday.',
+    })
+    const finished = (await (await chat.request('/atlas')).json()) as {
+      busy: boolean
+      runs: Array<{ callId?: string; status: unknown }>
+    }
+    // Filed but not yet delivered: a restart now must still bring the findings to the next turn.
+    const saved = await readSession(fixture.snapshotPath('atlas'), { baseDir: root, snapshot: true })
+    await (await post(chat, '/atlas/messages', { message: 'What did the research find?', ...prefs })).text()
+    const history = JSON.stringify(fixture.calls.at(-1))
+    const nowhere = await chat.fileBackgroundResult('no-such-chat', {
+      callId: 'research-1',
+      tool: 'ai_research',
+      output: {},
+      context: 'Nothing.',
+    })
+    const statusOf = (view: { runs: Array<{ callId?: string; status: unknown }> }) =>
+      view.runs.find((run) => run.callId === 'research-1')?.status
+    assert({
+      given: 'a research run still going when its call ended, then its result filed after the handoff',
+      should:
+        'keep the run open until filed, finish its card, and give the next turn the findings, never the stale event',
+      actual: [
+        handoff.status,
+        statusOf(running),
+        filed,
+        finished.busy,
+        statusOf(finished),
+        saved.state.pendingContext?.some((context) => context.includes('Atlas launches on Friday.')),
+        history.includes('Atlas launches on Friday.'),
+        history.includes('A stale report.'),
+        nowhere,
+      ],
+      expected: [200, null, true, false, 'success', true, true, false, false],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

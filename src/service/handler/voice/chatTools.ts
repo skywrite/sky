@@ -27,6 +27,19 @@ export interface VoiceChatAccess {
 
 export type VoiceChatOpener = (request: VoiceChatRequest, signal: AbortSignal) => Promise<VoiceChatAccess>
 
+/** A background run's result, filed into its chat after the call that started it has ended. */
+export interface BackgroundResult {
+  callId: string
+  tool: string
+  output: unknown
+  error?: string
+  /** What the chat's next turn is told; none for a run that only needs its card finished */
+  context?: string
+}
+
+/** Files a result into a chat; false when the chat was closed or rewound past the run. */
+export type BackgroundResultFiler = (chatId: string, result: BackgroundResult) => Promise<boolean>
+
 type ModelOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>
 
 /** Preserve native file/image parts; a JSON description alone does not let Sol read the document. */
@@ -197,6 +210,7 @@ export async function voiceChatTools(access: VoiceChatAccess, turns: readonly Sp
     const policy = built.toolApproval[name]
     // The one place voice reshapes a chat tool: a spoken turn waits on every read, so a read is a page.
     const paged = name === READ_FILE_TOOL
+    const background = BACKGROUND_TOOLS.has(name)
     const parameters = (await schema.jsonSchema) as Record<string, unknown>
     tools.set(name, {
       definition: {
@@ -206,7 +220,7 @@ export async function voiceChatTools(access: VoiceChatAccess, turns: readonly Sp
         parameters: paged ? pagedReadParameters(parameters) : parameters,
         strict: false,
       },
-      ...(BACKGROUND_TOOLS.has(name) ? { background: true } : {}),
+      ...(background ? { background: true } : {}),
       needsApproval: Boolean(policy),
       needsApprovalFor: async (input) => {
         await validate(input)
@@ -217,7 +231,9 @@ export async function voiceChatTools(access: VoiceChatAccess, turns: readonly Sp
         return built.prepareApproval(name, input, callSignal)
       },
       run: async (input, callSignal, _delegationId, callId = crypto.randomUUID()) => {
-        const abortSignal = AbortSignal.any([signal, ...(callSignal ? [callSignal] : [])])
+        // A background run outlives the call and its chat lease, so only its own signal stops it.
+        const abortSignal =
+          background && callSignal ? callSignal : AbortSignal.any([signal, ...(callSignal ? [callSignal] : [])])
         abortSignal.throwIfAborted()
         const { find, offset, ...own } = input
         const request = {

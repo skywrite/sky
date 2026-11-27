@@ -17,6 +17,8 @@ export interface ChatRecovery {
   writingDrafts?: { id: string; turn: number }[]
   writingDraftFocus?: string
   notebookReads?: NotebookRead[]
+  /** Context waiting for the next turn, such as research that finished after a voice call ended. */
+  pendingContext?: string[]
   /** The host's thread settings and identity. */
   host?: Record<string, unknown>
 }
@@ -76,6 +78,13 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
       review.turn >= 0
     )
       recovery.legalReview = { id: review.id, turn: review.turn }
+  }
+  if (Array.isArray(raw.pendingContext)) {
+    const pending = raw.pendingContext
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .slice(0, 20)
+      .map((entry) => entry.slice(0, 20_000))
+    if (pending.length) recovery.pendingContext = pending
   }
   if (Array.isArray(raw.modelMessages)) recovery.modelMessages = raw.modelMessages as ModelMessage[]
   if (typeof raw.historyKey === 'string') recovery.historyKey = raw.historyKey

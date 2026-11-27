@@ -58,7 +58,7 @@ import { type PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { explorerHref } from '../explorer/mod.ts'
 import { profileLabel, PROVIDER_LABEL } from '../settings/mod.ts'
-import type { VoiceChatAccess, VoiceChatOpener } from '../voice/chatTools.ts'
+import type { BackgroundResultFiler, VoiceChatAccess, VoiceChatOpener } from '../voice/chatTools.ts'
 import { branchPoints } from './branchPoint.ts'
 import { recoverCalendarApprovals, restoreAnsweredApprovals, type ReviseCalendarApproval } from './calendarApproval.ts'
 import { callSubject } from './callSubject.ts'
@@ -689,7 +689,9 @@ function titleOf(thread: Thread): string | null {
   )
 }
 
-export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice: VoiceChatOpener } {
+export function createChatRoutes(
+  options: ChatRoutesOptions,
+): Hono & { openVoice: VoiceChatOpener; fileBackgroundResult: BackgroundResultFiler } {
   const threads = new Map<string, Thread>()
   // Parent keys are written relative to the notebook root, the time directory's parent.
   const baseDir = path.dirname(options.timeDir)
@@ -766,12 +768,15 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
           thread.updatedAt = ++tick
           thread.sink?.({ type: 'approval-request', approval })
         })
+      // The session this build makes: a session the chat has since replaced (a rewind) changes nothing here,
+      // though work it started, like research a voice call left running, may still report.
+      let owner: unknown
       building = options
         .createSession(
           id,
           (event) => {
             const thread = threads.get(id)
-            if (!thread) return
+            if (!thread || (owner !== undefined && thread.session !== owner)) return
             if (event.type === 'tool-execution-start' || event.type === 'tool-execution-end') {
               const run = recordToolExecution(thread.runs, voicePositions.get(id) ?? thread.session.turns.length, event)
               thread.updatedAt = ++tick
@@ -830,6 +835,7 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
               })),
         )
         .then((session) => {
+          owner = session
           const chosen = options.settings?.resolve(
             prefs.profile ?? options.settings.defaultModel,
             prefs.effort,
@@ -1377,6 +1383,8 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
         // a timer keeps the page told the connection lives; silence past it
         // is a lost connection, however the socket looks from the browser.
         const beat = setInterval(() => frame('heartbeat', { type: 'heartbeat' }), options.heartbeatMs ?? HEARTBEAT_MS)
+        // This turn's runs start here; earlier ones still open (research a voice call left running) are not its to end.
+        const turnRuns = thread.runs.length
         let receivedTurn = false
         try {
           frame('turn-started', {})
@@ -1410,8 +1418,8 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
             })
           if (turn.timing && !turn.error) thread.timings.set(thread.session.turns.length - 1, timingLine(turn.timing))
           clearInterval(beat)
-          // A run still open when the turn ends never reported its end — the turn did.
-          for (const run of thread.runs) {
+          // A run of this turn still open when the turn ends never reported its end — the turn did.
+          for (const run of thread.runs.slice(turnRuns)) {
             if (run.status !== null) continue
             run.status = turn.error || turn.stopped ? 'error' : 'success'
             run.finished = new ZonedDateTime().epochMilliseconds
@@ -2040,6 +2048,17 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
 
     // The thread stays until the end succeeds, so a failed save can be retried.
     const participants = [thread, ...children.map(([, child]) => child), ...ancestors]
+    // A run still open now is research a voice call left running: no turn is. It ends with the chat, said so.
+    for (const participant of participants)
+      for (const run of participant.runs)
+        if (run.status === null && run.callId)
+          recordToolExecution(participant.runs, run.at, {
+            type: 'tool-execution-end',
+            toolCallId: run.callId,
+            toolName: run.tool,
+            error: 'The chat was closed before this finished.',
+            finished: new ZonedDateTime().epochMilliseconds,
+          })
     const priorStates = new Map(participants.map((participant) => [participant, participant.state]))
     for (const participant of participants) {
       participant.busy = true
@@ -2149,11 +2168,14 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
           }
           return thread.session.conversationTools(conversation, images)
         },
+        // Once the lease has closed, a background run's late events stop here: fileBackgroundResult files its
+        // result into whichever thread then holds this chat, and a closed or rewound chat is never rewritten.
         record: (event, spoken) => {
+          if (closed) return
           recordToolExecution(thread.runs, position(spoken), event)
           thread.updatedAt = ++tick
         },
-        persist: () => thread.session.snapshot(),
+        persist: () => (closed ? Promise.resolve() : thread.session.snapshot()),
         close: () =>
           (closing ??= (async () => {
             if (closed) return
@@ -2182,5 +2204,53 @@ export function createChatRoutes(options: ChatRoutesOptions): Hono & { openVoice
       throw error
     }
   }
-  return Object.assign(app, { openVoice })
+  /**
+   * File a background tool's result into its chat after the voice call that started it has ended: the run's
+   * card finishes, and the chat's next turn is told what it found (`context`). It waits for the chat to be
+   * free: first the browser's transcript handoff (for up to 30 s, so a page that never hands off cannot hold
+   * it forever), then any running turn. A chat that was closed, or rewound past the run, gets nothing.
+   */
+  const fileBackgroundResult: BackgroundResultFiler = async (id, result) => {
+    // Held from the start: the run's own hold has ended, and a restart now would lose what it found.
+    const release = hold('filing a background result')
+    let reserved: Thread | undefined
+    try {
+      const handoffUntil = performance.now() + 30_000
+      for (;;) {
+        const waiting = threads.get(id)
+        if (!waiting?.runs.some((run) => run.callId === result.callId)) return false
+        const handoff = waiting.session.voicePending && performance.now() < handoffUntil
+        if (!waiting.busy && !accepting.has(id) && !draining.has(id) && !handoff) break
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      const thread = threads.get(id)!
+      const run = thread.runs.find((entry) => entry.callId === result.callId)!
+      // Ended while its call's lease was still closing: its result already went to the next turn with the call's.
+      if (run.status !== null) return true
+      accepting.add(id)
+      thread.busy = true
+      reserved = thread
+      recordToolExecution(thread.runs, run.at, {
+        type: 'tool-execution-end',
+        toolCallId: result.callId,
+        toolName: result.tool,
+        output: result.output,
+        ...(result.error ? { error: result.error } : {}),
+        finished: new ZonedDateTime().epochMilliseconds,
+      })
+      if (result.context) thread.session.queueContext(result.context)
+      await thread.session.snapshot()
+      return true
+    } finally {
+      if (reserved) {
+        reserved.busy = false
+        reserved.updatedAt = ++tick
+        accepting.delete(id)
+      }
+      release()
+      if (reserved) drain(id)
+    }
+  }
+
+  return Object.assign(app, { openVoice, fileBackgroundResult })
 }

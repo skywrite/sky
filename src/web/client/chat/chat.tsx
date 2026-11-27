@@ -641,8 +641,11 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         heldTokens: action.heldTokens ?? state.heldTokens,
         approvals: [],
         contextVersion: state.contextVersion + 1,
-        // A run still open when the turn ends never reported its end — the turn did.
-        runs: state.runs.map((r) => (r.status === null ? { ...r, status: 'success', finished: Date.now() } : r)),
+        // A run of this turn still open when it ends never reported its end — the turn did. An earlier one
+        // still open (research a voice call left running) is not this turn's to end.
+        runs: state.runs.map((r) =>
+          r.status === null && r.at >= state.turns.length - 1 ? { ...r, status: 'success', finished: Date.now() } : r,
+        ),
         turns: withReply(state.turns, (r) => ({
           ...r,
           content: action.content,
@@ -665,7 +668,9 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         compacted: null,
         approvals: [],
         contextVersion: state.contextVersion + 1,
-        runs: state.runs.map((r) => (r.status === null ? { ...r, status: 'error' } : r)),
+        runs: state.runs.map((r) =>
+          r.status === null && r.at >= state.turns.length - 1 ? { ...r, status: 'error' } : r,
+        ),
         turns: withReply(state.turns, (r) => ({
           ...r,
           error: action.message,
@@ -681,7 +686,9 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         ...state,
         gather: RESTARTING,
         approvals: [],
-        runs: state.runs.map((r) => (r.status === null ? { ...r, status: 'error' } : r)),
+        runs: state.runs.map((r) =>
+          r.status === null && r.at >= state.turns.length - 1 ? { ...r, status: 'error' } : r,
+        ),
       }
     case 'rendered':
       return { ...state, turns: state.turns.map((t, i) => (i === action.index ? { ...t, html: action.html } : t)) }
@@ -899,8 +906,10 @@ export function useChat(id: string) {
   // A turn running on the service without a stream on this page — the page
   // reloaded mid-turn, or answered a held call from a fresh load — is
   // followed by re-reading the thread until it settles.
+  // A run still going between turns (research a voice call left running) is followed the same way.
+  const backgroundRun = state.runs.some((run) => run.status === null)
   useEffect(() => {
-    if ((state.phase !== 'busy' && !state.plan) || !id) return
+    if ((state.phase !== 'busy' && !state.plan && !backgroundRun) || !id) return
     let alive = true
     let reading = false
     const timer = setInterval(() => {
@@ -935,7 +944,7 @@ export function useChat(id: string) {
       alive = false
       clearInterval(timer)
     }
-  }, [state.phase, id, Boolean(state.plan)])
+  }, [state.phase, id, Boolean(state.plan), backgroundRun])
 
   // The person's answer to a held call. The stream carries the same news
   // back; either arrival clears the card.

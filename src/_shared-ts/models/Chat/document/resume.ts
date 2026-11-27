@@ -26,6 +26,8 @@ export interface ResumeState {
   writingDraftFocus?: string
   /** Shared agreement review, linked when the tool first creates it. */
   legalReview?: { id: string; turn: number }
+  /** Context waiting for the next turn, such as research that finished after a voice call ended. */
+  pendingContext?: string[]
   /** A recovery snapshot preserves the full model history, including tool results. */
   modelMessages?: ModelMessage[]
   workingContext?: WorkingContextState

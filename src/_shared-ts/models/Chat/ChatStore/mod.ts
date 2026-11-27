@@ -158,6 +158,7 @@ async function loadLineage(filePath: string, options: LoadResumeOptions, seen: S
   if (recovery?.legalReview) own.legalReview = recovery.legalReview
   if (recovery?.writingDrafts) own.writingDrafts = recovery.writingDrafts
   if (recovery?.writingDraftFocus) own.writingDraftFocus = recovery.writingDraftFocus
+  if (recovery?.pendingContext) own.pendingContext = recovery.pendingContext
   const parent = doc.parent
 
   let state = own

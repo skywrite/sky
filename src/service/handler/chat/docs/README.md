@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-22
+updated: 2026-11-26
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -220,6 +220,17 @@ visible during the call. Tool-time spoken intent is checkpointed for recovery,
 and exact tool results join the next text turn's context. The lease prevents a
 competing message and releases after running tools settle. The transport and
 approval boundaries are documented in [browser voice](../../../../commands/lib/voice/docs/README.md).
+
+A background run can outlive its call. Once the lease has closed, its own late
+events are dropped (a closed or rewound chat is never rewritten), and
+`fileBackgroundResult` files its result instead: it waits for the browser's
+transcript handoff (up to 30 seconds) and any running turn, finishes the run's
+card, and queues the findings with `ChatSession.queueContext`, which delivers
+them ahead of the person's next typed message and keeps them in recovery until then (a later voice call does
+not see them). A turn's end closes only its own runs, so research a call left running stays open across typed
+turns, and its late output lines still reach its card; a session the chat has since replaced (a rewind) is
+ignored. Save & close ends a run still open with an error saying the chat closed first.
+The page keeps refreshing while any run is unfinished.
 
 Sky uses blue and periwinkle with white wisps inside a circle. Uniform speech
 pulses preserve that silhouette. Three.js uses

@@ -339,6 +339,8 @@ export default class ChatSession {
   private contextPrompt = ''
   /** Documents admitted between turns (a pin, a wider budget), delivered with the next message. */
   private pendingAdditions: string | null = null
+  /** Context for the next turn that arrived between turns, kept in recovery so a restart or a save keeps it. */
+  private pendingContext: string[] = []
   private pendingSourcePaths = new Set<string>()
   /** What the transcript records — the model answering from now on, which a host may change between turns. */
   private profile: ModelProfile
@@ -413,6 +415,7 @@ export default class ChatSession {
     this.legalReview = seed?.legalReview
     this.writingDrafts = seed?.writingDrafts?.map((ref) => ({ ...ref })) ?? []
     this.writingDraftFocus = seed?.writingDraftFocus
+    this.pendingContext = [...(seed?.pendingContext ?? [])]
     if (seed) this.turns.push(...seed.conversation)
     for (const file of opts.attachments ?? []) this.attachments.set(file.file, file)
     // A recovered continuation may contain replies not yet filed in its original transcript.
@@ -625,6 +628,20 @@ export default class ChatSession {
       onImages: (results) => images.push(...results),
     })
     return { ...built, systemInstructions: instructions }
+  }
+
+  /** Whether a closed voice call's transcript is still on its way from the browser (or still being spoken). */
+  get voicePending(): boolean {
+    return this.recoveredVoice !== undefined || this.voiceCheckpoint.length > 0
+  }
+
+  /**
+   * Hold context for the next turn, delivered ahead of the person's words: what arrived between turns,
+   * like research that finished after a voice call ended. It never adds a message now, so the provider
+   * history stays whole for a save before the next turn. The caller snapshots.
+   */
+  queueContext(text: string): void {
+    this.pendingContext.push(truncate(text, 20_000))
   }
 
   /** Keep externally executed tools as context for the next text turn, without a model invocation. */
@@ -1003,6 +1020,7 @@ export default class ChatSession {
     // user message: appendUserMessage merges into the block below.
     if (additions) this.engine.appendContextMessage(additionsMessage(additions), [...this.pendingSourcePaths])
     this.pendingSourcePaths.clear()
+    for (const context of this.pendingContext.splice(0)) this.engine.appendContextMessage(context)
     this.engine.appendUserMessage(userMessage, turnWhen, files?.content)
     for (const file of files?.attachments ?? []) this.attachments.set(file.file, file)
     // The turn has begun: for a host that keeps the thread, the snapshot holds
@@ -1157,6 +1175,7 @@ export default class ChatSession {
         writingDrafts: this.writingDrafts,
         writingDraftFocus: this.writingDraftFocus,
         notebookReads: this.notebookReads,
+        ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
         modelMessages: hasCompleteModelHistory(history, this.turns) ? history : undefined,
         workingContext: this.engine.workingContext.state,
         turnErrors: turnErrors(this.turns),
@@ -1232,6 +1251,7 @@ export default class ChatSession {
           writingDrafts: this.writingDrafts,
           writingDraftFocus: this.writingDraftFocus,
           notebookReads: this.notebookReads,
+          ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
           modelMessages,
           workingContext: this.engine.workingContext.state,
           turnErrors: turnErrors(this.turns),
