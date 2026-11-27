@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-10-06
+updated: 2026-11-26
 ---
 
 # Research context limits
@@ -12,7 +12,8 @@ into its system prompt with the entity block and the learned vocabulary (see
 capped `notebook_query` result is ranked by the chat's scorer — the question's
 words and the query's selectivity — rather than by date alone.
 
-Research starts a fresh mission with the balanced model. ChatSession supplies
+Research starts fresh missions with the balanced model, one per part of the
+notebook ([below](#one-agent-per-part-then-a-merge)). ChatSession supplies
 its standing system instructions and current reading budget through ToolHooks;
 both chat hosts pass that trusted envelope through the command boundary using
 AsyncLocalStorage. Retrieved documents and conversation history stay with the
@@ -20,11 +21,47 @@ parent. Task-specific scope and user corrections belong in the question or
 purpose. A zero budget disables research before any notebook or model access.
 Standalone research defaults to a 300k reading budget.
 
+## One agent per part, then a merge
+
+One agent took 20 to 47 seconds, so research runs one agent per part of the notebook at once, then one tool-less call
+merges their reports (`lib/fanOut.ts`).
+`notebook_query` is the only tool that searches, and it reads the notebook by GraphQL root field, so the parts split the
+roots (`lib/sources.ts`): people, orgs, projects and places; meetings, videos and recaps; messages; journals, days,
+tracking and streaks; decisions, goals, ideas, notes, documents and saved chats.
+A test holds the split to the schema, so a new root has to join a part.
+A query on a root outside the agent's part is refused as a validation error, which the agent repairs.
+Reads and person lookups are not split.
+
+Every agent gets the same instructions and byte-identical tool definitions, so their requests share one prompt-cache
+prefix; the agent's part goes in its mission, after the question. The five first requests go out together, so each
+may write that prefix itself; the agents' later steps read it.
+A query that strays into another part's roots runs without them, and the result names what was left out; one wholly
+outside the agent's part is refused as a validation error. The merge gets the caller's standing instructions and the
+notebook's date, as the single report-writing agent had them.
+The agents share one trace, so the report's sources are the union of what each surfaced, and one notebook store, built
+once.
+Only the evidence is split: each agent reads an even share of the reading budget, so a run reads no more of the notebook
+than one agent did.
+The request cap is not split, because the instructions are the same size for every agent: `researchBudget(share)`
+would shrink the cap too, and could refuse a mission one agent ran fine.
+
+The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) runs on research's model and keeps the single agent's report
+rules.
+Its Coverage line names the parts that found nothing, were cut short, stopped or failed, and it cites only paths the
+reports cite.
+Voice speaks only the first paragraph of the report, so that paragraph has to be the answer: the prompt forbids
+anything before it, and a leading heading is dropped.
+
+A Stop ends every agent and the merge and returns `Research stopped.`, never a partial report.
+When every agent fails, research fails with the first failure's message.
+When some fail, the others are merged and Coverage names the failed parts.
+Each failed agent is logged with the stage `turn:<part>`, and a failed merge with `merge`.
+
 The parent budget is fitted to the research model's declared context window
 using the shared reading-budget policy. The model reserves 16k output tokens.
 Before every SDK request, a research-only model middleware measures the whole
 serialized prompt and tool definitions against the fitted input budget, and
-accumulated tool evidence against the reading budget. This
+accumulated tool evidence against the agent's share of the reading budget. This
 uses the shared token estimate and model-window headroom, not a provider token
 counter. If needed, older tool results become labeled excerpts. Instructions,
 the mission, and tool call/result pairs are preserved. If those cannot fit,

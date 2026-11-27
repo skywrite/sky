@@ -1,4 +1,3 @@
-import { wrapLanguageModel } from 'ai'
 import colors from 'picocolors'
 import { formatEntityContext, gatherEntityContext } from '#commands/all/ai/context/_entityContext.ts'
 /**
@@ -10,10 +9,10 @@ import { formatEntityContext, gatherEntityContext } from '#commands/all/ai/conte
  * surfaced. Chat callers pass standing instructions and their reading
  * budget through a trusted envelope; conversation and retrieval stay out.
  *
- * The loop is ChatEngine — one mission turn with a raised step budget —
- * not ChatSession: research has no conversation, no notebook context
- * ladder, and nothing to save, so the session wrapper's producers and
- * persistence would all be stubs here.
+ * The search runs as one agent per part of the notebook, all at once (see
+ * lib/sources.ts and lib/fanOut.ts), and one tool-less call merges their
+ * reports into the report the caller reads (lib/merge.ts). Each agent is a
+ * ChatEngine mission turn (lib/agent.ts).
  */
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
@@ -23,17 +22,16 @@ import { getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
-import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { researchContext } from '#shared/models/Chat/researchContext.ts'
 import { loadMemories, renderVocabularyBlock } from '#shared/models/Memory/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
-import truncate from '#shared/strings/truncate.ts'
 import { timingLine, type TimingSummary } from '#shared/timing/summary.ts'
 import { REPLY_TOKENS } from '#universal/ai/readingBudget.ts'
-import { researchBudget, researchBudgetMiddleware } from './lib/budget.ts'
+import { researchBudget } from './lib/budget.ts'
+import { runResearch } from './lib/fanOut.ts'
 import { describeCall } from './lib/narrate.ts'
-import { createResearchTools, type ResearchTrace } from './lib/tools.ts'
+import { RESEARCH_SOURCES } from './lib/sources.ts'
 
 // -----------------------------------------------------------------------------
 // Params
@@ -70,13 +68,9 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // -----------------------------------------------------------------------------
 
 const PROMPT_FILE = new URL('./prompts/research.prompt.md', import.meta.url).pathname
+const MERGE_PROMPT_FILE = new URL('./prompts/merge.prompt.md', import.meta.url).pathname
 const SCHEMA_FILE = new URL('../../../../_shared-ts/models/DomainCollection/query/schema.graphql', import.meta.url)
   .pathname
-
-/** Tool steps the mission turn may take — a few queries, reads, and repairs. */
-const MAX_STEPS = 10
-/** Hard cap on the returned report. The prompt asks for far less. */
-const DIGEST_MAX_CHARS = 12_000
 
 // -----------------------------------------------------------------------------
 // Command
@@ -111,12 +105,14 @@ export default class AiResearchTask extends Command {
 
     // The query rules the chat's writer follows — entity names, tags, the
     // learned vocabulary — render here too, so research searches the same way.
-    const [template, schema, entityCtx, memories] = await Promise.all([
+    const [template, mergeTemplate, schema, entityCtx, memories] = await Promise.all([
       readPromptFile(PROMPT_FILE),
+      readPromptFile(MERGE_PROMPT_FILE),
       readTextFile(SCHEMA_FILE),
       gatherEntityContext(config as Record<string, unknown>),
       loadMemories(DIR_AI_MEMORY),
     ])
+    // Rendered once: every agent gets the same instructions, so their later steps share one prompt-cache prefix.
     const { output: systemPrompt } = renderPromptFile(template, 'research.prompt.md', {
       context: {
         notebookDate: context.notebookNow.date,
@@ -127,57 +123,49 @@ export default class AiResearchTask extends Command {
       entities: { block: formatEntityContext(entityCtx) },
       memory: { vocabulary: renderVocabularyBlock(memories) },
     })
-
-    const trace: ResearchTrace = { sources: new Set() }
-    const tools = createResearchTools({
-      tasks,
-      baseDir: config.DIR_BASE as string,
-      today: context.notebookNow.plainDateTime.plainDate,
-      trace,
-      contextTokens: budget.readingTokens,
-      question,
+    const { output: mergePrompt } = renderPromptFile(mergeTemplate, 'merge.prompt.md', {
+      context: {
+        notebookDate: context.notebookNow.date,
+        notebookTime: context.notebookNow.time,
+        notebookTimezone: context.notebookNow.timezone,
+      },
     })
 
     const model = resolveProfile(profile, { maxOutputTokens: REPLY_TOKENS })
     if (typeof model.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
-    const engine = new ChatEngine({
-      model: {
-        ...model,
-        model: wrapLanguageModel({
-          model: model.model,
-          middleware: researchBudgetMiddleware(budget.inputTokens, budget.readingTokens),
-        }),
-      },
-      maxSteps: MAX_STEPS,
-      // The tool set is closed and approval-free; nothing ever asks.
-      approvalHandler: () => Promise.resolve({ approved: false, reason: 'Research runs without approvals.' }),
-      onEvent: (event) => {
-        // Each call in full, indented under the run: the web page reads the arrow as a call and shows it as a card.
-        if (event.type === 'tool-call') {
-          const told = describeCall(event.toolName, event.input)
-          output.log(colors.dim(told.replace(/^/gm, '  ')))
-        }
-      },
-    })
 
-    const mission = purpose
-      ? `Research question: ${question}\n\nCaller's purpose: ${purpose}`
-      : `Research question: ${question}`
-    engine.appendUserMessage(mission)
-
+    const parts = RESEARCH_SOURCES.map((source) => source.id)
+    output.log(colors.dim(`  Searching ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} at once`))
     try {
-      const result = await engine.runTurn({
+      const outcome = await runResearch({
+        question,
+        purpose,
+        model: { ...model, model: model.model },
+        budget,
         instructions: [parent?.instructions ?? '', systemPrompt],
-        tools,
-        toolApproval: {},
-        // The caller's Stop (an ended voice call, a stopped chat turn) ends the research with it.
-        abortSignal: context.signal,
+        mergeInstructions: mergePrompt,
+        tools: { tasks, baseDir: config.DIR_BASE as string, today: context.notebookNow.plainDateTime.plainDate },
+        // The caller's Stop (an ended voice call, a stopped chat turn) ends every agent and the merge with it.
+        signal: context.signal,
+        onEvent: (event) => {
+          // Each call in full, indented under the run: the web page reads the arrow as a call and shows it as a card.
+          if (event.type === 'tool-call') {
+            const told = describeCall(event.toolName, event.input)
+            output.log(colors.dim(told.replace(/^/gm, '  ')))
+          }
+        },
       })
-      // A stopped turn returns what it had so far rather than throwing: never pass that off as a finished report.
-      if (result.stopped || context.signal?.aborted) return CommandResult.fail('Research stopped.')
-      const digest = truncate(result.text.trim(), DIGEST_MAX_CHARS, '\n\n[Report truncated]')
-      const sources = [...trace.sources].sort()
+      // A stopped run returns no report: what its agents had so far is never passed off as a finished one.
+      if (outcome.status === 'stopped' || context.signal?.aborted) return CommandResult.fail('Research stopped.')
+      for (const { source, message } of outcome.failures)
+        await logAIError({ source: 'ai:research', stage: `turn:${source.id}`, message, question })
+      if (outcome.status === 'failed') {
+        if (outcome.stage === 'merge')
+          await logAIError({ source: 'ai:research', stage: 'merge', message: outcome.message, question })
+        return CommandResult.fail(outcome.message)
+      }
 
+      const { digest, sources, timing } = outcome
       output.log('')
       output.log(digest)
       if (sources.length > 0) {
@@ -185,8 +173,8 @@ export default class AiResearchTask extends Command {
         output.log(colors.dim(`Sources (${sources.length}):`))
         for (const s of sources) output.log(colors.dim(`  ${s}`))
       }
-      if (result.timing) output.log(colors.dim(`Timing: ${timingLine(result.timing)}`))
-      return CommandResult.success({ digest, sources, timing: result.timing })
+      output.log(colors.dim(`Timing: ${timingLine(timing)}`))
+      return CommandResult.success({ digest, sources, timing })
     } catch (err) {
       if (context.signal?.aborted) return CommandResult.fail('Research stopped.')
       const message = (err as Error).message ?? String(err)

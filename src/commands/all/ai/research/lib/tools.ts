@@ -43,6 +43,7 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { fitDocumentPages } from './documents.ts'
+import { queryRoots, scopeQuery } from './sources.ts'
 
 /** Budget for one query result's embedded markdown. */
 const QUERY_RESULT_MAX_TOKENS = 30_000
@@ -64,6 +65,8 @@ export interface ResearchToolsOptions {
   contextTokens: number
   /** The research question — its words rank a capped result the way the chat ranks its context. */
   question?: string
+  /** The GraphQL root fields notebook_query may read (one part of a research run); absent, every root. */
+  roots?: readonly string[]
   /** Injected store for an isolated notebook; production builds it lazily. */
   loadStore?: () => Promise<MarkdownStore>
   /** Pages of document text; production asks the running service. */
@@ -109,7 +112,7 @@ export async function prepareQuery(graphql: string): Promise<{ query: string; er
 }
 
 export function createResearchTools(opts: ResearchToolsOptions) {
-  const { tasks, baseDir, today, trace, contextTokens, question } = opts
+  const { tasks, baseDir, today, trace, contextTokens, question, roots } = opts
   const fetchPages = opts.fetchPages ?? ((requests) => fetchDocumentPages(requests, 'ai:research'))
   const maxChars = Math.floor(Math.min(QUERY_RESULT_MAX_TOKENS, contextTokens) * 4)
   const closed = { success: false, error: 'The parent chat has disabled notebook reading.' }
@@ -145,8 +148,28 @@ export function createResearchTools(opts: ResearchToolsOptions) {
         if (contextTokens <= 0) return closed
         const { query, errors } = await prepareQuery(graphql)
         if (errors) return { valid: false, errors }
+        // Other agents search the other roots. A stray top-level field is dropped and named so the rest still
+        // runs; a query left with nothing, or reaching outside through fragments, is refused as a validation
+        // error, which the model repairs.
+        const scoped = roots ? scopeQuery(query, roots) : undefined
+        const runnable = scoped ? scoped.query : query
+        const dropped = scoped?.dropped ?? []
+        const outside = roots ? (runnable ? queryRoots(runnable).filter((root) => !roots.includes(root)) : dropped) : []
+        if (roots && (!runnable || outside.length > 0)) {
+          const named = `${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'}`
+          return {
+            valid: false,
+            errors: [`${named} outside your part of the notebook. Query only these root fields: ${roots.join(', ')}.`],
+          }
+        }
+        const scope =
+          roots && dropped.length
+            ? {
+                scope: `Left out ${dropped.join(', ')}: another part of the research searches ${dropped.length === 1 ? 'it' : 'them'}. Your root fields: ${roots.join(', ')}.`,
+              }
+            : {}
 
-        const result = await tasks.run('markdown:sel', { graphql: query, raw: true, server: 'true' })
+        const result = await tasks.run('markdown:sel', { graphql: runnable, raw: true, server: 'true' })
         if (result.status !== 'success') {
           return { success: false, error: truncate(result.message ?? 'Query execution failed', 500) }
         }
@@ -163,6 +186,7 @@ export function createResearchTools(opts: ResearchToolsOptions) {
             matched: 0,
             markdown: '',
             note: 'No documents matched. Consider different vocabulary, a wider date window, or another root field.',
+            ...scope,
           }
         }
 
@@ -217,7 +241,7 @@ export function createResearchTools(opts: ResearchToolsOptions) {
         }
         const documents = fitDocumentPages(pages, maxChars - JSON.stringify(metadata).length - 32)
         for (const doc of documents) trace.sources.add(doc.path)
-        return { ...metadata, rendered: documents.length, documents }
+        return { ...metadata, rendered: documents.length, documents, ...scope }
       },
     },
 
