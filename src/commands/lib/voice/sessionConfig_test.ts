@@ -168,6 +168,28 @@ test('the opening cue is short and an existing chat does not restart earlier tas
   })
 })
 
+test('anything about the user\'s life the page does not hold is handed off, never answered with "I don\'t know"', async () => {
+  const prompts = await renderVoicePrompts({ ...CLOCK, page: 'Now:\nIt is Tuesday.' })
+  assert({
+    given: 'the speaking prompt with a page',
+    should:
+      "delegate private context and questions about the user's people, memories and past, and forbid saying it does not know without asking",
+    actual: [
+      prompts.instructions.includes(
+        'The request needs these capabilities, private context, current facts, or careful reasoning.',
+      ),
+      prompts.instructions.includes(
+        'The user asks about their own life: someone in it (family and friends included), a memory, a past event',
+      ),
+      prompts.instructions.includes(
+        "Never tell the user you don't know, don't have, or can't remember something about them",
+      ),
+      prompts.instructions.includes('never make up a memory or story in its place'),
+    ],
+    expected: [true, true, true, true],
+  })
+})
+
 test('the opening cue can carry one heads-up, said once right after the hello', () => {
   const headsUp = 'Jane Doe has been waiting 2 days for your reply on Gmail.'
   assert({

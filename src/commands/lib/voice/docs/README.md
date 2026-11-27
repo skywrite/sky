@@ -27,6 +27,11 @@ from the reads the call already makes (`loadVoiceSources`), with no model call.
 The prompt tells Live to answer from it rather than delegate, and only from
 the part that matches the question: without its own part for pending
 decisions, Live once answered a question about them from the to-do list.
+Anything about the user's life the page does not hold (someone in it, a
+memory, a past event) is still handed off, and Live must never say it does not
+know something about the user without asking: when the rule for "private
+context" was dropped, it answered a request for a memory of a family member
+with "I don't have any".
 
 Live's instructions cannot change after startup, so the service keeps the
 page's "today" current with silent `session.thinking.append` notes. After a

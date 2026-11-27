@@ -77,3 +77,14 @@ build, and with it the service's boot, fail. The build is now allowed to fail (t
 index instead), and a record whose date does not parse is listed undated.
 
 A run that outlives its call holds service reloads while it runs, so it is cut off after five minutes.
+
+## A regression the page caused
+
+Giving Live a page made answering from it the default, and the rewrite of its delegation rules swapped "private
+context" for "facts beyond the page". Asked for a good memory about a family member the page did not mention,
+Live then made up a story and said it had no memories, where it used to hand the question off and search. The
+private-context rule is back, questions about the user's own life are handed off even when asked as a favor or
+a story, and Live may not say it does not know something about the user without asking. Tested on a live call:
+both requests searched the notebook and answered from a journal entry, while page questions stayed at about a
+second.
+
