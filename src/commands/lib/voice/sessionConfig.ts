@@ -127,8 +127,15 @@ export function auditionSessionConfig(voice: Voice): MediaSessionConfig {
 }
 
 /** A short Live context append after playback is ready, never a Realtime response.create. */
-export function openingInstructions(greeting: string, continuing = false): string {
+/** The opening cue, with at most one heads-up (the one thing worth knowing) said once, right after the hello. */
+export function openingInstructions(greeting: string, continuing = false, headsUp?: string): string {
+  if (!headsUp)
+    return continuing
+      ? 'The audio is ready. The user switched this existing chat to voice. Briefly acknowledge that you are listening, then pause. Do not repeat earlier replies or start earlier tasks again.'
+      : `The audio is ready. Immediately greet the user by saying exactly ${JSON.stringify(greeting)}, then pause and listen.`
+  // Quoted like the greeting: a sender's name is something to say, never part of the instruction.
+  const mention = ` Then, in one short sentence, tell them: ${JSON.stringify(headsUp)}`
   return continuing
-    ? 'The audio is ready. The user switched this existing chat to voice. Briefly acknowledge that you are listening, then pause. Do not repeat earlier replies or start earlier tasks again.'
-    : `The audio is ready. Immediately greet the user by saying exactly ${JSON.stringify(greeting)}, then pause and listen.`
+    ? `The audio is ready. The user switched this existing chat to voice. Briefly acknowledge that you are listening.${mention} Then pause. Do not repeat earlier replies or start earlier tasks again.`
+    : `The audio is ready. Immediately greet the user by saying exactly ${JSON.stringify(greeting)}.${mention} Then pause and listen.`
 }

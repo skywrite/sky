@@ -10,7 +10,7 @@ import dayDir from '#shared/nbfs/dayDir.ts'
 import dayFile from '#shared/nbfs/dayFile.ts'
 import weekDir from '#shared/nbfs/weekDir.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { loadVoiceEntities, type VoiceEntities } from './contextEntities.ts'
+import { loadLatestMeetings, loadVoiceEntities, MEETINGS_LIMIT, type VoiceEntities } from './contextEntities.ts'
 import type { VoiceClock } from './sessionConfig.ts'
 
 type ContextConfig = Pick<
@@ -24,6 +24,9 @@ type ContextConfig = Pick<
   | 'FILE_GOALS_PROFESSIONAL'
   | 'PORT_SERVER'
 >
+/** How many of the latest meetings bring the start of their notes along */
+const LATEST_MEETING_NOTES = 3
+
 interface RecordExcerpt {
   source: string
   body: string
@@ -34,10 +37,11 @@ interface ContextReaders {
   list: (directory: string) => Promise<string[]>
   memories: (directory: string) => Promise<MemoryEntry[]>
   entities: typeof loadVoiceEntities
+  meetings: typeof loadLatestMeetings
 }
 
 // Independent budgets keep a long day or profile from evicting preferences/goals.
-// The sum is about 40k characters, plus headings/coverage.
+// The sum is about 49k characters, plus headings/coverage.
 const BUDGETS = {
   Profile: 3000,
   Preferences: 4000,
@@ -47,6 +51,8 @@ const BUDGETS = {
   'Current week': 3500,
   Today: 6000,
   'Recent days': 5000,
+  'Latest meetings': 5000,
+  'Recent journal entries': 4000,
   People: 4000,
   'Open projects': 3000,
   'Pending decisions': 3000,
@@ -109,6 +115,10 @@ export interface VoiceSources {
   week?: RecordExcerpt
   day?: RecordExcerpt
   recent: RecordExcerpt[]
+  /** The latest meetings, newest first; the newest few carry the start of their notes */
+  meetings: RecordExcerpt[]
+  /** Journal entries from today and the last six days, newest first */
+  journals: RecordExcerpt[]
   memories: MemoryEntry[]
   entities: VoiceEntities
   unavailable: string[]
@@ -152,7 +162,13 @@ export async function loadVoiceSources(
   const split = goalFiles.length > 0
   const today = PlainDate.from(clock.notebookDate)
   const recentDates = Array.from({ length: 6 }, (_, i) => today.addDays(-i - 1))
-  const [profile, goals, week, day, recent, memories, entities] = await Promise.all([
+  /** A day's journal entries, read from its journal folder; a day without one has none. */
+  const journalsOf = async (date: PlainDate) => {
+    const folder = path.join(config.DIR_TIME, dayDir(date), 'journal')
+    const names = (await list(folder)).filter((name) => name.endsWith('.md')).sort()
+    return Promise.all(names.map((name) => readRecord(path.join(folder, name), true)))
+  }
+  const [profile, goals, week, day, recent, memories, entities, journals, latest] = await Promise.all([
     readRecord(config.FILE_ABOUT_ME),
     Promise.all([
       ...goalFiles.map((file) => readRecord(file)),
@@ -172,14 +188,28 @@ export async function loadVoiceSources(
       return []
     }),
     (readers.entities ?? loadVoiceEntities)(config.PORT_SERVER),
+    Promise.all([today, ...recentDates].map(journalsOf)),
+    (readers.meetings ?? loadLatestMeetings)(config.PORT_SERVER),
   ])
+  if (latest.unavailable) unavailable.push(latest.unavailable)
   const present = (items: (RecordExcerpt | undefined)[]): RecordExcerpt[] => items.filter((item) => item !== undefined)
+  // The newest meetings carry the start of their notes, so "what was my last meeting about" needs no lookup.
+  const meetings = await Promise.all(
+    latest.meetings.map(async (meeting, i) => {
+      if (i >= LATEST_MEETING_NOTES) return meeting
+      const file = await readRecord(meeting.source, true)
+      const notes = file ? Document.fromMarkdown(file.body).markdown.trim() : ''
+      return notes ? { source: meeting.source, body: `${meeting.body}\nNotes:\n${notes}` } : meeting
+    }),
+  )
   return {
     profile,
     goals: present(goals),
     week,
     day,
     recent: present(recent),
+    meetings,
+    journals: present(journals.flatMap((entries) => [...entries].reverse())),
     memories,
     entities,
     unavailable,
@@ -212,6 +242,8 @@ export function renderVoiceSnapshot(
     'Current week': present([sources.week]),
     Today: present([sources.day]),
     'Recent days': sources.recent,
+    'Latest meetings': sources.meetings,
+    'Recent journal entries': sources.journals,
     People: entities.people,
     'Open projects': entities.projects,
     'Pending decisions': entities.decisions,
@@ -219,8 +251,9 @@ export function renderVoiceSnapshot(
   const coverage = [
     `Notebook snapshot at ${clock.notebookDate} ${clock.notebookTime} (${clock.notebookTimezone}).`,
     `Partial excerpts, not a complete notebook search. Source paths and dates identify records, not proof of when events happened.`,
-    `Task mentions and unchecked items describe recorded plans, not verified unfinished work. Summaries may lag completion and excerpts may omit completion records. No live mailbox or sent-message state is loaded in this snapshot.`,
+    `Task mentions and unchecked items describe recorded plans, not verified unfinished work. Summaries may lag completion and excerpts may omit completion records. No live mailbox or sent-message state is loaded in this snapshot; this week's inbox may arrive as a later note.`,
     `Recent days cover ${recentDates.at(-1)!.ymd} through ${recentDates[0].ymd}: existing daily summaries, otherwise day records. Raw conversations and transcript sections are excluded.`,
+    `Latest meetings are the newest ${MEETINGS_LIMIT} in the notebook, newest first; the newest ${LATEST_MEETING_NOTES} include the start of their notes. Recent journal entries cover ${recentDates.at(-1)!.ymd} through ${clock.notebookDate}, newest first.`,
     `Empty sections mean no records loaded, not that no such facts exist. Missing files and budget omissions require a lookup when relevant. Notebook records take precedence over conflicting remembered context; current user corrections take precedence over older records.`,
     ...entities.notes,
     ...entities.unavailable,

@@ -29,8 +29,12 @@ service's own notes: page updates after tools and heartbeats, and the results
 of research that ran in the background. Each note has an event ID starting
 `sky-note-`; Live answers a rejected one with an `error` naming that ID, which
 the sideband logs and skips and the browser skips. Every other error still ends
-the call. Background research runs under the call's lifetime but outside the
-tools that ending a call waits for: `/end` aborts it and returns at once.
+the call. Background research runs under its own stop, outside the tools that
+ending a call waits for: `/end` returns at once and leaves it running, and when
+it finishes after the call it is filed into the call's chat through the chat
+routes' `fileBackgroundResult` (wired as `fileResult`). `stop_research` aborts a
+run mid-call; `BACKGROUND_MAX_MS` cuts off one that hangs, since it holds
+reloads. `/turn` receives each finished answer for the call's after-turn work.
 `/continue` logs a failed continuation and answers it with a JSON message.
 
 The owning design and Live protocol invariants are in

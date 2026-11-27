@@ -8,11 +8,14 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import { loadVoiceSources, renderVoiceSnapshot } from '#commands/lib/voice/initialContext.ts'
 import {
   betterCheck,
+  headsUp,
+  spokenTime,
   type PageClock,
   renderToday,
   renderVoicePage,
   type TodayParts,
   todayUpdates,
+  type WaitingRecord,
 } from '#commands/lib/voice/page.ts'
 import {
   AUDITION_PASSAGE,
@@ -26,18 +29,26 @@ import {
   type VoiceClock,
   voiceSessionConfig,
 } from '#commands/lib/voice/sessionConfig.ts'
+import { loadDocument } from '#lib/documents/loadDocument.ts'
+import type { NeedsResponseHost } from '#lib/needsResponse/store.ts'
 import { openaiKey } from '#shared/ai/llm/openaiProvider.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
+import { documentPage, FIND_LEAD_CHARS, locateText } from '#shared/models/AI/DocumentPages/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import dayFile from '#shared/nbfs/dayFile.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { renderTemplate } from '#shared/prompts/mod.ts'
+import { Instant, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { isPathWithinRoot } from '../markdown-preview/request.ts'
 import { voiceChatTools } from './chatTools.ts'
+import { CURRENT_TIME_TOOL, currentTimeTool } from './clockTool.ts'
+import { createFollowUps } from './followUps.ts'
 import { liveBackend } from './liveBackend.ts'
 import type { AuditionHost, LiveSessionConnector, VoiceRoutesOptions, VoiceThreadFactory } from './mod.ts'
-import { APPROVAL_TOOLS } from './mod.ts'
+import { APPROVAL_TOOLS, STOP_RESEARCH_TOOL } from './mod.ts'
 import { notebookSearchTool, SEARCH_NOTEBOOK_TOOL } from './notebookSearch.ts'
+import { gmailWeekThreads, weekInboxNote } from './weekInbox.ts'
 
 function clockOf(context: CommandContext): VoiceClock {
   return {
@@ -68,7 +79,17 @@ async function readLists(file: string): Promise<DayItemList[] | undefined> {
   }
 }
 
-export function createVoiceHost(config: typeof ConfigModule, env: Record<string, string>): VoiceRoutesOptions {
+/** The service's other hosts a call reads from. */
+export interface VoiceHostSources {
+  /** Messages waiting on the owner's reply, most pressing first */
+  needsResponse?: Pick<NeedsResponseHost, 'list' | 'refreshIfStale'>
+}
+
+export function createVoiceHost(
+  config: typeof ConfigModule,
+  env: Record<string, string>,
+  hosts: VoiceHostSources = {},
+): VoiceRoutesOptions {
   const createThread: VoiceThreadFactory = async (_id, signal = new AbortController().signal, chat) => {
     if (!chat) throw new Error('Start voice from a chat so its tools and results stay with the conversation.')
     const context = CommandContext.server(config, env).fork({ signal })
@@ -83,12 +104,32 @@ export function createVoiceHost(config: typeof ConfigModule, env: Record<string,
         () => 0,
       )
     let dayStamp = await mtimeOf()
-    const [check, initial, sources] = await Promise.all([
+    hosts.needsResponse?.refreshIfStale()
+    const [check, initial, sources, needing] = await Promise.all([
       checkDayMeetings(context.secrets, today, config.DIR_TIME),
       voiceChatTools(chat, [], signal),
       loadVoiceSources(config, clock),
+      hosts.needsResponse?.list().catch(() => undefined),
     ])
     signal.throwIfAborted()
+    // Messages still worth a reply come first, so the page always holds the one the heads-up names.
+    const items = [...(needing?.items ?? [])].sort((a, b) => Number(b.points > 0) - Number(a.points > 0))
+    const waiting: WaitingRecord[] = items.slice(0, 3).map((item) => ({
+      sender: item.sender,
+      source: item.source,
+      summary: item.summary,
+      ageHours: item.ageHours,
+    }))
+    // The one thing worth knowing: the most pressing message still worth a reply, from a list checked in the
+    // last half hour. An older list may name a message already answered, so it is not said aloud.
+    let scanned = 0
+    try {
+      if (needing?.lastScanAt) scanned = Instant.from(needing.lastScanAt).epochMilliseconds
+    } catch {
+      // An unreadable scan time counts as stale: no heads-up, and the call starts as usual.
+    }
+    const fresh = new ZonedDateTime().epochMilliseconds - scanned < 30 * 60_000
+    const top = fresh ? items.find((item) => item.points > 0) : undefined
     const pageClock: PageClock = {
       date: clock.notebookDate,
       time: clock.notebookTime,
@@ -109,6 +150,7 @@ export function createVoiceHost(config: typeof ConfigModule, env: Record<string,
       check,
       lists,
       memories: sources.memories,
+      waiting,
     })
     const prompts = await renderVoicePrompts({
       ...clock,
@@ -118,8 +160,10 @@ export function createVoiceHost(config: typeof ConfigModule, env: Record<string,
     })
     // Voice's own search, since a spoken turn skips the retrieval a typed message runs first. The spoken
     // approval tools (APPROVAL_TOOLS, below) are voice's own too.
+    const search = notebookSearchTool({ port: config.PORT_SERVER, notebookDir: config.DIR_BASE })
     const voiceOnly = new Map([
-      [SEARCH_NOTEBOOK_TOOL, notebookSearchTool({ port: config.PORT_SERVER, notebookDir: config.DIR_BASE })],
+      [SEARCH_NOTEBOOK_TOOL, search],
+      [CURRENT_TIME_TOOL, currentTimeTool({ timeDir: config.DIR_TIME })],
     ])
     const tools = new Map([...initial.tools, ...voiceOnly])
     const delegations = new Map<string, ReturnType<typeof voiceChatTools>>()
@@ -163,9 +207,47 @@ export function createVoiceHost(config: typeof ConfigModule, env: Record<string,
         voice: preferredVoice(),
         instructions: prompts.instructions,
         backendInstructions: [initial.instructions, prompts.askPrompt].join('\n\n'),
-        tools: [...tools.values()].map((tool) => tool.definition).concat(gated ? APPROVAL_TOOLS : []),
+        tools: [...tools.values()]
+          .map((tool) => tool.definition)
+          .concat(gated ? APPROVAL_TOOLS : [])
+          .concat([...tools.values()].some((tool) => tool.background) ? [STOP_RESEARCH_TOOL] : []),
       }),
       greeting: prompts.greeting,
+      ...(top
+        ? {
+            headsUp: headsUp({ sender: top.sender, source: top.source, summary: top.summary, ageHours: top.ageHours }),
+          }
+        : {}),
+      // After each answer: the likely follow-ups, looked up with read-only searches of the notebook.
+      afterTurn: createFollowUps({
+        page,
+        search: async (input, abort) => String(await search.run(input, abort)),
+        read: async (file, find) => {
+          if (!isPathWithinRoot(file, config.DIR_BASE)) return undefined
+          const loaded = await loadDocument(file)
+          if (!loaded.success || loaded.document.kind !== 'text') return undefined
+          const text = loaded.document.text
+          // The whole search rarely appears word for word: open at its longest word the record holds.
+          const words = find
+            .split(/\s+/)
+            .filter((word) => word.length >= 4)
+            .sort((a, b) => b.length - a.length)
+          const at = [find, ...words].map((term) => locateText(text, term)).find((index) => index !== undefined) ?? 0
+          return documentPage(file, text, Math.max(0, at - FIND_LEAD_CHARS), 3000).markdown
+        },
+        now: () => spokenTime(new ZonedDateTime().time),
+      }),
+      // This week's inbox reaches Sol once the call has started: Gmail never holds up the hello.
+      afterStart: async (note) => {
+        const inbox = await weekInboxNote(() => gmailWeekThreads(context.secrets), {
+          timezone: clock.notebookTimezone,
+        })
+        if (inbox)
+          await note({
+            type: 'response.item.create',
+            item: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: inbox }] },
+          })
+      },
       tools,
       toolsFor: async (id, turns) => {
         let built = delegations.get(id)

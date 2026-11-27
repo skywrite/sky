@@ -23,10 +23,11 @@ const CAPS = {
   profile: 600,
   goals: 500,
   decisions: 500,
-  people: 600,
-  calendar: 1100,
-  lists: 1100,
-  memory: 800,
+  people: 550,
+  calendar: 1000,
+  lists: 1000,
+  waiting: 450,
+  memory: 700,
 } as const
 
 const MONTHS = [
@@ -86,7 +87,7 @@ export function spokenTime(time: string): string {
   return `${twelve}:${String(minutes).padStart(2, '0')} ${suffix}`
 }
 
-function spokenDate(date: PlainDate): string {
+export function spokenDate(date: PlainDate): string {
   return `${date.dayLong}, ${MONTHS[date.month - 1]} ${date.day}, ${date.year}`
 }
 
@@ -423,6 +424,44 @@ export function renderMemory(memories: MemoryEntry[]): string {
   )
 }
 
+/** A message waiting on the user's reply, from Sky's own list (lib/needsResponse). */
+export interface WaitingRecord {
+  sender: string
+  /** Where it came in: Gmail, Slack, iMessage... */
+  source: string
+  /** An email's subject, or the last message's text */
+  summary: string
+  ageHours: number
+}
+
+function spokenAge(hours: number): string {
+  if (hours < 1) return 'under an hour'
+  if (hours < 36) return `${Math.max(1, Math.round(hours))} ${Math.round(hours) === 1 ? 'hour' : 'hours'}`
+  const days = Math.round(hours / 24)
+  return `${days} ${days === 1 ? 'day' : 'days'}`
+}
+
+/** Up to three messages waiting on the user's reply: who, where, how long, and what it is about. */
+export function renderWaiting(items: WaitingRecord[] | undefined): string {
+  if (!items?.length) return ''
+  const lines = items
+    .slice(0, 3)
+    .map(
+      (item) =>
+        `${item.sender} on ${item.source}, waiting ${spokenAge(item.ageHours)}: ${clip(item.summary.replace(/\s+/g, ' ').trim(), 100)}`,
+    )
+  return fitLines(lines, CAPS.waiting)
+}
+
+/**
+ * The one thing worth knowing, said once after the greeting. It may be heard by others, so it says only
+ * who is waiting, where, and for how long: never the message, not even an email's summary, which falls back
+ * to the message text when there is no subject. The page holds the rest, for when the user asks.
+ */
+export function headsUp(item: WaitingRecord): string {
+  return `${item.sender} has been waiting ${spokenAge(item.ageHours)} for your reply on ${item.source}.`
+}
+
 export interface VoicePageInput {
   clock: PageClock
   profileText?: string
@@ -433,6 +472,8 @@ export interface VoicePageInput {
   check?: MeetingCheck
   lists?: DayItemList[]
   memories: MemoryEntry[]
+  /** Messages waiting on the user's reply, most pressing first */
+  waiting?: WaitingRecord[]
 }
 
 /** The parts of the page an update can replace mid-call, rendered the same way the page renders them. */
@@ -456,6 +497,7 @@ export function renderVoicePage(input: VoicePageInput): string {
     ['People the user deals with most', renderPeople(input.people)],
     ["Today's calendar", today.calendar],
     ["Today's lists", today.lists],
+    ['Waiting on your reply', renderWaiting(input.waiting)],
     ['What you remember about the user', renderMemory(input.memories)],
   ] as const
   const body = sections

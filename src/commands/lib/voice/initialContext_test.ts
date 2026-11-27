@@ -222,3 +222,44 @@ test('voice initial context: reads one file per goal and stops expecting the old
     expected: [true, true, false, true],
   })
 })
+
+test("voice initial context: the newest meetings bring the start of their notes, and the week's journal entries come along", async () => {
+  const newest = '/Notebook/time/2026/W05/01-26/actions/meetings/14-30_Zoom_Jane-Doe_Atlas.md'
+  const older = '/Notebook/time/2026/W05/01-22/actions/meetings/10-00_Zoom_Joe-Smith.md'
+  const todayJournal = path.join(CONFIG.DIR_TIME, dayDir('2026-01-27'), 'journal')
+  const lastWeekJournal = path.join(CONFIG.DIR_TIME, dayDir('2026-01-21'), 'journal')
+  const context = await loadVoiceInitialContext(CONFIG, CLOCK, {
+    read: reader({
+      [newest]: '---\nwho: Jane Doe\n---\n\nWe agreed to ship Atlas on Friday.\n',
+      [path.join(todayJournal, 'Morning.md')]: 'Slept well; Atlas is on track.',
+      [path.join(lastWeekJournal, 'Evening.md')]: 'Worried about the Widget-V2 budget.',
+    }),
+    list: async (directory) =>
+      directory === todayJournal ? ['Morning.md'] : directory === lastWeekJournal ? ['Evening.md', 'notes.txt'] : [],
+    memories: async () => [],
+    entities: async () => EMPTY_ENTITIES,
+    meetings: async () => ({
+      meetings: [
+        { source: newest, body: 'Atlas launch review\nWhen: 2026-01-26 14:30' },
+        { source: older, body: 'Widget-V2 sync\nWhen: 2026-01-22 10:00' },
+      ],
+    }),
+  })
+  const section = (title: string) => context.split(`### ${title}`)[1]?.split('\n### ')[0] ?? ''
+  assert({
+    given: 'two meetings with notes on file for the newest, and journal entries today and six days ago',
+    should: "show both meetings with the newest one's notes, without its frontmatter, and both journal entries",
+    actual: {
+      notes: section('Latest meetings').includes('Notes:\nWe agreed to ship Atlas on Friday.'),
+      frontmatter: section('Latest meetings').includes('who: Jane Doe'),
+      olderMeeting: section('Latest meetings').includes('Widget-V2 sync'),
+      journals: [
+        section('Recent journal entries').includes('Slept well; Atlas is on track.'),
+        section('Recent journal entries').includes('Worried about the Widget-V2 budget.'),
+      ],
+      todayFirst:
+        section('Recent journal entries').indexOf('Slept well') < section('Recent journal entries').indexOf('Worried'),
+    },
+    expected: { notes: true, frontmatter: false, olderMeeting: true, journals: [true, true], todayFirst: true },
+  })
+})

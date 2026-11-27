@@ -1,7 +1,7 @@
 import { buildSchema, parse, validate } from 'graphql'
 import { typeDefs } from '#service/graphql/schema.ts'
 import { assert, test } from '#test'
-import { loadVoiceEntities, type VoiceEntityFetcher } from './contextEntities.ts'
+import { loadLatestMeetings, loadVoiceEntities, type VoiceEntityFetcher } from './contextEntities.ts'
 
 function responses(payloads: unknown[], queries: string[] = []): VoiceEntityFetcher {
   let index = 0
@@ -221,5 +221,47 @@ test('voice entities cancel a stalled service request', async () => {
     should: 'abort its request and return an explicit context failure',
     actual: [signal?.aborted, result.unavailable.length],
     expected: [true, 1],
+  })
+})
+
+test("the latest meetings arrive newest first, a busy day's latest kept, and a failed read costs only them", async () => {
+  const meeting = (time: string, summary: string | null, who = 'Jane Doe') => ({
+    path: `/Notebook/time/2026/W05/01-26/actions/meetings/${time.replace(':', '-')}_Zoom.md`,
+    date: '2026-01-26',
+    who,
+    summary,
+    medium: 'Zoom',
+    when: { datetime: `2026-01-26 ${time}` },
+  })
+  // The service sorts by day only: a day's meetings come back earliest first.
+  const day = Array.from({ length: 10 }, (_, i) =>
+    meeting(`${String(8 + i).padStart(2, '0')}:00`, `Atlas sync ${i + 1}`),
+  )
+  const queries: string[] = []
+  const latest = await loadLatestMeetings(
+    4321,
+    responses([{ data: { meetings: [...day, { summary: 'no path, so not a record' }] } }], queries),
+  )
+  const failed = await loadLatestMeetings(4321, responses([{ data: null, errors: [{ message: 'Bad tags' }] }]))
+  assert({
+    given: 'ten meetings in one day returned earliest first, then a reply with no data',
+    should: 'keep the latest eight, newest first, in their own request; and say only the meetings were unavailable',
+    actual: {
+      ownRequest: queries[0]?.includes('meetings(') && !queries[0]?.includes('people'),
+      first: latest.meetings[0],
+      count: latest.meetings.length,
+      oldestKept: latest.meetings.at(-1)?.body.split('\n')[0],
+      failed,
+    },
+    expected: {
+      ownRequest: true,
+      first: {
+        source: '/Notebook/time/2026/W05/01-26/actions/meetings/17-00_Zoom.md',
+        body: 'Atlas sync 10\nWhen: 2026-01-26 17:00\nWith: Jane Doe\nMedium: Zoom',
+      },
+      count: 8,
+      oldestKept: 'Atlas sync 3',
+      failed: { meetings: [], unavailable: 'Latest meetings were unavailable.' },
+    },
   })
 })

@@ -145,9 +145,14 @@ test('the speaking prompt carries the short page and the rules for answering fro
       prompts.askPrompt.includes(
         'a request to look something up ("look up X", "what do we know about Y") goes to ai_research: in voice it starts with search_notebook',
       ),
-      prompts.instructions.includes('ending the call stops the research'),
+      prompts.instructions.includes('If the call ends first, the findings go to this chat while it is still open'),
+      prompts.instructions.includes(
+        'Notes that begin "Ready if asked" hold answers to questions the user may ask next',
+      ),
+      prompts.askPrompt.includes('call stop_research'),
+      prompts.askPrompt.includes('call current_time for anything that depends on the time now'),
     ],
-    expected: [true, true, false, false, true, false, true, true, true, true, true],
+    expected: [true, true, false, false, true, false, true, true, true, true, true, true, true, true],
   })
 })
 
@@ -160,5 +165,18 @@ test('the opening cue is short and an existing chat does not restart earlier tas
       openingInstructions('Hey Jane.', true).includes('Do not repeat earlier replies or start earlier tasks again.'),
     ],
     expected: [true, true],
+  })
+})
+
+test('the opening cue can carry one heads-up, said once right after the hello', () => {
+  const headsUp = 'Jane Doe has been waiting 2 days for your reply on Gmail.'
+  assert({
+    given: 'a heads-up for a new call and for a chat switched to voice',
+    should: 'say it in one short sentence after the hello or the acknowledgement, then listen',
+    actual: [openingInstructions('Hey Jane.', false, headsUp), openingInstructions('Hey Jane.', true, headsUp)],
+    expected: [
+      `The audio is ready. Immediately greet the user by saying exactly "Hey Jane.". Then, in one short sentence, tell them: "${headsUp}" Then pause and listen.`,
+      `The audio is ready. The user switched this existing chat to voice. Briefly acknowledge that you are listening. Then, in one short sentence, tell them: "${headsUp}" Then pause. Do not repeat earlier replies or start earlier tasks again.`,
+    ],
   })
 })

@@ -4,6 +4,15 @@ export type VoiceEntityFetcher = (input: string, init: RequestInit) => Promise<R
 /** The most pending decisions a call starts with; the index may hold more. */
 export const DECISIONS_LIMIT = 12
 
+/** The latest meetings a call starts with, newest first */
+export const MEETINGS_LIMIT = 8
+
+/**
+ * Meetings come back sorted by day only, the earliest of a day first, so more are fetched than kept and
+ * sorted by time here; otherwise a busy day's latest meetings would be the ones cut.
+ */
+const MEETINGS_FETCHED = 30
+
 export interface VoiceEntities {
   people: ContextEntry[]
   projects: ContextEntry[]
@@ -172,4 +181,54 @@ export async function loadVoiceEntities(port: number, fetcher: VoiceEntityFetche
     })
   }
   return result
+}
+
+/**
+ * The latest meetings, newest first: summary, when, and with whom (each record's path is its source). Its own
+ * request, so one meeting the service cannot read costs only this list, never people, projects or decisions.
+ */
+export async function loadLatestMeetings(
+  port: number,
+  fetcher: VoiceEntityFetcher = fetch,
+): Promise<{ meetings: ContextEntry[]; unavailable?: string }> {
+  try {
+    const response = await fetcher(`http://localhost:${port}/graphql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: `{ meetings(limit: ${MEETINGS_FETCHED}) {path date who summary medium when {datetime}} }`,
+      }),
+      signal: AbortSignal.timeout(1500),
+    })
+    const payload: unknown = response.ok ? await response.json() : undefined
+    const entries = record(payload) && record(payload.data) ? payload.data.meetings : undefined
+    if (!Array.isArray(entries)) return { meetings: [], unavailable: 'Latest meetings were unavailable.' }
+    const meetings = entries.flatMap((entry) => {
+      if (!record(entry) || !nonempty(entry.path)) return []
+      const when = record(entry.when) && nonempty(entry.when.datetime) ? entry.when.datetime : entry.date
+      return [
+        {
+          // "YYYY-MM-DD HH:MM" sorts as text, late-night hours past 24 included.
+          at: nonempty(when) ? when : '',
+          entry: {
+            source: entry.path,
+            body: [
+              nonempty(entry.summary) ? entry.summary : '(no summary)',
+              ...(nonempty(when) ? [`When: ${when}`] : []),
+              ...(nonempty(entry.who) ? [`With: ${entry.who}`] : []),
+              ...(nonempty(entry.medium) ? [`Medium: ${entry.medium}`] : []),
+            ].join('\n'),
+          },
+        },
+      ]
+    })
+    return {
+      meetings: meetings
+        .sort((a, b) => b.at.localeCompare(a.at))
+        .slice(0, MEETINGS_LIMIT)
+        .map((meeting) => meeting.entry),
+    }
+  } catch {
+    return { meetings: [], unavailable: 'Latest meetings were unavailable.' }
+  }
 }

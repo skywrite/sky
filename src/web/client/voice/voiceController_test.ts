@@ -583,6 +583,60 @@ test('mute and microphone replacement preserve the selected recording state', as
   await h.close()
 })
 
+test('once Sky finishes an answer and stays quiet, the service hears what was said, so it can prepare follow-ups', async () => {
+  const h = harness(true)
+  const peer = await h.open()
+  peer.dc.emit({
+    type: 'session.input_transcript.delta',
+    delta: 'What was my last meeting about?',
+    start_ms: 0,
+    end_ms: 1000,
+  })
+  peer.dc.emit({
+    type: 'session.output_transcript.delta',
+    delta: 'The Atlas review with Jane Doe.',
+    start_ms: 1500,
+    end_ms: 3000,
+  })
+  const reports = () => h.requests.filter((request) => request.url.endsWith('/turn'))
+  peer.audioLevel = 0.1
+  await h.runTimer(150)
+  peer.audioLevel = 0
+  for (let i = 0; i < 3; i++) await h.runTimer(150)
+  const beforeQuiet = reports().length
+  // Sky speaks again before the moment passes: that pause was not the end of the answer.
+  peer.audioLevel = 0.1
+  await h.runTimer(150)
+  await h.runTimer(1200)
+  const midAnswer = reports().length
+  peer.audioLevel = 0
+  for (let i = 0; i < 3; i++) await h.runTimer(150)
+  await h.runTimer(1200)
+  const report = reports()[0]
+  assert({
+    given: 'an answer with a pause in it, then quiet that lasts',
+    should: 'report once, after the quiet, with the spoken turns',
+    actual: {
+      beforeQuiet,
+      midAnswer,
+      reports: reports().length,
+      turns: (report?.body as { turns: Array<{ who: string; text: string }> } | undefined)?.turns.map(
+        ({ who, text }) => [who, text],
+      ),
+    },
+    expected: {
+      beforeQuiet: 0,
+      midAnswer: 0,
+      reports: 1,
+      turns: [
+        ['you', 'What was my last meeting about?'],
+        ['sky', 'The Atlas review with Jane Doe.'],
+      ],
+    },
+  })
+  await h.close()
+})
+
 test('speaking status follows received audio instead of backend completion or caption arrival', async () => {
   const h = harness(),
     peer = await h.open()

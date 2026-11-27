@@ -6,6 +6,7 @@ import { assert, test } from '#test'
 import {
   betterCheck,
   byteLength,
+  headsUp,
   PAGE_MAX_BYTES,
   renderCalendar,
   renderDecisions,
@@ -14,6 +15,7 @@ import {
   renderMemory,
   renderNow,
   renderVoicePage,
+  renderWaiting,
   spokenTime,
   todayUpdates,
   UPDATE_MAX_BYTES,
@@ -374,5 +376,27 @@ test('a calendar fetched again mid-call replaces the one the call has only when 
       renderCalendar(partial, CLOCK).includes('Some calendar accounts could not be read, so meetings may be missing.'),
     ],
     expected: [true, true, true, true, true],
+  })
+})
+
+test('messages waiting on a reply: the page lists who, where, how long and what; the spoken heads-up keeps chat text out', () => {
+  const email = { sender: 'Jane Doe', source: 'Gmail', summary: 'Atlas contract draft', ageHours: 50 }
+  const chat = {
+    sender: 'Joe Smith',
+    source: 'Slack',
+    summary: 'can you send me the Widget-V2 numbers tonight?',
+    ageHours: 3,
+  }
+  assert({
+    given: 'an email waiting two days and a Slack message waiting three hours, and nothing waiting',
+    should:
+      'list both with ages, say the email subject aloud but not the chat message, and leave the part out when empty',
+    actual: [renderWaiting([email, chat]), headsUp(email), headsUp(chat), renderWaiting([])],
+    expected: [
+      'Jane Doe on Gmail, waiting 2 days: Atlas contract draft\nJoe Smith on Slack, waiting 3 hours: can you send me the Widget-V2 numbers tonight?',
+      'Jane Doe has been waiting 2 days for your reply on Gmail.',
+      'Joe Smith has been waiting 3 hours for your reply on Slack.',
+      '',
+    ],
   })
 })

@@ -20,8 +20,8 @@ readable. Why voice is tuned this way, and what was measured:
 
 Live's own instructions carry a short page, `page.ts` (`renderVoicePage`):
 the date and time, who the user is, their goals and pending decisions, the
-people they deal with most, today's calendar and lists, and one-line summaries
-of standing memory. Every part has a byte cap and the page stays under 6,000
+people they deal with most, today's calendar and lists, up to three messages
+waiting on the user's reply, and one-line summaries of standing memory. Every part has a byte cap and the page stays under 6,000
 bytes, because a larger context makes the speaking model invent. It is built
 from the reads the call already makes (`loadVoiceSources`), with no model call.
 The prompt tells Live to answer from it rather than delegate, and only from
@@ -40,6 +40,25 @@ only once its note is delivered. The page states the time the call started;
 when no day has been started for more than a night, it leads with the real
 date and names the notebook's last started day.
 
+## What arrives during a call
+
+- **One thing worth knowing.** The most pressing message still worth replying
+  to (`lib/needsResponse`, the list behind Today's "waiting on you") goes into
+  the opening cue as one sentence after the hello. It may be heard by others, so
+  an email gives only its subject and a chat message only who and where.
+- **This week's inbox.** Once the call is connected (`afterStart`), the
+  service reads the newest inbox threads' senders and subjects and gives them
+  to Sol as a note. Gmail never holds up the hello; a slow read is dropped.
+- **Ready answers.** When Sky stops speaking with nothing pending and stays
+  quiet a moment, the browser reports the exchange to `/voice/:id/turn`
+  (Live has no end-of-answer event). `followUps.ts` then guesses up to three
+  likely next questions on Sol at low effort, looks each up with read-only
+  notebook searches and short reads, and hands the answers over: Sol gets them
+  as evidence, and Live one silent "Ready if asked" note it may answer from
+  when the user asks one of those questions. A call gets eight rounds.
+- **The time now.** Spoken turns carry no time stamps and the prompts hold
+  only the call's start, so Sol has a `current_time` tool.
+
 ## Conversation and processing
 
 `voice.prompt.md` supplies a short conversation, interruption, and delegation
@@ -55,15 +74,19 @@ browser tasks as text. There is no voice allowlist or second tool factory.
 Three things differ, all because a spoken turn skips the retrieval a typed
 message runs first and the user waits in silence on every step.
 Voice adds its own `search_notebook` (the service's search index, answering in
-well under a second), besides the `confirm_action` and `cancel_action` tools
-for spoken approval whenever a chat tool needs it. A text `read_file` returns one
+well under a second) and `current_time`, besides `stop_research` whenever
+research is available and the `confirm_action` and `cancel_action` tools for
+spoken approval whenever a chat tool needs it. A text `read_file` returns one
 8,000-character page of the whole document, opened at a `find` term when Sol
 gives one; a file that fits in one page comes back whole, and PDFs and images
 pass through as they do in chat. `ai_research` runs past its delegation: a run
 still going after a second answers its turn that the research is running (one
 that fails sooner answers like any tool, so Sol can correct the call), and when
 it finishes the service tells Sol what it found or that it failed, then says
-the lead aloud through `session.commentary.append`. Ending the call stops it.
+the lead aloud through `session.commentary.append`. It runs under its own stop,
+not the call's: `stop_research` ends it at the user's word, and a run that
+outlives the call is filed into the chat by `fileBackgroundResult`, which
+finishes its card and holds the findings for the chat's next turn.
 The adapter converts schemas and native model outputs; tool execution still
 uses Chat's context hooks, calendar safeguards, approval policy, and persistent
 file grants. Each delegation builds against the latest spoken user request and
@@ -116,7 +139,8 @@ independently so overlapping and delayed captions remain coherent. Grouping
 uses a one-second gap in session time; it is a display heuristic, not a model
 turn boundary. Drive speaking status from received audio, not backend events.
 
-Ending a call aborts service tools immediately and sends `session.close`.
+Ending a call aborts service tools immediately and sends `session.close`;
+background research is the exception and keeps going, to be filed into the chat.
 Keep the connection briefly for final captions, then hand the finished
 transcript back to Chat. Late tool results cannot restart the old call. A new
 call has a new service identity so delayed cleanup cannot terminate it.
@@ -136,6 +160,8 @@ The dated notes below describe the earlier architecture and its investigations.
 
 ## Notes
 
+- Ready answers, one heads-up, and research that outlives the call:
+  [2026-11-26 — voice gets ahead of the question](2026-11-26-voice-gets-ahead-of-the-question.md)
 - Answer from what Live knows, look up before researching, research in the background:
   [2026-11-26 — voice answers fast](2026-11-26-voice-answers-fast.md)
 - Test a diagnosis before judging the response to it; weigh saved chats as past output:

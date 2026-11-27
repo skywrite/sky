@@ -81,7 +81,12 @@ interface Call {
   speaking: boolean
   quietSamples: number
   serverTools: boolean
+  /** Counts Sky's stretches of speech, so a finished-answer report waits for the latest one to end */
+  speech: number
 }
+
+/** How long Sky stays quiet, with nothing pending, before an answer counts as finished. */
+const FINISHED_ANSWER_MS = 1200
 
 export function micConstraints(input: string | null): MediaStreamConstraints {
   return {
@@ -179,6 +184,7 @@ export class VoiceController {
       speaking: false,
       quietSamples: 0,
       serverTools: false,
+      speech: 0,
     }
     this.active = call
     this.update({ ...INITIAL_VOICE_STATE, phase: 'starting' })
@@ -294,11 +300,37 @@ export class VoiceController {
       if (speaking !== call.speaking) {
         call.speaking = speaking
         this.activity(call)
+        this.afterSpeech(call)
       }
     } catch {
       /* Captions and tools continue if this browser omits audio statistics. */
     }
     if (this.current(call) && !call.closing) this.later(call, () => void this.sampleAudio(call), 150)
+  }
+
+  /**
+   * Tell the service about each answer Sky finishes, so it can prepare answers to the likely follow-ups.
+   * Live has no end-of-answer event: Sky going quiet with nothing pending, and staying quiet a moment, is it.
+   */
+  private afterSpeech(call: Call): void {
+    const speech = ++call.speech
+    if (call.speaking || !call.serverTools) return
+    this.later(
+      call,
+      () => {
+        if (call.speech !== speech || call.speaking || call.closing) return
+        if (call.pendingDelegations.size || call.activeTools.size) return
+        void this.deps
+          .fetch(`/voice/${call.id}/turn`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ turns: call.transcript.turns(true).slice(-8) }),
+            signal: call.abort.signal,
+          })
+          .catch(() => {})
+      },
+      FINISHED_ANSWER_MS,
+    )
   }
 
   private heartbeat(call: Call): void {

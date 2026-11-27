@@ -344,7 +344,14 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Voice over the web: the browser holds the call; the service mints its
   // secret and runs its tools. The page itself is /voice, below.
   if (voice) {
-    app.route('/voice', createVoiceRoutes({ ...voice, openChat: chatRoutes?.openVoice }))
+    app.route(
+      '/voice',
+      createVoiceRoutes({
+        ...voice,
+        openChat: chatRoutes?.openVoice,
+        fileResult: chatRoutes?.fileBackgroundResult,
+      }),
+    )
   }
 
   // The settings page's data: the configuration as the service reads it.

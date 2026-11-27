@@ -197,7 +197,7 @@ const server = createServer({
   customRoutes,
   tailnet: tailnetIdentity(),
   chat: createChatHost(config, env.toObject()),
-  voice: createVoiceHost(config, env.toObject()),
+  voice: createVoiceHost(config, env.toObject(), { needsResponse }),
   settings: createSettingsHost(),
   places: {
     placesDir: config.DIR_PLACES,
