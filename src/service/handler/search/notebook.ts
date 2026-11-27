@@ -105,7 +105,13 @@ function buildEntry(doc: Document, absolute: string, base: string, fallback: Sea
   if (!isPathWithinRoot(absolute, base)) return built
   const relativePath = path.relative(base, absolute)
   const kind = kindOf(relativePath, fallback)
-  const date = parseTimePath(relativePath)?.start.toString() ?? docDate(doc, absolute)?.ymd
+  // A hand-edited date that does not parse leaves the record undated rather than breaking the whole index.
+  let date: string | undefined
+  try {
+    date = parseTimePath(relativePath)?.start.toString() ?? docDate(doc, absolute)?.ymd
+  } catch {
+    date = undefined
+  }
   const names = [...strings(doc.yaml['name']), ...strings(doc.yaml['aliases']), ...strings(doc.yaml['alt'])]
   const title =
     kind === 'day' && date
@@ -151,6 +157,15 @@ function buildEntry(doc: Document, absolute: string, base: string, fallback: Sea
     normalizedBody: normalize(doc.markdown),
   }
   return built
+}
+
+/**
+ * Build the index once, ahead of the first search: the service calls this when its store is ready, so the
+ * first lookup after a restart (a voice call's, say) does not pay the full build. `base` is resolved the
+ * same way searchAllNotebook resolves it, so both share one cache. Returns how many records it holds.
+ */
+export function warmSearchIndex(store: MarkdownStore, base: string): number {
+  return entriesOf(store, path.resolve(base)).length
 }
 
 function entriesOf(store: MarkdownStore, base: string): Entry[] {

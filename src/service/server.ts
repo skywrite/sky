@@ -50,6 +50,7 @@ import type { ImportRoutesOptions } from './handler/import/mod.ts'
 import { throughTailnet } from './handler/localRequest.ts'
 import type { OutboxRoutesOptions } from './handler/outbox/mod.ts'
 import type { PeopleOptions } from './handler/people/types.ts'
+import { warmSearchIndex } from './handler/search/notebook.ts'
 import type { SettingsRoutesOptions } from './handler/settings/mod.ts'
 import type { StreaksRoutesOptions } from './handler/streaks/mod.ts'
 import type { TrackingRoutesOptions } from './handler/tracking/mod.ts'
@@ -260,7 +261,17 @@ export function createServer(options: ServerOptions): Server {
     // Pre-warm DomainCollection resolvers (builds Collection from all 20k docs, ~6s cold)
     const warmStarted = performance.now()
     await executeQuery('{ __typename }', markdownStore)
-    build.emit('ok', { warmMs: Math.round(performance.now() - warmStarted) })
+    const warmMs = Math.round(performance.now() - warmStarted)
+    // Build the search index too, before the port opens, so no first search (a voice lookup) waits for it.
+    // A failure here only costs the head start: the first search builds it, and boot goes on.
+    const searchStarted = performance.now()
+    let searchRecords: number | undefined
+    try {
+      searchRecords = warmSearchIndex(markdownStore, markdownBaseDir)
+    } catch (error) {
+      logMdStore.warn('Could not build the search index at start-up: {error}', { error: String(error) })
+    }
+    build.emit('ok', { warmMs, searchMs: Math.round(performance.now() - searchStarted), searchRecords })
     return markdownStore
   }
 

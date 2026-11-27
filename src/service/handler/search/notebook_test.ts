@@ -6,7 +6,7 @@ import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { createSearchRoutes } from './mod.ts'
-import { searchAllNotebook, searchDate } from './notebook.ts'
+import { searchAllNotebook, searchDate, warmSearchIndex } from './notebook.ts'
 import type { SearchResponse } from './types.ts'
 
 const TODAY = new PlainDate('2026-01-28')
@@ -312,3 +312,37 @@ test(
     })
   },
 )
+
+test({ name: 'warming the index builds it ahead of the first search, which then finds the same records' }, async () => {
+  await withNotebook((store, base) => {
+    store.set(path.join(base, 'orgs/Atlas.md'), '---\nname: Atlas Studio\n---\n')
+    store.set(path.join(base, 'people/Jane-Doe.md'), '---\nname: Jane Doe\norg: Atlas Studio\n---\n')
+    const records = warmSearchIndex(store, `${base}/`)
+    assert({
+      given: 'two records, warmed through a base written with a trailing slash',
+      should: 'count both and leave a search that finds them',
+      actual: [records, searchAllNotebook(store, base, 'atlas', { today: TODAY }).total],
+      expected: [2, 2],
+    })
+  })
+})
+
+test({ name: 'a record with a date that does not parse is listed undated instead of breaking the index' }, async () => {
+  await withNotebook((store, base) => {
+    store.set(path.join(base, 'people/Jane-Doe.md'), '---\nname: Jane Doe\nupdated: 2026-02-30\n---\n\nAtlas lead.\n')
+    store.set(path.join(base, 'orgs/Atlas.md'), '---\nname: Atlas Studio\n---\n')
+    const found = searchAllNotebook(store, base, 'atlas', { today: TODAY })
+    assert({
+      given: 'a person whose updated date is February 30th, beside a valid record',
+      should: 'still build the index and find both, the person without a date',
+      actual: [warmSearchIndex(store, base), found.results.map((result) => [result.title, result.date ?? null]).sort()],
+      expected: [
+        2,
+        [
+          ['Atlas Studio', null],
+          ['Jane Doe', null],
+        ],
+      ],
+    })
+  })
+})
