@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-24
+updated: 2026-11-28
 ---
 
 # Chat model — the pieces under every chat host
@@ -253,8 +253,9 @@ Each stays as it was first sent.
 
 Whatever changes while a conversation runs rides with a message instead.
 Documents a later turn admits arrive at the head of the person's message.
-Data a host keeps current, such as the drafts list, is the tool factory's `referenceData`: the session sends it with
-the message that follows a change, ahead of the person's words, and leaves every copy where it was sent.
+Data a host keeps current, such as the drafts list, the live plan or a linked legal review, is the tool factory's
+`referenceData`: the session sends it with the message that follows a change, ahead of the person's words, and leaves
+every copy where it was sent.
 A host keeps `instructions` the same from turn to turn and puts anything that can change into `referenceData`.
 Read the [2026-11-21 note](2026-11-21-data-that-changes-rides-the-message.md).
 

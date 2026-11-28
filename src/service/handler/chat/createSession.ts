@@ -105,6 +105,37 @@ export function webReadingBudget(contextWindow: number | undefined): number {
   return readingCap(contextWindow) ?? CHAT_READING.contextTokens
 }
 
+/**
+ * The two parts of what a web chat is told besides the conversation. The standing instructions are
+ * the same text for the whole chat, so every provider can keep them cached. Whatever changes while
+ * the chat runs, such as the live plan, a linked legal review, the drafts list or the decision a chat
+ * is about, is reference data: it rides with the person's message when it has changed.
+ */
+export function webChatPromptParts(parts: {
+  liveChats: boolean
+  plan: ChatPlan | null | undefined
+  legalReview: string
+  drafts: string
+  decision: { instructions: string; reference: string } | null
+}): { instructions: string; referenceData?: string } {
+  const instructions = [
+    PLAN_INSTRUCTIONS,
+    parts.liveChats ? LIVE_CHAT_INSTRUCTIONS : '',
+    WRITING_DRAFT_CHAT_INSTRUCTIONS,
+    parts.decision?.instructions ?? '',
+  ]
+  const referenceData = [
+    parts.plan
+      ? `Current live plan (reference data; read_plan has the latest revision and tool evidence):\n${JSON.stringify(parts.plan)}`
+      : '',
+    parts.legalReview,
+    parts.drafts,
+    parts.decision?.reference ?? '',
+  ]
+  const joined = referenceData.filter(Boolean).join('\n\n')
+  return { instructions: instructions.filter(Boolean).join('\n\n'), ...(joined ? { referenceData: joined } : {}) }
+}
+
 /** What a web thread reads: the defaults every host shares, and as much as its model holds. */
 export function webReading(contextWindow: number | undefined): {
   days: number
@@ -505,22 +536,13 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             const prepared = await prepareApproval(name, input, signal)
             return { summary: prepared.card.lines.join('\n'), approve: prepared.approve }
           },
-          instructions: [
-            PLAN_INSTRUCTIONS,
-            liveChats ? LIVE_CHAT_INSTRUCTIONS : '',
-            plan?.plan
-              ? `Current live plan (read_plan has the latest revision and tool evidence):\n${JSON.stringify(plan.plan)}`
-              : '',
-            await legalReviewBrief(hooks, config),
-            WRITING_DRAFT_CHAT_INSTRUCTIONS,
-            decision?.instructions ?? '',
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-          referenceData:
-            [await writingDraftList(hooks, writingDrafts, await unsaved()), decision?.reference]
-              .filter(Boolean)
-              .join('\n\n') || undefined,
+          ...webChatPromptParts({
+            liveChats: Boolean(liveChats),
+            plan: plan?.plan,
+            legalReview: await legalReviewBrief(hooks, config),
+            drafts: await writingDraftList(hooks, writingDrafts, await unsaved()),
+            decision,
+          }),
           tools: {
             ...(plan
               ? createTaskTools({

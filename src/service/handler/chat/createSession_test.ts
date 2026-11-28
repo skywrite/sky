@@ -1,6 +1,6 @@
 import { assert, test } from '#test'
 import type { ChatPlan } from '#universal/ai/chatPlan.ts'
-import { preflightTaskContext, toolOutputSink, webReading } from './createSession.ts'
+import { preflightTaskContext, toolOutputSink, webChatPromptParts, webReading } from './createSession.ts'
 import type { ToolOutputEvent } from './mod.ts'
 import { samplePlan } from './planTestHelpers.ts'
 
@@ -144,5 +144,64 @@ test({ name: 'webReading - a thread reads as much as its model’s window leaves
     should: 'leave room for the prompt, the tools and the reply, and give the notebook the rest',
     actual: [131_072, 1_000_000, 32_000].map((window) => webReading(window).contextTokens),
     expected: [99_072, 968_000, 0],
+  })
+})
+
+test('webChatPromptParts - what changes while a chat runs rides with the message, never in the standing instructions', () => {
+  const plan = (revision: number, status: string) =>
+    ({ title: 'Collect the Atlas documents', revision, status, steps: [] }) as unknown as Parameters<
+      typeof webChatPromptParts
+    >[0]['plan']
+  const decision = {
+    instructions: 'This chat is about a decision.',
+    reference: 'The decision as it stands: ship Atlas.',
+  }
+  const states = [
+    { liveChats: true, plan: null, legalReview: '', drafts: '', decision: null },
+    { liveChats: true, plan: plan(1, 'working'), legalReview: '', drafts: '', decision: null },
+    {
+      liveChats: true,
+      plan: plan(2, 'done'),
+      legalReview: 'Current saved agreement review: {"revision":4}',
+      drafts: '',
+      decision: null,
+    },
+    {
+      liveChats: true,
+      plan: plan(2, 'done'),
+      legalReview: '',
+      drafts: 'Current drafts: {"drafts":[]}',
+      decision: null,
+    },
+  ]
+  const parts = states.map(webChatPromptParts)
+  const withDecision = webChatPromptParts({ ...states[0], decision })
+  assert({
+    given: 'one chat with no plan, then a plan, its next revision with a legal review, and a drafts list',
+    should: 'keep the standing instructions the same text throughout and carry each changing part as reference data',
+    actual: {
+      sameInstructions: new Set(parts.map((part) => part.instructions)).size,
+      planInInstructions: parts.some((part) => part.instructions.includes('Collect the Atlas documents')),
+      reference: parts.map((part) => [
+        part.referenceData?.includes('"revision":1') ?? false,
+        part.referenceData?.includes('"revision":2') ?? false,
+        part.referenceData?.includes('agreement review') ?? false,
+        part.referenceData?.includes('Current drafts') ?? false,
+      ]),
+      nothingToCarry: parts[0].referenceData,
+      decision: [withDecision.instructions.endsWith(decision.instructions), withDecision.referenceData],
+    },
+    expected: {
+      sameInstructions: 1,
+      planInInstructions: false,
+      reference: [
+        [false, false, false, false],
+        [true, false, false, false],
+        [false, true, true, false],
+        [false, true, false, true],
+      ],
+      nothingToCarry: undefined,
+      decision: [true, decision.reference],
+    },
   })
 })

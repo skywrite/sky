@@ -58,7 +58,7 @@ export function legalReviewTestHost(
         report = status
           ? 'Dear team, please align the cancellation terms across the five agreements.'
           : String(result.report)
-        return { tools: {}, toolApproval: {}, instructions: await legalReviewBrief(hooks, settings) }
+        return { tools: {}, toolApproval: {}, referenceData: (await legalReviewBrief(hooks, settings)) || undefined }
       },
       invokeModel: async (args) => {
         args.sink.write(report)

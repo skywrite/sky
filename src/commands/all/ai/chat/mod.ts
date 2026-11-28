@@ -641,7 +641,8 @@ export default class AiChatTask extends Command {
           },
         })
         return {
-          instructions: await legalReviewBrief(hooks, context.config),
+          // The review changes as it is worked on, so it rides with the message instead of the system prompt.
+          referenceData: (await legalReviewBrief(hooks, context.config)) || undefined,
           tools: {
             ...webTools,
             ...fileTools,
