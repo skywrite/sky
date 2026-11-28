@@ -33,6 +33,7 @@ const STEP: Record<string, string> = {
   open: 'setting a day to decide by',
   call: 'making the call',
   answer: 'seeing whether Sky would make the same call',
+  first: 'choosing the first step',
   wrong: 'picturing how it could go wrong',
   rules: 'setting rules ahead of time',
   expect: 'saying what he expects',
@@ -113,6 +114,11 @@ function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, s
       : 'He has not made the call yet.',
     call !== undefined && answers.because?.[call]?.trim()
       ? `Why he chose it, in his own words: ${answers.because[call]!.trim()}`
+      : '',
+    call !== undefined && answers.firstStep?.[call] !== undefined
+      ? answers.firstStep[call]
+        ? `His first step: ${answers.firstStep[call]}`
+        : 'Deciding it was the action: there is nothing more to do.'
       : '',
     call !== undefined && answers.wrong?.[call]?.length
       ? `What worries him about it:\n${list(answers.wrong[call]!)}`

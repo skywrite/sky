@@ -46,6 +46,10 @@ export interface FutureDecisionDetail extends FutureDecision {
   sections: FutureDecisionSection[]
   /** Other decisions its `rel:` names */
   decisions: Array<FutureDecisionTie & { state: FutureDecision['state'] }>
+  /** The one action that puts the call in motion, when one was set */
+  firstStep: string | null
+  /** The day that first step was done, YYYY-MM-DD; null until then */
+  actioned: string | null
 }
 
 /**

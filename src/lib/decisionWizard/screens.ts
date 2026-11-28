@@ -79,6 +79,7 @@ export function decidingScreens(plan: DecidingPlan, answers: DecidingAnswers): S
       { id: 'care', stage: 0 },
       { id: 'call', stage: 1 },
       { id: 'answer', stage: 1 },
+      { id: 'first', stage: 1 },
       { id: 'expect', stage: 2 },
       { id: 'sure', stage: 2 },
       { id: 'record', stage: 2 },
@@ -100,6 +101,7 @@ export function decidingScreens(plan: DecidingPlan, answers: DecidingAnswers): S
     ...screens,
     { id: 'call', stage: 4 },
     { id: 'answer', stage: 4 },
+    { id: 'first', stage: 4 },
     { id: 'wrong', stage: 5 },
     { id: 'rules', stage: 5 },
     { id: 'expect', stage: 6 },
@@ -153,6 +155,8 @@ export function decidingReady(screen: string, plan: DecidingPlan, answers: Decid
       return answers.call !== undefined && chosenOptions(plan, answers).includes(answers.call)
     case 'answer':
       return answers.final !== undefined
+    case 'first':
+      return call !== undefined && answers.firstStep?.[call] !== undefined
     case 'expect':
       return call !== undefined && Boolean(answers.expect?.[call])
     case 'sure':

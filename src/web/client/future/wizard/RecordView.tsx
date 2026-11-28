@@ -21,6 +21,7 @@ export function RecordView({ record, today }: { record: DecisionRecord; today: s
           <p>{record.call}</p>
           {record.callNote && <small>{record.callNote}</small>}
           {record.because && <p>Because: {record.because}</p>}
+          {record.firstStep && <p>First step: {record.firstStep}</p>}
         </>
       )}
       {record.wants.length > 0 && (

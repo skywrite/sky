@@ -27,6 +27,7 @@ const option = (fields: Partial<PlanOption> & Pick<PlanOption, 'title' | 'short'
   ],
   expect: ['By Dec 31, $1.8M in new bookings.', 'By Dec 31, sales takes you under five hours a week.'],
   look: ['2030-09-01', '2030-12-31'],
+  firstSteps: [`Write down what ${fields.short} needs first.`, 'Tell the sales team the plan.'],
   hinges: [],
   ...fields,
 })

@@ -82,6 +82,12 @@ const WireOption = z.object({
     .array(z.string())
     .describe('Two versions of what they should expect to see, each with a date and something checkable'),
   look: z.array(z.string()).describe('One or two dates, YYYY-MM-DD, worth looking back on'),
+  firstSteps: z
+    .array(z.string())
+    .nullish()
+    .describe(
+      'Two or three first steps that would put this option in motion, each one concrete action that can be done in a day, starting with a verb; empty when deciding it is the whole of it',
+    ),
 })
 type WireOption = z.infer<typeof WireOption>
 
@@ -239,6 +245,7 @@ function toOption(wire: WireOption, wants: Array<{ key: string }>, today: string
     wrongLuck: lines(wire.wrongLuck, 2),
     rules: lines(wire.rules, 3),
     expect: lines(wire.expect, 2),
+    firstSteps: lines(wire.firstSteps ?? undefined, 3),
     look: lookDays(wire.look, today, fallback),
     hinges: wire.hinges
       .map((hinge) => ({

@@ -610,6 +610,7 @@ export class DecisionWizard {
       record: sections || undefined,
       decision: decision!,
       inForce: record.inForce,
+      ...(record.firstStep ? { firstStep: record.firstStep } : {}),
       rel: this.refs(record),
       category: record.category,
     }
@@ -653,7 +654,7 @@ export class DecisionWizard {
       inForce: record.inForce,
       when: record.when && record.when !== today ? record.when : null,
       look,
-      todos: [],
+      todos: record.firstStep ? [record.firstStep] : [],
       warnings,
     }
   }

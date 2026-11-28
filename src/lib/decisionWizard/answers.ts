@@ -36,6 +36,10 @@ export interface DecidingAnswers {
    * empty one, also says the option came in that way.
    */
   because?: Record<number, string>
+  /** The one action that puts the call in motion, in words, by option; null when deciding it was the action */
+  firstStep?: Record<number, string | null>
+  /** First steps the person typed in, so they stay listed */
+  ownFirst?: Record<number, string[]>
   /** After Sky's answer: keep the call, switch to Sky's, or go back and look at the options again */
   final?: 'keep' | 'switch' | 'again'
   /** Per option: the worries ticked, the rules adopted, and the expectation chosen, each in words */

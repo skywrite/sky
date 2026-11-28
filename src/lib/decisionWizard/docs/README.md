@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # The decision wizard
@@ -52,6 +52,14 @@ Its read of the option has to stay its own, for the same reason its pick is held
 An entry in `because`, even an empty one, also marks the option as typed in at the call.
 Such an option was chosen before Sky worked it out, so the step that asks for the person's odds on it may be skipped,
 and Sky's odds for it stay hidden until they give their own.
+
+## The first step
+
+Right after the call, the wizard asks for the first step: one of Sky's suggestions (`firstSteps` on each option, from
+the same think), the person's own, or nothing when deciding it was the action.
+Saving keeps it on the decision and puts it on today's to-dos; the decisions design note
+(`src/_shared-ts/models/Decision/docs/README.md`) says how checking it off marks the decision actioned.
+A plan made before first steps has no suggestions, so the step offers only the person's own words and "nothing".
 
 ## The shape of the answer travels in the prompt
 

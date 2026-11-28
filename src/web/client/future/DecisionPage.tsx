@@ -94,12 +94,20 @@ export function DecisionPage({
           <div className="sky-decision-title">
             <h1>{decision.title}</h1>
             <span className="sky-future-state" data-state={decision.state}>
-              {STATE[decision.state]}
+              {decision.state === 'decided' && decision.actioned ? 'Actioned' : STATE[decision.state]}
             </span>
           </div>
           {stands && (
             <p className="sky-future-sub">
               <span>{stands}</span>
+            </p>
+          )}
+          {decision.firstStep && (
+            <p className="sky-future-sub">
+              <span>
+                First step: {decision.firstStep.replace(/[.!]$/, '')}.{' '}
+                {decision.actioned ? `Done ${niceDate(decision.actioned, today)}.` : 'Not done yet.'}
+              </span>
             </p>
           )}
         </div>

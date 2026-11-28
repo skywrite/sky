@@ -743,6 +743,10 @@ test(
       await on('Sky would choose “Bring in a part-time sales lead for six months”')
       const panels = await page.locator('.sky-wizard-read h3').allInnerTexts()
       await choice('Keep my call').click()
+      await on('What’s the first step?')
+      const firstSteps = await page.locator('.sky-wizard-opt .sky-wizard-opt-title').allInnerTexts()
+      await choice('Tell the sales team the plan.').click()
+      await shot('18b-wizard-first-step')
       await on('It is a year from now and this went badly. Why?')
       await choice('You kept the big deals yourself.').click()
       await choice('Add a reason…').click()
@@ -834,7 +838,9 @@ test(
             '## What could sink it\n\n- You kept the big deals yourself.\n- Jane leaves anyway.',
             '## Rules set ahead of time\n\n- Review it on Dec 31.',
             '## Decision\n\nPromote Jane Doe to lead sales. Sky would have chosen “Bring in a part-time sales lead for six months”.',
+            '\nfirstStep: Tell the sales team the plan.\n',
           ].map((part) => made?.text.includes(part)),
+          firstSteps,
           f.items.slice(1).map((item) => [item.list, item.when, item.task]),
           report.decisions
             .filter((decision) => decision.title === 'Who leads sales through the October launch')
@@ -845,9 +851,15 @@ test(
         expected: [
           true,
           'It is on your Decisions list under In force, dated today.',
-          'What happens next A reminder to look back appears on your day page on Sep 1 and Dec 31. It asks whether it went the way you expected.',
+          'What happens next Added to today’s to-dos: Tell the sales team the plan. Checking it off marks the decision as actioned. A reminder to look back appears on your day page on Sep 1 and Dec 31. It asks whether it went the way you expected.',
           true,
-          [true, true, true, true, true, true, true],
+          [true, true, true, true, true, true, true, true],
+          [
+            'Write down what Promote Jane needs first.',
+            'Tell the sales team the plan.',
+            'Nothing, deciding it was the action',
+            'Something else…',
+          ],
           [
             [
               'reminders',
@@ -979,6 +991,8 @@ test(
 
       await on('Sky would choose “Bring in a part-time sales lead for six months”')
       await choice('Keep my call').click()
+      await on('What’s the first step?')
+      await choice('Nothing, deciding it was the action').click()
       await on('It is a year from now and this went badly. Why?')
       await on('What will you do if it starts going wrong?')
       await on('What do you expect to happen?')
@@ -1091,6 +1105,8 @@ test(
       await on('Your call')
       await on('Sky would make the same call')
       await choice('Keep my call').click()
+      await on('What’s the first step?')
+      await choice('Write down what Part-time lead needs first.').click()
       await on('What do you expect to happen?')
       await choice('Say it another way…').click()
       await typed().fill('The pipeline holds at $1.5M through October')
@@ -1124,6 +1140,7 @@ test(
             ].join('\n\n'),
             decision: 'Bring in a part-time sales lead for six months.',
             inForce: false,
+            firstStep: 'Write down what Part-time lead needs first.',
             rel: [],
             category: 'Personal',
           },

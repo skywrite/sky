@@ -20,6 +20,7 @@ const FULL: DecidingAnswers = {
   hinge: 'now',
   call: 3,
   final: 'keep',
+  firstStep: { 3: 'Tell Jane the role is hers.' },
   wrong: { 3: ['You set no end date.'] },
   rules: { 3: ['Review it on Dec 31.'] },
   expect: { 3: 'By Dec 31, $1.8M in new bookings.' },
@@ -276,14 +277,31 @@ test('decision wizard: a decision typed in at the call becomes the call, with th
       {
         ...answers,
         final: 'keep',
+        firstStep: { 4: 'Tell the team the hire waits for the launch.' },
         expect: { 4: 'The launch ships in October and the hire starts in November.' },
         sure: 3,
         look: ['2030-12-31'],
       },
       'record',
     )
-    await f.post(`/decisions/wizard/${run.id}/save`, {})
+    const saved = await (await f.post(`/decisions/wizard/${run.id}/save`, {})).json()
     const made = await text()
+    const days = (await readdir(path.join(f.root, 'time'), { recursive: true })) as string[]
+    const dayText = (
+      await Promise.all(
+        days.filter((name) => name.endsWith('day.md')).map((name) => readFile(path.join(f.root, 'time', name), 'utf8')),
+      )
+    ).join('\n')
+    assert({
+      given: 'a first step chosen for the typed-in call',
+      should: 'keep it on the decision and put it on the day’s to-dos as a link to the decision',
+      actual: [
+        saved.todos,
+        made.includes('\nfirstStep: Tell the team the hire waits for the launch.\n'),
+        dayText.includes(`- [Tell the team the hire waits for the launch.](/future/decisions/${saved.name})`),
+      ],
+      expected: [['Tell the team the hire waits for the launch.'], true, true],
+    })
     assert({
       given: 'the next step, and then the decision saved',
       should: 'write the reason under what is leaned toward while it is open, and under the decision once it is made',

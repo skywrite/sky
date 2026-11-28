@@ -83,6 +83,10 @@ export function Rail({
         ),
     )
     add('Your call', call !== undefined && mine.final && plan.options[call]!.title)
+    add(
+      'First step',
+      call !== undefined && mine.firstStep?.[call] !== undefined && (mine.firstStep[call] ?? 'Nothing more to do'),
+    )
     add('Rules set ahead', call !== undefined && mine.rules?.[call]?.length && lines(mine.rules[call]!))
     add('You expect', call !== undefined && mine.expect?.[call])
     add('How sure', mine.sure !== undefined && mine.look?.length && BANDS[mine.sure])

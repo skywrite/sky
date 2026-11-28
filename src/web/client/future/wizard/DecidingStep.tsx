@@ -17,6 +17,8 @@ const NEXT_FEEL: Record<Feel, Feel> = { like: 'mixed', mixed: 'dislike', dislike
 const toggled = <T,>(list: T[], value: T): T[] =>
   list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 const asChoices = (texts: string[]): Choice[] => texts.map((text) => ({ id: text, title: text }))
+/** The first-step choice for a decision that needs nothing more once it is made */
+const NOTHING = '\u0000nothing'
 /** Said when the person is back from checking: the wizard has no way to know what they found. */
 const CHECKED = (
   <p>
@@ -579,6 +581,40 @@ export function DecidingStep(props: DecidingStepProps) {
 
   if (call === undefined) return null
   const option = plan.options[call]!
+
+  if (screen === 'first') {
+    const own = answers.ownFirst?.[call] ?? []
+    const step = answers.firstStep?.[call]
+    return (
+      <Step
+        q="What’s the first step?"
+        lede="The one thing that puts it in motion. It goes on today’s to-dos, and the decision counts as actioned once you check it off."
+      >
+        <Choices
+          items={[
+            ...asChoices([...(option.firstSteps ?? []), ...own]),
+            {
+              id: NOTHING,
+              title: 'Nothing, deciding it was the action',
+              why: 'There is nothing more to do once it is decided.',
+            },
+          ]}
+          picked={step === undefined ? [] : [step ?? NOTHING]}
+          onPick={(id) => set({ firstStep: { ...answers.firstStep, [call]: id === NOTHING ? null : id } })}
+          other={{
+            label: 'Something else…',
+            hint: 'A first step in your own words.',
+            placeholder: 'Starting with a verb',
+            onUse: (text) =>
+              set({
+                ownFirst: { ...answers.ownFirst, [call]: [...own, text] },
+                firstStep: { ...answers.firstStep, [call]: text },
+              }),
+          }}
+        />
+      </Step>
+    )
+  }
 
   if (screen === 'wrong') {
     const own = answers.ownWrong?.[call] ?? []

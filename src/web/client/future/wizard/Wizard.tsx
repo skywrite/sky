@@ -49,13 +49,23 @@ function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; 
               : 'Nothing was added to your to-dos.'}{' '}
             Sky keeps the decision in view in every chat until you make it.
           </p>
-        ) : saved.look.length ? (
-          <p>
-            A reminder to look back appears on your day page on {listed(saved.look, today)}. It asks whether it went the
-            way you expected.
-          </p>
         ) : (
-          <p>No day was set to look back on it.</p>
+          <>
+            {saved.todos.length > 0 && (
+              <p>
+                Added to today’s to-dos: {saved.todos.map((todo) => todo.replace(/[.!]$/, '')).join('; ')}. Checking it
+                off marks the decision as actioned.
+              </p>
+            )}
+            {saved.look.length ? (
+              <p>
+                A reminder to look back appears on your day page on {listed(saved.look, today)}. It asks whether it went
+                the way you expected.
+              </p>
+            ) : (
+              <p>No day was set to look back on it.</p>
+            )}
+          </>
         )}
       </div>
       {saved.warnings.map((warning) => (

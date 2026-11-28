@@ -74,6 +74,8 @@ export interface PlanOption {
   rules: string[]
   /** What the person would expect to see, with a date */
   expect: string[]
+  /** One-action first steps that would put it in motion; empty when deciding it is the whole of it. Absent on a plan made before these. */
+  firstSteps?: string[]
   /** Days worth looking back on, YYYY-MM-DD */
   look: string[]
   hinges: PlanHinge[]

@@ -342,6 +342,8 @@ export class FutureStore {
         decisions: tied.decisions
           .filter((other) => other !== mine && mine.rel.has(reference(`decisions/${other.tie.name}`)))
           .map((other) => ({ ...other.tie, state: other.state === 'pending' ? ('open' as const) : other.state })),
+        firstStep: found.doc.firstStep ?? null,
+        actioned: found.doc.actioned?.plainDateTime.plainDate.ymd ?? null,
       },
     }
   }

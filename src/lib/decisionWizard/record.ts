@@ -20,6 +20,8 @@ export interface DecisionRecord {
   callNote: string | null
   /** Why, in the person's own words, when they typed the decision in themselves */
   because: string | null
+  /** The one action that puts the call in motion; null before the call, or when deciding it was the action */
+  firstStep: string | null
   inForce: boolean
   /** What the person wants from it */
   wants: string[]
@@ -93,6 +95,7 @@ export function decidingRecord(
     call: option && !open ? sentence(option.title) : null,
     callNote: open ? null : skyNote,
     because: because ? sentence(because) : null,
+    firstStep: open || call === undefined ? null : answers.firstStep?.[call]?.trim() || null,
     inForce: !open && answers.force === true,
     wants: fast ? [] : wants.map((want) => plan.wants[want]!.title),
     wantsOrdered: !fast && wants.length > 1,
@@ -144,6 +147,7 @@ export function decidedRecord(plan: DecidedPlan, answers: DecidedAnswers): Decis
     callNote:
       answers.force === 'until' && answers.until ? `It holds until ${answers.until.replace(/[.]$/, '')}.` : null,
     because: null,
+    firstStep: null,
     inForce: answers.force === 'until' || answers.force === 'noEnd',
     wants,
     // Nobody ranked what was wanted back then, so the record does not claim an order.

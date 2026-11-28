@@ -25,10 +25,10 @@ test('wizard screens: the path is as long as the decision needs', () => {
       ids(decidingScreens(plan, { options: [1] })).includes('hinge'),
     ],
     expected: [
-      'frame care wants options out:0 out:1 out:2 out:3 hinge call answer wrong rules expect sure record',
-      'frame care wants top options out:2 out:3 hinge call answer wrong rules expect sure record',
+      'frame care wants options out:0 out:1 out:2 out:3 hinge call answer first wrong rules expect sure record',
+      'frame care wants top options out:2 out:3 hinge call answer first wrong rules expect sure record',
       false,
-      'frame care call answer expect sure record',
+      'frame care call answer first expect sure record',
       'hinge open',
       false,
     ],
@@ -207,6 +207,18 @@ test('wizard record: a decision typed in at the call keeps the reason the person
       decidingReady('out:3', plan, { ...answers, because: { 3: '' } }),
     ],
     expected: [false, true, true],
+  })
+  assert({
+    given: 'a first step chosen for the call, none needed, and the decision still open',
+    should: 'keep the step for the made call only, and ask for one before moving on',
+    actual: [
+      decidingRecord(plan, { ...answers, firstStep: { 3: ' Tell Jane the role is hers. ' } }).firstStep,
+      decidingRecord(plan, { ...answers, firstStep: { 3: null } }).firstStep,
+      decidingRecord(plan, { ...answers, firstStep: { 3: 'Tell Jane the role is hers.' } }, true).firstStep,
+      decidingReady('first', plan, answers),
+      decidingReady('first', plan, { ...answers, firstStep: { 3: null } }),
+    ],
+    expected: ['Tell Jane the role is hers.', null, null, false, true],
   })
   assert({
     given: 'a call whose reason was left empty',
