@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { generateText, streamText } from 'ai'
+import { generateText } from 'ai'
 import openEditor from 'open-editor'
 import colors from 'picocolors'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
@@ -33,6 +33,7 @@ import {
   renamesText,
   rewriteWithModel,
 } from './lib/renames.ts'
+import { streamTranscriptText } from './lib/streamTranscriptText.ts'
 import { resolveDurationField, resolveTimeField } from './lib/timeField.ts'
 import { clockLabel, runOptionsFor, TranscriptRun } from './lib/transcriptRun.ts'
 import { extractTypedNameLists } from './lib/typedNameLists.ts'
@@ -401,42 +402,23 @@ export default class AudioTranscriptSummaryTask extends Command {
 
     let summary: string
     const keptWriteup = run ? await run.get('writeup') : null
-    if (keptWriteup) {
+    if (keptWriteup?.data.summary.trim()) {
       summary = keptWriteup.data.summary
       output.log(colors.gray(`Write-up from ${clockLabel(keptWriteup.at, runOptions.now())}, reused.`))
       // Shown whole, as the streamed one would have been: it is what the person is about to check.
       output.write(summary + '\n')
     } else {
-      // Streamed for the same reason as the analysis call (see clean.ts): a long
-      // silent non-streaming socket gets killed by network idle timeouts, and
-      // onError is where the real failure cause surfaces.
-      let streamError: unknown
       try {
-        const stream = streamText({
-          ...aiModel('reasoning'),
-          abortSignal: context.signal,
+        summary = await streamTranscriptText({
           prompt: summaryPrompt,
-          timeout: 20 * 60 * 1000, // 20 min — backstop only; the idle guard fails wedges fast
-          onError: ({ error }) => {
-            streamError ??= error
-          },
+          signal: context.signal,
+          onText: (delta) => output.write(delta),
+          onContinue: () => output.log('Continuing the write-up from where the model stopped.'),
         })
-        // The write-up appears as it is written — the only progress a model
-        // call offers, and the words the person is about to check.
-        let streamed = ''
-        for await (const delta of stream.textStream) {
-          streamed += delta
-          output.write(delta)
-        }
-        // A cancel ends the stream quietly, with whatever had arrived: not a
-        // write-up to keep, or a rerun would pick the stub up as finished.
-        if (context.signal?.aborted) return CommandResult.fail('Cancelled')
-        if (streamError !== undefined) throw streamError
         output.write('\n')
-        summary = streamed
       } catch (err) {
         if (context.signal?.aborted) return CommandResult.fail('Cancelled')
-        const error = (streamError ?? err) as Error
+        const error = err instanceof Error ? err : new Error(String(err))
         output.error(`AI Error: ${error.message}`)
         await logAIError({ source: 'audio:transcript:summary', stage: 'summary', message: error.message })
         return CommandResult.error(error, `Failed to generate summary: ${error.message}`)

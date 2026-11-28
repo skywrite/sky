@@ -1,7 +1,7 @@
 ---
 schema: 0.2.0
 created: 2026-01-13
-updated: 2026-10-01
+updated: 2026-11-27
 description: Analyze transcript for transcription errors and clean-up opportunities
 ---
 
@@ -17,7 +17,8 @@ Analyze this raw transcript and identify issues to fix.
 
 The following are known contacts sorted by interaction frequency (most frequent first). The number in parentheses is an interaction score - higher means more relevant.
 
-Use this list for name correction. If a transcribed name **sounds like** a known contact, correct it with HIGH confidence. Phonetic matching is required - transcription often misspells names phonetically (e.g., "Tanesha" → "Tanisha", "Niles Novack" → "Nils Novak"). Check EVERY name in the transcript against this list.
+Use this list for name correction. If a transcribed name **sounds like** a known contact, correct it with HIGH confidence. Phonetic matching is required - transcription often misspells names phonetically (e.g., "Tanesha" → "Tanisha", "Niles Novack" → "Nils Novak").
+Start with the names you heard and look up plausible matches for each.
 
 ```
 {{user.knownPeople}}
@@ -99,7 +100,8 @@ Report each distinct problem ONCE — never one issue per instance.
 
 - A term misheard repeatedly ("Novack" 25 times) is ONE issue with `occurrences: 25`; its correction is applied to every instance.
 - Repeated fillers work the same way: all the "um"s are ONE issue with an occurrence count. Estimates are fine.
-- `contexts` holds 1-3 representative samples. For a one-off issue include the sentence before and after; for a recurring term one sentence per sample is enough.
+- For issues needing review, give 1–3 short `contexts` showing the ambiguity and any plausible alternatives in `options`.
+  For high-confidence fixes, return empty arrays for both fields. The correction applies directly.
 - Only split the same text into separate issues when different places genuinely need DIFFERENT corrections.
 
 ## People Extraction

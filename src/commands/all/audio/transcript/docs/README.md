@@ -1,6 +1,6 @@
 ---
 created: 2026-09-02
-updated: 2026-11-01
+updated: 2026-11-27
 ---
 
 # The transcript pipeline
@@ -200,6 +200,11 @@ and a rerun of the same file picks up where the last one stopped.
   quietly, with whatever text had arrived and no error, so a stage checks
   the signal before it keeps its result. A stage a cancel cut short is
   redone by the rerun, never reused as finished.
+- **A model can reach its output limit while still thinking.**
+  When Gemini supplies a continuation token at its default limit, the names check and write-up can resume the same
+  prompt once, with up to one more streaming response's worth of tokens inside the remaining context window.
+  Both requests share a deadline, and an explicit output budget still applies.
+  Only a completed, nonempty answer can become an analysis or write-up checkpoint.
 - **What a rerun skips and what it still asks.** The transcription, the
   analysis and the two write-up calls are skipped when kept. The names
   review is skipped only when a person answered it; a review nobody was

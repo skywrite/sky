@@ -22,8 +22,6 @@
  * as one (prompts/transcript-corrections.prompt.md).
  */
 
-import { streamText } from 'ai'
-import { aiModel } from '#shared/ai/models.ts'
 import { type PersonIndexEntry, profilesAnsweringTo } from '#shared/models/Person/subjects.ts'
 import { normalizeName } from '#shared/models/Store/normalize.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
@@ -31,6 +29,7 @@ import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { applyCorrections, countOccurrences, MIN_NEEDLE_LENGTH } from './applyCorrections.ts'
 import { normalizeTerm } from './dedupeIssues.ts'
 import { buildRulings, type GlossaryRuling } from './glossary.ts'
+import { streamTranscriptText } from './streamTranscriptText.ts'
 import type { ReviewCorrection } from './transcriptRun.ts'
 
 export interface Rename {
@@ -190,21 +189,5 @@ export async function rewriteWithModel(
     user: { input: input.summary },
     renames: { text: input.renames },
   })
-  let streamError: unknown
-  const stream = streamText({
-    ...aiModel('reasoning'),
-    abortSignal: signal,
-    prompt,
-    timeout: 20 * 60 * 1000, // 20 min — backstop only; the idle guard fails wedges fast
-    onError: ({ error }) => {
-      streamError ??= error
-    },
-  })
-  let text = ''
-  for await (const delta of stream.textStream) {
-    text += delta
-    onText(delta)
-  }
-  if (streamError !== undefined) throw streamError
-  return text.trim()
+  return (await streamTranscriptText({ prompt, signal, onText })).trim()
 }

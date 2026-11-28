@@ -1,6 +1,5 @@
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { streamText } from 'ai'
 import openEditor from 'open-editor'
 import colors from 'picocolors'
 import { z } from 'zod'
@@ -11,7 +10,6 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { DIR_OUTPUT } from '#config'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { extractJson } from '#shared/ai/extractJson.ts'
-import { aiModel } from '#shared/ai/models.ts'
 import { readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { logger } from '#shared/log.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
@@ -37,6 +35,7 @@ import {
 import { misheardCorrections, toPersonMatches } from './lib/misheardNames.ts'
 import { isRtf, stampedDurationMinutes, turnStamps } from './lib/plainText.ts'
 import SRT from './lib/SRT/mod.ts'
+import { streamTranscriptText } from './lib/streamTranscriptText.ts'
 import { clockLabel, type ReviewCorrection, runOptionsFor, TranscriptRun } from './lib/transcriptRun.ts'
 import ZoomVTT from './lib/ZoomVTT/mod.ts'
 
@@ -132,10 +131,6 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // -----------------------------------------------------------------------------
 
 const ANALYSIS_PROMPT_FILE = new URL('./prompts/transcript-analysis.prompt.md', import.meta.url).pathname
-
-// Analysis runs on the raw transcript and sets the quality ceiling for the
-// notes built on it, so it rides the reasoning role — the registry's strongest default.
-// Re-pin to a literal profile here if `reasoning` is ever moved down-tier for cost.
 
 // No-op until the CLI process family configures logging (see #shared/log.ts).
 const log = logger('transcript')
@@ -504,31 +499,16 @@ export default class AudioTranscriptCleanTask extends Command {
       analysis = restored.data
       output.log(colors.gray(`Analysis from ${clockLabel(keptAnalysis.at, runOptions.now())}, reused.`))
     } else {
-      // Streamed because a long analysis is minutes of silence as a non-streaming
-      // request — idle sockets get killed by network timeouts; SSE bytes keep it
-      // alive and put it under the provider's stream idle guard. onError captures
-      // the real cause: the SDK's result promises reject with a generic
-      // NoOutputGeneratedError (mirrors ChatEngine).
-      let streamError: unknown
       try {
-        // Use streamText + manual JSON parsing instead of generateObject
-        // because generateObject's tool mode has issues with Anthropic
-        const jsonPrompt = analysisPrompt + '\n\nRespond with ONLY valid JSON, no markdown code fences.'
-        const stream = streamText({
-          ...aiModel('reasoning'),
-          abortSignal: context.signal,
-          prompt: jsonPrompt,
-          timeout: 20 * 60 * 1000, // 20 min — backstop only; the idle guard fails wedges fast
-          onError: ({ error }) => {
-            streamError ??= error
-          },
+        const text = await streamTranscriptText({
+          prompt: analysisPrompt + '\n\nRespond with ONLY valid JSON, no markdown code fences.',
+          signal: context.signal,
+          onContinue: () => output.stage('names', 'Checking names', 'Continuing the model response'),
         })
-        const text = await stream.text
-        if (streamError !== undefined) throw streamError
-
         analysis = TranscriptIssueSchema.parse(extractJson(text))
       } catch (err) {
-        const error = (streamError ?? err) as Error & { text?: string; cause?: unknown }
+        if (context.signal?.aborted) return CommandResult.fail('Cancelled')
+        const error = (err instanceof Error ? err : new Error(String(err))) as Error & { text?: string }
         output.error(`AI Error: ${error.message}`)
         if (error.text) output.error(`Response text: ${error.text}`)
         if (error.cause) output.error(`Cause: ${JSON.stringify(error.cause, null, 2)}`)
