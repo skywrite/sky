@@ -1,3 +1,4 @@
+import { Button } from '@mantine/core'
 import type { DaySummary, SummaryPassage } from '../../../service/handler/day/summary.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
@@ -20,10 +21,41 @@ function Passage({ passage, className }: { passage: SummaryPassage; className: s
   )
 }
 
-export function DaySummaryView({ summary, weekday }: { summary: DaySummary; weekday: string }) {
+export function DaySummaryView({
+  summary,
+  weekday,
+  canRefresh = false,
+  refreshing = false,
+  refreshError = null,
+  onRefresh,
+}: {
+  summary: DaySummary
+  weekday: string
+  canRefresh?: boolean
+  refreshing?: boolean
+  refreshError?: string | null
+  onRefresh?: () => void
+}) {
   const document = summary.documentHtml !== null
   return (
     <article className="sky-day-summary" aria-label={`${weekday} summary`}>
+      {canRefresh && (summary.stale || refreshError) && (
+        <div className="sky-summary-stale" role="status">
+          <div className="sky-summary-stale-copy">
+            <strong>
+              {refreshError ? 'Could not refresh summary' : 'New activity since this summary was written'}
+            </strong>
+            <span>
+              {refreshError ?? 'Late meeting notes, recaps, or edits landed on this day. Refresh to include them.'}
+            </span>
+          </div>
+          {onRefresh && (
+            <Button size="sm" variant="secondary" loading={refreshing} onClick={onRefresh}>
+              {refreshing ? 'Refreshing…' : 'Refresh summary'}
+            </Button>
+          )}
+        </div>
+      )}
       <header className="sky-summary-opening">
         <div className="sky-summary-kicker">
           <span className="sky-summary-kicker-line" aria-hidden="true" />
@@ -80,12 +112,19 @@ export function DaySummaryView({ summary, weekday }: { summary: DaySummary; week
           <strong>The rest of {weekday} is here.</strong>
           <span>Decisions, commitments, insights, and the complete record.</span>
         </div>
-        <a className="sky-summary-read-full" href={fileHref(summary.path)}>
-          <span>
-            Read full summary <span aria-hidden="true">↗</span>
-          </span>
-          <small>summary.md</small>
-        </a>
+        <div className="sky-summary-file-actions">
+          {canRefresh && onRefresh && (
+            <Button size="sm" variant="subtle" loading={refreshing} onClick={onRefresh}>
+              {refreshing ? 'Refreshing…' : 'Refresh summary'}
+            </Button>
+          )}
+          <a className="sky-summary-read-full" href={fileHref(summary.path)}>
+            <span>
+              Read full summary <span aria-hidden="true">↗</span>
+            </span>
+            <small>summary.md</small>
+          </a>
+        </div>
       </footer>
     </article>
   )

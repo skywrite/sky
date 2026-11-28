@@ -16,6 +16,7 @@ import { DayView, threadsChanged, useThreads } from './day/day.tsx'
 import type { ChatCloseNotice } from './day/dayChatClose.tsx'
 import { DayFilesMain, filesRouteOf, shortLabel } from './day/dayFiles.tsx'
 import { useItemHelpChat } from './day/dayItemHelp.tsx'
+import { CatchUpDialog } from './day/review/CatchUpDialog.tsx'
 import { DayReviewDialog, useReviewPrompt } from './day/review/dayReview.tsx'
 import { useDay } from './day/useDay.ts'
 import { DocView, explorerFileOf, fileHref, Tree } from './explorer/explorer.tsx'
@@ -118,14 +119,27 @@ function Canvas() {
   const [daysOpen, setDaysOpen] = useState(false)
   const reviewParam = new URLSearchParams(search).get('review')
   const reviewDay = reviewParam && /^\d{4}-\d{2}-\d{2}$/.test(reviewParam) ? reviewParam : null
+  const catchUpOpen = new URLSearchParams(search).get('catchup') === '1'
   const openReview = (day: string, replace = false) => {
     const query = new URLSearchParams(search)
+    query.delete('catchup')
     query.set('review', day)
     go(`${path}?${query}`, replace)
   }
   const closeReview = () => {
     const query = new URLSearchParams(search)
     query.delete('review')
+    go(`${path}${query.size ? `?${query}` : ''}`, true)
+  }
+  const openCatchUp = () => {
+    const query = new URLSearchParams(search)
+    query.delete('review')
+    query.set('catchup', '1')
+    go(`${path}?${query}`)
+  }
+  const closeCatchUp = () => {
+    const query = new URLSearchParams(search)
+    query.delete('catchup')
     go(`${path}${query.size ? `?${query}` : ''}`, true)
   }
   // The address holds a review the person opened or acted in; until then the prompt shows it in every tab.
@@ -827,6 +841,7 @@ function Canvas() {
         ) : (
           <DayView
             onReview={openReview}
+            onCatchUp={openCatchUp}
             onOpenDays={narrow ? () => setDaysOpen(true) : undefined}
             trackingDate={dayYmd}
             search={search}
@@ -905,7 +920,7 @@ function Canvas() {
         todayActive={todayActive}
         {...dayNav}
       />
-      {shownReview && (
+      {shownReview && !catchUpOpen && (
         <DayReviewDialog
           key={shownReview}
           day={shownReview}
@@ -918,6 +933,16 @@ function Canvas() {
           onChanged={dayChanged}
           navigate={navigate}
           onImportMeeting={queue.take}
+        />
+      )}
+      {catchUpOpen && (
+        <CatchUpDialog
+          onClose={closeCatchUp}
+          onChanged={dayChanged}
+          navigate={navigate}
+          onImportMeeting={queue.take}
+          onImportFiles={queue.take}
+          onDebriefMeeting={helpWithItem}
         />
       )}
       <ImportDialog

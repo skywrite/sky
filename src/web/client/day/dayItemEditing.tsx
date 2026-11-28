@@ -105,7 +105,7 @@ export function DayItemEditing({
   const ymd = day?.day.ymd ?? ''
   const currentDay = useRef(ymd)
   currentDay.current = ymd
-  const readOnly = Boolean(day?.record.summarized || !day?.day.dayRelativePath)
+  const readOnly = Boolean((day?.record.summarized && !day.allowSummarizedEdits) || !day?.day.dayRelativePath)
   useEffect(() => {
     setDraft(null)
     setError(null)

@@ -43,6 +43,44 @@
   overflow-wrap: anywhere;
 }
 
+.sky-summary-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+  padding: 14px 18px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+}
+
+.sky-summary-stale-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sky-summary-stale-copy strong {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--sky-text);
+}
+
+.sky-summary-stale-copy span {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+.sky-summary-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
 .sky-summary-opening {
   position: relative;
   isolation: isolate;

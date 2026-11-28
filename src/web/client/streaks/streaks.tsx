@@ -43,7 +43,7 @@ function completion(actions: StreaksActions, streak: StreakView, date: string) {
 }
 
 function dayWritable(report: StreakReport, date: string): boolean {
-  return date <= report.today && report.days.some((day) => day.date === date && !day.summarized)
+  return date <= report.today && report.days.some((day) => day.date === date && (day.editable ?? !day.summarized))
 }
 
 function ambiguousStreak(report: StreakReport, streak: StreakView): boolean {

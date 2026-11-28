@@ -103,6 +103,9 @@ export interface DayData {
   summary?: DaySummary | null
   /** The calendar day before the planning day, which today's page offers for review; null without a day file */
   yesterday?: { ymd: string; reviewed: boolean } | null
+  allowSummarizedEdits?: boolean
+  canRefreshSummary?: boolean
+  catchUp?: { days: string[] } | null
 }
 
 /** One bullet from the day file: a plan, a promise, or a thing done. */
@@ -1508,9 +1511,11 @@ export function DayView({
   onDismissKept = () => {},
   onStarted = () => {},
   onReview,
+  onCatchUp,
   onOpenDays,
 }: {
   onReview?: (day: string) => void
+  onCatchUp?: () => void
   /** On a phone, the date opens the other days and weeks */
   onOpenDays?: () => void
   trackingDate?: string | null
@@ -1590,6 +1595,28 @@ export function DayView({
     document.title = `sky · ${dateTitle}${modeTitle ? ` · ${modeTitle}` : ''}`
   }, [dateTitle, modeTitle])
   const summarized = view?.record.summarized ?? false
+  const locked = summarized && !(view?.allowSummarizedEdits === true)
+  const [refreshingSummary, setRefreshingSummary] = useState(false)
+  const [refreshSummaryError, setRefreshSummaryError] = useState<string | null>(null)
+  useEffect(() => {
+    setRefreshingSummary(false)
+    setRefreshSummaryError(null)
+  }, [ymd])
+  const refreshSummary = async () => {
+    if (!view || refreshingSummary) return
+    setRefreshingSummary(true)
+    setRefreshSummaryError(null)
+    try {
+      const response = await fetch(`/day/${view.day.ymd}/summary/refresh`, { method: 'POST' })
+      const body = (await response.json().catch(() => ({}))) as DayData & { error?: string }
+      if (!response.ok) throw new Error(body.error ?? 'Could not refresh this summary. Try again.')
+      setView(body)
+    } catch (error) {
+      setRefreshSummaryError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRefreshingSummary(false)
+    }
+  }
   // The day waiting to be started shows on two pages: the open day's (a whisper at night, a block
   // from 4 am) and its own, beside the count. Pressing Start runs day:start as the week page does.
   const due = view?.due ?? null
@@ -1600,7 +1627,7 @@ export function DayView({
   const startDue = () => {
     if (due) void starting.run(due.ymd)
   }
-  const checkOff = useCheckOff(view?.day.ymd ?? '', setView, summarized)
+  const checkOff = useCheckOff(view?.day.ymd ?? '', setView, locked)
   const planning = useDayPlanning(view, setView, checkOff.dismissUndo, checkOff.undo)
   const organize = useDayOrganizing(
     view,
@@ -1654,7 +1681,16 @@ export function DayView({
       : null
   })()
 
-  const recordStatus = (summarized || totalTasks > 0 || waitingOwnPage || review) && (
+  const catchUpDays = view?.catchUp?.days ?? null
+  const showCatchUp = Boolean(
+    view &&
+    onCatchUp &&
+    catchUpDays &&
+    catchUpDays.length >= 2 &&
+    view.day.ymd === (view.planningToday ?? view.today.ymd),
+  )
+
+  const recordStatus = (summarized || totalTasks > 0 || waitingOwnPage || review || showCatchUp) && (
     <div className="sky-day-statusline">
       {waitingOwnPage && (
         <>
@@ -1684,26 +1720,43 @@ export function DayView({
           )}
         </>
       )}
-      {review && (
+      {showCatchUp && catchUpDays ? (
         <>
           {(summarized || totalTasks > 0 || waitingOwnPage) && <span aria-hidden="true">·</span>}
           <span className="sky-day-review">
-            {!review.reviewed && (
-              <>
-                <span>{review.words}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
+            <span>{catchUpDays.length} days not reviewed</span>
+            <span aria-hidden="true">·</span>
             <UnstyledButton
               className="sky-day-review-link"
-              aria-label={review.reviewed ? undefined : review.name}
-              title={review.reviewed ? undefined : review.name}
-              onClick={() => onReview?.(review.day)}
+              aria-label={`Catch up on ${catchUpDays.length} days`}
+              onClick={() => onCatchUp?.()}
             >
-              {review.reviewed ? 'Open review' : 'Review'}
+              Catch up
             </UnstyledButton>
           </span>
         </>
+      ) : (
+        review && (
+          <>
+            {(summarized || totalTasks > 0 || waitingOwnPage) && <span aria-hidden="true">·</span>}
+            <span className="sky-day-review">
+              {!review.reviewed && (
+                <>
+                  <span>{review.words}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              <UnstyledButton
+                className="sky-day-review-link"
+                aria-label={review.reviewed ? undefined : review.name}
+                title={review.reviewed ? undefined : review.name}
+                onClick={() => onReview?.(review.day)}
+              >
+                {review.reviewed ? 'Open review' : 'Review'}
+              </UnstyledButton>
+            </span>
+          </>
+        )
       )}
     </div>
   )
@@ -1828,7 +1881,14 @@ export function DayView({
               </div>
             )}
             {showingSummary && view?.summary ? (
-              <DaySummaryView summary={view.summary} weekday={new PlainDate(view.day.ymd).dayLong} />
+              <DaySummaryView
+                summary={view.summary}
+                weekday={new PlainDate(view.day.ymd).dayLong}
+                canRefresh={Boolean(view.canRefreshSummary)}
+                refreshing={refreshingSummary}
+                refreshError={refreshSummaryError}
+                onRefresh={() => void refreshSummary()}
+              />
             ) : (
               <div className="sky-col">
                 {record && (
@@ -1872,9 +1932,9 @@ export function DayView({
                       {!organize.active && planning.composer('reminders')}
                     </ReminderCard>
 
-                    <DayStreaks ymd={view!.day.ymd} onNavigate={navigate} summarized={summarized} />
+                    <DayStreaks ymd={view!.day.ymd} onNavigate={navigate} summarized={locked} />
 
-                    <DayTracking date={view!.day.ymd} readOnly={summarized} navigate={navigate} />
+                    <DayTracking date={view!.day.ymd} readOnly={locked} navigate={navigate} />
 
                     {record.meetings.length > 0 && (
                       <Block head="Meetings" mini={String(record.meetings.length)}>
