@@ -113,6 +113,24 @@ export default class DecisionDocument extends Document {
     return !this.decided && !this.inForce
   }
 
+  /** The one action that puts a made call in motion, in the person's words; absent when deciding it was the action */
+  get firstStep(): string | undefined {
+    const value = this.yaml['firstStep']
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined
+  }
+
+  /** When the first step was done: the decision is in motion */
+  get actioned(): ZonedDateTime | undefined {
+    const value = this.yaml['actioned']
+    if (!value) return undefined
+    return DecisionDocument.parseZonedDateTime(value)
+  }
+
+  /** A made call whose first step is not done yet */
+  get awaitingFirstStep(): boolean {
+    return !this.isPending && this.firstStep !== undefined && !this.actioned
+  }
+
   /**
    * Parse a ZonedDateTime from YAML value
    * Supports formats like:
@@ -187,6 +205,8 @@ export default class DecisionDocument extends Document {
     decided?: ZonedDateTime
     /** The made decision still binds what the person does */
     inForce?: boolean
+    /** The one action that puts the made call in motion */
+    firstStep?: string
     tags?: string | TagSet
     rel?: string[]
   }): DecisionDocument {
@@ -202,6 +222,7 @@ export default class DecisionDocument extends Document {
       decided: input.decided ? DecisionDocument.formatZonedDateTime(input.decided) : null,
       // Written only when set, so an ordinary decision carries no flag to misread
       ...(input.inForce ? { [DecisionDocument.IN_FORCE_FLAG]: true } : {}),
+      ...(input.firstStep?.trim() ? { firstStep: input.firstStep.trim() } : {}),
       created: null, // placeholder, filled by ensureCreatedUpdated
       updated: null, // placeholder, filled by ensureCreatedUpdated
       rel: input.rel && input.rel.length > 0 ? input.rel : null,
@@ -283,6 +304,29 @@ ${outcome}
     const doc = this.clone()
     doc._yaml['decided'] = DecisionDocument.formatZonedDateTime(decided)
     return doc.ensureUpdated() as DecisionDocument
+  }
+
+  /** The first step was done at `at`: the decision is actioned. The date sits after the step it belongs to. */
+  markActioned(at: ZonedDateTime): DecisionDocument {
+    const doc = this.clone()
+    const after = 'firstStep' in doc._yaml ? 'firstStep' : 'decided'
+    const ordered: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(doc._yaml)) {
+      if (key === 'actioned') continue
+      ordered[key] = value
+      if (key === after) ordered['actioned'] = DecisionDocument.formatZonedDateTime(at)
+    }
+    if (!('actioned' in ordered)) ordered['actioned'] = DecisionDocument.formatZonedDateTime(at)
+    for (const key of Object.keys(doc._yaml)) delete doc._yaml[key]
+    Object.assign(doc._yaml, ordered)
+    return doc.updateYaml({ updated: at.plainDateTime.plainDate.ymd }) as DecisionDocument
+  }
+
+  /** The first step was opened again: the decision is no longer actioned. */
+  reopenFirstStep(): DecisionDocument {
+    const doc = this.clone()
+    delete doc._yaml['actioned']
+    return doc
   }
 
   /**

@@ -19,6 +19,8 @@ export interface DecisionCreate {
   /** What was decided; absent for a decision that is still open */
   decision?: string
   inForce: boolean
+  /** The one action that puts the call in motion; it goes on today's to-dos, linked to the decision */
+  firstStep?: string
   /** "YYYY-MM-DD", when it was made on an earlier day */
   when?: string
   /** "YYYY-MM-DD", the day an open decision should be made by */

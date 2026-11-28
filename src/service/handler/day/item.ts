@@ -10,10 +10,12 @@
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { Hono, type MiddlewareHandler } from 'hono'
+import { decisionOfStep, markFirstStep } from '#commands/all/decisions/lib/firstStep.ts'
 import { setMostImportantComplete } from '#lib/mostImportant/store.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import { updateWorkstreamDay, workstreamDayReference, workstreamDayRemoval } from '#lib/workstreams/day.ts'
 import { writeTextFile } from '#shared/fs/mod.ts'
+import { logger } from '#shared/log.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { createItemCategoryRoutes } from './category.ts'
 import { createDictationRoutes } from './dictation.ts'
@@ -27,6 +29,7 @@ import { createPlanningRoutes } from './planning.ts'
 import { createRowActions } from './rowActions.ts'
 
 type ItemAddress = Record<string, unknown> & { list: string; raw: string }
+const logFirstStep = logger('day.first-step')
 
 function isItemAddress(body: Record<string, unknown> | null): body is ItemAddress {
   return body !== null && typeof body.list === 'string' && typeof body.raw === 'string'
@@ -87,6 +90,22 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
       await rollback()
       throw error
     }
+    // A decision's first step: checking it off marks the decision actioned, and opening it again takes that back.
+    const decision = decisionOfStep(body.raw)
+    if (decision)
+      await markFirstStep({
+        name: decision,
+        done: body.done,
+        day: day.ymd,
+        list: body.list,
+        decisionsDir: path.join(options.markdownBaseDir, 'decisions'),
+        timeDir: options.timeDir,
+      }).catch((error) =>
+        logFirstStep.warn('Could not update the decision behind a first step {name}: {error}', {
+          name: decision,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
     return c.json(await options.view(day.ymd))
   })
 

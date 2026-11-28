@@ -33,6 +33,10 @@ const params = {
     'Pass true when the made decision keeps binding what the person does — a rule, a freeze, a quit ("no X until Y") — instead of being carried out once. It lands in in-force/ and stays in view in every chat until it ends or is retired. Needs `decision`; say what ends it, if anything, in the decision text.',
     { default: false },
   ),
+  firstStep: Flag.string(
+    "The one action that puts a made call in motion, starting with a verb. It goes on today's to-dos as a link to the decision, and the decision counts as actioned once that to-do is checked off. Only with `decision`; omit when deciding it was the whole of it.",
+    { optional: true },
+  ),
   when: Flag.string(
     'When the decision was actually made (or, for an open one, first came up), if that was not just now: "YYYY-MM-DD HH:MM", or "YYYY-MM-DD" when the notebook shows no time. For anything decided before today, find the moment in the notebook first (journal entries, chats, day files) and pass it; never leave an older decision dated today. The document is dated, filed and logged on that day.',
     { short: 'w', optional: true },
@@ -187,6 +191,7 @@ export default class DecisionsCreateTask extends Command {
         target,
         decision,
         inForce: args.inForce,
+        firstStep: args.firstStep?.trim() || undefined,
         tags: enriched.tags,
         rel: enriched.rel,
         now,

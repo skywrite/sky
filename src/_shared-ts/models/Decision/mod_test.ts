@@ -345,6 +345,32 @@ test(`DecisionDocument.create() stamps created/updated from the identified date`
   })
 })
 
+test(`DecisionDocument - a first step, actioned once it is done and open again when undone`, () => {
+  const decided = new ZonedDateTime('2026-03-05 09:15', 'America/Chicago')
+  const d = DecisionDocument.create({
+    name: 'Ship-Widget',
+    decision: 'Ship it.',
+    decided,
+    firstStep: ' Tell the team ',
+  })
+  const actioned = d.markActioned(new ZonedDateTime('2026-03-06 16:40', 'America/Chicago'))
+  assert({
+    given: 'a made call with a first step, then that step done, then undone',
+    should: 'wait on the step, record when it was done right after it, and wait again once it is undone',
+    actual: [
+      d.firstStep,
+      d.awaitingFirstStep,
+      actioned.actioned?.date,
+      actioned.awaitingFirstStep,
+      /\nfirstStep: Tell the team\nactioned: 2026-03-06/.test(actioned.toMarkdown()),
+      actioned.reopenFirstStep().awaitingFirstStep,
+      DecisionDocument.create({ name: 'Keep-It', decision: 'Keep it.', decided }).awaitingFirstStep,
+      DecisionDocument.create({ name: 'Open-One', firstStep: 'Ask Jane' }).awaitingFirstStep,
+    ],
+    expected: ['Tell the team', true, '2026-03-06', false, true, true, false, false],
+  })
+})
+
 test(`DecisionDocument.create() with a made call is born decided`, () => {
   const given = 'Create Decision carrying the decision text and decided time'
   const when = new ZonedDateTime('2026-03-05 09:15', 'America/Chicago')

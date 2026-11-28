@@ -260,6 +260,45 @@ test(
   },
 )
 
+test(
+  {
+    name: 'day route - checking off a decision’s first step marks the decision actioned, and unchecking takes it back',
+  },
+  async () => {
+    const base = await notebookWithOneChat()
+    const file = path.join(base, 'time', dayFile(TODAY))
+    const step = '[Tell the team](/future/decisions/Ship-Widget)'
+    await writeFile(file, TOGGLE_DAY_MD.replace('- File the expense report', `- ${step}`))
+    const decision = path.join(base, 'decisions', '2026', 'decided', '01', 'Ship-Widget.md')
+    await mkdir(path.dirname(decision), { recursive: true })
+    await writeFile(
+      decision,
+      '---\nname: Ship-Widget\nsummary: Ship the widget\nidentified: 2026-01-20 09:00-06:00[America/Chicago]\n' +
+        'decided: 2026-01-26 09:00-06:00[America/Chicago]\nfirstStep: Tell the team\ncreated: 2026-01-20\n' +
+        'updated: 2026-01-26\n---\n\n# Ship the widget\n',
+    )
+    const app = createDayRoutes({ markdownBaseDir: base, timeDir: path.join(base, 'time'), today: () => TODAY })
+
+    const done = await toggleRequest(app, { list: 'Professional Todos', raw: step, done: true })
+    const actioned = await readFile(decision, 'utf8')
+    const dayAfter = await readFile(file, 'utf8')
+    const undone = await toggleRequest(app, { list: 'Professional Todos', raw: `~~${step}~~`, done: false })
+
+    assert({
+      given: 'a to-do that is a decision’s first step, checked off and then unchecked',
+      should: 'mark the decision actioned on that day with a line in the day file, and take both back when unchecked',
+      actual: {
+        statuses: [done.status, undone.status],
+        actioned: /\nfirstStep: Tell the team\nactioned: 2026-01-27 /.test(actioned),
+        logged: /- \d{1,2}:\d{2} > decisions\/Ship-Widget -> Actioned \| Ship the widget/.test(dayAfter),
+        reopened: (await readFile(decision, 'utf8')).includes('actioned:'),
+        unlogged: (await readFile(file, 'utf8')).includes('-> Actioned'),
+      },
+      expected: { statuses: [200, 200], actioned: true, logged: true, reopened: false, unlogged: false },
+    })
+  },
+)
+
 test({ name: 'day route - a timed commitment strikes with its time outside the marks' }, async () => {
   const base = await notebookWithOneChat()
   const file = path.join(base, 'time', dayFile(TODAY))

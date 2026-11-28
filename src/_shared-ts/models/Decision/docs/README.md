@@ -1,6 +1,6 @@
 ---
 created: 2026-11-22
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # Decisions — pending, in force, decided
@@ -21,6 +21,20 @@ Until 2026-11-26 the folder, the date and the command said "resolved", and the d
 `Resolved` for a call that settled an open decision, `Decided` for one written down already made.
 "Resolved" was picked in January 2026, most likely because `decisions:decide` read awkwardly as a command.
 Keep one word; a second one for the same event makes summaries and searches read as two different things.
+
+## From decided to actioned
+
+A made call can name its first step: the one action that puts it in motion, kept as `firstStep:`.
+The step goes on the day's to-dos as a link to the decision's page, `[step](/future/decisions/<name>)`.
+Checking it off there marks the decision actioned: an `actioned:` date, and `-> Actioned |` on that day.
+Opening the to-do again takes both back.
+A decision where deciding was the action has no first step, and stays at Decided.
+
+Actioned means started, not finished.
+Work that takes more than one step belongs to whatever tracks that work.
+Workstreams and projects are not ready for that yet, so later steps are ordinary to-dos for now.
+The words in a decision's day lines, in order: Identified, Decided, Actioned, Archived.
+Code: `commands/all/decisions/lib/firstStep.ts`, called from the day page's checkbox route (`service/handler/day/item.ts`).
 
 ## A made call stays in view for 30 days
 

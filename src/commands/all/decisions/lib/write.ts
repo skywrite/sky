@@ -13,6 +13,7 @@ import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
 import type TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate, PlainDateTime, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { firstStepTodo } from './firstStep.ts'
 
 export class SlugCollisionError extends Error {}
 
@@ -68,6 +69,11 @@ export interface WriteDecisionInput {
    * Means nothing without `decision`.
    */
   inForce?: boolean
+  /**
+   * The one action that puts the made call in motion. It is kept on the decision and goes on the day's to-dos as a
+   * link to the decision; checking it off there marks the decision actioned. Means nothing without `decision`.
+   */
+  firstStep?: string
   /**
    * More of the record, as Markdown sections starting at `## `: options
    * weighed, what is expected, rules set ahead of time. Written between
@@ -143,6 +149,7 @@ export async function writeDecision(
     decision: madeCall,
     decided: madeCall ? now : undefined,
     inForce,
+    firstStep: madeCall ? input.firstStep?.trim() || undefined : undefined,
     tags: input.tags,
     rel: input.rel,
   })
@@ -170,6 +177,25 @@ export async function writeDecision(
     )
   } catch (err) {
     dayItemWarning = (err as Error).message
+  }
+  // The first step goes on the day the decision is written, as a link back to it.
+  const step = madeCall ? input.firstStep?.trim() : undefined
+  if (step) {
+    const todos = input.category.endsWith(' Complete')
+      ? input.category.replace(/ Complete$/, ' Todos')
+      : `${input.category} Todos`
+    try {
+      await writeDayItems(
+        input.recorded ?? now.plainDateTime.plainDate,
+        todos,
+        firstStepTodo(step, input.name),
+        dirs.timeDir ? { timeDir: dirs.timeDir } : {},
+      )
+    } catch (err) {
+      dayItemWarning = [dayItemWarning, `The first step was not put on the day: ${(err as Error).message}`]
+        .filter(Boolean)
+        .join(' ')
+    }
   }
 
   return { file, markdown, dayItem, dayItemWarning }
