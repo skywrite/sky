@@ -390,7 +390,7 @@ function ExperimentalPane({ data, change }: { data: SettingsData; change: Return
   )
 }
 
-function NotebookPane({ data, change }: { data: SettingsData; change: ReturnType<typeof useSettings>['change'] }) {
+function FilesFoldersPane({ data, change }: { data: SettingsData; change: ReturnType<typeof useSettings>['change'] }) {
   const { notebook } = data
   return (
     <>
@@ -450,7 +450,6 @@ function NotebookPane({ data, change }: { data: SettingsData; change: ReturnType
           {mono(notebook.inputDir)}
         </Row>
       </Block>
-      <RemindersSettings reminders={data.reminders ?? { autoRollover: true, expireDays: 3 }} change={change} />
     </>
   )
 }
@@ -608,10 +607,7 @@ export function SettingsMain({
           ) : section === 'models' ? (
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
           ) : section === 'about-me' ? (
-            <>
-              {data && <DayReviewSettings dayReview={data.dayReview} change={change} />}
-              <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
-            </>
+            <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
           ) : (
             data &&
             (section === 'experimental' ? (
@@ -632,8 +628,12 @@ export function SettingsMain({
               <ExtensionsPane path={path} navigate={navigate} />
             ) : section === 'connections' ? (
               <ConnectionsPane navigate={navigate} />
-            ) : section === 'notebook' ? (
-              <NotebookPane data={data} change={change} />
+            ) : section === 'files-folders' ? (
+              <FilesFoldersPane data={data} change={change} />
+            ) : section === 'day-review' ? (
+              <DayReviewSettings dayReview={data.dayReview} change={change} />
+            ) : section === 'reminders' ? (
+              <RemindersSettings reminders={data.reminders ?? { autoRollover: true, expireDays: 3 }} change={change} />
             ) : section === 'advanced' ? (
               <AdvancedPane data={data} />
             ) : (

@@ -219,13 +219,13 @@ export function CatchUpDialog({
           <div className="sky-review-empty">
             <div>
               <h3>Multi-day Catch-Up is turned off</h3>
-              <p>Turn it on under Settings → Me → About me → Catch-up &amp; closed days.</p>
+              <p>Turn it on under Settings → Notebook → Day review &amp; catch-up.</p>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => {
                   onClose()
-                  navigate('/settings/me')
+                  navigate('/settings/notebook/day-review')
                 }}
               >
                 Open Settings

@@ -4,6 +4,7 @@ import { SETTINGS_PAGES, settingsHref, type SettingsGroup, type SettingsSection 
 const GROUPS: Array<{ label: SettingsGroup; pages: SettingsSection[] }> = [
   { label: 'Me', pages: ['about-me', 'writing-voice'] },
   { label: 'AI', pages: ['models', 'speech', 'prompts'] },
+  { label: 'Notebook', pages: ['files-folders', 'day-review', 'reminders'] },
 ]
 
 export function SettingsNav({
@@ -13,7 +14,7 @@ export function SettingsNav({
   section: SettingsSection | null
   navigate: (path: string) => void
 }) {
-  const [open, setOpen] = useState({ Me: true, AI: true })
+  const [open, setOpen] = useState({ Me: true, AI: true, Notebook: true })
   const group = section ? SETTINGS_PAGES[section].group : null
   useEffect(() => {
     if (group) setOpen((current) => ({ ...current, [group]: true }))
@@ -81,7 +82,6 @@ export function SettingsNav({
         {page('connections')}
         {page('browser-automation')}
         {page('extensions')}
-        {page('notebook')}
       </div>
       <div className="sky-settings-footer">
         {page('advanced')}

@@ -53,11 +53,23 @@ export const SETTINGS_PAGES = {
     group: null,
     description: 'Add-ons that bring more services and tools into Sky.',
   },
-  notebook: {
-    label: 'Notebook',
-    href: '/settings/notebook',
-    group: null,
-    description: 'Your notes, files, and the tools you use with them.',
+  'files-folders': {
+    label: 'Files & folders',
+    href: '/settings/notebook/files-folders',
+    group: 'Notebook',
+    description: 'Where your notes and attachments live, your editor, and where saved items open.',
+  },
+  'day-review': {
+    label: 'Day review & catch-up',
+    href: '/settings/notebook/day-review',
+    group: 'Notebook',
+    description: 'When Sky offers yesterday’s review, and optional recovery tools for travel and busy weeks.',
+  },
+  reminders: {
+    label: 'Reminders',
+    href: '/settings/notebook/reminders',
+    group: 'Notebook',
+    description: 'Keep unfinished reminders moving forward and drop stale ones automatically.',
   },
   advanced: {
     label: 'Advanced',
@@ -80,7 +92,7 @@ export const SETTINGS_PAGES = {
 } as const
 
 export type SettingsSection = keyof typeof SETTINGS_PAGES
-export type SettingsGroup = 'Me' | 'AI'
+export type SettingsGroup = 'Me' | 'AI' | 'Notebook'
 
 export const SPEECH_PAGES = [
   {
@@ -132,6 +144,7 @@ export function settingsSectionOf(path: string): SettingsSection | null {
       return id as SettingsSection
   }
   if (clean === '/settings/ai' || clean === '/settings/decisions' || clean === '/settings/ai/decisions') return 'models'
+  if (clean === '/settings/notebook') return 'files-folders'
   if (clean === '/settings/credentials/typesafe') return 'connections'
   if (clean === '/settings/credentials' || clean.startsWith('/settings/credentials/')) return 'browser-automation'
   if (clean === '/settings/appearance') return 'appearance'

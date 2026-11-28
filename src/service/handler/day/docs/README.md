@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -295,7 +295,7 @@ height cap. See [2026-09-05 — larger type without clipped tasks](2026-09-05-la
 ## Reviewing a previous day
 
 An OS input monitor offers the last notebook day's review after returning from five idle hours across a calendar date.
-Settings → Me → About me changes the idle hours live; zero disables automatic prompts.
+Settings → Notebook → Day review & catch-up changes the idle hours live; zero disables automatic prompts.
 Browser polls are not activity, and service downtime alone is not evidence of sleep.
 Time asleep counts as away: the idle timer does not count it and a closed Mac wakes itself every few minutes,
 so only input made after the last wake moves the last-input time

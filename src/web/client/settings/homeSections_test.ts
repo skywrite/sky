@@ -26,4 +26,16 @@ test('every Settings home row opens the page it names', () => {
     actual: homeRowHref('appearance', SETTINGS_PAGES.appearance.href),
     expected: '/settings/appearance',
   })
+  assert({
+    given: 'Notebook section routes and the legacy /settings/notebook alias',
+    should:
+      'map /settings/notebook and /settings/notebook/files-folders to Files & folders, and each child to its own page',
+    actual: [
+      settingsSectionOf('/settings/notebook'),
+      settingsSectionOf('/settings/notebook/files-folders'),
+      settingsSectionOf('/settings/notebook/day-review'),
+      settingsSectionOf('/settings/notebook/reminders'),
+    ],
+    expected: ['files-folders', 'files-folders', 'day-review', 'reminders'],
+  })
 })

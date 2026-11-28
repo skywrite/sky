@@ -415,56 +415,11 @@ test(
           'https://example.com/about',
         ],
       })
-      const idleHours = page.getByLabel('Idle hours', { exact: true })
-      await idleHours.fill('2.5')
-      await page.getByRole('button', { name: 'Save day review settings', exact: true }).click()
-      await page.getByText('Saved', { exact: true }).waitFor()
-      await page.reload()
-      await idleHours.waitFor()
       assert({
-        given: 'a changed idle preference',
-        should: 'save and reload it under Me with all recovery toggles off by default',
-        actual: [await idleHours.inputValue(), settings.dayReview],
-        expected: [
-          '2.5',
-          {
-            idleHours: 2.5,
-            autoRefreshSummaries: false,
-            autoCloseDays: false,
-            autoCloseAfterDays: 2,
-            meetingExpireDays: 0,
-            multiDayCatchUp: false,
-          },
-        ],
-      })
-      await page.getByLabel('Multi-day Catch-Up', { exact: true }).getByText('On', { exact: true }).click()
-      await page.getByLabel('Expire unfiled meetings', { exact: true }).getByText('On', { exact: true }).click()
-      await page.getByLabel('Unfiled meeting expiry days', { exact: true }).waitFor({ state: 'visible' })
-      await page.getByLabel('Refreshable closed days', { exact: true }).getByText('On', { exact: true }).click()
-      await page.getByLabel('Auto-close untouched days', { exact: true }).getByText('On', { exact: true }).click()
-      await page.getByLabel('Auto-close after days', { exact: true }).waitFor({ state: 'visible' })
-      await page.reload()
-      await idleHours.waitFor()
-      assert({
-        given: 'all four catch-up and closed-day settings enabled under Me',
-        should: 'persist every toggle and show default day thresholds across reloads',
-        actual: [
-          settings.dayReview,
-          await page.getByLabel('Unfiled meeting expiry days', { exact: true }).inputValue(),
-          await page.getByLabel('Auto-close after days', { exact: true }).inputValue(),
-        ],
-        expected: [
-          {
-            idleHours: 2.5,
-            autoRefreshSummaries: true,
-            autoCloseDays: true,
-            autoCloseAfterDays: 2,
-            meetingExpireDays: 7,
-            multiDayCatchUp: true,
-          },
-          '7',
-          '2',
-        ],
+        given: 'About me after Day review moved to Notebook',
+        should: 'keep About me focused on the profile without day review controls',
+        actual: await page.getByLabel('Idle hours', { exact: true }).count(),
+        expected: 0,
       })
       await capture('about-me-light')
       await page.getByLabel('Profile link 1', { exact: true }).scrollIntoViewIfNeeded()
@@ -500,7 +455,10 @@ test(
         ['/settings/ai/transcription', 'File transcription'],
         ['/settings/prompts', 'Prompts'],
         ['/settings/connections', 'Connections'],
-        ['/settings/notebook', 'Notebook'],
+        ['/settings/notebook', 'Files & folders'],
+        ['/settings/notebook/files-folders', 'Files & folders'],
+        ['/settings/notebook/day-review', 'Day review & catch-up'],
+        ['/settings/notebook/reminders', 'Reminders'],
         ['/settings/advanced', 'Advanced'],
         ['/settings/experimental', 'Experimental'],
         ['/settings/about', 'About Sky'],
@@ -514,7 +472,8 @@ test(
         } else {
           await page.getByRole('heading', { name: title, exact: true }).waitFor()
         }
-        if (route === '/settings/notebook') {
+        if (route === '/settings/notebook/files-folders') {
+          await page.waitForFunction(() => document.title === 'sky · Files & folders')
           const openSavedControl = page.locator('[aria-label="Open saved items in"]')
           await openSavedControl.locator('input[value="browser"]:checked').waitFor({ state: 'attached' })
           const savedChoice = page.waitForResponse(
@@ -525,12 +484,7 @@ test(
           )
           await openSavedControl.getByText('Code', { exact: true }).click()
           await savedChoice
-          const expireDays = page.getByLabel('Expire days', { exact: true })
-          await expireDays.fill('5')
-          await page.getByRole('button', { name: 'Save reminder settings', exact: true }).click()
-          await page.getByText('Saved', { exact: true }).waitFor()
           await page.reload()
-          await expireDays.waitFor()
           await openSavedControl.locator('input[value="code"]:checked').waitFor({ state: 'attached' })
           const savedNone = page.waitForResponse(
             (response) =>
@@ -541,10 +495,79 @@ test(
           await openSavedControl.getByText('None', { exact: true }).click()
           await savedNone
           assert({
-            given: 'updated openSavedIn and reminder expiry days under Notebook settings',
-            should: 'save and reload both preferences',
-            actual: [await expireDays.inputValue(), settings.reminders, settings.notebook.openSavedIn],
-            expected: ['5', { autoRollover: true, expireDays: 5 }, 'none'],
+            given: 'updated openSavedIn under Notebook -> Files & folders',
+            should: 'save and reload the preference',
+            actual: settings.notebook.openSavedIn,
+            expected: 'none',
+          })
+        }
+        if (route === '/settings/notebook/day-review') {
+          await page.waitForFunction(() => document.title === 'sky · Day review & catch-up')
+          const idleHours = page.getByLabel('Idle hours', { exact: true })
+          await idleHours.fill('2.5')
+          await page.getByRole('button', { name: 'Save day review settings', exact: true }).click()
+          await page.getByText('Saved', { exact: true }).waitFor()
+          await page.reload()
+          await idleHours.waitFor()
+          assert({
+            given: 'a changed idle preference under Notebook -> Day review & catch-up',
+            should: 'save and reload it with all recovery toggles off by default',
+            actual: [await idleHours.inputValue(), settings.dayReview],
+            expected: [
+              '2.5',
+              {
+                idleHours: 2.5,
+                autoRefreshSummaries: false,
+                autoCloseDays: false,
+                autoCloseAfterDays: 2,
+                meetingExpireDays: 0,
+                multiDayCatchUp: false,
+              },
+            ],
+          })
+          await page.getByLabel('Multi-day Catch-Up', { exact: true }).getByText('On', { exact: true }).click()
+          await page.getByLabel('Expire unfiled meetings', { exact: true }).getByText('On', { exact: true }).click()
+          await page.getByLabel('Unfiled meeting expiry days', { exact: true }).waitFor({ state: 'visible' })
+          await page.getByLabel('Refreshable closed days', { exact: true }).getByText('On', { exact: true }).click()
+          await page.getByLabel('Auto-close untouched days', { exact: true }).getByText('On', { exact: true }).click()
+          await page.getByLabel('Auto-close after days', { exact: true }).waitFor({ state: 'visible' })
+          await page.reload()
+          await idleHours.waitFor()
+          assert({
+            given: 'all four catch-up and closed-day settings enabled under Notebook -> Day review & catch-up',
+            should: 'persist every toggle and show default day thresholds across reloads',
+            actual: [
+              settings.dayReview,
+              await page.getByLabel('Unfiled meeting expiry days', { exact: true }).inputValue(),
+              await page.getByLabel('Auto-close after days', { exact: true }).inputValue(),
+            ],
+            expected: [
+              {
+                idleHours: 2.5,
+                autoRefreshSummaries: true,
+                autoCloseDays: true,
+                autoCloseAfterDays: 2,
+                meetingExpireDays: 7,
+                multiDayCatchUp: true,
+              },
+              '7',
+              '2',
+            ],
+          })
+        }
+        if (route === '/settings/notebook/reminders') {
+          await page.waitForFunction(() => document.title === 'sky · Reminders')
+          const expireDays = page.getByLabel('Expire days', { exact: true })
+          await expireDays.fill('5')
+          await page.getByRole('button', { name: 'Save reminder settings', exact: true }).click()
+          await page.getByText('Saved', { exact: true }).waitFor()
+          await page.reload()
+          await expireDays.waitFor()
+          assert({
+            given: 'updated reminder expiry days under Notebook -> Reminders',
+            should: 'save and reload the preference',
+            actual: [await expireDays.inputValue(), settings.reminders],
+            expected: ['5', { autoRollover: true, expireDays: 5 }],
           })
         }
         if (route === '/settings/voice') {
