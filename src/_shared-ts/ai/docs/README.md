@@ -95,6 +95,12 @@ both providers are ruled in
 [ChatContext](../../models/Chat/ChatContext/docs/README.md#delivery-is-append-only)
 and its [2026-10-04](../../models/Chat/ChatContext/docs/2026-10-04-admission-by-evidence-and-append-only-delivery.md) note.
 
+`keepWarm.ts` keeps an idle chat's cache: Claude's by sending its last request again with `max_tokens: 0` every 4½
+minutes for 30 minutes, Gemini's (an automatic cache kept for only a few minutes) every minute with the request's own
+settings and one output token for 15 minutes. Each refresh is logged as usage with `:keep-warm` on its source. A chat
+brought back after a restart sends the prompts it sent before (`ChatStore/autosave.ts`). All of it is in the
+[2026-11-28](2026-11-28-follow-up-messages-and-the-cache.md) note.
+
 ## Providers and their keys
 
 - `anthropic`, `openai` and `gemini` read their keys from the OS keychain entries
@@ -216,6 +222,8 @@ Tokens only; the invoice prices them.
 
 ## Notes
 
+- [2026-11-28](2026-11-28-follow-up-messages-and-the-cache.md) — why follow-up messages missed the cache, and the
+  fixes: Claude's and Gemini's caches kept warm between messages, and a restart that sends what the chat sent before.
 - [2026-11-09](2026-11-09-fable-5-2-refuses-a-reopened-chat.md) — Fable 5.2 refuses a reply's reasoning
   once anything sent before it changed, on every account.
   A chat reopened after a restart failed for good; `resolveProfile` now asks the API to drop that reasoning and answer.
