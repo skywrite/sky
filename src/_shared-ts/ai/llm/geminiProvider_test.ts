@@ -2,8 +2,11 @@ import { generateText } from 'ai'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
+import { withShippedConfig } from '#test/shippedConfig.ts'
 import { aiModelByProfile, getProfile, resolveProfile } from '../models.ts'
 import { createGeminiProvider, GEMINI_BASE_URL } from './geminiProvider.ts'
+
+withShippedConfig()
 
 test('createGeminiProvider signs requests with x-goog-api-key and serializes Gemini 4 thinkingLevel', async () => {
   const secrets = new TestSecretsProvider({ 'gemini/main': createSecret('gm-atlas-test-key') })

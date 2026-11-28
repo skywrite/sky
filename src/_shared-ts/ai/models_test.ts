@@ -28,6 +28,7 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
   })
 })
 import { assert, test } from '#test'
+import { withShippedConfig } from '#test/shippedConfig.ts'
 import { forgetKey } from './keychainAuthFetch.ts'
 import { PROVIDER_KEYS } from './llm/providerKeys.ts'
 import {
@@ -43,6 +44,8 @@ import {
   roleProfile,
   type ResolvedModel,
 } from './models.ts'
+
+withShippedConfig()
 
 test('language-model adapters set a deliberate fetch idle policy and forward caller cancellation', async () => {
   const keys = Object.values(PROVIDER_KEYS).map(({ secret }) => secret)
