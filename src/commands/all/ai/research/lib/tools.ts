@@ -43,6 +43,7 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { fitDocumentPages } from './documents.ts'
+import { digestCrowdedMeetings } from './meetingDigest.ts'
 import { queryRoots, scopeQuery } from './sources.ts'
 
 /** Budget for one query result's embedded markdown. */
@@ -195,8 +196,9 @@ export function createResearchTools(opts: ResearchToolsOptions) {
         const docs: Array<{ doc: Document; path: string }> = []
         const pageByPath = new Map<string, DocumentPage>()
         const firstPages = await fetchPages(paths.slice(0, QUERY_READ_CAP).map((p) => ({ path: p })))
-        for (const page of firstPages) {
-          if (!isDocumentPage(page)) continue
+        // Meetings that do not all fit come back as digests, so one query covers a whole period of them.
+        const readable = await digestCrowdedMeetings(firstPages.filter(isDocumentPage), maxChars, fetchPages)
+        for (const page of readable) {
           const abs = path.resolve(baseDir, page.path)
           try {
             pageByPath.set(abs, page)

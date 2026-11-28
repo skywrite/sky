@@ -48,6 +48,14 @@ than one agent did.
 The request cap is not split, because the instructions are the same size for every agent: `researchBudget(share)`
 would shrink the cap too, and could refuse a mission one agent ran fine.
 
+A query whose meetings do not all fit in its result returns each as a digest (`lib/meetingDigest.ts`): the head and
+closing sections of Sky's meeting template (summary, decisions, action items, important questions, loose ends), with
+the discussion it leaves out named for `notebook_read`.
+Whole pages had held only a few of a week's meetings, so the meetings agent walked the week a day at a time and ran out
+of steps before reaching the rest; on a question about a week's decisions, its report was cut short and missed the
+biggest one.
+Meetings that fit, and every other document, still come back as pages.
+
 The agents search at low effort, since their steps are queries and reads.
 The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) runs on the same model at medium effort and keeps the single
 agent's report rules.

@@ -35,7 +35,7 @@ export const RESEARCH_SOURCES: readonly ResearchSource[] = [
     label: 'meetings, videos and recaps',
     roots: ['meetings', 'videos', 'recaps'],
     focus:
-      'What was discussed, decided and promised in meetings, in recorded videos (Looms posted to Slack channels included), and in recaps.',
+      "What was discussed, decided and promised in meetings, in recorded videos (Looms posted to Slack channels included), and in recaps. Ask for a whole period's meetings in one query: when they do not all fit, each comes back as a digest of its summary, decisions, action items, important questions and loose ends, so read only the discussion you need.",
   },
   {
     id: 'messages',

@@ -3,6 +3,8 @@ import truncate from '#shared/strings/truncate.ts'
 
 function shortenPage(page: DocumentPage, chars: number): DocumentPage {
   const markdown = truncate(page.markdown, chars)
+  // A meeting digest is not a run of the document's text, so no offset in it continues the document.
+  if ('digest' in page) return { ...page, markdown }
   const end = page.offset + markdown.length
   return {
     ...page,
