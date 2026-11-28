@@ -60,6 +60,8 @@ the same think), the person's own, or nothing when deciding it was the action.
 Saving keeps it on the decision and puts it on today's to-dos; the decisions design note
 (`src/_shared-ts/models/Decision/docs/README.md`) says how checking it off marks the decision actioned.
 A plan made before first steps has no suggestions, so the step offers only the person's own words and "nothing".
+Recording a decision already made asks the same after whether it still binds, with "Nothing to do now" for one that
+was the whole of it or is already under way; its to-do goes on today, the day it is written down.
 
 ## The shape of the answer travels in the prompt
 

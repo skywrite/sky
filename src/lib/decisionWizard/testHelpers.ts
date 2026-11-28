@@ -203,5 +203,6 @@ export function sampleDecidedPlan(): DecidedPlan {
     ],
     quote: { text: 'If we hold the line, the round closes in July.', source: 'Journal, Mar 9' },
     look: ['2030-09-30'],
+    firstSteps: ['Tell the hiring managers about the rule.', 'Pause the open senior job posts.'],
   }
 }

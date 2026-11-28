@@ -151,6 +151,8 @@ export interface DecidedPlan {
   quote: Sourced | null
   /** Days worth looking back on, YYYY-MM-DD */
   look: string[]
+  /** One-action first steps that would put it in motion, when the notebook does not show it under way. Absent on a plan made before these. */
+  firstSteps?: string[]
 }
 
 export type WizardPlan = DecidingPlan | DecidedPlan

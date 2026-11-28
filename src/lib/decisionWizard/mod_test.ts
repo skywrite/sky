@@ -1,7 +1,15 @@
 import { assert, test } from '#test'
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
 import { decidedRecord, decidingRecord, recordMarkdown } from './record.ts'
-import { decidedScreens, decidingReady, decidingScreens, finalOdds, oddsFarApart, skyPick } from './screens.ts'
+import {
+  decidedReady,
+  decidedScreens,
+  decidingReady,
+  decidingScreens,
+  finalOdds,
+  oddsFarApart,
+  skyPick,
+} from './screens.ts'
 import { sampleDecidedPlan, sampleDecidingPlan } from './testHelpers.ts'
 import { toBand, toDecidingPlan, WireDeciding, withWant } from './wire.ts'
 
@@ -41,8 +49,8 @@ test('wizard screens: the path is as long as the decision needs', () => {
       ids(decidedScreens({ ...sampleDecidedPlan(), knew: [], since: [] })),
     ],
     expected: [
-      'wording when knew wants others force expect sure record',
-      'wording when wants others force expect sure record',
+      'wording when knew wants others force first expect sure record',
+      'wording when wants others force first expect sure record',
     ],
   })
 })
@@ -271,6 +279,30 @@ test('wizard record: a decision already made rests on what was known that day', 
         'Learned since: The round slipped from July to the third quarter. (Investor update, Jun 6)',
       ],
     ],
+  })
+})
+
+test('wizard record: a decision already made keeps the first step still to take', () => {
+  const plan = sampleDecidedPlan()
+  const answers: DecidedAnswers = {
+    wording: plan.wordings[0]!.title,
+    when: '2030-03-12',
+    wants: [plan.wants[0]!.title],
+    force: 'noEnd',
+    expect: plan.expect[0]!.text,
+    sure: 3,
+    look: ['2030-09-30'],
+  }
+  assert({
+    given: 'the first-step question unanswered, a step chosen, and nothing to do now',
+    should: 'wait for an answer, then keep the step, or none',
+    actual: [
+      decidedReady('first', answers),
+      decidedRecord(plan, { ...answers, firstStep: ' Tell the hiring managers about the rule. ' }).firstStep,
+      decidedReady('first', { ...answers, firstStep: null }),
+      decidedRecord(plan, { ...answers, firstStep: null }).firstStep,
+    ],
+    expected: [false, 'Tell the hiring managers about the rule.', true, null],
   })
 })
 

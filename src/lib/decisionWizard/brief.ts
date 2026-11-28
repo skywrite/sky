@@ -195,6 +195,11 @@ function decided(plan: DecidedPlan, answers: DecidedAnswers, title: string, step
       answers.force
         ? `Still binds: ${answers.force === 'once' ? 'no, it was carried out once' : answers.force === 'noEnd' ? 'yes, with no end' : `yes, until ${(answers.until ?? '').replace(/[.]$/, '')}`}.`
         : '',
+      answers.firstStep !== undefined
+        ? answers.firstStep
+          ? `His first step, still to take: ${answers.firstStep}`
+          : 'Nothing to do now: it was the whole of it, or it is already under way.'
+        : '',
       answers.expect ? `Expected: ${answers.expect}` : '',
       answers.sure !== undefined ? `How sure he was: ${BANDS[answers.sure]}.` : '',
     ]

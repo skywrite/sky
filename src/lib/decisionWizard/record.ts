@@ -147,7 +147,7 @@ export function decidedRecord(plan: DecidedPlan, answers: DecidedAnswers): Decis
     callNote:
       answers.force === 'until' && answers.until ? `It holds until ${answers.until.replace(/[.]$/, '')}.` : null,
     because: null,
-    firstStep: null,
+    firstStep: answers.firstStep?.trim() || null,
     inForce: answers.force === 'until' || answers.force === 'noEnd',
     wants,
     // Nobody ranked what was wanted back then, so the record does not claim an order.

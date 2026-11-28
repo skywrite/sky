@@ -10,6 +10,8 @@ import { RecordView } from './RecordView.tsx'
 const toggled = (list: string[], value: string): string[] =>
   list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
 const SKY = { tag: 'Sky would use this', tagKind: 'sky' as const }
+/** The first-step choice for a decision with nothing left to start */
+const NOTHING = '\u0000nothing'
 
 function Step({ q, lede, children }: { q: string; lede: string; children: ReactNode }) {
   return (
@@ -236,6 +238,30 @@ export function DecidedStep({
       </Step>
     )
   }
+
+  if (screen === 'first')
+    return (
+      <Step
+        q="What’s the first step?"
+        lede="The one thing that puts it in motion, if it is not under way yet. It goes on today’s to-dos, and the decision counts as actioned once you check it off."
+      >
+        <Choices
+          items={[
+            ...(plan.firstSteps ?? []).map((text) => ({ id: text, title: text })),
+            ...mine(own.first),
+            { id: NOTHING, title: 'Nothing to do now', why: 'It was the whole of it, or it is already under way.' },
+          ]}
+          picked={answers.firstStep === undefined ? [] : [answers.firstStep ?? NOTHING]}
+          onPick={(id) => set({ firstStep: id === NOTHING ? null : id })}
+          other={{
+            label: 'Something else…',
+            hint: 'A first step in your own words.',
+            placeholder: 'Starting with a verb',
+            onUse: (text) => set({ firstStep: text, own: { ...own, first: [...(own.first ?? []), text] } }),
+          }}
+        />
+      </Step>
+    )
 
   if (screen === 'expect')
     return (

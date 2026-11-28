@@ -1170,6 +1170,8 @@ test(
       await choice('Freeze all hiring, not only senior roles').click()
       await on('Does it still bind what you do?')
       await choice('Yes, until the Series B closes').click()
+      await on('What’s the first step?')
+      await choice('Tell the hiring managers about the rule.').click()
       await on('What did you expect to happen?')
       await choice('By Sep 30 the Series B has closed').click()
       await on('How sure were you?')
@@ -1213,6 +1215,7 @@ test(
             ].join('\n\n'),
             decision: 'No senior hires before the Series B closes. It holds until the Series B closes.',
             inForce: true,
+            firstStep: 'Tell the hiring managers about the rule.',
             rel: ['goals/Learn-Spanish'],
             category: 'Professional',
             when: '2030-03-12',

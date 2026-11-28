@@ -119,6 +119,7 @@ export function decidedScreens(plan: DecidedPlan): Screen[] {
     { id: 'wants', stage: 2 },
     { id: 'others', stage: 2 },
     { id: 'force', stage: 3 },
+    { id: 'first', stage: 3 },
     { id: 'expect', stage: 3 },
     { id: 'sure', stage: 3 },
     { id: 'record', stage: 3 },
@@ -176,6 +177,8 @@ export function decidedReady(screen: string, answers: DecidedAnswers): boolean {
       return (answers.wants ?? []).length > 0
     case 'force':
       return answers.force !== undefined && (answers.force !== 'until' || Boolean(answers.until))
+    case 'first':
+      return answers.firstStep !== undefined
     case 'expect':
       return Boolean(answers.expect)
     case 'sure':

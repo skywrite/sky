@@ -159,6 +159,12 @@ export const WireDecided = z.object({
     .nullish()
     .describe('A line of their own about what they expected, word for word, with its note; null when there is none'),
   look: z.array(z.string()).describe('One or two dates, YYYY-MM-DD, worth looking back on'),
+  firstSteps: z
+    .array(z.string())
+    .nullish()
+    .describe(
+      'Two or three first steps that would put the decision in motion, each one concrete action that can be done in a day, starting with a verb; empty when deciding was the whole of it or the notebook shows it already under way',
+    ),
 })
 
 export const WireFinds = z.object({
@@ -362,6 +368,7 @@ export function toDecidedPlan(wire: z.infer<typeof WireDecided>, today: string, 
     quote:
       wire.quote && clean(wire.quote.text) ? { text: clean(wire.quote.text), source: clean(wire.quote.source) } : null,
     look: lookDays(wire.look, today, fallback),
+    firstSteps: lines(wire.firstSteps ?? undefined, 3),
   }
 }
 

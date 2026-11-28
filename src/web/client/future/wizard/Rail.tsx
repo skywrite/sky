@@ -47,6 +47,7 @@ export function Rail({
             ? 'With no end'
             : 'No'),
     )
+    add('First step', mine.firstStep !== undefined && (mine.firstStep ?? 'Nothing to do now'))
     add('Expected', mine.expect)
     add('How sure', mine.sure !== undefined && BANDS[mine.sure])
   } else {

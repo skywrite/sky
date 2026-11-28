@@ -76,7 +76,9 @@ export interface DecidedAnswers {
   look?: string[]
   category?: 'Personal' | 'Professional'
   /** What the person typed in at each step, so it stays listed beside Sky's */
-  own?: { wordings?: string[]; wants?: string[]; others?: string[]; expect?: string[] }
+  /** The one action still to take that puts it in motion; null when there is nothing to do now */
+  firstStep?: string | null
+  own?: { wordings?: string[]; wants?: string[]; others?: string[]; expect?: string[]; first?: string[] }
 }
 
 export type WizardAnswers = DecidingAnswers | DecidedAnswers
