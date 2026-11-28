@@ -73,6 +73,7 @@ test(
         await page.waitForFunction(() => !document.querySelector('.sky-chat-draft-status'))
         await page.reload()
         await page.getByRole('button', { name: 'Edit markup for Atlas-room.png', exact: true }).click()
+        await canvas.waitFor()
         assert({
           given: 'a refresh before Send',
           should: 'restore editable geometry and each instruction with the same photo',
