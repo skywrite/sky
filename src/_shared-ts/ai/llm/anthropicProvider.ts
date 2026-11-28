@@ -3,6 +3,7 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { withAnthropicTokenCount } from '#shared/ai/inputTokenLimit.ts'
+import { loggedRefreshes, withAnthropicKeepWarm } from '#shared/ai/keepWarm.ts'
 import { keychainAuthFetch, readKey } from '#shared/ai/keychainAuthFetch.ts'
 import { withStreamIdleGuard } from './idleGuardFetch.ts'
 import { createModelFetch } from './modelFetch.ts'
@@ -45,19 +46,23 @@ export const anthropic = createAnthropic({
     ANTHROPIC_SECRET,
     MISSING_ANTHROPIC_KEY,
     withAnthropicTokenCount(
-      withStreamIdleGuard(createModelFetch({ idleTimeoutMs: false }), {
-        idleMs: STREAM_IDLE_MS,
-        attempts: 3,
-        onIdle: (event) =>
-          void logAIError({
-            source: 'anthropic-provider',
-            stage: 'stream-idle',
-            message:
-              event.phase === 'response'
-                ? `no response for ${Math.round(event.idleMs / 1000)}s (attempt ${event.attempt}) — ${event.retrying ? 'retrying' : 'giving up'}`
-                : `stream went silent for ${Math.round(event.idleMs / 1000)}s mid-response — aborted`,
-          }),
-      }),
+      // Inside the token count, so a refresh is never counted first; inside the key, so it is signed.
+      withAnthropicKeepWarm(
+        withStreamIdleGuard(createModelFetch({ idleTimeoutMs: false }), {
+          idleMs: STREAM_IDLE_MS,
+          attempts: 3,
+          onIdle: (event) =>
+            void logAIError({
+              source: 'anthropic-provider',
+              stage: 'stream-idle',
+              message:
+                event.phase === 'response'
+                  ? `no response for ${Math.round(event.idleMs / 1000)}s (attempt ${event.attempt}) — ${event.retrying ? 'retrying' : 'giving up'}`
+                  : `stream went silent for ${Math.round(event.idleMs / 1000)}s mid-response — aborted`,
+            }),
+        }),
+        loggedRefreshes('anthropic'),
+      ),
     ),
   ),
 })

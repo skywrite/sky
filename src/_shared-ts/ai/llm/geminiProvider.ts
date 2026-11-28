@@ -2,6 +2,7 @@ import { createGoogle, type GoogleProvider } from '@ai-sdk/google'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { withGeminiTokenCount } from '#shared/ai/inputTokenLimit.ts'
+import { loggedRefreshes, withGeminiKeepWarm } from '#shared/ai/keepWarm.ts'
 import { keychainAuthFetch, readKey } from '#shared/ai/keychainAuthFetch.ts'
 import { createModelFetch } from './modelFetch.ts'
 
@@ -38,7 +39,8 @@ export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?
       options.secrets,
       GEMINI_SECRET,
       MISSING_GEMINI_KEY,
-      withGeminiTokenCount(createModelFetch({ fetch: options.fetch })),
+      // Inside the token count, so a refresh is never counted first; inside the key, so it is signed.
+      withGeminiTokenCount(withGeminiKeepWarm(createModelFetch({ fetch: options.fetch }), loggedRefreshes('gemini'))),
     ),
   })
 }

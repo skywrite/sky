@@ -18,6 +18,7 @@
 import * as path from 'node:path'
 import type { UserContent } from 'ai'
 import { type AIErrorEntry, logAIError } from '#shared/ai/errorLog.ts'
+import { forgetWarmCache } from '#shared/ai/keepWarm.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
 import type { ContextTurnLog, PreflightVerdict, TurnSettings } from '#shared/models/Chat/document/ContextLog/mod.ts'
@@ -1117,6 +1118,8 @@ export default class ChatSession {
    * on disk (saved, or parked as a recovery copy) or deliberately dropped.
    */
   async end(opts: EndOptions): Promise<SaveChatReport | null> {
+    // An ended chat has no next message to keep Claude's cache for.
+    forgetWarmCache(this.opts.cacheKey)
     const resume = this.resumeSession
     // A resumed session with no new messages leaves its file untouched, unless
     // the file still lacks its summary: filed early for a branch, it gets the

@@ -586,6 +586,7 @@ export default class ChatEngine {
                 notebook: opts.notebook,
                 workingContext: this.workingContext,
                 onAdjustment: (adjustment) => emit({ type: 'context-adjusted', adjustment }),
+                cacheKey: this.cacheKey,
               }),
             ],
           })

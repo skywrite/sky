@@ -9,6 +9,7 @@ import {
   RequestBodyLimitError,
   withContextWindow,
 } from '#shared/ai/inputTokenLimit.ts'
+import { withWarmCache } from '#shared/ai/keepWarm.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
@@ -100,6 +101,8 @@ export function requestBudgetMiddleware(options: {
   notebook?: RequestNotebook
   workingContext?: WorkingContext
   onAdjustment: (adjustment: ContextAdjustment) => void
+  /** The conversation's key: Claude keeps its cache warm while the conversation waits for the person (ai/keepWarm.ts). */
+  cacheKey?: string
 }): LanguageModelMiddleware {
   let window = options.contextWindow
   const initialNotebook = options.notebook?.instructions.trim()
@@ -289,7 +292,8 @@ export function requestBudgetMiddleware(options: {
           const limit = inputTokenLimit(workingWindow, fitted.maxOutputTokens)
           if (tokens > limit) throw new InputTokenLimitError(tokens, limit)
         }
-        return await withContextWindow(workingWindow, () => call(fitted))
+        // Only the conversation's own request is marked, never a tool's model call between steps.
+        return await withContextWindow(workingWindow, () => withWarmCache(options.cacheKey, () => call(fitted)))
       } catch (error) {
         params.abortSignal?.throwIfAborted()
         const body = bodyOverflow(error)
