@@ -316,64 +316,6 @@
   padding-top: 10px;
 }
 
-/* ── the voice list: two columns of rows, one per voice ── */
-.sky-set-voices {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 28px;
-}
-
-.sky-set-voice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--sky-border-soft);
-}
-
-.sky-set-voice:last-child {
-  border-bottom: 0;
-}
-
-.sky-set-pick {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--sky-text);
-  cursor: pointer;
-  padding: 2px 0;
-  text-align: left;
-}
-
-.sky-set-voice-name {
-  text-transform: capitalize;
-  font-size: 17px;
-}
-
-.sky-set-radio {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  border: 1px solid var(--mantine-color-default-border);
-  background: var(--mantine-color-default);
-  flex: none;
-}
-
-/* picked: blue with a white center dot */
-.sky-set-radio[data-on='true'] {
-  border: 0;
-  background: radial-gradient(circle, #ffffff 0 4px, var(--mantine-primary-color-6) 4.5px);
-}
-
-.sky-set-voice .sky-tag {
-  font-size: 13px;
-}
-
 /* ── the advanced pane: the file's rows, compact ── */
 .sky-set-adv-label {
   font-size: 13px;
@@ -450,10 +392,6 @@
 
   .sky-set-ctl .sky-set-mono {
     overflow-wrap: anywhere;
-  }
-
-  .sky-set-voices {
-    grid-template-columns: 1fr;
   }
 
   .sky-set-adv-row {

@@ -13,6 +13,28 @@ const shapes = {
       <path d="M7 3v5m10-5v5M3 11h18m-14 4h2m3 0h2" />
     </>
   ),
+  audioFile: (
+    <>
+      <path d="M13 3H5v18h14V9l-6-6v6h6M8 15h1m2-2v4m3-5v6m2-3h1" />
+    </>
+  ),
+  headphones: (
+    <path d="M4 15v-3a8 8 0 0 1 16 0v3M4 13h3v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2Zm16 0h-3v7h2a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2Z" />
+  ),
+  mic: (
+    <>
+      <rect x="9" y="2" width="6" height="13" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8" />
+    </>
+  ),
+  cloud: <path d="M6 18h11a4.5 4.5 0 0 0 .4-9 6 6 0 0 0-11.5 1.4A3.8 3.8 0 0 0 6 18Z" />,
+  laptop: (
+    <>
+      <rect x="4" y="4" width="16" height="12" rx="2" />
+      <path d="M4 16 2 20h20l-2-4" />
+    </>
+  ),
+  play: <path d="m7 4 13 8-13 8V4Z" />,
   chat: (
     <>
       <path d="M7 4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H9l-5 3v-5a4 4 0 0 1-1-2V8a4 4 0 0 1 4-4Z" />

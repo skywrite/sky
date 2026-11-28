@@ -3,8 +3,9 @@ import type { FunctionTool, MediaSessionConfig } from 'openai/resources/live/liv
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { type RenderInput, renderPromptFile, renderTemplate } from '#shared/prompts/mod.ts'
+import { VOICE_CHAT_MODEL } from '#universal/ai/speech.ts'
 
-export const DEFAULT_VOICE_MODEL = 'gpt-live-1.1'
+export const DEFAULT_VOICE_MODEL = VOICE_CHAT_MODEL
 export const VOICE_PROCESSING_MODEL = 'gpt-6.1-sol'
 export const VOICE_PROCESSING_TIER = 'ultrafast'
 /** Sol's lowest. Measured 2026-11-26 on the voice prompt: first word in 0.9 s at low against 3.2 s at high. */

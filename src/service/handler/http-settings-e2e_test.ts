@@ -109,6 +109,7 @@ test(
         }
       }
       if (input.key === 'web.theme') settings.theme = input.value
+      if (input.key === 'voice.voice') settings.voice.current = input.value
       if (input.key === 'web.textSize') settings.textSize = input.value
       if (input.key === 'openSavedIn') settings.notebook.openSavedIn = input.value
       if (input.key === 'experimental.workstreams') {
@@ -232,71 +233,64 @@ test(
       await decision.getByRole('button', { name: 'Done' }).click()
       await page.getByRole('link', { name: 'Assignments', exact: true }).click()
       await page.waitForFunction(() => document.title === 'sky · Models')
-      await nav.getByRole('button', { name: 'Audio transcription', exact: true }).click()
-      const transcription = page.getByRole('combobox', { name: 'Transcription provider', exact: true })
-      await transcription.click()
-      await page.getByRole('option', { name: 'Mistral', exact: true }).click()
-      await page.getByText('Saved. New transcriptions will use this provider.', { exact: true }).waitFor()
-      await nav.getByRole('button', { name: 'Models', exact: true }).click()
-      await nav.getByRole('button', { name: 'Audio transcription', exact: true }).click()
-      await page.getByText('voxtral-mini-latest', { exact: true }).waitFor()
+      const openFiles = async () => {
+        await nav.getByRole('button', { name: 'Speech & audio', exact: true }).click()
+        await page.getByRole('link', { name: 'Open File transcription' }).click()
+      }
+      const configure = (name: string) => page.getByRole('link', { name: `Configure ${name}`, exact: true }).click()
+      const providerDialog = page.getByRole('dialog')
+      const fileHero = page.locator('.sky-speech-hero')
+      await openFiles()
+      await configure('Mistral')
+      await providerDialog.getByText('MISTRAL_API_KEY', { exact: true }).waitFor()
       assert({
-        given: 'Mistral is selected and the page is revisited',
-        should: 'retain the provider and explain its limit and missing key',
+        given: 'Mistral without a key',
+        should: 'keep the current file provider while explaining setup',
         actual: [
-          await transcription.inputValue(),
-          await page.getByText('500 MB per file', { exact: true }).isVisible(),
-          await page.getByText('Not configured', { exact: true }).isVisible(),
+          await providerDialog.getByRole('button', { name: 'Use Mistral' }).isDisabled(),
+          settings.transcription.value,
         ],
-        expected: ['Mistral', true, true],
+        expected: [true, 'openai/gpt-transcribe'],
+      })
+      await providerDialog.getByRole('button', { name: 'Back to providers' }).click()
+      settings.transcription.choices.find((p) => p.provider === 'mistral')!.configured = true
+      await nav.getByRole('button', { name: 'Models', exact: true }).click()
+      await openFiles()
+      await configure('Mistral')
+      await providerDialog.getByRole('button', { name: 'Use Mistral' }).click()
+      await providerDialog.waitFor({ state: 'hidden' })
+      await fileHero.getByText('Mistral', { exact: true }).waitFor()
+      assert({
+        given: 'a configured cloud provider',
+        should: 'save its model and upload cap without probing local models',
+        actual: [settings.transcription.value, await fileHero.getByText('500 MB per file').isVisible(), modelRequests],
+        expected: ['mistral/voxtral-mini-latest', true, 0],
       })
       await capture('transcription-desktop')
-      assert({
-        given: 'a cloud provider is selected',
-        should: 'leave MacWhisper discovery idle',
-        actual: modelRequests,
-        expected: 0,
-      })
-      await transcription.click()
-      await page.getByRole('option', { name: 'MacWhisper (local)', exact: true }).click()
-      const localModel = page.getByRole('combobox', { name: 'MacWhisper model', exact: true })
-      await page.waitForFunction(
-        () => !(document.querySelector('[aria-label="MacWhisper model"]') as HTMLInputElement)?.disabled,
-      )
+      await configure('MacWhisper')
+      const localModel = providerDialog.getByRole('combobox', { name: 'MacWhisper model', exact: true })
       await localModel.click()
       await page.getByRole('option', { name: 'Sample Large · 1.5 GB', exact: true }).click()
-      await page.waitForFunction(
-        () =>
-          (document.querySelector('[aria-label="MacWhisper model"]') as HTMLInputElement)?.value ===
-          'Sample Large · 1.5 GB',
-      )
+      await providerDialog.getByRole('button', { name: 'Use MacWhisper' }).click()
+      await providerDialog.waitFor({ state: 'hidden' })
       await nav.getByRole('button', { name: 'Models', exact: true }).click()
-      await nav.getByRole('button', { name: 'Audio transcription', exact: true }).click()
-      await page.waitForFunction(
-        () =>
-          (document.querySelector('[aria-label="MacWhisper model"]') as HTMLInputElement)?.value ===
-          'Sample Large · 1.5 GB',
-      )
+      await openFiles()
+      await fileHero.getByText('On the Mac running Sky · Sample Large', { exact: true }).waitFor()
       assert({
         given: 'MacWhisper is selected and an installed model is chosen',
-        should: 'retain the model when revisited, remove the cloud cap and hide API key setup',
-        actual: [
-          settings.transcription.value,
-          await transcription.inputValue(),
-          await page.getByText('No provider upload limit', { exact: true }).isVisible(),
-          await page.getByText('API access', { exact: true }).count(),
-        ],
-        expected: ['macwhisper/whisper-cpp:sample-large', 'MacWhisper (local)', true, 0],
+        should: 'retain the model when revisited and show its local file limit',
+        actual: [settings.transcription.value, await fileHero.getByText('No provider upload limit').isVisible()],
+        expected: ['macwhisper/whisper-cpp:sample-large', true],
       })
       await capture('macwhisper-desktop')
+      await configure('MacWhisper')
       await page.setViewportSize({ width: 390, height: 844 })
-      await page.waitForFunction(() => document.querySelector('.sky-side')!.getBoundingClientRect().right <= 0)
+      await localModel.waitFor()
+      const localBox = await localModel.boundingBox()
       assert({
-        given: 'MacWhisper settings on a phone',
-        should: 'keep the model picker and explanatory text within the viewport',
-        actual: await page
-          .locator('.sky-set .sky-set-sub, .sky-set .sky-set-note, [aria-label="MacWhisper model"]')
-          .evaluateAll((elements) => elements.every((element) => element.getBoundingClientRect().right <= innerWidth)),
+        given: 'the installed-model picker on a phone',
+        should: 'fit in the viewport',
+        actual: !!localBox && localBox.x >= 0 && localBox.x + localBox.width <= 390,
         expected: true,
       })
       await capture('macwhisper-mobile')
@@ -324,19 +318,22 @@ test(
       await page.waitForFunction(
         () => !(document.querySelector('[aria-label="MacWhisper model"]') as HTMLInputElement)?.disabled,
       )
-      await transcription.click()
-      await page.getByRole('option', { name: 'Mistral', exact: true }).click()
-      await page.getByText('voxtral-mini-latest', { exact: true }).waitFor()
+      await providerDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await configure('Mistral')
+      await providerDialog.getByRole('button', { name: 'Use Mistral' }).click()
+      await providerDialog.waitFor({ state: 'hidden' })
+      await fileHero.getByText('Mistral', { exact: true }).waitFor()
       refuseTranscriptionSave = true
-      await transcription.click()
-      await page.getByRole('option', { name: 'OpenAI', exact: true }).click()
-      await page.getByRole('alert').filter({ hasText: 'This setting could not be saved.' }).waitFor()
+      await configure('OpenAI')
+      await providerDialog.getByRole('button', { name: 'Use OpenAI' }).click()
+      await providerDialog.getByRole('alert').filter({ hasText: 'This setting could not be saved.' }).waitFor()
       assert({
         given: 'a refused provider save',
         should: 'retain the saved provider',
-        actual: await transcription.inputValue(),
-        expected: 'Mistral',
+        actual: settings.transcription.value,
+        expected: 'mistral/voxtral-mini-latest',
       })
+      await providerDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
       refuseTranscriptionSave = false
       await page.setViewportSize({ width: 390, height: 844 })
       await page.waitForFunction(() => document.querySelector('.sky-side')!.getBoundingClientRect().right <= 0)
@@ -439,8 +436,8 @@ test(
         ['/settings/ai', 'Models'],
         ['/settings/ai/decisions', 'Background decisions'],
         ['/settings/decisions', 'Background decisions'],
-        ['/settings/voice', 'Voice'],
-        ['/settings/ai/transcription', 'Audio transcription'],
+        ['/settings/voice', 'Voice chat'],
+        ['/settings/ai/transcription', 'File transcription'],
         ['/settings/prompts', 'Prompts'],
         ['/settings/connections', 'Connections'],
         ['/settings/notebook', 'Notebook'],
@@ -491,15 +488,16 @@ test(
           })
         }
         if (route === '/settings/voice') {
-          await page.waitForFunction(() => document.title === 'sky · Voice')
+          await page.waitForFunction(() => document.title === 'sky · Voice chat')
           await nav.getByRole('button', { name: 'Models', exact: true }).click()
           await page.getByRole('heading', { name: 'Models', exact: true }).waitFor()
           await page.goBack()
-          await page.waitForFunction(() => document.title === 'sky · Voice')
+          await page.waitForFunction(() => document.title === 'sky · Voice chat')
           await page.goForward()
           await page.getByRole('heading', { name: 'Models', exact: true }).waitFor()
-          await nav.getByRole('button', { name: 'Voice', exact: true }).click()
-          await page.waitForFunction(() => document.title === 'sky · Voice')
+          await nav.getByRole('button', { name: 'Speech & audio', exact: true }).click()
+          await page.getByRole('link', { name: 'Open Voice chat' }).click()
+          await page.waitForFunction(() => document.title === 'sky · Voice chat')
         }
       }
       await returnToday()
@@ -611,11 +609,11 @@ test(
       await page.getByLabel('Your writing rules', { exact: true }).waitFor()
       await capture('writing-style-dark')
       await page.goto(`${base}/settings/ai/transcription`)
-      await page.getByText('voxtral-mini-latest', { exact: true }).waitFor()
+      await fileHero.getByText('Cloud · voxtral-mini-latest', { exact: true }).waitFor()
       assert({
         given: 'a fresh page load',
         should: 'load the saved transcription provider',
-        actual: await transcription.inputValue(),
+        actual: await fileHero.locator(':scope > strong').innerText(),
         expected: 'Mistral',
       })
       await capture('transcription-dark')
@@ -632,14 +630,48 @@ test(
       const settingsList = page.locator('[data-settings-section="home"]')
       const backToSettings = page.getByRole('button', { name: '‹ Settings', exact: true })
       await backToSettings.click()
-      await settingsList.getByRole('link', { name: 'Voice', exact: true }).click()
-      await page.getByRole('heading', { name: 'Voice', exact: true }).waitFor()
+      await settingsList.getByRole('link', { name: 'Speech & audio', exact: true }).click()
+      await page.getByRole('link', { name: 'Open Dictation' }).waitFor()
+      await capture('speech-mobile')
+      await page.getByRole('link', { name: 'Open Dictation' }).click()
+      await page.getByRole('textbox', { name: 'Example to-do' }).fill('Review the sample draft.')
+      await page.waitForFunction(() => document.title === 'sky · Dictation')
+      assert({
+        given: 'dictation while file transcription uses Mistral',
+        should: 'identify the separate live engine and offer an editable example',
+        actual: [
+          await page.getByText('GPT Live Transcribe', { exact: true }).isVisible(),
+          settings.transcription.value,
+          settings.voice.current,
+        ],
+        expected: [true, 'mistral/voxtral-mini-latest', 'marin'],
+      })
+      await capture('dictation-mobile')
+      await page.getByRole('button', { name: '‹ Speech & audio', exact: true }).click()
+      await page.getByRole('link', { name: 'Open Voice chat' }).click()
+      await page.getByRole('heading', { name: 'Voice chat', exact: true }).waitFor()
+      await page.route('**/voice/_api/audition/session', (route) =>
+        route.fulfill({ status: 503, json: { error: 'Sample service unavailable.' } }),
+      )
+      const audition = page.waitForRequest('**/voice/_api/audition/session')
+      await page.getByRole('button', { name: 'Play Ash sample' }).click()
+      const sampleVoice = (await audition).postDataJSON().voice
+      assert({
+        given: 'previewing another voice',
+        should: 'send the selected sample to the audition service and keep the call preference',
+        actual: [sampleVoice, settings.voice.current],
+        expected: ['ash', 'marin'],
+      })
+      await page.getByRole('button', { name: 'Use Ash for calls' }).click()
+      await fileHero.getByText('Ash', { exact: true }).waitFor()
+      await page.getByText('Devices on this browser', { exact: true }).click()
+      await capture('voice-mobile')
       assert({
         given: 'a phone-sized settings page',
         should: 'reach another section through the Settings list without overflow or browser errors',
         actual: [
           await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
-          await backToSettings.isVisible(),
+          await page.getByRole('button', { name: '‹ Speech & audio', exact: true }).isVisible(),
           errors,
         ],
         expected: [false, true, []],

@@ -93,7 +93,7 @@ export async function transcribeWithMacWhisper(
       : models.find((entry) => entry.id === requested)
   if (!model)
     throw new Error(
-      'The selected MacWhisper model is not installed. Download a local model in MacWhisper, then choose it in Settings → AI → Audio transcription.',
+      'The selected MacWhisper model is not installed. Download a local model in MacWhisper, then choose it in Settings → AI → Speech & audio → File transcription.',
     )
   options.signal?.throwIfAborted()
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-macwhisper-'))

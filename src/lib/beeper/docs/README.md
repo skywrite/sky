@@ -1,6 +1,6 @@
 ---
 created: 2026-09-16
-updated: 2026-11-05
+updated: 2026-11-28
 ---
 
 # Beeper — every chat on this Mac, saved as messages
@@ -67,7 +67,7 @@ the notebook:
   `**Maya Okafor** (voice note, 0:42)` — and its day line starts with
   "Voice note:". It keeps its words inline:
   Beeper's transcription when it offers one (WhatsApp does), else the
-  provider chosen under Settings → AI → Audio transcription listens to the
+  provider chosen under Settings → AI → Speech & audio → File transcription listens to the
   copy during the sync, so nothing waits on the person; a voice note that
   could not be transcribed is listed by file name and the run says why. The
   words also name a message that has no text of its own. Stickers and GIFs

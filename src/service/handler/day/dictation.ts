@@ -8,6 +8,7 @@ import { MISSING_OPENAI_KEY, openaiKey } from '#shared/ai/llm/openaiProvider.ts'
 import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
+import { DICTATION_MODEL } from '#universal/ai/speech.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import isDay from './isDay.ts'
 
@@ -60,7 +61,7 @@ export function createDictationRoutes(
             type: 'transcription',
             audio: {
               input: {
-                transcription: { model: 'gpt-live-transcribe', delay: 'low', ...(keywords.length > 0 && { keywords }) },
+                transcription: { model: DICTATION_MODEL, delay: 'low', ...(keywords.length > 0 && { keywords }) },
                 turn_detection: null,
               },
             },

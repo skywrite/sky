@@ -23,17 +23,11 @@ export const SETTINGS_PAGES = {
     group: 'AI',
     description: 'Choose which models Sky uses for conversations, tasks, and background decisions.',
   },
-  transcription: {
-    label: 'Audio transcription',
-    href: '/settings/ai/transcription',
+  speech: {
+    label: 'Speech & audio',
+    href: '/settings/ai/speech',
     group: 'AI',
-    description: 'Choose how Sky turns your recordings and voice notes into text.',
-  },
-  voice: {
-    label: 'Voice',
-    href: '/settings/ai/voice',
-    group: 'AI',
-    description: 'Choose how Sky sounds when you talk together.',
+    description: '',
   },
   prompts: {
     label: 'Prompts',
@@ -88,6 +82,36 @@ export const SETTINGS_PAGES = {
 export type SettingsSection = keyof typeof SETTINGS_PAGES
 export type SettingsGroup = 'Me' | 'AI'
 
+export const SPEECH_PAGES = [
+  {
+    id: 'file-transcription',
+    label: 'File transcription',
+    description: 'Turn speech in an imported audio or video file into a written transcript.',
+  },
+  {
+    id: 'voice-chat',
+    label: 'Voice chat',
+    description: 'Have a two-way conversation with Sky. Choose the voice you hear on your next call.',
+  },
+  {
+    id: 'dictation',
+    label: 'Dictation',
+    description: 'Tap the microphone beside a Day field to write with your voice. The words appear as you speak.',
+  },
+] as const
+export type SpeechPage = (typeof SPEECH_PAGES)[number]['id']
+export const speechHref = (id: SpeechPage) => `${SETTINGS_PAGES.speech.href}/${id}`
+export const fileProviderHref = (provider: string) => `${speechHref('file-transcription')}/${provider}`
+export function fileProviderOf(path: string) {
+  return (['openai', 'mistral', 'macwhisper'] as const).find((p) => fileProviderHref(p) === path.replace(/\/$/, ''))
+}
+export function speechPageOf(path: string) {
+  const clean = path.replace(/\/$/, '')
+  if (clean === '/settings/ai/transcription' || fileProviderOf(clean)) return SPEECH_PAGES[0]
+  if (clean === '/settings/ai/voice' || clean === '/settings/voice') return SPEECH_PAGES[1]
+  return SPEECH_PAGES.find((page) => speechHref(page.id) === clean)
+}
+
 export function settingsHref(section: SettingsSection): string {
   return SETTINGS_PAGES[section].href
 }
@@ -112,7 +136,7 @@ export function settingsSectionOf(path: string): SettingsSection | null {
   if (clean === '/settings/credentials' || clean.startsWith('/settings/credentials/')) return 'browser-automation'
   if (clean === '/settings/appearance') return 'appearance'
   if (clean === '/settings/about-me' || clean === '/settings/me/about') return 'about-me'
-  if (clean === '/settings/voice') return 'voice'
+  if (speechPageOf(clean)) return 'speech'
   if (clean === '/settings/writing-voice') return 'writing-voice'
   if (clean === '/settings/prompts' || clean.startsWith('/settings/prompts/')) return 'prompts'
   return 'appearance'

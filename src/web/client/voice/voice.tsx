@@ -3,6 +3,7 @@ import { ActionIcon, Button, Popover, Select, Tooltip } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import type { VoiceChatRequest } from '../../../service/handler/voice/chatTools.ts'
+import { CAN_PICK_OUTPUT, loadDevices, saveDevices, type ChosenDevices } from './devicePreferences.ts'
 import { keepScreenAwake } from './screenAwake.ts'
 import { whenSpeakersWarm } from './speakers.ts'
 import { VoiceAudioLevels } from './voiceAudio.ts'
@@ -10,35 +11,6 @@ import './voice.css'
 import { INITIAL_VOICE_STATE, VoiceController, type SinkElement, type VoiceState } from './voiceController.ts'
 
 export type { VoiceState, VoiceTurn } from './voiceController.ts'
-
-const DEVICES_KEY = 'sky-voice-devices'
-interface ChosenDevices {
-  input: string | null
-  output: string | null
-}
-
-function loadDevices(): ChosenDevices {
-  try {
-    const raw = localStorage.getItem(DEVICES_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ChosenDevices>
-      return { input: parsed.input ?? null, output: parsed.output ?? null }
-    }
-  } catch {
-    // Storage unavailable — use the system defaults.
-  }
-  return { input: null, output: null }
-}
-
-function saveDevices(chosen: ChosenDevices): void {
-  try {
-    localStorage.setItem(DEVICES_KEY, JSON.stringify(chosen))
-  } catch {
-    // Not remembered, still used.
-  }
-}
-
-const CAN_PICK_OUTPUT = typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
 
 export function useVoice(id: string) {
   const [state, setState] = useState<VoiceState>(INITIAL_VOICE_STATE)
@@ -85,7 +57,10 @@ export function useVoice(id: string) {
 
   const start = useCallback(
     async (context = '', chat?: VoiceChatRequest) => {
-      await controller.start(chosen.input, chosen.output, context, chat)
+      // Settings may have changed the device in another tab since this chat opened.
+      const saved = loadDevices(chosen)
+      setChosen(saved)
+      await controller.start(saved.input, saved.output, context, chat)
       if (controller.state.phase === 'live' || controller.state.phase === 'starting') void refreshDevices()
     },
     [controller, chosen, refreshDevices],

@@ -48,8 +48,10 @@ import { usePromptDraftGuard } from './settings/settingsPrompts.tsx'
 import {
   CONNECTION_PAGE_LABEL,
   connectionPageOf,
+  fileProviderOf,
   SETTINGS_PAGES,
   settingsSectionOf,
+  speechPageOf,
 } from './settings/settingsRoutes.ts'
 import { type BarTab, BottomBar } from './shell/BottomBar.tsx'
 import { DayNav } from './shell/DayNav.tsx'
@@ -151,6 +153,11 @@ function Canvas() {
   const noteRoute = noteRouteOf(path)
   const isAudition = path === '/voice/audition'
   const settingsSection = settingsSectionOf(path)
+  const speechPage = settingsSection === 'speech' ? speechPageOf(path) : undefined
+  const providerPage = speechPage && fileProviderOf(path)
+  const speechTitle = providerPage
+    ? `${{ openai: 'OpenAI', mistral: 'Mistral', macwhisper: 'MacWhisper' }[providerPage]} file transcription`
+    : speechPage?.label
   const connectionPage = settingsSection === 'connections' ? connectionPageOf(path) : null
   const isSettings = settingsSection !== null
   // A phone's /settings lists every section; a wide screen shows Appearance beside the sidebar's list.
@@ -321,7 +328,7 @@ function Canvas() {
             : settingsSection === 'connections'
               ? `sky · ${connectionPage ? CONNECTION_PAGE_LABEL[connectionPage] : 'Connections'}`
               : settingsSection
-                ? `sky · ${SETTINGS_PAGES[settingsSection].label}`
+                ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
                 : isClock
                   ? 'sky · Clock'
                   : 'sky'
@@ -354,6 +361,7 @@ function Canvas() {
     isWeek,
     weekTitle,
     settingsSection,
+    speechTitle,
   ])
   // Today's page at its own date is today too: its rail shows the imports in hand.
   const isToday = dayYmd === null || dayYmd === day?.today.ymd

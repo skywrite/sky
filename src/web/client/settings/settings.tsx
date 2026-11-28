@@ -16,7 +16,6 @@ import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } fr
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane } from '../extensions/extensions.tsx'
-import { playVoicePreview } from '../voice/voicePreview.ts'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
 import { RemindersSettings } from './RemindersSettings.tsx'
@@ -30,9 +29,12 @@ import { GoogleMain } from './settingsGoogle.tsx'
 import { NotionMain } from './settingsNotion.tsx'
 import { PromptsMain } from './settingsPrompts.tsx'
 import { ProviderKeyMain, providerKeyPageOf } from './settingsProviderKeys.tsx'
-import { connectionPageOf, SETTINGS_PAGES, type SettingsSection } from './settingsRoutes.ts'
+import { connectionPageOf, SETTINGS_PAGES, speechPageOf, type SettingsSection } from './settingsRoutes.ts'
 import { SlackMain } from './settingsSlack.tsx'
 import { TranscriptionPane } from './settingsTranscription.tsx'
+import { DictationPane } from './speech/DictationPane.tsx'
+import { SpeechAudioPane } from './speech/SpeechAudioPane.tsx'
+import { VoiceChatPane } from './speech/VoiceChatPane.tsx'
 import './settings.css'
 
 // ── What the service answers (mirrors handler/settings/mod.ts) ──────
@@ -212,7 +214,7 @@ export function useSettingsBoot(): SidebarExperiments {
   return sidebar
 }
 
-export function useSettings() {
+export function useSettings(section?: SettingsSection) {
   const [data, setData] = useState<SettingsData | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const latestRead = useRef(0)
@@ -242,7 +244,7 @@ export function useSettings() {
 
   useEffect(() => {
     void reload()
-  }, [reload])
+  }, [reload, section])
 
   /** Applies the change to the page at once; the file follows, or the page falls back. */
   const change = useCallback(
@@ -258,107 +260,6 @@ export function useSettings() {
   )
 
   return { data, note, change, reload }
-}
-
-// ── Hear a voice: the audition's call, one row at a time ────────────
-
-function useHear() {
-  const [playing, setPlaying] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
-  const callRef = useRef<ReturnType<typeof playVoicePreview> | null>(null)
-  const stop = useCallback(() => {
-    callRef.current?.stop()
-    callRef.current = null
-    setPlaying(null)
-  }, [])
-  const hear = useCallback(
-    (voice: string, passage?: string, playbackKey = voice) => {
-      stop()
-      setError(null)
-      const audio = audioRef.current
-      if (!audio) return
-      setPlaying(playbackKey)
-      callRef.current = playVoicePreview({
-        voice,
-        passage,
-        audio,
-        onError: setError,
-        onEnd: () => {
-          callRef.current = null
-          setPlaying(null)
-        },
-      })
-    },
-    [stop],
-  )
-  useEffect(() => stop, [stop])
-  return { playing, error, audioRef, hear, stop }
-}
-
-// ── Devices: the same choice the call bar writes ────────────────────
-
-const DEVICES_KEY = 'sky-voice-devices'
-const CAN_PICK_OUTPUT = 'setSinkId' in HTMLMediaElement.prototype
-
-interface DeviceChoice {
-  input?: string | null
-  output?: string | null
-}
-
-function readChoice(): DeviceChoice {
-  try {
-    return (JSON.parse(localStorage.getItem(DEVICES_KEY) ?? '{}') as DeviceChoice) ?? {}
-  } catch {
-    return {}
-  }
-}
-
-function writeChoice(patch: DeviceChoice): void {
-  try {
-    localStorage.setItem(DEVICES_KEY, JSON.stringify({ ...readChoice(), ...patch }))
-  } catch {
-    // storage may be off; the call bar still offers the choice
-  }
-}
-
-function deviceOptions(devices: MediaDeviceInfo[]): Array<{ value: string; label: string }> {
-  return devices.map((device) => ({ value: device.deviceId, label: device.label }))
-}
-
-function useDevices() {
-  const [devices, setDevices] = useState<{ inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>({
-    inputs: [],
-    outputs: [],
-  })
-  const [chosen, setChosen] = useState<DeviceChoice>(() => readChoice())
-
-  useEffect(() => {
-    if (!navigator.mediaDevices?.enumerateDevices) return
-    let alive = true
-    void navigator.mediaDevices
-      .enumerateDevices()
-      .then((all) => {
-        if (!alive) return
-        // Without microphone permission the labels are blank — nothing worth listing.
-        const labeled = all.filter((device) => device.label)
-        setDevices({
-          inputs: labeled.filter((device) => device.kind === 'audioinput'),
-          outputs: labeled.filter((device) => device.kind === 'audiooutput'),
-        })
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [])
-
-  const choose = useCallback((patch: DeviceChoice) => {
-    writeChoice(patch)
-    setChosen(readChoice())
-  }, [])
-
-  return { devices, chosen, choose }
 }
 
 // ── The panes ───────────────────────────────────────────────────────
@@ -479,115 +380,6 @@ function ExperimentalPane({ data, change }: { data: SettingsData; change: Return
         />
       </Row>
     </Block>
-  )
-}
-
-function VoicePane({ data, change }: { data: SettingsData; change: ReturnType<typeof useSettings>['change'] }) {
-  const { playing, error, audioRef, hear, stop } = useHear()
-  const { devices, chosen, choose } = useDevices()
-  const groups = [
-    ['male', data.voice.groups.male],
-    ['female', data.voice.groups.female],
-  ] as const
-  const speakers = [
-    {
-      name: 'Sky',
-      key: 'voice.voice',
-      field: 'current',
-      note: 'The voice you talk with. A change speaks on your next call.',
-      passage: undefined,
-    },
-  ] as const
-
-  return (
-    <>
-      {speakers.map((speaker) => (
-        <Block key={speaker.key} head={`${speaker.name}’s voice`} note={speaker.note}>
-          <div className="sky-set-voices">
-            {groups.map(([group, voices]) => (
-              <div key={group}>
-                {voices.map((voice) => (
-                  <div key={voice} className="sky-set-voice">
-                    <button
-                      type="button"
-                      className="sky-set-pick"
-                      aria-pressed={data.voice[speaker.field] === voice}
-                      aria-label={`${speaker.name}: ${voice}`}
-                      onClick={() =>
-                        change(speaker.key, voice, (current) => ({
-                          ...current,
-                          voice: { ...current.voice, [speaker.field]: voice },
-                        }))
-                      }
-                    >
-                      <span className="sky-set-radio" data-on={data.voice[speaker.field] === voice} />
-                      <span className="sky-set-voice-name">{voice}</span>
-                    </button>
-                    <span className="sky-tag">{group}</span>
-                    <Button
-                      size="compact-sm"
-                      onClick={() =>
-                        playing === `${speaker.key}:${voice}`
-                          ? stop()
-                          : void hear(voice, speaker.passage, `${speaker.key}:${voice}`)
-                      }
-                      aria-label={
-                        playing === `${speaker.key}:${voice}`
-                          ? `Stop ${speaker.name} with ${voice}`
-                          : `Hear ${speaker.name} with ${voice}`
-                      }
-                    >
-                      {playing === `${speaker.key}:${voice}` ? '■ Stop' : '▸ Hear'}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-          {error && <p className="sky-set-warn">{error}</p>}
-          <div className="sky-set-foot">
-            <Button size="sm" component="a" href="/voice/audition">
-              Hear them all, one after another
-            </Button>
-          </div>
-        </Block>
-      ))}
-      <Block head="Devices" note="Remembered on this computer.">
-        {devices.inputs.length === 0 && devices.outputs.length === 0 ? (
-          <p className="sky-set-sub">Device names appear once a call has used the microphone.</p>
-        ) : (
-          <>
-            <Row label="Microphone">
-              <Select
-                size="sm"
-                aria-label="Microphone"
-                placeholder="System default"
-                data={deviceOptions(devices.inputs)}
-                value={chosen.input ?? null}
-                onChange={(value) => choose({ input: value })}
-                clearable
-              />
-            </Row>
-            <Row label="Speaker" last>
-              {CAN_PICK_OUTPUT && devices.outputs.length > 0 ? (
-                <Select
-                  size="sm"
-                  aria-label="Speaker"
-                  placeholder="System default"
-                  data={deviceOptions(devices.outputs)}
-                  value={chosen.output ?? null}
-                  onChange={(value) => choose({ output: value })}
-                  clearable
-                />
-              ) : (
-                <span className="sky-set-sub">This browser routes sound to the system speaker.</span>
-              )}
-            </Row>
-          </>
-        )}
-      </Block>
-      <audio ref={audioRef} autoPlay />
-    </>
   )
 }
 
@@ -736,8 +528,19 @@ export function SettingsMain({
   navigate: (to: string, replace?: boolean) => void
   back: { label: string; onClick: () => void }
 }) {
-  const { data, note, change, reload } = useSettings()
+  const { data, note, change, reload } = useSettings(section)
+  useEffect(() => {
+    if (section !== 'speech') return
+    const refresh = () => void reload()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [section, reload])
   const page = SETTINGS_PAGES[section]
+  const speech = section === 'speech' ? speechPageOf(path) : undefined
+  const heading = speech ?? page
+  const parent = speech
+    ? { label: SETTINGS_PAGES.speech.label, onClick: () => navigate(SETTINGS_PAGES.speech.href) }
+    : back
   if (section === 'browser-automation') return <BrowserAutomationMain navigate={navigate} back={back} />
   if (section === 'prompts') return <PromptsMain path={path} navigate={navigate} back={back} />
   if (section === 'connections' && connectionPageOf(path) === 'beeper') return <BeeperMain navigate={navigate} />
@@ -758,8 +561,8 @@ export function SettingsMain({
   return (
     <div className="sky-main" data-settings-section={section}>
       <header className="sky-head">
-        <Button size="sm" onClick={back.onClick} style={{ marginLeft: -10 }}>
-          ‹ {back.label}
+        <Button size="sm" onClick={parent.onClick} style={{ marginLeft: -10 }}>
+          ‹ {parent.label}
         </Button>
         <span className="sky-set-breadcrumb">
           Settings
@@ -775,11 +578,27 @@ export function SettingsMain({
       <div className="sky-scroll">
         <div className="sky-col sky-set" data-section={section}>
           <div className="sky-set-heading">
-            <h1>{page.label}</h1>
-            <p>{page.description}</p>
+            <h1>{heading.label}</h1>
+            {heading.description && <p>{heading.description}</p>}
           </div>
           {note && <div className="sky-condensed">— {note} —</div>}
-          {section === 'models' ? (
+          {section === 'speech' ? (
+            !data ? (
+              note ? (
+                <Button onClick={() => void reload()}>Reload speech settings</Button>
+              ) : (
+                <p role="status">Loading speech settings…</p>
+              )
+            ) : speech?.id === 'file-transcription' ? (
+              <TranscriptionPane settings={data.transcription} path={path} reload={reload} navigate={navigate} />
+            ) : speech?.id === 'voice-chat' ? (
+              <VoiceChatPane data={data} reload={reload} />
+            ) : speech?.id === 'dictation' ? (
+              <DictationPane settings={data.transcription} navigate={navigate} />
+            ) : (
+              <SpeechAudioPane data={data} navigate={navigate} />
+            )
+          ) : section === 'models' ? (
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
           ) : section === 'about-me' ? (
             <>
@@ -792,8 +611,6 @@ export function SettingsMain({
               <ExperimentalPane data={data} change={change} />
             ) : section === 'appearance' ? (
               <AppearancePane data={data} change={change} />
-            ) : section === 'voice' ? (
-              <VoicePane data={data} change={change} />
             ) : section === 'writing-voice' ? (
               <WritingVoicePane
                 model={data.writingVoice}
@@ -804,8 +621,6 @@ export function SettingsMain({
                   }))
                 }
               />
-            ) : section === 'transcription' ? (
-              <TranscriptionPane settings={data.transcription} reload={reload} />
             ) : section === 'extensions' ? (
               <ExtensionsPane path={path} navigate={navigate} />
             ) : section === 'connections' ? (

@@ -70,7 +70,7 @@ export default class BeeperInboxSyncTask extends Command {
       'A sender whose number or address a people record carries (`phone:`, `email:`)',
       'is filed under that record’s name on every network, whatever the phone calls them.',
       'A voice note is transcribed with the provider chosen under Settings → AI →',
-      'Audio transcription when Beeper offers no words, so the file carries them.',
+      'Speech & audio → File transcription when Beeper offers no words, so the file carries them.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky beeper:inbox:sync', 'sky beeper:inbox:sync --days 7', 'sky beeper:inbox:sync --dry-run'],

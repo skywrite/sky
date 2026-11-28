@@ -98,7 +98,7 @@ export default class AudioTranscriptCreateTask extends Command {
       'Takes an audio file path, or if not provided, finds the newest audio file on the Desktop.',
       '',
       'Providers:',
-      '  Uses the provider saved in Settings → AI → Audio transcription (OpenAI initially).',
+      '  Uses the provider saved in Settings → AI → Speech & audio → File transcription (OpenAI initially).',
       '  - openai: Uses gpt-transcribe, guided by settled transcript-glossary',
       '    vocabulary (skip with --no-glossary)',
       '  - mistral: Uses voxtral-mini-latest model with optional speaker diarization',

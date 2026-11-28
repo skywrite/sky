@@ -1,51 +1,47 @@
-import { Anchor, Button, Select } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { Button, Modal, Select } from '@mantine/core'
+import { useEffect, useRef, useState } from 'react'
 import type { MacWhisperModels, TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
+import { KeyStatus } from './models/KeyStatus.tsx'
+import { ModelIcon } from './models/ModelIcon.tsx'
+import { taskHref } from './models/routes.ts'
 import { saveSetting } from './settings.tsx'
-import { Block, mono, Row } from './settingsBlocks.tsx'
-import { connectionHref } from './settingsRoutes.ts'
+import { SettingsListRow } from './SettingsListRow.tsx'
+import { connectionHref, fileProviderHref, fileProviderOf, speechHref } from './settingsRoutes.ts'
+import { fileEngine } from './speech/fileEngine.ts'
+import { SpeechHero } from './speech/SpeechHero.tsx'
+
+type FileChoice = TranscriptionSettings['choices'][number]
+const labelOf = (choice: FileChoice) => (choice.provider === 'macwhisper' ? 'MacWhisper' : choice.label)
+const limitOf = (choice: FileChoice) =>
+  choice.maxUploadMb === null ? 'No provider upload limit' : `${choice.maxUploadMb} MB per file`
 
 export function TranscriptionPane({
   settings,
+  path,
   reload,
+  navigate,
 }: {
   settings: TranscriptionSettings
+  path: string
   reload: () => Promise<void>
+  navigate: (to: string, replace?: boolean) => void
 }) {
-  const [saving, setSaving] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const active = fileEngine(settings)
+  const provider = fileProviderOf(path)
+  const editing = settings.choices.find((p) => p.provider === provider)
+  const opened = useRef<string | null>(null)
   const [catalog, setCatalog] = useState<MacWhisperModels | null>(null)
-  const [loadingModels, setLoadingModels] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const local = settings.value.startsWith('macwhisper/')
-  const selected = settings.choices.find((choice) =>
-    local ? choice.provider === 'macwhisper' : choice.value === settings.value,
-  )
-  const automatic = catalog?.models.find((model) => model.current) ?? catalog?.models[0]
-  const modelChoices = [
-    { value: 'macwhisper/default', label: automatic ? `Automatic · ${automatic.name}` : 'Automatic' },
-    ...(catalog?.models.map((model) => ({
-      value: `macwhisper/${model.id}`,
-      label: `${model.name}${model.size ? ` · ${model.size}` : ''}`,
-    })) ?? []),
-  ]
-  const missingModel =
-    local &&
-    settings.value !== 'macwhisper/default' &&
-    catalog?.available &&
-    !modelChoices.some((model) => model.value === settings.value)
-  if (missingModel) modelChoices.push({ value: settings.value, label: 'Saved model unavailable' })
-
+  const [notice, setNotice] = useState('')
+  const needsLocalModels = active.local || provider === 'macwhisper'
   useEffect(() => {
-    if (!local) return
+    if (!needsLocalModels) return
     const controller = new AbortController()
-    setLoadingModels(true)
     setCatalog(null)
     void fetch('/settings/_api/transcription/macwhisper', { signal: controller.signal })
-      .then(async (response) => {
-        const result = (await response.json()) as MacWhisperModels
-        if (!response.ok) throw new Error(result.error ?? 'Could not load MacWhisper models.')
+      .then(async (r) => {
+        const result = (await r.json()) as MacWhisperModels
+        if (!r.ok) throw new Error(result.error ?? 'Could not load MacWhisper models.')
         if (!controller.signal.aborted) setCatalog(result)
       })
       .catch((error: unknown) => {
@@ -56,164 +52,236 @@ export function TranscriptionPane({
             error: error instanceof Error ? error.message : 'Could not load MacWhisper models.',
           })
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingModels(false)
-      })
     return () => controller.abort()
-  }, [local, refresh])
-
-  const save = async (value: string | null) => {
-    if (!value || value === settings.value) return
-    setSaving(true)
-    setNote(null)
-    setError(null)
-    try {
-      const refusal = await saveSetting('ai.models.transcription', value)
-      if (refusal) setError(refusal)
-      else {
-        await reload()
-        setNote('Saved. New transcriptions will use this provider.')
-      }
-    } finally {
-      setSaving(false)
-    }
+  }, [needsLocalModels, refresh])
+  const open = (choice: FileChoice) => {
+    setNotice('')
+    opened.current = fileProviderHref(choice.provider)
+    navigate(opened.current)
   }
-
+  const close = () => {
+    if (opened.current === path) window.history.back()
+    else navigate(speechHref('file-transcription'), true)
+  }
+  const automatic = catalog?.models.find((m) => m.current) ?? catalog?.models[0]
+  const activeLocal =
+    settings.value === 'macwhisper/default'
+      ? automatic
+      : catalog?.models.find((m) => `macwhisper/${m.id}` === settings.value)
+  const effective =
+    active.local && activeLocal
+      ? `${settings.value === 'macwhisper/default' ? 'Automatic · ' : ''}${activeLocal.name}`
+      : active.model
   return (
     <>
-      <Block>
-        <Row label="Transcription provider" sub="Used for audio imports, recordings, and Slack voice notes.">
-          <Select
-            aria-label="Transcription provider"
-            value={selected?.value ?? settings.value}
-            data={settings.choices.map(({ value, label }) => ({ value, label }))}
-            onChange={(value) => void save(value)}
-            allowDeselect={false}
-            disabled={saving}
-            w={220}
-          />
-        </Row>
-        {selected ? (
-          <>
-            {local ? (
-              <Row
-                label="MacWhisper model"
-                sub="Installed on the Mac running Sky. Download more models in MacWhisper, then refresh."
-              >
-                <Select
-                  aria-label="MacWhisper model"
-                  value={settings.value}
-                  data={modelChoices}
-                  onChange={(value) => void save(value)}
-                  allowDeselect={false}
-                  disabled={saving || loadingModels || !catalog?.models.length}
-                  searchable
-                  w={320}
-                  maw="100%"
-                />
-              </Row>
-            ) : (
-              <Row label="Model">{mono(selected.model)}</Row>
-            )}
-            <Row
-              label="Maximum file size"
-              sub={
-                <Anchor href={selected.docsUrl} target="_blank" rel="noreferrer" size="sm">
-                  {local ? 'About local transcription' : 'Provider limits'}
-                </Anchor>
-              }
-              last
-            >
-              <span className="sky-set-value">
-                {selected.maxUploadMb === null ? 'No provider upload limit' : `${selected.maxUploadMb} MB per file`}
-              </span>
-            </Row>
-            {local && (
-              <>
-                <p className="sky-set-note">
-                  Audio is transcribed on your Mac. No API key is needed. Automatic uses MacWhisper’s selected local
-                  model, or the first installed local model.
-                </p>
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  onClick={() => setRefresh((value) => value + 1)}
-                  disabled={loadingModels || saving}
-                >
-                  Refresh models
-                </Button>
-                {loadingModels && (
-                  <p className="sky-set-note" role="status">
-                    Loading MacWhisper models…
-                  </p>
-                )}
-                {catalog?.error && (
-                  <p className="sky-set-warn" role="alert">
-                    {catalog.error}
-                  </p>
-                )}
-                {catalog?.available && catalog.models.length === 0 && (
-                  <p className="sky-set-note">
-                    Download a local transcription model in MacWhisper, then refresh the models here.
-                  </p>
-                )}
-                {missingModel && (
-                  <p className="sky-set-warn" role="alert">
-                    The saved model is no longer installed. Choose an available model or download it again in
-                    MacWhisper.
-                  </p>
-                )}
-              </>
-            )}
-          </>
+      <SpeechHero
+        tone={active.local ? 'mint' : 'blue'}
+        icon={active.local ? 'laptop' : 'cloud'}
+        label="File transcription provider"
+        title={active.label}
+        detail={`${active.local ? 'On the Mac running Sky' : 'Cloud'} · ${effective}`}
+      >
+        {active.local ? (
+          <span>
+            {!catalog ? 'Checking installed models…' : activeLocal ? 'Local model ready' : 'Local model unavailable'}
+          </span>
         ) : (
-          <p className="sky-set-warn">Choose a supported transcription provider.</p>
+          active.choice && <KeyStatus configured={active.choice.configured} />
         )}
-        <p className="sky-set-note">
-          Your choice applies to new transcriptions. A resumed import keeps its saved transcript; choose Start over to
+        {active.choice && <small>{limitOf(active.choice)}</small>}
+      </SpeechHero>
+      <section className="sky-speech-section">
+        <h2>Providers for files</h2>
+        {settings.choices.map((p) => (
+          <SettingsListRow
+            key={p.provider}
+            label={labelOf(p)}
+            ariaLabel={`Configure ${labelOf(p)}`}
+            icon={p.provider === 'macwhisper' ? 'laptop' : 'cloud'}
+            tone={p.provider === 'macwhisper' ? 'mint' : 'blue'}
+            description={p.provider === 'macwhisper' ? 'On the Mac running Sky' : 'Cloud'}
+            href={fileProviderHref(p.provider)}
+            onOpen={() => open(p)}
+            value={
+              active.choice?.provider === p.provider ? 'Selected' : p.apiKeyEnv && !p.configured ? 'Needs API key' : ''
+            }
+          />
+        ))}
+        <p className="sky-model-footnote">
+          <ModelIcon name="info" />A resumed file import keeps its saved transcript. Choose Start over in the import to
           transcribe it again.
         </p>
-        {saving && (
-          <p className="sky-set-note" role="status">
-            Saving…
+        {notice && (
+          <p role="status" className="sky-set-success">
+            {notice}
           </p>
         )}
-        {note && (
-          <p className="sky-set-success" role="status">
-            {note}
-          </p>
+      </section>
+      <div className="sky-speech-related">
+        <Button variant="subtle" onClick={() => navigate(taskHref('meeting-summary'))}>
+          <ModelIcon name="notes" /> Meeting summary model
+        </Button>
+        <p>Choose what writes the notes once a meeting has a transcript.</p>
+      </div>
+      {editing && (
+        <FileProviderDialog
+          key={editing.provider}
+          choice={editing}
+          current={settings.value}
+          catalog={catalog}
+          refresh={() => {
+            setCatalog(null)
+            setRefresh((n) => n + 1)
+          }}
+          onClose={close}
+          onSaved={async () => {
+            await reload()
+            if (location.pathname === path) {
+              close()
+              setNotice('Saved for new file transcriptions.')
+            }
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+function FileProviderDialog({
+  choice,
+  current,
+  catalog,
+  refresh,
+  onClose,
+  onSaved,
+}: {
+  choice: FileChoice
+  current: string
+  catalog: MacWhisperModels | null
+  refresh: () => void
+  onClose: () => void
+  onSaved: () => Promise<void>
+}) {
+  const local = choice.provider === 'macwhisper'
+  const label = labelOf(choice)
+  const [value, setValue] = useState(local && current.startsWith('macwhisper/') ? current : choice.value)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const automatic = catalog?.models.find((m) => m.current) ?? catalog?.models[0]
+  const models = [
+    { value: 'macwhisper/default', label: automatic ? `Automatic · ${automatic.name}` : 'Automatic' },
+    ...(catalog?.models.map((m) => ({
+      value: `macwhisper/${m.id}`,
+      label: `${m.name}${m.size ? ' · ' + m.size : ''}`,
+    })) ?? []),
+  ]
+  const missing = local && catalog?.available && !models.some((m) => m.value === value)
+  if (missing) models.push({ value, label: 'Saved model unavailable' })
+  const ready = local ? catalog?.available && !!catalog.models.length && !missing : choice.configured
+  const save = async () => {
+    if (busy || !ready) return
+    setBusy(true)
+    setError('')
+    const failure = await saveSetting('ai.models.transcription', value)
+    if (failure) setError(`Couldn’t select ${label} for files. ${failure}`)
+    else await onSaved()
+    setBusy(false)
+  }
+  return (
+    <Modal
+      opened
+      centered
+      title={label}
+      onClose={() => !busy && onClose()}
+      closeOnEscape={!busy}
+      closeOnClickOutside={!busy}
+      classNames={{ inner: 'sky-sheet-inner', content: 'sky-sheet-content' }}
+    >
+      <div className="sky-model-form">
+        <p className="sky-model-intro">
+          {local
+            ? 'Transcribe imported files on the Mac running Sky, including imports you start from your phone.'
+            : `Send the audio from imported files to ${label} for transcription.`}
+        </p>
+        <div className="sky-task-effective">
+          <small>{local ? 'Transcription location' : 'Transcription model'}</small>
+          <strong>{local ? 'The Mac running Sky' : choice.model}</strong>
+          <a href={choice.docsUrl} target="_blank" rel="noreferrer">
+            {limitOf(choice)}
+          </a>
+        </div>
+        {local ? (
+          <>
+            <Select
+              label="Installed model"
+              aria-label="MacWhisper model"
+              classNames={{ option: 'sky-sheet-option' }}
+              allowDeselect={false}
+              searchable
+              data={models}
+              value={value}
+              onChange={(v) => {
+                if (v) setValue(v)
+              }}
+              disabled={busy || !catalog?.models.length}
+            />
+            <p className="sky-model-caption">
+              Automatic uses MacWhisper’s selected local model or the first installed model.
+            </p>
+            {!catalog && <p role="status">Loading MacWhisper models…</p>}
+            {catalog?.error && (
+              <p role="alert" className="sky-set-warn">
+                {catalog.error}
+              </p>
+            )}
+            {catalog?.available && !catalog.models.length && (
+              <p>Download a local transcription model in MacWhisper, then refresh the models here.</p>
+            )}
+            {missing && (
+              <p role="alert" className="sky-set-warn">
+                The saved model is no longer installed. Choose an installed model or download it again in MacWhisper.
+              </p>
+            )}
+            <Button variant="subtle" onClick={refresh} disabled={!catalog || busy}>
+              Refresh models
+            </Button>
+          </>
+        ) : (
+          <>
+            <KeyStatus configured={choice.configured} />
+            {!choice.configured &&
+              (choice.provider === 'openai' ? (
+                <p>
+                  Add your API key in{' '}
+                  <a href={connectionHref('openai')} target="_blank" rel="noreferrer">
+                    Connections › OpenAI
+                  </a>
+                  , then return here.
+                </p>
+              ) : (
+                <p>
+                  Add <code>{choice.apiKeyEnv}</code> to the Sky service environment and restart the service. Your
+                  current provider will keep transcribing files.
+                </p>
+              ))}
+          </>
         )}
         {error && (
-          <p className="sky-set-warn" role="alert">
+          <p role="alert" className="sky-set-warn">
             {error}
           </p>
         )}
-      </Block>
-      {selected?.apiKeyEnv && (
-        <Block head="API access">
-          <Row
-            label={`${selected.label} API key`}
-            sub={
-              selected.configured ? (
-                'Available to the Sky service.'
-              ) : selected.provider === 'openai' ? (
-                <>
-                  Add your OpenAI API key under <a href={connectionHref('openai')}>Connections › OpenAI</a>.
-                </>
-              ) : (
-                <>
-                  Add <code>{selected.apiKeyEnv}</code> to Sky’s <code>src/.env</code> file, then restart the service.
-                </>
-              )
-            }
-            last
-          >
-            <span className={selected.configured ? 'sky-set-status' : 'sky-set-off'}>
-              {selected.configured ? 'Configured' : 'Not configured'}
-            </span>
-          </Row>
-        </Block>
-      )}
-    </>
+        <div className="sky-dialog-actions">
+          <Button disabled={busy} onClick={onClose}>
+            {ready ? 'Cancel' : 'Back to providers'}
+          </Button>
+          <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void save()}>
+            {choice.value === current || (local && current.startsWith('macwhisper/'))
+              ? 'Save provider'
+              : `Use ${label}`}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   )
 }

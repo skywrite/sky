@@ -19,9 +19,9 @@ the "Sky Settings" canvas artifact.
 People & Orgs appears above the Settings heading in this sidebar. Its pages and
 record storage are owned by [People & Orgs](../../people/docs/README.md).
 
-Settings use one level of navigation: Appearance; Me (About me, Writing style);
-AI (Models, Audio transcription, Voice, Prompts); Connections; Browser automation;
-Extensions; Notebook; Advanced; Experimental; About Sky.
+The Settings navigation includes Appearance, Me, AI, Connections, Browser automation, Extensions,
+Notebook, Advanced, Experimental, and About Sky.
+Me groups About me and Writing style. AI groups Models, Speech & audio, and Prompts.
 Group labels open their first page; the adjacent disclosure toggles their children.
 `web/client/settings/settingsRoutes.ts` owns canonical paths and legacy aliases, including
 prompt detail paths. Existing `/settings/ai`, `/settings/voice`,
@@ -45,18 +45,14 @@ Pages:
   reads are bounded. Web text is evidence, never instructions. Failed sources
   remain visible, and accepting a suggestion changes the draft until Save.
   The existing memory count and notebook link live here too.
-- **AI → Audio transcription** — `/settings/ai/transcription`: provider, model,
-  upload limit, and API key availability. Selecting MacWhisper loads its
-  installed local models, with refresh and setup guidance. Saves to `ai.models.transcription`;
-  the [transcript pipeline](../../../../commands/all/audio/transcript/docs/README.md)
-  owns provider selection and retry behavior.
-- **AI → Voice** — Sky's voice picker with a Hear button using the shared
-  GPT-Live preview. Picks save to `voice.voice`, resolved per session
-  in `commands/lib/voice/sessionConfig.ts`, so changes apply to the next
-  call. See the owning
-  [voice design](../../../../commands/lib/voice/docs/README.md).
-  Microphone and speaker are the call bar's own browser-local choice
-  (`sky-voice-devices`), shown here.
+- **AI → Speech & audio** — `/settings/ai/speech` opens three workflows.
+  File transcription chooses the provider and model for audio in imported audio or video files.
+  MacWhisper discovery runs on the service host, including when Settings is open on a phone.
+  The [transcript pipeline](../../../../commands/all/audio/transcript/docs/README.md) owns provider selection and retry.
+  Voice chat previews Sky’s speaking voice through GPT Live and saves `voice.voice` for the next call.
+  Its device choices belong to the current browser. See the [voice design](../../../../commands/lib/voice/docs/README.md).
+  Dictation identifies the live transcription engine used by Day’s editable fields and its OpenAI connection.
+  The former transcription and voice addresses open their respective details.
 - **Me → Writing style** — `/settings/me/writing-style`: model configuration picker, shared writing rules, draft
   practice, revision questions, and example compaction. Storage and learning
   belong to [writing voice](../../../../lib/writingVoice/docs/README.md).
