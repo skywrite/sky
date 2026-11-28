@@ -161,6 +161,74 @@ test('day review hours default to five and preserve valid numbers including disa
   }
 })
 
+test('day review recovery options default to disabled and validate booleans and integer ranges', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-review-recovery-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const defaults = loadSkyConfig(file).dayReview
+    await writeFile(
+      file,
+      JSON.stringify({
+        dayReview: {
+          idleHours: 3,
+          autoRefreshSummaries: true,
+          autoCloseDays: true,
+          autoCloseAfterDays: 4,
+          meetingExpireDays: 7,
+          multiDayCatchUp: true,
+        },
+      }),
+    )
+    const enabled = loadSkyConfig(file).dayReview
+    await writeFile(
+      file,
+      JSON.stringify({
+        dayReview: {
+          autoRefreshSummaries: 'yes',
+          autoCloseDays: 1,
+          autoCloseAfterDays: 0,
+          meetingExpireDays: -1,
+          multiDayCatchUp: null,
+        },
+      }),
+    )
+    const invalid = loadSkyConfig(file).dayReview
+    assert({
+      given: 'missing, enabled, and invalid day review recovery settings',
+      should: 'default every recovery feature to disabled, accept valid values, and reject invalid ones',
+      actual: [defaults, enabled, invalid],
+      expected: [
+        {
+          idleHours: 5,
+          autoRefreshSummaries: false,
+          autoCloseDays: false,
+          autoCloseAfterDays: 2,
+          meetingExpireDays: 0,
+          multiDayCatchUp: false,
+        },
+        {
+          idleHours: 3,
+          autoRefreshSummaries: true,
+          autoCloseDays: true,
+          autoCloseAfterDays: 4,
+          meetingExpireDays: 7,
+          multiDayCatchUp: true,
+        },
+        {
+          idleHours: 5,
+          autoRefreshSummaries: false,
+          autoCloseDays: false,
+          autoCloseAfterDays: 2,
+          meetingExpireDays: 0,
+          multiDayCatchUp: false,
+        },
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('reminders rollover and expireDays default cleanly and reject invalid values', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-reminders-config-'))
   const file = path.join(dir, 'config.jsonc')

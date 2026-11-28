@@ -87,7 +87,14 @@ export interface DecisionSettings {
 }
 
 export interface SettingsData {
-  dayReview?: { idleHours: number }
+  dayReview?: {
+    idleHours: number
+    autoRefreshSummaries?: boolean
+    autoCloseDays?: boolean
+    autoCloseAfterDays?: number
+    meetingExpireDays?: number
+    multiDayCatchUp?: boolean
+  }
   reminders?: { autoRollover: boolean; expireDays: number }
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
@@ -602,7 +609,7 @@ export function SettingsMain({
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
           ) : section === 'about-me' ? (
             <>
-              {data && <DayReviewSettings hours={data.dayReview?.idleHours ?? 5} />}
+              {data && <DayReviewSettings dayReview={data.dayReview} change={change} />}
               <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
             </>
           ) : (

@@ -25,6 +25,22 @@ export interface RemindersConfig {
   expireDays: number
 }
 
+/** Day review, summary refresh, auto-close, meeting expiry, and multi-day catch-up settings. */
+export interface DayReviewConfig {
+  /** Morning review idle threshold in hours; 0 disables the automatic popup (default: 5). */
+  idleHours: number
+  /** Allow late edits on summarized days and refresh summary.md when files change (default: false). */
+  autoRefreshSummaries: boolean
+  /** Automatically summarize untouched past days older than autoCloseAfterDays (default: false). */
+  autoCloseDays: boolean
+  /** Days to wait before auto-closing an untouched past day when autoCloseDays is enabled (default: 2). */
+  autoCloseAfterDays: number
+  /** Stop surfacing unfiled meetings older than this many days in Review and Catch-Up; 0 disables expiry (default: 0). */
+  meetingExpireDays: number
+  /** Collapse 2 or more open past days into one Multi-day Catch-Up view (default: false). */
+  multiDayCatchUp: boolean
+}
+
 export interface SkyConfig {
   version: number
   dir: string
@@ -63,8 +79,8 @@ export interface SkyConfig {
     theme?: 'system' | 'light' | 'dark'
     textSize?: 'default' | 'large'
   }
-  /** Morning review only; starting and ending remain explicit. Zero disables the automatic prompt. */
-  dayReview?: { idleHours: number }
+  /** Day review popup, refreshable summaries, auto-close, meeting expiry, and multi-day catch-up. */
+  dayReview?: DayReviewConfig
   /** Daily reminder rollover and automatic expiry on day:start. */
   reminders?: RemindersConfig
   voice: {

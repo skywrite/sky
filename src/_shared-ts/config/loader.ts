@@ -4,7 +4,14 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { parse } from 'jsonc-parser'
 import { DEFAULT_LAYOUT_PATTERN, LAYOUT_PATTERNS, layoutByPattern } from '../nbfs/layout/registry.ts'
-import type { GoogleAccountCategory, OpenSavedTarget, RemindersConfig, SkyConfig, SlackForYou } from './types.ts'
+import type {
+  DayReviewConfig,
+  GoogleAccountCategory,
+  OpenSavedTarget,
+  RemindersConfig,
+  SkyConfig,
+  SlackForYou,
+} from './types.ts'
 
 export const SKY_CONFIG_DIR = path.join(os.homedir(), '.sky')
 export const SKY_CONFIG_PATH = path.join(SKY_CONFIG_DIR, 'config.jsonc')
@@ -99,7 +106,7 @@ function defaults(): SkyConfig {
     calendar: { classifyEvents: false },
     web: {},
     voice: {},
-    dayReview: { idleHours: 5 },
+    dayReview: { ...DAY_REVIEW_DEFAULTS },
     reminders: { ...REMINDERS_DEFAULTS },
     experimental: { workstreams: false },
     ai: {
@@ -126,6 +133,15 @@ export const SLACK_FOR_YOU_DEFAULTS: SlackForYou = { dms: true, mentions: true, 
 
 export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireDays: 3 }
 
+export const DAY_REVIEW_DEFAULTS: DayReviewConfig = {
+  idleHours: 5,
+  autoRefreshSummaries: false,
+  autoCloseDays: false,
+  autoCloseAfterDays: 2,
+  meetingExpireDays: 0,
+  multiDayCatchUp: false,
+}
+
 export const OPEN_SAVED_TARGETS: readonly OpenSavedTarget[] = ['browser', 'code', 'none']
 
 export const DEFAULT_OPEN_SAVED_IN: OpenSavedTarget = 'browser'
@@ -143,6 +159,11 @@ export function slackForYou(config: Pick<SkyConfig, 'slack'>): SlackForYou {
 /** Daily reminder rollover and expiry settings, with defaults filled in. */
 export function remindersConfig(config?: Pick<SkyConfig, 'reminders'>): RemindersConfig {
   return { ...REMINDERS_DEFAULTS, ...config?.reminders }
+}
+
+/** Day review, refreshable summary, auto-close, meeting expiry, and multi-day catch-up settings. */
+export function dayReviewConfig(config?: Pick<SkyConfig, 'dayReview'>): DayReviewConfig {
+  return { ...DAY_REVIEW_DEFAULTS, ...config?.dayReview }
 }
 
 export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
@@ -190,14 +211,41 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (parsed.web?.textSize && ['default', 'large'].includes(parsed.web.textSize)) {
       config.web.textSize = parsed.web.textSize
     }
+    const review = { ...DAY_REVIEW_DEFAULTS }
     if (
       typeof parsed.dayReview?.idleHours === 'number' &&
       Number.isFinite(parsed.dayReview.idleHours) &&
       parsed.dayReview.idleHours >= 0 &&
       parsed.dayReview.idleHours <= 24
     ) {
-      config.dayReview = { idleHours: parsed.dayReview.idleHours }
+      review.idleHours = parsed.dayReview.idleHours
     }
+    if (typeof parsed.dayReview?.autoRefreshSummaries === 'boolean') {
+      review.autoRefreshSummaries = parsed.dayReview.autoRefreshSummaries
+    }
+    if (typeof parsed.dayReview?.autoCloseDays === 'boolean') {
+      review.autoCloseDays = parsed.dayReview.autoCloseDays
+    }
+    if (
+      typeof parsed.dayReview?.autoCloseAfterDays === 'number' &&
+      Number.isInteger(parsed.dayReview.autoCloseAfterDays) &&
+      parsed.dayReview.autoCloseAfterDays >= 1 &&
+      parsed.dayReview.autoCloseAfterDays <= 30
+    ) {
+      review.autoCloseAfterDays = parsed.dayReview.autoCloseAfterDays
+    }
+    if (
+      typeof parsed.dayReview?.meetingExpireDays === 'number' &&
+      Number.isInteger(parsed.dayReview.meetingExpireDays) &&
+      parsed.dayReview.meetingExpireDays >= 0 &&
+      parsed.dayReview.meetingExpireDays <= 365
+    ) {
+      review.meetingExpireDays = parsed.dayReview.meetingExpireDays
+    }
+    if (typeof parsed.dayReview?.multiDayCatchUp === 'boolean') {
+      review.multiDayCatchUp = parsed.dayReview.multiDayCatchUp
+    }
+    config.dayReview = review
     const reminders = { ...REMINDERS_DEFAULTS }
     if (typeof parsed.reminders?.autoRollover === 'boolean') {
       reminders.autoRollover = parsed.reminders.autoRollover

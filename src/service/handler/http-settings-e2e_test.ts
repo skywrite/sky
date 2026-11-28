@@ -95,7 +95,28 @@ test(
         if (refuseTranscriptionSave) return c.json({ message: 'This setting could not be saved.' }, 503)
         settings.transcription.value = input.value
       }
-      if (input.key === 'dayReview.idleHours') settings.dayReview = { idleHours: Number(input.value) }
+      if (input.key.startsWith('dayReview.')) {
+        const base = {
+          idleHours: 5,
+          autoRefreshSummaries: false,
+          autoCloseDays: false,
+          autoCloseAfterDays: 2,
+          meetingExpireDays: 0,
+          multiDayCatchUp: false,
+          ...settings.dayReview,
+        }
+        if (input.key === 'dayReview.idleHours') settings.dayReview = { ...base, idleHours: Number(input.value) }
+        if (input.key === 'dayReview.autoRefreshSummaries')
+          settings.dayReview = { ...base, autoRefreshSummaries: input.value === true || input.value === 'true' }
+        if (input.key === 'dayReview.autoCloseDays')
+          settings.dayReview = { ...base, autoCloseDays: input.value === true || input.value === 'true' }
+        if (input.key === 'dayReview.autoCloseAfterDays')
+          settings.dayReview = { ...base, autoCloseAfterDays: Number(input.value) }
+        if (input.key === 'dayReview.meetingExpireDays')
+          settings.dayReview = { ...base, meetingExpireDays: Number(input.value) }
+        if (input.key === 'dayReview.multiDayCatchUp')
+          settings.dayReview = { ...base, multiDayCatchUp: input.value === true || input.value === 'true' }
+      }
       if (input.key === 'reminders.autoRollover') {
         settings.reminders = {
           autoRollover: input.value === true || input.value === 'true',
@@ -402,9 +423,48 @@ test(
       await idleHours.waitFor()
       assert({
         given: 'a changed idle preference',
-        should: 'save and reload it under Me',
+        should: 'save and reload it under Me with all recovery toggles off by default',
         actual: [await idleHours.inputValue(), settings.dayReview],
-        expected: ['2.5', { idleHours: 2.5 }],
+        expected: [
+          '2.5',
+          {
+            idleHours: 2.5,
+            autoRefreshSummaries: false,
+            autoCloseDays: false,
+            autoCloseAfterDays: 2,
+            meetingExpireDays: 0,
+            multiDayCatchUp: false,
+          },
+        ],
+      })
+      await page.getByLabel('Multi-day Catch-Up', { exact: true }).getByText('On', { exact: true }).click()
+      await page.getByLabel('Expire unfiled meetings', { exact: true }).getByText('On', { exact: true }).click()
+      await page.getByLabel('Unfiled meeting expiry days', { exact: true }).waitFor({ state: 'visible' })
+      await page.getByLabel('Refreshable closed days', { exact: true }).getByText('On', { exact: true }).click()
+      await page.getByLabel('Auto-close untouched days', { exact: true }).getByText('On', { exact: true }).click()
+      await page.getByLabel('Auto-close after days', { exact: true }).waitFor({ state: 'visible' })
+      await page.reload()
+      await idleHours.waitFor()
+      assert({
+        given: 'all four catch-up and closed-day settings enabled under Me',
+        should: 'persist every toggle and show default day thresholds across reloads',
+        actual: [
+          settings.dayReview,
+          await page.getByLabel('Unfiled meeting expiry days', { exact: true }).inputValue(),
+          await page.getByLabel('Auto-close after days', { exact: true }).inputValue(),
+        ],
+        expected: [
+          {
+            idleHours: 2.5,
+            autoRefreshSummaries: true,
+            autoCloseDays: true,
+            autoCloseAfterDays: 2,
+            meetingExpireDays: 7,
+            multiDayCatchUp: true,
+          },
+          '7',
+          '2',
+        ],
       })
       await capture('about-me-light')
       await page.getByLabel('Profile link 1', { exact: true }).scrollIntoViewIfNeeded()

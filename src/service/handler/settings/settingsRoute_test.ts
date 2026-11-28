@@ -1030,7 +1030,16 @@ test('day review idle preference validates hours and takes effect in the next se
   const config = structuredClone(CONFIG)
   const { host } = hostWith(config)
   host.write = async (key, value) => {
-    if (key === 'dayReview.idleHours') config.dayReview = { idleHours: Number(value) }
+    const base = {
+      idleHours: 5,
+      autoRefreshSummaries: false,
+      autoCloseDays: false,
+      autoCloseAfterDays: 2,
+      meetingExpireDays: 0,
+      multiDayCatchUp: false,
+      ...config.dayReview,
+    }
+    if (key === 'dayReview.idleHours') config.dayReview = { ...base, idleHours: Number(value) }
   }
   const app = await appWith(host)
   const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).dayReview
@@ -1041,8 +1050,70 @@ test('day review idle preference validates hours and takes effect in the next se
   assert({
     given: 'an idle duration, malformed values, then Off',
     should: 'validate and read the saved setting live',
+    actual: [before?.idleHours, statuses, (await read())?.idleHours],
+    expected: [5, [200, 400, 400, 400, 400, 200], 0],
+  })
+})
+
+test('day review recovery settings default to disabled, validate strictly, and persist live', async () => {
+  const config = structuredClone(CONFIG)
+  const { host } = hostWith(config)
+  host.write = async (key, value) => {
+    const base = {
+      idleHours: 5,
+      autoRefreshSummaries: false,
+      autoCloseDays: false,
+      autoCloseAfterDays: 2,
+      meetingExpireDays: 0,
+      multiDayCatchUp: false,
+      ...config.dayReview,
+    }
+    if (key === 'dayReview.autoRefreshSummaries') config.dayReview = { ...base, autoRefreshSummaries: value === 'true' }
+    if (key === 'dayReview.autoCloseDays') config.dayReview = { ...base, autoCloseDays: value === 'true' }
+    if (key === 'dayReview.autoCloseAfterDays') config.dayReview = { ...base, autoCloseAfterDays: Number(value) }
+    if (key === 'dayReview.meetingExpireDays') config.dayReview = { ...base, meetingExpireDays: Number(value) }
+    if (key === 'dayReview.multiDayCatchUp') config.dayReview = { ...base, multiDayCatchUp: value === 'true' }
+  }
+  const app = await appWith(host)
+  const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).dayReview
+  const before = await read()
+  const statuses: number[] = []
+  for (const [key, value] of [
+    ['dayReview.autoRefreshSummaries', 'true'],
+    ['dayReview.autoRefreshSummaries', 'yes'],
+    ['dayReview.autoCloseDays', 'true'],
+    ['dayReview.autoCloseAfterDays', '0'],
+    ['dayReview.autoCloseAfterDays', '31'],
+    ['dayReview.autoCloseAfterDays', '3'],
+    ['dayReview.meetingExpireDays', '-1'],
+    ['dayReview.meetingExpireDays', '7'],
+    ['dayReview.multiDayCatchUp', 'true'],
+  ]) {
+    statuses.push((await post(app, '/settings/_api/set', { key, value })).status)
+  }
+  assert({
+    given: 'defaults followed by valid and invalid recovery setting updates',
+    should: 'default everything to disabled, reject invalid inputs, and return updated values live',
     actual: [before, statuses, await read()],
-    expected: [{ idleHours: 5 }, [200, 400, 400, 400, 400, 200], { idleHours: 0 }],
+    expected: [
+      {
+        idleHours: 5,
+        autoRefreshSummaries: false,
+        autoCloseDays: false,
+        autoCloseAfterDays: 2,
+        meetingExpireDays: 0,
+        multiDayCatchUp: false,
+      },
+      [200, 400, 200, 400, 400, 200, 400, 200, 200],
+      {
+        idleHours: 5,
+        autoRefreshSummaries: true,
+        autoCloseDays: true,
+        autoCloseAfterDays: 3,
+        meetingExpireDays: 7,
+        multiDayCatchUp: true,
+      },
+    ],
   })
 })
 

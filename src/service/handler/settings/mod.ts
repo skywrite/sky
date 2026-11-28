@@ -28,8 +28,20 @@ import {
   type DecisionProvider,
 } from '#shared/ai/decisions.ts'
 import { currentProfileName, type ModelProfile } from '#shared/ai/models.ts'
-import { ENV_OVERRIDES, OPEN_SAVED_TARGETS, openSavedIn, remindersConfig } from '#shared/config/loader.ts'
-import type { GoogleAccountCategory, OpenSavedTarget, RemindersConfig, SkyConfig } from '#shared/config/types.ts'
+import {
+  dayReviewConfig,
+  ENV_OVERRIDES,
+  OPEN_SAVED_TARGETS,
+  openSavedIn,
+  remindersConfig,
+} from '#shared/config/loader.ts'
+import type {
+  DayReviewConfig,
+  GoogleAccountCategory,
+  OpenSavedTarget,
+  RemindersConfig,
+  SkyConfig,
+} from '#shared/config/types.ts'
 import type { PromptCatalog } from '#shared/prompts/catalog.ts'
 import { isEffort, optionsWithEffort, presetEffort } from '#universal/ai/effort.ts'
 import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
@@ -113,7 +125,7 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
       'categories',
       'nbfs.layout',
     ],
-    groups: ['reminders'],
+    groups: ['reminders', 'dayReview'],
   },
   {
     id: 'commands',
@@ -286,7 +298,7 @@ export interface DecisionSettings {
 
 /** Everything the page shows, in one payload. */
 export interface SettingsData {
-  dayReview?: { idleHours: number }
+  dayReview?: DayReviewConfig
   reminders?: RemindersConfig
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
@@ -371,6 +383,11 @@ export type SettingsRoutesOptions = SettingsHost
 /** The keys the page may write, and where each lives in the file. */
 export const SETTABLE_KEYS = {
   'dayReview.idleHours': ['dayReview', 'idleHours'],
+  'dayReview.autoRefreshSummaries': ['dayReview', 'autoRefreshSummaries'],
+  'dayReview.autoCloseDays': ['dayReview', 'autoCloseDays'],
+  'dayReview.autoCloseAfterDays': ['dayReview', 'autoCloseAfterDays'],
+  'dayReview.meetingExpireDays': ['dayReview', 'meetingExpireDays'],
+  'dayReview.multiDayCatchUp': ['dayReview', 'multiDayCatchUp'],
   'reminders.autoRollover': ['reminders', 'autoRollover'],
   'reminders.expireDays': ['reminders', 'expireDays'],
   'calendar.classifyEvents': ['calendar', 'classifyEvents'],
@@ -400,6 +417,9 @@ export type SettableKey = keyof typeof SETTABLE_KEYS
 
 /** Keys written as true/false, not text — the page sends the words, the file keeps the value. */
 export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
+  'dayReview.autoRefreshSummaries',
+  'dayReview.autoCloseDays',
+  'dayReview.multiDayCatchUp',
   'reminders.autoRollover',
   'calendar.classifyEvents',
   'experimental.contextPreflight',
@@ -414,6 +434,8 @@ export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
 /** Keys written as JSON numbers rather than text. */
 export const NUMBER_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
   'dayReview.idleHours',
+  'dayReview.autoCloseAfterDays',
+  'dayReview.meetingExpireDays',
   'reminders.expireDays',
 ])
 
@@ -424,6 +446,14 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
       return value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 24
         ? null
         : 'Choose an idle period from 0 to 24 hours. Zero turns the automatic review off.'
+    case 'dayReview.autoCloseAfterDays':
+      return value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 30
+        ? null
+        : 'Choose a whole number of days from 1 to 30.'
+    case 'dayReview.meetingExpireDays':
+      return value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 365
+        ? null
+        : 'Choose a whole number of days from 0 to 365. Zero turns meeting expiry off.'
     case 'reminders.expireDays':
       return value.trim() !== '' && Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 365
         ? null
@@ -470,6 +500,9 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
       return writingVoiceSettings(host, host.load().config).choices.some((choice) => choice.value === value)
         ? null
         : 'Choose an available preset.'
+    case 'dayReview.autoRefreshSummaries':
+    case 'dayReview.autoCloseDays':
+    case 'dayReview.multiDayCatchUp':
     case 'reminders.autoRollover':
     case 'experimental.contextPreflight':
     case 'experimental.workstreams':
@@ -492,7 +525,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     getAllDecisionProfiles(config.ai)[decisionProfileName] ?? DECISION_PROFILES['default-typesafe-jev']
   return {
     theme: config.web.theme ?? 'system',
-    dayReview: { idleHours: config.dayReview?.idleHours ?? 5 },
+    dayReview: dayReviewConfig(config),
     reminders: remindersConfig(config),
     decisions: {
       profile: decisionProfileName,
