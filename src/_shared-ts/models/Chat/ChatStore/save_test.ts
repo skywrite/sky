@@ -1,5 +1,7 @@
+import { afterAll, beforeAll, spyOn } from 'bun:test'
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
+import * as errorLog from '#shared/ai/errorLog.ts'
 import { exists, makeTempDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type { MemoryEntry } from '#shared/models/Memory/mod.ts'
 import type { MemoryOp } from '#shared/models/Memory/write.ts'
@@ -12,6 +14,13 @@ import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, readChatLog } from './logFile.ts'
 import { loadResumeSession } from './mod.ts'
 import { chatFilename, type EnrichSubject, type SaveEnricher, saveChat } from './save.ts'
+
+// The failures these tests provoke on purpose stay out of the person's real AI error log.
+let quiet: { mockRestore(): void } | undefined
+beforeAll(() => {
+  quiet = spyOn(errorLog, 'logAIError').mockResolvedValue(undefined)
+})
+afterAll(() => quiet?.mockRestore())
 
 setUserSpeakerLabel('Jane')
 
