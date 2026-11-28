@@ -10,6 +10,7 @@ import {
   runOptionsFor,
   TranscriptRun,
 } from '#commands/all/audio/transcript/lib/transcriptRun.ts'
+import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { Arg, categoryComplete, Command, CommandPlatform, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DayDirFileWriter, meetingFileName, writeDayItems } from '#lib/nbfs/mod.ts'
@@ -21,6 +22,7 @@ import { distillPersonFactsFromText } from '#lib/notebook/enrich/distillPersonFa
 import { notebookLocations } from '#lib/places/notebookLocations.ts'
 import { serviceDocumentIO, toNotebookRelative } from '#lib/service/documents.ts'
 import slugify from '#lib/string/slugify.ts'
+import { taskProfile } from '#shared/ai/models.ts'
 import { userSpeakerLabel } from '#shared/models/Chat/document/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import MeetingDocument from '#shared/models/Meeting/mod.ts'
@@ -38,6 +40,8 @@ import {
 } from './lib/actionItemRoutes.ts'
 
 const params = {
+  model: Flag.string('Model preset for the meeting notes', { long: 'ai-model', optional: true }),
+  effort: aiEffortFlag(),
   who: Arg.string('Person or group (optional with --from-voice-memo/--from-zoom-vtt/--from-text)', {
     optional: true,
   }),
@@ -173,6 +177,8 @@ export default class MeetingNewTask extends Command {
       // Delegate to audio:transcript:summary which handles:
       // (audio: transcribe →) clean → summarize with user corrections
       const summaryResult = await tasks.run('audio:transcript:summary', {
+        model: args.model ?? taskProfile('meeting-summary'),
+        effort: args.effort,
         ...(fromVoiceMemo !== undefined
           ? { fromAudio: fromVoiceMemo }
           : fromText !== undefined

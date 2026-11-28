@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { generateText } from 'ai'
 import openEditor from 'open-editor'
 import colors from 'picocolors'
+import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import type { Prompter } from '#commands/lib/prompt/Prompter.ts'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
@@ -13,7 +14,7 @@ import { excludeParties, partyExclusionSet } from '#lib/notebook/enrich/parties.
 import { fetchPeopleIndex } from '#lib/service/documents.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { extractJson } from '#shared/ai/extractJson.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModel, aiModelByProfile } from '#shared/ai/models.ts'
 import { readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { logger } from '#shared/log.ts'
 import { type PersonIndexEntry, profilesPinnedBy } from '#shared/models/Person/subjects.ts'
@@ -43,6 +44,8 @@ import { extractTypedNameLists } from './lib/typedNameLists.ts'
 // -----------------------------------------------------------------------------
 
 const params = {
+  model: Flag.string('Model preset for the write-up', { long: 'ai-model', optional: true }),
+  effort: aiEffortFlag(),
   acceptAllReviews: Flag.bool('Accept suggested corrections and the generated write-up for this run', {
     default: false,
   }),
@@ -162,11 +165,6 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // -----------------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------------
-
-// The summary IS the meeting notes, so it rides the reasoning role — the registry's
-// strongest default — rather than a literal, keeping one swap point at the next model
-// bump. Metadata extraction is lighter and uses a baseline role. The check's correction
-// parse rides reasoning too, since a rename it reads reaches every word of the notes.
 
 // No-op until the CLI process family configures logging (see #shared/log.ts).
 const log = logger('transcript')
@@ -410,6 +408,9 @@ export default class AudioTranscriptSummaryTask extends Command {
     } else {
       try {
         summary = await streamTranscriptText({
+          model: args.model
+            ? aiModelByProfile(args.model, { effort: args.effort })
+            : aiModel('reasoning', { effort: args.effort }),
           prompt: summaryPrompt,
           signal: context.signal,
           onText: (delta) => output.write(delta),

@@ -1,3 +1,5 @@
+import type { TaskAssignments } from '#universal/ai/tasks.ts'
+
 /** The side of the day file a Google account's saved mail is filed under. */
 export type GoogleAccountCategory = 'Professional' | 'Personal'
 
@@ -89,6 +91,7 @@ export interface SkyConfig {
     profiles?: Record<string, AiProfileConfig>
     /** Each role chooses a named preset from ai.profiles or the built-in catalog. */
     roles?: Partial<Record<'chat' | 'frontier' | 'reasoning' | 'fast' | 'balanced' | 'vision', string>>
+    taskAssignments?: TaskAssignments
     /** Decision model configurations (provider + model) for structured decision calls. */
     decisionProfiles?: Record<string, AiProfileConfig>
     /** Each decision role chooses a named preset from ai.decisionProfiles or the built-in catalog. */

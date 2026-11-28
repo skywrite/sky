@@ -7,7 +7,7 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { DIR_OUTPUT } from '#config'
 import openEditor from '#lib/shell/openEditor.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelByProfile, getProfile, roleProfile } from '#shared/ai/models.ts'
+import { getProfile, resolveProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import { dayDir, weekDir } from '#shared/nbfs/mod.ts'
@@ -32,9 +32,11 @@ const params = {
   week: Arg.string('Week to summarize (e.g., 33, W33, 2026-W02) — defaults to the last completed week', {
     optional: true,
   }),
-  // The weekly is the week's canonical record and the primary input to weekly
-  // planning — defaults to the frontier role alongside the dailies it is built from.
-  model: Flag.string('Model profile to use', { long: 'ai-model', short: 'm', default: () => roleProfile('frontier') }),
+  model: Flag.string('Model preset for this summary', {
+    long: 'ai-model',
+    short: 'm',
+    optional: true,
+  }),
   force: Flag.bool('Overwrite existing summary file', { short: 'f', default: false }),
   allowMissing: Flag.bool('Continue even if some days are missing summaries', { default: false }),
   dryRun: Flag.bool('Show prompt without calling AI', { default: false }),
@@ -78,7 +80,7 @@ export default class SummaryWeekTask extends Command {
 
   async run({ args, context, tasks }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { config, output } = context
-    const { model, force, allowMissing, dryRun, stdout, open } = args
+    const { force, allowMissing, dryRun, stdout, open } = args
     const exportPdf = args.export
 
     let now
@@ -134,13 +136,14 @@ export default class SummaryWeekTask extends Command {
 
     // Resolve the profile up front — a bad -m should fail before any work,
     // and the resolved model id gets stamped into the output frontmatter.
-    let modelId: string
+    let profile: ModelProfile
     try {
-      modelId = getProfile(model).model
+      profile = getProfile(args.model ?? taskProfile('weekly-summary'))
     } catch (err) {
       return CommandResult.fail((err as Error).message)
     }
 
+    const modelId = profile.model
     output.log(`Generating Weekly Summary for ${week.toString()} (${week.start.ymd} – ${week.end.ymd})...`)
 
     // 1. Gather the dailies — the weekly is a record built from records, so
@@ -251,13 +254,13 @@ export default class SummaryWeekTask extends Command {
       )
     }
 
-    // 7. Call Claude
-    output.log('Calling Claude...')
+    // 7. Generate the summary
+    output.log(`Writing the summary with ${modelId}...`)
     let response: string
     let usage = ''
     try {
       const result = await generateText({
-        ...aiModelByProfile(model, { effort: args.effort }),
+        ...resolveProfile(profile, { effort: args.effort }),
         instructions: promptTemplate,
         prompt: userPrompt,
       })
@@ -272,7 +275,7 @@ export default class SummaryWeekTask extends Command {
         stage: 'generate',
         message: err instanceof Error ? err.message : String(err),
       })
-      return CommandResult.error(err as Error, 'Failed to call Claude API')
+      return CommandResult.error(err as Error, `Could not generate the summary with ${modelId}`)
     }
 
     // 8. Build output file

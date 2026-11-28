@@ -1,0 +1,49 @@
+/** Settings, prompt links, and command defaults name the same tasks. */
+export const SUMMARY_TASKS = [
+  {
+    id: 'daily-summary',
+    label: 'Daily summary',
+    description: 'Your day in review',
+    instructions: 'Capture the day’s progress, decisions, and open commitments.',
+    role: 'reasoning',
+    prompt: 'commands/all/summary/prompts/day.prompt.md',
+  },
+  {
+    id: 'meeting-summary',
+    label: 'Meeting summary',
+    description: 'Notes from a meeting',
+    instructions: 'Turn a conversation into decisions, actions, and open questions.',
+    role: 'reasoning',
+    prompt: 'commands/all/audio/transcript/prompts/transcript-summary.prompt.md',
+  },
+  {
+    id: 'weekly-summary',
+    label: 'Weekly summary',
+    description: 'The week in perspective',
+    instructions: 'Bring the week’s progress and recurring themes together.',
+    role: 'frontier',
+    prompt: 'commands/all/summary/prompts/week.prompt.md',
+  },
+] as const
+
+export type SummaryTask = (typeof SUMMARY_TASKS)[number]
+export type TaskId = SummaryTask['id']
+export const TASK_ROLES = { reasoning: 'Reasoning', balanced: 'Balanced', fast: 'Fast', frontier: 'Frontier' } as const
+export type TaskRole = keyof typeof TASK_ROLES
+export type TaskAssignment = { kind: 'role'; value: TaskRole } | { kind: 'preset'; value: string }
+export type TaskAssignments = Partial<Record<TaskId, TaskAssignment>>
+
+export function isTaskAssignment(candidate: unknown): candidate is TaskAssignment {
+  if (!candidate || typeof candidate !== 'object' || !('kind' in candidate) || !('value' in candidate)) return false
+  if (typeof candidate.value !== 'string' || !candidate.value) return false
+  return candidate.kind === 'preset' || (candidate.kind === 'role' && Object.hasOwn(TASK_ROLES, candidate.value))
+}
+
+export function assignmentFor(task: SummaryTask, saved?: TaskAssignments): TaskAssignment {
+  const choice = saved?.[task.id]
+  return isTaskAssignment(choice) ? choice : { kind: 'role', value: task.role }
+}
+
+export function assignedPreset(choice: TaskAssignment, roles: Partial<Record<TaskRole, string>>): string | undefined {
+  return choice.kind === 'preset' ? choice.value : roles[choice.value]
+}

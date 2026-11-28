@@ -72,6 +72,8 @@ test('meeting:new resumes a filed meeting, saves notes before routing, and retai
       tasks,
       rawArgs: { _: [] },
       args: {
+        model: undefined,
+        effort: undefined,
         run: run.key,
         fromText: path.join(root, 'recap.txt'),
         fromZoomVtt: undefined,

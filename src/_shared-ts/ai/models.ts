@@ -23,6 +23,7 @@ import {
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
+import { assignmentFor, SUMMARY_TASKS, type TaskId } from '#universal/ai/tasks.ts'
 import { PROFILES } from './defaultProfiles.ts'
 
 /**
@@ -363,6 +364,15 @@ export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, 
 
 export function roleProfile(role: Role, config = readSkyConfigFile()?.parsed.ai): string {
   return getRoles(config)[role]
+}
+
+/** Resolve at run time, so a task following a role also follows later edits to that role. */
+export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai): string {
+  const choice = assignmentFor(
+    SUMMARY_TASKS.find((task) => task.id === id)!,
+    config?.taskAssignments,
+  )
+  return choice.kind === 'preset' ? choice.value : roleProfile(choice.value, config)
 }
 
 /** All profiles: the built-in defaults plus user profiles from config (config wins on a name clash). */

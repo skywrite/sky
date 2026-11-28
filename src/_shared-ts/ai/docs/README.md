@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # Model registry — roles, profiles, providers
@@ -24,6 +24,13 @@ and provider options. Roles point to presets; they do not own another copy
 of those settings. Editing a shared preset affects every role using it.
 The registry reads assignments and presets fresh for each resolution,
 so the service needs no restart. Existing profile names remain valid.
+
+The summary commands use `taskProfile` to resolve `ai.taskAssignments` for each run.
+An absent entry follows the shipped role (Reasoning for daily and meeting summaries, Frontier for weekly).
+A role assignment follows later role edits. A preset assignment follows changes to that named preset.
+An explicit command-line model or effort applies to that run.
+Meeting imports pass the resolved preset only to the write-up. Transcription, name checks and extraction keep
+their own settings.
 
 `aiModel(role, { effort })`, `aiModelByProfile(name, { effort })`, and
 `resolveProfile(profile, { effort })` override effort for that call only.

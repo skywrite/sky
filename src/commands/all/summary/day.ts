@@ -9,7 +9,7 @@ import { DIR_OUTPUT, DIR_STATE_SLACK_DAYS } from '#config'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import openEditor from '#lib/shell/openEditor.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelByProfile, getProfile, roleProfile, type ModelProfile } from '#shared/ai/models.ts'
+import { getProfile, resolveProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { AboutMeDocument } from '#shared/models/AboutMe/mod.ts'
@@ -52,8 +52,11 @@ const STOPPED = 'Stopped before the summary was written.'
 const params = {
   effort: aiEffortFlag(),
   day: dayNoFutureArg(),
-  // Defaults to the reasoning role so repoints in Settings reach daily summaries.
-  model: Flag.string('Model profile to use', { long: 'ai-model', short: 'm', default: () => roleProfile('reasoning') }),
+  model: Flag.string('Model preset for this summary', {
+    long: 'ai-model',
+    short: 'm',
+    optional: true,
+  }),
   force: Flag.bool('Overwrite existing summary file', { short: 'f', default: false }),
   dryRun: Flag.bool('Show prompt without calling AI', { default: false }),
   stdout: Flag.bool('Output summary to stdout instead of file', { default: false }),
@@ -95,7 +98,7 @@ export default class SummaryDayTask extends Command {
 
   async run({ args, context, tasks }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { config, output, secrets } = context
-    const { day, model, force, dryRun, stdout, open } = args
+    const { day, force, dryRun, stdout, open } = args
     const exportPdf = args.export
 
     const timeDir = <string>config.DIR_TIME
@@ -129,7 +132,8 @@ export default class SummaryDayTask extends Command {
     // and the resolved model id gets stamped into the output frontmatter.
     let profile: ModelProfile
     try {
-      profile = getProfile(model)
+      // Resolve here: composed helpers such as recap:slack inherit command arguments.
+      profile = getProfile(args.model ?? taskProfile('daily-summary'))
     } catch (err) {
       return CommandResult.fail((err as Error).message)
     }
@@ -301,14 +305,14 @@ export default class SummaryDayTask extends Command {
       )
     }
 
-    // 9. Call Claude
-    output.log('Calling Claude...')
+    // 9. Generate the summary
+    output.log(`Writing the summary with ${modelId}...`)
     let response: string
     let usage = ''
     try {
       const result = await generateText({
         abortSignal: context.signal,
-        ...aiModelByProfile(model, { effort: args.effort }),
+        ...resolveProfile(profile, { effort: args.effort }),
         instructions: promptTemplate,
         prompt: userPrompt,
       })
@@ -325,7 +329,7 @@ export default class SummaryDayTask extends Command {
         stage: 'generate',
         message: err instanceof Error ? err.message : String(err),
       })
-      return CommandResult.error(err as Error, 'Failed to call Claude API')
+      return CommandResult.error(err as Error, `Could not generate the summary with ${modelId}`)
     }
 
     // 10. Build output file
