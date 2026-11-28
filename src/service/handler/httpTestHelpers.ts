@@ -40,6 +40,7 @@ export function createTestHttpApp(
     now?: () => ZonedDateTime
     chat?: ChatRoutesOptions
     dayReview?: import('./day/review/types.ts').ReviewRuntime
+    dayReviewSettings?: () => import('#shared/config/types.ts').DayReviewConfig
     voice?: VoiceRoutesOptions
     settings?: SettingsRoutesOptions
     clock?: ClockRoutesOptions
@@ -77,6 +78,7 @@ export function createTestHttpApp(
     markdownDirs,
     chat: options.chat,
     dayReview: options.dayReview,
+    dayReviewSettings: options.dayReviewSettings,
     now: options.now,
     voice: options.voice,
     settings: options.settings,

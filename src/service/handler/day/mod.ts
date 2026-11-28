@@ -7,6 +7,7 @@
 
 import * as path from 'node:path'
 import { Hono } from 'hono'
+import { checkSummaryFreshness, findOpenPastDays } from '#lib/dayRecovery/mod.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
@@ -15,12 +16,15 @@ import { OutboxError } from '#lib/outbox/types.ts'
 import { resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
+import { DAY_REVIEW_DEFAULTS } from '#shared/config/loader.ts'
+import type { DayReviewConfig } from '#shared/config/types.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { chatActivityDays, type DayChatActivity } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import { listDayChats } from '#shared/models/Chat/ChatStore/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayAIChatsDir, dayDir, dayFile, fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { hold } from '../../activity.ts'
 import { nextViewVersion, type ViewVersion } from '../../viewVersion.ts'
 import { formatDateLabel } from '../home/today.ts'
 import { createDayFilesRoutes, type DayFilesOptions } from './files.ts'
@@ -65,6 +69,10 @@ export interface DayRoutesOptions {
   /** What the notebook knows about its own names, for live dictation */
   dictation?: DictationNames
   needsResponse?: NeedsResponseHost
+  /** Day review recovery settings (all off by default). */
+  dayReviewSettings?: () => DayReviewConfig
+  /** Re-runs `summary:day --force` when Refreshable closed days is enabled. */
+  refreshSummary?: (ymd: string, signal: AbortSignal) => Promise<void>
   todoPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
   reminderPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
 }
@@ -137,6 +145,12 @@ export interface DayView {
   summary: DaySummary | null
   /** The calendar day before the planning day, which today's page offers for review; null without a day file. A review closes with the day's summary. */
   yesterday: { ymd: string; reviewed: boolean } | null
+  /** True when Refreshable closed days is enabled in Settings so late edits stay allowed on summarized days. */
+  allowSummarizedEdits?: boolean
+  /** True when this summarized past day can be refreshed from the UI. */
+  canRefreshSummary?: boolean
+  /** Present on Today when Multi-day Catch-Up is enabled and >=2 past days are open. */
+  catchUp?: { days: string[] } | null
 }
 
 const DAYS_BACK = 6
@@ -239,12 +253,24 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
     }
   }
 
-  const yesterday = planningToday(options).addDays(-1)
+  const reviewSettings = options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS
+  if (summary && reviewSettings.autoRefreshSummaries) {
+    const freshness = await checkSummaryFreshness(dayDirPath)
+    summary.stale = freshness.stale
+  }
+
+  const planningDay = planningToday(options)
+  const yesterday = planningDay.addDays(-1)
   const yesterdayFile = path.join(options.timeDir, dayFile(yesterday))
+  let catchUp: { days: string[] } | null = null
+  if (reviewSettings.multiDayCatchUp && day.ymd === planningDay.ymd) {
+    const openDays = await findOpenPastDays({ timeDir: options.timeDir, today: planningDay, maxDaysBack: 14 })
+    if (openDays.length >= 2) catchUp = { days: openDays }
+  }
   return {
     version,
     today: days[0],
-    planningToday: planningToday(options).ymd,
+    planningToday: planningDay.ymd,
     due: dueDay(options, today),
     day: { ...ref, dateLabel: formatDateLabel(day) },
     days,
@@ -255,6 +281,11 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
     yesterday: (await exists(yesterdayFile))
       ? { ymd: yesterday.ymd, reviewed: await hasDaySummary(yesterdayFile) }
       : null,
+    ...(reviewSettings.autoRefreshSummaries ? { allowSummarizedEdits: true } : {}),
+    ...(reviewSettings.autoRefreshSummaries && options.refreshSummary && summary && day.ymd < planningDay.ymd
+      ? { canRefreshSummary: true }
+      : {}),
+    ...(catchUp ? { catchUp } : {}),
   }
 }
 
@@ -306,7 +337,47 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
     const ymd = c.req.param('ymd')
     if (!isDay(ymd)) return c.json({ error: `not a day: ${ymd}` }, 404)
     const dir = path.join(options.timeDir, dayDir(new PlainDate(ymd)))
-    return c.json({ summary: await readDaySummary(dir, options.markdownBaseDir) })
+    const summary = await readDaySummary(dir, options.markdownBaseDir)
+    if (summary && (options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS).autoRefreshSummaries) {
+      summary.stale = (await checkSummaryFreshness(dir)).stale
+    }
+    return c.json({ summary })
+  })
+  const refreshingSummaries = new Map<string, Promise<void>>()
+  app.post('/:ymd/summary/refresh', async (c) => {
+    const origin = c.req.header('origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('sec-fetch-site') === 'cross-site') {
+      return c.json({ error: 'Open the day from the Sky app.' }, 403)
+    }
+    const ymd = c.req.param('ymd')
+    if (!isDay(ymd)) return c.json({ error: `not a day: ${ymd}` }, 404)
+    const settings = options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS
+    if (!settings.autoRefreshSummaries || !options.refreshSummary) {
+      return c.json({ error: 'Enable Refreshable closed days in Settings to refresh summaries.' }, 409)
+    }
+    if (ymd >= planningToday(options).ymd) {
+      return c.json({ error: 'Only past summarized days can be refreshed.' }, 409)
+    }
+    const file = path.join(options.timeDir, dayFile(new PlainDate(ymd)))
+    if (!(await hasDaySummary(file))) {
+      return c.json({ error: 'This day does not have a saved summary yet.' }, 409)
+    }
+    let pending = refreshingSummaries.get(ymd)
+    if (!pending) {
+      const release = hold('refreshing day summary')
+      const abort = new AbortController()
+      pending = options.refreshSummary(ymd, abort.signal).finally(() => {
+        refreshingSummaries.delete(ymd)
+        release()
+      })
+      refreshingSummaries.set(ymd, pending)
+    }
+    try {
+      await pending
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 500)
+    }
+    return c.json(await view(ymd))
   })
   const commands = options.commands
   if (commands) {
@@ -339,6 +410,7 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
       view: (ymd) => view(ymd),
       workstreams: options.workstreams,
       dictation: options.dictation,
+      allowSummarizedEdits: () => (options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS).autoRefreshSummaries,
     }),
   )
   // The day's files: listed, served, kept from a drop, put back, removed.

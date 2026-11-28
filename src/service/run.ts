@@ -6,6 +6,7 @@ import { slackIssueMessage } from '#commands/all/slack/lib/connection.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
+import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -13,10 +14,11 @@ import { getDarwinIdleMs, openFdCount, readSystemTimezone } from '#lib/sys/mod.t
 import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
+import { dayReviewConfig, loadSkyConfig } from '#shared/config/loader.ts'
 import { beginEvent, configureLogging, logger } from '#shared/log.ts'
 import { env, exit } from '#shared/sys/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from './activity.ts'
 import { createAutomationsHost } from './handler/automations/createAutomationsHost.ts'
 import { createChatHost } from './handler/chat/createSession.ts'
@@ -175,6 +177,7 @@ customRoutes.set('/service/restart', (req: Request) => {
 // Create server using factory
 // Tracking and Future read the same trackers through one store.
 const tracking = createTrackingHost(config)
+const dayReview = createReviewRuntime(config, env.toObject())
 const ownerAddresses = keptOwnerAddresses(() => listOwnAddresses(new KeychainSecretsProvider()))
 const needsResponse = createServiceNeedsResponseHost({
   config,
@@ -216,7 +219,7 @@ const server = createServer({
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject()),
   workstreams: createWorkstreamsHost(config),
-  dayReview: createReviewRuntime(config, env.toObject()),
+  dayReview,
   needsResponse,
   tracking,
   streaks: createStreaksHost(config),
@@ -263,6 +266,10 @@ export default async function run() {
     const SLACK_PULL_TICKS = 5
     // 5 minutes: scans Gmail Inbox (read-only via historyId cache) + recent Slack/Beeper captures.
     const NEEDS_RESPONSE_TICKS = 5
+    // 15 minutes: checks opt-in Refreshable closed days & Auto-close untouched days (no-ops when disabled).
+    const DAY_RECOVERY_TICKS = 15
+    const autoRefreshState = new Map<string, RecoveryAttempt>()
+    const autoCloseState = new Map<string, RecoveryAttempt>()
     const SLEEP_IDLE_MS = 3 * 3_600_000 // 3 hours
     let heartbeatRunning = false
     let heartbeatTick = 0
@@ -580,6 +587,76 @@ export default async function run() {
               event: 'needs-response-failed',
               message: err instanceof Error ? err.message : String(err),
             })
+          }
+        }
+
+        // Day recovery (opt-in in Settings, all off by default):
+        // quietly refresh stale summaries and/or auto-close untouched past days.
+        if (heartbeatTick % DAY_RECOVERY_TICKS === 0) {
+          const reviewSettings = dayReviewConfig(loadSkyConfig())
+          if (reviewSettings.autoRefreshSummaries || reviewSettings.autoCloseDays) {
+            const today = PlainDate.today()
+            const nowMs = Instant.from(instantNow()).epochMilliseconds
+            if (reviewSettings.autoRefreshSummaries) {
+              release.update('Refreshing stale day summary')
+              const refreshed = await runAutoRefreshPass({
+                timeDir: config.DIR_TIME,
+                today,
+                nowMs,
+                enabled: true,
+                refresh: (ymd) => dayReview.summarize(ymd, new AbortController().signal, { force: true }),
+                state: autoRefreshState,
+              })
+              if (refreshed.refreshed.length > 0) {
+                logHeartbeat.info('Auto-refreshed stale summary for {day}', {
+                  event: 'day-summary-auto-refreshed',
+                  day: refreshed.refreshed[0],
+                })
+              }
+              for (const err of refreshed.errors) {
+                logHeartbeat.error('Auto-refresh summary failed for {day}: {message}', {
+                  event: 'day-summary-auto-refresh-failed',
+                  day: err.day,
+                  message: err.message,
+                })
+              }
+            }
+            if (reviewSettings.autoCloseDays) {
+              release.update('Auto-closing untouched past day')
+              const closed = await runAutoClosePass({
+                timeDir: config.DIR_TIME,
+                today,
+                nowMs,
+                enabled: true,
+                afterDays: reviewSettings.autoCloseAfterDays,
+                close: async (ymd) => {
+                  const recaps = await dayReview.recaps(ymd)
+                  for (const recap of recaps) {
+                    if (recap.saved) continue
+                    try {
+                      await dayReview.recap(recap.id, ymd)
+                    } catch {
+                      // Don't block auto-close if one optional recap fails.
+                    }
+                  }
+                  await dayReview.summarize(ymd, new AbortController().signal)
+                },
+                state: autoCloseState,
+              })
+              if (closed.closed.length > 0) {
+                logHeartbeat.info('Auto-closed untouched past day {day}', {
+                  event: 'day-auto-closed',
+                  day: closed.closed[0],
+                })
+              }
+              for (const err of closed.errors) {
+                logHeartbeat.error('Auto-close failed for {day}: {message}', {
+                  event: 'day-auto-close-failed',
+                  day: err.day,
+                  message: err.message,
+                })
+              }
+            }
           }
         }
 

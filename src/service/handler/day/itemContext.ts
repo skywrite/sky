@@ -23,6 +23,8 @@ export interface ItemRoutesOptions {
   today: () => PlainDate
   /** Test seam for a failed multi-file write. */
   writePlanning?: (file: string, content: string) => Promise<void>
+  /** When true, summarized days allow late edits instead of returning 409 (default: false). */
+  allowSummarizedEdits?: () => boolean
 }
 
 /** The day file the request addresses, read — or the refusal to send instead. */
@@ -37,7 +39,7 @@ export async function dayFileOf(
   const present = await exists(file)
   if (!present && !allowMissing) return c.json({ error: `no day file for ${ymd}` }, 404)
   const content = present ? await readTextFile(file) : DayDocument.createFutureDay(new PlainDate(ymd)).toMarkdown()
-  if (await hasDaySummary(file)) {
+  if (!options.allowSummarizedEdits?.() && (await hasDaySummary(file))) {
     return c.json(
       { error: 'This day has a saved summary. Remove its summary to edit tasks again.', view: await options.view(ymd) },
       409,

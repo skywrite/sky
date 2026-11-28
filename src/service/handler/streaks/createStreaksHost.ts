@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { hash } from '#lib/outbox/files.ts'
+import { dayReviewConfig, loadSkyConfig } from '#shared/config/loader.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { StreaksRoutesOptions } from './mod.ts'
@@ -30,6 +31,8 @@ export function createStreaksHost(config: Record<string, unknown>): StreaksRoute
           return new PlainDateTime()
         }
       },
+      undefined,
+      () => dayReviewConfig(loadSkyConfig()).autoRefreshSummaries,
     ),
   }
 }

@@ -189,7 +189,7 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
           const before = await readOptional(file)
           const after =
             before ?? (filed === 'day' ? DayDocument.createFutureDay(date).toMarkdown() : emptySchedule(list))
-          if (filed === 'day' && (await hasDaySummary(file)))
+          if (filed === 'day' && !options.allowSummarizedEdits?.() && (await hasDaySummary(file)))
             throw new ItemEditError(
               'The destination day has a saved summary. Choose another date or remove its summary.',
             )
@@ -369,7 +369,7 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
         const current = await readOptional(change.file)
         if (current === undefined)
           throw new ItemEditError('A day file was removed. The change cannot be undone automatically.')
-        if (await hasDaySummary(change.file))
+        if (!options.allowSummarizedEdits?.() && (await hasDaySummary(change.file)))
           throw new ItemEditError('A day has a saved summary. Remove its summary before undoing this change.')
         let after = change.before
         if (current !== change.after) {

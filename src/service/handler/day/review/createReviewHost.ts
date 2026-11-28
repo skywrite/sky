@@ -91,10 +91,10 @@ export function createReviewRuntime(config: typeof ConfigModule, env: Record<str
       // A quiet day writes no file, and the row should say so rather than show missing with no reason.
       if (!(await findRecapFile(day, id, config.DIR_TIME))) return 'Nothing to recap for this day.'
     },
-    summarize: async (ymd, signal) => {
+    summarize: async (ymd, signal, options) => {
       const day = new PlainDate(ymd)
-      if (await exists(path.join(config.DIR_TIME, dayDir(day), 'summary.md'))) return
-      await run('summary:day', { day, open: false }, signal)
+      if (!options?.force && (await exists(path.join(config.DIR_TIME, dayDir(day), 'summary.md')))) return
+      await run('summary:day', { day, open: false, ...(options?.force ? { force: true } : {}) }, signal)
     },
   }
 }

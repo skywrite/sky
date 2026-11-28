@@ -1,7 +1,10 @@
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
+import { isMeetingExpired } from '#lib/dayRecovery/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
+import { DAY_REVIEW_DEFAULTS } from '#shared/config/loader.ts'
+import type { DayReviewConfig } from '#shared/config/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../../activity.ts'
 import type { ThreadSummary } from '../../chat/mod.ts'
@@ -11,6 +14,7 @@ import isDay from '../isDay.ts'
 import { buildDayView, type DayRoutesOptions } from '../mod.ts'
 import { dayItemKey } from '../organizingTypes.ts'
 import type { ScheduleHost } from '../schedule.ts'
+import { createCatchUpRoutes } from './catchUp.ts'
 import { DayReviewStore } from './store.ts'
 import { isReminder, REVIEW_STEPS, reviewSteps, type ReviewItem, type ReviewRuntime } from './types.ts'
 
@@ -21,6 +25,8 @@ interface Options {
   runtime: ReviewRuntime
   /** When true, reminders roll over automatically on day:start and stay out of Day Review. Defaults to true. */
   reminderRollover?: () => boolean
+  /** Recovery settings (refreshable summaries, meeting expiry, multi-day catch-up). All off by default. */
+  dayReviewSettings?: () => DayReviewConfig
   tracking?: TrackingStore
   streaks?: StreaksStore
   imports?: () => Promise<import('../../import/jobs.ts').ImportJob[]>
@@ -52,6 +58,11 @@ export function createReviewRoutes(options: Options) {
     const hasDay = Boolean(view.day.dayRelativePath)
     const summarized = view.record.summarized
     const autoRollover = options.reminderRollover?.() ?? true
+    const reviewSettings = options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS
+    const summaryBlocksEdits = summarized && !reviewSettings.autoRefreshSummaries
+    const todayYmd = view.planningToday ?? PlainDate.today().ymd
+    const meetingsExpired = isMeetingExpired(ymd, todayYmd, reviewSettings.meetingExpireDays)
+    let expiredMeetingsCount = 0
     if (hasDay) {
       const carryItems = autoRollover ? view.record.todos : [...view.record.todos, ...view.record.reminders]
       for (const item of carryItems.filter((item) => !item.done)) {
@@ -63,7 +74,7 @@ export function createReviewRoutes(options: Options) {
           detail: item.list,
           address: { list: item.list, raw: item.raw, occurrence: item.occurrence, revision: item.revision },
           href: item.workstream ? `/workstreams/${encodeURIComponent(item.workstream.id)}` : `/${ymd}?view=record`,
-          blocked: summarized
+          blocked: summaryBlocksEdits
             ? 'This day has a saved summary. Remove its summary to finish or bring tasks forward again.'
             : item.workstream
               ? 'Finish or schedule this activity from its workstream.'
@@ -89,7 +100,7 @@ export function createReviewRoutes(options: Options) {
               title: streak.title,
               detail: streak.rule,
               href: `/streaks/${encodeURIComponent(streak.name)}`,
-              blocked: summarized
+              blocked: summaryBlocksEdits
                 ? 'This day has a saved summary. Remove its summary to edit streaks again.'
                 : undefined,
             })
@@ -112,7 +123,7 @@ export function createReviewRoutes(options: Options) {
               name: metric.tracker.name,
               tracker: metric.tracker,
               href: `/tracking/${encodeURIComponent(metric.tracker.name)}`,
-              blocked: summarized
+              blocked: summaryBlocksEdits
                 ? 'This day has a saved summary; open Tracking to make a historical correction.'
                 : undefined,
             })
@@ -123,12 +134,16 @@ export function createReviewRoutes(options: Options) {
           warning('Could not read tracking', (error as Error).message, '/tracking')
         }
       }
+      const pushMeeting = (meetingItem: ReviewItem) => {
+        if (meetingsExpired) expiredMeetingsCount++
+        else items.push(meetingItem)
+      }
       if (options.imports) {
         for (const job of await options.imports()) {
           const kind = job.fields?.kind ?? (job.calendar ? 'meeting' : null)
           const date = (job.fields?.when ?? job.suggestedWhen).slice(0, 10)
           if (kind === 'meeting' && date === ymd && job.state !== 'done')
-            items.push({
+            pushMeeting({
               id: fingerprint('meeting', job.id),
               kind: 'meeting',
               title: job.title,
@@ -139,7 +154,7 @@ export function createReviewRoutes(options: Options) {
       }
       // Inline meeting notes are not filed meeting records yet.
       for (const item of view.record.meetings.filter((m) => m.inline))
-        items.push({
+        pushMeeting({
           id: fingerprint('meeting', [item.path, item.title, item.when]),
           kind: 'meeting',
           title: item.title,
@@ -157,7 +172,7 @@ export function createReviewRoutes(options: Options) {
         const schedule = await cached.value
         for (const meeting of schedule.meetings.filter((m) => !m.allDay && !m.record)) {
           const durationMinutes = calendarDurationMinutes(meeting.start, meeting.end)
-          items.push({
+          pushMeeting({
             id: fingerprint('meeting', [meeting.classification?.key, meeting.title, meeting.start]),
             kind: 'meeting',
             title: meeting.title,
@@ -178,7 +193,8 @@ export function createReviewRoutes(options: Options) {
       steps: reviewSteps(!autoRollover),
       hasDay,
       summarized,
-      today: view.planningToday ?? PlainDate.today().ymd,
+      expiredMeetingsCount,
+      today: todayYmd,
       due: view.due ? { ymd: view.due.ymd, weekday: view.due.weekday } : null,
       summaryHref: view.summary ? `/${ymd}?view=summary` : null,
       chats: ((await options.chats?.list()) ?? [])
@@ -275,6 +291,19 @@ export function createReviewRoutes(options: Options) {
   })
   app.onError((error, c) => c.json({ message: error.message }, error instanceof z.ZodError ? 400 : 409))
   app.get('/status', async (c) => c.json(await options.runtime.status()))
+  app.route(
+    '/catch-up',
+    createCatchUpRoutes({
+      day: options.day,
+      store,
+      runtime: options.runtime,
+      today: () => options.day.planningToday?.() ?? options.day.today?.() ?? PlainDate.today(),
+      dayReviewSettings: () => options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS,
+      streaks: options.streaks,
+      tracking: options.tracking,
+      inventory,
+    }),
+  )
   app.post('/:day/acknowledge', async (c) => {
     await options.runtime.acknowledge(reviewDay(c))
     return c.json({ ok: true })

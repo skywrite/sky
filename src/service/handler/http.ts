@@ -12,7 +12,8 @@ import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
-import { loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
+import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
+import type { DayReviewConfig } from '#shared/config/types.ts'
 import { createChatActivityReader } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
@@ -126,6 +127,8 @@ export interface HttpHandlerOptions {
   places?: PlacesOptions
   workstreams?: WorkstreamsRoutesOptions
   dayReview?: ReviewRuntime
+  /** Test seam — production reads `~/.sky/config.jsonc` live. */
+  dayReviewSettings?: () => DayReviewConfig
   tracking?: TrackingRoutesOptions
   streaks?: StreaksRoutesOptions
   future?: FutureRoutesOptions
@@ -237,6 +240,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   const chatRoutes = chat ? createChatRoutes(chat) : undefined
   if (chat && chatRoutes) {
     app.route('/chat', chatRoutes)
+    const readDayReviewSettings = options.dayReviewSettings ?? (() => dayReviewConfig(loadSkyConfig()))
     const dayOptions = {
       chatActivity: createChatActivityReader({
         timeDir: chat.timeDir,
@@ -278,6 +282,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
           today: options.now ? () => options.now!().plainDateTime.plainDate : undefined,
         }),
       needsResponse: options.needsResponse,
+      dayReviewSettings: readDayReviewSettings,
+      refreshSummary: options.dayReview
+        ? (ymd: string, signal: AbortSignal) => options.dayReview!.summarize(ymd, signal, { force: true })
+        : undefined,
       todoPriority: options.todoPriority,
       reminderPriority: options.reminderPriority,
     }
@@ -292,6 +300,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
           stateDir: path.join(userDataDir, 'state/day-review'),
           runtime: options.dayReview,
           reminderRollover: () => remindersConfig(loadSkyConfig()).autoRollover,
+          dayReviewSettings: readDayReviewSettings,
           tracking: options.tracking?.store,
           streaks: options.streaks?.store,
           chats: {

@@ -82,6 +82,83 @@ export interface ReviewRuntime {
   recaps(day: string): Promise<{ id: string; title: string; saved: boolean }[]>
   /** Runs one recap; a message says why no file came of it. */
   recap(id: string, day: string): Promise<string | void>
-  /** The signal is the person's Stop: the run ends before it writes. */
-  summarize(day: string, signal: AbortSignal): Promise<void>
+  /** The signal is the person's Stop: the run ends before it writes. Pass `force: true` to refresh an existing summary. */
+  summarize(day: string, signal: AbortSignal, options?: { force?: boolean }): Promise<void>
+}
+
+export interface CatchUpDay {
+  ymd: string
+  weekday: string
+  /** Short date stamp such as `Mon 06-17`. */
+  label: string
+  summarized: boolean
+  recapsReady: number
+  recapsTotal: number
+}
+
+export interface CatchUpStreakCell {
+  ymd: string
+  tracked: boolean
+  done: boolean
+  blocked?: string
+}
+
+export interface CatchUpStreakRow {
+  name: string
+  title: string
+  rule: string
+  cells: CatchUpStreakCell[]
+}
+
+export interface CatchUpTrackerCell {
+  ymd: string
+  scheduled: boolean
+  answered: boolean
+  values: Record<string, string>
+}
+
+export interface CatchUpTrackerRow {
+  name: string
+  title: string
+  question: string
+  revision: string
+  columns: Tracker['columns']
+  cells: CatchUpTrackerCell[]
+}
+
+export interface CatchUpMeeting {
+  id: string
+  ymd: string
+  dayLabel: string
+  title: string
+  detail?: string
+  href?: string
+  meeting?: { title: string; when: string; durationMinutes?: number }
+}
+
+export type CatchUpCloseStage = 'waiting' | 'recaps' | 'summarizing' | 'done' | 'error' | 'stopped'
+
+export interface CatchUpCloseDayStatus {
+  ymd: string
+  label: string
+  status: CatchUpCloseStage
+  message?: string
+}
+
+export interface CatchUpCloseStatus {
+  running: boolean
+  days: CatchUpCloseDayStatus[]
+}
+
+export interface CatchUpView {
+  enabled: boolean
+  today: string
+  windowDays: number
+  meetingExpireDays: number
+  expiredMeetingsCount: number
+  days: CatchUpDay[]
+  streaks: CatchUpStreakRow[]
+  trackers: CatchUpTrackerRow[]
+  meetings: CatchUpMeeting[]
+  closing: CatchUpCloseStatus | null
 }

@@ -25,6 +25,8 @@ export interface ReviewInventory {
   chats?: ReviewChat[]
   /** The day waiting to begin, once the calendar has moved past the open day; null when none waits. */
   due?: { ymd: string; weekday: string } | null
+  /** Number of unfiled meetings dropped because they are older than `dayReview.meetingExpireDays`. */
+  expiredMeetingsCount?: number
 }
 export interface ReviewHost {
   inventory(day: string): Promise<ReviewInventory>

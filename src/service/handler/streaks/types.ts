@@ -24,6 +24,8 @@ export interface StreakDayView {
   date: string
   relativePath: string
   summarized: boolean
+  /** True when the day can be edited even if summarized (Refreshable closed days enabled). */
+  editable?: boolean
 }
 
 export interface StreakReport {

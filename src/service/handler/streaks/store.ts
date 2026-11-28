@@ -157,6 +157,7 @@ export class StreaksStore {
     readonly paths: StreaksPaths,
     private readonly now: () => Promise<PlainDateTime> = async () => new PlainDateTime(),
     private readonly classify: StreakClassifier = createStreakClassifier(paths.root),
+    private readonly allowSummarizedEdits: () => boolean = () => false,
   ) {
     this.stateDir = paths.stateDir ?? path.join(tmpdir(), `sky-streaks-${hash(paths.streaksDir)}`)
   }
@@ -287,7 +288,13 @@ export class StreaksStore {
             await this.checked(file)
             const document = DayDocument.fromMarkdown(await readFile(file, 'utf8'))
             if (document.yamlError) throw new Error('Invalid day')
-            days.push({ date: date.ymd, relativePath: this.relative(file), summarized: await hasDaySummary(file) })
+            const summarized = await hasDaySummary(file)
+            days.push({
+              date: date.ymd,
+              relativePath: this.relative(file),
+              summarized,
+              ...(this.allowSummarizedEdits() ? { editable: true } : {}),
+            })
             entries.push({ day: date, items: streaksItemsFromDay(document) })
           } catch (error) {
             if (!missing(error)) warnings.push(`Could not read the day record for ${date.ymd}.`)
@@ -457,7 +464,7 @@ export class StreaksStore {
         if (before === undefined) throw new StreaksError('Start this day in Sky before checking off a streak.', 409)
         const day = DayDocument.fromMarkdown(before)
         if (day.yamlError) throw new StreaksError('This day record could not be read.', 409)
-        if (await hasDaySummary(file))
+        if (!this.allowSummarizedEdits() && (await hasDaySummary(file)))
           throw new StreaksError('This day has a saved summary. Remove its summary to edit streaks again.', 409)
         const matches = streaksItemsFromDay(day).filter((item) => streak.document.matchesDayItem(item))
         if (matches.length > 1)
@@ -542,7 +549,7 @@ export class StreaksStore {
         const day = record.day
           ? record.changes.find((change) => change.file === path.join(this.paths.timeDir, dayFile(record.day!)))
           : undefined
-        if (day && (await hasDaySummary(day.file)))
+        if (day && !this.allowSummarizedEdits() && (await hasDaySummary(day.file)))
           throw new StreaksError('This day has a saved summary. Remove its summary to edit streaks again.', 409)
         await writePlanningChanges(
           record.changes.toReversed().map(({ file, before, after }) => ({ file, before: after, after: before })),

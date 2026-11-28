@@ -30,6 +30,8 @@ export interface DaySummary {
   moments: SummaryMoment[]
   /** Summaries without the recognized opening are still readable as documents. */
   documentHtml: string | null
+  /** True when Refreshable closed days is enabled and the day's files changed after summary.md was written. */
+  stale?: boolean
 }
 
 const escapeHtml = (value: string) =>
