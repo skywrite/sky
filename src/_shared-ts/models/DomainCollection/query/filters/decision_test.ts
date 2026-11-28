@@ -1,6 +1,6 @@
 import { Document } from '#shared/models/Markdown/mod.ts'
 import { assert, test } from '#test'
-import { matchesDecided, matchesDecidedGte, matchesPending } from './decision.ts'
+import { matchesAwaitingFirstStep, matchesDecided, matchesDecidedGte, matchesPending } from './decision.ts'
 
 function md(yaml: string): Document {
   return Document.fromMarkdown(`---\n${yaml}\n---\n`)
@@ -85,6 +85,40 @@ for (const { yaml, since, expected, description } of decidedSinceFixtures) {
       given: `a decision ${description}`,
       should: expected ? 'match' : 'not match',
       actual: matchesDecidedGte(md(yaml), since),
+      expected,
+    })
+  })
+}
+
+// =============================================================================
+// matchesAwaitingFirstStep
+// =============================================================================
+
+const awaitingFixtures = [
+  {
+    yaml: 'name: Ship Widget\ndecided: "2026-01-20 09:00"\nfirstStep: Tell the team',
+    expected: true,
+    description: 'a made call whose first step is not done',
+  },
+  {
+    yaml: 'name: Ship Widget\ndecided: "2026-01-20 09:00"\nfirstStep: Tell the team\nactioned: "2026-01-21 10:00"',
+    expected: false,
+    description: 'a first step that is done',
+  },
+  {
+    yaml: 'name: Keep It\ndecided: "2026-01-20 09:00"',
+    expected: false,
+    description: 'a made call with no first step',
+  },
+  { yaml: 'name: Hire CTO\nfirstStep: Ask Jane', expected: false, description: 'a decision not made yet' },
+]
+
+for (const { yaml, expected, description } of awaitingFixtures) {
+  test(`matchesAwaitingFirstStep - ${description}`, () => {
+    assert({
+      given: description,
+      should: expected ? 'be waiting on its first step' : 'not be waiting on a first step',
+      actual: matchesAwaitingFirstStep(md(yaml)),
       expected,
     })
   })

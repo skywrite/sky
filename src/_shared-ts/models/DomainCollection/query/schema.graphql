@@ -7,7 +7,7 @@
 #
 # To modify the schema, edit generate.ts and re-run the generator.
 #
-# Generated at: 2026-11-26T23:32:10.539Z
+# Generated at: 2026-11-28T14:57:00.705Z
 # =============================================================================
 
 type Query {
@@ -534,6 +534,7 @@ input DecisionFilter {
   inForce: Boolean
   decided: Boolean
   decidedGte: String
+  awaitingFirstStep: Boolean
   identifiedGte: String
   identifiedLte: String
   tagsContains: String

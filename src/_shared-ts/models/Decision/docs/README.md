@@ -43,6 +43,8 @@ They also read every decision made in the last `DecisionDocument.RECENTLY_DECIDE
 force or archived.
 A call that needs carrying out is easy to drop once it is made; keeping it in front of Sky for a month lets the day's
 priority pick up its next step, and lets a chat that touches it check that it is under way.
+A decision whose first step is not done yet stays in view until it is, however long ago it was made
+(`awaitingFirstStep`): a call that was never started is the one most easily dropped.
 The four prompts say "30 days" in words, so keep them in step with the constant.
 Readers: `readRecentlyDecided` in `commands/lib/notebookContext.ts`, and the `decidedGte` filter that chats query.
 

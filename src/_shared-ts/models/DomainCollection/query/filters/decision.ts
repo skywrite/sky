@@ -31,6 +31,21 @@ export function matchesDecided(doc: Document): boolean {
 }
 
 /**
+ * Check if the decision is made and has a first step that is not done yet (no 'actioned' date).
+ * Mirrors DecisionDocument.awaitingFirstStep.
+ */
+export function matchesAwaitingFirstStep(doc: Document): boolean {
+  const step = doc.yaml['firstStep']
+  const actioned = doc.yaml['actioned']
+  return (
+    matchesDecided(doc) &&
+    typeof step === 'string' &&
+    step.trim() !== '' &&
+    (actioned === undefined || actioned === null)
+  )
+}
+
+/**
  * Check if the decision was made on or after `start` (YYYY-MM-DD), by the day its 'decided' date names.
  * A pending decision has none and never matches.
  */

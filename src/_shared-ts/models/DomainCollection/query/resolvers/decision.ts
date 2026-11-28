@@ -1,5 +1,6 @@
 import type { Document } from '#shared/models/Markdown/mod.ts'
 import {
+  matchesAwaitingFirstStep,
   matchesContains,
   matchesDateGte,
   matchesDateLte,
@@ -33,6 +34,8 @@ export interface DecisionFilter extends TagFilter, TextFilter, InvolvesFilter, A
   decided?: boolean
   /** Made on or after this day (YYYY-MM-DD) */
   decidedGte?: string
+  /** Made, with a first step that is not done yet */
+  awaitingFirstStep?: boolean
   identifiedGte?: string
   identifiedLte?: string
 }
@@ -43,6 +46,7 @@ export function matchesDecisionFilter(doc: Document, filter: DecisionFilter, res
   if (filter.inForce === true && !matchesInForce(doc)) return false
   if (filter.decided === true && !matchesDecided(doc)) return false
   if (filter.decidedGte && !matchesDecidedGte(doc, filter.decidedGte)) return false
+  if (filter.awaitingFirstStep === true && !matchesAwaitingFirstStep(doc)) return false
   // Each bound applies on its own — same one-ended contract as dateGte/dateLte.
   if (filter.identifiedGte && !matchesDateGte(doc, filter.identifiedGte)) return false
   if (filter.identifiedLte && !matchesDateLte(doc, filter.identifiedLte)) return false

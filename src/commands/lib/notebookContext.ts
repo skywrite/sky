@@ -135,8 +135,9 @@ export async function readInForceDecisions(): Promise<ContextFile[]> {
 }
 
 /**
- * Decisions made in the last DecisionDocument.RECENTLY_DECIDED_DAYS days that are not in force: calls whose
- * follow-through is still fresh. An archived decision is done with; one in force is read by readInForceDecisions.
+ * Decisions made in the last DecisionDocument.RECENTLY_DECIDED_DAYS days, and any whose first step is not done yet,
+ * that are not in force: calls whose follow-through is still open. An archived decision is done with; one in force is
+ * read by readInForceDecisions.
  */
 export async function readRecentlyDecided(today: PlainDate): Promise<ContextFile[]> {
   if (!(await exists(DIR_DECISIONS))) return []
@@ -153,7 +154,7 @@ export async function readRecentlyDecided(today: PlainDate): Promise<ContextFile
     if (body === undefined) continue
     const decision = DecisionDocument.fromMarkdown(body)
     const day = decision.decided?.plainDateTime.plainDate.ymd
-    if (day !== undefined && day >= since && !decision.inForce) {
+    if (!decision.inForce && (decision.awaitingFirstStep || (day !== undefined && day >= since))) {
       files.push({ name: path.basename(filePath), path: filePath, body })
     }
   }

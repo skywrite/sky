@@ -547,6 +547,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       inForce: 'Boolean',
       decided: 'Boolean',
       decidedGte: 'String',
+      awaitingFirstStep: 'Boolean',
       identifiedGte: 'String',
       identifiedLte: 'String',
       tagsContains: 'String',

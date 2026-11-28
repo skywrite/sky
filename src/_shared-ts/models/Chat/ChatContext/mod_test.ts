@@ -118,11 +118,13 @@ function fetchFake(sets: {
   decisions?: string[]
   inForce?: string[]
   recent?: string[]
+  awaiting?: string[]
   memory?: string[]
 }) {
   return async (query: string): Promise<Array<{ doc: Document; path: string }>> => {
     let paths: string[] = []
-    if (query.includes('decidedGte')) paths = sets.recent ?? []
+    if (query.includes('awaitingFirstStep')) paths = sets.awaiting ?? []
+    else if (query.includes('decidedGte')) paths = sets.recent ?? []
     else if (query.includes('dateGte')) paths = sets.prev ?? []
     else if (query.includes('goals')) paths = sets.goals ?? []
     else if (query.includes('inForce')) paths = sets.inForce ?? []
@@ -209,6 +211,20 @@ test('ChatContext.seedBaseline - a decision made in the last 30 days rides along
       paths: [FIX.day, FIX.decision, FIX.inForce, FIX.recentlyDecided].sort(),
       decisions: 3,
     },
+  })
+})
+
+test('ChatContext.seedBaseline - a decision still waiting on its first step rides along, however old', async () => {
+  const { context } = makeContext({
+    fetchContext: fetchFake({ today: [FIX.day], awaiting: [FIX.recentlyDecided] }),
+  })
+  const report = await context.seedBaseline()
+
+  assert({
+    given: 'a made call whose first step is not done, outside the last 30 days',
+    should: 'seed it as a decision beside the day',
+    actual: { paths: [...context.paths].sort(), decisions: report.counts.decisions },
+    expected: { paths: [FIX.day, FIX.recentlyDecided].sort(), decisions: 1 },
   })
 })
 
