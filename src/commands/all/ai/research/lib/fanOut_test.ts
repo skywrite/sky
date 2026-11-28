@@ -152,6 +152,7 @@ function fixture(model: MockLanguageModelV3, extra: Partial<ResearchRunOptions> 
   const options: ResearchRunOptions = {
     question: 'Who is Jane Doe and how have we worked with her?',
     model: { model, maxRetries: 0 },
+    mergeModel: { model, maxRetries: 0 },
     // A fifth each: 1000 tokens of evidence per agent.
     budget: { readingTokens: 5000, inputTokens: 100_000 },
     instructions: ['Standing rule: distinguish facts from inferences.', 'Research rules.'],
@@ -320,6 +321,25 @@ test('research fails with the first message when every agent fails, without a me
       failures: RESEARCH_SOURCES.map((source) => source.id),
       merges: 0,
     },
+  })
+})
+
+test('the agents search with their model and only the merge writes with its own', async () => {
+  const agents = researchModel()
+  const merge = researchModel()
+  const { options } = fixture(agents, { mergeModel: { model: merge, maxRetries: 0 } })
+  const outcome = await runResearch(options)
+  assert({
+    given: 'one model for the agents and another for the merge, as research runs them at different efforts',
+    should: "run every part's agent on the first and send only the merge to the second",
+    actual: {
+      status: outcome.status,
+      partsOnAgents: new Set(agents.doStreamCalls.map((call) => partOf(call.prompt).id)).size,
+      mergesOnAgents: agents.doGenerateCalls.length,
+      stepsOnMerge: merge.doStreamCalls.length,
+      merges: merge.doGenerateCalls.length,
+    },
+    expected: { status: 'done', partsOnAgents: 5, mergesOnAgents: 0, stepsOnMerge: 0, merges: 1 },
   })
 })
 

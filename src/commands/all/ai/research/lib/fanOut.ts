@@ -37,8 +37,10 @@ const MAX_ERROR_CHARS = 2000
 export interface ResearchRunOptions {
   question: string
   purpose?: string
-  /** Research's resolved profile: every agent and the merge think with it. */
+  /** The model every agent searches with. */
   model: ResolvedModel & { model: Exclude<ResolvedModel['model'], string> }
+  /** The model the merge writes the report with: research's profile at a higher effort than the agents'. */
+  mergeModel: ResolvedModel
   /** The run's budget as researchBudget fitted it. */
   budget: { readingTokens: number; inputTokens: number }
   /** Every agent's prompt-cache segments: the caller's standing instructions, then research's system prompt. */
@@ -133,7 +135,7 @@ export async function runResearch(opts: ResearchRunOptions): Promise<ResearchOut
     let text: string
     try {
       text = await mergeReports({
-        model: opts.model,
+        model: opts.mergeModel,
         // The caller's standing instructions first, as the single report-writing agent had them.
         instructions: [opts.instructions[0], opts.mergeInstructions].filter(Boolean).join('\n\n'),
         question,

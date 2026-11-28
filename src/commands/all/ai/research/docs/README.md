@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # Research context limits
@@ -12,8 +12,11 @@ into its system prompt with the entity block and the learned vocabulary (see
 capped `notebook_query` result is ranked by the chat's scorer — the question's
 words and the query's selectivity — rather than by date alone.
 
-Research starts fresh missions with the balanced model, one per part of the
-notebook ([below](#one-agent-per-part-then-a-merge)). ChatSession supplies
+Research starts fresh missions on Sol's Ultrafast tier, the model chat and
+voice run on, one per part of the notebook
+([below](#one-agent-per-part-then-a-merge)). The profile is fixed in the
+command, not taken from a role: it ran on the balanced role (Sonnet) until
+2026-11-28, and the owner moved it to Sol. ChatSession supplies
 its standing system instructions and current reading budget through ToolHooks;
 both chat hosts pass that trusted envelope through the command boundary using
 AsyncLocalStorage. Retrieved documents and conversation history stay with the
@@ -45,8 +48,9 @@ than one agent did.
 The request cap is not split, because the instructions are the same size for every agent: `researchBudget(share)`
 would shrink the cap too, and could refuse a mission one agent ran fine.
 
-The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) runs on research's model and keeps the single agent's report
-rules.
+The agents search at low effort, since their steps are queries and reads.
+The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) runs on the same model at medium effort and keeps the single
+agent's report rules.
 Its Coverage line names the parts that found nothing, were cut short, stopped or failed, and it cites only paths the
 reports cite.
 Voice speaks only the first paragraph of the report, so that paragraph has to be the answer: the prompt forbids

@@ -18,7 +18,7 @@ import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
+import { getProfile, resolveProfile, type ProfileName } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
@@ -67,6 +67,13 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // Constants
 // -----------------------------------------------------------------------------
 
+/**
+ * Research thinks on Sol's Ultrafast tier, as chat and voice do: a fixed profile, the owner's choice, never the
+ * balanced role. The agents search at low effort, since their steps are queries and reads that must come back
+ * fast; the merge writes the report at medium.
+ */
+const RESEARCH_PROFILE = 'default-gpt-6.1-sol-ultrafast' satisfies ProfileName
+
 const PROMPT_FILE = new URL('./prompts/research.prompt.md', import.meta.url).pathname
 const MERGE_PROMPT_FILE = new URL('./prompts/merge.prompt.md', import.meta.url).pathname
 const SCHEMA_FILE = new URL('../../../../_shared-ts/models/DomainCollection/query/schema.graphql', import.meta.url)
@@ -99,7 +106,7 @@ export default class AiResearchTask extends Command {
     const { config, output } = context
     const { question, purpose } = args
     const parent = researchContext.getStore()
-    const profile = getProfile(roleProfile('balanced'))
+    const profile = getProfile(RESEARCH_PROFILE)
     const budget = researchBudget(parent?.contextTokens, profile.contextWindow, ratioFor(profile.model))
     if (budget.readingTokens === 0) return CommandResult.fail('Notebook research is disabled by the reading budget.')
 
@@ -131,8 +138,9 @@ export default class AiResearchTask extends Command {
       },
     })
 
-    const model = resolveProfile(profile, { maxOutputTokens: REPLY_TOKENS })
-    if (typeof model.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
+    const agents = resolveProfile(profile, { effort: 'low', maxOutputTokens: REPLY_TOKENS })
+    const merge = resolveProfile(profile, { effort: 'medium', maxOutputTokens: REPLY_TOKENS })
+    if (typeof agents.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
 
     const parts = RESEARCH_SOURCES.map((source) => source.id)
     output.log(colors.dim(`  Searching ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} at once`))
@@ -140,7 +148,8 @@ export default class AiResearchTask extends Command {
       const outcome = await runResearch({
         question,
         purpose,
-        model: { ...model, model: model.model },
+        model: { ...agents, model: agents.model },
+        mergeModel: merge,
         budget,
         instructions: [parent?.instructions ?? '', systemPrompt],
         mergeInstructions: mergePrompt,
