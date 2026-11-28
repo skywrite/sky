@@ -19,6 +19,7 @@ import { splitChatImages } from '#universal/ai/chatImages.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { ProducerResult } from '../ChatContext/mod.ts'
 import type { ModelInvoker } from '../ChatEngine/mod.ts'
+import { chatPromptPath, readChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession } from '../ChatStore/mod.ts'
 import type { SaveEnricher } from '../ChatStore/save.ts'
 import ChatDocument, { setUserSpeakerLabel } from '../document/mod.ts'
@@ -1854,5 +1855,68 @@ test('ChatSession - a chat saved before the count was kept answers with its last
   } finally {
     await session.end({ save: false })
     await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('a thread brought back after a restart sends the prompt it sent before, counted with the same ratio', async () => {
+  const before = requestRecorder()
+  const first = await makeSession({ invokeModel: before.invokeModel, tokenRatio: 1.5, contextTokens: 300_000 })
+  try {
+    await first.session.start()
+    await first.session.send('What is on the Atlas roadmap?')
+    const snapshot = path.join(first.tmp, 'autosave.md')
+    const kept = await readChatPrompt(snapshot)
+    const { state } = await loadResumeSession(snapshot, { baseDir: BASE_DIR, snapshot: true })
+    // The restarted service renders a new clock and gathers the day again, and the ratio it learned has moved.
+    const restart = (prompt: typeof kept) => {
+      const after = requestRecorder()
+      return makeSession({
+        invokeModel: after.invokeModel,
+        restore: state,
+        autosavePath: snapshot,
+        tokenRatio: prompt?.tokenRatio ?? 1.2,
+        contextTokens: 300_000,
+        systemPrompt: () => Promise.resolve('You are a test assistant. It is now 11:05.'),
+        ambient: { ...AMBIENT, today: { date: '2026-01-28', dayOfWeek: 'Wednesday' } },
+        ...(prompt ? { prompt } : {}),
+      }).then(async (made) => {
+        await made.session.start()
+        await made.session.send('And the next step?')
+        return { made, after }
+      })
+    }
+    const restored = await restart(kept)
+    const fresh = await restart(undefined)
+    assert({
+      given:
+        'a chat whose prompt was kept beside its snapshot, brought back by a service with a new clock, day and ratio',
+      should:
+        'send the kept base prompt and context prompt unchanged and keep the ratio, where a thread with nothing kept renders afresh',
+      actual: {
+        kept: kept && { ratio: kept.tokenRatio, file: await exists(chatPromptPath(snapshot)) },
+        restored: restored.after.requests[0]?.instructions.slice(0, 2),
+        ratio: restored.made.session.contextTokenRatio,
+        fresh:
+          JSON.stringify(fresh.after.requests[0]?.instructions.slice(0, 2)) ===
+          JSON.stringify(before.requests[0]?.instructions.slice(0, 2)),
+      },
+      expected: {
+        kept: { ratio: 1.5, file: true },
+        restored: before.requests[0]?.instructions.slice(0, 2),
+        ratio: 1.5,
+        fresh: false,
+      },
+    })
+    await restored.made.session.end({ save: false })
+    assert({
+      given: 'the restored chat ending',
+      should: 'remove the kept prompt with the snapshot',
+      actual: await exists(chatPromptPath(snapshot)),
+      expected: false,
+    })
+    await rm(restored.made.tmp, { recursive: true, force: true })
+    await rm(fresh.made.tmp, { recursive: true, force: true })
+  } finally {
+    await rm(first.tmp, { recursive: true, force: true })
   }
 })

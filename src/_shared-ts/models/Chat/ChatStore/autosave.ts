@@ -26,7 +26,7 @@
 import { mkdir, rename, rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import { mergeRel } from '#lib/notebook/enrich/autoRel.ts'
-import { exists, readDir, writeTextFile } from '#shared/fs/mod.ts'
+import { exists, readDir, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import { type PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { artifactRelEntries } from '../artifactRel.ts'
@@ -159,6 +159,44 @@ export async function writeChatAutosave(filePath: string, input: ChatAutosaveInp
 }
 
 /**
+ * What a chat sends ahead of its conversation: its rendered base prompt, its context prompt (the
+ * day's calendar, prices and health, and its notebook documents), and the token ratio its notebook
+ * budget was counted with. Kept beside the snapshot and written only when it changes, so a thread
+ * brought back after a restart sends exactly what it sent before, and every provider's cache still
+ * holds it. Rendering them again would change the clock, the day's figures and the documents' text.
+ */
+export interface ChatPrompt {
+  system: string
+  context: string
+  tokenRatio: number
+}
+
+/** The prompt file beside a snapshot: `…_<thread>.prompt.json`, which the snapshot listing skips and the sweep reaps. */
+export function chatPromptPath(snapshotPath: string): string {
+  return snapshotPath.replace(/\.md$/, '') + '.prompt.json'
+}
+
+export async function writeChatPrompt(snapshotPath: string, prompt: ChatPrompt): Promise<void> {
+  const filePath = chatPromptPath(snapshotPath)
+  await mkdir(path.dirname(filePath), { recursive: true })
+  const tmpPath = tmpPathFor(filePath)
+  await writeTextFile(tmpPath, JSON.stringify({ version: 1, ...prompt }))
+  await rename(tmpPath, filePath)
+}
+
+/** The prompt a thread sent before, or undefined when there is none or it cannot be read. */
+export async function readChatPrompt(snapshotPath: string): Promise<ChatPrompt | undefined> {
+  try {
+    const raw = JSON.parse(await readTextFile(chatPromptPath(snapshotPath))) as Record<string, unknown>
+    if (raw.version !== 1 || typeof raw.system !== 'string' || typeof raw.context !== 'string') return undefined
+    if (typeof raw.tokenRatio !== 'number' || !(raw.tokenRatio > 0)) return undefined
+    return { system: raw.system, context: raw.context, tokenRatio: raw.tokenRatio }
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Drop the snapshot (and any temp file beside it) on a clean exit.
  * Best-effort by design: a clear that fails leaves a stale file for the
  * sweep to reap, and must never turn a finished session into an error.
@@ -167,6 +205,8 @@ export async function clearChatAutosave(filePath: string): Promise<void> {
   try {
     await rm(tmpPathFor(filePath), { force: true })
     await rm(filePath, { force: true })
+    await rm(tmpPathFor(chatPromptPath(filePath)), { force: true })
+    await rm(chatPromptPath(filePath), { force: true })
   } catch {
     // Reaped by sweepChatAutosaves eventually.
   }

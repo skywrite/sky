@@ -56,7 +56,7 @@ import ChatEngine, {
   type TurnCut,
 } from '../ChatEngine/mod.ts'
 import { NOTEBOOK_ADDITION, WorkingContext } from '../ChatEngine/workingContext.ts'
-import { clearChatAutosave, writeChatAutosave } from '../ChatStore/autosave.ts'
+import { type ChatPrompt, clearChatAutosave, writeChatAutosave, writeChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession, type ResumeSession } from '../ChatStore/mod.ts'
 import { turnErrors } from '../ChatStore/recovery.ts'
 import { chatFilePath, type SaveChatReport, type SaveEnricher, type SaveProgress, saveChat } from '../ChatStore/save.ts'
@@ -248,6 +248,12 @@ export interface ChatSessionOptions {
   model: ResolvedModel
   /** A stable key for this conversation — OpenAI's prompt cache key; see ChatEngineOptions.cacheKey. */
   cacheKey?: string
+  /**
+   * What the thread sent before a restart, read from beside its snapshot (ChatStore/autosave.ts).
+   * A restored thread sends it again instead of rendering its prompts afresh, so the providers'
+   * caches still hold it. The host also passes its `tokenRatio` as the session's.
+   */
+  prompt?: ChatPrompt
   /** What the transcript records as provider and model */
   profile: ModelProfile
   producers: ContextProducers
@@ -369,6 +375,8 @@ export default class ChatSession {
   }
   private started = false
   private snapshotWrite: Promise<void> = Promise.resolve()
+  /** The prompt last kept beside the snapshot; it is written again only when it changes. */
+  private keptPrompt?: ChatPrompt
   /** The host's settings and identity, recorded with every recovery snapshot. */
   snapshotHostState?: () => Record<string, unknown>
   /** A host may queue user instructions while a tool is running. */
@@ -731,14 +739,17 @@ export default class ChatSession {
   async start(): Promise<StartReport> {
     const seed = this.seed
 
-    const prompt = this.opts.systemPrompt()
+    // A thread brought back after a restart sends what it sent before; see ChatSessionOptions.prompt.
+    const kept = seed ? this.opts.prompt : undefined
+    const prompt = kept ? Promise.resolve(kept.system) : this.opts.systemPrompt()
     if (seed && seed.contextLog.length > 0) {
       const [restored, rendered] = await Promise.all([this.context.restore(seed), prompt])
       this.systemPrompt = rendered
       this.firstTurnPending = false
       this.seeded = true
       this.started = true
-      this.contextPrompt = buildContextPrompt(this.opts.ambient, restored.rebuild.activityMarkdown)
+      this.contextPrompt = kept?.context ?? buildContextPrompt(this.opts.ambient, restored.rebuild.activityMarkdown)
+      this.keptPrompt = kept
       return { restored: { ...restored, rebuild: reportInModelTokens(restored.rebuild, this.tokenRatio) } }
     }
 
@@ -746,7 +757,8 @@ export default class ChatSession {
       // A closed notebook: nothing to gather. The prompt still says so, or
       // the model would read an empty activity block as an empty life.
       this.systemPrompt = await prompt
-      this.contextPrompt = buildContextPrompt(this.opts.ambient, CLOSED_ACTIVITY)
+      this.contextPrompt = kept?.context ?? buildContextPrompt(this.opts.ambient, CLOSED_ACTIVITY)
+      this.keptPrompt = kept
       this.started = true
       return { closed: true }
     }
@@ -1261,11 +1273,28 @@ export default class ChatSession {
           host: this.snapshotHostState?.(),
         },
       })
+      await this.keepPrompt(this.opts.autosavePath)
     } catch (err) {
       const message = (err as Error).message
       this.emit({ type: 'autosave-failed', message })
       await this.logError({ source: 'ai:chat', stage: 'autosave', message })
     }
+  }
+
+  /** Keep what the thread sends ahead of its conversation beside its snapshot, when it has changed. */
+  private async keepPrompt(snapshotPath: string): Promise<void> {
+    if (!this.started || !this.systemPrompt) return
+    const kept = this.keptPrompt
+    if (
+      kept &&
+      kept.system === this.systemPrompt &&
+      kept.context === this.contextPrompt &&
+      kept.tokenRatio === this.tokenRatio
+    )
+      return
+    const prompt = { system: this.systemPrompt, context: this.contextPrompt, tokenRatio: this.tokenRatio }
+    await writeChatPrompt(snapshotPath, prompt)
+    this.keptPrompt = prompt
   }
 
   /**

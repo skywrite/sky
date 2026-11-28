@@ -61,7 +61,12 @@ import { exists } from '#shared/fs/mod.ts'
 import { logger } from '#shared/log.ts'
 import { contextPreflight, type Preflight, type PreflightState } from '#shared/models/Chat/ChatContext/preflight.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
-import { chatAutosaveFilename, isThreadSnapshot, listChatAutosaves } from '#shared/models/Chat/ChatStore/autosave.ts'
+import {
+  chatAutosaveFilename,
+  isThreadSnapshot,
+  listChatAutosaves,
+  readChatPrompt,
+} from '#shared/models/Chat/ChatStore/autosave.ts'
 import { chatLogDirOf } from '#shared/models/Chat/ChatStore/logFile.ts'
 import type { ResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { buildChatTranscript, CHAT_ENRICH } from '#shared/models/Chat/enrich.ts'
@@ -482,6 +487,9 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
 
     // A chat reopened from its file runs under a new thread id; the file is how a decision's chat is known again.
     const filedAt = restore?.resume ? path.relative(config.DIR_BASE, restore.resume.filePath) : undefined
+    // A thread brought back after a restart sends what it sent before, counted with the same ratio,
+    // so the providers' caches still hold it. Only this thread's own snapshot has a prompt beside it.
+    const kept = restore ? await readChatPrompt(snapshotPath(id, startTime)) : undefined
 
     return new ChatSession({
       today,
@@ -489,7 +497,8 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
       // The thread id keys OpenAI's prompt cache for the conversation's life, restarts included.
       cacheKey: id,
       ...webReading(profile.contextWindow),
-      tokenRatio: ratioFor(profile.model),
+      tokenRatio: kept?.tokenRatio ?? ratioFor(profile.model),
+      ...(kept ? { prompt: kept } : {}),
       baseDir: config.DIR_BASE,
       timeDir: config.DIR_TIME,
       chatLogDir,

@@ -33,7 +33,8 @@ async function unwind(app: App, id: string, turn: number) {
 }
 const snapshotsOf = async (base: string) => {
   const dir = path.join(base, 'state')
-  const names = await readdir(dir).catch(() => [] as string[])
+  // The snapshots themselves; each thread's kept prompt sits beside its snapshot as `.prompt.json`.
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith('.md'))
   return Promise.all(names.map((name) => readFile(path.join(dir, name), 'utf8')))
 }
 const said = (call: ReplyTestCall | undefined) => JSON.stringify(call?.messages ?? [])
