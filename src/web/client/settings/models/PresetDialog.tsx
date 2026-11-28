@@ -49,6 +49,7 @@ export function PresetDialog({
   )
   const current = models.find((p) => sameModel(p, draft))
   const title = initial ? presetTitle(initial) : 'New language preset'
+  const usedBy = [...(initial?.roles.map(roleLabel) ?? []), ...(initial?.tasks ?? [])]
   const changeModel = (p: ProfileRow) => {
     setDraft({ ...p, name: draft.name, builtin: draft.builtin, roles: draft.roles })
     setEffort(editableEffort(p))
@@ -134,8 +135,8 @@ export function PresetDialog({
         }}
       >
         <p className="sky-model-intro">
-          {initial?.roles.length
-            ? `Changes to this preset apply to ${initial.roles.map(roleLabel).join(' and ')}.`
+          {usedBy.length
+            ? `Changes to this preset apply to ${usedBy.join(' and ')}.`
             : 'Save a model and its settings for use across Sky.'}
         </p>
         {!initial && (
@@ -224,9 +225,9 @@ export function PresetDialog({
         </details>
         {initial && !initial.builtin && (
           <div>
-            {initial.roles.length > 0 && !initial.overrides ? (
+            {usedBy.length > 0 && !initial.overrides ? (
               <p className="sky-model-caption">
-                Choose another preset for {initial.roles.map(roleLabel).join(' and ')} before deleting this one.
+                Choose another preset for {usedBy.join(' and ')} before deleting this one.
               </p>
             ) : (
               <Button size="compact-sm" variant="danger-quiet" disabled={busy} onClick={() => void remove()}>

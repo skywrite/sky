@@ -1,14 +1,16 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { chromium } from 'playwright'
 import { PROFILES, getAllProfiles, getRoles, type ResolvedModel } from '#shared/ai/models.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
+import { PromptCatalog } from '#shared/prompts/catalog.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { effectiveEffort, effortLevels, validateEffort } from '#universal/ai/effort.ts'
 import { prettyModel } from '#universal/ai/modelName.ts'
+import { SUMMARY_TASKS } from '#universal/ai/tasks.ts'
 import { FILE_CHAT_REPLY, fileChatHost } from './chat/filesTestHelpers.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { ROLE_LABEL, type SettingsHost } from './settings/mod.ts'
@@ -41,7 +43,13 @@ test(
       server: { port: 0 },
       nbfs: { layout: 'YYYY/W##/MM-DD' },
     }
+    const sourceDir = path.join(root, 'source')
+    for (const id of [...SUMMARY_TASKS.map((t) => t.prompt), 'commands/all/summary/prompts/doc.prompt.md']) {
+      await mkdir(path.dirname(path.join(sourceDir, id)), { recursive: true })
+      await copyFile(new URL(`../../${id}`, import.meta.url), path.join(sourceDir, id))
+    }
     const settings: SettingsHost = {
+      prompts: new PromptCatalog({ sourceDir, overrideDir: path.join(root, 'notebook-prompts') }),
       load: () => ({ config, path: '/Config/config.jsonc', home: '/Home', file: null, env: {} }),
       voices: () => ({ current: 'marin', groups: { male: ['ash'], female: ['marin'] } }),
       models: () =>
@@ -63,6 +71,11 @@ test(
       },
       deleteProfile: async (name) => {
         delete config.ai.profiles![name]
+      },
+      writeTaskAssignment: async (id, choice) => {
+        config.ai.taskAssignments ??= {}
+        if (choice) config.ai.taskAssignments[id] = choice
+        else delete config.ai.taskAssignments[id]
       },
       editors: async () => [],
       memoryNotes: async () => 0,
@@ -341,13 +354,17 @@ test(
         expected: [1, 1, 1],
       })
       await chatPreset.fill('default-local-fast')
+      const onlyOption = list.getByRole('option', { name: /default-local-fast/ })
+      await onlyOption.waitFor({ state: 'visible' })
+      await list.getByRole('option').nth(1).waitFor({ state: 'detached' })
       await chatPreset.press('ArrowDown')
+      await list.getByRole('option', { name: /default-local-fast/, selected: true }).waitFor()
       await chatPreset.press('Enter')
       await dialog.getByText('LM Studio · default-local-fast', { exact: true }).waitFor()
       await cancel()
-      const openThinking = async () => {
-        await openRole('Thinking')
-        await dialog.getByRole('combobox', { name: 'Default preset for Thinking', exact: true }).click()
+      const openReasoning = async () => {
+        await openRole('Reasoning')
+        await dialog.getByRole('combobox', { name: 'Default preset for Reasoning', exact: true }).click()
         await page.getByRole('option').filter({ hasText: 'default-sonnet-5.5' }).click()
       }
       await openRole('Frontier')
@@ -363,8 +380,8 @@ test(
         expected: ['Claude Fable 5.2 · X-high effort', 'true'],
       })
       await cancel()
-      await openThinking()
-      const roleEffort = dialog.getByRole('radiogroup', { name: 'Default effort for Thinking', exact: true })
+      await openReasoning()
+      const roleEffort = dialog.getByRole('radiogroup', { name: 'Default effort for Reasoning', exact: true })
       assert({
         given: 'Sonnet 5.5 selected before saving',
         should: 'highlight its default effort and identify the other affected roles',
@@ -398,18 +415,18 @@ test(
         expected: undefined,
       })
       await openAssignments()
-      await openThinking()
+      await openReasoning()
       await roleEffort.getByRole('radio', { name: 'Low', exact: true }).click()
       await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
       await dialog.waitFor({ state: 'hidden' })
       assert({
-        given: 'Thinking reassigned to the preset already used by Balanced and Vision with a new effort',
+        given: 'Reasoning reassigned to the preset already used by Balanced and Vision with a new effort',
         should: 'save both changes and update all three assignments',
         actual: [
           config.ai.roles?.reasoning,
           config.ai.profiles?.['default-sonnet-5.5']?.options?.effort,
           ...(await Promise.all(
-            ['Thinking', 'Balanced', 'Vision'].map((role) =>
+            ['Reasoning', 'Balanced', 'Vision'].map((role) =>
               page
                 .getByRole('link', { name: `Change preset for ${role}`, exact: true })
                 .getByText('Low', { exact: true })
@@ -467,6 +484,85 @@ test(
       await page.setViewportSize({ width: 390, height: 844 })
       await page.getByRole('heading', { name: 'Models', exact: true }).scrollIntoViewIfNeeded()
       await capture('settings-mobile')
+      await page.getByRole('link', { name: 'By task', exact: true }).click()
+      const meetingTask = page.getByRole('link', { name: 'Change model for Meeting summary' })
+      await meetingTask.getByText('Follows Reasoning').waitFor()
+      await capture('tasks-mobile')
+      for (const width of [320, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 })
+        const row = await meetingTask.boundingBox()
+        assert({
+          given: `the task list in a ${width}-pixel viewport`,
+          should: 'keep the whole task row within reach',
+          actual: !!row && row.x >= 0 && row.x + row.width <= width + 1,
+          expected: true,
+        })
+      }
+      await page.setViewportSize({ width: 320, height: 700 })
+      await meetingTask.click()
+      await page.waitForFunction(() => document.title === 'sky · Meeting summary model')
+      await capture('task-picker-mobile')
+      const sheet = await dialog.boundingBox()
+      const submit = await dialog.getByRole('button', { name: 'Save assignment' }).boundingBox()
+      assert({
+        given: 'the phone task picker when it first opens',
+        should: 'keep the save button visible above the bottom edge',
+        actual: !!submit && submit.height >= 44 && submit.y >= 0 && submit.y + submit.height <= 700,
+        expected: true,
+      })
+      assert({
+        given: 'the task picker on a 320-pixel phone',
+        should: 'use the width and sit at the bottom',
+        actual: !!sheet && sheet.x <= 1 && sheet.width >= 319 && Math.abs(sheet.y + sheet.height - 700) <= 2,
+        expected: true,
+      })
+      await dialog.getByText('Specific preset', { exact: true }).click()
+      await dialog.getByRole('combobox', { name: 'Model preset' }).click()
+      await dialog.getByRole('combobox', { name: 'Model preset' }).fill('deep-work')
+      await capture('task-preset-search-mobile')
+      await page.getByRole('option').filter({ hasText: 'deep-work' }).click()
+      await dialog.getByRole('button', { name: 'Edit instructions' }).click()
+      await page.getByRole('heading', { name: 'Meeting summary', exact: true }).waitFor()
+      await page.waitForFunction(() => document.title === 'sky · Meeting summary')
+      await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+      const promptText = page.getByRole('textbox', { name: 'Prompt Markdown' })
+      const revised = (await promptText.inputValue()) + '\n\nList agreed next steps.\n'
+      await promptText.fill(revised)
+      await page.getByRole('button', { name: 'Sample preview', exact: true }).click()
+      await page.getByLabel('Rendered prompt', { exact: true }).filter({ hasText: 'List agreed next steps.' }).waitFor()
+      await page.getByRole('button', { name: 'Discard', exact: true }).click()
+      await page.getByRole('button', { name: 'Model assignment' }).click()
+      await dialog.getByText('Claude Opus 5.5', { exact: true }).waitFor()
+      await dialog.getByRole('button', { name: 'Save assignment' }).click()
+      await meetingTask.getByText('Specific preset').waitFor()
+      await page.reload()
+      await meetingTask.getByText('Max effort').waitFor()
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await capture('tasks-desktop')
+      await page.getByRole('button', { name: 'Prompts', exact: true }).click()
+      await page.getByRole('link', { name: 'Edit Weekly summary instructions' }).waitFor()
+      await page.getByRole('searchbox', { name: 'Search prompts' }).fill('doc.prompt.md')
+      await page.getByRole('link', { name: 'Edit Doc instructions' }).waitFor()
+      await page.getByRole('searchbox', { name: 'Search prompts' }).fill('')
+      await page.getByText('My customizations', { exact: true }).click()
+      await page.getByRole('button', { name: 'Browse all prompts' }).click()
+      await capture('prompts-desktop')
+      await page.getByRole('link', { name: 'Edit Daily summary instructions' }).click()
+      await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+      await promptText.fill((await promptText.inputValue()) + '\n\nSummarize open items.\n')
+      await page.getByRole('button', { name: 'Model assignment' }).click()
+      await dialog.getByRole('button', { name: 'Edit instructions' }).click()
+      await page.getByText('Unsaved changes', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await page.getByText('Saved in your notebook', { exact: true }).waitFor()
+      await page.getByRole('button', { name: '‹ Prompts', exact: true }).click()
+      await page.getByText('My customizations', { exact: true }).click()
+      await page.getByRole('link', { name: 'Edit Daily summary instructions' }).waitFor()
+      await page.goto(`${origin}/settings/ai/models/tasks/meeting-summary`)
+      await dialog.getByRole('button', { name: 'Reset to default' }).click()
+      await dialog.getByRole('button', { name: 'Save assignment' }).click()
+      await meetingTask.getByText('Follows Reasoning').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
       assert({
         given: 'Settings on a narrow screen',
         should: 'fit without horizontal overflow',

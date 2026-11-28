@@ -44,7 +44,7 @@ export function PresetLibrary({
       {
         title: presetTitle(p),
         meta: `${provider} · ${p.builtin || p.overrides ? name : prettyModel(p.model)}`,
-        roles: p.roles.map(roleLabel),
+        roles: [...p.roles.map(roleLabel), ...(p.tasks ?? [])],
         profile: p,
         href: presetHref(name),
         keywords: [p.name, p.model, p.provider, effortText(p)],
@@ -74,7 +74,7 @@ export function PresetLibrary({
       <header>
         <div>
           <h2>Preset library</h2>
-          <p>Model and provider settings shared by the roles that use them.</p>
+          <p>Model and provider settings shared by the roles and tasks that use them.</p>
         </div>
         <Button
           component="a"

@@ -1,20 +1,23 @@
-import { Button, Modal, Select } from '@mantine/core'
+import { Button, Modal } from '@mantine/core'
 import { useState } from 'react'
 import { effortLevels, hasCustomEffort, modelDefaultEffort, presetEffort, type Effort } from '#universal/ai/effort.ts'
 import { PROVIDER_LABEL } from '#universal/ai/modelName.ts'
 import { EffortControl } from '../../lib/effortControl.tsx'
 import type { ModelRow, ProfileRow } from '../settings.tsx'
 import { refusalOf } from '../settingsBlocks.tsx'
-import { effortText, presetTitle, roleInfo, roleLabel } from './presets.ts'
+import { ModelPresetSelect } from './ModelPresetSelect.tsx'
+import { presetTitle, roleInfo, roleLabel } from './presets.ts'
 
 export function AssignmentDialog({
   role,
   profiles,
+  following,
   onClose,
   onSaved,
 }: {
   role: ModelRow
   profiles: Map<string, ProfileRow>
+  following: string[]
   onClose: () => void
   onSaved: (notice: string) => Promise<void>
 }) {
@@ -23,17 +26,7 @@ export function AssignmentDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const preset = profiles.get(name)
-  const presets = [...profiles.values()]
-  const providers = [...new Set(presets.map((p) => p.provider))]
-  const groups = providers
-    .map((provider) => ({
-      group: PROVIDER_LABEL[provider] ?? provider,
-      items: presets
-        .filter((p) => p.provider === provider)
-        .map((p) => ({ value: p.name, label: `${presetTitle(p)} · ${effortText(p, true)}` })),
-    }))
-    .sort((a, b) => a.group.localeCompare(b.group))
-  const others = preset?.roles.filter((r) => r !== role.label).map(roleLabel) ?? []
+  const others = [...(preset?.roles.filter((r) => r !== role.label).map(roleLabel) ?? []), ...(preset?.tasks ?? [])]
   const title = role.role === 'chat' ? 'New chat preset' : `${role.label} preset`
   const save = async () => {
     if (!preset || busy) return
@@ -79,38 +72,16 @@ export function AssignmentDialog({
         }}
       >
         <p className="sky-model-intro">{roleInfo(role.role).example}</p>
-        <Select
+        {following.length > 0 && <p className="sky-model-caption">Following this role · {following.join(', ')}</p>}
+        <ModelPresetSelect
           label="Preset"
-          aria-label={`Default preset for ${role.label}`}
-          allowDeselect={false}
-          searchable
-          placeholder="Choose a preset"
-          nothingFoundMessage="No matching presets"
+          ariaLabel={`Default preset for ${role.label}`}
           value={preset?.name ?? null}
+          profiles={profiles}
           disabled={busy}
-          classNames={{ groupLabel: 'sky-model-provider-heading', option: 'sky-model-preset-option' }}
-          data={groups}
-          filter={({ search }) => {
-            const query = search.trim().toLowerCase()
-            if (!query) return groups
-            return groups.flatMap(({ group, items }) => {
-              const matches = items.filter(({ label, value }) =>
-                `${group} ${label} ${value}`.toLowerCase().includes(query),
-              )
-              return matches.length ? [{ group, items: matches }] : []
-            })
-          }}
-          renderOption={({ option }) => (
-            <span className="sky-model-option">
-              {option.label}
-              <small>{option.value}</small>
-            </span>
-          )}
           onChange={(value) => {
-            if (value) {
-              setName(value)
-              setEffort(undefined)
-            }
+            setName(value)
+            setEffort(undefined)
           }}
         />
         {preset ? (

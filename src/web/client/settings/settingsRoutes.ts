@@ -39,7 +39,7 @@ export const SETTINGS_PAGES = {
     label: 'Prompts',
     href: '/settings/ai/prompts',
     group: 'AI',
-    description: 'Find a prompt, see where it’s used, and make it yours.',
+    description: 'Find the instructions behind a task and make them yours.',
   },
   connections: {
     label: 'Connections',

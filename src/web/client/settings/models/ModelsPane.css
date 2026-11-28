@@ -591,3 +591,152 @@
     grid-template-columns: 1fr;
   }
 }
+
+.sky-by-task :is(.sky-model-row, .sky-model-columns) {
+  grid-template-columns: minmax(170px, 1.15fr) minmax(125px, 0.83fr) minmax(122px, 1fr) 16px;
+}
+.sky-task-method,
+.sky-task-model {
+  font-size: 15px;
+}
+.sky-task-method {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sky-text-2);
+}
+.sky-task-method svg {
+  width: 15px;
+  height: 15px;
+}
+.sky-task-method[data-pinned='true'] {
+  color: var(--sky-workstream-violet-ink);
+}
+.sky-task-model {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+}
+.sky-task-model .sky-model-effort {
+  font-size: 13px;
+}
+.sky-task-effective {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--sky-side);
+  overflow-wrap: anywhere;
+}
+.sky-task-effective strong {
+  font-size: 19px;
+}
+.sky-task-effective small,
+.sky-task-effective > span {
+  color: var(--sky-text-2);
+  font-size: 14px;
+}
+@media (max-width: 900px) {
+  .sky-sheet-inner {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .sky-sheet-content {
+    flex: 0 1 100%;
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    display: flex;
+    flex-direction: column;
+  }
+  .sky-sheet-content .mantine-Modal-header {
+    flex-shrink: 0;
+    padding: 17px 18px 10px;
+  }
+  .sky-sheet-content .mantine-Modal-body {
+    padding: 4px 18px 12px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .sky-sheet-content .sky-model-form {
+    gap: 12px;
+  }
+  .sky-sheet-content .sky-dialog-actions {
+    position: sticky;
+    bottom: -12px;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, auto);
+    gap: 8px;
+    padding: 10px 0 12px;
+    background: var(--sky-dialog-bg);
+    border-top: 1px solid var(--sky-border-soft);
+  }
+  .sky-sheet-content .sky-dialog-actions button {
+    padding-inline: 12px;
+    font-size: 15px;
+  }
+  .sky-sheet-content
+    :is(.mantine-Button-root, .mantine-Select-input, .mantine-SegmentedControl-label, .mantine-Modal-close) {
+    min-height: 44px;
+  }
+  .sky-sheet-content .mantine-SegmentedControl-label {
+    align-content: center;
+  }
+  .sky-sheet-content .mantine-Modal-close {
+    min-width: 44px;
+  }
+  .sky-sheet-option,
+  .sky-model-preset-option {
+    min-height: 44px;
+    align-content: center;
+  }
+  .sky-sheet-content .mantine-Select-input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 650px) {
+  .sky-model-views {
+    gap: clamp(8px, 3vw, 18px);
+  }
+  .sky-model-views a {
+    white-space: nowrap;
+    gap: 4px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .sky-by-task .sky-task-row {
+    grid-template-columns: minmax(0, 1fr) 14px;
+    gap: 4px 6px;
+    padding: 12px 3px;
+  }
+  .sky-task-row .sky-model-cell {
+    grid-column: 1;
+  }
+  .sky-task-row .sky-model-cell .sky-task-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .sky-task-method,
+  .sky-task-model {
+    grid-column: 1;
+    margin-left: 45px;
+    font-size: 14px;
+  }
+  .sky-task-model {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+  }
+  .sky-task-row > .sky-model-icon {
+    grid-column: 2;
+    grid-row: 1 / 4;
+  }
+}
+@media (max-width: 365px) {
+  .sky-model-views .sky-model-icon {
+    display: none;
+  }
+}

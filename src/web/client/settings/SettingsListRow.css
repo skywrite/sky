@@ -1,0 +1,116 @@
+.sky-task-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  border-radius: 11px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+[data-tone='blue'],
+[data-task='daily-summary'] {
+  --speech-ink: var(--sky-workstream-blue-ink);
+  --speech-fill: var(--sky-workstream-blue-fill);
+  --speech-border: var(--sky-workstream-blue-border);
+}
+[data-tone='mint'],
+[data-task='meeting-summary'] {
+  --speech-ink: var(--sky-workstream-mint-ink);
+  --speech-fill: var(--sky-workstream-mint-fill);
+  --speech-border: var(--sky-workstream-mint-border);
+}
+[data-tone='violet'],
+[data-task='weekly-summary'] {
+  --speech-ink: var(--sky-workstream-violet-ink);
+  --speech-fill: var(--sky-workstream-violet-fill);
+  --speech-border: var(--sky-workstream-violet-border);
+}
+.sky-task-icon:is([data-tone], [data-task]) {
+  color: var(--speech-ink);
+  background: color-mix(in srgb, var(--speech-border) 38%, var(--sky-bg));
+}
+.sky-settings-list-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) 16px;
+  align-items: center;
+  gap: 15px;
+  min-height: 72px;
+  padding: 13px 7px;
+  border: 0;
+  border-bottom: 1px solid var(--sky-border-soft);
+  color: var(--sky-text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.sky-settings-list-row:hover {
+  background: var(--sky-side);
+}
+.sky-settings-list-row:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: -2px;
+}
+.sky-settings-row-copy strong,
+.sky-settings-row-value strong {
+  display: block;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.sky-settings-row-copy strong {
+  font-size: 17px;
+}
+.sky-settings-row-copy small,
+.sky-settings-row-value small {
+  display: block;
+  font-size: 14px;
+  color: var(--sky-text-2);
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.sky-settings-row-value {
+  text-align: end;
+  color: var(--sky-text-2);
+  font-size: 14px;
+}
+.sky-settings-list-row > svg {
+  width: 14px;
+  color: var(--sky-dim);
+}
+@media (max-width: 650px) {
+  .sky-settings-list-row {
+    grid-template-columns: 34px minmax(0, 1fr) 14px;
+    gap: 3px 12px;
+    padding: 15px 2px;
+  }
+  .sky-settings-list-row > .sky-task-icon {
+    width: 32px;
+    height: 32px;
+    grid-row: 1 / 3;
+    align-self: start;
+  }
+  .sky-settings-row-value {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: start;
+  }
+  .sky-settings-row-value:empty {
+    display: none;
+  }
+  .sky-settings-row-value strong,
+  .sky-settings-row-value small {
+    display: inline;
+    font-size: 13px;
+  }
+  .sky-settings-row-value strong + small::before {
+    content: ' · ';
+  }
+  .sky-settings-list-row > svg {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+}

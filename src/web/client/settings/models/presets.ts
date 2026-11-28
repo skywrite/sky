@@ -1,12 +1,19 @@
 import { effectiveEffort, effortLabel, effortLevels, hasCustomEffort, presetEffort } from '#universal/ai/effort.ts'
 import { prettyModel } from '#universal/ai/modelName.ts'
+import type { TaskId } from '#universal/ai/tasks.ts'
 import type { ProfileRow } from '../settings.tsx'
 import type { ModelIconName } from './ModelIcon.tsx'
 
+export const taskIcon: Record<TaskId, ModelIconName> = {
+  'daily-summary': 'sun',
+  'meeting-summary': 'notes',
+  'weekly-summary': 'calendar',
+}
+
 const roles: Record<string, { icon: ModelIconName; example: string }> = {
   chat: { icon: 'chat', example: 'The starting model for a new conversation. Each chat can choose its own.' },
-  frontier: { icon: 'frontier', example: 'Weekly summaries and check-ins' },
-  reasoning: { icon: 'thinking', example: 'Daily summaries, decisions, and planning' },
+  frontier: { icon: 'frontier', example: 'Weekly check-ins and complex analysis' },
+  reasoning: { icon: 'thinking', example: 'Planning and in-depth reasoning' },
   fast: { icon: 'quick', example: 'Short labels, titles, and summaries' },
   balanced: { icon: 'balanced', example: 'Linking notes and organizing information' },
   vision: { icon: 'vision', example: 'Reading images and screenshots' },

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # Settings — the web's settings section
@@ -65,7 +65,8 @@ Pages:
   A language role points to a preset in `ai.roles`.
   Saving its assignment and an optional change to the preset’s shared effort publishes both in one configuration write.
   The preset library manages `ai.profiles`, including built-in overrides, restoration and advanced provider options.
-  Assigned custom presets must be reassigned before deletion.
+  By task lets daily, meeting, and weekly summaries follow a model role or use a particular language preset.
+  Each task links to its instructions. Reassign roles and directly pinned tasks before deleting their preset.
   The decision model shows its pinned release and links to its API key under Connections.
   Its preset belongs to the decision registry and can only be used for structured judgments.
   Both `/settings/ai/decisions` and `/settings/decisions` open its details within Models.

@@ -1,4 +1,4 @@
-import { Button, Modal, TextInput } from '@mantine/core'
+import { Button, Modal, SegmentedControl, TextInput } from '@mantine/core'
 import { Fragment, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import type {
   PreviewVariable,
@@ -7,9 +7,23 @@ import type {
   PromptPreview,
   PromptUsage,
 } from '#shared/prompts/catalogTypes.ts'
+import { SUMMARY_TASKS, type SummaryTask } from '#universal/ai/tasks.ts'
 import { type EditorFormat, type EditorHandle, mountEditor } from '../editor/wysiwyg/mod.ts'
+import { ModelIcon } from './models/ModelIcon.tsx'
+import { taskIcon } from './models/presets.ts'
+import { taskHref } from './models/routes.ts'
+import { SettingsListRow } from './SettingsListRow.tsx'
 import { promptHref as href, promptIdOf as idOf } from './settingsRoutes.ts'
 import './settingsPrompts.css'
+
+const promptTone: Record<SummaryTask['id'], string> = {
+  'daily-summary': 'blue',
+  'meeting-summary': 'mint',
+  'weekly-summary': 'violet',
+}
+function promptDescription(entry: PromptEntry, task?: SummaryTask) {
+  return (!entry.customized && task?.instructions) || entry.description || task?.instructions || entry.id
+}
 
 const API = '/settings/_api/prompts'
 interface Draft {
@@ -180,7 +194,7 @@ export function PromptsMain({
   const [listNote, setListNote] = useState('')
   const [listLoading, setListLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [showBuiltIns, setShowBuiltIns] = useState(false)
+  const [filter, setFilter] = useState('all')
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [createNote, setCreateNote] = useState('')
@@ -196,13 +210,43 @@ export function PromptsMain({
       .finally(() => setListLoading(false))
   }, [])
   useEffect(reload, [reload])
-  const matches = entries.filter(
-    (entry) =>
-      (showBuiltIns || entry.custom || entry.customized) &&
-      `${entry.name} ${entry.description} ${entry.id} ${entry.uses.map((use) => use.label).join(' ')}`
+  const title = id
+    ? (SUMMARY_TASKS.find((t) => t.prompt === id)?.label ??
+      entries.find((e) => e.id === id)?.name ??
+      id
+        .split('/')
+        .at(-1)
+        ?.replace(/\.prompt\.md$/, '') ??
+      'Prompt')
+    : 'Prompts'
+  useEffect(() => {
+    document.title = `sky · ${creating ? 'New prompt' : title}`
+  }, [title, creating])
+  const query = search.trim().toLowerCase()
+  const matches = entries.filter((entry) => {
+    const task = SUMMARY_TASKS.find((t) => t.prompt === entry.id)
+    return (
+      (filter === 'all' || entry.customized || entry.custom) &&
+      [
+        task?.label,
+        task?.instructions,
+        task?.description,
+        entry.name,
+        entry.description,
+        entry.id,
+        ...entry.uses.map((use) => use.label),
+      ]
+        .join(' ')
         .toLowerCase()
-        .includes(search.toLowerCase()),
-  )
+        .includes(query)
+    )
+  })
+  const summaryIds = new Set<string>(SUMMARY_TASKS.map((t) => t.prompt))
+  const groups = [
+    { label: 'Summaries', rows: SUMMARY_TASKS.flatMap((task) => matches.filter((e) => e.id === task.prompt)) },
+    { label: 'Your prompts', rows: matches.filter((e) => e.custom) },
+    { label: 'More prompts', rows: matches.filter((e) => !e.custom && !summaryIds.has(e.id)) },
+  ]
   async function create() {
     setCreateBusy(true)
     setCreateNote('')
@@ -250,7 +294,7 @@ export function PromptsMain({
               <div className="sky-prompt-heading">
                 <div>
                   <h1>Prompts</h1>
-                  <p>Find a prompt, see where it’s used, and make it yours.</p>
+                  <p>Find the instructions behind a task and make them yours.</p>
                 </div>
                 <Button
                   variant="primary"
@@ -265,22 +309,22 @@ export function PromptsMain({
               <div className="sky-prompt-search">
                 <TextInput
                   className="sky-prompt-search-field"
+                  type="search"
+                  leftSection={<ModelIcon name="search" />}
                   aria-label="Search prompts"
                   placeholder="Search prompts or where they’re used…"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
-                <label className="sky-prompt-built-ins">
-                  <input
-                    type="checkbox"
-                    checked={showBuiltIns}
-                    onChange={(event) => setShowBuiltIns(event.target.checked)}
-                  />
-                  Show built-in prompts
-                </label>
-                <span>
-                  {listLoading ? 'Loading…' : `${matches.length} ${matches.length === 1 ? 'prompt' : 'prompts'}`}
-                </span>
+                <SegmentedControl
+                  aria-label="Filter prompts"
+                  value={filter}
+                  onChange={setFilter}
+                  data={[
+                    { value: 'all', label: 'All prompts' },
+                    { value: 'mine', label: 'My customizations' },
+                  ]}
+                />
               </div>
               {listNote && (
                 <div role="alert" className="sky-prompt-error">
@@ -290,42 +334,57 @@ export function PromptsMain({
                   </Button>
                 </div>
               )}
-              <table className="sky-prompt-table">
-                <thead>
-                  <tr>
-                    <th>Prompt</th>
-                    <th>Used in</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {matches.map((entry) => (
-                    <tr key={entry.id}>
-                      <td>
-                        <button className="sky-prompt-name" onClick={() => navigate(href(entry.id))}>
-                          {entry.name}
-                          {drafts.get(entry.id) && changed(drafts.get(entry.id)!) ? ' •' : ''}
-                        </button>
-                        {entry.customized && <span className="sky-prompt-customized">Customized</span>}
-                        <p>{entry.description || entry.id}</p>
-                        {entry.error && <small className="sky-prompt-error">{entry.error}</small>}
-                      </td>
-                      <td>
-                        <div className="sky-prompt-usage">
-                          <Usage uses={entry.uses} navigate={navigate} />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!listLoading && !matches.length && (
-                <p className="sky-prompt-muted">
-                  {search ? 'No matching prompts.' : showBuiltIns ? 'No prompts found.' : 'No custom prompts yet.'}
-                  {!showBuiltIns &&
-                    (search
-                      ? ' Turn on “Show built-in prompts” to search those too.'
-                      : ' Create a prompt or turn on “Show built-in prompts” to customize one.')}
-                </p>
+              {listLoading && !entries.length && <p role="status">Loading prompts…</p>}
+              {groups
+                .filter((g) => g.rows.length)
+                .map((group) => (
+                  <section className="sky-prompt-group" key={group.label}>
+                    <h2>{group.label}</h2>
+                    {group.rows.map((entry) => {
+                      const task = SUMMARY_TASKS.find((t) => t.prompt === entry.id)
+                      const draft = drafts.get(entry.id)
+                      const state =
+                        draft && changed(draft)
+                          ? 'Unsaved changes'
+                          : entry.custom
+                            ? 'Yours'
+                            : entry.customized
+                              ? 'Customized'
+                              : 'Built-in'
+                      return (
+                        <SettingsListRow
+                          key={entry.id}
+                          label={task?.label ?? entry.name}
+                          description={entry.error || promptDescription(entry, task)}
+                          icon={task ? taskIcon[task.id] : 'notes'}
+                          tone={task ? promptTone[task.id] : undefined}
+                          value={state}
+                          ariaLabel={`Edit ${task?.label ?? entry.name} instructions`}
+                          href={href(entry.id)}
+                          onOpen={() => navigate(href(entry.id))}
+                        />
+                      )
+                    })}
+                  </section>
+                ))}
+              {!listLoading && !listNote && !matches.length && (
+                <div className="sky-model-empty">
+                  <strong>
+                    {query ? 'No matching prompts' : filter === 'mine' ? 'No customizations yet' : 'No prompts found'}
+                  </strong>
+                  <p>
+                    {query
+                      ? 'Try another name, task, or use.'
+                      : filter === 'mine'
+                        ? 'Open a built-in prompt and save an edit to see it here.'
+                        : 'Create a prompt to add instructions to your notebook.'}
+                  </p>
+                  {query ? (
+                    <Button onClick={() => setSearch('')}>Clear search</Button>
+                  ) : (
+                    filter === 'mine' && <Button onClick={() => setFilter('all')}>Browse all prompts</Button>
+                  )}
+                </div>
               )}
               <p className="sky-prompt-footnote">
                 Your changes are saved in the notebook and used the next time a prompt runs.
@@ -386,6 +445,8 @@ function PromptDetail({
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [mode, setMode] = useState<'visual' | 'markdown'>('visual')
+  const [panel, setPanel] = useState('instructions')
+  const task = SUMMARY_TASKS.find((entry) => entry.prompt === id)
   const [visualSource, setVisualSource] = useState(draft?.content || '')
   const [revision, setRevision] = useState(0)
   const editor = useRef<EditorHandle | null>(null)
@@ -537,7 +598,17 @@ function PromptDetail({
       setBusy(false)
     }
   }
-  if (!draft) return <p role="status">{note || 'Opening prompt…'}</p>
+  if (!draft)
+    return (
+      <div role="status">
+        {note || 'Opening prompt…'}{' '}
+        {note && (
+          <Button onClick={() => void reload()} disabled={busy}>
+            Retry opening prompt
+          </Button>
+        )}
+      </div>
+    )
   const dirty = changed(draft)
   const included = preview?.includes ?? draft.saved.includes
   const formats: Array<[EditorFormat, string, string]> = [
@@ -553,8 +624,8 @@ function PromptDetail({
     <>
       <div className="sky-prompt-heading">
         <div>
-          <h1>{draft.saved.name}</h1>
-          <p>{draft.saved.description || 'Edit the instructions and try them with sample context.'}</p>
+          <h1>{task?.label ?? draft.saved.name}</h1>
+          <p>{promptDescription(draft.saved, task)}</p>
         </div>
         <div className="sky-prompt-save">
           <div>
@@ -574,6 +645,11 @@ function PromptDetail({
         </div>
       </div>
       <div className="sky-prompt-usage">
+        {task && (
+          <Button size="sm" variant="subtle" onClick={() => navigate(taskHref(task.id))}>
+            <ModelIcon name="assignments" /> Model assignment
+          </Button>
+        )}
         <span className="sky-prompt-muted">Used in</span>
         <Usage uses={draft.saved.uses} navigate={navigate} />
         {included.length > 0 && (
@@ -597,8 +673,16 @@ function PromptDetail({
           )}
         </p>
       )}
-      <div className="sky-prompt-grid">
-        <section className="sky-prompt-panel sky-prompt-source">
+      <nav className="sky-model-views" aria-label="Prompt editor">
+        <button type="button" aria-pressed={panel === 'instructions'} onClick={() => setPanel('instructions')}>
+          <ModelIcon name="notes" /> Instructions
+        </button>
+        <button type="button" aria-pressed={panel === 'sample'} onClick={() => setPanel('sample')}>
+          <ModelIcon name="vision" /> Sample preview
+        </button>
+      </nav>
+      <div className="sky-prompt-editor-body">
+        <section className="sky-prompt-panel sky-prompt-source" hidden={panel !== 'instructions'}>
           <div className="sky-prompt-panel-head">
             <h2>Content</h2>
             <div className="sky-prompt-modes" role="group" aria-label="Editor view">
@@ -666,7 +750,7 @@ function PromptDetail({
             <span>{draft.content.split('\n').length} lines</span>
           </footer>
         </section>
-        <section className="sky-prompt-panel sky-prompt-test">
+        <section className="sky-prompt-panel sky-prompt-test" hidden={panel !== 'sample'}>
           <div className="sky-prompt-panel-head">
             <h2>Try it out</h2>
             <span className="sky-prompt-live">{previewBusy ? 'Updating…' : 'Live preview'}</span>

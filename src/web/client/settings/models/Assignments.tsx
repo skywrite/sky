@@ -116,7 +116,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
         />
       </section>
       <section className="sky-model-tasks">
-        <h2>Task defaults</h2>
+        <h2>Model roles</h2>
         <div className="sky-model-columns" aria-hidden="true">
           <span>Used for</span>
           <span>Preset</span>

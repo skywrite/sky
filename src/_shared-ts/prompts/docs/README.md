@@ -1,15 +1,15 @@
 ---
 created: 2026-09-05
-updated: 2026-09-05
+updated: 2026-11-28
 ---
 
 # The prompt library
 
-Settings → Prompts (`/settings/prompts`) lists the actual `.prompt.md` files
-beneath the configured code directory's `src/`, plus custom notebook prompts.
-The default list shows custom prompts and customized built-ins. “Show built-in
-prompts” reveals the rest; search and the count follow that filter. Built-ins
-remain available through direct links and template references while hidden.
+Settings → AI → Prompts (`/settings/ai/prompts`) lists the real `.prompt.md` files under the code directory’s `src/`
+and custom notebook prompts.
+Daily, meeting, and weekly summary instructions appear first, with links to their model assignments.
+My customizations shows both new prompts and edited built-ins.
+Search covers task names, file names, descriptions, and source usage.
 One editor handles instructions, output templates, and subprompts. Visual and
 Markdown views share the existing Markdown editor's document model, preserving
 frontmatter and source formatting when switching views.

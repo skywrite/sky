@@ -14,6 +14,7 @@
 import { Button, SegmentedControl, Select, useMantineColorScheme } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
+import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane } from '../extensions/extensions.tsx'
 import { playVoicePreview } from '../voice/voicePreview.ts'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
@@ -56,6 +57,7 @@ export interface ProfileRow {
   contextWindow?: number
   options?: Record<string, unknown>
   roles: string[]
+  tasks?: string[]
   overrides?: boolean
 }
 
@@ -94,6 +96,7 @@ export interface SettingsData {
   textSize: TextSize
   voice: { current: string; groups: { male: string[]; female: string[] } }
   models: ModelRow[]
+  taskAssignments?: TaskAssignments
   profiles: ProfileRow[]
   writingVoice: { profile: string; choices: Array<{ value: string; label: string }> }
   providers: string[]

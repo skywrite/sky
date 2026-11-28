@@ -33,6 +33,15 @@ import type { GoogleAccountCategory, OpenSavedTarget, RemindersConfig, SkyConfig
 import type { PromptCatalog } from '#shared/prompts/catalog.ts'
 import { isEffort, optionsWithEffort, presetEffort } from '#universal/ai/effort.ts'
 import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
+import {
+  assignmentFor,
+  isTaskAssignment,
+  SUMMARY_TASKS,
+  TASK_ROLES,
+  type TaskAssignment,
+  type TaskAssignments,
+  type TaskId,
+} from '#universal/ai/tasks.ts'
 import { createAboutMeRoutes, type AboutMeHost } from './aboutMe.ts'
 import type { BrowserAutomationHost } from './browserAutomation/host.ts'
 import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
@@ -116,7 +125,7 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
     id: 'ai',
     title: 'AI',
     keys: ['ai.models.strong', 'ai.models.fast', 'ai.models.transcription', 'ai.writingVoiceProfile'],
-    groups: ['ai.profiles', 'ai.roles', 'ai.decisionProfiles', 'ai.decisionRoles'],
+    groups: ['ai.profiles', 'ai.roles', 'ai.taskAssignments', 'ai.decisionProfiles', 'ai.decisionRoles'],
   },
   { id: 'web', title: 'Web', keys: ['web.theme', 'web.textSize', 'voice.voice'] },
   { id: 'slack', title: 'Slack', keys: ['slack.workspace'] },
@@ -250,6 +259,8 @@ export interface ProfileRow {
   options?: Record<string, unknown>
   /** The roles pointing at this configuration, in plain words */
   roles: string[]
+  /** Tasks pinned directly to this preset. */
+  tasks?: string[]
   /** A configuration of yours that takes over a built-in name */
   overrides?: boolean
 }
@@ -286,6 +297,7 @@ export interface SettingsData {
   textSize: TextSize
   voice: { current: string; groups: Record<'male' | 'female', readonly string[]> }
   models: ModelRow[]
+  taskAssignments?: TaskAssignments
   /** Every model configuration: yours first, then the built-ins */
   profiles: ProfileRow[]
   writingVoice: { profile: string; choices: Array<{ value: string; label: string }> }
@@ -332,6 +344,7 @@ export interface SettingsHost {
   writeProfile: (name: string, profile: ProfileInput) => Promise<void>
   /** Removes ai.profiles.<name> from the file */
   deleteProfile: (name: string) => Promise<void>
+  writeTaskAssignment: (id: TaskId, assignment: TaskAssignment | null) => Promise<void>
   /** Editor commands present on this machine */
   editors: () => Promise<string[]>
   /** How many notes ai/memory holds */
@@ -505,6 +518,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     textSize: config.web.textSize ?? 'default',
     voice: host.voices(),
     models: modelRows(host, config),
+    taskAssignments: config.ai.taskAssignments ?? {},
     profiles: profileRows(host, config),
     writingVoice: writingVoiceSettings(host, config),
     providers: host.providers(),
@@ -563,6 +577,30 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
       return c.json(await settingsData(options))
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
+    }
+  })
+
+  app.put('/tasks/:id', async (c) => {
+    const task = SUMMARY_TASKS.find((entry) => entry.id === c.req.param('id'))
+    if (!task) return c.json({ message: 'Choose a task from Models → By task.' }, 404)
+    const choice: unknown = await c.req.json().catch(() => undefined)
+    if (!isTaskAssignment(choice)) return c.json({ message: 'Choose a model role or a specific language preset.' }, 400)
+    if (
+      choice.kind === 'preset' &&
+      !writingVoiceSettings(options, options.load().config).choices.some((p) => p.value === choice.value)
+    )
+      return c.json({ message: 'This language preset is unavailable. Choose one from the preset library.' }, 409)
+    try {
+      const assignment: TaskAssignment | null =
+        choice.kind === 'preset'
+          ? { kind: 'preset', value: choice.value }
+          : choice.value === task.role
+            ? null
+            : { kind: 'role', value: choice.value }
+      await options.writeTaskAssignment(task.id, assignment)
+      return c.json({ ok: true })
+    } catch (error) {
+      return c.json({ message: error instanceof Error ? error.message : String(error) }, 500)
     }
   })
 
@@ -701,11 +739,17 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   // Remove one of yours. The built-ins live in code and stay.
   app.delete('/profile/:name', async (c) => {
     const name = c.req.param('name')
-    const using = modelRows(options, options.load().config).filter((role) => role.profile === name)
+    const config = options.load().config
+    const using = [
+      ...modelRows(options, config)
+        .filter((role) => role.profile === name)
+        .map((role) => role.label),
+      ...pinnedTasks(config, name),
+    ]
     if (using.length && !options.builtinProfiles().some((profile) => profile.name === name)) {
       return c.json(
         {
-          message: `Choose another preset for ${using.map((role) => role.label).join(' and ')} before deleting this one.`,
+          message: `Choose another preset for ${using.join(' and ')} before deleting this one.`,
         },
         409,
       )
@@ -773,7 +817,14 @@ function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsDa
   }
 }
 
-/** Yours first, then the built-ins; each row carries the roles pointing at it. */
+function pinnedTasks(config: SkyConfig, name: string): string[] {
+  return SUMMARY_TASKS.filter((task) => {
+    const choice = assignmentFor(task, config.ai.taskAssignments)
+    return choice.kind === 'preset' && choice.value === name
+  }).map((task) => task.label)
+}
+
+/** Yours first, then the built-ins; each row carries its uses. */
 function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
   const rolesBy = new Map<string, string[]>()
   for (const row of modelRows(host, config)) {
@@ -797,7 +848,10 @@ function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
   const shipped = builtins.map(
     (profile): ProfileRow => ({ ...profile, builtin: true, roles: rolesBy.get(profile.name) ?? [] }),
   )
-  return [...yours, ...shipped]
+  return [...yours, ...shipped].map((row) => {
+    const tasks = pinnedTasks(config, row.name)
+    return tasks.length ? { ...row, tasks } : row
+  })
 }
 
 /** Roles are preset assignments; their labels follow edits to that preset. */
@@ -849,9 +903,6 @@ export { PROVIDER_LABEL }
 
 export const ROLE_LABEL: Record<string, string> = {
   chat: 'Chat',
-  frontier: 'Frontier',
-  reasoning: 'Thinking',
-  fast: 'Quick',
-  balanced: 'Balanced',
+  ...TASK_ROLES,
   vision: 'Vision',
 }

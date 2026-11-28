@@ -291,6 +291,7 @@ function Canvas() {
     // These screens set their own titles from the content they display.
     if (
       settingsSection === 'models' ||
+      settingsSection === 'prompts' ||
       journalRoute ||
       meetingRoute ||
       noteRoute ||

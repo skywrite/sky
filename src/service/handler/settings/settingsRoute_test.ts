@@ -1,5 +1,6 @@
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { taskProfile } from '#shared/ai/models.ts'
 import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
@@ -17,6 +18,70 @@ import {
 } from './mod.ts'
 
 // The routes are what is under test: the host is scripted, never the machine.
+
+test('summary assignments follow roles, pin a preset, and reset to the shipped role', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.profiles = { 'quick-notes': { provider: 'ollama', model: 'sample-notes' } }
+  config.ai.roles = { reasoning: 'default-opus-5.5', balanced: 'quick-notes', frontier: 'weekly-model' }
+  const { host } = hostWith(config)
+  const app = await appWith(host)
+  const assign = (task: string, choice: unknown) =>
+    app.request(`/settings/_api/tasks/${task}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(choice),
+    })
+  const effective = () => [
+    taskProfile('daily-summary', config.ai),
+    taskProfile('meeting-summary', config.ai),
+    taskProfile('weekly-summary', config.ai),
+  ]
+  assert({
+    given: 'a notebook without task assignments',
+    should: 'use its current Reasoning and Frontier roles',
+    actual: effective(),
+    expected: ['default-opus-5.5', 'default-opus-5.5', 'weekly-model'],
+  })
+  const pinned = await assign('meeting-summary', { kind: 'preset', value: 'quick-notes' })
+  const follows = await assign('daily-summary', { kind: 'role', value: 'balanced' })
+  config.ai.roles.balanced = 'changed-balanced'
+  const blocked = await app.request('/settings/_api/profile/quick-notes', { method: 'DELETE' })
+  assert({
+    given: 'a role change after one task pins the old preset',
+    should: 'update only the follower and name the pin that prevents deletion',
+    actual: [pinned.status, follows.status, effective(), blocked.status, (await blocked.json()).message],
+    expected: [
+      200,
+      200,
+      ['changed-balanced', 'quick-notes', 'weekly-model'],
+      409,
+      'Choose another preset for Meeting summary before deleting this one.',
+    ],
+  })
+  assert({
+    given: 'an unknown task, an ineligible role, a decision preset, and a missing language preset',
+    should: 'refuse each without changing the stored pin',
+    actual: [
+      (await assign('other', {})).status,
+      (await assign('meeting-summary', { kind: 'role', value: 'vision' })).status,
+      (await assign('meeting-summary', { kind: 'preset', value: 'default-typesafe-jev' })).status,
+      (await assign('meeting-summary', { kind: 'preset', value: 'missing' })).status,
+      taskProfile('meeting-summary', config.ai),
+    ],
+    expected: [404, 400, 409, 409, 'quick-notes'],
+  })
+  await assign('meeting-summary', { kind: 'role', value: 'reasoning' })
+  assert({
+    given: 'resetting the meeting assignment',
+    should: 'remove the override, resume inheritance and free the preset for deletion',
+    actual: [
+      config.ai.taskAssignments,
+      taskProfile('meeting-summary', config.ai),
+      (await app.request('/settings/_api/profile/quick-notes', { method: 'DELETE' })).status,
+    ],
+    expected: [{ 'daily-summary': { kind: 'role', value: 'balanced' } }, 'default-opus-5.5', 200],
+  })
+})
 
 test('audio transcription saves supported choices and exposes key presence only', async () => {
   const config = structuredClone(CONFIG)
@@ -253,7 +318,7 @@ test('roles select presets and effort edits preserve all other preset settings',
     effort: 'max',
   })
   assert({
-    given: 'Thinking and Frontier assigned to a custom preset, then its effort adjusted',
+    given: 'Reasoning and Frontier assigned to a custom preset, then its effort adjusted',
     should: 'reflect the assignments immediately, keep provider options and window, and protect the assigned preset',
     actual: [
       selected.status,
@@ -365,7 +430,7 @@ function hostWith(config: SkyConfig = CONFIG) {
       groups: GROUPS,
     }),
     models: () => [
-      { role: 'reasoning', label: 'Thinking', value: 'Claude Opus 5.5 · Anthropic', profile: 'default-opus-5.5' },
+      { role: 'reasoning', label: 'Reasoning', value: 'Claude Opus 5.5 · Anthropic', profile: 'default-opus-5.5' },
     ],
     builtinProfiles: () => [
       {
@@ -383,6 +448,11 @@ function hostWith(config: SkyConfig = CONFIG) {
     deleteProfile: (name) => {
       profileDeletes.push(name)
       return Promise.resolve()
+    },
+    writeTaskAssignment: async (id, choice) => {
+      config.ai.taskAssignments ??= {}
+      if (choice) config.ai.taskAssignments[id] = choice
+      else delete config.ai.taskAssignments[id]
     },
     editors: () => Promise.resolve(['code', 'zed']),
     memoryNotes: () => Promise.resolve(7),
@@ -452,7 +522,7 @@ test({ name: 'settings route - one payload carries every pane' }, async () => {
     should: 'ride along: models, about, and the advanced view',
     actual: [data.models, data.about, data.advanced.path, data.advanced.exists],
     expected: [
-      [{ role: 'reasoning', label: 'Thinking', value: 'Claude Opus 5.5 · Anthropic', profile: 'default-opus-5.5' }],
+      [{ role: 'reasoning', label: 'Reasoning', value: 'Claude Opus 5.5 · Anthropic', profile: 'default-opus-5.5' }],
       { version: 'abc1234', date: '2026-08-30' },
       '~/.sky/config.jsonc',
       true,
@@ -693,7 +763,7 @@ test({ name: 'settings route - configurations list yours first, roles attached' 
         builtin: false,
         provider: 'openai',
         model: 'gpt-5.5',
-        roles: ['Thinking'],
+        roles: ['Reasoning'],
         overrides: true,
       },
       {
@@ -702,7 +772,7 @@ test({ name: 'settings route - configurations list yours first, roles attached' 
         provider: 'anthropic',
         model: 'claude-opus-5-5',
         options: { effort: 'xhigh' },
-        roles: ['Thinking'],
+        roles: ['Reasoning'],
       },
     ],
   })
