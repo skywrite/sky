@@ -10,6 +10,11 @@ export interface Bookmark {
   end: number
 }
 
+/** A bookmark at an offset of a block: a caret, or a stretch up to `end`. */
+export function at(blockId: string, start: number, end = start): Bookmark {
+  return { blockId, start, end }
+}
+
 /** Leaf blocks: the elements a caret can be in. */
 export const LEAF_SELECTOR = '.end-block'
 

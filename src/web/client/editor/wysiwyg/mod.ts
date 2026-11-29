@@ -10,6 +10,7 @@
 
 import { fetchSnapshot, saveDocument } from './api.ts'
 import {
+  at,
   type Bookmark,
   bookmarkFromSelection,
   elementFor,
@@ -217,10 +218,6 @@ interface TypingRun {
   lastCaret: Bookmark | null
 }
 
-function at(blockId: string, start: number, end = start): Bookmark {
-  return { blockId, start, end }
-}
-
 interface PasteTarget {
   start: Node
   startOffset: number
@@ -240,47 +237,47 @@ function escapeLinkText(name: string): string {
 }
 
 class Editor {
-  private readonly doc: MarkdownDocument
-  private context: RenderContext
+  readonly doc: MarkdownDocument
+  context: RenderContext
   /** What the panel was last told the front matter is */
-  private lastFrontmatter: string | null | undefined
-  private version: number
-  private dirty = false
-  private saving = false
-  private saveTask: ReturnType<typeof saveDocument> | null = null
-  private conflict = false
-  private destroyed = false
-  private composing = false
-  private mouseDown = false
-  private focusedId: string | null = null
+  lastFrontmatter: string | null | undefined
+  version: number
+  dirty = false
+  saving = false
+  saveTask: ReturnType<typeof saveDocument> | null = null
+  conflict = false
+  destroyed = false
+  composing = false
+  mouseDown = false
+  focusedId: string | null = null
   /** A paragraph whose caret sat at the end of its previewed heading marker (§6.5 step 6). */
-  private armed: string | null = null
+  armed: string | null = null
   /** The paragraph a click below the document made; it goes if left empty (NAV-13). */
-  private temporary: string | null = null
+  temporary: string | null = null
   /** The rule selected as a whole, if any (ATOM). */
-  private atom: string | null = null
+  atom: string | null = null
   /** The x a run of Up/Down keeps aiming for (NAV-4). */
-  private goalX: number | null = null
+  goalX: number | null = null
   /** Where an empty pair was just inserted, so another marker there grows it (TYP-24). */
-  private pairAt: { id: string; offset: number } | null = null
+  pairAt: { id: string; offset: number } | null = null
   /** Cmd+Shift+V: the next paste ignores the HTML flavor (CLP-15). */
-  private plainPaste = false
+  plainPaste = false
   /** A very large document: only the focused block is an editing host (§15). */
-  private busy = false
-  private expanded: Element[] = []
-  private readonly queue = new Set<string>()
-  private readonly history = new History()
-  private typing: TypingRun | null = null
-  private repaintTimer: number | null = null
-  private saveTimer: number | null = null
-  private expandFrame: number | null = null
-  private readonly pollTimer: number | null
-  private readonly listeners: Listener[] = []
+  busy = false
+  expanded: Element[] = []
+  readonly queue = new Set<string>()
+  readonly history = new History()
+  typing: TypingRun | null = null
+  repaintTimer: number | null = null
+  saveTimer: number | null = null
+  expandFrame: number | null = null
+  readonly pollTimer: number | null
+  readonly listeners: Listener[] = []
 
   constructor(
-    private readonly root: HTMLElement,
-    private readonly state: EditorState,
-    private readonly hooks: EditorHooks,
+    readonly root: HTMLElement,
+    readonly state: EditorState,
+    readonly hooks: EditorHooks,
   ) {
     this.doc = parseDocument(state.content)
     this.context = contextFor(this.doc, state.resolveImage, state.hideFrontmatter === true)
@@ -328,12 +325,12 @@ class Editor {
     hooks.onStatus('saved', 'Saved')
   }
 
-  private listen(target: EventTarget, type: string, handler: EventListener) {
+  listen(target: EventTarget, type: string, handler: EventListener) {
     target.addEventListener(type, handler)
     this.listeners.push({ target, type, handler })
   }
 
-  private leaveRoomBelow(source: string) {
+  leaveRoomBelow(source: string) {
     if (!/\n[ \t]*\n\s*$/.test(source)) return
     const last = this.doc.root.lastChild
     if (last?.type === 'paragraph' && last.text.length === 0) return
@@ -341,14 +338,14 @@ class Editor {
   }
 
   /** A document is never without a block to type into (TYP-34). */
-  private ensureBlock() {
+  ensureBlock() {
     if (this.doc.blocks.some((block) => block.type !== 'frontmatter')) return
     this.doc.root.appendChild(this.doc.createNode('paragraph'))
   }
 
   // --- input -----------------------------------------------------------------------------------
 
-  private onBeforeInput(event: InputEvent) {
+  onBeforeInput(event: InputEvent) {
     // Where the host owns Enter, Shift+Enter is the editor's Enter.
     const type = this.hooks.onSubmit && event.inputType === 'insertLineBreak' ? 'insertParagraph' : event.inputType
     const pairAt = this.pairAt
@@ -446,12 +443,7 @@ class Editor {
    * a pair of itself extends it to a double (TYP-24); an opener gets its partner after the caret
    * when the text around it allows (TYP-19, TYP-20). True when the keystroke was handled.
    */
-  private autoPair(
-    ch: string,
-    leaf: HTMLElement,
-    bookmark: Bookmark,
-    pairAt: { id: string; offset: number } | null,
-  ): boolean {
+  autoPair(ch: string, leaf: HTMLElement, bookmark: Bookmark, pairAt: { id: string; offset: number } | null): boolean {
     const id = leaf.dataset.node ?? ''
     const node = this.doc.getNode(id)
     if (!node?.isInline()) return false
@@ -478,7 +470,7 @@ class Editor {
   }
 
   /** Typing an opener over a selection wraps it and keeps the inner text selected (TYP-22). */
-  private wrapSelection(ch: string): boolean {
+  wrapSelection(ch: string): boolean {
     const partner = pairOf(ch)
     if (!partner) return false
     const selection = document.getSelection()
@@ -489,7 +481,7 @@ class Editor {
   }
 
   /** Backspace right after an opener whose partner is the next character removes both (TYP-23). */
-  private removePair(leaf: HTMLElement, offset: number): boolean {
+  removePair(leaf: HTMLElement, offset: number): boolean {
     const text = textOf(leaf)
     const prev = text[offset - 1]
     if (prev === undefined || pairOf(prev) !== text[offset]) return false
@@ -510,7 +502,7 @@ class Editor {
   }
 
   /** Replaces the selection with `text`, selecting [start, end] of it, as part of the run of typing. */
-  private replaceSelectionWith(text: string, start: number, end: number) {
+  replaceSelectionWith(text: string, start: number, end: number) {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return
     const leaf = selectedLeaf(this.root)
@@ -529,7 +521,7 @@ class Editor {
   }
 
   /** What follows any edit the editor made to a block's DOM itself. */
-  private afterDomEdit(leaf: HTMLElement) {
+  afterDomEdit(leaf: HTMLElement) {
     const id = leaf.dataset.node
     if (!id) return
     this.noteTypingCaret()
@@ -541,7 +533,7 @@ class Editor {
   }
 
   /** Inserts text at the caret and repaints its block at once, so the caret lands on real text. */
-  private insertText(text: string, kind = 'add') {
+  insertText(text: string, kind = 'add') {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return
     const leaf = selectedLeaf(this.root)
@@ -565,7 +557,7 @@ class Editor {
     if (kind === 'paste') this.closeTyping()
   }
 
-  private onInput() {
+  onInput() {
     if (this.destroyed) return
     this.noteTypingCaret()
     const leaf = selectedLeaf(this.root)
@@ -578,7 +570,7 @@ class Editor {
     this.scheduleRepaint()
   }
 
-  private onKeyDown(event: KeyboardEvent) {
+  onKeyDown(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey
     if (
       this.hooks.onSubmit &&
@@ -677,7 +669,7 @@ class Editor {
     }
   }
 
-  private onClick(event: MouseEvent) {
+  onClick(event: MouseEvent) {
     const anchor = (event.target as Element).closest('a[href]')
     if (anchor && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
@@ -698,7 +690,7 @@ class Editor {
    * there, and a click into an empty paragraph keeps it. On focus it goes into the block it sits
    * before, or to the end of the last one.
    */
-  private onFocus() {
+  onFocus() {
     const selection = document.getSelection()
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
     if (!range?.collapsed || range.startContainer !== this.root) return
@@ -710,7 +702,7 @@ class Editor {
     else this.focusEnd()
   }
 
-  private onMouseDown(event: MouseEvent) {
+  onMouseDown(event: MouseEvent) {
     this.mouseDown = true
     this.goalX = null
     const target = event.target as Element
@@ -747,12 +739,12 @@ class Editor {
     this.setIslandsEditable(true)
   }
 
-  private setIslandsEditable(editable: boolean) {
+  setIslandsEditable(editable: boolean) {
     for (const island of islandsOf(this.root)) island.contentEditable = editable ? 'true' : 'false'
   }
 
   /** A click beside a block lands at its start or end (NAV-14); below the last block, see NAV-13. */
-  private clickInMargin(x: number, y: number) {
+  clickInMargin(x: number, y: number) {
     for (const block of this.root.children) {
       const box = block.getBoundingClientRect()
       if (y < box.top || y > box.bottom) continue
@@ -771,7 +763,7 @@ class Editor {
   }
 
   /** A click below the last block: its empty paragraph, or a temporary one that goes if left empty (NAV-13). */
-  private clickBelow(y: number) {
+  clickBelow(y: number) {
     this.flushAll()
     const last = this.doc.root.lastChild
     const element = last ? elementFor(this.root, last.id) : null
@@ -780,7 +772,7 @@ class Editor {
   }
 
   /** The caret goes to the last block's empty paragraph, or to a temporary one added after it (NAV-5, NAV-13). */
-  private landBelow(last: Node) {
+  landBelow(last: Node) {
     if (last.type === 'paragraph' && last.text.length === 0) {
       this.place(last.id, 0)
       return
@@ -793,7 +785,7 @@ class Editor {
   }
 
   /** A task checkbox toggled: the item's state changes, the caret stays where it was (LST-3). */
-  private onChange(event: Event) {
+  onChange(event: Event) {
     const input = event.target
     if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox') return
     const item = input.closest<HTMLElement>('li[data-node]')
@@ -807,7 +799,7 @@ class Editor {
     })
   }
 
-  private onSelectionChange() {
+  onSelectionChange() {
     if (this.destroyed) return
     if (this.typing?.lastCaret && !this.composing) {
       const now = bookmarkFromSelection(this.root)
@@ -822,7 +814,7 @@ class Editor {
   // --- navigation (§7.5) -----------------------------------------------------------------------
 
   /** Left or Right: one source character, hidden syntax included; across a block edge, the neighbor leaf. */
-  private moveHorizontal(direction: -1 | 1, extend: boolean): boolean {
+  moveHorizontal(direction: -1 | 1, extend: boolean): boolean {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return false
     if (!extend && !selection.isCollapsed) return false
@@ -856,7 +848,7 @@ class Editor {
   }
 
   /** Up or Down: the browser moves within a block; from its first or last line, the neighbor block at the same x (NAV-4). */
-  private moveVertical(direction: -1 | 1, extend: boolean): boolean {
+  moveVertical(direction: -1 | 1, extend: boolean): boolean {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0 || !selection.focusNode) return false
     const leaf = leafElementAt(selection.focusNode)
@@ -892,7 +884,7 @@ class Editor {
   }
 
   /** The leaf Up or Down lands in: the cell in the next row for a cell, the neighbor leaf otherwise, entering a table at its edge row. */
-  private verticalTarget(node: Node, direction: -1 | 1): Node | null {
+  verticalTarget(node: Node, direction: -1 | 1): Node | null {
     const row = node.parent?.type === 'table_row' ? node.parent : null
     if (row) {
       const nextRow = direction === 1 ? row.after : row.before
@@ -911,7 +903,7 @@ class Editor {
     return neighbor
   }
 
-  private moveSelection(selection: Selection, node: globalThis.Node, offset: number, extend: boolean) {
+  moveSelection(selection: Selection, node: globalThis.Node, offset: number, extend: boolean) {
     if (extend) selection.extend(node, offset)
     else selection.collapse(node, offset)
     const leaf = leafElementAt(node)
@@ -920,7 +912,7 @@ class Editor {
   }
 
   /** Select All: a fence's code, a cell's text or the front matter first; the whole document second (NAV-21). */
-  private selectAll(): boolean {
+  selectAll(): boolean {
     const selection = document.getSelection()
     if (!selection) return false
     const leaf = selectedLeaf(this.root)
@@ -939,7 +931,7 @@ class Editor {
    * sit on the root's child boundaries, which no leaf reads; input over them is input over the whole
    * text, so the range moves onto it, from the first block's start to the last block's end.
    */
-  private wholeRootAsText() {
+  wholeRootAsText() {
     const selection = document.getSelection()
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
     if (!selection || !range || range.startContainer !== this.root || range.endContainer !== this.root) return
@@ -955,7 +947,7 @@ class Editor {
     selection.addRange(text)
   }
 
-  private wholeLeafSelected(selection: Selection, leaf: HTMLElement): boolean {
+  wholeLeafSelected(selection: Selection, leaf: HTMLElement): boolean {
     if (selection.isCollapsed || selection.rangeCount === 0) return false
     const range = selection.getRangeAt(0)
     if (leafElementAt(range.startContainer) !== leaf || leafElementAt(range.endContainer) !== leaf) return false
@@ -968,7 +960,7 @@ class Editor {
 
   // --- atoms: a rule selected as a whole ---------------------------------------------------------
 
-  private selectAtom(id: string) {
+  selectAtom(id: string) {
     const element = elementFor(this.root, id)
     if (!element) return
     this.flushAll()
@@ -982,13 +974,13 @@ class Editor {
     this.expandAtSelection()
   }
 
-  private clearAtom() {
+  clearAtom() {
     if (!this.atom) return
     elementFor(this.root, this.atom)?.classList.remove('selected')
     this.atom = null
   }
 
-  private atomStillSelected(): boolean {
+  atomStillSelected(): boolean {
     const selection = document.getSelection()
     const element = this.atom ? elementFor(this.root, this.atom) : null
     if (!selection || selection.rangeCount === 0 || !element) return false
@@ -1002,7 +994,7 @@ class Editor {
   }
 
   /** Keys while a rule is selected: arrows leave it, Backspace and Delete remove it (DEL-17), Enter does nothing (ENT-22). */
-  private onAtomKey(event: KeyboardEvent): boolean {
+  onAtomKey(event: KeyboardEvent): boolean {
     const id = this.atom
     const node = id ? this.doc.getNode(id) : undefined
     if (!id || !node) return false
@@ -1047,7 +1039,7 @@ class Editor {
   }
 
   /** The focused block changed: the one left is stored and committed (§6.2 step 0). */
-  private refocus(id: string | null) {
+  refocus(id: string | null) {
     if (id === this.focusedId) return
     const previous = this.focusedId
     this.focusedId = id
@@ -1058,7 +1050,7 @@ class Editor {
   }
 
   /** Busy mode: the block the caret is in becomes the editing host, the one it left stops being one. */
-  private hostBlock(previous: string | null, id: string | null) {
+  hostBlock(previous: string | null, id: string | null) {
     const before = previous ? elementFor(this.root, previous) : null
     if (before && before.getAttribute('contenteditable') === 'true' && before.dataset.type !== 'table_cell') {
       before.removeAttribute('contenteditable')
@@ -1071,7 +1063,7 @@ class Editor {
   }
 
   /** Measures the document and switches busy mode on or off (§15). */
-  private applyBusyMode() {
+  applyBusyMode() {
     const leaves = this.root.querySelectorAll('.end-block').length
     const busy = leaves > BUSY_LEAVES || this.root.innerHTML.length > BUSY_HTML_LENGTH
     if (busy === this.busy) return
@@ -1085,7 +1077,7 @@ class Editor {
   }
 
   /** Refocus (§6.4): the block the caret left is stored, then its type committed. */
-  private leaveBlock(id: string) {
+  leaveBlock(id: string) {
     const node = this.doc.getNode(id)
     if (!node || !elementFor(this.root, id)) return
     this.queue.delete(id)
@@ -1109,18 +1101,18 @@ class Editor {
   // --- structure: Enter, Backspace, Delete, selections, Tab (§8) --------------------------------
 
   /** The model's text for a block is the DOM's before any structural step. */
-  private flush(id: string) {
+  flush(id: string) {
     this.queue.delete(id)
     this.repaintBlock(id)
   }
 
   /** Every pending block: a structural re-render draws from the model, which must be current. */
-  private flushAll() {
+  flushAll() {
     for (const id of Array.from(this.queue)) this.flush(id)
   }
 
   /** The leaf under the caret with its model node, after flushing everything pending. */
-  private current(): { node: Node; bookmark: Bookmark } | null {
+  current(): { node: Node; bookmark: Bookmark } | null {
     const leaf = selectedLeaf(this.root)
     if (!leaf?.dataset.node) return null
     this.flushAll()
@@ -1131,7 +1123,7 @@ class Editor {
   }
 
   /** Puts the caret at an offset in a leaf and makes that leaf the focused block. */
-  private place(id: string, offset: number, end = offset) {
+  place(id: string, offset: number, end = offset) {
     // The panel's front matter takes the caret through the panel, not the document.
     const node = this.doc.getNode(id)
     if (node && !this.reachable(node)) {
@@ -1144,7 +1136,7 @@ class Editor {
     this.expandAtSelection()
   }
 
-  private rerenderLeaf(node: Node) {
+  rerenderLeaf(node: Node) {
     const element = elementFor(this.root, node.id)
     if (!element) return
     if (node.isInline()) {
@@ -1162,7 +1154,7 @@ class Editor {
    * top-level blocks between the anchors re-render, the caret lands, and one command holding
    * both sides is recorded. False when nothing changed.
    */
-  private transact(anchors: Anchors, cursorBefore: Bookmark | null, mutate: () => Outcome): boolean {
+  transact(anchors: Anchors, cursorBefore: Bookmark | null, mutate: () => Outcome): boolean {
     const before = this.snapshot(anchors)
     const outcome = mutate()
     if (!outcome) return false
@@ -1180,7 +1172,7 @@ class Editor {
   // --- the front matter, when the properties panel owns it ---------------------------------------
 
   /** The front matter node, when the document has one — always the first block. */
-  private frontmatterNode(): Node | null {
+  frontmatterNode(): Node | null {
     const first = this.doc.root.firstChild
     return first?.type === 'frontmatter' ? first : null
   }
@@ -1191,7 +1183,7 @@ class Editor {
   }
 
   /** Tells the panel when the front matter changed under it — an undo, a reload, `---` typed. */
-  private noteFrontmatter() {
+  noteFrontmatter() {
     const text = this.frontmatterNode()?.text ?? null
     if (text === this.lastFrontmatter) return
     this.lastFrontmatter = text
@@ -1199,7 +1191,7 @@ class Editor {
   }
 
   /** A leaf the caret may go to: the front matter is off limits while the panel shows it. */
-  private reachable(leaf: Node | null | undefined): Node | null {
+  reachable(leaf: Node | null | undefined): Node | null {
     if (!leaf) return null
     return leaf.type === 'frontmatter' && this.state.hideFrontmatter ? null : leaf
   }
@@ -1297,7 +1289,7 @@ class Editor {
     this.place(span.blockId, span.start, span.end)
   }
 
-  private enter(shift: boolean, modifier: boolean) {
+  enter(shift: boolean, modifier: boolean) {
     const current = this.current()
     if (!current) return
     const { node, bookmark } = current
@@ -1355,7 +1347,7 @@ class Editor {
     })
   }
 
-  private backspaceAtStart() {
+  backspaceAtStart() {
     const current = this.current()
     if (!current) return
     const previous = current.node.previousLeaf()
@@ -1368,7 +1360,7 @@ class Editor {
     })
   }
 
-  private deleteAtEnd() {
+  deleteAtEnd() {
     const current = this.current()
     if (!current) return
     const next = current.node.nextLeaf()
@@ -1384,7 +1376,7 @@ class Editor {
    * rewritten where it stands — deleting it first would take the markers around a whole bold word
    * (DEL-21) — as one undo step; across blocks it goes as typing over the selection would.
    */
-  private replaceSelection(text: string) {
+  replaceSelection(text: string) {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
@@ -1411,7 +1403,7 @@ class Editor {
   }
 
   /** Deletes the selection: within one block, widened to the markers it touches (DEL-21); across blocks, by merging (DEL-22). */
-  private deleteSelection() {
+  deleteSelection() {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0 || selection.getRangeAt(0).collapsed) return
     const range = selection.getRangeAt(0)
@@ -1441,7 +1433,7 @@ class Editor {
   }
 
   /** The model side of deleting a selection: within one block widened to its markers (DEL-21), across blocks by merging (DEL-22). */
-  private removeSelectionModel(
+  removeSelectionModel(
     start: Node,
     startOffset: number,
     end: Node,
@@ -1457,7 +1449,7 @@ class Editor {
     return deleteAcross(this.doc, start, startOffset, end, endOffset)
   }
 
-  private tab(shift: boolean) {
+  tab(shift: boolean) {
     const selected = this.selectedLeaves()
     if (selected && selected.leaves.length > 1 && this.tabItems(selected.leaves, shift, selected.cursor)) return
     const current = this.current()
@@ -1510,7 +1502,7 @@ class Editor {
   // --- undo and redo (§9) ----------------------------------------------------------------------
 
   /** Opens or extends the run of typing a keystroke belongs to (§9.3), before the DOM changes. */
-  private beginTyping(id: string, kind: string) {
+  beginTyping(id: string, kind: string) {
     const now = Date.now()
     const run = this.typing
     if (run && (run.id !== id || run.kind !== kind || now - run.at > TYPING_WINDOW_MS)) this.closeTyping()
@@ -1529,12 +1521,12 @@ class Editor {
   }
 
   /** The run's caret after an edit; a later caret elsewhere ends the run (UND-1). */
-  private noteTypingCaret() {
+  noteTypingCaret() {
     if (this.typing) this.typing.lastCaret = bookmarkFromSelection(this.root)
   }
 
   /** Ends the run of typing: what the block reads now is the step's other side. */
-  private closeTyping() {
+  closeTyping() {
     const run = this.typing
     if (!run) return
     this.typing = null
@@ -1548,7 +1540,7 @@ class Editor {
     this.history.push({ kind: 'text', id: run.id, before: run.before, after: { text, cursor } })
   }
 
-  private undo() {
+  undo() {
     if (this.composing) return
     this.closeTyping()
     const command = this.history.undo()
@@ -1556,7 +1548,7 @@ class Editor {
     this.applyCommand(command, 'before')
   }
 
-  private redo() {
+  redo() {
     if (this.composing) return
     this.closeTyping()
     const command = this.history.redo()
@@ -1564,12 +1556,12 @@ class Editor {
     this.applyCommand(command, 'after')
   }
 
-  private applyCommand(command: Command, side: 'before' | 'after') {
+  applyCommand(command: Command, side: 'before' | 'after') {
     this.applyCommandInner(command, side)
     this.noteFrontmatter()
   }
 
-  private applyCommandInner(command: Command, side: 'before' | 'after') {
+  applyCommandInner(command: Command, side: 'before' | 'after') {
     this.flushAll()
     if (command.kind === 'text') {
       const node = this.doc.getNode(command.id)
@@ -1587,19 +1579,19 @@ class Editor {
   }
 
   /** The top-level blocks between two anchors, as they are now. */
-  private nodesBetween(anchors: Anchors): Node[] {
+  nodesBetween(anchors: Anchors): Node[] {
     const nodes: Node[] = []
     const first = anchors.before ? (this.doc.getNode(anchors.before)?.after ?? null) : this.doc.root.firstChild
     for (let node = first; node && node.id !== anchors.after; node = node.after) nodes.push(node)
     return nodes
   }
 
-  private snapshot(anchors: Anchors): NodeJson[] {
+  snapshot(anchors: Anchors): NodeJson[] {
     return this.nodesBetween(anchors).map((node) => node.toJSON())
   }
 
   /** Replaces the blocks between two anchors with ones rebuilt from JSON, keeping their ids. */
-  private applyRange(anchors: Anchors, json: NodeJson[], cursor: Bookmark | null) {
+  applyRange(anchors: Anchors, json: NodeJson[], cursor: Bookmark | null) {
     for (const node of this.nodesBetween(anchors)) this.doc.removeNode(node)
     const beforeNode = anchors.before ? (this.doc.getNode(anchors.before) ?? null) : null
     const afterNode = anchors.after ? (this.doc.getNode(anchors.after) ?? null) : null
@@ -1620,7 +1612,7 @@ class Editor {
   // --- tables (§12.6) --------------------------------------------------------------------------
 
   /** Tab over a selection spanning items indents or outdents all of them as one step (TAB-4). */
-  private tabItems(leaves: Node[], shift: boolean, cursor: Bookmark): boolean {
+  tabItems(leaves: Node[], shift: boolean, cursor: Bookmark): boolean {
     const items: Node[] = []
     for (const leaf of leaves) {
       const item = leaf.parent?.type === 'list_item' && leaf.parent.firstChild === leaf ? leaf.parent : null
@@ -1637,7 +1629,7 @@ class Editor {
   }
 
   /** Enter in a cell: the cell below, its content selected; from the last row, the block after (ENT-17). Shift+Enter is a `<br>`; Cmd+Enter a new row (ENT-8). */
-  private enterInCell(cell: Node, shift: boolean, modifier: boolean) {
+  enterInCell(cell: Node, shift: boolean, modifier: boolean) {
     const position = cellPosition(cell)
     if (!position) return
     if (shift) {
@@ -1663,7 +1655,7 @@ class Editor {
   }
 
   /** Tab in a cell: the next cell, selected; a new row after the last cell. Shift+Tab: the previous cell (TAB-5). */
-  private tabInCell(cell: Node, shift: boolean) {
+  tabInCell(cell: Node, shift: boolean) {
     const target = shift ? previousCell(cell) : nextCell(cell)
     if (target) {
       this.place(target.id, 0, target.text.length)
@@ -1679,7 +1671,7 @@ class Editor {
   }
 
   /** Cmd+Shift+Backspace in a row deletes it (DEL-20). */
-  private deleteCurrentRow(): boolean {
+  deleteCurrentRow(): boolean {
     const current = this.current()
     if (!current || current.node.type !== 'table_cell') return false
     const position = cellPosition(current.node)
@@ -1688,7 +1680,7 @@ class Editor {
   }
 
   /** Runs a table change and lands the caret in the same logical cell, or after a table that went. */
-  private tableTransaction(position: { table: Node; rowIndex: number; colIndex: number }, run: () => boolean): boolean {
+  tableTransaction(position: { table: Node; rowIndex: number; colIndex: number }, run: () => boolean): boolean {
     const { table } = position
     const neighbor = table.nextLeaf() ?? table.previousLeaf()
     return this.transact(anchorsAround(table), bookmarkFromSelection(this.root), () => {
@@ -1704,7 +1696,7 @@ class Editor {
   }
 
   /** A button of the table tools, acting on the cell the caret is in (TBL-2, TBL-3, TBL-6). */
-  private tableAction(action: string) {
+  tableAction(action: string) {
     const current = this.current()
     if (!current || current.node.type !== 'table_cell') return
     const position = cellPosition(current.node)
@@ -1754,7 +1746,7 @@ class Editor {
   }
 
   /** The focused table wears its tools; any other table sheds them. */
-  private ensureTableTools(leaf: HTMLElement | null) {
+  ensureTableTools(leaf: HTMLElement | null) {
     const figure = leaf?.closest<HTMLElement>('figure[data-type="table"]') ?? null
     const existing = this.root.querySelector<HTMLElement>('.table-tools')
     if (existing && existing.parentElement !== figure) existing.remove()
@@ -1796,7 +1788,7 @@ class Editor {
    * The language box commits what it reads: into the node, one undo step, then the caret goes
    * into the code, or stays where focus went. `revert` puts the node's language back instead.
    */
-  private commitLanguage(leaf: HTMLElement, then: 'code' | 'stay', revert = false) {
+  commitLanguage(leaf: HTMLElement, then: 'code' | 'stay', revert = false) {
     const node = this.doc.getNode(leaf.dataset.node ?? '')
     const box = leaf.querySelector<HTMLElement>('.fence-lang > span')
     if (!node || node.type !== 'fence' || !box) return
@@ -1815,7 +1807,7 @@ class Editor {
   // --- clipboard (§13) -------------------------------------------------------------------------
 
   /** Copy and cut (CLP-1 … CLP-6): the selection's markdown as text, a clean HTML rendering, and our own marker. */
-  private onCopy(event: ClipboardEvent, cut: boolean) {
+  onCopy(event: ClipboardEvent, cut: boolean) {
     const data = event.clipboardData
     if (!data) return
     if (this.atom) {
@@ -1835,7 +1827,7 @@ class Editor {
   }
 
   /** The markdown and HTML of the selection: the source spanned in one block, whole blocks and partial ends across blocks (CLP-2). */
-  private selectionMarkdown(): { markdown: string; html: string } | null {
+  selectionMarkdown(): { markdown: string; html: string } | null {
     const selected = this.selectedLeaves()
     if (!selected || (selected.leaves.length === 1 && selected.start === selected.end)) return null
     const { leaves, start, end } = selected
@@ -1865,7 +1857,7 @@ class Editor {
     return { markdown: serializeDocument(scratch), html: renderExport(scratch.blocks, context) }
   }
 
-  private onPaste(event: ClipboardEvent) {
+  onPaste(event: ClipboardEvent) {
     const data = event.clipboardData
     if (!data) return
     event.preventDefault()
@@ -1876,7 +1868,7 @@ class Editor {
   }
 
   /** A drop lands where the pointer is, then pastes (CLP-18). */
-  private onDrop(event: DragEvent) {
+  onDrop(event: DragEvent) {
     const data = event.dataTransfer
     if (!data) return
     // The page's drop target takes the file, and settles its own drag state.
@@ -1897,7 +1889,7 @@ class Editor {
    * The flavors in order (CLP-7 … CLP-15): our own markdown, then foreign HTML converted — unless
    * its text already reads as markdown — then plain text.
    */
-  private pasteData(data: DataTransfer, plainOnly: boolean) {
+  pasteData(data: DataTransfer, plainOnly: boolean) {
     const own = data.getData('application/x-sky-markdown')
     const html = data.getData('text/html')
     const text = data.getData('text/plain')
@@ -1911,7 +1903,7 @@ class Editor {
    * Files pasted or dropped (CLP-16) are copied beside the document through the attach API and
    * linked by name — an image as an image, anything else as a link. True when there were files.
    */
-  private attachFiles(data: DataTransfer): boolean {
+  attachFiles(data: DataTransfer): boolean {
     const files = [...data.files]
     if (files.length === 0) return false
     if (this.hooks.onFiles) {
@@ -1950,7 +1942,7 @@ class Editor {
    * stored file's link goes in the same way — at the document's end when the selection has gone
    * meanwhile — and a day document records the file in its frontmatter in the same step.
    */
-  private pasteMarkdown(markdown: string, attachment?: { name: string; record: boolean }) {
+  pasteMarkdown(markdown: string, attachment?: { name: string; record: boolean }) {
     const target = this.selectionTarget() ?? (attachment ? this.endTarget() : null)
     if (!target) return
     const { start, startOffset, end, endOffset, collapsed } = target
@@ -1974,7 +1966,7 @@ class Editor {
   }
 
   /** The selection as model leaves and offsets, pending repaints applied; null when it is not in the editor. */
-  private selectionTarget(): PasteTarget | null {
+  selectionTarget(): PasteTarget | null {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
@@ -1995,7 +1987,7 @@ class Editor {
   }
 
   /** The end of the document's last leaf. */
-  private endTarget(): PasteTarget | null {
+  endTarget(): PasteTarget | null {
     this.flushAll()
     const leaf = this.doc.root.lastLeaf()
     if (!leaf) return null
@@ -2006,7 +1998,7 @@ class Editor {
    * Records a stored file in the frontmatter's `attachments:` list, the way every capture does,
    * creating the frontmatter when the document has none.
    */
-  private recordAttachment(name: string) {
+  recordAttachment(name: string) {
     const entry = `  - { file: "${name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}" }`
     const first = this.doc.root.firstChild
     if (first?.type === 'frontmatter') {
@@ -2037,7 +2029,7 @@ class Editor {
   // --- formatting commands (§11.2) -------------------------------------------------------------
 
   /** Cmd/Ctrl shortcuts for styles and block types; true when one applied. */
-  private formatShortcut(event: KeyboardEvent): boolean {
+  formatShortcut(event: KeyboardEvent): boolean {
     const key = event.key.toLowerCase()
     const shift = event.shiftKey
     if (!shift) {
@@ -2080,7 +2072,7 @@ class Editor {
   }
 
   /** The leaves a selection covers, in document order, with the offsets in the first and last. */
-  private selectedLeaves(): { leaves: Node[]; start: number; end: number; cursor: Bookmark } | null {
+  selectedLeaves(): { leaves: Node[]; start: number; end: number; cursor: Bookmark } | null {
     const selection = document.getSelection()
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
@@ -2110,7 +2102,7 @@ class Editor {
   }
 
   /** Wraps or unwraps a style over the selection, block by block (FMT-1 … FMT-3). */
-  private toggleInline(style: Style, url = ''): boolean {
+  toggleInline(style: Style, url = ''): boolean {
     const selected = this.selectedLeaves()
     if (!selected) return false
     const { leaves, start, end, cursor } = selected
@@ -2141,7 +2133,7 @@ class Editor {
    * Links and images (FMT-4): applied at once with empty parentheses; when the clipboard turns out
    * to hold a URL and the caret still waits in those parentheses, the URL fills them.
    */
-  private async toggleLink(style: Style) {
+  async toggleLink(style: Style) {
     if (!this.toggleInline(style)) return
     const waiting = bookmarkFromSelection(this.root)
     const pending = this.history.last
@@ -2163,7 +2155,7 @@ class Editor {
   }
 
   /** Every inline marker in the selected blocks goes (FMT-5). */
-  private clearFormat(): boolean {
+  clearFormat(): boolean {
     const selected = this.selectedLeaves()
     if (!selected) return false
     const { leaves, cursor } = selected
@@ -2176,7 +2168,7 @@ class Editor {
   }
 
   /** Heading levels and Paragraph on the caret's block (FMT-7). */
-  private heading(depth: number | null): boolean {
+  heading(depth: number | null): boolean {
     const current = this.current()
     if (!current) return false
     const { node, bookmark } = current
@@ -2186,7 +2178,7 @@ class Editor {
     })
   }
 
-  private blockCommand(run: (leaves: Node[]) => boolean): boolean {
+  blockCommand(run: (leaves: Node[]) => boolean): boolean {
     const selected = this.selectedLeaves()
     if (!selected) return false
     const { leaves, cursor } = selected
@@ -2195,7 +2187,7 @@ class Editor {
     return this.transact(anchorsAround(first, last), cursor, () => (run(leaves) ? { caret: cursor } : null))
   }
 
-  private listCommand(kind: ListKind): boolean {
+  listCommand(kind: ListKind): boolean {
     const selected = this.selectedLeaves()
     if (!selected) return false
     const { leaves, cursor } = selected
@@ -2209,7 +2201,7 @@ class Editor {
 
   // --- repaint ---------------------------------------------------------------------------------
 
-  private scheduleRepaint() {
+  scheduleRepaint() {
     if (this.repaintTimer !== null) return
     this.repaintTimer = window.setTimeout(
       () => {
@@ -2224,14 +2216,14 @@ class Editor {
     )
   }
 
-  private repaint() {
+  repaint() {
     for (const id of this.queue) this.repaintBlock(id)
     this.queue.clear()
     this.expandAtSelection()
   }
 
   /** Reads every queued block's text into the model without touching the DOM (before a save). */
-  private syncTexts() {
+  syncTexts() {
     for (const id of this.queue) {
       const element = elementFor(this.root, id)
       const node = this.doc.getNode(id)
@@ -2239,7 +2231,7 @@ class Editor {
     }
   }
 
-  private repaintBlock(id: string) {
+  repaintBlock(id: string) {
     const element = elementFor(this.root, id)
     const node = this.doc.getNode(id)
     if (!element || !node) return
@@ -2279,7 +2271,7 @@ class Editor {
     if (bookmark && bookmark.blockId === id) this.restore(bookmark)
   }
 
-  private restore(bookmark: Bookmark) {
+  restore(bookmark: Bookmark) {
     const range = rangeFromBookmark(this.root, bookmark)
     if (!range) return
     // Keys go to the focused editing host: when a re-render took it away, the root takes over — or,
@@ -2301,7 +2293,7 @@ class Editor {
 
   // --- expand: reveal the syntax under the caret (§6.5) ---------------------------------------
 
-  private scheduleExpand() {
+  scheduleExpand() {
     if (this.expandFrame !== null) return
     this.expandFrame = window.requestAnimationFrame(() => {
       this.expandFrame = null
@@ -2309,7 +2301,7 @@ class Editor {
     })
   }
 
-  private expandAtSelection() {
+  expandAtSelection() {
     for (const element of this.expanded) element.classList.remove('expanded')
     this.expanded = []
     for (const element of this.root.querySelectorAll('.focused-block')) element.classList.remove('focused-block')
@@ -2338,7 +2330,7 @@ class Editor {
    * A previewed heading commits once the caret, having sat at the end of its marker, moves past
    * it — so `## T` is a heading as soon as the T is typed (§6.5 step 6). True when it committed.
    */
-  private commitOnLeavingMarker(leaf: HTMLElement): boolean {
+  commitOnLeavingMarker(leaf: HTMLElement): boolean {
     const id = leaf.dataset.node
     const looksLike = leaf.dataset.looksLike ?? ''
     const marker = leaf.querySelector('.block-syntax')
@@ -2397,7 +2389,7 @@ class Editor {
   }
 
   /** A code block, table or divider at the caret, as one undo step (INS-1). */
-  private insertBlockAt(kind: BlockInsert): boolean {
+  insertBlockAt(kind: BlockInsert): boolean {
     const current = this.current()
     if (!current) return false
     const { node, bookmark } = current
@@ -2413,7 +2405,7 @@ class Editor {
     this.pasteMarkdown(markdown)
   }
 
-  private markDirty() {
+  markDirty() {
     if (this.state.local) {
       // Some structural commands finish updating the model after marking it dirty.
       queueMicrotask(() => {
@@ -2427,7 +2419,7 @@ class Editor {
     this.scheduleSave(SAVE_IDLE_MS)
   }
 
-  private scheduleSave(delay: number) {
+  scheduleSave(delay: number) {
     if (this.state.local) return
     this.clearSaveTimer()
     this.saveTimer = window.setTimeout(() => {
@@ -2436,7 +2428,7 @@ class Editor {
     }, delay)
   }
 
-  private clearSaveTimer() {
+  clearSaveTimer() {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
     this.saveTimer = null
   }
@@ -2493,7 +2485,7 @@ class Editor {
     }
   }
 
-  private async poll() {
+  async poll() {
     if (this.destroyed || this.saving) return
     try {
       const snapshot = await fetchSnapshot(this.state.apiPath, true)
@@ -2526,7 +2518,7 @@ class Editor {
   }
 
   /** The whole document replaced from new content — one undo step (UND-7). */
-  private replaceDocument(content: string, version: number) {
+  replaceDocument(content: string, version: number) {
     this.closeTyping()
     const bookmark = bookmarkFromSelection(this.root)
     const index = bookmark ? this.leafIndex(bookmark.blockId) : -1
@@ -2561,7 +2553,7 @@ class Editor {
     this.expandAtSelection()
   }
 
-  private leafIndex(id: string): number {
+  leafIndex(id: string): number {
     const leaves = [...this.root.querySelectorAll<HTMLElement>('.end-block[data-node]')]
     return leaves.findIndex((leaf) => leaf.dataset.node === id)
   }
@@ -2577,6 +2569,8 @@ class Editor {
     if (!this.state.local && this.dirty && !this.conflict && !this.saving) void this.save(false)
   }
 }
+
+export type { Editor }
 
 /** Is a source offset inside a code span's content (where a paste stays literal, CLP-10)? */
 function insideCodeSpan(nodes: InlineNode[], offset: number): boolean {
