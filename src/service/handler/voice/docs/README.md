@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # Voice over the web — service side
@@ -36,6 +36,16 @@ routes' `fileBackgroundResult` (wired as `fileResult`). `stop_research` aborts a
 run mid-call; `BACKGROUND_MAX_MS` cuts off one that hangs, since it holds
 reloads. `/turn` receives each finished answer for the call's after-turn work.
 `/continue` logs a failed continuation and answers it with a JSON message.
+
+Every call is recorded for improving voice later, one JSON line per event, in
+`<userDataDir>/logs/voice-calls.jsonl` (`callLog.ts` lists the events): what
+the speaking model was told at the start and in each note, every tool Sol ran,
+every round of prepared answers in full, and each finished exchange, with its
+latency on Live's audio clock, what was looked up for it, and the prepared
+question nearest to the one asked. An exchange that a prepared answer covered
+but that was still looked up is the case to tune. Only the service passes
+`logVoiceCall` (as `callLog`); routes built without it, as in tests, record
+nothing.
 
 The owning design and Live protocol invariants are in
 [browser voice](../../../../commands/lib/voice/docs/README.md).

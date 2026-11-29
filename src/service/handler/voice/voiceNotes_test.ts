@@ -2,6 +2,7 @@ import { afterEach } from 'bun:test'
 import { Hono } from 'hono'
 import type { FunctionTool, MediaSessionConfig } from 'openai/resources/live/live'
 import { assert, test } from '#test'
+import type { VoiceCallEvent } from './callLog.ts'
 import type { BackgroundResult } from './chatTools.ts'
 import type { VoiceNote } from './liveBackend.ts'
 import { createVoiceRoutes, researchFindings, type VoiceThread, type VoiceToolOutput } from './mod.ts'
@@ -29,7 +30,13 @@ afterEach(async () => {
  * A call whose research finishes or fails only when the test says so. Like ai:research it stops when
  * aborted, unless `ignoreAbort`; `failNotes` makes that many note deliveries fail first.
  */
-function scripted({ failNotes = 0, ignoreAbort = false, withChat = false } = {}) {
+function scripted({
+  failNotes = 0,
+  ignoreAbort = false,
+  withChat = false,
+  afterTurn,
+}: { failNotes?: number; ignoreAbort?: boolean; withChat?: boolean; afterTurn?: VoiceThread['afterTurn'] } = {}) {
+  const events: VoiceCallEvent[] = []
   const filed: Array<{ chatId: string; result: BackgroundResult }> = []
   const notes: VoiceNote[] = []
   const outputs = new Map<string, VoiceToolOutput>()
@@ -79,6 +86,7 @@ function scripted({ failNotes = 0, ignoreAbort = false, withChat = false } = {})
       await deliver([`Update at 3:41 PM. This replaces "Today's lists"; no reply needed.\n${lists}`])
       told = lists
     },
+    ...(afterTurn ? { afterTurn } : {}),
   }
   const voice = createVoiceRoutes({
     // A chat to file into, when the test wants one: the lease itself does nothing here.
@@ -97,6 +105,9 @@ function scripted({ failNotes = 0, ignoreAbort = false, withChat = false } = {})
         }
       : {}),
     createThread: async () => thread,
+    callLog: (event) => {
+      events.push(event)
+    },
     connect: async () => ({
       sessionId: 'live_test',
       sdp: 'answer',
@@ -131,6 +142,7 @@ function scripted({ failNotes = 0, ignoreAbort = false, withChat = false } = {})
     post,
     ask,
     start,
+    events,
     filed,
     notes,
     outputs,
@@ -415,5 +427,135 @@ test('stop_research matches words shared with the question, and stops the only r
     should: 'stop the research both times',
     actual: [reworded.researchSignal()?.aborted, missed.researchSignal()?.aborted],
     expected: [true, true],
+  })
+})
+
+test('the call log records the start, every note and tool, each exchange with what it looked up, and the end', async () => {
+  // A stand-in for the follow-ups: after the first answer it reports one delivered round.
+  let rounds = 0
+  const call = scripted({
+    afterTurn: async (_turns, _note, _signal, record) => {
+      if (rounds++ === 0)
+        record?.({
+          type: 'followups',
+          round: 1,
+          answers: [
+            { question: 'When does Atlas launch?', found: true, answer: 'On April 1.', source: 'notes/atlas.md' },
+            { question: 'Who owns Widget-V2?', found: false, answer: '', source: null },
+          ],
+          delivered: true,
+        })
+    },
+  })
+  const turn = (who: 'you' | 'sky', text: string, startMs: number, endMs: number) => ({ who, text, startMs, endMs })
+  await call.start()
+  await call.post('/voice/call/tools', {
+    name: 'day_items_add',
+    arguments: '{"text":"Call Jane Doe"}',
+    callId: 'c1',
+    delegationId: 'd1',
+  })
+  await settle()
+  await call.post('/voice/call/turn', {
+    turns: [turn('you', 'Add calling Jane Doe to my list.', 0, 1500), turn('sky', 'Done.', 4200, 4600)],
+  })
+  await call.post('/voice/call/turn', {
+    turns: [
+      turn('you', 'Add calling Jane Doe to my list.', 0, 1500),
+      turn('sky', 'Done.', 4200, 4600),
+      turn('you', 'When is the Atlas launch?', 6000, 7500),
+      turn('sky', 'April 1.', 8300, 9000),
+    ],
+  })
+  await call.post('/voice/call/end', {})
+  await settle()
+  const events = call.events.map(
+    ({ t, ...event }): Record<string, unknown> => ({ ...event, timed: typeof t === 'number' }),
+  )
+  const of = (type: string) => events.filter((event) => event.type === type)
+  assert({
+    given: 'a call that adds an item, answers, then answers a question one of the prepared answers covered, then ends',
+    should:
+      'log each with its call and time into it, the lookup under the exchange that ran it, and the nearest prepared question',
+    actual: {
+      types: events.map((event) => event.type),
+      start: of('start').map(({ model, tools, serverTools, timed }) => ({ model, tools, serverTools, timed })),
+      tool: of('tool').map(({ name, args, delegation, failed }) => ({ name, args, delegation, failed })),
+      note: of('note').map(({ kind, text }) => ({ kind, text: String(text).slice(0, 18) })),
+      exchanges: of('exchange').map(({ n, question, answerMs, lookedUp, tools, prepared, followUps }) => ({
+        n,
+        question,
+        answerMs,
+        lookedUp,
+        tools,
+        prepared,
+        followUps,
+      })),
+      end: of('end').map(({ why, exchanges, rounds, tools, delegations }) => ({
+        why,
+        exchanges,
+        rounds,
+        tools,
+        delegations,
+      })),
+      calls: [...new Set(events.map((event) => event.call))],
+    },
+    expected: {
+      types: ['start', 'tool', 'note', 'exchange', 'followups', 'exchange', 'end'],
+      start: [{ model: 'gpt-live-1.1', tools: ['ai_research', 'day_items_add'], serverTools: true, timed: true }],
+      tool: [{ name: 'day_items_add', args: '{"text":"Call Jane Doe"}', delegation: 'd1', failed: false }],
+      note: [{ kind: 'session.thinking.append', text: 'Update at 3:41 PM.' }],
+      exchanges: [
+        {
+          n: 1,
+          question: 'Add calling Jane Doe to my list.',
+          answerMs: 2700,
+          lookedUp: true,
+          tools: ['day_items_add'],
+          prepared: null,
+          followUps: 'started',
+        },
+        {
+          n: 2,
+          question: 'When is the Atlas launch?',
+          answerMs: 800,
+          lookedUp: false,
+          tools: [],
+          prepared: { round: 1, question: 'When does Atlas launch?', score: 0.75 },
+          followUps: 'started',
+        },
+      ],
+      end: [{ why: 'ended', exchanges: 2, rounds: 1, tools: 1, delegations: 1 }],
+      calls: ['call'],
+    },
+  })
+})
+
+test('an answer that follows its acknowledgement continues the same exchange in the call log', async () => {
+  const call = scripted({ afterTurn: async () => {} })
+  const turn = (who: 'you' | 'sky', text: string, startMs: number, endMs: number) => ({ who, text, startMs, endMs })
+  await call.start()
+  const asked = turn('you', 'What was my last meeting about?', 0, 1500)
+  await call.post('/voice/call/turn', { turns: [asked, turn('sky', 'Okay. I will check.', 1700, 2400)] })
+  await call.post('/voice/call/turn', {
+    turns: [asked, turn('sky', 'Okay. I will check.', 1700, 2400), turn('sky', 'The Atlas review.', 5500, 6400)],
+  })
+  await call.post('/voice/call/end', {})
+  await settle()
+  assert({
+    given: 'a question reported once after the acknowledgement and again after the answer',
+    should: 'log it as one exchange, the second report marked as its continuation, and count one exchange at the end',
+    actual: call.events
+      .filter((event) => event.type === 'exchange' || event.type === 'end')
+      .map((event) =>
+        event.type === 'end'
+          ? { end: event.exchanges }
+          : { n: event.n, continued: event.continued ?? false, answer: event.answer, answerMs: event.answerMs },
+      ),
+    expected: [
+      { n: 1, continued: false, answer: 'Okay. I will check.', answerMs: 200 },
+      { n: 1, continued: true, answer: 'Okay. I will check. The Atlas review.', answerMs: 4000 },
+      { end: 1 },
+    ],
   })
 })

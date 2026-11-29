@@ -150,3 +150,95 @@ test('the last exchange counts even after a short "okay", and a report during a 
     expected: { trailing: 2, predicted: ['First?', 'Third?'], rounds: 2 },
   })
 })
+
+test('each round is recorded whole for the call log: guesses, searches, answers, timings and what was told', async () => {
+  const run = scripted()
+  const events: Array<Record<string, unknown>> = []
+  const record = (event: Record<string, unknown>) => events.push(event)
+  await run.followUps(EXCHANGE, run.deliver, new AbortController().signal, record)
+  await run.followUps(EXCHANGE, run.deliver, new AbortController().signal, record)
+  const [round] = events as Array<{ ms: Record<string, number> } & Record<string, unknown>>
+  assert({
+    given: 'one finished answer reported twice',
+    should: 'record one round with each guess, its search and top result, every answer, the note told, and its timings',
+    actual: {
+      events: events.length,
+      round: { ...round, ms: Object.keys(round!.ms) },
+      timings: Object.values(round!.ms).every((ms) => typeof ms === 'number' && ms >= 0),
+    },
+    expected: {
+      events: 1,
+      round: {
+        type: 'followups',
+        round: 1,
+        basedOn: { question: EXCHANGE[0]!.text, answer: EXCHANGE[1]!.text },
+        predicted: [
+          { question: 'Who owns the launch checklist?', search: 'Atlas review checklist', kind: 'meeting' },
+          { question: 'When is the next Atlas review?', search: 'Atlas review next', kind: 'not-a-kind' },
+        ],
+        lookups: [
+          {
+            question: 'Who owns the launch checklist?',
+            search: 'Atlas review checklist',
+            kind: 'meeting',
+            results: ['/notebook/time/2026/W11/03-11/actions/meetings/atlas.md'],
+            top: '/notebook/time/2026/W11/03-11/actions/meetings/atlas.md',
+            passage: true,
+          },
+          {
+            question: 'When is the next Atlas review?',
+            search: 'Atlas review next',
+            kind: null,
+            results: ['/notebook/time/2026/W11/03-11/actions/meetings/atlas.md'],
+            top: '/notebook/time/2026/W11/03-11/actions/meetings/atlas.md',
+            passage: true,
+          },
+        ],
+        answers: [
+          {
+            question: 'Who owns the launch checklist?',
+            found: true,
+            answer: 'Joe Smith owns it.',
+            source: 'time/2026/W11/03-11/actions/meetings/atlas.md',
+          },
+          { question: 'When is the next Atlas review?', found: false, answer: 'I could not find that.', source: null },
+        ],
+        ready: 1,
+        delivered: true,
+        readyNote: 'Ready if asked; no reply needed. Who owns the launch checklist? Joe Smith owns it.',
+        ms: ['predict', 'lookups', 'answer', 'total'],
+      },
+      timings: true,
+    },
+  })
+})
+
+test('a round the call ends partway is recorded as skipped for the call ending, not as a failure', async () => {
+  const controller = new AbortController()
+  const events: Array<Record<string, unknown>> = []
+  const followUps = createFollowUps({
+    page: 'Nothing today.',
+    search: async () => '',
+    read: async () => undefined,
+    now: () => '3:41 PM',
+    predict: async () => {
+      controller.abort()
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    },
+  })
+  const run = await followUps(
+    EXCHANGE,
+    async () => {},
+    controller.signal,
+    (event) => events.push(event),
+  ).catch((error: Error) => error.name)
+  assert({
+    given: 'a call that ends while its round is guessing',
+    should: 'record the round as skipped because the call ended, and still reject as before',
+    actual: { run, events: events.map(({ type, round, skipped, error }) => ({ type, round, skipped, error })) },
+    expected: {
+      run: 'AbortError',
+      events: [{ type: 'followups', round: 1, skipped: 'the call ended', error: undefined }],
+    },
+  })
+})

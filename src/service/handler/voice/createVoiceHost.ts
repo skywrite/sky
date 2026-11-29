@@ -41,6 +41,7 @@ import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { renderTemplate } from '#shared/prompts/mod.ts'
 import { Instant, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { isPathWithinRoot } from '../markdown-preview/request.ts'
+import { logVoiceCall } from './callLog.ts'
 import { voiceChatTools } from './chatTools.ts'
 import { CURRENT_TIME_TOOL, currentTimeTool } from './clockTool.ts'
 import { createFollowUps } from './followUps.ts'
@@ -294,5 +295,5 @@ export function createVoiceHost(
       }
     },
   }
-  return { createThread, connect, audition }
+  return { createThread, connect, audition, callLog: logVoiceCall }
 }

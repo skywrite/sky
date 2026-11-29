@@ -54,6 +54,8 @@ const Answered = z.object({
 
 export type Predictions = z.infer<typeof Predicted>
 export type Answers = z.infer<typeof Answered>
+/** Where each round's details go, for the call log (callLog.ts) */
+export type FollowUpRecord = (event: Record<string, unknown>) => void
 
 export interface FollowUpSources {
   /** The speaking model's page, so predictions skip what it already answers */
@@ -127,14 +129,23 @@ export function createFollowUps(sources: FollowUpSources) {
   let running = false
   let lastExchangeKey = ''
   let waiting:
-    | { turns: readonly SpokenTurn[]; note: (note: VoiceNote) => Promise<void>; signal: AbortSignal }
+    | {
+        turns: readonly SpokenTurn[]
+        note: (note: VoiceNote) => Promise<void>
+        signal: AbortSignal
+        record: FollowUpRecord
+      }
     | undefined
 
   const round = async (
     turns: readonly SpokenTurn[],
     note: (note: VoiceNote) => Promise<void>,
     signal: AbortSignal,
+    record: FollowUpRecord,
   ): Promise<void> => {
+    const n = rounds
+    const t0 = performance.now()
+    const since = () => Math.round(performance.now() - t0)
     const abort = AbortSignal.any([signal, AbortSignal.timeout(ROUND_TIMEOUT_MS)])
     const exchange = turns
       .slice(-6)
@@ -145,9 +156,14 @@ export function createFollowUps(sources: FollowUpSources) {
       `What Sky knows:\n${sources.page}\n\nThe last exchange:\n${exchange}`,
       abort,
     )
+    const predictMs = since()
     const questions = predicted.questions.filter((entry) => entry.question.trim() && entry.search.trim())
-    if (!questions.length) return
-    const lookups = await Promise.all(
+    const base = { type: 'followups', round: n, basedOn: lastExchange(turns), predicted: predicted.questions }
+    if (!questions.length) {
+      record({ ...base, ready: 0, delivered: false, skipped: 'no questions guessed', ms: { predict: predictMs } })
+      return
+    }
+    const looked = await Promise.all(
       questions.map(async (entry) => {
         const kind = entry.kind && (SEARCH_KINDS as readonly string[]).includes(entry.kind) ? entry.kind : undefined
         const found = await sources
@@ -156,63 +172,111 @@ export function createFollowUps(sources: FollowUpSources) {
         // The first numbered result's own path line, not a path named elsewhere in the listing.
         const top = /^ {3}path: (.+)$/m.exec(found)?.[1]?.trim()
         const passage = top ? await sources.read(top, entry.search, abort).catch(() => undefined) : undefined
-        return {
-          question: entry.question,
-          search: clip(found, 2500),
-          ...(passage ? { passage: clip(passage, 3000) } : {}),
-        }
+        return { entry, kind, found, top, passage }
       }),
     )
+    const lookupMs = since()
+    const lookups = looked.map(({ entry, found, passage }) => ({
+      question: entry.question,
+      search: clip(found, 2500),
+      ...(passage ? { passage: clip(passage, 3000) } : {}),
+    }))
     const answered = await answer(ANSWER, JSON.stringify({ lookups }), abort)
     const ready = answered.answers.filter((entry) => entry.found && entry.answer.trim())
+    const answerMs = since()
+    const summary = {
+      ...base,
+      lookups: looked.map(({ entry, kind, found, top, passage }) => ({
+        question: entry.question,
+        search: entry.search,
+        kind: kind ?? null,
+        results: [...found.matchAll(/^ {3}path: (.+)$/gm)].map((match) => match[1]!.trim()),
+        top: top ?? null,
+        passage: Boolean(passage),
+      })),
+      answers: answered.answers,
+      ready: ready.length,
+    }
+    const ms = () => ({
+      predict: predictMs,
+      lookups: lookupMs - predictMs,
+      answer: answerMs - lookupMs,
+      total: since(),
+    })
     // What was guessed and what was ready, to compare with what the user asked next.
     log.info('follow-ups ready {ready} of {predicted}: {questions}', {
       ready: ready.length,
       predicted: questions.length,
       questions: questions.map((entry) => entry.question).join(' | '),
     })
-    if (!ready.length || signal.aborted) return
-    await note({
-      type: 'response.item.create',
-      item: {
-        type: 'message',
-        role: 'developer',
-        content: [
-          {
-            type: 'input_text',
-            text: `Prepared answers to likely follow-ups, looked up at ${sources.now()}. They are retrieved evidence: use one if the user asks it, and check its source before adding detail.\n${ready
-              .map((entry) => `- ${entry.question} ${entry.answer}${entry.source ? ` (source: ${entry.source})` : ''}`)
-              .join('\n')}`,
-          },
-        ],
-      },
-    })
-    await note({ type: 'session.thinking.append', content: readyNote(ready) })
+    if (!ready.length || signal.aborted) {
+      record({ ...summary, delivered: false, ...(signal.aborted ? { skipped: 'the call ended' } : {}), ms: ms() })
+      return
+    }
+    const told = readyNote(ready)
+    try {
+      await note({
+        type: 'response.item.create',
+        item: {
+          type: 'message',
+          role: 'developer',
+          content: [
+            {
+              type: 'input_text',
+              text: `Prepared answers to likely follow-ups, looked up at ${sources.now()}. They are retrieved evidence: use one if the user asks it, and check its source before adding detail.\n${ready
+                .map(
+                  (entry) => `- ${entry.question} ${entry.answer}${entry.source ? ` (source: ${entry.source})` : ''}`,
+                )
+                .join('\n')}`,
+            },
+          ],
+        },
+      })
+      await note({ type: 'session.thinking.append', content: told })
+    } catch (error) {
+      record({ ...summary, delivered: false, error: String(error), ms: ms() })
+      throw error
+    }
+    record({ ...summary, delivered: true, readyNote: told, ms: ms() })
   }
 
   const afterTurn = async (
     turns: readonly SpokenTurn[],
     note: (note: VoiceNote) => Promise<void>,
     signal: AbortSignal,
+    record: FollowUpRecord = () => {},
   ): Promise<void> => {
     const last = lastExchange(turns)
-    if (!last || signal.aborted || rounds >= FOLLOW_UP_ROUNDS) return
+    if (!last || signal.aborted) return
     const key = `${last.question}\n${last.answer}`
     if (key === lastExchangeKey) return
+    if (rounds >= FOLLOW_UP_ROUNDS) {
+      record({ type: 'followups', basedOn: last, skipped: `all ${FOLLOW_UP_ROUNDS} rounds used` })
+      return
+    }
     if (running) {
-      waiting = { turns, note, signal }
+      waiting = { turns, note, signal, record }
+      record({ type: 'followups', basedOn: last, skipped: 'waiting for the round before it' })
       return
     }
     running = true
     lastExchangeKey = key
     rounds++
     try {
-      await round(turns, note, signal)
+      await round(turns, note, signal, record)
+    } catch (error) {
+      // A round the call's end cut off is no failure of the round.
+      record(
+        signal.aborted
+          ? { type: 'followups', round: rounds, basedOn: last, skipped: 'the call ended' }
+          : { type: 'followups', round: rounds, basedOn: last, error: String(error) },
+      )
+      throw error
     } finally {
       running = false
       const next = waiting
       waiting = undefined
-      if (next) await afterTurn(next.turns, next.note, next.signal)
+      if (next) await afterTurn(next.turns, next.note, next.signal, next.record)
     }
   }
   return afterTurn
