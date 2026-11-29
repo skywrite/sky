@@ -25,7 +25,7 @@ import {
   wrapLanguageModel,
 } from 'ai'
 import type { ResolvedModel } from '#shared/ai/models.ts'
-import { cachedInstructions, cacheTailStep, withCacheTail } from '#shared/ai/promptCache.ts'
+import { cachedInstructions, cacheTailStep, withCacheTail, withOpenAIBreakpoints } from '#shared/ai/promptCache.ts'
 import { addUsage, NO_USAGE, type TokenUsage, tokenUsageOf } from '#shared/ai/usage.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
@@ -336,13 +336,18 @@ export default class ChatEngine {
    * options under the same key and would refuse it.
    */
   private modelOptions(): ResolvedModel {
-    const model = this.model.model
-    if (!this.cacheKey || typeof model === 'string' || !model.provider.startsWith('openai')) return this.model
+    if (!this.cacheKey || !this.provider().startsWith('openai')) return this.model
     const openai = this.model.providerOptions?.['openai'] ?? {}
     return {
       ...this.model,
       providerOptions: { ...this.model.providerOptions, openai: { ...openai, promptCacheKey: this.cacheKey } },
     }
+  }
+
+  /** The provider the model answers through (`anthropic.messages`, `openai.responses`), or '' when unknown. */
+  private provider(): string {
+    const model = this.model.model as { provider?: unknown } | string | undefined
+    return typeof model === 'object' && typeof model?.provider === 'string' ? model.provider : ''
   }
 
   /** Think with another model from the next invocation on — a host's per-thread choice. */
@@ -697,8 +702,9 @@ export default class ChatEngine {
     const runRound = async () => {
       abortSignal?.throwIfAborted()
       roundPieces = 0
+      const instructions = cachedInstructions(opts.instructions)
       const result = await invoke({
-        instructions: cachedInstructions(opts.instructions),
+        instructions: this.provider().startsWith('openai') ? withOpenAIBreakpoints(instructions) : instructions,
         messages: withCacheTail(this.messages),
         sink,
         abortSignal,

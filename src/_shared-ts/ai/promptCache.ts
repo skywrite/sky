@@ -48,6 +48,23 @@ export function cachedInstructions(input: string | string[]): SystemModelMessage
     .map((segment) => ({ role: 'system' as const, content: segment, providerOptions: CACHE_BREAKPOINT }))
 }
 
+/** OpenAI's explicit cache marker. Its automatic one takes the fourth of the four writes a request may make. */
+const OPENAI_BREAKPOINT = { promptCacheBreakpoint: { mode: 'explicit' as const } }
+
+/**
+ * Mark instruction segments for OpenAI's cache as well, for a request to OpenAI's own endpoints only:
+ * an OpenAI-compatible host files its options under the same key and would refuse the field.
+ * OpenAI otherwise saves a cache point only where a message ends, so a change inside the system
+ * prompt left nothing before it to reuse. With a marker after each of the first three segments, a
+ * change costs only what follows it. See OpenAI's
+ * [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching).
+ */
+export function withOpenAIBreakpoints(instructions: SystemModelMessage[]): SystemModelMessage[] {
+  return instructions.map((message, index) =>
+    index < 3 ? { ...message, providerOptions: { ...message.providerOptions, openai: OPENAI_BREAKPOINT } } : message,
+  )
+}
+
 /** Structural constraint: any message shape that can carry provider options. */
 interface CacheTailMessage {
   role: string

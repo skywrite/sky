@@ -1424,3 +1424,73 @@ test('ChatEngine.referenceData - a restored history answers for the copy it hold
     expected: [DRAFTS_V1, undefined],
   })
 })
+
+/** A reply step that streams `text` and stops. */
+function reportingStep(text: string) {
+  return {
+    stream: simulateReadableStream<any>({
+      chunks: [
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: text },
+        { type: 'text-end', id: 't' },
+        {
+          type: 'finish',
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: MOCK_USAGE,
+        },
+      ],
+    }),
+  }
+}
+
+/** One turn on a stand-in model for `provider`: OpenAI's cache markers, as its request carried them. */
+async function firstRequest(provider: string, contextWindow?: number) {
+  let call: { prompt: Array<{ role: string; providerOptions?: Record<string, unknown> }> } | undefined
+  const engine = new ChatEngine({
+    model: {
+      model: new MockLanguageModelV3({
+        provider,
+        doStream: async (options) => {
+          call = options as typeof call
+          return reportingStep('Done.')
+        },
+      }),
+      contextWindow,
+      maxOutputTokens: 200,
+    },
+    approvalHandler: async () => ({ approved: false, reason: '' }),
+    cacheKey: 'thread-1',
+  })
+  engine.appendUserMessage('What is on the Atlas roadmap?')
+  await engine.runTurn({
+    instructions: ['Base prompt.', 'Atlas notes.', 'Standing rule.'],
+    tools: {},
+    toolApproval: {},
+  })
+  const systems = call!.prompt.filter((message) => message.role === 'system')
+  return {
+    marked: systems.map(
+      (message) =>
+        (message.providerOptions?.['openai'] as { promptCacheBreakpoint?: unknown } | undefined)
+          ?.promptCacheBreakpoint ?? null,
+    ),
+  }
+}
+
+test('OpenAI’s own requests mark the system prompt for its cache, and no other provider’s do', async () => {
+  assert({
+    given: 'one turn each on OpenAI, on an OpenAI-compatible host, and on Claude',
+    should: 'mark OpenAI’s three system segments with its explicit cache marker, and leave the others alone',
+    actual: [
+      (await firstRequest('openai.responses', 1_050_000)).marked,
+      (await firstRequest('cerebras.chat', 131_072)).marked,
+      (await firstRequest('anthropic.messages', 1_000_000)).marked,
+    ],
+    expected: [
+      [{ mode: 'explicit' }, { mode: 'explicit' }, { mode: 'explicit' }],
+      [null, null, null],
+      [null, null, null],
+    ],
+  })
+})

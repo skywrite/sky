@@ -95,6 +95,11 @@ both providers are ruled in
 [ChatContext](../../models/Chat/ChatContext/docs/README.md#delivery-is-append-only)
 and its [2026-10-04](../../models/Chat/ChatContext/docs/2026-10-04-admission-by-evidence-and-append-only-delivery.md) note.
 
+On OpenAI's own endpoints, `withOpenAIBreakpoints` also marks the first three instruction segments with OpenAI's
+explicit cache marker (`prompt_cache_breakpoint`).
+A change in a later segment then no longer costs the segments before it: two GPT-6.1 Sol requests whose standing
+instructions changed in between read 100% from the cache with the markers, and 0% without.
+
 `keepWarm.ts` keeps an idle chat's cache: Claude's by sending its last request again with `max_tokens: 0` every 4½
 minutes for 30 minutes, Gemini's (an automatic cache kept for only a few minutes) every minute with the request's own
 settings and one output token for 15 minutes. Each refresh is logged as usage with `:keep-warm` on its source. A chat
