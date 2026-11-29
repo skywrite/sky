@@ -2,7 +2,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModel, type Role, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
@@ -163,8 +163,9 @@ export interface AutoRelOptions {
   /** Saved chats can append newly discussed places while preserving their other entity links. */
   placesOnly?: boolean
   /**
-   * Model role for subject extraction; selection always runs on the balanced
-   * role. Fast by default: on chats the balanced role measured no gain here
+   * Model role for subject extraction; selection always runs on Sol Ultrafast
+   * at low effort, where the owner moved it off the balanced role (Sonnet).
+   * Fast by default: on chats the balanced role measured no gain here
    * (2026-10-10), the candidate-bound selection is what keeps rel stable.
    */
   extractRole?: Role
@@ -359,7 +360,7 @@ export async function proposeRel(
         candidates,
         exemplars,
       },
-      'balanced',
+      SOL_ULTRAFAST_LOW,
     )
     const rel = validateSelection(selection.rel, candidates, opts.comprehensive ? null : undefined).filter(
       (ref) => !opts.placesOnly || ref.startsWith('places/'),

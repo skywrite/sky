@@ -1,7 +1,7 @@
 import { generateText, NoObjectGeneratedError, Output } from 'ai'
 import { z } from 'zod'
 import { type AIErrorEntry, logAIError } from '#shared/ai/errorLog.ts'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice } from '#shared/ai/models.ts'
 import { currentUsageSource } from '#shared/ai/usageLog.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { groundedPlaces, MAX_TRANSCRIPT_CHARS } from './extract.ts'
@@ -221,14 +221,14 @@ export function validatePlaceSelection(raw: string[], judgments: PlaceJudgment[]
 /** The model call and the failure log, injectable so tests reach neither. */
 export interface SelectServices {
   /** One parsed answer to the selection request; rejects when none parses. */
-  ask(request: { schema: z.ZodType; instructions: string; prompt: string }, role: Role): Promise<unknown>
+  ask(request: { schema: z.ZodType; instructions: string; prompt: string }, model: ModelChoice): Promise<unknown>
   report(entry: AIErrorEntry): Promise<void>
 }
 
 export const selectServices: SelectServices = {
-  ask: async (request, role) => {
+  ask: async (request, model) => {
     const { output } = await generateText({
-      ...aiModel(role),
+      ...aiModelFor(model),
       output: Output.object({ schema: request.schema }),
       abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
       instructions: request.instructions,
@@ -249,14 +249,14 @@ export const selectServices: SelectServices = {
  */
 export async function selectRel(
   req: SelectRequest,
-  role: Role,
+  model: ModelChoice,
   services: SelectServices = selectServices,
 ): Promise<SelectOutcome> {
   const hasPlaces = req.candidates.some((c) => c.ref.startsWith('places/'))
   if (req.candidates.length === 0 || (req.placesOnly && !hasPlaces)) return { rel: [] }
   let outcome: SelectOutcome = { rel: [] }
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    outcome = await selectOnce(req, role, hasPlaces, services)
+    outcome = await selectOnce(req, model, hasPlaces, services)
     if (!outcome.error) return outcome
     await services.report({
       source: currentUsageSource(),
@@ -272,7 +272,7 @@ export async function selectRel(
 
 async function selectOnce(
   req: SelectRequest,
-  role: Role,
+  model: ModelChoice,
   hasPlaces: boolean,
   services: SelectServices,
 ): Promise<SelectOutcome> {
@@ -282,7 +282,7 @@ async function selectOnce(
     const selectionSchema = req.placesOnly ? judgments : hasPlaces ? judgments.extend(schema.shape) : schema
     const object = await services.ask(
       { schema: selectionSchema, instructions: buildSelectInstructions(req), prompt: buildSelectPrompt(req) },
-      role,
+      model,
     )
     const places = hasPlaces
       ? Object.entries(judgments.parse(object).places).map(([ref, judgment]) => ({ ref, ...judgment }))
