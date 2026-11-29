@@ -8,7 +8,7 @@ export interface JournalExcerpt extends JournalDocument {
 }
 
 /** The CLI gather is intentionally uncapped. A browser session needs a bounded model request. */
-export function journalExcerpts(documents: JournalDocument[], budget = 160_000, perDocument = 8000): JournalExcerpt[] {
+export function journalExcerpts(documents: JournalDocument[], budget = 40_000, perDocument = 2000): JournalExcerpt[] {
   const omitted = '\n\n[Middle of document omitted for length.]\n\n'
   const indices = [...new Set([...documents.slice(0, 8).map((_, i) => i), ...documents.map((_, i) => i).reverse()])]
   const chosen = new Map<number, JournalExcerpt>()

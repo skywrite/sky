@@ -41,7 +41,14 @@ async function fixture(
     await rm(notebookDir, { recursive: true, force: true })
   }
 }
-const ai: JournalAI = { prepare: async () => [], followup: async () => ({ question: null, covered: [] }) }
+const suggestion = {
+  title: 'The rehearsal',
+  journalType: 'Lessons Learned',
+  question: 'What surprised you at rehearsal?',
+  observation: '',
+  sources: [],
+}
+const ai: JournalAI = { prepare: async () => [suggestion], followup: async () => ({ question: null, covered: [] }) }
 
 test('journal API validates dates, answer versions and unavailable questions', async () => {
   await fixture(async (request) => {
@@ -125,12 +132,13 @@ test('a repeated operation request starts one producer while unrelated writing p
       await started
       const repeat = await request(`${DAY}/operation`, { id: 'one-operation', action: 'prepare' })
       const other = await request(`${DAY}/operation`, { id: 'other-operation', action: 'prepare' })
+      const conflict = await request(`${DAY}/operation`, { id: 'another-action', action: 'deeper', topic: 'health' })
       const written = await request(`${DAY}/topics/health/answers/q1`, { content: 'Rested.', version: 0 }, 'PUT')
       assert({
         given: 'a duplicated request while a model is running',
         should: 'deduplicate generation and keep the editor usable',
-        actual: [first.status, repeat.status, other.status, calls, written.status],
-        expected: [202, 202, 409, 1, 200],
+        actual: [first.status, repeat.status, other.status, conflict.status, calls, written.status],
+        expected: [202, 202, 202, 409, 1, 200],
       })
       release()
       for (let n = 0; n < 100; n++) {
@@ -144,9 +152,50 @@ test('a repeated operation request starts one producer while unrelated writing p
         calls++
         markStarted()
         await ready
-        return []
+        return [suggestion]
       },
     },
+  )
+})
+
+test('sessions previously marked prepared without questions can retry until a usable question is stored', async () => {
+  let attempts = 0
+  await fixture(
+    async (request, paths) => {
+      await request(`${DAY}/start`, {})
+      const store = journalStore(paths, DAY)
+      const legacy = await store.requireSession()
+      legacy.prepared = true
+      await store.save(legacy)
+      const prepare = async (id: string) => {
+        await request(`${DAY}/operation`, { id, action: 'prepare' })
+        for (let n = 0; n < 100; n++) {
+          const session = await store.requireSession()
+          if (session.operation?.status !== 'running') return session
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        throw new Error('Preparation did not settle.')
+      }
+      const empty = await prepare('no-new-questions')
+      const ready = await prepare('retry-questions')
+      const generated = ready.topics.find((topic) => topic.questions.some((q) => q.origin === 'ai'))!
+      await request(`${DAY}/topics/${generated.id}/questions/q1`, { action: 'dismiss' })
+      const reopened = await prepare('reopen-after-dismiss')
+      assert({
+        given: 'a legacy empty result, an unusable response, and then a real question',
+        should: 'keep the empty session retryable and preserve a deliberately dismissed question on reopen',
+        actual: [
+          empty.prepared,
+          empty.operation?.status,
+          ready.prepared,
+          generated.questions[0]?.text,
+          attempts,
+          reopened.topics.find((topic) => topic.id === generated.id)?.questions[0]?.dismissed,
+        ],
+        expected: [false, 'failed', true, suggestion.question, 2, true],
+      })
+    },
+    { ...ai, prepare: async () => (++attempts === 1 ? [{ ...suggestion, title: 'Mood' }] : [suggestion]) },
   )
 })
 

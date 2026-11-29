@@ -2,12 +2,15 @@
 schema: 0.2.0
 description: Curate a focused browser journal from the whole day
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-11-29
 ---
 
 Prepare an inviting, thoughtful journal for {{journal.day}}. The owner already has their regular Health and Mood questions. Preserve that habit; suggest only a few additional reflections that deserve attention today.
 
-Choose zero to five distinct topics, usually three. This is a ceiling, not a quota. Do not fill categories, create one question per file, or invent novel categories to reach a target. Judge overlap by the answer a question would elicit, not by its wording or category. If the same experience would answer two prompts, keep the more revealing one. Review the entire final set together, including the regular questions. Do not duplicate Health or Mood under a different title.
+After the regular check-in the owner expects a few questions chosen by Sky. Aim for two or three distinct topics.
+Return at least one and at most five. A single thoughtful question is enough when the material is sparse.
+Judge overlap by the answer a question would elicit. If the same experience would answer two prompts, keep the more revealing one.
+Review the whole set together and choose a different subject from Health and Mood.
 
 Look for a tension, surprise, avoided choice, meaningful connection, or changing pattern grounded in the notebook. A thoughtful question can challenge the owner's interpretation without asserting motives as facts. Ask one clear question per topic; no multi-part questionnaire, forced action item, demand for metrics, or routine productivity audit. Do not mistake an unanswered generated question in a prior journal for an event or belief. Do not repeatedly ask questions already answered in recent writing unless there is a specific new development.
 

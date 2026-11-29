@@ -1,19 +1,21 @@
 import { readFile, realpath } from 'node:fs/promises'
 import * as path from 'node:path'
-import { generateText, Output } from 'ai'
+import { APICallError, generateText, NoObjectGeneratedError, Output } from 'ai'
 import { z } from 'zod'
 import { gatherContext } from '#commands/all/journal/lib/gatherContext.ts'
 import { summarizeJournals } from '#commands/all/journal/lib/summaries.ts'
 import { DIR_BASE } from '#config'
 import { autoRelMessage } from '#lib/notebook/enrich/autoRel.ts'
 import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModel, getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
 import { JournalTypes } from '#shared/models/Journal/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
+import { effectiveEffort, effortLevels } from '#universal/ai/effort.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { journalExcerpts } from './context.ts'
-import type { JournalAI, JournalPaths, JournalSource } from './types.ts'
+import { journalExcerpts, type JournalDocument } from './context.ts'
+import { distinctSuggestions } from './suggestions.ts'
+import type { JournalAI, JournalCandidate, JournalPaths, JournalSession, JournalSource } from './types.ts'
 
 const candidates = z.object({
   topics: z
@@ -26,6 +28,7 @@ const candidates = z.object({
         sources: z.array(z.object({ id: z.number().int(), quote: z.string().min(1).max(650) })).max(3),
       }),
     )
+    .min(1)
     .max(5),
 })
 const followup = z.object({
@@ -47,6 +50,67 @@ export function verifiedSources(
     const doc = documents[source.id]
     return doc && doc.content.includes(source.quote) ? [{ path: doc.path, title: doc.title, quote: source.quote }] : []
   })
+}
+
+/** One smaller attempt on the same configured provider when a live check-in would otherwise end empty. */
+export async function prepareSuggestions(
+  request: (compact: boolean, signal: AbortSignal) => Promise<JournalCandidate[]>,
+  progress: (stage: string) => Promise<void>,
+): Promise<JournalCandidate[]> {
+  for (const compact of [false, true]) {
+    if (compact) await progress('Trying again with shorter notebook excerpts…')
+    const deadline = AbortSignal.timeout(compact ? 40_000 : 50_000)
+    try {
+      const result = await request(compact, deadline)
+      if (result.length) return result
+    } catch (error) {
+      const timeout = deadline.aborted || (error instanceof Error && error.name === 'TimeoutError')
+      const temporary = APICallError.isInstance(error) && (error.isRetryable || error.statusCode === 413)
+      if (compact || !(timeout || temporary || NoObjectGeneratedError.isInstance(error))) throw error
+    }
+  }
+  throw new Error('Sky couldn’t find a distinct question with verifiable context. Try again.')
+}
+
+export async function curateJournalQuestions(
+  session: Pick<JournalSession, 'day' | 'topics'>,
+  documents: JournalDocument[],
+  tracking: string,
+  progress: (stage: string) => Promise<void>,
+) {
+  await progress('Choosing questions from your recent writing…')
+  const profile = getProfile(roleProfile('reasoning'))
+  const levels = effortLevels(profile)
+  const effort = effectiveEffort(profile)
+  return prepareSuggestions(async (compact, signal) => {
+    const excerpts = compact ? journalExcerpts(documents, 12_000, 700) : journalExcerpts(documents)
+    const cap = compact ? 'low' : 'medium'
+    const { output } = await generateText({
+      ...resolveProfile(profile, {
+        maxRetries: 0,
+        effort: effort && levels.includes(cap) && levels.indexOf(effort) > levels.indexOf(cap) ? cap : 'default',
+      }),
+      output: Output.object({ schema: candidates }),
+      abortSignal: signal,
+      prompt: await prompt('prepare', {
+        day: session.day,
+        regular: JSON.stringify(
+          session.topics.map((topic) => ({
+            title: topic.title,
+            questions: topic.questions.map((q) => q.text),
+          })),
+        ),
+        context: tracking,
+        sources: JSON.stringify(excerpts.map((doc, id) => ({ id, path: doc.path, text: doc.excerpt }))),
+      }),
+    })
+    const verified = output.topics.flatMap((topic) => {
+      const sources = verifiedSources(topic.sources, excerpts)
+      if ((topic.observation.trim() && !sources.length) || sources.length !== topic.sources.length) return []
+      return [{ ...topic, journalType: JournalTypes.find((type) => type === topic.journalType) ?? 'Misc', sources }]
+    })
+    return distinctSuggestions(session, verified)
+  }, progress)
 }
 
 export function createJournalAI(paths: JournalPaths): JournalAI {
@@ -99,32 +163,13 @@ export function createJournalAI(paths: JournalPaths): JournalAI {
           }),
         )
       ).filter((doc) => doc !== null)
-      const excerpts = journalExcerpts(documents)
-      await progress('Finding a few distinct questions worth sitting with…')
-      const { output } = await generateText({
-        ...aiModel('reasoning'),
-        output: Output.object({ schema: candidates }),
-        abortSignal: AbortSignal.timeout(180_000),
-        prompt: await prompt('prepare', {
-          day: session.day,
-          regular: JSON.stringify(session.topics),
-          context: context.contextMarkdown.includes('<<< Health Tracking')
-            ? context.contextMarkdown.slice(context.contextMarkdown.lastIndexOf('<<< Health Tracking'))
-            : '',
-          sources: JSON.stringify(excerpts.map((doc, id) => ({ id, path: doc.path, text: doc.excerpt }))),
-        }),
-      })
-      const topics = output.topics.flatMap((topic) => {
-        const sources = verifiedSources(topic.sources, excerpts)
-        // A claimed observation must have inspectable evidence, even if a model invented a citation.
-        if ((topic.observation.trim() && !sources.length) || sources.length !== topic.sources.length) return []
-        return [{ ...topic, journalType: JournalTypes.find((type) => type === topic.journalType) ?? 'Misc', sources }]
-      })
-      if (output.topics.length && !topics.length)
-        throw new Error(
-          'Sky could not verify the sources for these questions. Your regular check-ins are ready; retry to prepare new questions.',
-        )
-      return topics
+      const tracking = context.contextMarkdown.lastIndexOf('<<< Health Tracking')
+      return curateJournalQuestions(
+        session,
+        documents,
+        tracking < 0 ? '' : context.contextMarkdown.slice(tracking, tracking + 3000),
+        progress,
+      )
     },
     async followup(input) {
       const { output } = await generateText({

@@ -7,6 +7,7 @@ import { createJournalAI } from '#lib/journal/ai.ts'
 import { availableQuestion } from '#lib/journal/availableQuestion.ts'
 import { journalStaples } from '#lib/journal/staples.ts'
 import { journalDayDir, journalStore } from '#lib/journal/store.ts'
+import { hasSkyQuestions } from '#lib/journal/suggestions.ts'
 import { JournalError, type JournalAI, type JournalPaths } from '#lib/journal/types.ts'
 import { runJournalJob, type JournalJob } from '#lib/journal/worker.ts'
 import slugify from '#lib/string/slugify.ts'
@@ -93,9 +94,14 @@ export function createJournalRoutes(
     await store.lock(async () => {
       const session = await store.requireSession()
       if (session.completed.includes(request.id) || session.operation?.id === request.id) return
+      if (
+        request.action === 'prepare' &&
+        (hasSkyQuestions(session) ||
+          (session.operation?.action === 'prepare' && session.operation.status === 'running'))
+      )
+        return
       if (session.operation?.status === 'running')
         throw new JournalError('Sky is still preparing a question. You can keep writing while it finishes.', 409)
-      if (request.action === 'prepare' && session.prepared) return
       if (!options.ai && (await job(day).status())?.status === 'running')
         throw new JournalError('Sky is finishing the previous question. Try again in a moment.', 409)
       if (request.action !== 'prepare') {
@@ -116,6 +122,7 @@ export function createJournalRoutes(
         )
           throw new JournalError('Your last follow-up is still here. Answer it before asking for another.')
       }
+      if (request.action === 'prepare') session.prepared = false
       session.operation = {
         ...request,
         status: 'running',

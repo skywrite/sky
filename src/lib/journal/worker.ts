@@ -1,6 +1,7 @@
 import slugify from '#lib/string/slugify.ts'
 import { createJournalAI } from './ai.ts'
 import { journalStore } from './store.ts'
+import { distinctSuggestions } from './suggestions.ts'
 import { JournalError, type JournalAI, type JournalPaths, type JournalView } from './types.ts'
 
 export interface JournalJob {
@@ -38,11 +39,9 @@ export async function runJournalJob(input: JournalJob, ai: JournalAI): Promise<v
       await store.lock(async () => {
         const current = await store.requireSession()
         if (current.operation?.id !== input.request) return
-        const seen = new Set(current.topics.flatMap((t) => t.questions.map((q) => q.text.toLowerCase().trim())))
-        for (const candidate of candidates.slice(0, 5)) {
-          const key = candidate.question.toLowerCase().trim()
-          if (!key || seen.has(key) || /^(health|mood)$/i.test(candidate.title.trim())) continue
-          seen.add(key)
+        const fresh = distinctSuggestions(current, candidates)
+        if (!fresh.length) throw new JournalError('Sky didn’t return a new question beyond your check-in. Try again.')
+        for (const candidate of fresh) {
           const base = slugify(candidate.title) || 'reflection'
           let id = base
           for (let n = 2; current.topics.some((t) => t.id === id); n++) id = `${base}-${n}`
@@ -59,9 +58,7 @@ export async function runJournalJob(input: JournalJob, ai: JournalAI): Promise<v
         }
         current.prepared = true
         current.operation.status = 'complete'
-        current.operation.stage = candidates.length
-          ? 'Your questions are ready.'
-          : 'Your regular questions are ready. Nothing else needs a prompt today.'
+        current.operation.stage = 'Your questions are ready.'
         current.completed.push(input.request)
         await store.save(current)
       })
