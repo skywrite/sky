@@ -131,8 +131,9 @@ export function withAnthropicTokenCount(fetcher: typeof fetch): typeof fetch {
     if (bytes > ANTHROPIC_REQUEST_BYTES) throw new RequestBodyLimitError(bytes, ANTHROPIC_REQUEST_BYTES)
     if (window === undefined) return fetcher(input, init)
     const body = JSON.parse(init.body) as Record<string, unknown>
+    // With Claude's own clearing of old tool results, the count is the request as Claude will read it.
     const countBody = Object.fromEntries(
-      ['model', 'messages', 'system', 'tools', 'tool_choice', 'thinking'].flatMap((key) =>
+      ['model', 'messages', 'system', 'tools', 'tool_choice', 'thinking', 'context_management'].flatMap((key) =>
         body[key] === undefined ? [] : [[key, body[key]]],
       ),
     )

@@ -19,6 +19,8 @@ const schema = z.object({
   ),
   toolExcerpts: z.record(z.string(), z.string()),
   deferredAttachments: z.array(z.string()).optional(),
+  /** Tool results the provider itself has cleared from this conversation's requests (Claude's context editing) */
+  providerCleared: z.number().int().min(0).optional(),
 })
 export type WorkingContextState = z.infer<typeof schema>
 

@@ -265,6 +265,25 @@ export interface ChatEngineOptions {
  * (24:00 and beyond) the wall-clock equivalent is appended so the model
  * never has to de-extend late-night dates itself.
  */
+/** How many tool results Claude reports having cleared from a request (its context editing). */
+function clearedToolUses(metadata: Record<string, Record<string, unknown> | undefined> | undefined): number {
+  const edits = (metadata?.['anthropic']?.['contextManagement'] as { appliedEdits?: unknown[] } | null | undefined)
+    ?.appliedEdits
+  let cleared = 0
+  for (const edit of edits ?? []) {
+    const e = edit as { type?: unknown; clearedToolUses?: unknown }
+    if (e.type === 'clear_tool_uses_20250919' && typeof e.clearedToolUses === 'number') cleared += e.clearedToolUses
+  }
+  return cleared
+}
+
+/** An adjustment with what Claude cleared this turn added to whatever Sky compacted itself. */
+function withProviderClearing(adjustment: ContextAdjustment, cleared: number): ContextAdjustment {
+  if (cleared === 0) return adjustment
+  const compacted = adjustment.compacted ?? { toolResults: 0, notes: 0 }
+  return { ...adjustment, compacted: { ...compacted, toolResults: compacted.toolResults + cleared } }
+}
+
 /** Every input class summed: what the provider counted for one request. */
 function realInputOf(usage: TokenUsage): number {
   return usage.input + usage.cacheRead + usage.cacheWrite
@@ -331,16 +350,46 @@ export default class ChatEngine {
 
   /**
    * The model options for a call: the resolved profile, plus the
-   * conversation's prompt cache key for an OpenAI model. Only OpenAI's own
-   * endpoints take the field — an OpenAI-compatible host (Cerebras) files its
-   * options under the same key and would refuse it.
+   * conversation's prompt cache key for an OpenAI model, or Claude's own
+   * clearing of old tool results. Only OpenAI's own endpoints take the cache
+   * key — an OpenAI-compatible host (Cerebras) files its options under the
+   * same key and would refuse it.
    */
   private modelOptions(): ResolvedModel {
-    if (!this.cacheKey || !this.provider().startsWith('openai')) return this.model
+    const provider = this.provider()
+    if (provider.startsWith('anthropic')) return this.withToolClearing()
+    if (!this.cacheKey || !provider.startsWith('openai')) return this.model
     const openai = this.model.providerOptions?.['openai'] ?? {}
     return {
       ...this.model,
       providerOptions: { ...this.model.providerOptions, openai: { ...openai, promptCacheKey: this.cacheKey } },
+    }
+  }
+
+  /**
+   * Claude clears old tool results itself, before Sky's own compaction is needed: at 70% of the
+   * window, where Sky compacts at about 82% (requestBudget.ts). Its clearing keeps the model's
+   * earlier reasoning valid, which a change Sky makes to an earlier turn does not. It keeps the
+   * newest results, and clears only when that frees at least 15% of the window, so the cache it
+   * breaks is worth breaking. See Anthropic's
+   * [context editing](https://platform.claude.com/docs/en/build-with-claude/context-editing).
+   */
+  private withToolClearing(): ResolvedModel {
+    const window = this.model.contextWindow
+    const anthropic = (this.model.providerOptions?.['anthropic'] ?? {}) as Record<string, unknown>
+    if (!window || anthropic['contextManagement'] || anthropic['compaction']) return this.model
+    const edit = {
+      type: 'clear_tool_uses_20250919',
+      trigger: { type: 'input_tokens', value: Math.floor(window * 0.7) },
+      keep: { type: 'tool_uses', value: window >= 500_000 ? 20 : 10 },
+      clearAtLeast: { type: 'input_tokens', value: Math.floor(window * 0.15) },
+    }
+    return {
+      ...this.model,
+      providerOptions: {
+        ...this.model.providerOptions,
+        anthropic: { ...anthropic, contextManagement: { edits: [edit] } },
+      },
     }
   }
 
@@ -554,15 +603,28 @@ export default class ChatEngine {
       },
     }
 
+    // What Claude cleared itself in this turn's requests, beyond what the conversation had already seen cleared.
+    let providerCleared = 0
+    let lastAdjustment: ContextAdjustment = { shortenedToolResults: 0 }
     const onStepEnd = ({
       toolCalls,
       toolResults,
       response,
+      providerMetadata,
     }: {
       toolCalls?: Array<{ toolName: string; toolCallId?: string; input: unknown }>
       toolResults?: unknown[]
       response: { messages: ModelMessage[] }
+      providerMetadata?: Record<string, Record<string, unknown> | undefined>
     }) => {
+      const cleared = clearedToolUses(providerMetadata)
+      const seen = this.workingContext.state.providerCleared ?? 0
+      if (cleared > seen) {
+        // Claude cleared old tool results to make room: the conversation shows it as a compaction.
+        providerCleared += cleared - seen
+        this.workingContext.state.providerCleared = cleared
+        emit({ type: 'context-adjusted', adjustment: withProviderClearing(lastAdjustment, providerCleared) })
+      }
       turnMessages.push(...response.messages)
       collectToolActivity({ steps: [{ toolResults }] })
       for (const tc of toolCalls ?? []) {
@@ -590,7 +652,10 @@ export default class ChatEngine {
                 contextWindow: this.model.contextWindow,
                 notebook: opts.notebook,
                 workingContext: this.workingContext,
-                onAdjustment: (adjustment) => emit({ type: 'context-adjusted', adjustment }),
+                onAdjustment: (adjustment) => {
+                  lastAdjustment = adjustment
+                  emit({ type: 'context-adjusted', adjustment: withProviderClearing(adjustment, providerCleared) })
+                },
                 cacheKey: this.cacheKey,
               }),
             ],

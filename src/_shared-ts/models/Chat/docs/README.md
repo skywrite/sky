@@ -200,6 +200,11 @@ Document pins are kept.
 User prose, instructions, native attachment originals, and tool call/result pairs are preserved. `workingContext.ts`
 records source boundaries by user turn, length, and hash, alongside their paths.
 Read the [2026-11-22 note](2026-11-22-a-full-chat-is-compacted-once.md).
+On Claude, old tool results are cleared before that, by Claude itself: at 70% of the window, keeping the newest, and
+only when that frees 15% of the window.
+Claude clears one batch and keeps it cleared, its clearing keeps the model's earlier reasoning valid, Sky measures the
+request as Claude will read it, and the conversation shows the clearing as a compaction.
+Read the [2026-11-28 note](2026-11-28-claude-clears-old-tool-results.md).
 Legacy snapshots require both the exact original user suffix and the retrieval
 log before adopting a source boundary. A quoted marker alone is never enough.
 
@@ -298,6 +303,8 @@ item, as `slack:unread` does per conversation. Read the
 [2026-09-23 note](2026-09-23-stop-reaches-the-command.md).
 
 ## Notes
+
+- [2026-11-28 — Claude clears old tool results itself](2026-11-28-claude-clears-old-tool-results.md): at 70% of the window, before Sky's own compaction, keeping the model's reasoning valid.
 
 - [2026-11-24 — Gemini was measured by estimate](2026-11-24-gemini-was-measured-by-estimate.md): a provider without a counter of its own is measured at two characters a token, so Gemini chats were compacted at under half the model's window; Gemini now counts with Google's counter.
 

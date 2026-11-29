@@ -1425,8 +1425,8 @@ test('ChatEngine.referenceData - a restored history answers for the copy it hold
   })
 })
 
-/** A reply step that streams `text` and stops. */
-function reportingStep(text: string) {
+/** A reply step; `metadata` is what the provider reports with its finish. */
+function reportingStep(text: string, metadata?: Record<string, Record<string, unknown>>) {
   return {
     stream: simulateReadableStream<any>({
       chunks: [
@@ -1438,15 +1438,18 @@ function reportingStep(text: string) {
           type: 'finish',
           finishReason: { unified: 'stop', raw: undefined },
           usage: MOCK_USAGE,
+          ...(metadata ? { providerMetadata: metadata } : {}),
         },
       ],
     }),
   }
 }
 
-/** One turn on a stand-in model for `provider`: OpenAI's cache markers, as its request carried them. */
+/** One turn on a stand-in model for `provider`: Claude's clearing option and OpenAI's markers, as its request carried them. */
 async function firstRequest(provider: string, contextWindow?: number) {
-  let call: { prompt: Array<{ role: string; providerOptions?: Record<string, unknown> }> } | undefined
+  let call:
+    | { providerOptions?: unknown; prompt: Array<{ role: string; providerOptions?: Record<string, unknown> }> }
+    | undefined
   const engine = new ChatEngine({
     model: {
       model: new MockLanguageModelV3({
@@ -1470,6 +1473,8 @@ async function firstRequest(provider: string, contextWindow?: number) {
   })
   const systems = call!.prompt.filter((message) => message.role === 'system')
   return {
+    clearing: (call!.providerOptions as { anthropic?: { contextManagement?: unknown } } | undefined)?.anthropic
+      ?.contextManagement,
     marked: systems.map(
       (message) =>
         (message.providerOptions?.['openai'] as { promptCacheBreakpoint?: unknown } | undefined)
@@ -1492,5 +1497,75 @@ test('OpenAI’s own requests mark the system prompt for its cache, and no other
       [null, null, null],
       [null, null, null],
     ],
+  })
+})
+
+test('Claude is asked to clear old tool results itself, scaled to its window', async () => {
+  const clearing = (trigger: number, keep: number, clearAtLeast: number) => ({
+    edits: [
+      {
+        type: 'clear_tool_uses_20250919',
+        trigger: { type: 'input_tokens', value: trigger },
+        keep: { type: 'tool_uses', value: keep },
+        clearAtLeast: { type: 'input_tokens', value: clearAtLeast },
+      },
+    ],
+  })
+  assert({
+    given: 'one turn on Claude with a 1M window, with 200K, with no window known, and one on OpenAI',
+    should:
+      'clear at 70% of the window when that frees 15%, keeping the newest 20 or 10, and ask nothing without a window or of another provider',
+    actual: [
+      (await firstRequest('anthropic.messages', 1_000_000)).clearing,
+      (await firstRequest('anthropic.messages', 200_000)).clearing,
+      (await firstRequest('anthropic.messages')).clearing,
+      (await firstRequest('openai.responses', 1_050_000)).clearing,
+    ],
+    expected: [clearing(700_000, 20, 150_000), clearing(140_000, 10, 30_000), undefined, undefined],
+  })
+})
+
+test('when Claude clears old tool results, the conversation says so once, and again only for later clearing', async () => {
+  const clearing = (n: number) => ({
+    anthropic: {
+      contextManagement: {
+        appliedEdits: [{ type: 'clear_tool_uses_20250919', clearedToolUses: n, clearedInputTokens: n * 5000 }],
+      },
+    },
+  })
+  const steps = [
+    reportingStep('One.'),
+    reportingStep('Two.', clearing(8)),
+    reportingStep('Three.', clearing(8)),
+    reportingStep('Four.', clearing(12)),
+  ]
+  const events: ChatEngineEvent[] = []
+  const engine = new ChatEngine({
+    model: {
+      model: new MockLanguageModelV3({ provider: 'anthropic.messages', doStream: steps }),
+      contextWindow: 1_000_000,
+    },
+    approvalHandler: async () => ({ approved: false, reason: '' }),
+    onEvent: (event) => events.push(event),
+  })
+  const compacted: unknown[] = []
+  for (const message of ['First.', 'Second.', 'Third.', 'Fourth.']) {
+    const before = events.length
+    engine.appendUserMessage(message)
+    await engine.runTurn({ instructions: ['Standing rule.'], tools: {}, toolApproval: {} })
+    compacted.push(
+      events
+        .slice(before)
+        .flatMap((event) =>
+          event.type === 'context-adjusted' && event.adjustment.compacted ? [event.adjustment.compacted] : [],
+        ),
+    )
+  }
+  assert({
+    given: 'four replies whose requests Claude reports as clearing nothing, 8 tool results, the same 8, then 12',
+    should:
+      'report a compaction of 8 with the second reply, nothing with the third, 4 more with the fourth, and keep the count',
+    actual: { compacted, kept: engine.workingContext.state.providerCleared },
+    expected: { compacted: [[], [{ toolResults: 8, notes: 0 }], [], [{ toolResults: 4, notes: 0 }]], kept: 12 },
   })
 })

@@ -394,3 +394,21 @@ test('only providers with a counter of their own skip the conservative estimate'
     expected: [true, true, true, false, false, false, false],
   })
 })
+
+test('Claude’s count carries its clearing of old tool results, so it counts the request as Claude will read it', async () => {
+  const bodies: Array<Record<string, unknown>> = []
+  const fetcher = withAnthropicTokenCount((async (url, init) => {
+    if (String(url).endsWith('/count_tokens')) bodies.push(JSON.parse(init!.body as string))
+    return Response.json({ input_tokens: 200 })
+  }) as typeof fetch)
+  const clearing = { edits: [{ type: 'clear_tool_uses_20250919', trigger: { type: 'input_tokens', value: 700 } }] }
+  await withContextWindow(1000, () =>
+    fetcher(URL, { method: 'POST', body: JSON.stringify({ ...BODY, context_management: clearing }) }),
+  )
+  assert({
+    given: 'a request that asks Claude to clear old tool results',
+    should: 'send the same clearing with the count',
+    actual: bodies[0]?.context_management,
+    expected: clearing,
+  })
+})
