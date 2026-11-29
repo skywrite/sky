@@ -128,16 +128,6 @@ export function organizationMatches<T extends OrganizationIdentity>(choice: Orga
   return orgs.filter((org) => [org.name, ...org.aliases].some((alias) => orgNameKey(alias) === name))
 }
 
-export function organizationNeedsChoice(choice: OrganizationChoice, orgs: OrganizationIdentity[]): boolean {
-  if (choice.id) return false
-  const matches = organizationMatches(choice, orgs)
-  if (matches.length > 1) return true
-  if (choice.create) return false
-  const url = choice.linkedin ? companyLink(choice.linkedin) : null
-  const known = matches[0]?.sites.map(companyLink).filter((value): value is string => value !== null) ?? []
-  return Boolean(url && known.length && !known.includes(url))
-}
-
 export interface SaveProfile extends ProfileFields {
   id?: string
   revision?: string

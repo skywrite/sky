@@ -42,7 +42,6 @@ import {
   blankProfile,
   companyLink,
   organizationMatches,
-  organizationNeedsChoice,
   ProfileError,
   type OrganizationChoice,
   type PeopleIndex,
@@ -549,9 +548,9 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
             `An organization named ${choice.name} already exists. Choose it, or add the new one under a name of its own.`,
             409,
           )
-        if (organizationNeedsChoice(choice, all.orgs))
+        if (matches.length > 1)
           throw new ProfileError(
-            `${choice.name} has a different LinkedIn page than the organization of that name. Choose that organization, or add the new one under a name of its own.`,
+            `More than one organization matches ${choice.name}. Remove it to save, or add the intended organization by its unique name.`,
             409,
           )
       }

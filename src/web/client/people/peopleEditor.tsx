@@ -4,7 +4,6 @@ import { linkedInUrl, type LinkedInImport } from '#lib/linkedin/types.ts'
 import {
   blankProfile,
   organizationMatches,
-  organizationNeedsChoice,
   profileHref,
   type OrganizationChoice,
   type PeopleIndex,
@@ -60,27 +59,11 @@ function OrganizationFields({
           <div key={`${index}-${choice.name}`} className="sky-people-org-choice">
             <div>
               <strong>{choice.name}</strong>
-              {organizationNeedsChoice(choice, orgs) ? (
-                matches.length > 1 ? (
-                  <small role="alert">
-                    More than one organization is named {choice.name}. Give one of them a name of its own first.
-                  </small>
-                ) : (
-                  <>
-                    <Select
-                      label={`Choose ${choice.name}`}
-                      placeholder="Choose the organization"
-                      value={null}
-                      data={matches.map((org) => ({ value: org.id, label: `${org.name} · ${org.sites[0] || org.id}` }))}
-                      onChange={(id) =>
-                        onChange(value.map((item, at) => (at === index ? { ...item, id: id ?? undefined } : item)))
-                      }
-                    />
-                    <small>
-                      A different organization needs a name of its own: remove this one and add it by that name.
-                    </small>
-                  </>
-                )
+              {matches.length > 1 ? (
+                <small role="alert">
+                  More than one organization matches {choice.name}. Remove it to save, or add the intended organization
+                  by its unique name.
+                </small>
               ) : (
                 <small>
                   {choice.id || matches.length === 1
@@ -168,7 +151,9 @@ export function PeopleEditor({
   const duplicates = (type === 'person' ? index.people : index.orgs).filter(
     (item) => item.id !== profile?.id && plain(item.name) === plain(draft.name),
   )
-  const ambiguous = [...draft.current, ...draft.past].some((choice) => organizationNeedsChoice(choice, index.orgs))
+  const ambiguous = [...draft.current, ...draft.past].some(
+    (choice) => organizationMatches(choice, index.orgs).length > 1,
+  )
   const dirty = initial.current !== JSON.stringify(draft) || Boolean(notes.trim())
 
   useEffect(() => {
@@ -201,20 +186,17 @@ export function PeopleEditor({
     if (job?.status !== 'complete' || !job.draft || applied.current === job.id) return
     applied.current = job.id
     const imported = job.draft
-    const choices = (values: OrganizationChoice[]) =>
-      values.map((choice) => {
-        const named = organizationMatches(choice, index.orgs)
-        return named.length === 1 && !organizationNeedsChoice(choice, index.orgs)
-          ? { ...choice, name: named[0].name, id: named[0].id }
-          : choice
-      })
+    const current = imported.current.map((choice) => {
+      const matches = organizationMatches(choice, index.orgs)
+      return matches.length === 1 ? { ...choice, name: matches[0].name, id: matches[0].id } : choice
+    })
     setDraft((old) => ({
       ...old,
       name: old.name || imported.name,
       title: old.title || imported.title,
       location: old.location || imported.location,
       sites: [...new Set([...old.sites, imported.url])],
-      current: old.current.length ? old.current : choices(imported.current),
+      current: old.current.length ? old.current : current,
     }))
     setNotes((old) => [old, imported.about, `Source: [LinkedIn](${imported.url})`].filter(Boolean).join('\n\n'))
     setNotice(imported.warning || 'The profile is ready to review. Edit anything before saving.')

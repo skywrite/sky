@@ -1,6 +1,6 @@
 ---
 created: 2026-09-23
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # People & Orgs
@@ -26,9 +26,8 @@ reference is written. Two organizations therefore never share a name: not as a
 name, not as an alternate name, and not apart from case, spacing or punctuation
 ("Atlas Inc" and "Atlas, Inc." are one name). The page refuses a clash when an
 organization is created, renamed or given an alternate name, and `org:new` refuses
-it too, with no override. A person who writes an organization's name another way
-is linked to it. A conflicting company URL asks for the existing record, or for the
-new organization under a name of its own.
+it too, with no override. If an imported company URL has no match, a unique name or
+alias links the person to the existing organization.
 
 Search results rank by the existing service person/organization scores, with
 alphabetical ties. Without a search, the selected alphabetical or recent ordering

@@ -228,16 +228,16 @@ test(
         expected: [true, true, true, false, 0],
       })
       const beforeSave = { people: store.people.size, orgs: store.orgs.size }
-      const currentOrgsShown = await page.getByRole('group', { name: 'Current organizations', exact: true }).isVisible()
+      const currentOrgs = page.getByRole('group', { name: 'Current organizations', exact: true })
+      await currentOrgs.getByText('Links to an existing organization', { exact: true }).waitFor()
       const pastOrgsShown = await page.getByRole('group', { name: 'Past organizations', exact: true }).count()
-      const needsChoice = await page
-        .getByRole('dialog')
-        .getByRole('button', { name: 'Add person', exact: true })
-        .isDisabled()
-      await page.getByRole('combobox', { name: 'Choose Atlas', exact: true }).click()
-      await page
-        .getByRole('option', { name: 'Atlas · https://www.linkedin.com/company/atlas-old-example/', exact: true })
-        .click()
+      const savePerson = page.getByRole('dialog').getByRole('button', { name: 'Add person', exact: true })
+      assert({
+        given: 'a single organization by name with a different LinkedIn URL in the draft',
+        should: 'allow saving the person immediately',
+        actual: await savePerson.isEnabled(),
+        expected: true,
+      })
       await page.getByRole('textbox', { name: 'Role', exact: true }).fill('Head of design')
       // LinkedIn wrote the location as text; the draft holds the saved place it names
       const location = page.getByRole('dialog').getByLabel('Location', { exact: true })
@@ -246,7 +246,7 @@ test(
         await location.elementHandle(),
       )
       await capture('02-import-review')
-      await page.getByRole('dialog').getByRole('button', { name: 'Add person', exact: true }).click()
+      await savePerson.click()
       await page.getByRole('heading', { name: 'Jane Doe', exact: true }).waitFor()
       const personPath = new URL(page.url()).pathname
       const savedLocation = [
@@ -349,9 +349,7 @@ test(
         should: 'keep import review separate from writes, support every profile flow and preserve selection',
         actual: {
           beforeSave,
-          currentOrgsShown,
           pastOrgsShown,
-          needsChoice,
           people: store.people.size,
           orgs: store.orgs.size,
           path: personPath,
@@ -368,9 +366,7 @@ test(
         },
         expected: {
           beforeSave: { people: 0, orgs: 1 },
-          currentOrgsShown: true,
           pastOrgsShown: 0,
-          needsChoice: true,
           people: 1,
           orgs: 1,
           path: '/people/jane-doe',

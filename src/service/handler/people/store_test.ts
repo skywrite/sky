@@ -289,7 +289,7 @@ test('Duplicate imports, ambiguous organizations, concurrent namesakes, and stal
   }
 })
 
-test('Different LinkedIn company identities sharing a name require an explicit link or creation choice', async () => {
+test('A unique organization name resolves despite a different LinkedIn URL', async () => {
   const f = await fixture()
   try {
     await f.seed(
@@ -301,29 +301,29 @@ test('Different LinkedIn company identities sharing a name require an explicit l
       name: 'Taylor Reed',
       current: [{ name: 'Atlas', linkedin: 'https://www.linkedin.com/company/atlas-new-example/' }],
     }
-    let refused = false
-    try {
-      await f.profiles.save(input)
-    } catch {
-      refused = true
-    }
+    const saved = await f.profiles.save(input)
+    const atlas = await f.profiles.detail('org', 'orgs/Atlas.md')
     assert({
-      given: 'a known company name but a different LinkedIn company identity',
-      should: 'leave the notebook untouched until the user chooses',
-      actual: [refused, f.store.people.size, f.store.orgs.size],
-      expected: [true, 0, 1],
+      given: 'a unique company name and an imported LinkedIn URL that has no match',
+      should: 'link the existing organization and preserve its saved website',
+      actual: [saved.current[0].id, f.store.orgs.size, atlas.people.map((person) => person.id), atlas.sites],
+      expected: ['orgs/Atlas.md', 1, [saved.id], ['https://www.linkedin.com/company/atlas-old-example/']],
     })
+    const separateInput = { ...input, name: 'Alex Reed' }
     let separate = ''
     try {
-      await f.profiles.save({ ...input, current: input.current.map((org) => ({ ...org, create: true })) })
+      await f.profiles.save({
+        ...separateInput,
+        current: separateInput.current.map((org) => ({ ...org, create: true })),
+      })
     } catch (error) {
       separate = (error as Error).message
     }
-    const saved = await f.profiles.save({
-      ...input,
-      current: input.current.map((org) => ({ ...org, name: 'Atlas Labs', create: true })),
+    const other = await f.profiles.save({
+      ...separateInput,
+      current: separateInput.current.map((org) => ({ ...org, name: 'Atlas Labs', create: true })),
     })
-    const linked = await f.profiles.detail('org', saved.current[0].id!)
+    const linked = await f.profiles.detail('org', other.current[0].id!)
     assert({
       given: 'a choice to create the separate organization, first under the same name, then under its own',
       should: 'refuse the same name, then create it and link the intended company',
@@ -332,14 +332,14 @@ test('Different LinkedIn company identities sharing a name require an explicit l
         f.store.orgs.size,
         linked.name,
         linked.sites,
-        (await f.profiles.detail('org', 'orgs/Atlas.md')).people.length,
+        (await f.profiles.detail('org', 'orgs/Atlas.md')).people.map((person) => person.id),
       ],
       expected: [
         'An organization named Atlas already exists. Choose it, or add the new one under a name of its own.',
         2,
         'Atlas Labs',
         ['https://www.linkedin.com/company/atlas-new-example/'],
-        0,
+        [saved.id],
       ],
     })
   } finally {
