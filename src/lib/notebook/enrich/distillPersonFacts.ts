@@ -2,7 +2,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { fetchPeopleIndex, readServiceDocument } from '#lib/service/documents.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE } from '#shared/models/Person/format.ts'
 import {
   findPersonSubjects,
@@ -29,7 +29,8 @@ const AI_TIMEOUT_MS = 180_000
 
 const LINE_RULE = `one fact, at most ${MAX_WORDS_PER_LINE} words, no semicolons`
 
-const opSchema = z.discriminatedUnion('op', [
+// A plain union: strict structured output (OpenAI's) refuses the oneOf a discriminated union becomes.
+const opSchema = z.union([
   z.object({
     op: z.literal('overview'),
     lines: z
@@ -95,7 +96,7 @@ export interface PersonFactsDistillation extends PersonDistillResult {
  */
 export async function distillPersonFactsFromText(
   input: { text: string; today: string; userLabel: string; kind: string; anchors?: string[]; contextNames?: string[] },
-  role: Role = 'balanced',
+  model: ModelChoice = SOL_ULTRAFAST_LOW,
 ): Promise<PersonFactsDistillation | undefined> {
   let index: PersonIndexEntry[] = []
   let subjects: PersonSubject[] = []
@@ -116,7 +117,7 @@ export async function distillPersonFactsFromText(
   }
   const result = await distillPersonFacts(
     { transcript: input.text, subjects, today: input.today, userLabel: input.userLabel, kind: input.kind },
-    role,
+    model,
   )
   // Screen against the same index discovery ran over. Empty when the service
   // was unreachable — then nothing can be reported as existing and the lane
@@ -182,7 +183,7 @@ export function personFactsPrompt(input: { kind: string; userLabel: string; toda
  */
 export async function distillPersonFacts(
   input: PersonDistillInput,
-  role: Role = 'balanced',
+  model: ModelChoice = SOL_ULTRAFAST_LOW,
 ): Promise<PersonDistillResult | undefined> {
   if (!input.transcript.trim()) return undefined
   const kind = input.kind ?? 'conversation'
@@ -193,7 +194,7 @@ export async function distillPersonFacts(
 
   try {
     const { output } = await generateText({
-      ...aiModel(role),
+      ...aiModelFor(model),
       abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
       output: Output.object({
         schema: z.object({

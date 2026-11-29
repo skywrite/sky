@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-11-03
+updated: 2026-11-28
 ---
 
 # Person profiles — what the AI may write, and how it must read
@@ -21,8 +21,9 @@ Pieces:
 
 ## Model and source evidence
 
-Person curation uses the `balanced` role (Sonnet 5.5), independently of the
-`fast` role used by other extractors. Its request timeout is three minutes.
+Person curation runs on Sol Ultrafast at low effort, independently of the
+`fast` role used by other extractors; the owner moved it off the `balanced`
+role (Sonnet) on 2026-11-28. Its request timeout is three minutes.
 
 - Chats supply every visible word of every turn, with speaker labels and
   notebook timestamps where available. There is no per-turn or head/tail

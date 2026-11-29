@@ -1,6 +1,6 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice } from '#shared/ai/models.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { TagCount } from './corpus.ts'
 
@@ -141,13 +141,13 @@ export function buildPrompt(req: ClassifyRequest): string {
 }
 
 /** Never throws: model errors and timeouts come back as an outcome with `error` set. */
-export async function chooseTags(req: ClassifyRequest, role: Role): Promise<ClassifyOutcome> {
+export async function chooseTags(req: ClassifyRequest, model: ModelChoice): Promise<ClassifyOutcome> {
   const allowed = new Set([...req.menu, ...(req.familyMenu ?? [])].map((row) => row.tag))
   if (allowed.size === 0) return { tags: [], invented: 0 }
   const max = req.comprehensive ? null : (req.maxTags ?? MAX_TAGS)
   try {
     const { output } = await generateText({
-      ...aiModel(role),
+      ...aiModelFor(model),
       output: Output.object({ schema: schemaFor(max) }),
       abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
       instructions: buildInstructions(req),

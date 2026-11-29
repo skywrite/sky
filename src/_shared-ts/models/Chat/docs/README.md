@@ -114,7 +114,7 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
   evening's Loom", "Jane's deck from yesterday" become dated mentions by rule;
   the matcher still decides what they refer to, and a dated mention also
   offers the context documents from that day as candidates. The model's own
-  extraction runs on the balanced role.
+  extraction runs on Sol Ultrafast at low effort.
 - **The chat's own products are facts.** Notebook documents a writing tool
   created during the session arrive through the session's created-documents
   hook and join rel directly, without a chooser, even with auto-rel off.
@@ -129,11 +129,13 @@ after a chat about yesterday's meeting with Sam linked the user's top-scored
 Sam instead of the Sam who was there. Profile facts read the same list
 ([Person docs](../../Person/docs/README.md#who-rides-the-prompt)).
 
-Chat tag choice runs on the balanced role (`CHAT_ENRICH.role`), not the fast
-default other mediums keep: run twice over the same fifty chats, the fast role
+Chat tag choice runs on a stronger model than the fast default other mediums
+keep (`CHAT_ENRICH.role`): run twice over the same fifty chats, the fast role
 picked the same tag set for 42% of them, the balanced role for 61%
-([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Subject
-extraction stays on the fast role; the balanced role measured no gain there.
+([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Since
+2026-11-28 it runs on Sol Ultrafast at low effort, with the rest of what a voice
+call reaches, where the owner moved it off Sonnet. Subject extraction stays on
+the fast role; the balanced role measured no gain there.
 None of the current models accept a sampling temperature, so consistency has to
 come from the model and from what it is allowed to answer.
 

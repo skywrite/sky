@@ -1,4 +1,4 @@
-import type { Role } from '#shared/ai/models.ts'
+import type { ModelChoice } from '#shared/ai/models.ts'
 import { chooseTags } from './classify.ts'
 import { buildTagMenu, loadMessageCorpus, loadScoredTagMenu, type TagCount, tagHistoryFor } from './corpus.ts'
 
@@ -48,7 +48,7 @@ export type AutoTagInput = {
  */
 export async function autoTagMessage(
   input: AutoTagInput,
-  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean; role?: Role },
+  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean; role?: ModelChoice },
 ): Promise<string | undefined> {
   try {
     const corpus = await loadMessageCorpus(opts.mediums)
@@ -86,7 +86,7 @@ export async function autoTagMessage(
  */
 export async function autoTagFromScores(
   input: AutoTagInput,
-  opts: { kind?: string; comprehensive?: boolean; role: Role },
+  opts: { kind?: string; comprehensive?: boolean; role: ModelChoice },
 ): Promise<string | undefined> {
   try {
     const menu = (await loadScoredTagMenu(TAXONOMY_SINCE)).filter(isScoredTopic)

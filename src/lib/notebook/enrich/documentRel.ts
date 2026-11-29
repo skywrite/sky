@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModelFor, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { PORT_SERVER } from '#shared/config.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { detectTypeFromPath } from '#shared/models/Markdown/Collection/entityTypes.ts'
@@ -452,9 +452,10 @@ export const documentRelServices: DocumentRelServices = {
   reportError: (message) => logAIError({ source: 'ai:chat', stage: 'rel:documents', message }),
   async extract(transcript, today) {
     // Reading references is judgment, not lookup: the fast role found the
-    // same two explicit references in one run of three (2026-10-06).
+    // same two explicit references in one run of three (2026-10-06). It runs
+    // on Sol Ultrafast at low effort, where the owner moved it off Sonnet.
     const { output } = await generateText({
-      ...aiModel('balanced'),
+      ...aiModelFor(SOL_ULTRAFAST_LOW),
       abortSignal: AbortSignal.timeout(60_000),
       output: Output.object({ schema: z.object({ mentions: z.array(mentionSchema) }) }),
       instructions: [
@@ -489,7 +490,7 @@ export const documentRelServices: DocumentRelServices = {
   },
   async match(mention, conversation, candidates) {
     const { output } = await generateText({
-      ...aiModel('balanced'),
+      ...aiModelFor(SOL_ULTRAFAST_LOW),
       abortSignal: AbortSignal.timeout(60_000),
       output: Output.object({
         schema: z.object({

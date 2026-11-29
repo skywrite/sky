@@ -1,7 +1,7 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModel, type Role } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { MEMORY_KINDS, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import { MAX_CREATES_PER_SAVE, type MemoryOp } from '#shared/models/Memory/write.ts'
 
@@ -24,7 +24,8 @@ const AI_TIMEOUT_MS = 60_000
 // No `propose` op here: a proposal printed once at chat exit had no consumer.
 // Decisions and ideas made in a chat are captured in the chat (the creation
 // tools) or not at all; the distiller's job is only what the store learns.
-const opSchema = z.discriminatedUnion('op', [
+// A plain union: strict structured output (OpenAI's) refuses the oneOf a discriminated union becomes.
+const opSchema = z.union([
   z.object({
     op: z.literal('create'),
     kind: z.enum(MEMORY_KINDS),
@@ -36,7 +37,7 @@ const opSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('update'),
     slug: z.string(),
-    summary: z.string().optional(),
+    summary: z.string().nullable().describe('the corrected one-line gist, or null to keep the current one'),
     body: z.string().describe('the corrected 1-3 sentence body'),
   }),
   z.object({ op: z.literal('delete'), slug: z.string(), reason: z.string() }),
@@ -61,18 +62,22 @@ function indexLine(m: MemoryEntry): string {
  * Returns undefined on model error — the save proceeds without memory ops,
  * mirroring the other enrichers' abstain behavior.
  *
- * The role defaults to `balanced`, not `fast`: telling what the user taught
- * apart from what the assistant said is a judgment call the fast model did
- * not hold in its first live week.
+ * It runs on Sol Ultrafast at low effort by default, not the fast role:
+ * telling what the user taught apart from what the assistant said is a
+ * judgment call the fast model did not hold in its first live week. The owner
+ * moved it off the balanced role (Sonnet).
  */
-export async function distillMemories(input: DistillInput, role: Role = 'balanced'): Promise<MemoryOp[] | undefined> {
+export async function distillMemories(
+  input: DistillInput,
+  model: ModelChoice = SOL_ULTRAFAST_LOW,
+): Promise<MemoryOp[] | undefined> {
   if (!input.transcript.trim()) return undefined
   const kind = input.kind ?? 'conversation'
   const index = input.memories.length > 0 ? input.memories.map(indexLine).join('\n') : '(the store is empty)'
 
   try {
     const { output } = await generateText({
-      ...aiModel(role),
+      ...aiModelFor(model),
       abortSignal: AbortSignal.timeout(AI_TIMEOUT_MS),
       output: Output.object({
         schema: z.object({
@@ -132,7 +137,13 @@ export async function distillMemories(input: DistillInput, role: Role = 'balance
         '</transcript>',
       ].join('\n'),
     })
-    return output.ops
+    // Strict structured output has no optional fields: a kept summary comes back as null.
+    return output.ops.map(
+      (op): MemoryOp =>
+        op.op === 'update'
+          ? { op: 'update', slug: op.slug, body: op.body, ...(op.summary ? { summary: op.summary } : {}) }
+          : op,
+    )
   } catch (err) {
     // Abstain, but never silently: a chronically failing distiller must be
     // distinguishable from "nothing worth remembering" in ai-errors.jsonl.
