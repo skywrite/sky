@@ -1,11 +1,13 @@
 import { ActionIcon, Button, Menu, Modal, TextInput } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
+import { hasSkyQuestions, isSkyReflection } from '#lib/journal/suggestions.ts'
 import type { JournalAction, ReflectionQuestion } from '#lib/journal/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { MarkdownEditor, type MarkdownWriter } from '../editor/markdownEditor.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import type { JournalRoute } from './journalRoutes.ts'
 import { ReflectionTodo } from './ReflectionTodo.tsx'
+import { SkyQuestions } from './SkyQuestions.tsx'
 import { journalRequest as api, useJournal } from './useJournal.ts'
 import { useJournalCursor } from './useJournalCursor.ts'
 import './journal.css'
@@ -31,10 +33,11 @@ export function JournalMain({
   const [draft, setDraft] = useState<{ key: string; written: boolean } | null>(null)
   const writer = useRef<MarkdownWriter | null>(null)
   const started = useRef(false)
+  const requestedPreparation = useRef(false)
   const focus = useRef<HTMLHeadingElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const session = view?.session
-  const { topic, question, previous, next, nextTopic, select, remember } = useJournalCursor(
+  const { topic, question, previous, next, nextTopic, firstSky, waitingForSky, select, remember } = useJournalCursor(
     session,
     route,
     search,
@@ -42,6 +45,14 @@ export function JournalMain({
     setError,
   )
   const key = `${session?.id}/${topic?.id}/${question?.id}`
+  const needsSky = Boolean(session && !hasSkyQuestions(session))
+  const skyDestination = firstSky
+    ? { topic: firstSky.id, question: firstSky.questions.find((q) => !q.dismissed)?.id }
+    : topic && { topic: topic.id, question: question?.id, waitForSky: true }
+  const following = (step: typeof next | undefined) =>
+    needsSky && (!step || (topic?.staple && !step.staple)) ? skyDestination : step
+  const upNext = following(next)
+  const skyIsNext = Boolean(topic?.staple && upNext && (upNext === skyDestination || upNext.topic === firstSky?.id))
   const written =
     draft?.key === key ? draft.written : Boolean(topic && question && view?.answers[topic.id]?.[question.id]?.trim())
   const dismissedQuestions = topic?.questions.filter((item) => item.dismissed) ?? []
@@ -65,15 +76,20 @@ export function JournalMain({
     /* The API explains invalid dates. */
   }
   useEffect(() => {
-    document.title = ['sky', question?.text, topic?.summary ?? topic?.title, 'Journal', route.day]
+    document.title = [
+      'sky',
+      ...(waitingForSky ? ['Sky’s questions'] : [question?.text, topic?.summary ?? topic?.title]),
+      'Journal',
+      route.day,
+    ]
       .filter(Boolean)
       .join(' · ')
-  }, [route.day, topic?.title, topic?.summary, question?.text])
+  }, [route.day, topic?.title, topic?.summary, question?.text, waitingForSky])
   useEffect(() => {
     focus.current?.focus({ preventScroll: true })
     scroller.current?.scrollTo(0, 0)
     setSourcesOpen(false)
-  }, [key])
+  }, [key, waitingForSky])
   const perform = async (work: () => Promise<void>) => {
     setBusy(true)
     setError('')
@@ -100,26 +116,39 @@ export function JournalMain({
       await operationRequest('prepare')
     })
   useEffect(() => {
-    if (!view || session || started.current || !new URLSearchParams(search).has('start')) return
+    if (!view || started.current || !new URLSearchParams(search).has('start')) return
     started.current = true
-    void start()
+    if (!session) void start()
+    else if (needsSky && !session.operation) void perform(() => operationRequest('prepare'))
   }, [view, session, search])
+  useEffect(() => {
+    if (!waitingForSky) {
+      requestedPreparation.current = false
+      return
+    }
+    if (!needsSky || running || requestedPreparation.current) return
+    if (operation?.action === 'prepare' && operation.status === 'failed') return
+    // A follow-up may hold the day's worker when the owner reaches this step.
+    requestedPreparation.current = true
+    void perform(() => operationRequest('prepare'))
+  }, [waitingForSky, needsSky, running, operation?.action, operation?.status])
   const finishTopic = async () => {
     if (topic && view?.namingAvailable)
       await api(`${route.day}/topics/${topic.id}`, { action: 'finish', background: true })
   }
-  const go = (destination?: { topic: string; question?: string }, passTopic = false) =>
+  const go = (destination?: { topic: string; question?: string; waitForSky?: boolean }, passTopic = false) =>
     perform(async () => {
       await flush()
-      if (destination?.topic !== topic?.id) await finishTopic()
+      if (!waitingForSky && (destination?.waitForSky || destination?.topic !== topic?.id)) await finishTopic()
       if (passTopic && topic) {
         await api(`${route.day}/topics/${topic.id}`, { action: 'skip' })
         await reload()
       }
       setPickerOpen(false)
-      if (destination) await select(destination.topic, destination.question)
-      else {
-        if (topic) await remember(topic.id, question?.id)
+      if (destination) {
+        await select(destination.topic, destination.question, destination.waitForSky)
+      } else {
+        if (topic) await remember(topic.id, question?.id, waitingForSky)
         navigate(`/${route.day}`)
       }
     })
@@ -162,6 +191,39 @@ export function JournalMain({
             <span aria-hidden="true">/</span>
             <time dateTime={route.day}>{dateLabel}</time>
           </div>
+          {session && topic && (
+            <nav className="sky-journal-steps" aria-label="Journal steps">
+              {session.topics
+                .filter((item) => item.staple)
+                .map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    disabled={busy}
+                    aria-current={!waitingForSky && item.id === topic.id ? 'step' : undefined}
+                    onClick={() =>
+                      void go({
+                        topic: item.id,
+                        question:
+                          item.id === topic.id && !waitingForSky
+                            ? question?.id
+                            : item.questions.find((q) => !q.dismissed)?.id,
+                      })
+                    }
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              <button
+                type="button"
+                disabled={busy}
+                aria-current={waitingForSky || isSkyReflection(topic) ? 'step' : undefined}
+                onClick={() => void go(skyDestination)}
+              >
+                Sky’s questions
+              </button>
+            </nav>
+          )}
           <Button disabled={busy} onClick={() => void go()}>
             Done
           </Button>
@@ -186,7 +248,7 @@ export function JournalMain({
                 ? 'Opening your journal…'
                 : 'Take a moment to reflect'}
             </h1>
-            <p>Start with how you’re feeling, then check in on your health.</p>
+            <p>Start with how you’re feeling, then Health and questions Sky picks from your recent writing.</p>
             <Button variant="primary" loading={busy} onClick={() => void start()}>
               Start journaling
             </Button>
@@ -199,7 +261,17 @@ export function JournalMain({
             <Button onClick={() => setPickerOpen(true)}>Your reflections</Button>
           </section>
         )}
-        {session && topic && (
+        {session && topic && waitingForSky && (
+          <SkyQuestions
+            operation={operation}
+            reviewed={!needsSky}
+            busy={busy}
+            onRetry={() => void perform(() => operationRequest('prepare'))}
+            onBack={() => void go({ topic: topic.id, question: question?.id })}
+            onReview={() => setPickerOpen(true)}
+          />
+        )}
+        {session && topic && !waitingForSky && (
           <article className="sky-journal-reflection">
             <div className="sky-journal-subject">
               <span>{topic.title}</span>
@@ -237,7 +309,7 @@ export function JournalMain({
                     </Menu.Item>
                   )}
                   {!topic.skipped && (
-                    <Menu.Item disabled={busy} onClick={() => void go(nextTopic, true)}>
+                    <Menu.Item disabled={busy} onClick={() => void go(following(nextTopic), true)}>
                       Pass on this reflection
                     </Menu.Item>
                   )}
@@ -337,8 +409,18 @@ export function JournalMain({
                   )
                 )}
               </div>
-              <Button variant={written ? 'primary' : 'primary-quiet'} disabled={busy} onClick={() => void go(next)}>
-                {question && !written ? 'Skip question' : next ? 'Continue' : 'Finish'}{' '}
+              <Button
+                variant={written || skyIsNext ? 'primary' : 'primary-quiet'}
+                disabled={busy}
+                onClick={() => void go(upNext)}
+              >
+                {skyIsNext
+                  ? 'Continue to Sky’s questions'
+                  : question && !written
+                    ? 'Skip question'
+                    : upNext
+                      ? 'Continue'
+                      : 'Finish'}{' '}
                 <span aria-hidden="true">→</span>
               </Button>
             </footer>
@@ -359,14 +441,14 @@ export function JournalMain({
               <div className="sky-journal-notice">
                 {running && (
                   <span role="status">
-                    {operation.action === 'prepare' ? 'Sky is looking for more questions…' : operation.stage}
+                    {operation.action === 'prepare' ? 'Sky is preparing the questions after Health…' : operation.stage}
                   </span>
                 )}
                 {operation.status === 'failed' && (
                   <>
                     <p role="status">
                       {operation.action === 'prepare'
-                        ? 'Sky couldn’t load extra questions.'
+                        ? 'Sky couldn’t prepare the questions after Health.'
                         : 'Sky couldn’t prepare this follow-up.'}{' '}
                       {operation.error}
                     </p>
@@ -379,7 +461,7 @@ export function JournalMain({
                           : deeper(operation.action))
                       }
                     >
-                      Retry {operation.action === 'prepare' ? 'suggestions' : 'follow-up'}
+                      Retry {operation.action === 'prepare' ? 'questions' : 'follow-up'}
                     </Button>
                     <Button size="compact-sm" component="a" href="/settings/ai">
                       AI settings
@@ -393,9 +475,9 @@ export function JournalMain({
                   )}
               </div>
             )}
-            {!session.prepared && !running && operation?.action !== 'prepare' && (
+            {needsSky && !running && operation?.action !== 'prepare' && (
               <Button size="compact-sm" disabled={busy} onClick={() => void perform(() => operationRequest('prepare'))}>
-                Find more questions
+                Find Sky’s questions
               </Button>
             )}
           </article>

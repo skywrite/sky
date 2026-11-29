@@ -1,6 +1,6 @@
 ---
 created: 2026-10-02
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Focused browser journaling
@@ -15,15 +15,20 @@ embedded by `web/client/editor/markdownEditor.tsx`; writing does not require Exp
 
 New sessions start with Mood, then Health, preserving the selected day's recurring questions and subquestions in order.
 A general feelings opener varies with the day. More specific authored prompts retain their wording.
-New notebooks have defaults. The regular prompts remain available even if
-AI setup or generation fails. One AI pass considers the complete set and
-recent notebook context, selecting up to five optional, distinct invitations.
+New notebooks have defaults. The regular prompts remain available while Sky prepares questions from recent writing.
+Continuing past the last Health prompt opens the first of those questions.
+If it is still pending, the session remembers that step (`step=sky`) as well as the question to return to with Back.
+Reloading or reopening resumes there. A failure offers a retry in place, and Done can leave the journal at any point.
+Generation completing while someone is writing leaves their current editor in place.
+
+Sky considers the regular prompts together and aims for two or three distinct invitations, with a range of one to five.
 There is no per-category file quota. Source cards retain only exact quotations
 from documents actually read. The observation connecting them remains an AI
 interpretation. The CLI gather is uncapped, so the browser bounds the model
 request to source excerpts, retaining pinned documents and giving remaining
 room to the most recent material. Long documents contribute an opening and
-closing excerpt; quotes are still verified against their original text.
+closing excerpt. Quotes are verified against their original text.
+On timeout or unusable output, curation retries once with shorter excerpts on the same configured model.
 Go deeper uses the saved answers across the session; regular
 questions and reflections with writing cannot be automatically set aside.
 
@@ -69,7 +74,9 @@ DOM intact; changed saved content refreshes only a clean editor.
 
 Question generation uses the shared [detached job runner](../../../../lib/jobs/docs/README.md).
 The session records progress and a request ID before spawning. Retries with the
-same ID do not create another producer. HTTP restarts and navigation do not
+same ID do not create another producer. Prepare requests from multiple tabs join the running operation.
+A completed preparation requires at least one new question. Earlier sessions marked prepared with zero questions can retry.
+HTTP restarts and navigation do not
 cancel generation; a stopped worker produces an actionable retry state. The
 model runs outside session locks so writing remains available. Before applying
 a follow-up, the worker checks the complete answer snapshot again. If writing

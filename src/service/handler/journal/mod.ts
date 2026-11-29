@@ -31,6 +31,7 @@ const editSchema = z.object({
 const topicSchema = z.object({
   action: z.enum(['select', 'skip', 'restore', 'finish', 'rename']),
   question: z.string().optional(),
+  waitingForSky: z.boolean().optional(),
   background: z.boolean().optional(),
 })
 
@@ -161,13 +162,14 @@ export function createJournalRoutes(
       })
       session.current = id
       session.currentQuestion = 'q1'
+      delete session.waitingForSky
       await store.save(session)
       return id
     })
     return c.json({ id }, 201)
   })
   app.post('/:day/topics/:topic', async (c) => {
-    const { action, question, background } = topicSchema.parse(await c.req.json())
+    const { action, question, background, waitingForSky = false } = topicSchema.parse(await c.req.json())
     const day = c.req.param('day')
     const topicId = c.req.param('topic')
     const store = journalStore(paths, day)
@@ -201,9 +203,16 @@ export function createJournalRoutes(
             'This question is no longer available. Choose another question in this reflection.',
             404,
           )
-        if (session.current === topic.id && session.currentQuestion === selected) return
+        if (
+          session.current === topic.id &&
+          session.currentQuestion === selected &&
+          Boolean(session.waitingForSky) === waitingForSky
+        )
+          return
         session.current = topic.id
         session.currentQuestion = selected
+        if (waitingForSky) session.waitingForSky = true
+        else delete session.waitingForSky
       }
       if (action === 'skip') topic.skipped = true
       if (action === 'restore') {

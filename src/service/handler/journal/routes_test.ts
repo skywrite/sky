@@ -272,11 +272,15 @@ test('the journal cursor resumes an exact question and accepts older topic-only 
     store.topicOf(legacy, 'health').questions.push({ id: 'q2', text: 'What helped you unwind?', origin: 'regular' })
     await store.save(legacy)
     const old = (await (await request(`${DAY}/start`, {})).json()) as JournalView
-    const select = (question?: string) => request(`${DAY}/topics/health`, { action: 'select', question })
+    const select = (question?: string, waitingForSky?: boolean) =>
+      request(`${DAY}/topics/health`, { action: 'select', question, waitingForSky })
     const first = (await (await select()).json()) as JournalView
     await select('q2')
     const missing = await select('q99')
     const resumed = (await (await request(`${DAY}/start`, {})).json()) as JournalView
+    await select('q2', true)
+    const waiting = (await (await request(DAY)).json()) as JournalView
+    const back = (await (await select('q2')).json()) as JournalView
     assert({
       given: 'a fresh day, a legacy Health session, and a request for a missing question',
       should: 'open Mood first, keep the legacy position, and preserve its last valid question',
@@ -288,8 +292,11 @@ test('the journal cursor resumes an exact question and accepts older topic-only 
         missing.status,
         resumed.session?.current,
         resumed.session?.currentQuestion,
+        waiting.session?.waitingForSky,
+        waiting.session?.currentQuestion,
+        Boolean(back.session?.waitingForSky),
       ],
-      expected: ['mood', 'q1', 'health', 'q1', 404, 'health', 'q2'],
+      expected: ['mood', 'q1', 'health', 'q1', 404, 'health', 'q2', true, 'q2', false],
     })
   }, ai)
 })

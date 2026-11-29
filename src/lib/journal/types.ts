@@ -61,6 +61,8 @@ export interface JournalSession {
   time: string
   current: string
   currentQuestion?: string
+  /** Waiting after a question; keep its cursor so Back can reopen the answer. */
+  waitingForSky?: boolean
   topics: Reflection[]
   prepared: boolean
   operation?: JournalOperation

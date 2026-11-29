@@ -138,6 +138,30 @@
   min-height: 56px;
   padding-block: 6px;
 }
+.sky-journal-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.sky-journal-steps button {
+  border: 0;
+  background: transparent;
+  color: var(--sky-text-2);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.sky-journal-steps button[aria-current='step'] {
+  color: var(--sky-accent);
+  background: var(--sky-side);
+  font-weight: 600;
+}
+.sky-journal-steps button:hover {
+  background: var(--sky-hover);
+}
 .sky-journal-bar > button {
   margin-right: -12px;
 }
@@ -162,6 +186,7 @@
 }
 .sky-journal-focus,
 .sky-journal-reflection,
+.sky-journal-suggestions,
 .sky-journal-question,
 .sky-journal-question .sky-journal-writer {
   display: flex;
@@ -179,7 +204,8 @@
   color: var(--sky-dim);
 }
 .sky-journal-question h1,
-.sky-journal-welcome h1 {
+.sky-journal-welcome h1,
+.sky-journal-suggestions h1 {
   font-size: clamp(24px, 2vw, 32px);
   font-weight: 550;
   line-height: 1.3;
@@ -244,6 +270,17 @@
   margin-inline: -12px;
   padding-top: 8px;
 }
+.sky-journal-suggestions .sky-journal-footer {
+  margin-top: auto;
+}
+.sky-journal-suggestion-actions,
+.sky-journal-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-block: 12px;
+}
 .sky-journal-footer > div {
   gap: 0;
 }
@@ -272,9 +309,15 @@
   gap: 12px;
   margin-block: 8px;
 }
-@media (max-width: 600px) {
+@media (max-width: 780px) {
   .sky-journal-bar {
-    min-height: 54px;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .sky-journal-steps {
+    order: 1;
+    width: 100%;
+    margin-inline-start: -10px;
   }
   .sky-journal-day {
     gap: 5px;

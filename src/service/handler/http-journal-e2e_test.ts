@@ -379,90 +379,205 @@ test(
   },
 )
 
-test({ name: 'slow or unavailable AI leaves the current journal question usable', timeout: 60000 }, async (t) => {
-  const preparation = Promise.withResolvers<void>()
-  const naming = Promise.withResolvers<void>()
-  let attempts = 0
-  try {
-    await runWysiwygE2e(
-      t,
-      {
-        initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
-        tempPrefix: 'sky-journal-focused-',
-        file: `time/${dayFile(DAY)}`,
-        day: true,
-        now: new ZonedDateTime('2025-03-18T18:30:00', 'UTC'),
-        journal: {
-          ai: {
-            ...ai,
-            prepare: async (session, progress) => {
-              if (++attempts === 1) {
-                await preparation.promise
-                throw new Error('The operation timed out.')
-              }
-              return ai.prepare(session, progress)
-            },
-            name: async (topic, answers) => {
-              await naming.promise
-              return ai.name!(topic, answers)
-            },
-            followup: async () => {
-              throw new Error('Follow-up temporarily unavailable.')
+test(
+  {
+    name: 'passing an empty Health answer queues Sky behind a follow-up and opens its questions in order',
+    timeout: 45000,
+  },
+  async (t) => {
+    const ready = Promise.withResolvers<void>()
+    const anotherQuestion = 'What will you carry into the next rehearsal?'
+    try {
+      await runWysiwygE2e(
+        t,
+        {
+          initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+          tempPrefix: 'sky-journal-questions-',
+          file: `time/${dayFile(DAY)}`,
+          day: true,
+          now: new ZonedDateTime('2025-03-18T18:30:00', 'UTC'),
+          journal: {
+            ai: {
+              ...ai,
+              followup: async () => {
+                await ready.promise
+                return { question: null, covered: [] }
+              },
+              prepare: async (session, progress) => {
+                return [
+                  ...(await ai.prepare(session, progress)),
+                  { title: 'Rehearsal', question: anotherQuestion, sources: [], observation: '' },
+                ]
+              },
             },
           },
         },
-      },
-      async ({ page, origin }) => {
-        await page.route('**/schedule', (route) => route.fulfill({ json: { read: true, errors: [], meetings: [] } }))
-        await page.goto(`${origin}/${DAY.ymd}/journal?start`)
-        const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]')
-        const button = (name: string) => page.getByRole('button', { name, exact: true })
-        await writer.click()
-        await page.keyboard.insertText('Feeling curious about the day.')
-        await button('Continue').click()
-        await page.waitForFunction(() => document.title.includes('Health · Journal'))
-        const healthQuestion = await page.locator('.sky-journal h1').innerText()
-        preparation.resolve()
-        await button('Retry suggestions').waitFor()
-        await writer.click()
-        await page.keyboard.insertText('The longer stretch helped.')
-        await button('Retry suggestions').click()
-        await button('Continue').waitFor()
-        assert({
-          given: 'a preparation timeout, a retry while writing, and Mood naming still pending',
-          should: 'stay on the same Health question with the current draft and one editor',
-          actual: [
-            await page.locator('.sky-journal h1').innerText(),
-            (await writer.innerText()).trim(),
-            await writer.count(),
-            attempts,
-          ],
-          expected: [healthQuestion, 'The longer stretch helped.', 1, 2],
-        })
-        await button('Go deeper').click()
-        await button('Retry follow-up').waitFor()
-        await button('Continue').click()
-        await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
-        assert({
-          given: 'an unsuccessful follow-up in the previous reflection',
-          should: 'keep its retry on the question it belongs to',
-          actual: await button('Retry follow-up').count(),
-          expected: 0,
-        })
-        await page.getByRole('button', { name: /← Back/ }).click()
-        await button('Retry follow-up').waitFor()
-        await button('Done').click()
-        await page.getByRole('link', { name: /Continue journaling/ }).waitFor()
-        naming.resolve()
-        await page.waitForResponse(async (response) => {
-          if (response.url() !== `${origin}/journal/_api/${DAY.ymd}` || !response.ok()) return false
-          const { session } = (await response.json()) as JournalView
-          return Boolean(session?.topics.filter((topic) => topic.file).every((topic) => topic.summary))
-        })
-      },
-    )
-  } finally {
-    preparation.resolve()
-    naming.resolve()
-  }
-})
+        async ({ page, origin }) => {
+          const api = `${origin}/journal/_api/${DAY.ymd}`
+          await page.request.post(`${api}/start`, { data: {} })
+          await page.request.post(`${api}/topics`, { data: { title: 'Stage design' } })
+          await page.goto(`${origin}/${DAY.ymd}/journal/mood?question=q1`)
+          const button = (name: string) => page.getByRole('button', { name, exact: true })
+          await page.locator('.sky-journal .sky-wysiwyg[contenteditable]').fill('I felt playful at rehearsal.')
+          await button('Go deeper').click()
+          await button('Continue').click()
+          await button('Continue to Sky’s questions').click()
+          await page.getByRole('heading', { name: 'Sky’s questions', exact: true }).waitFor()
+          await page.getByRole('status').filter({ hasText: 'Finishing your follow-up' }).waitFor()
+          ready.resolve()
+          await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+          await page.waitForURL(`**/journal/perspective?question=q1`)
+          await page.goBack()
+          await page.waitForFunction(() => document.title.includes('Health · Journal'))
+          await page.goForward()
+          await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+          await button('Skip question').click()
+          await page.getByRole('heading', { name: anotherQuestion, exact: true }).waitFor()
+          const editor = page.locator('.sky-journal .sky-wysiwyg[contenteditable]')
+          await editor.waitFor()
+          assert({
+            given: 'two generated reflections after an unanswered Health question',
+            should: 'open each with its own editor and synchronize the active question, stage and browser history',
+            actual: [
+              await editor.count(),
+              await page.locator('.sky-journal-steps [aria-current="step"]').textContent(),
+              (await page.title()).includes(anotherQuestion),
+            ],
+            expected: [1, 'Sky’s questions', true],
+          })
+        },
+      )
+    } finally {
+      ready.resolve()
+    }
+  },
+)
+
+test(
+  {
+    name: 'finishing Health waits for Sky, survives a timeout and resumes into the first generated question',
+    timeout: 60000,
+  },
+  async (t) => {
+    const preparation = Promise.withResolvers<void>()
+    const retry = Promise.withResolvers<void>()
+    const naming = Promise.withResolvers<void>()
+    let attempts = 0
+    try {
+      await runWysiwygE2e(
+        t,
+        {
+          initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+          tempPrefix: 'sky-journal-focused-',
+          file: `time/${dayFile(DAY)}`,
+          day: true,
+          now: new ZonedDateTime('2025-03-18T18:30:00', 'UTC'),
+          journal: {
+            ai: {
+              ...ai,
+              prepare: async (session, progress) => {
+                if (++attempts === 1) {
+                  await preparation.promise
+                  throw new Error('The operation timed out.')
+                }
+                await retry.promise
+                return ai.prepare(session, progress)
+              },
+              name: async (topic, answers) => {
+                await naming.promise
+                return ai.name!(topic, answers)
+              },
+              followup: async () => {
+                throw new Error('Follow-up temporarily unavailable.')
+              },
+            },
+          },
+        },
+        async ({ page, origin }) => {
+          await page.route('**/schedule', (route) => route.fulfill({ json: { read: true, errors: [], meetings: [] } }))
+          await page.goto(`${origin}/${DAY.ymd}/journal?start`)
+          const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]')
+          const button = (name: string) => page.getByRole('button', { name, exact: true })
+          await writer.click()
+          await page.keyboard.insertText('Feeling curious about the day.')
+          await button('Continue').click()
+          await page.waitForFunction(() => document.title.includes('Health · Journal'))
+          const healthQuestion = await page.locator('.sky-journal h1').innerText()
+          const advance = button('Continue to Sky’s questions')
+          await advance.waitFor()
+          await writer.click()
+          await page.keyboard.insertText('The longer stretch helped.')
+          await advance.click()
+          const waiting = page.getByRole('heading', { name: 'Sky’s questions', exact: true })
+          await waiting.waitFor()
+          await page.reload()
+          await waiting.waitFor()
+          await button('Done').click()
+          await page.getByRole('link', { name: /Continue journaling/ }).click()
+          await waiting.waitFor()
+          assert({
+            given: 'leaving and reopening the journal while the last Health answer is saved and Sky is still working',
+            should: 'resume the pending questions without spawning another request or showing an empty editor',
+            actual: [
+              new URL(page.url()).searchParams.get('step'),
+              (await page.title()).includes('Sky’s questions · Journal'),
+              await writer.count(),
+              attempts,
+            ],
+            expected: ['sky', true, 0, 1],
+          })
+          preparation.resolve()
+          await button('Retry questions').waitFor()
+          await page.getByRole('alert').filter({ hasText: 'timed out' }).waitFor()
+          await button('Retry questions').click()
+          await button('← Back').click()
+          await writer.waitFor()
+          const completed = page.waitForResponse(async (response) => {
+            if (response.url() !== `${origin}/journal/_api/${DAY.ymd}` || !response.ok()) return false
+            return Boolean(((await response.json()) as JournalView).session?.prepared)
+          })
+          retry.resolve()
+          await completed
+          assert({
+            given: 'returning to Health during the retry while Mood naming is still pending',
+            should: 'preserve the saved answer and let the owner decide when to move to a generated question',
+            actual: [
+              await page.locator('.sky-journal h1').innerText(),
+              (await writer.innerText()).trim(),
+              await writer.count(),
+              attempts,
+            ],
+            expected: [healthQuestion, 'The longer stretch helped.', 1, 2],
+          })
+          await advance.click()
+          await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+          await button('← Back').click()
+          await button('Go deeper').click()
+          await button('Retry follow-up').waitFor()
+          await advance.click()
+          await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+          assert({
+            given: 'an unsuccessful follow-up in the previous reflection',
+            should: 'keep its retry on the question it belongs to',
+            actual: await button('Retry follow-up').count(),
+            expected: 0,
+          })
+          await page.getByRole('button', { name: /← Back/ }).click()
+          await button('Retry follow-up').waitFor()
+          await button('Done').click()
+          await page.getByRole('link', { name: /Continue journaling/ }).waitFor()
+          naming.resolve()
+          await page.waitForResponse(async (response) => {
+            if (response.url() !== `${origin}/journal/_api/${DAY.ymd}` || !response.ok()) return false
+            const { session } = (await response.json()) as JournalView
+            return Boolean(session?.topics.filter((topic) => topic.file).every((topic) => topic.summary))
+          })
+        },
+      )
+    } finally {
+      preparation.resolve()
+      retry.resolve()
+      naming.resolve()
+    }
+  },
+)
