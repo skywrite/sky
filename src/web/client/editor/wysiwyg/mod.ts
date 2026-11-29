@@ -386,6 +386,13 @@ class Editor {
       // Every edit over a selection begins by deleting it through the editor (§6.2 step 2).
       event.preventDefault()
       if (type === 'insertText' && event.data?.length === 1 && this.wrapSelection(event.data)) return
+      if (type === 'insertReplacementText') {
+        // The system swaps a word it selected first — a spelling suggestion, a phone's autocorrection.
+        // The new text rides the event's dataTransfer; with none to read, the word stays as it is.
+        const text = event.dataTransfer?.getData('text/plain') || event.data || ''
+        if (text.length > 0) this.replaceSelection(text)
+        return
+      }
       this.deleteSelection()
       if (type === 'insertText' && event.data) this.insertText(event.data)
       else if (type === 'insertParagraph') this.enter(false, false)
@@ -1369,6 +1376,37 @@ class Editor {
     this.transact(anchors, current.bookmark, () => {
       const landing = deleteAtEnd(this.doc, current.node)
       return landing ? { caret: at(landing.leaf.id, landing.offset) } : null
+    })
+  }
+
+  /**
+   * A replacement the system makes over text it selected first. Inside one block the stretch is
+   * rewritten where it stands — deleting it first would take the markers around a whole bold word
+   * (DEL-21) — as one undo step; across blocks it goes as typing over the selection would.
+   */
+  private replaceSelection(text: string) {
+    const selection = document.getSelection()
+    if (!selection || selection.rangeCount === 0) return
+    const range = selection.getRangeAt(0)
+    const startLeaf = leafElementAt(range.startContainer)
+    const endLeaf = leafElementAt(range.endContainer)
+    if (!startLeaf?.dataset.node || !this.root.contains(startLeaf)) return
+    if (endLeaf !== startLeaf) {
+      this.deleteSelection()
+      this.insertText(text, 'replace')
+      return
+    }
+    const id = startLeaf.dataset.node
+    const from = offsetIn(startLeaf, range.startContainer, range.startOffset)
+    const to = offsetIn(startLeaf, range.endContainer, range.endOffset)
+    this.flushAll()
+    this.flush(id)
+    const node = this.doc.getNode(id)
+    if (!node) return
+    this.transact(anchorsAround(node), at(id, from, to), () => {
+      node.text = node.text.slice(0, from) + text + node.text.slice(to)
+      if (node.type === 'table_cell' && node.parent?.parent) node.parent.parent.userText = undefined
+      return { caret: at(id, from + text.length) }
     })
   }
 
