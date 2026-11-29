@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -294,15 +294,19 @@ height cap. See [2026-09-05 — larger type without clipped tasks](2026-09-05-la
 
 ## Reviewing a previous day
 
-An OS input monitor offers the last notebook day's review after returning from five idle hours across a calendar date.
-Settings → Notebook → Day review & catch-up changes the idle hours live; zero disables automatic prompts.
+The service starts the system's current day when its date is later than the active notebook day and the Mac has been
+idle for the configured number of hours.
+The effective start is the later of local midnight and the idle deadline, recorded to notebook minute precision even
+when the service first sees it after sleep.
+This timestamp governs where recordings from around the cutoff are filed.
+Settings → Notebook → Day review & catch-up changes the idle hours live.
+Zero turns off automatic starts and review prompts.
 Browser polls are not activity, and service downtime alone is not evidence of sleep.
 Time asleep counts as away: the idle timer does not count it and a closed Mac wakes itself every few minutes,
 so only input made after the last wake moves the last-input time
 ([2026-11-09 — a closed Mac is still away](2026-11-09-a-closed-mac-is-still-away.md)).
-The prompt showing is the morning, so it also starts the waiting day with no press, through Start's own route,
-once however many tabs show it.
-The dialog says the day has started, or why it couldn't, with Try again; a review opened from a page starts nothing.
+On return, the monitor offers the previous notebook day's review.
+The dialog shows the background start's progress or failure, and Try again uses the saved cutoff.
 Every open tab, and any tab opened later, shows the prompt until the person acts on it or closes it in one tab.
 Acting in a prompted copy keeps the review in that tab's address; the other tabs drop theirs without pausing the review.
 The date is then not offered again; the day page's status line still reaches it: `Review` while the day has no summary,
@@ -356,10 +360,8 @@ Each button runs `day:start` at the moment it is pressed; `createWeekHost` runs 
   The waiting day's own page says "Not started" beside its count, with
   Start. The week page keeps its Start too, as a quiet button. 04:00 is the
   boundary a day with no start is assumed to begin at (recap's day window),
-  so a late night and a morning differ only in how loudly the page speaks;
-  only the morning review's prompt starts a day without a press. After `day:start` finishes, the shell
-  re-reads today, the week list and the clock, and opens Today, which is the
-  started day now.
+  so a late night and a morning differ only in how loudly the page speaks.
+  After `day:start` finishes, the shell re-reads Today, the week list and the clock.
 The week page offers Review for a past day with a record and no summary.
 A saved summary replaces the separate End action; there is no `day:end` command or end timestamp to write.
 The Start prompt remains available on the current notebook day after its summary is saved.

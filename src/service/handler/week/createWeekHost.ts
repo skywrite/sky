@@ -17,7 +17,7 @@ export function createWeekHost(config: typeof ConfigModule, env: Record<string, 
   }
   return {
     async startDay(day: PlainDate): Promise<void> {
-      requireSuccess('day:start', await createTasks().run('day:start', { day }))
+      requireSuccess('day:start', await createTasks().run('day:start', { day, ifUnstarted: true }))
     },
     async summarizeWeek(week, { allowMissing }): Promise<void> {
       requireSuccess(

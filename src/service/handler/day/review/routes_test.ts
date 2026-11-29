@@ -308,8 +308,8 @@ test('continuing chats are informational and closing one preserves the other con
 test('the return prompt stays offered to every tab until a person acts on it', async () => {
   const f = await reviewFixture()
   try {
-    await f.idle.sample(0, 0, REVIEW_DAY, REVIEW_DAY, 5)
-    await f.idle.sample(6 * 3_600_000, 0, REVIEW_DAY, REVIEW_TODAY, 5)
+    await f.startWhileAway()
+    await f.returnFromIdle()
     const pending = async () => ((await (await f.app.request('/status')).json()) as { pending: string | null }).pending
     await f.post(`${REVIEW_DAY}/open`, { prompted: true })
     await f.post(`${REVIEW_DAY}/open`, { prompted: true })
@@ -376,22 +376,32 @@ test('Stop refuses while no summary runs, ends a running one without a file, and
   }
 })
 
-test('the return prompt starts the waiting day once as it shows, and a review opened by hand starts none', async () => {
+test('background idle starts the new day before the prompt, and opening a review starts no day', async () => {
   const f = await reviewFixture()
   try {
     await f.post(`${REVIEW_DAY}/open`)
     const byHand = (await f.view()).start
+    await f.post(`${REVIEW_DAY}/open`, { prompted: true })
+    const beforeIdle = f.calls.filter((call) => call === 'start').length
+    await f.startWhileAway()
+    const started = await f.waitFor((view) => view.start?.status === 'done')
+    const whileAway = await f.runtime.status()
+    await f.returnFromIdle()
     await Promise.all([
       f.post(`${REVIEW_DAY}/open`, { prompted: true }),
       f.post(`${REVIEW_DAY}/open`, { prompted: true }),
     ])
-    const started = await f.waitFor((view) => view.start?.status === 'done')
-    await f.post(`${REVIEW_DAY}/open`, { prompted: true })
     assert({
-      given: 'a review opened by hand, then the prompt showing in two tabs at once and once more after a reload',
-      should: 'start the waiting day once, as Start does, and name it',
-      actual: [byHand, started.start, f.calls.filter((call) => call === 'start').length],
-      expected: [null, { ymd: REVIEW_TODAY, weekday: 'Tuesday', status: 'done' }, 1],
+      given: 'both kinds of review open before idle, the background start, and the review opening in two tabs',
+      should: 'start once in the service, report the day, and leave the prompt for the return',
+      actual: [byHand, beforeIdle, started.start, whileAway, f.calls.filter((call) => call === 'start').length],
+      expected: [
+        null,
+        0,
+        { ymd: REVIEW_TODAY, weekday: 'Tuesday', status: 'done' },
+        { pending: null, supported: true, startedDay: REVIEW_TODAY },
+        1,
+      ],
     })
   } finally {
     await f.dispose()
@@ -407,19 +417,22 @@ test('a start that fails says why, and Try again starts the waiting day', async 
   }
   try {
     const early = await f.post(`${REVIEW_DAY}/start`)
-    await f.post(`${REVIEW_DAY}/open`, { prompted: true })
+    await f.startWhileAway()
     const failed = await f.waitFor((view) => view.start?.status === 'error')
+    await f.returnFromIdle()
+    await f.post(`${REVIEW_DAY}/open`, { prompted: true })
     commands.startDay = startDay
     const again = await f.post(`${REVIEW_DAY}/start`)
     const started = await f.waitFor((view) => view.start?.status === 'done')
     assert({
-      given: 'Try again before any start, then a prompt whose start fails, then Try again',
-      should: 'refuse the first, show which day did not start and why, then start it',
+      given: 'Try again before any start, a background failure, then Try again from review',
+      should: 'refuse the first, show which day did not start and why, then use the original cutoff',
       actual: [
         early.status,
         failed.start,
         again.status,
         started.start,
+        (await f.readDay(REVIEW_TODAY)).includes('started: 04:00'),
         f.calls.filter((call) => call === 'start').length,
       ],
       expected: [
@@ -427,6 +440,7 @@ test('a start that fails says why, and Try again starts the waiting day', async 
         { ymd: REVIEW_TODAY, weekday: 'Tuesday', status: 'error', message: 'The weather service did not answer.' },
         200,
         { ymd: REVIEW_TODAY, weekday: 'Tuesday', status: 'done' },
+        true,
         1,
       ],
     })

@@ -9,8 +9,9 @@ import * as streaks from '#lib/streaks/mod.ts'
 import { outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
 import { dayFile, readDay, writeDay } from '#shared/nbfs/mod.ts'
+import notebookTimeOf from '#shared/nbfs/notebookTimeOf.ts'
 import { assert, test } from '#test'
-import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { Instant, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { withDayNotebook } from './_testNotebook.ts'
 import DayStart from './start.ts'
 
@@ -96,6 +97,60 @@ test('day:start preserves a prepared plan and reconciles streaks without duplica
       })
     } finally {
       counts.mockRestore()
+      fetch.mockRestore()
+      run.mockRestore()
+    }
+  })
+})
+
+test('day:start saves the effective cutoff for capture times and keeps it through a concurrent page start', async () => {
+  await withDayNotebook(async (notebook) => {
+    const { context, tasks } = notebook
+    const day = new PlainDate('2031-03-16')
+    const yesterday = day.addDays(-1)
+    const timeDir = context.config.DIR_TIME
+    const timezone = 'America/Chicago'
+    const startedAt = new ZonedDateTime({ date: day.ymd, time: '04:00', timezone })
+    await writeDay(
+      DayDocument.createFutureDay(yesterday)
+        .setStarted(new ZonedDateTime({ date: yesterday.ymd, time: '08:00', timezone }))
+        .setTimezone(timezone),
+      timeDir,
+    )
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const run = spyOn(tasks, 'run').mockImplementation(async () => {
+      entered.resolve()
+      await finish.promise
+      return CommandResult.success()
+    })
+    const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(new Response())
+    const input = { ...notebook, args: { day, tz: undefined, journal: false, skipLocation: true } }
+    const automatic = new DayStart().run({ ...input, args: { ...input.args, startedAt } })
+    let fromPage: Promise<CommandResult> | undefined
+    try {
+      await entered.promise
+      fromPage = new DayStart().run({ ...input, args: { ...input.args, ifUnstarted: true } })
+      finish.resolve()
+      const results = await Promise.all([automatic, fromPage])
+      const doc = await readDay(day, timeDir)
+      const filed = (recordedAt: string) => notebookTimeOf(Instant.from(recordedAt), timezone, timeDir).toString()
+      assert({
+        given: 'a background start at 04:00, Start pressed during it, and recordings on either side of the cutoff',
+        should: 'run startup once and use the saved cutoff to file both recordings',
+        actual: [
+          results.map((result) => result.ok),
+          doc.started?.time,
+          doc.timezone,
+          run.mock.calls.map(([command]) => command),
+          filed('2031-03-16T03:59:00-05:00'),
+          filed('2031-03-16T04:00:00-05:00'),
+        ],
+        expected: [[true, true], '04:00', timezone, ['day:meeting:check'], '2031-03-15 27:59', '2031-03-16 04:00'],
+      })
+    } finally {
+      finish.resolve()
+      await Promise.allSettled([automatic, fromPage])
       fetch.mockRestore()
       run.mockRestore()
     }

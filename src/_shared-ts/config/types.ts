@@ -27,7 +27,7 @@ export interface RemindersConfig {
 
 /** Day review, summary refresh, auto-close, meeting expiry, and multi-day catch-up settings. */
 export interface DayReviewConfig {
-  /** Morning review idle threshold in hours; 0 disables the automatic popup (default: 5). */
+  /** Idle hours for automatic day start and the return prompt. Zero disables both. Defaults to 5. */
   idleHours: number
   /** Allow late edits on summarized days and refresh summary.md when files change (default: false). */
   autoRefreshSummaries: boolean

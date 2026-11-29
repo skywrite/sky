@@ -293,6 +293,7 @@ export default async function run() {
 
     const startStarted = performance.now()
     await server.start()
+    dayReview.monitor()
     boot.emit('ok', {
       startMs: Math.round(performance.now() - startStarted),
       port: server.port,

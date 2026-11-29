@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-11-05
+updated: 2026-11-29
 ---
 
 # Days start and close by themselves
@@ -21,24 +21,17 @@ mostly answer for itself: have you slept, and is this day's record done.
 
 The buttons moved onto the day pages on 2026-10-03 (see the day handler's
 docs). That makes the acts findable. This note is the direction past them,
-agreed on 2026-10-03 and parked: not yet. Since 2026-11-05 the morning
-review's prompt starts the waiting day when it shows, which covers the
-first rung for mornings after five idle hours; the rest is still parked.
+agreed on 2026-10-03. Automatic starts run in the service and Day Review opens on return.
 
 ## The shape of the fix
 
 Three rungs, each its own decision.
 
-**The day starts on your first act.** Once the calendar has moved past the
-open day and the person has been away for hours — no web requests, no
-commands, no notebook file changes — the first thing they do runs
-`day:start` for the calendar's day, exactly as a press would, and the page
-says so quietly ("Started Friday at 7:05"). A short gap after midnight
-starts nothing: the open day keeps everything, and the add form asks which
-day a to-do is for ("Thursday or Friday?") instead of guessing. "Hours
-away" is a default, six to begin with, that the person can change. The
-start time still gets written, from the first act, so day lengths and
-summary windows keep their anchor.
+**The day starts after time away.** When the system's date has moved past the open notebook day and the Mac has
+been idle for the configured hours, the service runs `day:start` for the current date.
+It uses the later of that date's midnight and the idle deadline as the effective start time.
+On wake, it can record a cutoff that passed while the Mac was asleep.
+The Day Review dialog can then offer the previous day when the person returns.
 
 **A day closes itself.** The previous day stays open after the next one
 starts; the person's tidying — meeting notes, imports — usually comes
@@ -69,6 +62,7 @@ same page.
 
 ## Rulings so far
 
+- 2026-11-29: the service starts the new day at the idle cutoff once the calendar date has advanced.
 - 2026-10-02: starting a day must not end the previous one. Tidying comes
   first.
 - 2026-10-03: for people new to Sky, starting and ending a day by hand is

@@ -69,8 +69,8 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
     <>
       <Block head="Day review">
         <Row
-          label="Review after time away"
-          sub="When you return after this many idle hours and the calendar has moved past your notebook day, Sky opens its review. Start and End stay manual. Set 0 to turn the popup off."
+          label="Start the day after time away"
+          sub="Once the calendar has moved past your notebook day and these idle hours have elapsed, Sky starts the new day. Day Review opens when you return. Set 0 to turn off both."
           last
         >
           <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>

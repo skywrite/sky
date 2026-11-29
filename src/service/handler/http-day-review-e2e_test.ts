@@ -10,7 +10,7 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 
 test(
   {
-    name: 'morning review resumes real saved choices on desktop and phone, starting the waiting day once and ending none',
+    name: 'Today follows the background start and morning review resumes saved choices on desktop and phone',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 120000,
   },
@@ -51,10 +51,22 @@ test(
       page.setDefaultTimeout(15000)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await f.idle.sample(0, 0, REVIEW_DAY, REVIEW_DAY, 5)
-      await f.idle.sample(6 * 3_600_000, 0, REVIEW_DAY, REVIEW_TODAY, 5)
       await page.goto(origin)
       const dialog = page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` })
+      await page.waitForFunction(() => document.title === 'sky · Monday, June 17, 2030 · Day record')
+      await f.startWhileAway()
+      await f.waitFor((view) => view.start?.status === 'done')
+      await page.waitForFunction(() => document.title === 'sky · Tuesday, June 18, 2030 · Day record', undefined, {
+        timeout: 25000,
+      })
+      assert({
+        given: 'Today open while the machine is idle',
+        should: 'move Today and its title before showing a review',
+        actual: await dialog.count(),
+        expected: 0,
+      })
+      await f.returnFromIdle()
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await dialog.waitFor()
       await dialog.getByRole('heading', { name: 'Did you do these?' }).waitFor()
       const shots = env.get('SKY_REVIEW_SCREENSHOTS')
@@ -174,7 +186,7 @@ test(
       await dialog.getByRole('button', { name: 'Read summary' }).waitFor()
       assert({
         given: 'completed review reopened from the original day',
-        should: 'preserve choices and run one summary, with only the prompt’s start and no end',
+        should: 'preserve choices, the single background start, and one summary',
         actual: [
           await dialog.getByRole('button', { name: / to today/ }).count(),
           f.calls.filter((c) => ['start', 'end', 'summary'].includes(c)),
@@ -256,8 +268,8 @@ test(
           dialog: page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` }),
         }
       }
-      await f.idle.sample(0, 0, REVIEW_DAY, REVIEW_DAY, 5)
-      await f.idle.sample(6 * 3_600_000, 0, REVIEW_DAY, REVIEW_TODAY, 5)
+      await f.startWhileAway()
+      await f.returnFromIdle()
       const first = await tab()
       await first.dialog.waitFor()
       const second = await tab()

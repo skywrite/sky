@@ -8,6 +8,7 @@ import {
   reviewItemStep,
   type ReviewItem,
   type ReviewJob,
+  type ReviewPromptStatus,
   type ReviewStart,
   type ReviewStep,
   type ReviewView,
@@ -38,8 +39,9 @@ export async function reviewRequest<T>(route: string, body?: unknown): Promise<T
 }
 
 /** Every tab shows the return prompt until the person acts on it in one of them. */
-export function useReviewPrompt(): [string | null, (day: string) => void] {
+export function useReviewPrompt() {
   const [pending, setPending] = useState<string | null>(null)
+  const [startedDay, setStartedDay] = useState<string>()
   const [dismissed, setDismissed] = useState<string | null>(null)
   useEffect(() => {
     let alive = true,
@@ -48,8 +50,11 @@ export function useReviewPrompt(): [string | null, (day: string) => void] {
       if (checking || document.visibilityState !== 'visible') return
       checking = true
       try {
-        const status = await reviewRequest<{ pending: string | null }>('status')
-        if (alive) setPending(status.pending)
+        const fresh = await reviewRequest<ReviewPromptStatus>('status')
+        if (alive) {
+          setPending(fresh.pending)
+          setStartedDay(fresh.startedDay)
+        }
       } catch {
         /* A disconnected service must not interrupt another screen. */
       } finally {
@@ -69,7 +74,7 @@ export function useReviewPrompt(): [string | null, (day: string) => void] {
       document.removeEventListener('visibilitychange', check)
     }
   }, [])
-  return [pending === dismissed ? null : pending, setDismissed]
+  return { promptDay: pending === dismissed ? null : pending, dismissPrompt: setDismissed, startedDay }
 }
 
 const JOB_LABELS: Partial<Record<ReviewJob['status'], string>> = {
@@ -117,7 +122,7 @@ function Job({
   )
 }
 
-/** The prompt starts the waiting day as it shows, so the dialog says that it did, or why it could not. */
+/** Report the background day start and let the person retry a failure. */
 function StartLine({ start, busy, retry }: { start: ReviewStart; busy: boolean; retry: () => void }) {
   if (start.status === 'error')
     return (
@@ -231,11 +236,6 @@ export function DayReviewDialog({
   useEffect(() => {
     if (view?.step) heading.current?.focus()
   }, [view?.step])
-  const startStatus = view?.start?.status
-  useEffect(() => {
-    // The new day has begun: the shell re-reads today, the week and the clock.
-    if (startStatus === 'done') onChanged()
-  }, [startStatus])
   useEffect(() => {
     let alive = true
     const read = async (open: boolean) => {

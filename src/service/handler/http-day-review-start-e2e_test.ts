@@ -10,13 +10,13 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 
 test(
   {
-    name: 'the morning review starts the waiting day as it shows, and says why when it cannot',
+    name: 'the morning review reports a background start failure and can retry the original cutoff',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 120000,
   },
   async () => {
     const f = await reviewFixture()
-    // The first start fails the way day:start does without a network; Try again runs the fixture's own.
+    // The background start fails without a network. Try again runs the fixture's own start.
     const commands = f.dayOptions.commands!
     const startDay = commands.startDay
     commands.startDay = async () => {
@@ -59,8 +59,9 @@ test(
       page.on('pageerror', (error) => errors.push(error.message))
       const shots = env.get('SKY_REVIEW_SCREENSHOTS')
       if (shots) await mkdir(shots, { recursive: true })
-      await f.idle.sample(0, 0, REVIEW_DAY, REVIEW_DAY, 5)
-      await f.idle.sample(6 * 3_600_000, 0, REVIEW_DAY, REVIEW_TODAY, 5)
+      await f.startWhileAway()
+      await f.waitFor((view) => view.start?.status === 'error')
+      await f.returnFromIdle()
       await page.goto(origin)
       const dialog = page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` })
       await dialog.waitFor()
@@ -68,7 +69,7 @@ test(
       await failure.waitFor()
       if (shots) await page.screenshot({ path: path.join(shots, 'start-failed.png') })
       assert({
-        given: 'the return prompt showing while day:start fails',
+        given: 'the return prompt showing after the background start failed',
         should: 'name the day that did not start, say why, and offer Try again',
         actual: [
           (await failure.textContent())?.includes('Sky couldn’t start Tuesday: The weather service did not answer.'),
@@ -89,14 +90,15 @@ test(
       }
       assert({
         given: 'Try again',
-        should: 'start the waiting day once, say so, and keep the review where it was',
+        should: 'start once at the saved cutoff, say so, and keep the review where it was',
         actual: [
           f.calls.filter((call) => call === 'start').length,
+          (await f.readDay(REVIEW_TODAY)).includes('started: 04:00'),
           await dialog.getByRole('alert').count(),
           await dialog.getByRole('heading', { name: 'Did you do these?' }).count(),
           errors,
         ],
-        expected: [1, 0, 1, []],
+        expected: [1, true, 0, 1, []],
       })
     } finally {
       await browser?.close()

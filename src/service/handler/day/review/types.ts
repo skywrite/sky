@@ -33,7 +33,7 @@ export interface ReviewJob {
   message?: string
 }
 
-/** The waiting day the return prompt starts as it shows; `message` says why it did not start. */
+/** The automatic start after an idle gap, with the failure reason when it could not finish. */
 export interface ReviewStart {
   ymd: string
   /** Monday … Sunday */
@@ -62,7 +62,7 @@ export interface ReviewView extends ReviewState {
   summarized: boolean
   summaryHref: string | null
   chats: ReviewChat[]
-  /** The day this review's return prompt started, or null when it started none. */
+  /** The automatic start that followed this notebook day. */
   start: ReviewStart | null
 }
 
@@ -75,9 +75,17 @@ export interface ReviewChat {
   busy: boolean
 }
 
+export interface ReviewPromptStatus {
+  pending: string | null
+  supported: boolean
+  startedDay?: string
+}
+
 export interface ReviewRuntime {
-  status(): Promise<{ pending: string | null; supported: boolean }>
+  status(): Promise<ReviewPromptStatus>
   acknowledge(day: string): Promise<void>
+  startStatus?(day: string): Promise<ReviewStart | null>
+  startAgain?(day: string): Promise<void>
   /** Every installed recap in display order, `saved` when the day has its file; `id` is the app, run as `recap:<id>`. */
   recaps(day: string): Promise<{ id: string; title: string; saved: boolean }[]>
   /** Runs one recap; a message says why no file came of it. */

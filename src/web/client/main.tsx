@@ -162,7 +162,7 @@ function Canvas() {
     go(`${path}${query.size ? `?${query}` : ''}`, true)
   }
   // The address holds a review the person opened or acted in; until then the prompt shows it in every tab.
-  const [promptDay, dismissPrompt] = useReviewPrompt()
+  const { promptDay, dismissPrompt, startedDay } = useReviewPrompt()
   const shownReview = reviewDay ?? promptDay
   const sidebarExperiments = useSettingsBoot()
   const moreGroups = moreDestinations(sidebarExperiments)
@@ -252,12 +252,15 @@ function Canvas() {
   const clock = useClockNow()
   // This week, for the sidebar: the day waiting to start, and whether next week has a plan.
   const { view: thisWeek, reload: reloadWeek } = useWeek('')
-  // A day started or reviewed from a page: the week's dot, the clock, and today all follow.
-  const dayChanged = () => {
+  // A start or review updates Today, the week's dot, and the clock.
+  const dayChanged = useCallback(() => {
     setDayStarts((count) => count + 1)
     reloadWeek()
     clockChanged()
-  }
+  }, [reloadWeek])
+  useEffect(() => {
+    if (startedDay) dayChanged()
+  }, [dayChanged, startedDay])
   const [chatNotices, setChatNotices] = useState<ChatCloseNotice[]>([])
   const dismissChatNotice = useCallback((id: string) => setChatNotices((prev) => prev.filter((n) => n.id !== id)), [])
   const importRows = imports.filter((j) => j.state !== 'cancelled')

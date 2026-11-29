@@ -9,12 +9,23 @@ import { loadSkyConfig } from '#shared/config/loader.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { dayDir, fetchNow } from '#shared/nbfs/mod.ts'
 import { Instant, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import currentTimezoneIANA from '#universal/dates/timezones/currentTimezoneIANA.ts'
 import { ReviewIdle } from './idle.ts'
 import { installedRecaps } from './recaps.ts'
 import type { ReviewRuntime } from './types.ts'
 
-export function createReviewRuntime(config: typeof ConfigModule, env: Record<string, string>): ReviewRuntime {
-  const idle = new ReviewIdle(path.join(config.DIR_USER_DATA, 'state/day-review'))
+export function createReviewRuntime(
+  config: typeof ConfigModule,
+  env: Record<string, string>,
+): ReviewRuntime & { monitor(): void } {
+  const run = async (command: string, args: Record<string, unknown>, signal?: AbortSignal) => {
+    const tasks = new CommandService(CommandContext.server(config, env))
+    const result = await (signal ? tasks.withSignal(signal) : tasks).run(command, args)
+    if (result.status !== 'success') throw new Error(result.message ?? `${command} did not finish.`)
+  }
+  const idle = new ReviewIdle(path.join(config.DIR_USER_DATA, 'state/day-review'), (startedAt) =>
+    run('day:start', { day: startedAt.plainDateTime.plainDate, startedAt }),
+  )
   let sampling = false
   const sample = async () => {
     if (sampling) return
@@ -27,14 +38,14 @@ export function createReviewRuntime(config: typeof ConfigModule, env: Record<str
         getDarwinWakeMs(),
         fetchNow({ timeDir: config.DIR_TIME }).catch(() => null),
       ])
-      const back = await idle.sample(
+      const back = await idle.sample({
         now,
         idleMs,
-        clock?.plainDateTime.date ?? null,
-        PlainDate.today().ymd,
-        loadSkyConfig().dayReview?.idleHours ?? 5,
+        notebookDay: clock?.date ?? null,
+        timezone: currentTimezoneIANA(),
+        hours: loadSkyConfig().dayReview?.idleHours ?? 5,
         wokeAt,
-      )
+      })
       // One line a morning: what the check measured, for the day a prompt is missed or unexpected.
       if (back) {
         const hours = (back.awayMs / 3_600_000).toFixed(1)
@@ -48,21 +59,24 @@ export function createReviewRuntime(config: typeof ConfigModule, env: Record<str
       sampling = false
     }
   }
-  void sample()
-  setInterval(() => {
-    void sample()
-  }, 30_000).unref()
-  const run = async (command: string, args: Record<string, unknown>, signal?: AbortSignal) => {
-    const tasks = new CommandService(CommandContext.server(config, env))
-    const result = await (signal ? tasks.withSignal(signal) : tasks).run(command, args)
-    if (result.status !== 'success') throw new Error(result.message ?? `${command} did not finish.`)
-  }
   return {
+    monitor() {
+      void sample()
+      setInterval(() => {
+        void sample()
+      }, 30_000).unref()
+    },
     status: async () => ({
       ...(await idle.status()),
       ...(loadSkyConfig().dayReview?.idleHours === 0 ? { pending: null } : {}),
     }),
     acknowledge: (day) => idle.acknowledge(day),
+    startStatus: (day) => idle.startStatus(day),
+    startAgain: (day) => {
+      if (loadSkyConfig().dayReview?.idleHours === 0)
+        throw new Error('Automatic day start is off. Use Start on the day page.')
+      return idle.startAgain(day)
+    },
     recaps: async (ymd) => {
       const day = new PlainDate(ymd)
       return Promise.all(

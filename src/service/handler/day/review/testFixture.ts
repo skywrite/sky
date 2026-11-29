@@ -1,9 +1,10 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { ensureDay } from '#lib/nbfs/mod.ts'
 import { TrackingStore } from '#lib/tracking/store.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
-import { dayDir, dayFile } from '#shared/nbfs/mod.ts'
-import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { dayDir, dayFile, readDay, writeDay } from '#shared/nbfs/mod.ts'
+import { calendarDayStart, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { holding } from '../../../activity.ts'
 import type { ThreadSummary } from '../../chat/mod.ts'
 import { StreaksStore } from '../../streaks/store.ts'
@@ -14,6 +15,10 @@ import type { ReviewRuntime, ReviewView } from './types.ts'
 
 export const REVIEW_DAY = '2030-06-17'
 export const REVIEW_TODAY = '2030-06-18'
+const TIMEZONE = 'America/Chicago'
+const HOUR = 3_600_000
+const MIDNIGHT = calendarDayStart(REVIEW_TODAY, TIMEZONE)
+
 export async function reviewFixture(options: { reminderRollover?: boolean } = {}) {
   const reminderRollover = options.reminderRollover ?? true
   const root = await makeTempDir({ prefix: 'sky-review-test-' })
@@ -82,8 +87,39 @@ tz: America/Chicago
     end: null,
     markdown: '',
   })
-  const idle = new ReviewIdle(stateDir)
   const calls: string[] = []
+  let notebookDay = REVIEW_DAY
+  const now = () =>
+    new ZonedDateTime({ date: notebookDay, time: notebookDay === REVIEW_DAY ? '32:00' : '08:00', timezone: TIMEZONE })
+  const dayOptions: DayRoutesOptions = {
+    timeDir,
+    markdownBaseDir: root,
+    today: () => new PlainDate(notebookDay),
+    planningToday: () => new PlainDate(REVIEW_TODAY),
+    now,
+    ownerNames: [],
+    commands: {
+      startDay: async () => {
+        calls.push('start')
+      },
+    },
+    files: { userDataDir: path.join(root, '.state'), timeDir, markdownBaseDir: root },
+  }
+  const idle = new ReviewIdle(stateDir, async (when) => {
+    const day = when.plainDateTime.plainDate
+    await dayOptions.commands!.startDay(day)
+    await ensureDay(day, timeDir)
+    const doc = await readDay(day, timeDir)
+    await writeDay(doc.setStarted(when).setTimezone(when.timezone), timeDir)
+    notebookDay = day.ymd
+  })
+  const sampleIdle = (offset: number, idleMs: number) =>
+    idle.sample({ now: MIDNIGHT + offset, idleMs, notebookDay, timezone: TIMEZONE, hours: 5 })
+  const startWhileAway = async () => {
+    await sampleIdle(-HOUR, 0)
+    await sampleIdle(6 * HOUR, 7 * HOUR)
+  }
+  const returnFromIdle = () => sampleIdle(8 * HOUR, 0)
   const chats: ThreadSummary[] = ['Atlas planning', 'Widget questions'].map((title, index) => ({
     id: `ongoing-${index}`,
     title,
@@ -102,6 +138,8 @@ tz: America/Chicago
   const runtime: ReviewRuntime = {
     status: () => idle.status(),
     acknowledge: (day) => idle.acknowledge(day),
+    startStatus: (day) => idle.startStatus(day),
+    startAgain: (day) => idle.startAgain(day),
     recaps: async () =>
       ['slack', 'github', 'codex', 'claude-code'].map((id) => ({ id, title: `${id} recap`, saved: true })),
     recap: async (id) => {
@@ -115,21 +153,6 @@ tz: America/Chicago
         '---\nsummary: A focused day\n---\n\n# Daily Summary\n\nAtlas planning moved forward.\n',
       )
     },
-  }
-  const now = () => new ZonedDateTime({ date: REVIEW_DAY, time: '32:00', timezone: 'America/Chicago' })
-  const dayOptions: DayRoutesOptions = {
-    timeDir,
-    markdownBaseDir: root,
-    today: () => new PlainDate(REVIEW_DAY),
-    planningToday: () => new PlainDate(REVIEW_TODAY),
-    now,
-    ownerNames: [],
-    commands: {
-      startDay: async () => {
-        calls.push('start')
-      },
-    },
-    files: { userDataDir: path.join(root, '.state'), timeDir, markdownBaseDir: root },
   }
   const dayRoutes = createDayRoutes(dayOptions)
   const makeRoutes = () =>
@@ -192,7 +215,8 @@ tz: America/Chicago
     calls,
     chats,
     runtime,
-    idle,
+    startWhileAway,
+    returnFromIdle,
     app,
     makeRoutes,
     dayOptions,
@@ -205,7 +229,12 @@ tz: America/Chicago
     readDay: (ymd: string) => readFile(file(ymd), 'utf8'),
     // The review keeps working after a request answers, so its state directory has to outlive that work.
     dispose: async () => {
-      for (let attempt = 0; attempt < 500 && holding().includes('reviewing a day'); attempt++) await Bun.sleep(10)
+      for (
+        let attempt = 0;
+        attempt < 500 && holding().some((reason) => reason === 'reviewing a day' || reason === 'starting the day');
+        attempt++
+      )
+        await Bun.sleep(10)
       await rm(root, { recursive: true, force: true })
     },
   }

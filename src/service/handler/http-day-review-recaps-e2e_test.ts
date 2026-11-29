@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { chromium } from 'playwright'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { reviewFixture, REVIEW_DAY, REVIEW_TODAY } from './day/review/testFixture.ts'
+import { reviewFixture, REVIEW_DAY } from './day/review/testFixture.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 
 test(
@@ -61,8 +61,8 @@ test(
       page.setDefaultTimeout(15000)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await f.idle.sample(0, 0, REVIEW_DAY, REVIEW_DAY, 5)
-      await f.idle.sample(6 * 3_600_000, 0, REVIEW_DAY, REVIEW_TODAY, 5)
+      await f.startWhileAway()
+      await f.returnFromIdle()
       await page.goto(origin)
       const dialog = page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` })
       await dialog.waitFor()
