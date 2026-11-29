@@ -36,6 +36,7 @@ import { OutboxMain } from './outbox/outbox.tsx'
 import { outboxItemOf, outboxLegacyItemPath } from './outbox/outboxRoutes.ts'
 import { PeopleMain, peopleRouteOf } from './people/people.tsx'
 import { PlacesMain, placesRouteOf } from './places/places.tsx'
+import { ProjectsPage } from './projects/ProjectsPage.tsx'
 import { RecurringMain } from './recurring/RecurringMain.tsx'
 import { ResponseScoreMain } from './responseScore/ResponseScoreMain.tsx'
 import { isResponseScorePath } from './responseScore/routes.ts'
@@ -178,6 +179,7 @@ function Canvas() {
   const settingsHome = narrow && (path === '/settings' || path === '/settings/')
   const peopleRoute = peopleRouteOf(path)
   const placesRoute = placesRouteOf(path)
+  const isProjects = path === '/projects' || path === '/projects/'
   const isRecurring = path === '/recurring'
   // /extensions/<author>/<slug> is an extension's own page.
   const extensionPage = extensionRouteOf(path)
@@ -288,6 +290,7 @@ function Canvas() {
     !isSettings &&
     !peopleRoute &&
     placesRoute === null &&
+    !isProjects &&
     !isRecurring &&
     extensionPage === null &&
     !isClock &&
@@ -345,7 +348,9 @@ function Canvas() {
                 ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
                 : isClock
                   ? 'sky · Clock'
-                  : 'sky'
+                  : isProjects
+                    ? 'sky · Projects'
+                    : 'sky'
   }, [
     settingsHome,
     threadId,
@@ -359,6 +364,7 @@ function Canvas() {
     isOutbox,
     peopleRoute,
     placesRoute,
+    isProjects,
     isRecurring,
     isFuture,
     isTracking,
@@ -776,6 +782,8 @@ function Canvas() {
             onOpen={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
             onNew={() => navigate('/automations/new')}
           />
+        ) : isProjects ? (
+          <ProjectsPage />
         ) : isRecurring ? (
           <RecurringMain search={search} navigate={navigate} />
         ) : peopleRoute ? (

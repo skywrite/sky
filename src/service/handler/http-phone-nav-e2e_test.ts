@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
@@ -43,7 +43,7 @@ test(
     app.get('/settings/_api/writing-voice/edits', (c) => c.json({ edits: [] }))
     app.route(
       '/',
-      createTestHttpApp([root], {
+      createTestHttpApp([path.join(root, 'time'), path.join(root, 'projects')], {
         chat: {
           timeDir: path.join(root, 'time'),
           settings: {
@@ -130,6 +130,27 @@ test(
         ],
         expected: [true, true, false],
       })
+
+      await page.goto(`${base}/projects`)
+      await page.getByRole('heading', { name: 'No open projects' }).waitFor()
+      await capture('empty-projects')
+      const emptyTitle = await page.title()
+      await mkdir(path.join(root, 'projects/open/Atlas'), { recursive: true })
+      await writeFile(path.join(root, 'projects/open/Atlas/Brief.md'), '# Atlas brief\n')
+      await page.goto(`${base}/projects/`)
+      const atlas = page.getByRole('link', { name: 'Atlas', exact: true })
+      await atlas.click()
+      await page.waitForFunction(() => document.title === 'sky · Atlas')
+      await page.goBack()
+      await atlas.waitFor()
+      assert({
+        given: 'an empty notebook and then an open project folder',
+        should: 'name Projects on entry and on Back, and open the folder in Explorer',
+        actual: [emptyTitle, await page.title(), await atlas.getAttribute('href')],
+        expected: ['sky · Projects', 'sky · Projects', '/explorer/projects/open/Atlas'],
+      })
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Atlas')
 
       // 2. A phone: the bar replaces the sidebar, and search waits behind its button.
       await page.setViewportSize({ width: 390, height: 844 })

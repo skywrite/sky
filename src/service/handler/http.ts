@@ -810,6 +810,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     return c.html(renderAppHtml('sky'))
   })
 
+  app.on('GET', ['/projects', '/projects/'], (c) => c.html(renderAppHtml('sky · Projects')))
   app.get('/places', (c) => c.html(renderAppHtml('sky · Places')))
   app.get('/recurring', (c) => c.html(renderAppHtml('sky · Recurring')))
   app.get('/places/*', (c) =>
