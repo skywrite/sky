@@ -8,7 +8,7 @@ import colors from 'picocolors'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModelFor, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { cachedInstructions } from '#shared/ai/promptCache.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
@@ -140,11 +140,11 @@ export default class AIContextSelectorTask extends Command {
 
 Write the GraphQL query to gather context for answering this question.`
 
-    // Query generation runs on the balanced role (Sonnet-tier): it matches Opus
-    // on query quality at lower cost/latency for this task (eval 2026-06-13 on
-    // Sonnet 4.6; role now points at Sonnet 5.5).
+    // Query generation runs on Sol Ultrafast at low effort: a capture on a voice
+    // call waits on it, and the owner moved it off the balanced role (Sonnet),
+    // which had matched Opus on query quality here (eval 2026-06-13).
     const result = await generateText({
-      ...aiModel('balanced'),
+      ...aiModelFor(SOL_ULTRAFAST_LOW),
       instructions: cachedInstructions(systemPrompt),
       prompt: userPrompt,
     })
@@ -172,7 +172,7 @@ Write the GraphQL query to gather context for answering this question.`
       })
 
       const repair = await generateText({
-        ...aiModel('balanced'),
+        ...aiModelFor(SOL_ULTRAFAST_LOW),
         instructions: cachedInstructions(systemPrompt),
         prompt: `${userPrompt}
 

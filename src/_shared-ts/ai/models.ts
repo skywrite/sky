@@ -394,3 +394,18 @@ export function getProfile(name: string, config = readSkyConfigFile()?.parsed.ai
 export function aiModelByProfile(name: string, overrides?: ModelOverrides): ResolvedModel {
   return resolveProfile(getProfile(name), overrides)
 }
+
+/** What a call site asks for: a role, which the owner's config can repoint, or a fixed profile at an effort. */
+export type ModelChoice = Role | { profile: ProfileName; effort?: EffortOverride }
+
+/** Resolve a ModelChoice: a role through the owner's config, a profile as named. */
+export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): ResolvedModel {
+  if (typeof choice === 'string') return aiModel(choice, overrides)
+  return aiModelByProfile(choice.profile, choice.effort ? { ...overrides, effort: choice.effort } : overrides)
+}
+
+/**
+ * Sol on its Ultrafast tier at low effort. The owner moved what a voice call reaches off the balanced role (Sonnet)
+ * onto it: the notebook query a capture drafts, rel selection, and what a chat's save reads.
+ */
+export const SOL_ULTRAFAST_LOW: ModelChoice = { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'low' }
