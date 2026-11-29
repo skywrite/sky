@@ -275,17 +275,23 @@ test(
         await writer.click()
         await page.keyboard.insertText('Recovered writing matters.')
         await page.getByRole('status').filter({ hasText: 'Not saved' }).waitFor()
-        await page.reload()
-        await page.waitForFunction(() =>
-          document.querySelector('.sky-wysiwyg')?.textContent?.includes('Recovered writing matters.'),
+        await page.route('**/answers/q1', (route) =>
+          route.fulfill({ status: 503, json: { message: 'Could not read this answer.' } }),
         )
-        await page.getByRole('status').filter({ hasText: 'Not saved' }).waitFor()
+        await page.reload()
+        await page.getByRole('alert').filter({ hasText: 'Could not read this answer.' }).waitFor()
         await page.unroute('**/answers/q1')
         await page.getByRole('button', { name: 'Retry', exact: true }).click()
-        await page.waitForFunction(async (url) => {
-          const answer = await (await fetch(url)).json()
-          return answer.content.includes('Recovered writing matters.')
-        }, answerApi)
+        await page
+          .getByRole('status')
+          .filter({ hasText: /^Saved$/ })
+          .waitFor()
+        assert({
+          given: 'Retry after both a save failure and a reload that could not read the file',
+          should: 'recover the original local draft and save it to the same answer',
+          actual: (await (await page.request.get(answerApi)).json()).content.trim(),
+          expected: 'Recovered writing matters.',
+        })
         const view = (await (await page.request.get(`${origin}/journal/_api/${DAY.ymd}`)).json()) as JournalView
         const root = file.slice(0, file.lastIndexOf('/time/'))
         const healthFile = path.join(root, view.session!.topics[0].file!)
@@ -302,10 +308,10 @@ test(
           expected: true,
         })
         await page.getByRole('button', { name: 'Replace saved answer with mine', exact: true }).click()
-        await page.waitForFunction(async (url) => {
-          const answer = await (await fetch(url)).json()
-          return answer.content.includes('More local writing.')
-        }, answerApi)
+        await page
+          .getByRole('status')
+          .filter({ hasText: /^Saved$/ })
+          .waitFor()
         const replaced = await readFile(healthFile, 'utf8')
         await writeFile(healthFile, replaced.replace('More local writing.', 'A refreshed passage.'))
         await page.waitForFunction(() =>

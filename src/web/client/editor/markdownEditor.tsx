@@ -86,7 +86,10 @@ export function MarkdownEditor({
   const editor = useRef<EditorHandle | null>(null)
   const callbacks = useRef({ onReady })
   callbacks.current = { onReady }
-  const controls = useRef<{ save(force?: boolean): Promise<boolean>; reload(): Promise<void> } | null>(null)
+  const controls = useRef<{
+    save(force?: boolean): Promise<boolean>
+    load(discardDraft?: boolean): Promise<void>
+  } | null>(null)
   const [status, setStatus] = useState('Opening…')
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
@@ -99,6 +102,7 @@ export function MarkdownEditor({
     let blocked = false
     let saving: Promise<boolean> | null = null
     let timer: number | undefined
+    let lastDraft: string | null = null
     const key = `sky:writing:${draftKey}`
     const report = (message: string) => {
       if (alive) setStatus(message)
@@ -110,8 +114,14 @@ export function MarkdownEditor({
     const remember = () => {
       if (!current) return
       try {
-        if (dirty()) localStorage.setItem(key, JSON.stringify(current))
-        else localStorage.removeItem(key)
+        if (dirty()) {
+          lastDraft = JSON.stringify(current)
+          localStorage.setItem(key, lastDraft)
+        } else if (lastDraft !== null) {
+          // An older save acknowledgement must not clear a newer draft from another mount or tab.
+          if (localStorage.getItem(key) === lastDraft) localStorage.removeItem(key)
+          lastDraft = null
+        }
       } catch {
         problem('This browser cannot keep a recovery draft. Keep this page open until your answer is saved.')
       }
@@ -184,30 +194,15 @@ export function MarkdownEditor({
         saving = null
       }
     }
-    const reload = async () => {
-      try {
-        const saved = await request(apiPath)
-        if (!alive) return
-        current = { ...saved, base: saved.content }
-        blocked = false
-        setConflict(false)
-        setError('')
-        remember()
-        mount(saved.content)
-        report(saved.content ? 'Saved' : 'Ready to write')
-      } catch (cause) {
-        problem(cause instanceof Error ? cause.message : 'Could not load your answer.')
-      }
-    }
-    controls.current = { save, reload }
-    void (async () => {
+    const load = async (discardDraft = false) => {
       try {
         const saved = await request(apiPath)
         if (!alive) return
         let draft: Draft | null = null
         try {
-          const raw = localStorage.getItem(key)
+          const raw = !discardDraft && localStorage.getItem(key)
           if (raw) {
+            lastDraft = raw
             const value = JSON.parse(raw) as Draft
             if (
               typeof value.content === 'string' &&
@@ -219,13 +214,18 @@ export function MarkdownEditor({
         } catch {
           /* The saved file remains usable if browser storage is unavailable. */
         }
-        current = draft && draft.content !== saved.content ? draft : { ...saved, base: saved.content }
-        if (draft && dirty() && draft.version !== saved.version) {
-          blocked = true
-          setConflict(true)
+        current =
+          draft && draft.content !== draft.base && draft.content !== saved.content
+            ? draft
+            : { ...saved, base: saved.content }
+        blocked = Boolean(draft && dirty() && draft.version !== saved.version)
+        setConflict(blocked)
+        setError('')
+        if (blocked) {
           setSavedElsewhere(saved.content)
           problem('Your recovered draft and the saved answer differ. Choose which version to keep.')
         }
+        remember()
         mount(current.content)
         report(blocked ? 'Not saved' : dirty() ? 'Draft recovered' : saved.content ? 'Saved' : 'Ready to write')
         callbacks.current.onReady({ flush: () => save() })
@@ -234,7 +234,9 @@ export function MarkdownEditor({
         problem(cause instanceof Error ? cause.message : 'Could not open this answer.')
         report('Could not open')
       }
-    })()
+    }
+    controls.current = { save, load }
+    void load()
     const poll = window.setInterval(() => {
       if (!alive || !current || saving || blocked || dirty()) return
       const before = current
@@ -285,18 +287,13 @@ export function MarkdownEditor({
                 <pre>{savedElsewhere || '(Empty answer)'}</pre>
               </details>
               <Button onClick={() => void controls.current?.save(true)}>Replace saved answer with mine</Button>
-              <Button onClick={() => void controls.current?.reload()}>Discard my draft and load saved answer</Button>
+              <Button onClick={() => void controls.current?.load(true)}>Discard my draft and load saved answer</Button>
             </>
           ) : (
             <Button
               onClick={() => {
                 if (editor.current) void controls.current?.save()
-                else
-                  void controls.current
-                    ?.reload()
-                    .then(() =>
-                      callbacks.current.onReady({ flush: () => controls.current?.save() ?? Promise.resolve(false) }),
-                    )
+                else void controls.current?.load()
               }}
             >
               Retry
