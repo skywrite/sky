@@ -341,6 +341,10 @@ export async function openEditor(page: Page, origin: string, relativePath = 'not
   await page.waitForSelector(ROOT)
 }
 
+export function openDocumentMenu(page: Page) {
+  return page.locator('.sky-doc-column > .sky-head').getByRole('button', { name: 'More', exact: true }).click()
+}
+
 /** Puts a collapsed caret at a character offset of a leaf block — hidden syntax counts. */
 export async function placeCaret(page: Page, selector: string, offset: number) {
   await page.evaluate(

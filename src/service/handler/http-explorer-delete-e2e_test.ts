@@ -3,7 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { openEditor, placeCaret, ROOT, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { openDocumentMenu, openEditor, placeCaret, ROOT, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY_DIR = 'time/2026/W05/01-28'
 const ROADMAP = `${DAY_DIR}/notes/09-15_Roadmap.md`
@@ -47,7 +47,7 @@ test(
         await page.goto(`${origin}/explorer/${relativePath}`)
         await page.getByRole('heading', { name: 'Roadmap', exact: true }).waitFor()
         await page.locator('.sky-tree-row[data-active="true"]').waitFor()
-        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await openDocumentMenu(page)
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).waitFor()
         await shot('explorer-delete-menu')
         const removed = page.waitForResponse(
@@ -160,7 +160,7 @@ for (const doneFirst of [false, true]) {
             await started.promise
             await page.keyboard.type(' Latest edit.')
             if (doneFirst) await page.getByRole('button', { name: 'Done', exact: true }).click()
-            await page.getByRole('button', { name: 'More', exact: true }).click()
+            await openDocumentMenu(page)
             await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
             await page.locator('.sky-main[inert]').waitFor()
             assert({
@@ -234,7 +234,7 @@ test(
         await openEditor(page, origin, ROADMAP)
         await placeCaret(page, `${ROOT} p`, 6)
         await page.keyboard.type(' Keep these edits.')
-        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await openDocumentMenu(page)
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
         await page.locator('.sky-doc-undo[data-failed="true"]').waitFor()
         assert({
@@ -254,7 +254,7 @@ test(
           ],
         })
         failSave = false
-        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await openDocumentMenu(page)
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
         await page.locator('.sky-dir').waitFor()
         await page.getByRole('button', { name: 'Undo', exact: true }).click()
@@ -298,7 +298,7 @@ test(
           actual: await page.title(),
           expected: 'sky · Atlas review',
         })
-        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await openDocumentMenu(page)
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
         await page.waitForURL(`${origin}/2026-01-28`)
         await page.getByRole('button', { name: 'Undo', exact: true }).waitFor()

@@ -2,6 +2,7 @@ import { assert, test } from '#test'
 import {
   caretOffset,
   leafTexts,
+  openDocumentMenu,
   openEditor,
   placeCaret,
   readMarkdownFromDisk,
@@ -283,7 +284,7 @@ test({ name: 'FEN-1 a document reads with the colors it is edited with', timeout
       await page.goto(`${origin}/explorer/notes/preview.md`)
       await page.waitForSelector('.sky-doc-body pre code .hljs-string')
       // The page re-renders for many reasons — a text-size change is one — and the color must survive it.
-      await page.getByLabel('More').click()
+      await openDocumentMenu(page)
       await page.getByRole('menuitem', { name: 'Larger' }).click()
       await page.getByRole('menuitem', { name: 'Default size' }).click()
       await page.keyboard.press('Escape')

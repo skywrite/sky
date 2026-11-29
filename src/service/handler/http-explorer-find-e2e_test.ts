@@ -1,5 +1,6 @@
 import { assert, test } from '#test'
 import {
+  openDocumentMenu,
   openEditor,
   readMarkdownFromDisk,
   ROOT,
@@ -97,7 +98,7 @@ test(
       async ({ page, origin, errors }) => {
         await page.goto(`${origin}/explorer/notes/preview.md`)
         await page.getByRole('heading', { name: 'Atlas launch plan' }).waitFor()
-        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await openDocumentMenu(page)
         await page.getByRole('menuitem', { name: 'Find and replace…' }).click()
         await page.getByRole('textbox', { name: 'Find in this file' }).fill('press note')
         await waitForSettle(page)
