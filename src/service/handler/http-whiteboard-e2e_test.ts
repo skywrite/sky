@@ -55,7 +55,9 @@ test(
         await page.goto(`${origin}/${DAY.ymd}`)
 
         // Open Whiteboard from the sidebar utility footer.
-        const footerLink = page.getByRole('group', { name: 'Tools' }).getByRole('link', { name: 'Whiteboard' })
+        const footerLink = page
+          .getByRole('group', { name: 'Sidebar shortcuts' })
+          .getByRole('link', { name: 'Whiteboard' })
         await footerLink.click()
         await page.waitForSelector('.sky-wb-rich')
         const richTitle = await page.title()

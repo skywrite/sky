@@ -820,7 +820,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   )
 
   for (const root of ['/people', '/orgs']) {
-    app.get(root, (c) => c.html(renderAppHtml('sky · People & Orgs')))
+    const title = root === '/people' ? 'sky · People' : 'sky · Organizations'
+    app.get(root, (c) => c.html(renderAppHtml(title)))
     app.get(`${root}/*`, async (c) => {
       if (c.req.path === `${root}/_api` || c.req.path.startsWith(`${root}/_api/`))
         return c.json({ message: 'Not found.' }, 404)
@@ -829,7 +830,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         const profile = await profiles.resolveRoute(root === '/people' ? 'person' : 'org', route)
         if (profile) return c.redirect(profileHref(profile) + new URL(c.req.url).search, 308)
       }
-      return c.html(renderAppHtml('sky · People & Orgs'))
+      return c.html(renderAppHtml(title))
     })
   }
 

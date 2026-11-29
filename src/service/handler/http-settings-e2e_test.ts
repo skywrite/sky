@@ -169,6 +169,10 @@ test(
       const base = `http://127.0.0.1:${address.port}`
       const nav = page.locator('.sky-settings-nav')
       const sidebar = page.locator('.sky-side')
+      const openDesktopSettings = async () => {
+        await sidebar.getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Settings', exact: true }).click()
+      }
       const workstreams = sidebar.getByRole('button', { name: 'Workstreams', exact: true })
       const outbox = sidebar.getByRole('button', { name: 'Outbox', exact: true })
       const returnToday = () =>
@@ -590,7 +594,7 @@ test(
         actual: [await workstreams.count(), await outbox.count()],
         expected: [0, 0],
       })
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click()
+      await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       await page
         .getByText('Show Workstreams in the sidebar to organize ongoing work with Sky.', { exact: true })
@@ -633,7 +637,7 @@ test(
         ),
         expected: false,
       })
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click()
+      await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       refuseWorkstreamSave = true
       const refused = await setWorkstreams(false)
@@ -649,7 +653,7 @@ test(
         expected: [503, true, 1],
       })
       refuseWorkstreamSave = false
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click()
+      await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       await setWorkstreams(false)
       await returnToday()
@@ -664,7 +668,7 @@ test(
         ],
         expected: [false, 0, true],
       })
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click()
+      await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       refuseWorkstreamSave = true
       persistBeforeRefusal = true
@@ -682,7 +686,7 @@ test(
       })
       refuseWorkstreamSave = false
       persistBeforeRefusal = false
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click()
+      await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       await setWorkstreams(false)
       await returnToday()

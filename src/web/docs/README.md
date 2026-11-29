@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-26
+updated: 2026-11-28
 ---
 
 # The web app's shell and client
@@ -92,12 +92,10 @@ A note written on the day follows the
 [day's note design](../../service/handler/day/docs/README.md#a-note-written-on-the-day).
 Streaks opens from the day's **View all streaks** link. Its history and day-file
 writes follow the [streaks contract](../../service/handler/streaks/docs/README.md).
-People & Orgs uses the settings sidebar above the Settings heading; its notebook
-files and browser import follow the [profile contract](../../service/handler/people/docs/README.md).
-Places shares that sidebar; its records, hierarchy and Google Maps setup follow
-the [places contract](../../lib/places/docs/README.md#web-management-and-maps).
-Recurring shares that management sidebar; its source files and independent daily copies follow the
-[recurring contract](../../service/handler/recurring/docs/README.md).
+More opens Projects, People, Organizations, Places, and Recurring.
+The underlying records follow the [profile contract](../../service/handler/people/docs/README.md),
+[places contract](../../lib/places/docs/README.md#web-management-and-maps),
+and [recurring contract](../../service/handler/recurring/docs/README.md).
 
 Shared foundations load before feature styles. Keep the import order
 explicit and check overlapping selectors when changing it. Properties in
@@ -230,11 +228,11 @@ Voice lives in the chat composer, immediately after Send; its conversation
 handoff and lifecycle are described in the [chat design](../../service/handler/chat/docs/README.md#voice-in-the-conversation).
 The main sidebar has no Talk destination.
 
-Whiteboard, Automations, Explorer, and Settings share a persistent footer in every sidebar
-section. `client/shell/sidebarUtilities.tsx` renders the board, bolt, folder, and gear as 24px
-outline icons in four equal columns, each with a 44px target. The current section uses the primary
-accent and `aria-current`; hover and keyboard focus show the destination's name. Native links support
-opening a section in another tab, while ordinary clicks use the app's navigation.
+Three shortcuts and More share the sidebar footer, with Whiteboard, Automations, and Explorer as the defaults.
+More opens above the footer and lists the other destinations by name.
+Edit shortcuts saves a selection to this browser. Selecting an existing shortcut exchanges the two positions.
+The phone and desktop use the same destination list. The phone shows every entry because its bar has its own tabs.
+Projects opens the notebook's open project folders, including those without an overview, and links into Explorer.
 
 The sidebar's content scrolls inside `sky-side-scroll`, keeping the footer
 visible in short windows and long Explorer trees. New automation stays just
@@ -248,9 +246,9 @@ Pages end above the bar, so nothing they show sits behind it.
 A chat with turns hides the bar: its `data-conversation` mark gives the messages and the message box the whole screen.
 `client/shell/useNarrowLayout.ts` gives the shell's code the same 900px line the stylesheets use.
 
-More (`client/shell/MorePanel.tsx`) floats over the page just above the bar.
-It holds the wordmark and clock, a restart or import waiting on the person, Outbox and Workstreams when they are on,
-the four tools, and the records kept beside settings: People & Orgs, Places, Recurring and the extensions' pages.
+More (`client/shell/MorePanel.tsx`) floats above the bar.
+It shows the wordmark, clock, and pending restart or import above the navigation.
+Projects, People, Organizations, and Places come first. Tools and installed extension pages follow, with Settings last.
 Tapping outside, More again, Escape, or going anywhere closes it.
 
 The rest of the sidebar has a place on the page it belongs to:

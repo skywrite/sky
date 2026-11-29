@@ -1,12 +1,12 @@
 ---
 created: 2026-09-23
-updated: 2026-11-22
+updated: 2026-11-28
 ---
 
 # People & Orgs
 
-The entry lives above **Settings** in the existing settings sidebar. `/people`
-and `/orgs` share that navigation; neither adds a destination to Today or Explorer.
+More has separate People and Organizations entries at `/people` and `/orgs`.
+Both lists also link to each other through their tabs.
 Profiles use flat name slugs, such as `/people/jane-doe` and `/orgs/atlas`.
 Notebook-relative filenames remain the edit/source identifiers, including `.md`;
 old profile URLs redirect to the clean route. Local URL reservations under

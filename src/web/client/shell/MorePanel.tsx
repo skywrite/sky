@@ -1,120 +1,139 @@
-import { type MouseEvent, type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
-import { ExtensionNavLinks } from '../extensions/extensions.tsx'
-import type { SidebarExperiments } from '../settings/settings.tsx'
+import { Button, FocusTrap, NativeSelect } from '@mantine/core'
+import { type ReactNode, useEffect, useEffectEvent, useState } from 'react'
+import { inPlace } from './inPlace.ts'
+import type { MoreLink } from './moreDestinations.ts'
 import { SidebarIcon } from './sidebarIcon.tsx'
-import { SIDEBAR_UTILITIES, type SidebarUtility } from './sidebarUtilities.tsx'
 import './MorePanel.css'
 
-export type MoreDestination = 'outbox' | 'workstreams' | SidebarUtility | 'people' | 'places' | 'recurring'
-
-const RECORDS = [
-  { id: 'people', label: 'People & Orgs', href: '/people' },
-  { id: 'places', label: 'Places', href: '/places' },
-  { id: 'recurring', label: 'Recurring', href: '/recurring' },
-] as const
-
-function ToolIcon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  )
-}
-
-/**
- * Everything the bar leaves out, opened from More: the tools, the records kept beside
- * settings, and the extensions' pages. It floats over the page above the bar; tapping
- * outside, More again, or Escape closes it, and so does going anywhere.
- */
 export function MorePanel({
-  open,
+  groups,
+  shortcuts,
   active,
-  extensionPage,
-  experiments,
+  phone,
   brand,
   notices,
   navigate,
+  onSave,
   onClose,
 }: {
-  open: boolean
-  active: MoreDestination | null
-  extensionPage: string | null
-  experiments: SidebarExperiments
-  /** The wordmark and the clock, as the sidebar shows them */
+  groups: { label: string; links: MoreLink[] }[]
+  shortcuts: MoreLink[]
+  active: string | null
+  phone: boolean
   brand: ReactNode
-  /** A restart waiting, or an import waiting on the person */
   notices: ReactNode
   navigate: (to: string) => void
+  onSave: (hrefs: string[]) => void
   onClose: () => void
 }) {
-  const panel = useRef<HTMLDivElement>(null)
+  const [draft, setDraft] = useState<string[] | null>(null)
   const close = useEffectEvent(onClose)
   useEffect(() => {
-    if (!open) return
-    panel.current?.focus()
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      close()
-      document.querySelector<HTMLElement>('[aria-controls="sky-more-panel"]')?.focus()
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault()
+        close()
+      }
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [open])
-  if (!open) return null
+  }, [])
 
-  const row = (id: MoreDestination, href: string, label: string, icon?: ReactNode) => (
-    <a
-      key={id}
-      href={href}
-      className="sky-list-row"
-      data-active={active === id}
-      aria-current={active === id ? 'page' : undefined}
-      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-        if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-        event.preventDefault()
-        navigate(href)
-      }}
-    >
-      {icon}
-      <span className="sky-list-label">{label}</span>
-    </a>
-  )
+  const options = groups.flatMap((group) => group.links.map((link) => ({ value: link.href, label: link.label })))
+  const swap = (slot: number, href: string) => {
+    setDraft((current) => {
+      if (!current) return null
+      const next = [...current]
+      const other = current.indexOf(href)
+      if (other !== -1) next[other] = current[slot]!
+      next[slot] = href
+      return next
+    })
+  }
 
   return (
     <>
       <div className="sky-more-panel-scrim" onClick={onClose} />
-      <div ref={panel} id="sky-more-panel" className="sky-more-panel" role="dialog" aria-label="More" tabIndex={-1}>
-        <div className="sky-side-top sky-more-panel-brand">{brand}</div>
-        {notices}
-        {(experiments.outbox || experiments.workstreams) && (
-          <div className="sky-list" data-icons>
-            {experiments.outbox && row('outbox', '/outbox', 'Outbox', <SidebarIcon name="outbox" />)}
-            {experiments.workstreams &&
-              row('workstreams', '/workstreams', 'Workstreams', <SidebarIcon name="workstreams" />)}
-          </div>
-        )}
-        <div className="sky-list" data-icons role="group" aria-label="Tools">
-          {SIDEBAR_UTILITIES.map((tool) =>
-            row(tool.id, `/${tool.id}`, tool.menuLabel, <ToolIcon>{tool.icon}</ToolIcon>),
+      <FocusTrap key={draft ? 'shortcuts' : 'links'}>
+        <div
+          id="sky-more-panel"
+          className="sky-more-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-label={draft ? 'Edit shortcuts' : 'More'}
+        >
+          {draft ? (
+            <form
+              className="sky-shortcut-editor"
+              onSubmit={(event) => {
+                event.preventDefault()
+                onSave(draft)
+                onClose()
+              }}
+            >
+              <strong>Sidebar shortcuts</strong>
+              {draft.map((href, slot) => (
+                <NativeSelect
+                  key={slot}
+                  label={`Shortcut ${slot + 1}`}
+                  value={href}
+                  data={options}
+                  onChange={(event) => swap(slot, event.currentTarget.value)}
+                />
+              ))}
+              <div className="sky-shortcut-actions">
+                <Button variant="secondary" onClick={() => setDraft(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary">
+                  Save
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {phone ? (
+                <>
+                  <div className="sky-side-top sky-more-panel-brand">{brand}</div>
+                  {notices}
+                </>
+              ) : (
+                <div className="sky-more-heading">
+                  <strong>More</strong>
+                  <Button
+                    size="compact-sm"
+                    variant="subtle"
+                    onClick={() => setDraft(shortcuts.map((link) => link.href))}
+                  >
+                    Edit shortcuts
+                  </Button>
+                </div>
+              )}
+              {groups.map((group) => {
+                const links = group.links.filter((link) => phone || !shortcuts.some((pin) => pin.href === link.href))
+                if (!links.length) return null
+                return (
+                  <div className="sky-list" key={group.label} data-icons role="group" aria-label={group.label}>
+                    {links.map(({ href, label, icon }) => (
+                      <a
+                        key={href}
+                        href={href}
+                        className="sky-list-row"
+                        data-active={active === href}
+                        aria-current={active === href ? 'page' : undefined}
+                        onClick={(event) => inPlace(event, () => navigate(href))}
+                      >
+                        <SidebarIcon name={icon} />
+                        <span className="sky-list-label">{label}</span>
+                      </a>
+                    ))}
+                  </div>
+                )
+              })}
+            </>
           )}
         </div>
-        <div className="sky-list">
-          {RECORDS.map((record) => row(record.id, record.href, record.label))}
-          <ExtensionNavLinks active={extensionPage} navigate={navigate} className="sky-list-row" />
-        </div>
-      </div>
+      </FocusTrap>
     </>
   )
 }

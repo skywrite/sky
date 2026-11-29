@@ -15,7 +15,7 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 
 test(
   {
-    name: 'recurring management uses its settings sidebar, edits real sources, and works on a phone',
+    name: 'recurring management opens from More, edits real sources, and works on a phone',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 120000,
   },
@@ -78,18 +78,16 @@ test(
       await page.goto(origin + '/recurring')
       await page.getByRole('heading', { name: 'A little less to remember', exact: true }).waitFor()
       const side = page.locator('.sky-side')
+      const more = side.getByRole('button', { name: 'More', exact: true })
+      await more.click()
+      const menu = page.getByRole('dialog', { name: 'More' })
       assert({
         given: 'an empty notebook opened directly in Recurring',
-        should: 'use the management navigation and a specific title',
-        actual: [
-          await page.title(),
-          await side.getByRole('link', { name: 'People & Orgs', exact: true }).count(),
-          await side.getByRole('link', { name: 'Places', exact: true }).count(),
-          await side.getByRole('link', { name: 'Recurring', exact: true }).getAttribute('aria-current'),
-          await side.locator('.sky-side-dates').count(),
-        ],
-        expected: ['sky · Recurring', 1, 1, 'page', 0],
+        should: 'identify Recurring in the More menu and the browser title',
+        actual: [await page.title(), await menu.getByRole('link', { name: 'Recurring' }).getAttribute('aria-current')],
+        expected: ['sky · Recurring', 'page'],
       })
+      await page.keyboard.press('Escape')
       await page.getByRole('button', { name: 'Add your first recurring item', exact: true }).click()
       await page.getByRole('textbox', { name: /^What\?/ }).fill('Review Atlas priorities')
       await page.getByRole('button', { name: 'Add notes', exact: true }).click()

@@ -362,9 +362,10 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
     void load(abort.signal)
     return () => abort.abort()
   }, [load])
+  const section = route.type === 'person' ? 'People' : 'Organizations'
   useEffect(() => {
-    document.title = `sky · ${profile?.name || 'People & Orgs'}`
-  }, [profile?.name])
+    document.title = `sky · ${profile?.name || section}`
+  }, [profile?.name, section])
   useEffect(() => {
     if (!index?.linkedInAvailable || editing) return
     const abort = new AbortController()
@@ -504,7 +505,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       )}
       {!index && !error && (
         <p role="status" className="sky-people-muted">
-          Loading People &amp; Orgs…
+          Loading {section}…
         </p>
       )}
       {index &&
@@ -525,7 +526,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
           <>
             <header className="sky-people-heading">
               <div>
-                <h1>People &amp; Orgs</h1>
+                <h1>{section}</h1>
                 <p>People, organizations, and your shared history.</p>
               </div>
               <Button variant="primary" onClick={() => setEditing(true)}>

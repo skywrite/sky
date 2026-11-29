@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-11-10
+updated: 2026-11-28
 ---
 
 # Places
@@ -193,7 +193,7 @@ never asked from a conversation, so a model's guess never becomes a place.
 
 ## Web management and maps
 
-`/places` shares the People & Orgs settings sidebar. The HTTP owner is
+More opens Places at `/places`. The HTTP owner is
 `service/handler/places`; it reads the existing MarkdownStore and publishes saved
 files back into that store immediately. Detail URLs encode the logical place
 reference. Editing a legacy record pins its current reference explicitly, so a

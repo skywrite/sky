@@ -159,19 +159,17 @@ test(
         }
       }
       await page.goto(`${base}/settings/appearance`)
-      await page.getByRole('link', { name: 'People & Orgs', exact: true }).waitFor()
-      const above = await page.evaluate(() => {
-        const link = document.querySelector('.sky-people-nav')!
-        const heading = document.querySelector('.sky-side-label')!
-        return link.getBoundingClientRect().bottom <= heading.getBoundingClientRect().top
-      })
-      await page.getByRole('link', { name: 'People & Orgs', exact: true }).click()
+      const openPeopleFromMore = async () => {
+        await page.locator('.sky-side').getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'People', exact: true }).click()
+      }
+      await openPeopleFromMore()
       await page.getByRole('heading', { name: 'Start with someone you know' }).waitFor()
       assert({
         given: 'the empty People screen',
         should: 'identify its context in the browser title',
         actual: await page.title(),
-        expected: 'sky · People & Orgs',
+        expected: 'sky · People',
       })
       await capture('01-empty-people')
       await page.getByRole('link', { name: /Organizations 0/ }).click()
@@ -188,7 +186,7 @@ test(
       await page.getByRole('heading', { name: 'Atlas', exact: true }).waitFor()
       const orgPath = new URL(page.url()).pathname
       const headings = await page.locator('.sky-people-profile-content h2').allTextContents()
-      await page.getByRole('link', { name: 'People & Orgs', exact: true }).click()
+      await openPeopleFromMore()
       await page.getByRole('button', { name: 'Add your first person' }).click()
       await page
         .getByRole('textbox', { name: 'Start with LinkedIn' })
@@ -317,7 +315,7 @@ test(
       await page.getByRole('heading', { name: 'Atlas', exact: true }).waitFor()
       const members = await page.locator('.sky-people-row strong').allTextContents()
       await capture('04-organization')
-      await page.getByRole('link', { name: 'People & Orgs', exact: true }).click()
+      await openPeopleFromMore()
       await page.getByRole('textbox', { name: 'Search people', exact: true }).fill('nobody')
       await page.getByRole('heading', { name: 'No matches', exact: true }).waitFor()
       await page.getByRole('button', { name: 'Clear filters' }).click()
@@ -350,7 +348,6 @@ test(
         given: 'the real app with an isolated notebook and a scripted LinkedIn draft',
         should: 'keep import review separate from writes, support every profile flow and preserve selection',
         actual: {
-          above,
           beforeSave,
           currentOrgsShown,
           pastOrgsShown,
@@ -370,7 +367,6 @@ test(
           errors,
         },
         expected: {
-          above: true,
           beforeSave: { people: 0, orgs: 1 },
           currentOrgsShown: true,
           pastOrgsShown: 0,

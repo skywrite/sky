@@ -1,4 +1,39 @@
 const icons = {
+  projects: (
+    <>
+      <rect x="2.5" y="7" width="19" height="14" rx="2.5" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12.5a29 29 0 0 0 18 0M12 12v3" />
+    </>
+  ),
+  people: (
+    <>
+      <circle cx="10" cy="7" r="3.5" />
+      <path d="M3 20v-1a7 7 0 0 1 14 0v1M16.5 4.5a3.3 3.3 0 0 1 0 6M18 14a5 5 0 0 1 3 4.5V20" />
+    </>
+  ),
+  orgs: <path d="M3 21h18M5 21V4h10v17m0-12h4v12M8 8h1m2 0h1m-4 4h1m2 0h1m-4 4h1m2 0h1" />,
+  places: (
+    <>
+      <path d="M19.5 9.5c0 5-7.5 12-7.5 12s-7.5-7-7.5-12a7.5 7.5 0 1 1 15 0Z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </>
+  ),
+  whiteboard: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M2 17h20m-9 0v-2.5h4V17M8 21l2-4m6 4-2-4" />
+    </>
+  ),
+  automations: <path d="m13.3 2-9 11h6.8L10.7 22l9-12h-6.8L13.3 2Z" />,
+  explorer: <path d="M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+  recurring: <path d="m16 3 4 4-4 4M4 12V10a3 3 0 0 1 3-3h13M8 21l-4-4 4-4m12-1v2a3 3 0 0 1-3 3H4" />,
+  extension: <path d="M4 4h6a2.5 2.5 0 1 1 5 0h5v6a2.5 2.5 0 1 0 0 5v5h-6a2.5 2.5 0 1 0-5 0H4Z" />,
+  settings: (
+    <>
+      <path d="m9.5 3-.5 2a7.5 7.5 0 0 0-1.4.8l-2-.5-2.5 4.3 1.5 1.4a7.5 7.5 0 0 0 0 1.6L3.1 14l2.5 4.3 2-.5a7.5 7.5 0 0 0 1.4.8l.5 2h5l.5-2a7.5 7.5 0 0 0 1.4-.8l2 .5 2.5-4.3-1.5-1.4a7.5 7.5 0 0 0 0-1.6l1.5-1.4-2.5-4.3-2 .5A7.5 7.5 0 0 0 15 5l-.5-2h-5Z" />
+      <circle cx="12" cy="11.8" r="3" />
+    </>
+  ),
   today: (
     <>
       <circle cx="12" cy="12" r="4" />
@@ -39,7 +74,9 @@ const icons = {
   ),
 }
 
-export function SidebarIcon({ name }: { name: keyof typeof icons }) {
+export type SidebarIconName = keyof typeof icons
+
+export function SidebarIcon({ name }: { name: SidebarIconName }) {
   return (
     <svg
       className="sky-side-icon"

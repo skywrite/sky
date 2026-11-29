@@ -1,16 +1,9 @@
 import type { MouseEvent } from 'react'
+import { inPlace } from './inPlace.ts'
 import { SidebarIcon } from './sidebarIcon.tsx'
 import './BottomBar.css'
 
 export type BarTab = 'today' | 'future' | 'chat' | 'more'
-
-/** An ordinary click turns the page in place; a modified one keeps the link's own behavior. */
-function inPlace(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return
-  event.preventDefault()
-  go()
-}
 
 /**
  * The narrow layout's navigation, in reach of a thumb: Today, Future, Chat and More,
@@ -37,7 +30,7 @@ export function BottomBar({
   moreOpen: boolean
   navigate: (to: string) => void
   onChat: () => void
-  onMore: () => void
+  onMore: (event: MouseEvent<HTMLButtonElement>) => void
   onSearch: () => void
 }) {
   const current = (tab: BarTab) => (active === tab && !moreOpen) || (tab === 'more' && moreOpen)
@@ -80,6 +73,7 @@ export function BottomBar({
           className="sky-bar-tab"
           data-active={current('more')}
           aria-current={active === 'more' && !moreOpen ? 'page' : undefined}
+          aria-haspopup="dialog"
           aria-expanded={moreOpen}
           aria-controls="sky-more-panel"
           onClick={onMore}

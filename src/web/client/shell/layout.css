@@ -355,6 +355,12 @@ a.sky-thread {
   color: var(--sky-text-2);
 }
 
+.sky-side-utility .sky-side-icon {
+  width: 24px;
+  height: 24px;
+  color: inherit;
+}
+
 .sky-side-utility:hover {
   background: var(--sky-hover);
   color: var(--sky-text);

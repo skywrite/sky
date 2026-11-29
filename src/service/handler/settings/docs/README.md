@@ -16,8 +16,8 @@ normal app's: sections in the sidebar (the way Explorer swaps in the
 file tree), plain words, no plumbing keys. The design boards live in
 the "Sky Settings" canvas artifact.
 
-People & Orgs appears above the Settings heading in this sidebar. Its pages and
-record storage are owned by [People & Orgs](../../people/docs/README.md).
+More opens Settings, People, and Organizations from either layout.
+The profile pages and their records are owned by [People & Orgs](../../people/docs/README.md).
 
 The Settings navigation includes Appearance, Me, AI, Connections, Browser automation, Extensions,
 Notebook, Advanced, Experimental, and About Sky.

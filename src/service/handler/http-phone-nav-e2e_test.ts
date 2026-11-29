@@ -131,7 +131,27 @@ test(
         expected: [true, true, false],
       })
 
-      await page.goto(`${base}/projects`)
+      const footer = side.getByRole('group', { name: 'Sidebar shortcuts' })
+      const desktopMore = footer.getByRole('button', { name: 'More' })
+      const panel = page.getByRole('dialog', { name: 'More', exact: true })
+      const pins = () =>
+        footer.getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label')))
+      await desktopMore.click()
+      await panel.waitFor()
+      await capture('desktop-more')
+      if (screenshots) await side.screenshot({ path: path.join(screenshots, 'desktop-sidebar.png') })
+      const desktopRows = await panel.getByRole('link').allTextContents()
+      assert({
+        given: 'More at the foot of the desktop sidebar',
+        should: 'keep three defaults outside and put named notebook destinations first and Settings last inside',
+        actual: [await pins(), desktopRows.slice(0, 5), desktopRows.at(-1)],
+        expected: [
+          ['Whiteboard', 'Automations', 'Explorer'],
+          ['Projects', 'People', 'Organizations', 'Places', 'Recurring'],
+          'Settings',
+        ],
+      })
+      await panel.getByRole('link', { name: 'Projects' }).click()
       await page.getByRole('heading', { name: 'No open projects' }).waitFor()
       await capture('empty-projects')
       const emptyTitle = await page.title()
@@ -151,6 +171,41 @@ test(
       })
       await page.goForward()
       await page.waitForFunction(() => document.title === 'sky · Atlas')
+      await desktopMore.click()
+      await panel.getByRole('button', { name: 'Edit shortcuts' }).click()
+      const editor = page.getByRole('dialog', { name: 'Edit shortcuts' })
+      await editor.getByLabel('Shortcut 2').selectOption('/projects')
+      await capture('desktop-edit-shortcuts')
+      await editor.getByRole('button', { name: 'Save' }).click()
+      await page.reload()
+      const projectPin = footer.getByRole('link', { name: 'Projects' })
+      await projectPin.click()
+      await atlas.waitFor()
+      await desktopMore.click()
+      await panel.waitFor()
+      assert({
+        given: 'Projects swapped for Automations and the page reloaded',
+        should: 'keep the selected shortcuts, highlight Projects and make Automations available in More',
+        actual: [
+          await pins(),
+          await projectPin.getAttribute('aria-current'),
+          await panel.getByRole('link', { name: 'Automations' }).count(),
+          await panel.getByRole('link', { name: 'Projects' }).count(),
+        ],
+        expected: [['Whiteboard', 'Projects', 'Explorer'], 'page', 1, 0],
+      })
+      await panel.getByRole('button', { name: 'Edit shortcuts' }).click()
+      await editor.getByLabel('Shortcut 1').selectOption('/explorer')
+      const swapped = await editor.getByLabel('Shortcut 3').inputValue()
+      await editor.getByRole('button', { name: 'Cancel' }).click()
+      await page.keyboard.press('Escape')
+      await panel.waitFor({ state: 'hidden' })
+      assert({
+        given: 'an existing shortcut selected in another slot, then canceled',
+        should: 'exchange the slots in the editor, preserve the saved order and return focus to desktop More',
+        actual: [swapped, await pins(), await desktopMore.evaluate((el) => el === document.activeElement)],
+        expected: ['/whiteboard', ['Whiteboard', 'Projects', 'Explorer'], true],
+      })
 
       // 2. A phone: the bar replaces the sidebar, and search waits behind its button.
       await page.setViewportSize({ width: 390, height: 844 })
@@ -190,7 +245,6 @@ test(
 
       // 4. More opens everything else; tapping outside or Escape closes it.
       const more = bar.getByRole('button', { name: 'More', exact: true })
-      const panel = page.getByRole('dialog', { name: 'More' })
       await more.click()
       await panel.waitFor()
       await capture('more')
@@ -198,8 +252,12 @@ test(
       assert({
         given: 'More tapped',
         should: 'open the panel with the tools and the records the drawer held',
-        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 7)],
-        expected: ['true', ['Whiteboard', 'Automations', 'Files', 'Settings', 'People & Orgs', 'Places', 'Recurring']],
+        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 8), rows.at(-1)],
+        expected: [
+          'true',
+          ['Projects', 'People', 'Organizations', 'Places', 'Whiteboard', 'Automations', 'Explorer', 'Recurring'],
+          'Settings',
+        ],
       })
       await page.mouse.click(195, 60)
       await panel.waitFor({ state: 'hidden' })
@@ -215,6 +273,22 @@ test(
           await page.evaluate(() => document.activeElement?.getAttribute('aria-controls')),
         ],
         expected: ['false', 'sky-more-panel'],
+      })
+
+      await more.click()
+      await panel.getByRole('link', { name: 'Organizations', exact: true }).click()
+      await page.waitForFunction(() => document.title === 'sky · Organizations')
+      await more.click()
+      const orgCurrent = await panel.getByRole('link', { name: 'Organizations' }).getAttribute('aria-current')
+      await panel.getByRole('link', { name: 'Places', exact: true }).click()
+      await page.waitForFunction(() => document.title === 'sky · Places')
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Organizations')
+      assert({
+        given: 'Organizations and Places opened from the phone menu',
+        should: 'highlight Organizations separately and restore its route and title on Back',
+        actual: [orgCurrent, new URL(page.url()).pathname, await more.getAttribute('aria-current')],
+        expected: ['page', '/orgs', 'page'],
       })
 
       // 5. Settings on a phone is a list of every section, each with a way back.

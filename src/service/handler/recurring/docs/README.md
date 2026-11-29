@@ -1,11 +1,11 @@
 ---
 created: 2026-11-01
-updated: 2026-11-01
+updated: 2026-11-28
 ---
 
 # Recurring items
 
-The manager opens at `/recurring`, alongside People & Orgs and Places above the Settings heading.
+More opens the manager at `/recurring`.
 The day’s To-dos and Reminders offer contextual links to it.
 Its API edits the existing `time/recurring-professional.md`, `recurring-personal.md`, and `reminders.md`.
 There is no parallel store of definitions.

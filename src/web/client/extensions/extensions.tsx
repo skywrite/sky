@@ -122,40 +122,10 @@ export function extensionHref(id: string): string {
   return `/extensions/${id}`
 }
 
-/** The sidebar entries of the extensions that have a page. */
-export function ExtensionNavLinks({
-  active,
-  navigate,
-  className = 'sky-thread sky-settings-link',
-}: {
-  active: string | null
-  navigate: (to: string) => void
-  /** The settings sidebar's rows by default; More on a phone passes its own */
-  className?: string
-}) {
-  return (
-    <>
-      {extensionModules
-        .filter((extension) => extension.ui.Page && extension.ui.nav)
-        .map((extension) => (
-          <a
-            key={extension.id}
-            href={extensionHref(extension.id)}
-            className={className}
-            data-active={active === extension.id}
-            aria-current={active === extension.id ? 'page' : undefined}
-            onClick={(event) => {
-              if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-              event.preventDefault()
-              navigate(extensionHref(extension.id))
-            }}
-          >
-            {extension.ui.nav?.label ?? extension.name}
-          </a>
-        ))}
-    </>
-  )
-}
+/** Installed extensions with a page that can appear in More or in a desktop shortcut. */
+export const extensionNavItems = extensionModules.flatMap(({ id, ui }) =>
+  ui.Page && ui.nav ? [{ href: extensionHref(id), label: ui.nav.label }] : [],
+)
 
 export function ExtensionPageMain({ id, navigate }: { id: string; navigate: (to: string) => void }) {
   const extension = extensionModules.find((e) => e.id === id)

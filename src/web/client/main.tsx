@@ -1,12 +1,18 @@
 import '@mantine/core/styles.css'
 import './shell/shell.css'
 import { Button, MantineProvider } from '@mantine/core'
-import { Fragment, type MouseEvent, useCallback, useEffect, useState } from 'react'
+import { Fragment, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { type Kept, undoKeep } from './attachments/files.tsx'
-import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
+import {
+  AutomationDetail,
+  AutomationsMain,
+  AutomationsSideNav,
+  NewAutomation,
+  titleOf as automationTitle,
+} from './automations/automations.tsx'
 import { ChatMain, threadTitle, useChat } from './chat/chat.tsx'
 import { LiveChats } from './chat/LiveChats.tsx'
 import { SidebarChats } from './chat/SidebarChats.tsx'
@@ -21,7 +27,7 @@ import { DayReviewDialog, useReviewPrompt } from './day/review/dayReview.tsx'
 import { useDay } from './day/useDay.ts'
 import { DocView, explorerFileOf, fileHref, Tree } from './explorer/explorer.tsx'
 import { RemovedToast } from './explorer/explorerDelete.tsx'
-import { ExtensionNavLinks, ExtensionPageMain, extensionRouteOf } from './extensions/extensions.tsx'
+import { ExtensionPageMain, extensionRouteOf } from './extensions/extensions.tsx'
 import { FutureMain } from './future/FutureMain.tsx'
 import { futureRouteOf } from './future/routes.ts'
 import { useDocumentNotices } from './import/documentImport.tsx'
@@ -58,12 +64,14 @@ import {
 import { type BarTab, BottomBar } from './shell/BottomBar.tsx'
 import { DayNav } from './shell/DayNav.tsx'
 import { DaysSheet } from './shell/DaysSheet.tsx'
-import { type MoreDestination, MorePanel } from './shell/MorePanel.tsx'
+import { moreDestinations } from './shell/moreDestinations.ts'
+import { MorePanel } from './shell/MorePanel.tsx'
 import { RestartPending } from './shell/serviceStatus.tsx'
 import { SidebarIcon } from './shell/sidebarIcon.tsx'
 import { SidebarUtilities } from './shell/sidebarUtilities.tsx'
 import { skyTheme } from './shell/theme.ts'
 import { useNarrowLayout } from './shell/useNarrowLayout.ts'
+import { useSidebarShortcuts } from './shell/useSidebarShortcuts.ts'
 import { StreaksMain } from './streaks/streaks.tsx'
 import { TrackingMain } from './tracking/tracking.tsx'
 import { AuditionMain } from './voice/audition.tsx'
@@ -115,8 +123,18 @@ function useRoute(): [{ path: string; search: string }, (to: string, replace?: b
 function Canvas() {
   const [{ path, search }, go] = useRoute()
   const narrow = useNarrowLayout()
-  // The narrow layout's More panel, and the days sheet a day's date opens there.
+  // Both layouts use the same More menu. The phone also has a days sheet.
   const [more, setMore] = useState(false)
+  const moreTrigger = useRef<HTMLButtonElement | null>(null)
+  const toggleMore = (event: MouseEvent<HTMLButtonElement>) => {
+    moreTrigger.current = event.currentTarget
+    setMore((open) => !open)
+  }
+  const closeMore = () => {
+    setMore(false)
+    moreTrigger.current?.focus()
+  }
+  useEffect(() => setMore(false), [path, search, narrow])
   const [daysOpen, setDaysOpen] = useState(false)
   const reviewParam = new URLSearchParams(search).get('review')
   const reviewDay = reviewParam && /^\d{4}-\d{2}-\d{2}$/.test(reviewParam) ? reviewParam : null
@@ -147,9 +165,13 @@ function Canvas() {
   const [promptDay, dismissPrompt] = useReviewPrompt()
   const shownReview = reviewDay ?? promptDay
   const sidebarExperiments = useSettingsBoot()
+  const moreGroups = moreDestinations(sidebarExperiments)
+  const destinations = moreGroups.flatMap((group) => group.links)
+  const currentDestination = destinations.find((link) => path === link.href || path.startsWith(link.href + '/'))
+  const { shortcuts, save: saveShortcuts } = useSidebarShortcuts(destinations)
   usePromptDraftGuard()
   useAboutMeDraftGuard()
-  // Going anywhere closes the phone's More panel and its days sheet.
+  // Dismiss navigation overlays when following a link.
   const navigate = (to: string, replace = false) => {
     setMore(false)
     setDaysOpen(false)
@@ -311,6 +333,11 @@ function Canvas() {
     journalRoute === null &&
     explorerFile === null
   const weekTitle = weekId || thisWeek?.id
+  const destinationTitle = isNewAutomation
+    ? 'New automation'
+    : automationName
+      ? automationTitle(automationName)
+      : currentDestination?.label
   useEffect(() => {
     // These screens set their own titles from the content they display.
     if (
@@ -348,10 +375,11 @@ function Canvas() {
                 ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
                 : isClock
                   ? 'sky · Clock'
-                  : isProjects
-                    ? 'sky · Projects'
+                  : destinationTitle
+                    ? `sky · ${destinationTitle}`
                     : 'sky'
   }, [
+    destinationTitle,
     settingsHome,
     threadId,
     chatTitle,
@@ -364,7 +392,6 @@ function Canvas() {
     isOutbox,
     peopleRoute,
     placesRoute,
-    isProjects,
     isRecurring,
     isFuture,
     isTracking,
@@ -421,31 +448,13 @@ function Canvas() {
     navigate,
   }
   // The narrow layout's bar marks where the page belongs: Chat, Future, a page behind More, or Today's world.
-  const moreActive: MoreDestination | null = isOutbox
-    ? 'outbox'
-    : isWorkstreams
-      ? 'workstreams'
-      : isWhiteboard
-        ? 'whiteboard'
-        : isAutomations
-          ? 'automations'
-          : explorerFile !== null
-            ? 'explorer'
-            : peopleRoute
-              ? 'people'
-              : placesRoute !== null
-                ? 'places'
-                : isRecurring
-                  ? 'recurring'
-                  : isSettings
-                    ? 'settings'
-                    : null
+  const moreActive = currentDestination?.href ?? null
   const barTab: BarTab | null =
     threadId !== null || isAudition
       ? 'chat'
       : isFuture
         ? 'future'
-        : moreActive !== null || extensionPage !== null || isClock
+        : moreActive !== null || isOutbox || isWorkstreams || extensionPage !== null || isClock
           ? 'more'
           : isSearch
             ? null
@@ -547,6 +556,30 @@ function Canvas() {
     navigate(url.pathname + url.search + url.hash)
   }
 
+  const morePanel = more && (
+    <MorePanel
+      groups={moreGroups}
+      shortcuts={shortcuts}
+      active={moreActive}
+      phone={narrow}
+      brand={
+        <>
+          <span className="sky-brand">sky</span>
+          <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
+        </>
+      }
+      notices={
+        <>
+          <RestartPending />
+          <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
+        </>
+      }
+      navigate={navigate}
+      onSave={saveShortcuts}
+      onClose={closeMore}
+    />
+  )
+
   return (
     <div className="sky-app" onClick={onLinkClick} {...drop.handlers}>
       <nav className="sky-side">
@@ -565,51 +598,11 @@ function Canvas() {
               <div className="sky-side-label">Explorer</div>
               <Tree file={explorerFile} onOpen={(file) => navigate(fileHref(file))} />
             </>
-          ) : settingsSection || peopleRoute || placesRoute !== null || isRecurring || extensionPage !== null ? (
+          ) : settingsSection ? (
             <>
               <button type="button" className="sky-thread" onClick={() => navigate('/')}>
                 <span>‹ Today</span>
               </button>
-              <a
-                href="/people"
-                className="sky-thread sky-settings-link sky-people-nav"
-                data-active={Boolean(peopleRoute)}
-                aria-current={peopleRoute ? 'page' : undefined}
-                onClick={(event) => {
-                  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                  event.preventDefault()
-                  navigate('/people')
-                }}
-              >
-                People &amp; Orgs
-              </a>
-              <a
-                href="/places"
-                className="sky-thread sky-settings-link"
-                data-active={placesRoute !== null}
-                aria-current={placesRoute !== null ? 'page' : undefined}
-                onClick={(event) => {
-                  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                  event.preventDefault()
-                  navigate('/places')
-                }}
-              >
-                Places
-              </a>
-              <a
-                href="/recurring"
-                className="sky-thread sky-settings-link"
-                data-active={isRecurring}
-                aria-current={isRecurring ? 'page' : undefined}
-                onClick={(event) => {
-                  if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                  event.preventDefault()
-                  navigate('/recurring')
-                }}
-              >
-                Recurring
-              </a>
-              <ExtensionNavLinks active={extensionPage} navigate={navigate} />
               <div className="sky-side-label">Settings</div>
               <SettingsNav section={settingsSection} navigate={navigate} />
             </>
@@ -689,20 +682,16 @@ function Canvas() {
               ＋ New automation
             </Button>
           )}
-          <SidebarUtilities
-            active={
-              isWhiteboard
-                ? 'whiteboard'
-                : isAutomations
-                  ? 'automations'
-                  : explorerFile !== null
-                    ? 'explorer'
-                    : isSettings || peopleRoute || placesRoute !== null || isRecurring
-                      ? 'settings'
-                      : null
-            }
-            navigate={navigate}
-          />
+          <div className="sky-side-shortcuts">
+            <SidebarUtilities
+              shortcuts={shortcuts}
+              active={moreActive}
+              moreOpen={more}
+              onMore={toggleMore}
+              navigate={navigate}
+            />
+            {!narrow && morePanel}
+          </div>
         </div>
       </nav>
 
@@ -895,32 +884,13 @@ function Canvas() {
         moreOpen={more}
         navigate={navigate}
         onChat={newChat}
-        onMore={() => setMore((open) => !open)}
+        onMore={toggleMore}
         onSearch={() => {
           setMore(false)
           openSearch()
         }}
       />
-      <MorePanel
-        open={more && narrow}
-        active={moreActive}
-        extensionPage={extensionPage}
-        experiments={sidebarExperiments}
-        brand={
-          <>
-            <span className="sky-brand">sky</span>
-            <ClockAmbient snap={clock} active={isClock} onOpen={() => navigate('/clock')} />
-          </>
-        }
-        notices={
-          <>
-            <RestartPending />
-            <ImportsWaiting jobs={waitingImports} onOpen={openImport} />
-          </>
-        }
-        navigate={navigate}
-        onClose={() => setMore(false)}
-      />
+      {narrow && morePanel}
       <DaysSheet
         opened={daysOpen && narrow}
         onClose={() => setDaysOpen(false)}
