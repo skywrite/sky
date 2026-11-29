@@ -1,6 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { JournalAI, JournalView } from '#lib/journal/types.ts'
+import DayDocument from '#shared/models/Day/document/mod.ts'
 import JournalDocument from '#shared/models/Journal/document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
@@ -46,7 +47,11 @@ test(
         initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n\n## Professional Todos\n\n- Plan the Atlas experiment\n',
         tempPrefix: 'sky-journal-browser-',
         file: `time/${dayFile(DAY)}`,
-        files: { 'notes/Atlas.md': '# Atlas\n\nTry a small experiment.\n\nLearn before expanding.' },
+        files: {
+          'notes/Atlas.md': '# Atlas\n\nTry a small experiment.\n\nLearn before expanding.',
+          'journal/questions/Health.md':
+            '## EVERY-DAY\n- 1.0: When did you have more energy?\n  - 1.0: What made that possible?\n- 1.0: What would you try again?\n',
+        },
         day: true,
         now: new ZonedDateTime('2025-03-18T18:30:00', 'UTC'),
         journal: { ai },
@@ -59,116 +64,141 @@ test(
         await page.setViewportSize({ width: 1500, height: 1100 })
         await page.goto(`${origin}/${DAY.ymd}`)
         await page.getByRole('link', { name: /^Start journaling/ }).click()
-        const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]').first()
+        const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]')
+        const heading = page.locator('.sky-journal h1')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const prompt = (text: string) => page.getByRole('heading', { name: text, exact: true }).waitFor()
+        const questionMenu = async (name: string) => {
+          await button('Question options').click()
+          await page.getByRole('menuitem', { name, exact: true }).click()
+        }
+        const skip = () => button('Skip question').click()
+        const back = () => page.getByRole('button', { name: /← Back/ }).click()
         await writer.waitFor()
-        await page.waitForFunction(() => document.title.includes('Health · Journal'))
+        await page.waitForFunction(() => document.title.includes('Mood · Journal'))
         const noFiles = await readdir(path.join(path.dirname(file), 'journal')).catch(() => [])
         assert({
-          given: 'Start journaling on a day with no reflections',
-          should: 'open Health without creating files',
-          actual: { files: noFiles.length, explorer: new URL(page.url()).pathname.includes('explorer') },
-          expected: { files: 0, explorer: false },
+          given: 'Start journaling on a fresh day',
+          should: 'open on one feeling question and one editor without creating a notebook file',
+          actual: [
+            await writer.count(),
+            await heading.count(),
+            /feeling/i.test((await heading.textContent()) ?? ''),
+            noFiles.length,
+          ],
+          expected: [1, 1, true, 0],
         })
+        await skip()
+        await prompt('When did you have more energy?')
         await writer.click()
         await page.keyboard.insertText('A quiet walk changed how I felt about Atlas.')
         await page.keyboard.press('Enter')
         await page.keyboard.press('Enter')
         await page.keyboard.insertText('I can leave the experiment small and learn.')
-        await page.getByRole('button', { name: /Go deeper/ }).click()
-        await page.getByRole('heading', { name: FOLLOWUP, exact: true }).waitFor()
+        await button('Continue').click()
+        await prompt('What made that possible?')
+        await writer.waitFor()
         assert({
-          given: 'writing followed immediately by Go deeper',
-          should: 'use the flushed answer in a follow-up within the same reflection',
-          actual: followedAnswers.includes('A quiet walk'),
-          expected: true,
-        })
-        const snapshot = await view()
-        const health = snapshot.session!.topics.find((topic) => topic.id === 'health')!
-        const root = file.slice(0, file.lastIndexOf('/time/'))
-        const healthFile = path.join(root, health.file!)
-        assert({
-          given: 'a saved Health answer',
-          should: 'store readable Markdown and no empty Mood or optional files',
+          given: 'Continue immediately after writing the first of three Health prompts',
+          should: 'show just the nested question with a fresh editor',
           actual: [
-            (await readFile(healthFile, 'utf8')).includes('A quiet walk'),
-            (await readFile(healthFile, 'utf8')).includes('<!--'),
+            await heading.count(),
+            await writer.count(),
+            (await writer.innerText()).trim(),
+            new URL(page.url()).searchParams.get('question'),
+          ],
+          expected: [1, 1, '', 'q2'],
+        })
+        await button('Done').click()
+        await page.getByRole('link', { name: /Continue journaling/ }).click()
+        await prompt('What made that possible?')
+        await page.reload()
+        await prompt('What made that possible?')
+        await back()
+        await prompt('When did you have more energy?')
+        await page.waitForFunction(() => document.querySelector('.sky-wysiwyg')?.textContent?.includes('A quiet walk'))
+        await button('Go deeper').click()
+        await button('Open follow-up').click()
+        await prompt(FOLLOWUP)
+        assert({
+          given: 'a follow-up generated from saved writing',
+          should: 'open it on its own without displaying any previous answer',
+          actual: [await heading.count(), (await writer.innerText()).trim(), followedAnswers.includes('A quiet walk')],
+          expected: [1, '', true],
+        })
+        await questionMenu('Dismiss question')
+        await prompt('What would you try again?')
+        await button('Undo').click()
+        await prompt(FOLLOWUP)
+        await questionMenu('Dismiss question')
+        await prompt('What would you try again?')
+        await page.reload()
+        await prompt('What would you try again?')
+        await button('Your reflections').click()
+        await page.locator('.sky-journal-dismissed summary').click()
+        await button(`Restore question: ${FOLLOWUP}`).click()
+        await prompt(FOLLOWUP)
+        await back()
+        await prompt('What would you try again?')
+        await back()
+        await prompt('What made that possible?')
+        await page.goBack()
+        await prompt('What would you try again?')
+        await page.goForward()
+        await prompt('What made that possible?')
+        await back()
+        await prompt('When did you have more energy?')
+        const root = file.slice(0, file.lastIndexOf('/time/'))
+        await page.waitForFunction(() => document.title.includes('A Quiet Walk Changed My Perspective · Journal'))
+        const health = (await view()).session!.topics.find((item) => item.id === 'health')!
+        const healthFile = path.join(root, health.file!)
+        const markdown = await readFile(healthFile, 'utf8')
+        const enriched = JournalDocument.fromMarkdown(markdown)
+        assert({
+          given: 'a saved Health answer and an unanswered follow-up',
+          should: 'name and enrich just the written Markdown without internal markers or empty answers',
+          actual: [
             path.basename(healthFile),
             (await readdir(path.dirname(healthFile))).length,
+            [...enriched.tags],
+            [...enriched.rel],
+            markdown.includes('A quiet walk'),
+            markdown.includes('<!--'),
+            markdown.includes(FOLLOWUP),
           ],
-          expected: [true, false, 'Health.md', 1],
+          expected: [
+            'Health_A-Quiet-Walk-Changed-My-Perspective.md',
+            1,
+            ['Journal/Health', 'Health/Walking'],
+            ['projects/Atlas'],
+            true,
+            false,
+            false,
+          ],
         })
         await writer.click()
         await page.keyboard.press('End')
         await page.keyboard.insertText(' A small reset.')
-        await page.getByRole('button', { name: `Dismiss question: ${health.questions[0].text}`, exact: true }).click()
-        await page.getByRole('heading', { name: health.questions[0].text, exact: true }).waitFor({ state: 'hidden' })
-        assert({
-          given: 'a question dismissed immediately after typing',
-          should: 'save the latest writing before hiding only that question',
-          actual: [
-            (await readFile(healthFile, 'utf8')).includes('A small reset.'),
-            await page.getByRole('heading', { name: FOLLOWUP, exact: true }).count(),
-          ],
-          expected: [true, 1],
-        })
-        await page.locator('.sky-journal-dismissed-notice').getByRole('button', { name: 'Undo', exact: true }).click()
-        await page.getByRole('heading', { name: health.questions[0].text, exact: true }).waitFor()
+        await questionMenu('Dismiss question')
+        await prompt('What made that possible?')
+        await button('Undo').click()
+        await prompt('When did you have more energy?')
         await page.waitForFunction(() =>
           document.querySelector('.sky-wysiwyg')?.textContent?.includes('A small reset.'),
         )
-        await page.getByRole('button', { name: `Dismiss question: ${FOLLOWUP}`, exact: true }).click()
-        await page.getByRole('heading', { name: FOLLOWUP, exact: true }).waitFor({ state: 'hidden' })
-        await page.reload()
-        await page.getByRole('heading', { name: health.questions[0].text, exact: true }).waitFor()
+        await questionMenu('Add a personal to-do')
+        await page.getByLabel(`Action for ${DAY.ymd}`).fill('Take a short afternoon walk')
+        await button('Add to day').click()
+        await page.getByText('Added to this day’s personal to-dos.').waitFor()
         assert({
-          given: 'a dismissed unanswered follow-up after a reload',
-          should: 'remain dismissed without creating an empty answer in the file',
-          actual: [
-            await page.getByRole('heading', { name: FOLLOWUP, exact: true }).count(),
-            (await readFile(healthFile, 'utf8')).includes(FOLLOWUP),
-          ],
-          expected: [0, false],
-        })
-        await page.locator('.sky-journal-dismissed > summary').click()
-        await page.getByRole('button', { name: `Restore question: ${FOLLOWUP}`, exact: true }).click()
-        await page.getByRole('heading', { name: FOLLOWUP, exact: true }).waitFor()
-        const styles = await page.locator('.sky-journal-question-heading > :first-child').evaluateAll((headings) =>
-          headings.map((heading) => {
-            const style = getComputedStyle(heading)
-            return [style.fontSize, style.fontWeight]
-          }),
-        )
-        assert({
-          given: 'a regular question and its follow-up',
-          should: 'give both questions the same readable typography',
-          actual: styles,
-          expected: [
-            ['24px', '500'],
-            ['24px', '500'],
-          ],
+          given: 'an explicit action chosen from a reflection',
+          should: 'save the edited action to the day’s personal tasks',
+          actual: DayDocument.fromMarkdown(await readFile(file, 'utf8'))
+            .lists.find((list) => list.title === 'Personal Todos')
+            ?.items.includes('Take a short afternoon walk'),
+          expected: true,
         })
         await page.screenshot({ path: '/tmp/sky-journal-desktop.png', fullPage: true })
-        await page.getByRole('button', { name: 'Next: Mood →', exact: true }).click()
-        await page.waitForFunction(() => document.title.includes('Mood · Journal'))
-        await page.goBack()
-        await page.waitForFunction(() => document.title.includes('A Quiet Walk Changed My Perspective · Journal'))
-        const namedHealth = (await view()).session!.topics.find((item) => item.id === 'health')!
-        const enriched = JournalDocument.fromMarkdown(await readFile(path.join(root, namedHealth.file!), 'utf8'))
-        assert({
-          given: 'finishing a reflection through Next',
-          should: 'save its automatic tags and relationship links with the journal type',
-          actual: { tags: [...enriched.tags], rel: [...enriched.rel] },
-          expected: { tags: ['Journal/Health', 'Health/Walking'], rel: ['projects/Atlas'] },
-        })
-        assert({
-          given: 'moving on after writing',
-          should: 'name the journal by type and summary while keeping the focused route',
-          actual: [path.basename(namedHealth.file!), new URL(page.url()).pathname],
-          expected: ['Health_A-Quiet-Walk-Changed-My-Perspective.md', `/${DAY.ymd}/journal/health`],
-        })
-        await page.waitForFunction(() => document.querySelector('.sky-wysiwyg')?.textContent?.includes('A quiet walk'))
-        await page.reload()
-        await page.waitForFunction(() => document.querySelector('.sky-wysiwyg')?.textContent?.includes('A quiet walk'))
         // Unchanged polling must keep the same selected text nodes across paragraphs.
         const selected = await page.evaluate(() => {
           const paragraphs = document.querySelector('.sky-wysiwyg')!.querySelectorAll('p')
@@ -191,8 +221,7 @@ test(
         await page.getByRole('button', { name: /Your reflections/ }).click()
         await page.getByRole('button', { name: /Perspective Ready/ }).click()
         await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
-        await page.getByRole('complementary', { name: 'Context', exact: true }).waitFor()
-        await page.getByRole('button', { name: 'View sources', exact: true }).click()
+        await button('Why Sky asked').click()
         const quote = page.locator('.sky-journal-source blockquote')
         await quote.waitFor()
         assert({
@@ -226,7 +255,7 @@ test(
           actual: await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           expected: true,
         })
-        await page.getByRole('button', { name: 'Pass for now', exact: true }).click()
+        await page.getByRole('button', { name: 'Skip question', exact: true }).click()
         await page.getByRole('link', { name: /Continue journaling/ }).waitFor()
         const savedLink = page.locator(`a[href="/${DAY.ymd}/journal/health"]`)
         assert({
@@ -262,7 +291,7 @@ test(
       async ({ page, origin, file }) => {
         page.on('dialog', (dialog) => void dialog.accept())
         await page.route('**/schedule', (route) => route.fulfill({ json: { read: true, errors: [], meetings: [] } }))
-        const answerApi = `${origin}/journal/_api/${DAY.ymd}/topics/health/answers/q1`
+        const answerApi = `${origin}/journal/_api/${DAY.ymd}/topics/mood/answers/q1`
         await page.goto(`${origin}/${DAY.ymd}/journal`)
         await page.getByRole('button', { name: 'Start journaling', exact: true }).click()
         const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]').first()
@@ -275,6 +304,8 @@ test(
         await writer.click()
         await page.keyboard.insertText('Recovered writing matters.')
         await page.getByRole('status').filter({ hasText: 'Not saved' }).waitFor()
+        await page.getByRole('button', { name: 'Continue', exact: true }).click()
+        await page.getByRole('alert').filter({ hasText: 'before moving on' }).waitFor()
         await page.route('**/answers/q1', (route) =>
           route.fulfill({ status: 503, json: { message: 'Could not read this answer.' } }),
         )
@@ -294,9 +325,9 @@ test(
         })
         const view = (await (await page.request.get(`${origin}/journal/_api/${DAY.ymd}`)).json()) as JournalView
         const root = file.slice(0, file.lastIndexOf('/time/'))
-        const healthFile = path.join(root, view.session!.topics[0].file!)
-        const saved = await readFile(healthFile, 'utf8')
-        await writeFile(healthFile, saved.replace('Recovered writing matters.', 'A new external answer.'))
+        const moodFile = path.join(root, view.session!.topics[0].file!)
+        const saved = await readFile(moodFile, 'utf8')
+        await writeFile(moodFile, saved.replace('Recovered writing matters.', 'A new external answer.'))
         await writer.click()
         await page.keyboard.press('End')
         await page.keyboard.insertText(' More local writing.')
@@ -304,7 +335,7 @@ test(
         assert({
           given: 'a stale browser with a recovered draft and an external file edit',
           should: 'preserve the external answer until replacement is explicit',
-          actual: (await readFile(healthFile, 'utf8')).includes('A new external answer.'),
+          actual: (await readFile(moodFile, 'utf8')).includes('A new external answer.'),
           expected: true,
         })
         await page.getByRole('button', { name: 'Replace saved answer with mine', exact: true }).click()
@@ -312,8 +343,8 @@ test(
           .getByRole('status')
           .filter({ hasText: /^Saved$/ })
           .waitFor()
-        const replaced = await readFile(healthFile, 'utf8')
-        await writeFile(healthFile, replaced.replace('More local writing.', 'A refreshed passage.'))
+        const replaced = await readFile(moodFile, 'utf8')
+        await writeFile(moodFile, replaced.replace('More local writing.', 'A refreshed passage.'))
         await page.waitForFunction(() =>
           document.querySelector('.sky-wysiwyg')?.textContent?.includes('A refreshed passage.'),
         )
@@ -321,7 +352,7 @@ test(
           given: 'an unchanged editor after a subsequent file edit',
           should: 'refresh changed content and retain its screen title',
           actual: [
-            (await page.title()).includes('Health · Journal'),
+            (await page.title()).includes('Mood · Journal'),
             await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('sky:writing:')).length),
           ],
           expected: [true, 0],
@@ -330,3 +361,91 @@ test(
     )
   },
 )
+
+test({ name: 'slow or unavailable AI leaves the current journal question usable', timeout: 60000 }, async (t) => {
+  const preparation = Promise.withResolvers<void>()
+  const naming = Promise.withResolvers<void>()
+  let attempts = 0
+  try {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+        tempPrefix: 'sky-journal-focused-',
+        file: `time/${dayFile(DAY)}`,
+        day: true,
+        now: new ZonedDateTime('2025-03-18T18:30:00', 'UTC'),
+        journal: {
+          ai: {
+            ...ai,
+            prepare: async (session, progress) => {
+              if (++attempts === 1) {
+                await preparation.promise
+                throw new Error('The operation timed out.')
+              }
+              return ai.prepare(session, progress)
+            },
+            name: async (topic, answers) => {
+              await naming.promise
+              return ai.name!(topic, answers)
+            },
+            followup: async () => {
+              throw new Error('Follow-up temporarily unavailable.')
+            },
+          },
+        },
+      },
+      async ({ page, origin }) => {
+        await page.route('**/schedule', (route) => route.fulfill({ json: { read: true, errors: [], meetings: [] } }))
+        await page.goto(`${origin}/${DAY.ymd}/journal?start`)
+        const writer = page.locator('.sky-journal .sky-wysiwyg[contenteditable]')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        await writer.click()
+        await page.keyboard.insertText('Feeling curious about the day.')
+        await button('Continue').click()
+        await page.waitForFunction(() => document.title.includes('Health · Journal'))
+        const healthQuestion = await page.locator('.sky-journal h1').innerText()
+        preparation.resolve()
+        await button('Retry suggestions').waitFor()
+        await writer.click()
+        await page.keyboard.insertText('The longer stretch helped.')
+        await button('Retry suggestions').click()
+        await button('Continue').waitFor()
+        assert({
+          given: 'a preparation timeout, a retry while writing, and Mood naming still pending',
+          should: 'stay on the same Health question with the current draft and one editor',
+          actual: [
+            await page.locator('.sky-journal h1').innerText(),
+            (await writer.innerText()).trim(),
+            await writer.count(),
+            attempts,
+          ],
+          expected: [healthQuestion, 'The longer stretch helped.', 1, 2],
+        })
+        await button('Go deeper').click()
+        await button('Retry follow-up').waitFor()
+        await button('Continue').click()
+        await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+        assert({
+          given: 'an unsuccessful follow-up in the previous reflection',
+          should: 'keep its retry on the question it belongs to',
+          actual: await button('Retry follow-up').count(),
+          expected: 0,
+        })
+        await page.getByRole('button', { name: /← Back/ }).click()
+        await button('Retry follow-up').waitFor()
+        await button('Done').click()
+        await page.getByRole('link', { name: /Continue journaling/ }).waitFor()
+        naming.resolve()
+        await page.waitForResponse(async (response) => {
+          if (response.url() !== `${origin}/journal/_api/${DAY.ymd}` || !response.ok()) return false
+          const { session } = (await response.json()) as JournalView
+          return Boolean(session?.topics.filter((topic) => topic.file).every((topic) => topic.summary))
+        })
+      },
+    )
+  } finally {
+    preparation.resolve()
+    naming.resolve()
+  }
+})

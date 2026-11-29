@@ -1,81 +1,3 @@
-.sky-journal {
-  min-width: 0;
-  overflow-y: auto;
-}
-.sky-journal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 22px 28px;
-  border-bottom: 1px solid var(--sky-border-soft);
-  flex-wrap: wrap;
-}
-.sky-journal-count {
-  margin-left: 12px;
-  color: var(--sky-dim);
-  font-size: 13px;
-  font-weight: 400;
-}
-.sky-journal-focus {
-  width: min(100%, 850px);
-  padding: 42px 48px 80px;
-  margin: 0 auto;
-}
-.sky-journal-welcome {
-  padding-top: 40px;
-}
-.sky-journal-welcome h1 {
-  font-size: clamp(26px, 2.2vw, 34px);
-  line-height: 1.4;
-  font-weight: 550;
-  letter-spacing: -0.025em;
-  margin: 18px 0 26px;
-}
-.sky-journal-welcome > p {
-  color: var(--sky-text-2);
-  font-size: 19px;
-  line-height: 1.8;
-  margin: 24px 0;
-}
-.sky-journal-eyebrow,
-.sky-journal-kicker,
-.sky-journal-followup-label {
-  color: var(--sky-dim);
-  font-size: 14px;
-}
-.sky-journal-kicker {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  margin: 12px 0 24px;
-}
-.sky-journal-kicker span:last-child {
-  color: var(--sky-accent);
-}
-.sky-journal-context {
-  border-left: 2px solid var(--sky-border-soft);
-  padding-left: 16px;
-  margin-bottom: 28px;
-  color: var(--sky-text-2);
-}
-.sky-journal-context p {
-  font-size: 16px;
-  line-height: 1.7;
-  margin: 8px 0;
-}
-.sky-journal-source-link {
-  margin-left: -10px;
-}
-.sky-journal-saved {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 20px;
-  color: var(--sky-dim);
-  font-size: 14px;
-}
 .sky-journal-writer {
   border: 1px solid var(--sky-border-soft);
   border-radius: 12px;
@@ -107,108 +29,12 @@
 .sky-journal-writer:focus-within {
   border-color: color-mix(in srgb, var(--sky-accent) 40%, var(--sky-border-soft));
 }
-.sky-journal-question + .sky-journal-question {
-  margin-top: 42px;
+@media (max-width: 900px) {
+  .sky-journal-writer .sky-wysiwyg {
+    padding: 16px 18px 32px;
+  }
 }
-.sky-journal-question h1,
-.sky-journal-question h2 {
-  font-size: 24px;
-  line-height: 1.5;
-  font-weight: 500;
-  letter-spacing: -0.015em;
-  margin: 14px 0 20px;
-}
-.sky-journal-question-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.sky-journal-question-heading > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-.sky-journal-question-dismiss {
-  flex-shrink: 0;
-  margin-top: 10px;
-  color: var(--sky-dim);
-  font-size: 26px;
-}
-.sky-journal-dismissed-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--sky-text-2);
-  font-size: 15px;
-  margin: 20px 0 12px;
-}
-.sky-journal-dismissed {
-  margin: 16px 0 24px;
-  color: var(--sky-dim);
-  font-size: 15px;
-}
-.sky-journal-dismissed > summary {
-  cursor: pointer;
-}
-.sky-journal-dismissed-row {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  margin: 16px 0;
-}
-.sky-journal-dismissed-row > div {
-  flex: 1;
-  min-width: 0;
-}
-.sky-journal-dismissed-row p {
-  margin: 0;
-}
-.sky-journal-dismissed-row small {
-  display: block;
-  margin-top: 4px;
-}
-.sky-journal-think {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: -14px;
-}
-.sky-journal-think > span {
-  font-size: 14px;
-  color: var(--sky-dim);
-}
-.sky-journal-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 14px;
-  margin: 36px -12px 0;
-  padding-top: 24px;
-  border-top: 1px solid var(--sky-border-soft);
-}
-.sky-journal-footer > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.sky-journal-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  color: var(--sky-text-2);
-  margin: 0 0 28px;
-}
-.sky-journal-status > span:last-child:not(:first-child) {
-  color: var(--sky-dim);
-}
-.sky-journal-pulse {
-  width: 7px;
-  height: 7px;
-  background: var(--sky-accent);
-  border-radius: 50%;
-}
+
 .sky-journal-error {
   padding: 14px 18px;
   margin-bottom: 24px;
@@ -226,12 +52,6 @@
   max-height: 300px;
   overflow: auto;
   font: inherit;
-}
-.sky-journal-aside {
-  background: var(--sky-side);
-  padding: 12px 18px;
-  border-radius: 10px;
-  margin-bottom: 20px;
 }
 .sky-journal-note {
   color: var(--sky-dim);
@@ -284,21 +104,170 @@
 .sky-day-journal-entry {
   margin: 4px 0 16px;
 }
-@media (max-width: 900px) {
-  .sky-journal-header {
-    padding: 14px 10px;
+
+.sky-journal {
+  min-width: 0;
+  overflow-y: auto;
+}
+.sky-journal-header {
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+.sky-journal-bar,
+.sky-journal-focus {
+  box-sizing: border-box;
+  width: min(100%, 760px);
+  margin-inline: auto;
+  padding-inline: clamp(20px, 5%, 44px);
+}
+.sky-journal-bar,
+.sky-journal-day,
+.sky-journal-subject,
+.sky-journal-footer,
+.sky-journal-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sky-journal-bar,
+.sky-journal-subject,
+.sky-journal-footer {
+  justify-content: space-between;
+}
+.sky-journal-bar {
+  min-height: 66px;
+  padding-block: 6px;
+}
+.sky-journal-bar > button {
+  margin-right: -12px;
+}
+.sky-journal-day {
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+.sky-journal-day button {
+  margin-left: -8px;
+  font-weight: 600;
+}
+.sky-journal-day button span[aria-hidden] {
+  margin-left: 5px;
+}
+.sky-journal-day > span {
+  color: var(--sky-dim);
+}
+.sky-journal-focus {
+  padding-block: clamp(28px, 5vh, 52px) 70px;
+}
+.sky-journal-subject {
+  color: var(--sky-accent);
+  font-size: 16px;
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+.sky-journal-subject button {
+  color: var(--sky-dim);
+}
+.sky-journal-question h1,
+.sky-journal-welcome h1 {
+  max-width: 38ch;
+  font-size: clamp(25px, 2.6vw, 32px);
+  font-weight: 550;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.sky-journal h1:focus {
+  outline: none;
+}
+.sky-journal-source-link {
+  margin: 6px 0 0 -8px;
+}
+.sky-journal-question .sky-journal-writer {
+  border: 0;
+  border-radius: 0;
+  margin: 22px 0 4px;
+  overflow: visible;
+}
+.sky-journal-question .sky-wysiwyg {
+  position: relative;
+  min-height: 7em;
+  margin: 0;
+  padding: 0 0 12px 16px;
+  border-inline-start: 2px solid color-mix(in srgb, var(--sky-action-primary) 42%, var(--sky-border-soft));
+  font-size: var(--sky-content-font-size);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.sky-journal-question .sky-wysiwyg:focus-within {
+  border-color: var(--sky-accent);
+}
+.sky-journal-question[data-written='false'] .sky-wysiwyg[contenteditable]::before {
+  content: attr(aria-placeholder);
+  position: absolute;
+  pointer-events: none;
+  color: var(--sky-dim);
+}
+.sky-journal-question .sky-journal-editor-tools {
+  border: 0;
+  align-items: baseline;
+  padding: 8px 0 0;
+  color: var(--sky-dim);
+  font-size: 13px;
+}
+.sky-journal-question .sky-journal-editor-tools details {
+  text-align: right;
+}
+.sky-journal-question .sky-journal-editor-tools summary,
+.sky-journal-dismissed summary {
+  cursor: pointer;
+}
+.sky-journal-footer {
+  flex-wrap: wrap;
+  margin-inline: -12px;
+  padding-top: 4px;
+}
+.sky-journal-footer > div {
+  gap: 0;
+}
+.sky-journal-footer button span[aria-hidden] {
+  margin-left: 7px;
+}
+.sky-journal-notice {
+  margin-top: 16px;
+  color: var(--sky-dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.sky-journal-notice:empty {
+  display: none;
+}
+.sky-journal-notice p {
+  margin: 0;
+}
+.sky-journal-dismissed {
+  margin-block: 20px;
+}
+.sky-journal-dismissed > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 8px;
+}
+@media (max-width: 600px) {
+  .sky-journal-bar {
+    min-height: 54px;
+  }
+  .sky-journal-day {
+    gap: 5px;
+    font-size: 14px;
   }
   .sky-journal-focus {
-    padding: 28px 20px 60px;
+    padding-top: 24px;
   }
-  .sky-journal-writer .sky-wysiwyg {
-    padding: 16px 18px 32px;
-  }
-  .sky-journal-count {
-    display: none;
-  }
-  .sky-journal-footer {
-    margin-left: 0;
-    margin-right: 0;
+  .sky-journal-footer > div {
+    flex-wrap: wrap;
   }
 }

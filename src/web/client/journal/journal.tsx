@@ -1,54 +1,14 @@
-import { ActionIcon, Button, Modal, TextInput } from '@mantine/core'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { JournalAction, JournalView } from '#lib/journal/types.ts'
+import { ActionIcon, Button, Menu, Modal, TextInput } from '@mantine/core'
+import { useEffect, useRef, useState } from 'react'
+import type { JournalAction, ReflectionQuestion } from '#lib/journal/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { MarkdownEditor, type MarkdownWriter } from '../editor/markdownEditor.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
-import { journalHref, type JournalRoute } from './journalRoutes.ts'
+import type { JournalRoute } from './journalRoutes.ts'
+import { ReflectionTodo } from './ReflectionTodo.tsx'
+import { journalRequest as api, useJournal } from './useJournal.ts'
+import { useJournalCursor } from './useJournalCursor.ts'
 import './journal.css'
-
-async function api<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(
-    `/journal/_api/${path}`,
-    body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined,
-  )
-  const value = (await response.json()) as T & { message?: string }
-  if (!response.ok) throw new Error(value.message ?? 'Could not open your journal. Try again.')
-  return value
-}
-
-export function useJournal(day: string | null) {
-  const [view, setView] = useState<JournalView | null>(null)
-  const [error, setError] = useState('')
-  const revision = useRef(0)
-  const reload = useCallback(async () => {
-    if (!day) return
-    const request = ++revision.current
-    try {
-      const next = await api<JournalView>(day)
-      if (request === revision.current) {
-        setView(next)
-        setError('')
-      }
-    } catch (cause) {
-      if (request === revision.current)
-        setError(cause instanceof Error ? cause.message : 'Could not load your journal.')
-    }
-  }, [day])
-  useEffect(() => {
-    setView(null)
-    setError('')
-    void reload()
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void reload()
-    }, 2500)
-    return () => {
-      revision.current++
-      window.clearInterval(timer)
-    }
-  }, [reload])
-  return { view, error, reload }
-}
 
 export function JournalMain({
   route,
@@ -62,43 +22,63 @@ export function JournalMain({
   const { view, error: readError, reload } = useJournal(route.day)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [naming, setNaming] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [customTitle, setCustomTitle] = useState('')
-  const [dismissedNotice, setDismissedNotice] = useState<{ topic: string; question: string } | null>(null)
-  const writers = useRef(new Map<string, MarkdownWriter>())
+  const [todo, setTodo] = useState<{ key: string; answer: string } | null>(null)
+  const [addedTodo, setAddedTodo] = useState('')
+  const [dismissed, setDismissed] = useState<{ topic: string; question: string } | null>(null)
+  const [draft, setDraft] = useState<{ key: string; written: boolean } | null>(null)
+  const writer = useRef<MarkdownWriter | null>(null)
   const started = useRef(false)
+  const focus = useRef<HTMLHeadingElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   const session = view?.session
-  const topic = session?.topics.find((t) => t.id === (route.topic ?? session.current))
-  useEffect(() => {
-    if (session && !route.topic) navigate(journalHref(route.day, session.current), true)
-  }, [session?.current, route.day, route.topic])
-  const questions = topic?.questions.filter((question) => !question.dismissed) ?? []
-  const dismissedQuestions = topic?.questions.filter((question) => question.dismissed) ?? []
+  const { topic, question, previous, next, nextTopic, select, remember } = useJournalCursor(
+    session,
+    route,
+    search,
+    navigate,
+    setError,
+  )
+  const key = `${session?.id}/${topic?.id}/${question?.id}`
+  const written =
+    draft?.key === key ? draft.written : Boolean(topic && question && view?.answers[topic.id]?.[question.id]?.trim())
+  const dismissedQuestions = topic?.questions.filter((item) => item.dismissed) ?? []
   const operation = session?.operation
   const running = operation?.status === 'running'
-  const written =
-    session?.topics.filter((t) => Object.values<string>(view?.answers[t.id] ?? {}).some((a) => a.trim())) ?? []
-  const position = session?.topics.findIndex((t) => t.id === topic?.id) ?? 0
-  const upcoming = session?.topics
-    .slice(position + 1)
-    .find((t) => !t.skipped && !t.coveredBy && t.questions.some((question) => !question.dismissed))
+  const relevant = operation?.action === 'prepare' || operation?.topic === topic?.id
+  const latest = topic?.questions.findLast((item) => !item.dismissed)
+  const openFollowup =
+    topic &&
+    latest?.origin === 'followup' &&
+    latest.id !== question?.id &&
+    !view?.answers[topic.id]?.[latest.id]?.trim()
+      ? latest
+      : null
+  const problem = topic && view?.problems[topic.id]
   let dateLabel = route.day
   try {
     const date = new PlainDate(route.day)
     dateLabel = `${date.dayLong}, ${date.ymd}`
   } catch {
-    /* Route error is shown below. */
+    /* The API explains invalid dates. */
   }
   useEffect(() => {
-    document.title = `sky · ${topic ? `${topic.summary ?? topic.title} · ` : ''}Journal · ${route.day}`
-  }, [route.day, topic?.title, topic?.summary])
-  const perform = async (task: () => Promise<void>) => {
+    document.title = ['sky', question?.text, topic?.summary ?? topic?.title, 'Journal', route.day]
+      .filter(Boolean)
+      .join(' · ')
+  }, [route.day, topic?.title, topic?.summary, question?.text])
+  useEffect(() => {
+    focus.current?.focus({ preventScroll: true })
+    scroller.current?.scrollTo(0, 0)
+    setSourcesOpen(false)
+  }, [key])
+  const perform = async (work: () => Promise<void>) => {
     setBusy(true)
     setError('')
     try {
-      await task()
+      await work()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not complete this journal action.')
     } finally {
@@ -106,12 +86,8 @@ export function JournalMain({
     }
   }
   const flush = async () => {
-    for (const writer of writers.current.values())
-      if (!(await writer.flush())) {
-        setError('An answer is not saved yet. Resolve its message below before continuing.')
-        return false
-      }
-    return true
+    if (writer.current && !(await writer.current.flush()))
+      throw new Error('Your answer hasn’t saved yet. Retry the save below before moving on.')
   }
   const operationRequest = async (action: JournalAction, topicId?: string) => {
     await api(`${route.day}/operation`, { id: crypto.randomUUID(), action, topic: topicId })
@@ -128,315 +104,316 @@ export function JournalMain({
     started.current = true
     void start()
   }, [view, session, search])
-  const finishTopic = async (rename = false) => {
-    if (!topic || !view?.namingAvailable) return
-    setNaming(true)
-    try {
-      await api(`${route.day}/topics/${topic.id}`, { action: rename ? 'rename' : 'finish' })
-    } finally {
-      setNaming(false)
-    }
+  const finishTopic = async () => {
+    if (topic && view?.namingAvailable)
+      await api(`${route.day}/topics/${topic.id}`, { action: 'finish', background: true })
   }
-  const open = (id: string) =>
+  const go = (destination?: { topic: string; question?: string }, passTopic = false) =>
     perform(async () => {
-      if (!(await flush())) return
-      await finishTopic()
-      await api(`${route.day}/topics/${id}`, { action: 'select' })
+      await flush()
+      if (destination?.topic !== topic?.id) await finishTopic()
+      if (passTopic && topic) {
+        await api(`${route.day}/topics/${topic.id}`, { action: 'skip' })
+        await reload()
+      }
       setPickerOpen(false)
-      setSourcesOpen(false)
-      navigate(journalHref(route.day, id))
-      await reload()
+      if (destination) await select(destination.topic, destination.question)
+      else {
+        if (topic) await remember(topic.id, question?.id)
+        navigate(`/${route.day}`)
+      }
     })
-  const finish = () =>
-    perform(async () => {
-      if (!(await flush())) return
-      await finishTopic()
-      navigate(`/${route.day}`)
-    })
-  const next = () => (upcoming ? open(upcoming.id) : finish())
-  const skip = () =>
-    perform(async () => {
-      if (!topic || !(await flush())) return
-      await finishTopic()
-      await api(`${route.day}/topics/${topic.id}`, { action: 'skip' })
-      if (upcoming) await open(upcoming.id)
-      else navigate(`/${route.day}`)
-    })
-  const changeQuestion = (questionId: string, action: 'dismiss' | 'restore') =>
+  const changeQuestion = (item: ReflectionQuestion, action: 'dismiss' | 'restore') =>
     perform(async () => {
       if (!topic) return
-      const writer = writers.current.get(`${topic.id}/${questionId}`)
-      if (action === 'dismiss' && writer && !(await writer.flush())) {
-        setError('This answer is not saved yet. Resolve its message before dismissing the question.')
-        return
-      }
-      await api(`${route.day}/topics/${topic.id}/questions/${questionId}`, { action })
-      setDismissedNotice(action === 'dismiss' ? { topic: topic.id, question: questionId } : null)
+      await flush()
+      await api(`${route.day}/topics/${topic.id}/questions/${item.id}`, { action })
+      setDismissed(action === 'dismiss' ? { topic: topic.id, question: item.id } : null)
       await reload()
+      if (action === 'restore') {
+        await select(topic.id, item.id)
+        setPickerOpen(false)
+      }
     })
   const deeper = (action: 'deeper' | 'reframe') =>
     perform(async () => {
-      if (topic && (await flush())) await operationRequest(action, topic.id)
+      await flush()
+      if (topic) await operationRequest(action, topic.id)
     })
+  const undoQuestion =
+    dismissed?.topic === topic?.id && dismissedQuestions.find((item) => item.id === dismissed?.question)
   return (
-    <div className="sky-main sky-journal">
+    <div ref={scroller} className="sky-main sky-journal">
       <header className="sky-journal-header">
-        <Button disabled={busy} onClick={() => void finish()}>
-          ← {dateLabel}
-        </Button>
-        {session && (
-          <Button onClick={() => setPickerOpen(true)}>
-            Your reflections <span className="sky-journal-count">{written.length} written</span>
+        <div className="sky-journal-bar">
+          <div className="sky-journal-day">
+            {session ? (
+              <Button
+                size="compact-md"
+                aria-label="Your reflections"
+                title="Your reflections"
+                onClick={() => setPickerOpen(true)}
+              >
+                Journal <span aria-hidden="true">⌄</span>
+              </Button>
+            ) : (
+              <strong>Journal</strong>
+            )}
+            <span aria-hidden="true">/</span>
+            <time dateTime={route.day}>{dateLabel}</time>
+          </div>
+          <Button disabled={busy} onClick={() => void go()}>
+            Done
           </Button>
-        )}
+        </div>
       </header>
       <div className="sky-journal-focus">
-        {naming && (
-          <p className="sky-journal-status" role="status">
-            Finishing your reflection…
-          </p>
-        )}
         {(error || readError) && (
           <div role="alert" className="sky-journal-error">
             <p>{error || readError}</p>
             {readError && <Button onClick={() => void reload()}>Retry loading</Button>}
           </div>
         )}
-        {!view && !readError && <p className="sky-journal-status">Opening your journal…</p>}
+        {!view && !readError && (
+          <p className="sky-journal-note" role="status">
+            Opening your journal…
+          </p>
+        )}
         {view && !session && (
           <section className="sky-journal-welcome">
-            <span className="sky-journal-eyebrow">A little room to reflect</span>
-            <h1>What’s on your mind today?</h1>
-            <p>
-              Start with Health and Mood. Sky will read your recent days and bring a few thoughtful questions for
-              whatever else deserves a moment.
-            </p>
+            <h1>
+              {new URLSearchParams(search).has('start') && !error
+                ? 'Opening your journal…'
+                : 'Take a moment to reflect'}
+            </h1>
+            <p>Start with how you’re feeling, then check in on your health.</p>
             <Button variant="primary" loading={busy} onClick={() => void start()}>
               Start journaling
             </Button>
-            <p className="sky-journal-note">Take the questions that help. Pass on the rest.</p>
           </section>
         )}
-        {session && (
-          <>
-            {running && (
-              <div className="sky-journal-status" role="status">
-                <span className="sky-journal-pulse" />
-                {operation.stage}
-                <span>You can keep writing.</span>
-              </div>
-            )}
-            {operation?.status === 'failed' && (
-              <div className="sky-journal-error" role="alert">
-                <p>
-                  Sky couldn’t {operation.action === 'prepare' ? 'prepare your questions' : 'prepare that follow-up'}.{' '}
-                  {operation.error}
-                </p>
-                <Button
-                  disabled={busy}
-                  onClick={() => void perform(() => operationRequest(operation.action, operation.topic))}
-                >
-                  Retry questions
-                </Button>
-                <Button component="a" href="/settings/ai">
-                  AI settings
-                </Button>
-              </div>
-            )}
-            {!session.prepared && !running && operation?.status !== 'failed' && (
-              <Button onClick={() => void perform(() => operationRequest('prepare'))}>Find questions for today</Button>
-            )}
-            {!topic ? (
-              <div className="sky-journal-welcome">
-                <h1>Choose a reflection</h1>
-                <p>This question is no longer in the session. Your other reflections are here.</p>
-                <Button onClick={() => setPickerOpen(true)}>Your reflections</Button>
-              </div>
-            ) : (
-              <article key={topic.id} className="sky-journal-reflection">
-                <div className="sky-journal-kicker">
-                  <span>
-                    {topic.staple
-                      ? 'Your regular check-in'
-                      : topic.questions[0]?.origin === 'regular'
-                        ? 'Your reflection'
-                        : 'An invitation from Sky'}
-                  </span>
-                  <span>{topic.title}</span>
-                </div>
-                {topic.file && view.namingAvailable && (
-                  <div className="sky-journal-saved">
-                    <span>
-                      {topic.summary
-                        ? `${topic.journalType} · ${topic.summary}`
-                        : `Saved to ${topic.journalType ?? (topic.staple ? topic.title : 'Misc')}`}
-                    </span>
-                    <Button
-                      size="compact-sm"
+        {session && !topic && (
+          <section className="sky-journal-welcome">
+            <h1>Choose a reflection</h1>
+            <p>This reflection is no longer in the session.</p>
+            <Button onClick={() => setPickerOpen(true)}>Your reflections</Button>
+          </section>
+        )}
+        {session && topic && (
+          <article className="sky-journal-reflection">
+            <div className="sky-journal-subject">
+              <span>{topic.title}</span>
+              <Menu position="bottom-end">
+                <Menu.Target>
+                  <ActionIcon size="md" aria-label="Question options" title="Question options">
+                    <span aria-hidden="true">⋯</span>
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {question && written && (
+                    <Menu.Item
                       disabled={busy}
                       onClick={() =>
                         void perform(async () => {
-                          if (!(await flush())) return
-                          await finishTopic(true)
+                          await flush()
+                          const answer = await api<{ content: string }>(
+                            `${route.day}/topics/${topic.id}/answers/${question.id}`,
+                          )
+                          setTodo({ key, answer: answer.content })
+                        })
+                      }
+                    >
+                      Add a personal to-do
+                    </Menu.Item>
+                  )}
+                  {question && (
+                    <Menu.Item disabled={busy} onClick={() => void changeQuestion(question, 'dismiss')}>
+                      Dismiss question
+                    </Menu.Item>
+                  )}
+                  {question && !topic.staple && !topic.file && (
+                    <Menu.Item disabled={busy || running} onClick={() => void deeper('reframe')}>
+                      Try another angle
+                    </Menu.Item>
+                  )}
+                  {!topic.skipped && (
+                    <Menu.Item disabled={busy} onClick={() => void go(nextTopic, true)}>
+                      Pass on this reflection
+                    </Menu.Item>
+                  )}
+                  {topic.file && view.namingAvailable && (
+                    <Menu.Item
+                      disabled={busy}
+                      onClick={() =>
+                        void perform(async () => {
+                          await flush()
+                          await api(`${route.day}/topics/${topic.id}`, { action: 'rename' })
                           await reload()
                         })
                       }
                     >
                       {topic.summary ? 'Rename summary' : 'Name from my writing'}
+                    </Menu.Item>
+                  )}
+                  <Menu.Item onClick={() => setPickerOpen(true)}>Your reflections</Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </div>
+            {(topic.skipped || topic.coveredBy) && (
+              <div className="sky-journal-note">
+                {topic.coveredBy
+                  ? 'Sky marked this as covered by another reflection.'
+                  : 'You passed on this reflection.'}
+                <Button
+                  size="compact-sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(async () => {
+                      await api(`${route.day}/topics/${topic.id}`, { action: 'restore' })
+                      await reload()
+                    })
+                  }
+                >
+                  Bring it back
+                </Button>
+              </div>
+            )}
+            {problem && (
+              <div className="sky-journal-error" role="alert">
+                <p>{problem}</p>
+                {topic.file && (
+                  <a href={fileHref(topic.file)} target="_blank" rel="noreferrer">
+                    Review the saved file
+                  </a>
+                )}
+              </div>
+            )}
+            {question ? (
+              <section className="sky-journal-question" data-written={written}>
+                <h1 ref={focus} tabIndex={-1}>
+                  {question.text}
+                </h1>
+                {(topic.observation || topic.sources.length > 0) && (
+                  <Button className="sky-journal-source-link" size="compact-sm" onClick={() => setSourcesOpen(true)}>
+                    Why Sky asked
+                  </Button>
+                )}
+                <MarkdownEditor
+                  key={`${key}/${question.text}`}
+                  apiPath={`/journal/_api/${route.day}/topics/${topic.id}/answers/${question.id}`}
+                  draftKey={key}
+                  label={`Your answer to ${question.text}`}
+                  onReady={(handle) => {
+                    writer.current = handle
+                  }}
+                  onWritingChange={(hasWriting) => setDraft({ key, written: hasWriting })}
+                />
+              </section>
+            ) : (
+              <section className="sky-journal-welcome">
+                <h1 ref={focus} tabIndex={-1}>
+                  All questions dismissed
+                </h1>
+                <Button onClick={() => setPickerOpen(true)}>Review dismissed questions</Button>
+              </section>
+            )}
+            <footer className="sky-journal-footer">
+              <div>
+                {previous && (
+                  <Button disabled={busy} onClick={() => void go(previous)}>
+                    ← Back
+                  </Button>
+                )}
+                {openFollowup ? (
+                  <Button disabled={busy} onClick={() => void go({ topic: topic.id, question: openFollowup.id })}>
+                    Open follow-up
+                  </Button>
+                ) : (
+                  question &&
+                  written && (
+                    <Button disabled={busy || running || Boolean(problem)} onClick={() => void deeper('deeper')}>
+                      Go deeper
                     </Button>
-                  </div>
+                  )
                 )}
-                {questions.length > 0 && (topic.observation || topic.sources.length > 0) && (
-                  <aside className="sky-journal-context" aria-label="Context">
-                    <span className="sky-journal-eyebrow">Context</span>
-                    {topic.observation && <p>{topic.observation}</p>}
-                    {topic.sources.length > 0 && (
-                      <Button
-                        className="sky-journal-source-link"
-                        size="compact-sm"
-                        onClick={() => setSourcesOpen(true)}
-                      >
-                        View sources
-                      </Button>
-                    )}
-                  </aside>
+              </div>
+              <Button variant={written ? 'primary' : 'primary-quiet'} disabled={busy} onClick={() => void go(next)}>
+                {question && !written ? 'Skip question' : next ? 'Continue' : 'Finish'}{' '}
+                <span aria-hidden="true">→</span>
+              </Button>
+            </footer>
+            {undoQuestion && (
+              <div className="sky-journal-notice" role="status">
+                Question dismissed.
+                <Button size="compact-sm" disabled={busy} onClick={() => void changeQuestion(undoQuestion, 'restore')}>
+                  Undo
+                </Button>
+              </div>
+            )}
+            {addedTodo === key && (
+              <p className="sky-journal-notice" role="status">
+                Added to this day’s personal to-dos.
+              </p>
+            )}
+            {operation && relevant && (
+              <div className="sky-journal-notice">
+                {running && (
+                  <span role="status">
+                    {operation.action === 'prepare' ? 'Sky is looking for more questions…' : operation.stage}
+                  </span>
                 )}
-                {(topic.skipped || topic.coveredBy) && (
-                  <div className="sky-journal-aside">
-                    <p>
-                      {topic.coveredBy
-                        ? `Your writing in “${session.topics.find((t) => t.id === topic.coveredBy)?.title ?? 'another reflection'}” may have covered this.`
-                        : 'You passed on this question. It’s here if you want to return.'}
+                {operation.status === 'failed' && (
+                  <>
+                    <p role="status">
+                      {operation.action === 'prepare'
+                        ? 'Sky couldn’t load extra questions.'
+                        : 'Sky couldn’t prepare this follow-up.'}{' '}
+                      {operation.error}
                     </p>
                     <Button
+                      size="compact-sm"
+                      disabled={busy}
                       onClick={() =>
-                        void perform(async () => {
-                          await api(`${route.day}/topics/${topic.id}`, { action: 'restore' })
-                          await reload()
-                        })
+                        void (operation.action === 'prepare'
+                          ? perform(() => operationRequest('prepare'))
+                          : deeper(operation.action))
                       }
                     >
-                      Bring it back
+                      Retry {operation.action === 'prepare' ? 'suggestions' : 'follow-up'}
                     </Button>
-                  </div>
+                    <Button size="compact-sm" component="a" href="/settings/ai">
+                      AI settings
+                    </Button>
+                  </>
                 )}
-                {view.problems[topic.id] && (
-                  <div className="sky-journal-error" role="alert">
-                    <p>{view.problems[topic.id]}</p>
-                    {topic.file && (
-                      <a href={fileHref(topic.file)} target="_blank" rel="noreferrer">
-                        Review the saved file
-                      </a>
-                    )}
-                  </div>
-                )}
-                {questions.map((question, index) => (
-                  <section key={`${question.id}:${question.text}`} className="sky-journal-question">
-                    {question.origin === 'followup' && (
-                      <div className="sky-journal-followup-label">A little deeper</div>
-                    )}
-                    <div className="sky-journal-question-heading">
-                      {index === 0 ? <h1>{question.text}</h1> : <h2>{question.text}</h2>}
-                      <ActionIcon
-                        size={44}
-                        className="sky-journal-question-dismiss"
-                        aria-label={`Dismiss question: ${question.text}`}
-                        title="Dismiss question"
-                        disabled={busy}
-                        onClick={() => void changeQuestion(question.id, 'dismiss')}
-                      >
-                        <span aria-hidden="true">×</span>
-                      </ActionIcon>
-                    </div>
-                    <MarkdownEditor
-                      apiPath={`/journal/_api/${route.day}/topics/${topic.id}/answers/${question.id}`}
-                      draftKey={`${session.id}/${topic.id}/${question.id}`}
-                      label={`Your answer to ${question.text}`}
-                      onReady={(writer) => {
-                        const id = `${topic.id}/${question.id}`
-                        if (writer) writers.current.set(id, writer)
-                        else writers.current.delete(id)
-                      }}
-                    />
-                  </section>
-                ))}
-                {questions.length === 0 && (
-                  <p className="sky-journal-note">All questions dismissed. You can move on.</p>
-                )}
-                {dismissedNotice?.topic === topic.id &&
-                  dismissedQuestions.some((question) => question.id === dismissedNotice.question) && (
-                    <div className="sky-journal-dismissed-notice" role="status">
-                      <span>Question dismissed.</span>
-                      <Button
-                        size="compact-sm"
-                        disabled={busy}
-                        onClick={() => void changeQuestion(dismissedNotice.question, 'restore')}
-                      >
-                        Undo
-                      </Button>
-                    </div>
+                {operation.status === 'complete' &&
+                  operation.topic === topic.id &&
+                  !topic.questions.some((item) => item.basedOn === operation.id) && (
+                    <span role="status">{operation.stage}</span>
                   )}
-                {dismissedQuestions.length > 0 && (
-                  <details className="sky-journal-dismissed">
-                    <summary>Dismissed questions ({dismissedQuestions.length})</summary>
-                    {dismissedQuestions.map((question) => (
-                      <div key={question.id} className="sky-journal-dismissed-row">
-                        <div>
-                          <p>{question.text}</p>
-                          {view.answers[topic.id]?.[question.id]?.trim() && <small>Your answer is saved.</small>}
-                        </div>
-                        <Button
-                          size="compact-sm"
-                          disabled={busy}
-                          aria-label={`Restore question: ${question.text}`}
-                          onClick={() => void changeQuestion(question.id, 'restore')}
-                        >
-                          Restore
-                        </Button>
-                      </div>
-                    ))}
-                  </details>
-                )}
-                {questions.length > 0 && (
-                  <div className="sky-journal-think">
-                    <Button
-                      disabled={busy || running || Boolean(view.problems[topic.id])}
-                      onClick={() => void deeper('deeper')}
-                    >
-                      ✧ Go deeper
-                    </Button>
-                    {!topic.staple && !topic.file && (
-                      <Button disabled={busy || running} onClick={() => void deeper('reframe')}>
-                        Try another angle
-                      </Button>
-                    )}
-                    {operation?.status === 'complete' && operation.topic === topic.id && (
-                      <span role="status">{operation.stage}</span>
-                    )}
-                  </div>
-                )}
-                <footer className="sky-journal-footer">
-                  <Button disabled={busy} onClick={() => void skip()}>
-                    Pass for now
-                  </Button>
-                  <div>
-                    <Button disabled={busy} onClick={() => void finish()}>
-                      Done for now
-                    </Button>
-                    <Button variant="primary" disabled={busy} onClick={() => void next()}>
-                      {upcoming ? `Next: ${upcoming.title}` : 'Back to day'} →
-                    </Button>
-                  </div>
-                </footer>
-              </article>
+              </div>
             )}
-          </>
+            {!session.prepared && !running && operation?.action !== 'prepare' && (
+              <Button size="compact-sm" disabled={busy} onClick={() => void perform(() => operationRequest('prepare'))}>
+                Find more questions
+              </Button>
+            )}
+          </article>
         )}
       </div>
-      <Modal opened={sourcesOpen} onClose={() => setSourcesOpen(false)} title="Sources" size="lg">
-        <p className="sky-journal-note">
-          These passages informed the question. The connection is Sky’s interpretation.
-        </p>
+      {todo?.key === key && (
+        <ReflectionTodo
+          day={route.day}
+          answer={todo.answer}
+          onClose={() => setTodo(null)}
+          onAdded={() => {
+            setTodo(null)
+            setAddedTodo(key)
+          }}
+        />
+      )}
+      <Modal opened={sourcesOpen} onClose={() => setSourcesOpen(false)} title="Why Sky asked" size="lg">
+        {topic?.observation && <p>{topic.observation}</p>}
         {topic?.sources.map((source, index) => (
           <section key={`${source.path}:${index}`} className="sky-journal-source">
             <a href={fileHref(source.path)} target="_blank" rel="noreferrer">
@@ -447,41 +424,68 @@ export function JournalMain({
         ))}
       </Modal>
       <Modal opened={pickerOpen} onClose={() => setPickerOpen(false)} title="Your reflections" size="lg">
-        <p className="sky-journal-note">A few places to start. You don’t need to answer everything.</p>
         <div className="sky-journal-topics">
           {session?.topics.map((item) => (
             <button
               key={item.id}
-              onClick={() => void open(item.id)}
+              disabled={busy}
+              onClick={() =>
+                void go({
+                  topic: item.id,
+                  question: item.id === topic?.id ? question?.id : item.questions.find((q) => !q.dismissed)?.id,
+                })
+              }
               aria-current={item.id === topic?.id ? 'step' : undefined}
             >
               <span>{item.title}</span>
               <small>
-                {item.questions.every((question) => question.dismissed)
+                {item.questions.every((q) => q.dismissed)
                   ? 'Questions dismissed'
-                  : written.some((t) => t.id === item.id)
+                  : Object.values(view?.answers[item.id] ?? {}).some((answer) => answer.trim())
                     ? 'Written'
-                    : item.staple
-                      ? 'Your regular check-in'
-                      : item.coveredBy
-                        ? 'May already be covered'
-                        : item.skipped
-                          ? 'Passed for now'
-                          : 'Ready when you are'}
+                    : item.coveredBy
+                      ? 'May already be covered'
+                      : item.skipped
+                        ? 'Passed for now'
+                        : item.staple
+                          ? 'Regular check-in'
+                          : 'Ready'}
               </small>
             </button>
           ))}
         </div>
+        {dismissedQuestions.length > 0 && (
+          <details className="sky-journal-dismissed">
+            <summary>
+              Dismissed questions in {topic?.title} ({dismissedQuestions.length})
+            </summary>
+            {dismissedQuestions.map((item) => (
+              <div key={item.id}>
+                <span>{item.text}</span>
+                <Button
+                  size="compact-sm"
+                  disabled={busy}
+                  aria-label={`Restore question: ${item.text}`}
+                  onClick={() => void changeQuestion(item, 'restore')}
+                >
+                  Restore
+                </Button>
+              </div>
+            ))}
+          </details>
+        )}
         <form
           className="sky-journal-custom"
           onSubmit={(event) => {
             event.preventDefault()
             void perform(async () => {
-              if (!(await flush())) return
+              await flush()
+              await finishTopic()
               const result = await api<{ id: string }>(`${route.day}/topics`, { title: customTitle })
               setCustomTitle('')
               await reload()
-              await open(result.id)
+              setPickerOpen(false)
+              await select(result.id, 'q1')
             })
           }}
         >

@@ -477,8 +477,38 @@ test('regular Health and Mood templates survive curation and use defaults on a n
     assert({
       given: 'custom regular questions and no Mood template',
       should: 'retain all daily questions and offer a usable Mood check-in',
-      actual: [regular[0].questions, regular[1].questions.length],
-      expected: [['How did you sleep?', 'What helped?', 'How is your energy?'], 1],
+      actual: [regular.map((item) => item.title), regular[1].questions, regular[0].questions.length],
+      expected: [['Mood', 'Health'], ['How did you sleep?', 'What helped?', 'How is your energy?'], 1],
+    })
+  })
+})
+
+test('the general Mood opener varies by day and keeps specific authored prompts', async () => {
+  await fixture(async (_store, paths) => {
+    const dir = path.join(paths.notebookDir, 'journal/questions')
+    await mkdir(dir, { recursive: true })
+    const mood = path.join(dir, 'Mood.md')
+    await writeFile(
+      mood,
+      '## EVERY-DAY\n- 1.0: How do you feel today? Name a color.\n  - 1.0: What reminded you of it?\n',
+    )
+    const first = (await journalStaples(paths.notebookDir, DAY))[0].questions
+    const again = (await journalStaples(paths.notebookDir, DAY))[0].questions
+    const tomorrow = (await journalStaples(paths.notebookDir, new PlainDate(DAY).addDays(1).ymd))[0].questions
+    const specific = 'How do you feel about the upcoming recital?'
+    await writeFile(mood, `## EVERY-DAY\n- 1.0: ${specific}\n`)
+    assert({
+      given: 'a recurring feelings check-in with extra instructions and a more specific authored alternative',
+      should: 'vary the generic wording between days, retain instructions and preserve the specific alternative',
+      actual: [
+        first[0] === again[0],
+        first[0] !== tomorrow[0],
+        first[0].includes('feeling'),
+        first[0].endsWith('Name a color.'),
+        tomorrow[1],
+        (await journalStaples(paths.notebookDir, DAY))[0].questions[0],
+      ],
+      expected: [true, true, true, true, 'What reminded you of it?', specific],
     })
   })
 })

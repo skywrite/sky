@@ -76,16 +76,18 @@ export function MarkdownEditor({
   draftKey,
   label,
   onReady,
+  onWritingChange,
 }: {
   apiPath: string
   draftKey: string
   label: string
   onReady(writer: MarkdownWriter | null): void
+  onWritingChange(hasWriting: boolean): void
 }) {
   const root = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorHandle | null>(null)
-  const callbacks = useRef({ onReady })
-  callbacks.current = { onReady }
+  const callbacks = useRef({ onReady, onWritingChange })
+  callbacks.current = { onReady, onWritingChange }
   const controls = useRef<{
     save(force?: boolean): Promise<boolean>
     load(discardDraft?: boolean): Promise<void>
@@ -128,6 +130,8 @@ export function MarkdownEditor({
     }
     const changed = (content: string) => {
       if (!current || content === current.content) return
+      if (Boolean(content.trim()) !== Boolean(current.content.trim()))
+        callbacks.current.onWritingChange(Boolean(content.trim()))
       current.content = content
       remember()
       if (!blocked) report(dirty() ? 'Unsaved changes' : 'Saved')
@@ -145,6 +149,7 @@ export function MarkdownEditor({
           onConflict: () => {},
         },
       )
+      callbacks.current.onWritingChange(Boolean(content.trim()))
     }
     const save = async (force = false): Promise<boolean> => {
       if (alive && editor.current) changed(editor.current.content())
@@ -272,11 +277,21 @@ export function MarkdownEditor({
   }, [apiPath, draftKey])
   return (
     <div className="sky-journal-writer">
+      <div
+        className="sky-doc-body sky-wysiwyg"
+        ref={root}
+        role="textbox"
+        aria-label={label}
+        aria-multiline="true"
+        aria-placeholder="Write your answer…"
+      />
       <div className="sky-journal-editor-tools">
-        <FormatTools label={label} editor={editor} />
-        <span role="status">{status}</span>
+        <span role="status">{status === 'Ready to write' ? '' : status}</span>
+        <details>
+          <summary>Format</summary>
+          <FormatTools label={label} editor={editor} />
+        </details>
       </div>
-      <div className="sky-doc-body sky-wysiwyg" ref={root} role="textbox" aria-label={label} aria-multiline="true" />
       {error && (
         <div className="sky-journal-error" role="alert">
           <p>{error}</p>

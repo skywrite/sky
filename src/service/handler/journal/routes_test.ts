@@ -95,7 +95,7 @@ test('failed AI preparation leaves the regular questions usable and never create
           save.status,
           files.length,
         ],
-        expected: ['failed', 'Connect an AI provider in Settings.', ['Health', 'Mood'], 200, 1],
+        expected: ['failed', 'Connect an AI provider in Settings.', ['Mood', 'Health'], 200, 1],
       })
     },
     {
@@ -230,8 +230,9 @@ test('the journal cursor resumes an exact question and accepts older topic-only 
     const resumed = (await (await request(`${DAY}/start`, {})).json()) as JournalView
     assert({
       given: 'a fresh day, a legacy Health session, and a request for a missing question',
-      should: 'remember the initial question, keep the legacy position, and preserve its last valid question',
+      should: 'open Mood first, keep the legacy position, and preserve its last valid question',
       actual: [
+        fresh?.current,
         fresh?.currentQuestion,
         old.session?.current,
         first.session?.currentQuestion,
@@ -239,7 +240,7 @@ test('the journal cursor resumes an exact question and accepts older topic-only 
         resumed.session?.current,
         resumed.session?.currentQuestion,
       ],
-      expected: ['q1', 'health', 'q1', 404, 'health', 'q2'],
+      expected: ['mood', 'q1', 'health', 'q1', 404, 'health', 'q2'],
     })
   }, ai)
 })

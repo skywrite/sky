@@ -1,18 +1,21 @@
 ---
 created: 2026-10-02
-updated: 2026-10-02
+updated: 2026-11-28
 ---
 
 # Focused browser journaling
 
-Today and dated day pages open `/<day>/journal`; the current topic resolves to
-`/<day>/journal/<topic>` so direct links, reloads and browser history identify
-the same reflection. Saved reflections created here reopen in this view.
+Today and dated day pages open `/<day>/journal`.
+The session remembers the active topic and question, addressed by `/<day>/journal/<topic>?question=q2`.
+Back, Continue, reload and direct links each open a single editor.
+Earlier sessions and topic-only links resolve to an available question within the saved reflection.
+Saved reflections created here reopen in this view.
 Existing CLI journals remain ordinary documents. The shared WYSIWYG engine is
 embedded by `web/client/editor/markdownEditor.tsx`; writing does not require Explorer.
 
-Health and Mood load the selected day's recurring questions, including their
-subquestions, with defaults for a new notebook. They remain available even if
+New sessions start with Mood, then Health, preserving the selected day's recurring questions and subquestions in order.
+A general feelings opener varies with the day. More specific authored prompts retain their wording.
+New notebooks have defaults. The regular prompts remain available even if
 AI setup or generation fails. One AI pass considers the complete set and
 recent notebook context, selecting up to five optional, distinct invitations.
 There is no per-category file quota. Source cards retain only exact quotations
@@ -32,8 +35,9 @@ folder. Opening a page is read-only; starting creates session state. A question
 creates a Markdown file only when its first nonempty answer is saved. Passing,
 reframing, generation and empty answers never create placeholder files. Each
 reflection gets one file under the selected day; follow-ups share that file.
-Autosave starts with the journal type. Next and Done use the audio/video naming
-helper to name it `Type_Summary.md` and write the summary to frontmatter. The same
+Autosave starts with the journal type.
+Leaving a topic flushes the editor, then queues naming and enrichment so writing can continue.
+The audio/video naming helper names the file `Type_Summary.md` and writes the summary to frontmatter. The same
 journal tag and relationship helpers enrich the written answers, preserving
 existing tags, links, and other frontmatter. A private fingerprint avoids
 repeating enrichment until the writing changes; enrichment never renames an
@@ -58,7 +62,7 @@ Answer writes use the shared Markdown write lock, compare the answer's content
 version and preserve other answers and raw-file additions. Force replacement
 requires an explicit browser choice and still cannot bypass structural conflicts.
 The editor keeps a browser recovery draft until the service acknowledges a save.
-Next and Go deeper flush the active writers. Unchanged polling leaves the editor
+Continue and Go deeper flush the active writer. Unchanged polling leaves the editor
 DOM intact; changed saved content refreshes only a clean editor.
 
 ## Question generation outlives the page
