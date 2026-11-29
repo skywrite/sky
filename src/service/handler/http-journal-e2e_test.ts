@@ -76,6 +76,23 @@ test(
         const back = () => page.getByRole('button', { name: /← Back/ }).click()
         await writer.waitFor()
         await page.waitForFunction(() => document.title.includes('Mood · Journal'))
+        const layout = await page.evaluate(() => {
+          const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+          const pane = rect('.sky-journal')
+          const editor = rect('.sky-journal .sky-wysiwyg')
+          const footer = rect('.sky-journal-footer')
+          return {
+            fillsWidth: editor.width >= pane.width * 0.85,
+            fillsHeight: editor.height >= pane.height * 0.5,
+            controlsInView: footer.bottom <= pane.bottom && footer.top >= pane.top + pane.height * 0.8,
+          }
+        })
+        assert({
+          given: 'a desktop journal with a short answer',
+          should: 'use the width and height of the workspace and keep the next action in view',
+          actual: layout,
+          expected: { fillsWidth: true, fillsHeight: true, controlsInView: true },
+        })
         const noFiles = await readdir(path.join(path.dirname(file), 'journal')).catch(() => [])
         assert({
           given: 'Start journaling on a fresh day',
