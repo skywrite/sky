@@ -175,7 +175,7 @@ test('a dismissed follow-up stops blocking deeper reflection and can be restored
     await request(`${DAY}/topics/health/answers/q1`, { content: 'A walk helped.', version: 0 }, 'PUT')
     const store = journalStore(paths, DAY)
     const session = await store.requireSession()
-    session.topics[0].questions.push({ id: 'q2', text: 'What surprised you?', origin: 'followup' })
+    store.topicOf(session, 'health').questions.push({ id: 'q2', text: 'What surprised you?', origin: 'followup' })
     await store.save(session)
     const blocked = await request(`${DAY}/operation`, { id: 'before-dismiss', action: 'deeper', topic: 'health' })
     const dismiss = await request(`${DAY}/topics/health/questions/q2`, { action: 'dismiss' })
@@ -194,7 +194,7 @@ test('a dismissed follow-up stops blocking deeper reflection and can be restored
         blocked.status,
         dismiss.status,
         deeper.status,
-        view.session?.topics[0].questions.map((q) => [q.id, Boolean(q.dismissed)]),
+        view.session?.topics.find((topic) => topic.id === 'health')?.questions.map((q) => [q.id, Boolean(q.dismissed)]),
         view.answers.health.q1,
         missing.status,
       ],
@@ -209,6 +209,37 @@ test('a dismissed follow-up stops blocking deeper reflection and can be restored
         'A walk helped.',
         404,
       ],
+    })
+  }, ai)
+})
+
+test('the journal cursor resumes an exact question and accepts older topic-only sessions', async () => {
+  await fixture(async (request, paths) => {
+    const { session: fresh } = (await (await request(`${DAY}/start`, {})).json()) as JournalView
+    const store = journalStore(paths, DAY)
+    const legacy = await store.requireSession()
+    legacy.current = 'health'
+    delete legacy.currentQuestion
+    store.topicOf(legacy, 'health').questions.push({ id: 'q2', text: 'What helped you unwind?', origin: 'regular' })
+    await store.save(legacy)
+    const old = (await (await request(`${DAY}/start`, {})).json()) as JournalView
+    const select = (question?: string) => request(`${DAY}/topics/health`, { action: 'select', question })
+    const first = (await (await select()).json()) as JournalView
+    await select('q2')
+    const missing = await select('q99')
+    const resumed = (await (await request(`${DAY}/start`, {})).json()) as JournalView
+    assert({
+      given: 'a fresh day, a legacy Health session, and a request for a missing question',
+      should: 'remember the initial question, keep the legacy position, and preserve its last valid question',
+      actual: [
+        fresh?.currentQuestion,
+        old.session?.current,
+        first.session?.currentQuestion,
+        missing.status,
+        resumed.session?.current,
+        resumed.session?.currentQuestion,
+      ],
+      expected: ['q1', 'health', 'q1', 404, 'health', 'q2'],
     })
   }, ai)
 })

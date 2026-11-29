@@ -155,7 +155,8 @@ export function journalStore(paths: JournalPaths, day: string) {
           day,
           created,
           time,
-          current: 'health',
+          current: staples.length ? slugify(staples[0].title) : '',
+          currentQuestion: staples[0]?.questions.length ? 'q1' : undefined,
           prepared: false,
           completed: [],
           topics: staples.map(({ title, questions }) => ({

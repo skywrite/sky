@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { createJournalAI } from '#lib/journal/ai.ts'
+import { availableQuestion } from '#lib/journal/availableQuestion.ts'
 import { journalStaples } from '#lib/journal/staples.ts'
 import { journalDayDir, journalStore } from '#lib/journal/store.ts'
 import { JournalError, type JournalAI, type JournalPaths } from '#lib/journal/types.ts'
@@ -26,7 +27,11 @@ const editSchema = z.object({
   version: z.number().int().nonnegative(),
   force: z.boolean().optional(),
 })
-const topicSchema = z.object({ action: z.enum(['select', 'skip', 'restore', 'finish', 'rename']) })
+const topicSchema = z.object({
+  action: z.enum(['select', 'skip', 'restore', 'finish', 'rename']),
+  question: z.string().optional(),
+  background: z.boolean().optional(),
+})
 
 export function createJournalRoutes(
   paths: JournalPaths,
@@ -40,6 +45,7 @@ export function createJournalRoutes(
   },
 ) {
   const app = new Hono()
+  const finishing = new Map<string, Promise<void>>()
   app.use('*', bodyLimit({ maxSize: 512_000 }))
   app.onError((error, c) =>
     c.json(
@@ -147,27 +153,51 @@ export function createJournalRoutes(
         questions: [{ id: 'q1', text: 'What’s on your mind?', origin: 'regular' }],
       })
       session.current = id
+      session.currentQuestion = 'q1'
       await store.save(session)
       return id
     })
     return c.json({ id }, 201)
   })
   app.post('/:day/topics/:topic', async (c) => {
-    const { action } = topicSchema.parse(await c.req.json())
-    const store = journalStore(paths, c.req.param('day'))
+    const { action, question, background } = topicSchema.parse(await c.req.json())
+    const day = c.req.param('day')
+    const topicId = c.req.param('topic')
+    const store = journalStore(paths, day)
     if (action === 'finish' || action === 'rename') {
+      const key = `${day}/${topicId}`
       const release = hold('finishing a journal')
-      try {
-        await store.finish(c.req.param('topic'), options.ai ?? createJournalAI(paths), action === 'rename')
-      } finally {
-        release()
+      const prior = finishing.get(key) ?? Promise.resolve()
+      const work = prior
+        .catch(() => {})
+        .then(() => store.finish(topicId, options.ai ?? createJournalAI(paths), action === 'rename'))
+        .finally(() => {
+          if (finishing.get(key) === work) finishing.delete(key)
+          release()
+        })
+      finishing.set(key, work)
+      if (background && action === 'finish') {
+        void work.catch((cause) => console.warn('Could not finish a saved journal reflection', cause))
+        return c.json({ accepted: true }, 202)
       }
+      await work
       return c.json(await store.view())
     }
     await store.lock(async () => {
       const session = await store.requireSession()
-      const topic = store.topicOf(session, c.req.param('topic'))
-      if (action === 'select') session.current = topic.id
+      const topic = store.topicOf(session, topicId)
+      if (action === 'select') {
+        const preferred = question ?? (session.current === topic.id ? session.currentQuestion : undefined)
+        const selected = availableQuestion(topic.questions, preferred)?.id
+        if (question !== undefined && selected !== question)
+          throw new JournalError(
+            'This question is no longer available. Choose another question in this reflection.',
+            404,
+          )
+        if (session.current === topic.id && session.currentQuestion === selected) return
+        session.current = topic.id
+        session.currentQuestion = selected
+      }
       if (action === 'skip') topic.skipped = true
       if (action === 'restore') {
         delete topic.skipped
@@ -187,6 +217,8 @@ export function createJournalRoutes(
       if (!question) throw new JournalError('This question is no longer in the reflection.', 404)
       if (action === 'dismiss') question.dismissed = true
       else delete question.dismissed
+      if (session.current === topic.id)
+        session.currentQuestion = availableQuestion(topic.questions, session.currentQuestion)?.id
       await store.save(session)
     })
     return c.json(await store.view())

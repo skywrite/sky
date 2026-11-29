@@ -60,6 +60,7 @@ export interface JournalSession {
   created: string
   time: string
   current: string
+  currentQuestion?: string
   topics: Reflection[]
   prepared: boolean
   operation?: JournalOperation
