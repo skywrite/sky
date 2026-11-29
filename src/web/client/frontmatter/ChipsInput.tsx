@@ -32,6 +32,7 @@ export interface ChipsInputProps {
   renderOption: (option: ChipOption) => ReactNode
   splitChars?: string[]
   placeholder?: string
+  ariaLabel?: string
   autoFocus?: boolean
   className?: string
 }
@@ -58,6 +59,7 @@ export function ChipsInput({
   renderOption,
   splitChars = [','],
   placeholder,
+  ariaLabel,
   autoFocus,
   className,
 }: ChipsInputProps) {
@@ -133,6 +135,7 @@ export function ChipsInput({
               <PillsInput.Field
                 ref={inputRef}
                 value={search}
+                aria-label={ariaLabel}
                 autoFocus={autoFocus}
                 placeholder={chips.length === 0 ? placeholder : undefined}
                 onChange={(event) => {

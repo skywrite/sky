@@ -375,7 +375,8 @@ export function ChipsRow({
         onChange={onCommit}
         splitChars={row.kind === 'tags' ? [';', ','] : [',']}
         autoFocus={autoFocus}
-        placeholder="Add…"
+        placeholder={row.kind === 'tags' ? 'Add tag…' : 'Add…'}
+        ariaLabel={row.kind === 'tags' ? 'Tags' : undefined}
         chipLabel={(chip) => resolved[chip]?.label ?? chip}
         chipPrefix={(chip) => {
           const hit = resolved[chip]
@@ -698,7 +699,7 @@ export function PropRow({
     <div className={`sky-prop${parentKey ? ' sub' : ''}`} data-key={id} data-kind={row.kind}>
       <span className="sky-prop-key">{row.key}</span>
       <div className="sky-prop-value">{control}</div>
-      {!readOnly && !parentKey ? (
+      {!readOnly && !parentKey && row.shape !== 'missing' ? (
         <button
           type="button"
           className="sky-prop-remove"

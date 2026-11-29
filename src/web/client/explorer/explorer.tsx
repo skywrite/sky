@@ -460,8 +460,8 @@ function Editor({
   closed: RefObject<{ file: string; handle: EditorHandle } | null>
   onStatus: (status: EditorStatus) => void
   onConflict: (visible: boolean) => void
-  /** The front matter as the editor holds it — on open, and after undo, reload or `---` */
-  onFrontmatter: (text: string | null) => void
+  /** The front matter as the editor holds it, or undefined while the editor is unavailable. */
+  onFrontmatter: (text: string | null | undefined) => void
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -471,7 +471,7 @@ function Editor({
     let mounted: EditorHandle | null = null
     onStatus({ kind: 'loading', text: 'Opening…' })
     onConflict(false)
-    onFrontmatter(null)
+    onFrontmatter(undefined)
     void (async () => {
       try {
         const apiPath = `/docs/_api/content/${encodeSegments(file)}`
@@ -509,6 +509,7 @@ function Editor({
       handle.current = null
       if (mounted) closed.current = { file, handle: mounted }
       mounted?.destroy()
+      onFrontmatter(undefined)
     }
   }, [file, handle, closed, onStatus, onConflict, onFrontmatter])
   return <div className="sky-doc-body sky-wysiwyg" ref={rootRef} />
@@ -653,13 +654,14 @@ export function DocView({
     const timer = window.setTimeout(() => setReplaced(null), TOAST_MS)
     return () => window.clearTimeout(timer)
   }, [replaced])
-  // The front matter the editor holds while editing; the read document's otherwise.
-  const [editFrontmatter, setEditFrontmatter] = useState<string | null>(null)
-  const frontmatterText = editing ? editFrontmatter : doc?.frontmatter ? doc.frontmatter : null
+  // Null is a loaded file without front matter. Undefined means the editor can't accept changes yet.
+  const [editFrontmatter, setEditFrontmatter] = useState<string | null>()
+  const canEditFrontmatter = editing && editFrontmatter !== undefined
+  const frontmatterText = canEditFrontmatter ? editFrontmatter : (doc?.frontmatter ?? null)
   const frontmatter = useFrontmatter(
     frontmatterText,
     file,
-    editing
+    canEditFrontmatter
       ? (text) => {
           editor.current?.setFrontmatter(text)
           setEditFrontmatter(text)
@@ -682,7 +684,7 @@ export function DocView({
     (row) => ['summary', 'title', 'name'].includes(row.key) && typeof row.value === 'string' && row.value.trim(),
   )
   const title =
-    (doc?.path === file || editing) && titleRow
+    (doc?.path === file || canEditFrontmatter) && titleRow
       ? String(titleRow.value)
       : name?.replace(/\.md$/i, '').replaceAll('-', ' ') || 'Explorer'
   useEffect(() => {

@@ -142,6 +142,60 @@ test({ name: 'rail — linked from lists the captures that name a person, newest
   )
 })
 
+test({ name: 'rail — add the first tag to a plain day file', timeout: 40000 }, async (t) => {
+  const markdown = '# Sample day\n\nReview the Atlas plan.\n'
+  await runWysiwygE2e(
+    t,
+    {
+      initialMarkdown: markdown,
+      tempPrefix: 'wysiwyg-rail-first-tag-',
+      file: path.posix.join('time', dayDir(DAY), 'day.md'),
+      store: true,
+    },
+    async ({ page, origin, file, relativePath, errors }) => {
+      await page.setViewportSize({ width: 1400, height: 900 })
+      await openEditor(page, origin, relativePath)
+      const tags = page.locator('.sky-rail [data-section="tags"]')
+      const input = tags.getByLabel('Tags', { exact: true })
+      await input.fill('Planning', { timeout: 5000 })
+      const saved = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/docs/_api/content/${relativePath}`) && response.request().method() === 'PUT',
+      )
+      await input.press('Enter')
+      const keptFocus = await input.evaluate((field) => document.activeElement === field)
+      await saved
+      await page.getByRole('button', { name: 'Done', exact: true }).click()
+      const tag = tags.getByText('Planning', { exact: true })
+      await tag.waitFor()
+      assert({
+        given: 'a plain day file with no front matter, edited in Explorer',
+        should: 'save the first tag in front matter, keep the tag field focused, and show the tag when reading',
+        actual: [await readMarkdownFromDisk(file), keptFocus, await page.title(), errors],
+        expected: [`---\ntags: Planning\n---\n\n${markdown}`, true, 'sky · day', []],
+      })
+
+      const directory = path.posix.dirname(relativePath)
+      const folderTitle = `sky · ${path.posix.basename(directory).replaceAll('-', ' ')}`
+      const listing = page.locator('.sky-dir').getByRole('link', { name: 'day', exact: true })
+      await page.locator(`.sky-crumb[href="/explorer/${directory}"]`).click()
+      await listing.waitFor()
+      const directoryTitle = await page.title()
+      await page.goBack()
+      await tag.waitFor()
+      const dayTitle = await page.title()
+      await page.goForward()
+      await listing.waitFor()
+      assert({
+        given: 'navigation to the containing folder, then browser back and forward',
+        should: 'show the saved tag on return and name the current view in the tab',
+        actual: [directoryTitle, dayTitle, await page.title(), errors],
+        expected: [folderTitle, 'sky · day', folderTitle, []],
+      })
+    },
+  )
+})
+
 test(
   {
     name: 'rail — chips complete from the notebook in both places, write the shapes, and undo as one step',

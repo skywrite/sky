@@ -11,7 +11,7 @@ import { RailToggle } from '../shell/railToggle.tsx'
 import { AttachFiles } from './attach.tsx'
 import { type Backlink, fetchBacklinks } from './complete.ts'
 import { homeOf, kindOf, railSectionOf, TYPE_MARKS } from './kinds.ts'
-import { addAttachment, addKey, isEmptyRow, removeAttachment, writeValue } from './model.ts'
+import { addAttachment, addKey, isEmptyRow, removeAttachment, type Row, writeValue } from './model.ts'
 import { AddProperty, hrefOf, PropRow, YamlFace } from './rows.tsx'
 import type { FrontmatterState } from './useFrontmatter.ts'
 
@@ -26,6 +26,7 @@ export interface OutlineItem {
 type Face = 'properties' | 'yaml'
 const FACE_KEY = 'sky-frontmatter-face'
 const BACKLINKS_SHOWN = 10
+const MISSING_TAGS: Row = { key: 'tags', kind: 'tags', value: [], shape: 'missing' }
 
 function rememberedFace(): Face {
   try {
@@ -126,12 +127,12 @@ export function DocumentRail({
   )
   const rowsOf = (section: ReturnType<typeof railSectionOf>) =>
     railRows.filter((row) => railSectionOf(row.kind) === section)
-  const tags = rowsOf('tags')
   const links = rowsOf('links')
   const files = rowsOf('files')
   const document = rowsOf('document')
   const present = new Set<string>(state.rows.map((row) => row.key))
   const readOnly = state.readOnly
+  const tags = !readOnly && !state.error && !present.has('tags') ? [MISSING_TAGS] : rowsOf('tags')
   // A file can be added while editing, as long as the front matter reads as rows to list it in and
   // there is a document to keep it beside — a note written on the day has none until its first save.
   const canAttach = !readOnly && !state.error && file !== ''
@@ -157,11 +158,7 @@ export function DocumentRail({
           <RailToggle open onClick={onToggle} />
         </div>
       ) : null}
-      {tags.length > 0 || !readOnly ? (
-        <Section title="Tags">
-          {tags.length > 0 ? tags.map(row) : <p className="sky-rail-empty">No tags yet.</p>}
-        </Section>
-      ) : null}
+      {tags.length > 0 ? <Section title="Tags">{tags.map(row)}</Section> : null}
       {links.length > 0 || !readOnly ? (
         <Section title="Links" count={chipCount(links)}>
           {links.length > 0 ? (
