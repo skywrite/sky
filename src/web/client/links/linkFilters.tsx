@@ -2,20 +2,27 @@ import { Checkbox, Popover } from '@mantine/core'
 import { useState } from 'react'
 import type { LinkKind } from '../../../service/handler/links/types.ts'
 
-const TYPES: { value: LinkKind; label: string }[] = [
+type LinkType = { value: LinkKind; label: string }
+
+const PRIMARY_TYPES: LinkType[] = [
   { value: 'person', label: 'People' },
   { value: 'org', label: 'Orgs' },
   { value: 'project', label: 'Projects' },
+  { value: 'place', label: 'Places' },
+]
+const SECONDARY_TYPES: LinkType[] = [
   { value: 'message', label: 'Messages' },
   { value: 'meeting', label: 'Meetings' },
+]
+const EXTRA_TYPES: LinkType[] = [
   { value: 'chat', label: 'Chats' },
   { value: 'note', label: 'Notes' },
   { value: 'journal', label: 'Journals' },
   { value: 'video', label: 'Videos' },
-  { value: 'place', label: 'Places' },
   { value: 'library', label: 'Library' },
   { value: 'day', label: 'Days' },
 ]
+const TYPES = [...PRIMARY_TYPES, ...SECONDARY_TYPES, ...EXTRA_TYPES]
 
 export function linkTypesLabel(kinds: readonly LinkKind[]): string {
   const labels = TYPES.filter(({ value }) => kinds.includes(value)).map(({ label }) => label)
@@ -48,7 +55,7 @@ export function LinkTypeFilters({
   onPopoverChange: (opened: boolean) => void
 }) {
   const [more, setMore] = useState(false)
-  const checkbox = ({ value, label }: (typeof TYPES)[number]) => (
+  const checkbox = ({ value, label }: LinkType) => (
     <Checkbox
       key={value}
       className="sky-link-type-checkbox"
@@ -90,7 +97,7 @@ export function LinkTypeFilters({
       All types
     </button>
   )
-  const hidden = TYPES.slice(phone ? 3 : 5)
+  const hidden = phone ? [...SECONDARY_TYPES, ...EXTRA_TYPES] : EXTRA_TYPES
   const hiddenCount = hidden.filter(({ value }) => kinds.includes(value)).length
   const moreLabel = `More types${hiddenCount ? ` (${hiddenCount})` : ''}`
   return (
@@ -128,10 +135,10 @@ export function LinkTypeFilters({
           {all}
         </>
       )}
-      <div className="sky-link-primary-types">{TYPES.slice(0, 3).map(checkbox)}</div>
+      <div className="sky-link-primary-types">{PRIMARY_TYPES.map(checkbox)}</div>
       {!phone && (
         <>
-          <div className="sky-link-secondary-types">{TYPES.slice(3, 5).map(checkbox)}</div>
+          <div className="sky-link-secondary-types">{SECONDARY_TYPES.map(checkbox)}</div>
           <button
             type="button"
             className="sky-link-more-types"

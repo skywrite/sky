@@ -75,10 +75,14 @@ test({ name: 'selecting an unsaved country creates and links it on desktop and p
   await runWysiwygE2e(
     t,
     {
-      initialMarkdown: '---\nrel: []\n---\n\n# Travel notes\n',
+      initialMarkdown: '---\ntitle: Travel notes\nrel: []\n---\n\n# Travel notes\n',
       tempPrefix: 'country-selection-e2e-',
       store: true,
-      files: { 'places/readme.md': '# Places\n' },
+      files: {
+        'places/readme.md': '# Places\n',
+        'time/2026/W05/01-27/actions/messages/Email_France-itinerary.md': '---\nsummary: France itinerary\n---\n',
+        'time/2026/W05/01-27/actions/messages/Email_Canada-itinerary.md': '---\nsummary: Canada itinerary\n---\n',
+      },
     },
     async ({ page, origin, relativePath, file, errors }) => {
       const places = path.join(path.dirname(path.dirname(file)), 'places')
@@ -91,8 +95,30 @@ test({ name: 'selecting an unsaved country creates and links it on desktop and p
         await page.getByRole('button', { name: 'Edit', exact: true }).click()
         if (width === 430) await page.getByRole('button', { name: 'Show details', exact: true }).click()
         await page.getByRole('button', { name: '+ Add link', exact: true }).click()
-        await page.getByLabel('Search notebook links').fill(name)
-        await page.getByRole('checkbox', { name: `Select ${name}`, exact: true }).waitFor()
+        const search = page.getByLabel('Search notebook links')
+        const includePlaces = page.getByRole('checkbox', { name: 'Include Places', exact: true })
+        const country = page.getByRole('checkbox', { name: `Select ${name}`, exact: true })
+        await search.fill(name.slice(0, -1))
+        await country.waitFor()
+        assert({
+          given: `a country and a recent message matching the same prefix at ${width}px`,
+          should: 'show Places in the main filters, rank the country first, and keep the document title',
+          actual: [
+            await includePlaces.isVisible(),
+            await page.locator('.sky-link-title').allTextContents(),
+            await page.title(),
+          ],
+          expected: [true, [name, `${name} itinerary`], 'sky · Travel notes'],
+        })
+        await includePlaces.check()
+        await search.fill(name)
+        await country.waitFor()
+        assert({
+          given: `the full country name searched with Places selected at ${width}px`,
+          should: 'show the country as the only match',
+          actual: await page.locator('.sky-link-title').allTextContents(),
+          expected: [name],
+        })
         const filesBefore = await readdir(places, { recursive: true })
         assert({
           given: `${name} found in the picker at ${width}px`,
@@ -103,7 +129,7 @@ test({ name: 'selecting an unsaved country creates and links it on desktop and p
           ],
           expected: [false, 0],
         })
-        await page.getByRole('checkbox', { name: `Select ${name}`, exact: true }).check()
+        await country.check()
         assert({
           given: `${name} checked without confirming the selection`,
           should: 'wait until Add links before creating a country',

@@ -125,18 +125,19 @@ function normalizeSearch(value: string): string {
 }
 
 /** Entity names lead; record titles outrank incidental context, including filename aliases. */
-function relevance(item: LinkItem, query: string, terms: string[]): { score: number; entityName: boolean } {
-  if (terms.length === 0) return { score: 1, entityName: false }
+function relevance(item: LinkItem, query: string, terms: string[]) {
+  if (terms.length === 0) return { score: 1, entityName: false, placeName: false }
   const primary = PRIMARY_LINK_KINDS.includes(item.kind)
+  const place = item.kind === 'place'
   // Time-record and library aliases include filenames, not alternate entity names.
-  const names = [item.title, ...(primary || item.kind === 'place' ? (item.aliases ?? []) : [])].map(normalizeSearch)
+  const names = [item.title, ...(primary || place ? (item.aliases ?? []) : [])].map(normalizeSearch)
   let score = 0
   if (names.includes(query)) score = 5
   else if (names.some((name) => name.startsWith(query))) score = 4
   else if (names.some((name) => terms.every((term) => name.split(/[\s/.,()]+/).some((word) => word.startsWith(term)))))
     score = 3
   else if (names.some((name) => terms.every((term) => name.includes(term)))) score = 2
-  if (score) return { score, entityName: primary }
+  if (score) return { score, entityName: primary, placeName: place }
   const searchable = normalizeSearch(
     [
       ...names,
@@ -150,7 +151,7 @@ function relevance(item: LinkItem, query: string, terms: string[]): { score: num
       item.parent?.title,
     ].join(' '),
   )
-  return { score: terms.every((term) => searchable.includes(term)) ? 1 : 0, entityName: false }
+  return { score: terms.every((term) => searchable.includes(term)) ? 1 : 0, entityName: false, placeName: false }
 }
 
 /**
@@ -187,6 +188,7 @@ export function searchLinks(
       (a, b) =>
         Number(b.entityName) - Number(a.entityName) ||
         b.score - a.score ||
+        Number(b.placeName) - Number(a.placeName) ||
         (a.entityName ? byInteraction(a.item, b.item) : 0) ||
         (b.item.date ?? '').localeCompare(a.item.date ?? '') ||
         a.item.title.localeCompare(b.item.title) ||

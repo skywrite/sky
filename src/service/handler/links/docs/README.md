@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-10-01
+updated: 2026-11-30
 ---
 
 # Links between notebook records
@@ -30,9 +30,10 @@ prefixes, word prefixes and substrings. Equally good matches follow the
 notebook's interaction score, as global search, front matter completions
 and meeting invites do, then the latest direct contact. Projects have no
 score, so saved link frequency orders them. A person's row shows their
-last direct contact, not the profile's edit date. Record titles follow,
-then contextual matches, with
-newer records first within each relevance tier. A meeting's filename or
+last direct contact, not the profile's edit date.
+Place names and aliases precede equally strong record title matches.
+Newer records come first within each relevance tier.
+Contextual matches come last. A meeting's filename or
 participant is context, not an alternate name receiving the entity boost.
 Every search term must match, so adding a topic still brings specific
 records forward. The person appears once under their canonical name,

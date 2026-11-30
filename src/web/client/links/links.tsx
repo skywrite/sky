@@ -237,7 +237,7 @@ function Picker({
       <TextInput
         data-autofocus
         aria-label="Search notebook links"
-        placeholder="Search people, orgs, projects, or records…"
+        placeholder="Search people, places, or records…"
         value={query}
         onChange={(e) => {
           setQuery(e.currentTarget.value)
