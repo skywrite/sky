@@ -317,6 +317,10 @@
   overflow-wrap: anywhere;
 }
 
+.sky-prop-tags .mantine-Pill-label a {
+  color: var(--sky-accent);
+}
+
 /* A fixed ×: Mantine sizes it in percent, which makes even a short chip as wide as its row. */
 .sky-prop-tags .mantine-Pill-remove {
   --cb-icon-size: 15px;

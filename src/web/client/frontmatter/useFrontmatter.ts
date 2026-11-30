@@ -8,6 +8,7 @@ import { type Resolved, resolveNames } from './complete.ts'
 import { ENTITY_KINDS } from './kinds.ts'
 import { isEmptyFrontmatter, readFrontmatter, type Row } from './model.ts'
 import { saveFrontmatter } from './save.ts'
+import { isSlackChannel, readSlackRecipients, type SlackRecipients } from './slackRecipients.ts'
 
 export interface FrontmatterState {
   /** The body as it is; '' when the document has no block */
@@ -16,6 +17,7 @@ export interface FrontmatterState {
   /** Why the YAML could not be read as rows */
   error?: string
   resolved: Record<string, Resolved | null>
+  slackRecipients?: SlackRecipients
   /** Points a name at a profile just added from its chip */
   learn: (name: string, hit: Resolved) => void
   /** The key whose control should take focus on its next render */
@@ -44,16 +46,20 @@ export function useFrontmatter(
   const body = written && written.file === file && written.over === read ? written.text : read
   const parsed = useMemo(() => readFrontmatter(body), [body])
   const rows = parsed.rows
+  const slackRecipients = useMemo(() => readSlackRecipients(rows), [rows])
   const [resolved, setResolved] = useState<Record<string, Resolved | null>>({})
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const names = useMemo(() => {
     const out = new Set<string>()
     for (const row of rows) {
       if (!ENTITY_KINDS[row.kind] || row.kind === 'tags' || !Array.isArray(row.value)) continue
-      for (const chip of row.value) out.add(chip)
+      for (const chip of row.value) {
+        if (slackRecipients && row.key === 'to' && isSlackChannel(chip)) continue
+        out.add(chip)
+      }
     }
     return [...out].toSorted()
-  }, [rows])
+  }, [rows, slackRecipients])
   const namesKey = names.join('\n')
   useEffect(() => {
     if (names.length === 0) return
@@ -87,6 +93,7 @@ export function useFrontmatter(
     rows,
     error: parsed.error,
     resolved,
+    slackRecipients,
     learn,
     focusKey,
     setFocusKey,

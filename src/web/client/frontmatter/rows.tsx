@@ -13,6 +13,7 @@ import { ChipsInput } from './ChipsInput.tsx'
 import { type Completion, fetchCompletions, fetchSuggestions, type Resolved, serves, timeZones } from './complete.ts'
 import { CHIP_KINDS, ENTITY_KINDS, type RowKind, suggestedKeys, TYPE_MARKS } from './kinds.ts'
 import { readFrontmatter, removeKey, type Row, swapChip, writeChildValue, writeValue } from './model.ts'
+import { isSlackChannel, type SlackRecipients } from './slackRecipients.ts'
 
 const IDLE_COMMIT_MS = 700
 const SEARCH_DEBOUNCE_MS = 80
@@ -199,6 +200,22 @@ function DidYouMean({
   )
 }
 
+function SlackChannelLink({ name, href, editing }: { name: string; href: string; editing?: boolean }) {
+  return (
+    <a
+      className={editing ? undefined : 'sky-prop-chip link'}
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      title={`Open ${name} in Slack`}
+      onMouseDown={editing ? (event) => event.stopPropagation() : undefined}
+      onClick={editing ? (event) => event.stopPropagation() : undefined}
+    >
+      {name} <span aria-hidden="true">↗</span>
+    </a>
+  )
+}
+
 export function Chip({
   value,
   resolved,
@@ -206,6 +223,7 @@ export function Chip({
   file,
   kind,
   action,
+  channelHref,
 }: {
   value: string
   resolved?: Resolved | null
@@ -214,7 +232,9 @@ export function Chip({
   kind: RowKind
   /** What a chip the notebook does not know offers, after its text */
   action?: ReactNode
+  channelHref?: string
 }) {
+  if (channelHref) return <SlackChannelLink href={channelHref} name={value} />
   if (kind === 'files') {
     return (
       <a className="sky-prop-chip file" href={fileHrefOf(file, value)} target="_blank" rel="noreferrer">
@@ -252,6 +272,7 @@ export function ChipsRow({
   dir,
   readOnly,
   resolved,
+  slackRecipients,
   autoFocus,
   onCommit,
   onResolved,
@@ -263,6 +284,7 @@ export function ChipsRow({
   dir: string
   readOnly: boolean
   resolved: Record<string, Resolved | null>
+  slackRecipients?: SlackRecipients
   autoFocus: boolean
   onCommit: (chips: string[]) => void
   /** Takes where a name points once its person is added; without it no chip offers to add one */
@@ -275,7 +297,11 @@ export function ChipsRow({
   const chips = Array.isArray(row.value) ? row.value : []
   const entityKind = ENTITY_KINDS[row.kind] ?? null
   const [search, setSearch] = useState('')
-  const items = useCompletions(readOnly ? null : entityKind, search, { dir })
+  const isChannel = (chip: string) => slackRecipients !== undefined && isSlackChannel(chip)
+  const resolvedChip = (chip: string) => (isChannel(chip) ? undefined : resolved[chip])
+  const hrefFor = (chip: string) => (isChannel(chip) ? slackRecipients?.channelHref : undefined)
+  const completing = !readOnly && !isChannel(search)
+  const items = useCompletions(completing ? entityKind : null, search, { dir })
   const [problem, setProblem] = useState<ChipProblem | null>(null)
   if (row.kind === 'rel') return <LinksInput values={chips} file={file} readOnly={readOnly} onChange={onCommit} />
   // A person's or organization's location is one saved place, chosen or added, never typed text
@@ -296,7 +322,7 @@ export function ChipsRow({
     )
   // A name no profile has: the chip offers to add the person, the row who the name may mean.
   const unknown = (chip: string) =>
-    onResolved !== undefined && row.kind === 'people' && resolved[chip] === null && canAddPerson(chip)
+    onResolved !== undefined && row.kind === 'people' && resolvedChip(chip) === null && canAddPerson(chip)
   const addFor = (chip: string) =>
     onResolved && unknown(chip) ? (
       <AddPerson name={chip} onAdded={(hit) => onResolved(chip, hit)} onProblem={setProblem} />
@@ -340,11 +366,12 @@ export function ChipsRow({
           <span key={chip} className="sky-prop-chip-wrap">
             <Chip
               value={chip}
-              resolved={resolved[chip]}
+              resolved={resolvedChip(chip)}
               entity={entityKind !== null}
               file={file}
               kind={row.kind}
               action={addFor(chip)}
+              channelHref={hrefFor(chip)}
             />
             {!readOnly && (
               <button
@@ -369,7 +396,7 @@ export function ChipsRow({
       <ChipsInput
         className="sky-prop-tags"
         chips={chips}
-        options={items}
+        options={completing ? items : NO_COMPLETIONS}
         search={search}
         onSearch={setSearch}
         onChange={onCommit}
@@ -377,9 +404,12 @@ export function ChipsRow({
         autoFocus={autoFocus}
         placeholder={row.kind === 'tags' ? 'Add tag…' : 'Add…'}
         ariaLabel={row.kind === 'tags' ? 'Tags' : undefined}
-        chipLabel={(chip) => resolved[chip]?.label ?? chip}
+        chipLabel={(chip) => {
+          const href = hrefFor(chip)
+          return href ? <SlackChannelLink href={href} name={chip} editing /> : (resolvedChip(chip)?.label ?? chip)
+        }}
         chipPrefix={(chip) => {
-          const hit = resolved[chip]
+          const hit = resolvedChip(chip)
           if (hit) return <Mark type={hit.type} />
           return entityKind !== null && entityKind !== 'tags' && hit === null ? (
             <span className="sky-prop-mark">?</span>
@@ -640,6 +670,7 @@ export function PropRow({
   file,
   readOnly,
   resolved,
+  slackRecipients,
   focusKey,
   body,
   commit,
@@ -651,6 +682,7 @@ export function PropRow({
   file: string
   readOnly: boolean
   resolved: Record<string, Resolved | null>
+  slackRecipients?: SlackRecipients
   focusKey: string | null
   body: string
   commit: (text: string) => void
@@ -673,6 +705,7 @@ export function PropRow({
         dir={dir}
         readOnly={readOnly}
         resolved={resolved}
+        slackRecipients={slackRecipients}
         autoFocus={focusKey === id}
         onCommit={(chips) => commit(writeValue(body, row.key, row.kind, chips))}
         onResolved={onResolved}

@@ -115,6 +115,71 @@ test(
   },
 )
 
+test(
+  { name: 'rail — Slack recipients open the channel and only names offer to add a person', timeout: 40000 },
+  async (t) => {
+    const channelHref = 'https://atlas.enterprise.slack.com/archives/C12345678'
+    const messageHref = `${channelHref}/p1739447467000000?thread_ts=1739447400.000000&cid=C12345678`
+    const doc = `---\nfrom: Jane Doe\nto: ["#atlas-planning", Sam Rivera]\nmedium: Slack\nlink: ${messageHref}\nsummary: Atlas planning\n---\n\n# Atlas planning\n`
+    await runWysiwygE2e(
+      t,
+      { initialMarkdown: doc, tempPrefix: 'wysiwyg-rail-slack-', files: PEOPLE, store: true },
+      async ({ page, origin, file, errors }) => {
+        const resolvedNames: string[] = []
+        await page.route('**/docs/_api/resolve', (route) => {
+          resolvedNames.push(...(route.request().postDataJSON() as { names: string[] }).names)
+          return route.continue()
+        })
+        await page.context().route(channelHref, (route) => route.fulfill({ body: 'Atlas channel' }))
+        await page.goto(`${origin}/explorer/notes/preview.md`)
+        const to = page.locator('.sky-identity [data-key="to"]')
+        const channel = to.getByRole('link', { name: '#atlas-planning', exact: true })
+        const recipient = to.getByRole('button', { name: 'Add Sam Rivera to People', exact: true })
+        await recipient.waitFor()
+        const documentTitle = await page.title()
+        const offeredWhileReading = await to.locator('.sky-prop-chip-add').count()
+        const from = await page.locator('.sky-identity [data-key="from"]').getByRole('link').getAttribute('href')
+        const messageLink = await page.locator('.sky-identity [data-key="link"] a').getAttribute('href')
+        const openChannel = async (activate: () => Promise<void>) => {
+          const popup = page.waitForEvent('popup')
+          await activate()
+          const opened = await popup
+          await opened.waitForURL(channelHref)
+          await opened.close()
+        }
+        await openChannel(() => channel.click())
+
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await page.locator('.sky-identity:not([data-readonly])').waitFor()
+        await recipient.waitFor()
+        await openChannel(() => channel.press('Enter'))
+        assert({
+          given: 'a Slack capture with a channel, a message permalink, and person names',
+          should: 'open the channel in a new tab, keep the message link and person actions, and preserve the capture',
+          actual: {
+            documentTitle,
+            from,
+            messageLink,
+            addActions: [offeredWhileReading, await to.locator('.sky-prop-chip-add').count()],
+            resolvedNames: [...new Set(resolvedNames)].toSorted(),
+            markdown: await readMarkdownFromDisk(file),
+            errors,
+          },
+          expected: {
+            documentTitle: 'sky · Atlas planning',
+            from: '/explorer/people/Jane-Doe.md',
+            messageLink: messageHref,
+            addActions: [1, 1],
+            resolvedNames: ['Jane Doe', 'Sam Rivera'],
+            markdown: doc,
+            errors: [],
+          },
+        })
+      },
+    )
+  },
+)
+
 test({ name: 'rail — linked from lists the captures that name a person, newest first', timeout: 40000 }, async (t) => {
   await runWysiwygE2e(
     t,

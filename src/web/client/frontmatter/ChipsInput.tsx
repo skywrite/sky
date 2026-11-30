@@ -26,7 +26,7 @@ export interface ChipsInputProps {
   onChange: (chips: string[]) => void
   /** What a chip shows before its text — a type mark */
   chipPrefix?: (chip: string) => ReactNode
-  chipLabel?: (chip: string) => string
+  chipLabel?: (chip: string) => ReactNode
   /** What a chip offers after its text — a button of its own */
   chipAction?: (chip: string) => ReactNode
   renderOption: (option: ChipOption) => ReactNode
@@ -124,13 +124,16 @@ export function ChipsInput({
       <Combobox.DropdownTarget>
         <PillsInput className={className} variant="unstyled" size="sm" onClick={() => inputRef.current?.focus()}>
           <Pill.Group>
-            {chips.map((chip) => (
-              <Pill key={chip} withRemoveButton onRemove={() => onChange(chips.filter((c) => c !== chip))}>
-                {chipPrefix?.(chip)}
-                {breakAfterSlashes(chipLabel?.(chip) ?? chip)}
-                {chipAction?.(chip)}
-              </Pill>
-            ))}
+            {chips.map((chip) => {
+              const label = chipLabel?.(chip) ?? chip
+              return (
+                <Pill key={chip} withRemoveButton onRemove={() => onChange(chips.filter((c) => c !== chip))}>
+                  {chipPrefix?.(chip)}
+                  {typeof label === 'string' ? breakAfterSlashes(label) : label}
+                  {chipAction?.(chip)}
+                </Pill>
+              )
+            })}
             <Combobox.EventsTarget>
               <PillsInput.Field
                 ref={inputRef}

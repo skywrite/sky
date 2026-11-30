@@ -55,6 +55,7 @@ export function IdentityLine({
                 file={file}
                 readOnly={state.readOnly}
                 resolved={state.resolved}
+                slackRecipients={row.key === 'to' ? state.slackRecipients : undefined}
                 focusKey={state.focusKey}
                 body={state.body}
                 commit={state.commit}
