@@ -561,17 +561,33 @@ test(
         }
         if (route === '/settings/notebook/reminders') {
           await page.waitForFunction(() => document.title === 'sky · Reminders')
-          const expireDays = page.getByLabel('Expire days', { exact: true })
+          const expireDays = page.getByLabel('Days until expiry', { exact: true })
+          const saveReminders = page.getByRole('button', { name: 'Save reminder settings', exact: true })
+          const defaultRule = page.getByText(/at least 3 calendar days old/)
+          await defaultRule.waitFor()
           await expireDays.fill('5')
-          await page.getByRole('button', { name: 'Save reminder settings', exact: true }).click()
-          await page.getByText('Saved', { exact: true }).waitFor()
+          await defaultRule.waitFor()
+          await saveReminders.click()
+          const savedRule = page.getByText(/at least 5 calendar days old/)
+          await savedRule.waitFor()
           await page.reload()
-          await expireDays.waitFor()
+          await savedRule.waitFor()
           assert({
             given: 'updated reminder expiry days under Notebook -> Reminders',
-            should: 'save and reload the preference',
+            should: 'reload the saved preference and explain when it applies',
             actual: [await expireDays.inputValue(), settings.reminders],
             expected: ['5', { autoRollover: true, expireDays: 5 }],
+          })
+          await expireDays.fill('0')
+          await saveReminders.click()
+          await page.getByText(/Automatic expiry is off for all reminders/).waitFor()
+          await page.getByLabel('Roll over reminders automatically').getByText('Off', { exact: true }).click()
+          await page.getByText(/Turn on automatic rollover to set when reminders expire/).waitFor()
+          assert({
+            given: 'automatic reminder rollover is off',
+            should: 'disable the expiry control',
+            actual: await expireDays.isDisabled(),
+            expected: true,
           })
         }
         if (route === '/settings/voice') {
@@ -716,6 +732,16 @@ test(
       const phoneWorkstreams = more.getByRole('link', { name: 'Workstreams', exact: true })
       const settingsList = page.locator('[data-settings-section="home"]')
       const backToSettings = page.getByRole('button', { name: '‹ Settings', exact: true })
+      await backToSettings.click()
+      await settingsList
+        .getByRole('region', { name: 'Notebook' })
+        .getByRole('link', { name: 'Reminders', exact: true })
+        .click()
+      await page.waitForFunction(() => document.title === 'sky · Reminders')
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Settings')
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Reminders')
       await backToSettings.click()
       await settingsList.getByRole('link', { name: 'Speech & audio', exact: true }).click()
       await page.getByRole('link', { name: 'Open Dictation' }).waitFor()

@@ -1,7 +1,7 @@
 import { Button, NumberInput, SegmentedControl } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { saveSetting, type SettingsData } from './settings.tsx'
-import { Block, Row } from './settingsBlocks.tsx'
+import { Block, Row, plural } from './settingsBlocks.tsx'
 
 type Change = (key: string, value: string, next: (current: SettingsData) => SettingsData) => void
 
@@ -22,11 +22,17 @@ export function RemindersSettings({
     setSaved(reminders.expireDays)
   }, [reminders.expireDays])
 
+  const expiryDescription = !reminders.autoRollover
+    ? 'Automatic expiry is off. Turn on automatic rollover to set when reminders expire.'
+    : saved === 0
+      ? 'Automatic expiry is off for all reminders. Save a value above 0 to turn it on.'
+      : `When a new day starts, Sky removes unfinished reminders at least ${plural(saved, 'calendar day')} old, counting from the day they first appeared. Each recurring reminder expires at the next day start and returns on its usual schedule. Set 0 to turn off expiry for all reminders.`
+
   return (
-    <Block head="Reminders">
+    <Block>
       <Row
         label="Roll over automatically"
-        sub="When a new day starts, move unfinished reminders from recent unclosed days onto Today without duplicates, and skip the Reminders step in Day Review."
+        sub="When a new day starts, Sky brings unfinished reminders forward from recent days that are still open, keeping one copy of each. Turn this off to move reminders in Day Review."
       >
         <SegmentedControl
           aria-label="Roll over reminders automatically"
@@ -44,16 +50,15 @@ export function RemindersSettings({
           ]}
         />
       </Row>
-      <Row
-        label="Auto-expire after"
-        sub="Drop unfinished reminders untouched for this many days on day start. Recurring reminders expire after 1 day. Set 0 to keep reminders indefinitely."
-        last
-      >
+      <Row label="When reminders expire" sub={expiryDescription} last>
         <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
           <NumberInput
-            label="Expire days"
+            label="Days until expiry"
             value={value}
-            onChange={setValue}
+            onChange={(next) => {
+              setValue(next)
+              setNote(null)
+            }}
             min={0}
             max={365}
             step={1}
