@@ -1,5 +1,11 @@
 import { slackConnection } from './agentSlack.ts'
-import type { SlackCredentials } from './connection.ts'
+import { SlackConnectionError, slackWorkspaceUrl, type SlackCredentials } from './connection.ts'
+
+export class SlackApiError extends Error {
+  constructor(readonly code: string) {
+    super(`Slack returned ${code}.`)
+  }
+}
 
 export async function getSlackCredentials(
   workspaceUrl: string,
@@ -52,33 +58,61 @@ export async function slackApiCall(
   method: string,
   params: Record<string, unknown>,
 ): Promise<Record<string, unknown> | undefined> {
-  const creds = await getSlackCredentials(workspaceUrl)
-  if (!creds) return undefined
+  try {
+    return await requestSlackApi(await slackConnection.credentials(workspaceUrl), method, params)
+  } catch {
+    return undefined
+  }
+}
 
-  const serialized: Record<string, string> = { token: creds.token }
+/** Reuse the selected session across requests and preserve the failure reason for interactive reads. */
+export async function requestSlackApi(
+  creds: SlackCredentials,
+  method: string,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const workspace = slackWorkspaceUrl(creds.workspace)
+  const formBody = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined) continue
-    serialized[k] = typeof v === 'object' ? JSON.stringify(v) : String(v)
+    formBody.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v))
   }
+  formBody.set('token', creds.token)
 
-  const formBody = new URLSearchParams(serialized)
+  const connectionFailure = async (reason: 'expired' | 'network') => {
+    await slackConnection.reportFailure(creds, reason).catch(() => {})
+    return new SlackConnectionError({ reason, workspace })
+  }
+  const timeout = AbortSignal.timeout(10_000)
+  let response: Response
+  let json: Record<string, unknown> | undefined
   try {
-    const response = await fetch(`${creds.workspace}/api/${method}`, {
+    signal?.throwIfAborted()
+    response = await fetch(`${workspace}/api/${method}`, {
       method: 'POST',
       headers: {
-        Cookie: `d=${encodeURIComponent(creds.cookie)}`,
+        ...(creds.cookie ? { Cookie: `d=${encodeURIComponent(creds.cookie)}`, Origin: 'https://app.slack.com' } : {}),
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: formBody,
-      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
-    const json = (await response.json()) as Record<string, unknown>
-    if (json.ok === false && /^(invalid_auth|token_expired|token_revoked|not_authed)$/.test(String(json.error)))
-      await slackConnection.reportFailure(creds, 'expired')
-    else if (response.status === 429) await slackConnection.reportFailure(creds, 'network')
-    return json.ok ? json : undefined
+    if (response.status !== 429) json = (await response.json()) as Record<string, unknown>
   } catch {
-    await slackConnection.reportFailure(creds, 'network').catch(() => {})
-    return undefined
+    signal?.throwIfAborted()
+    throw await connectionFailure('network')
   }
+  signal?.throwIfAborted()
+  if (response.status === 429) {
+    await slackConnection.reportFailure(creds, 'network').catch(() => {})
+    throw new SlackApiError('ratelimited')
+  }
+  if (response.ok && json?.ok === true) return json
+  const error = json?.error
+  const code = typeof error === 'string' && /^[a-z][a-z_0-9]{0,63}$/.test(error) ? error : 'invalid_response'
+  if (/^(invalid_auth|token_expired|token_revoked|account_inactive|not_authed)$/.test(code))
+    throw await connectionFailure('expired')
+  throw new SlackApiError(code)
 }

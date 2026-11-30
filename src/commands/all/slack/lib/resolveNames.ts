@@ -31,7 +31,7 @@ function userProfile(user: Record<string, unknown>, fallbackId?: string): SlackU
 }
 
 /** Display name from a raw Slack user object — same precedence as parseUser. */
-function pickUserName(user: Record<string, unknown>): string | undefined {
+export function pickUserName(user: Record<string, unknown>): string | undefined {
   return userProfile(user)?.name
 }
 

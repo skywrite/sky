@@ -1,6 +1,6 @@
 ---
 created: 2026-01-18
-updated: 2026-10-20
+updated: 2026-11-30
 ---
 
 # Slack Tasks
@@ -8,6 +8,14 @@ updated: 2026-10-20
 Run `nb cli:commands | grep slack` to see all available Slack commands.
 
 Saved message boundaries and layout compatibility are owned by the [Slack conversation parser](../../../_shared-ts/models/Message/slack/docs/README.md).
+
+## Live thread reads
+
+`sky slack:read` and chat's `slack_read` read from Slack using the saved connection.
+Give either tool a message link, a Sky Slack message ID, or Slack's timestamp and the conversation ID.
+The read returns the current opening message and replies with authors, timestamps and original links.
+Long threads return `next` arguments to continue reading after the last delivered message.
+The tool reads on demand, independently of the channel cache and landings, and leaves Slack's read state alone.
 
 ## Channel cache
 
