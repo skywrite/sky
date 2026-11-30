@@ -12,7 +12,6 @@ import {
   batchUpdateDoc,
   batchUpdateSlides,
   batchUpdateSpreadsheet,
-  compactComments,
   conversionTarget,
   copyFile,
   createComment,
@@ -59,6 +58,7 @@ import {
 import type { DriveFile, GoogleClient, RestyleSpec, WorkspaceKind } from '#lib/google/mod.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { RepetitionGuard, guardTools } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
+import { readComments, type CommentReadOptions } from '../../lib/readComments.ts'
 import { readWorkspaceFile } from '../../lib/readWorkspaceFile.ts'
 import type { WorkspaceReadRequest } from '../../lib/readWorkspaceFile.ts'
 import {
@@ -228,7 +228,7 @@ export function createAgentTools(deps: {
         result.sourceId = source.id
         result.twin = { id: file.id, name: file.name, url: file.webViewLink, created: read.twinCreated }
         notes.push(
-          `"${source.name}" is an uploaded file Drive stores as-is; this content is its native Google ${kind} twin "${file.name}" (${read.twinCreated ? 'converted just now' : 'converted earlier from this same revision, reused'}${read.supersededTwin ? `; an older twin ${read.supersededTwin.webViewLink ?? read.supersededTwin.id} predates the source's latest change and was left in place` : ''}). Use the twin id ${file.id} for every further tool call — get_values, outlines, comments, edits all refuse the original — and report the twin's URL alongside the original.`,
+          `"${source.name}" is an uploaded file Drive stores as-is; this content is its native Google ${kind} twin "${file.name}" (${read.twinCreated ? 'converted just now' : 'converted earlier from this same revision, reused'}${read.supersededTwin ? `; an older twin ${read.supersededTwin.webViewLink ?? read.supersededTwin.id} predates the source's latest change and was left in place` : ''}). Use the twin id ${file.id} for values, outlines and edits. To read the original file's Drive discussion, pass ${source.id} to list_comments. Report the twin's URL alongside the original.`,
         )
       }
       if (read.tabs) {
@@ -282,7 +282,7 @@ export function createAgentTools(deps: {
 
     read_file: {
       description:
-        'Read a file from Drive: Docs as markdown, Sheets as csv (first tab), Slides as text. For Docs, includeOutline also returns headings and editing indexes from the SAME snapshot, avoiding a separate get_doc_outline call. An uploaded Office/csv/pdf file (.xlsx/.docx/.pptx…, stored as-is by Drive) is read through its native Google twin — converted on first read, reused after — and the result carries the twin id to use for every later call. Long files return 40k chars per call — when the content ends with a [Truncated …] marker, call again with the offset and version it names until you have read everything the mission needs. A Doc holding several tabs exports ALL of them in order, each opening with its tab title as a # heading, and returns a tabs list mapping those titles to tabIds (needed for tab-targeted edits); pass tabId to re-read just one tab (returned as plain text, not markdown).',
+        'Read a file from Drive: Docs as markdown, Sheets as csv (first tab), Slides as text. For Docs, includeOutline also returns headings and editing indexes from the SAME snapshot, avoiding a separate get_doc_outline call. An uploaded Office/csv/pdf file (.xlsx/.docx/.pptx…, stored as-is by Drive) is read through its native Google twin — converted on first read, reused after — and the result carries the twin id for native Workspace operations and the source id for the original Drive discussion. Long files return 40k chars per call — when the content ends with a [Truncated …] marker, call again with the offset and version it names until you have read everything the mission needs. A Doc holding several tabs exports ALL of them in order, each opening with its tab title as a # heading, and returns a tabs list mapping those titles to tabIds (needed for tab-targeted edits); pass tabId to re-read just one tab (returned as plain text, not markdown).',
       inputSchema: jsonSchema<ReadFileInput>({
         type: 'object',
         properties: {
@@ -934,20 +934,29 @@ export function createAgentTools(deps: {
 
     list_comments: {
       description:
-        'Read the open comment threads on a file (id, author, content up to 4000 chars, quoted excerpt, anchored: true when natively pinned/highlighted on content and omitted on file-level panel comments, replyCount). Check before adding feedback so you never duplicate an existing open comment, to verify anchored: true after add_anchored_comment, or to read existing comments in full.',
-      inputSchema: jsonSchema<{ fileId: string; includeResolved?: boolean }>({
+        'Read the Drive comment threads on this exact file. Reviews include open and resolved threads, quoted passages, and chronological replies with author, time, text and resolve/reopen actions. Follow next with the same file and filters until complete. repliesReturned counts the replies delivered on this page. For duplicate or anchor checks, countsOnly returns opening previews and reply counts. anchored: true identifies a native highlight.',
+      inputSchema: jsonSchema<CommentReadOptions & { fileId: string }>({
         type: 'object',
         properties: {
           fileId: { type: 'string' },
-          includeResolved: { type: 'boolean', description: 'Also return resolved threads (default false)' },
+          includeResolved: {
+            type: 'boolean',
+            description: 'Include resolved threads (default true for reviews, false for countsOnly)',
+          },
+          countsOnly: { type: 'boolean', description: 'Return opening previews and reply counts for quick checks' },
+          pageToken: { type: 'string', description: 'Drive page token from next' },
+          offset: { type: 'integer', minimum: 0, description: 'Message offset from next' },
+          version: { type: 'string', description: 'Comment page version from next, required with offset' },
         },
         required: ['fileId'],
       }),
-      execute: async ({ fileId, includeResolved }: { fileId: string; includeResolved?: boolean }) => {
+      execute: async ({ fileId, ...options }: CommentReadOptions & { fileId: string }) => {
         try {
-          const comments = await listComments(client, fileId, { includeResolved })
-          log(`Read ${comments.length} comment thread(s)`)
-          return { comments: compactComments(comments) }
+          const page = await readComments(client, fileId, options)
+          log(
+            `Read ${page.comments.length} comment thread(s), ${page.countsOnly ? 'reply counts only' : `${page.repliesReturned} replies`}${page.complete ? '' : ' (more available)'}`,
+          )
+          return page
         } catch (err) {
           return toolError(err)
         }

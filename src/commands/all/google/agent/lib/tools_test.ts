@@ -1,3 +1,4 @@
+import { toolModelMessageSchema } from 'ai'
 import { GoogleClient, WORKSPACE_MIME, saveAccountTokens } from '#lib/google/mod.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
@@ -96,6 +97,96 @@ async function agentToolsOver(api: (url: URL) => Response, calls: DriveCall[]) {
   })
   return { tools, log, state }
 }
+
+test('list_comments delivers the answer and its resolution to the reviewing agent', async () => {
+  const fields: string[] = []
+  const { tools } = await agentToolsOver((url) => {
+    fields.push(url.searchParams.get('fields') ?? '')
+    return Response.json({
+      comments: [
+        {
+          id: 'discussion',
+          resolved: true,
+          anchor: 'passage',
+          quotedFileContent: { value: 'Atlas launch' },
+          author: { displayName: 'Jane Doe' },
+          content: 'Which milestone moved?',
+          replies: [
+            {
+              id: 'answer',
+              author: { displayName: 'Sam Example' },
+              createdTime: '2025-01-04T11:00:00Z',
+              content: 'Only the first milestone.',
+            },
+            {
+              id: 'decision',
+              author: { displayName: 'Alex Example', me: true },
+              createdTime: '2025-01-04T11:02:00Z',
+              action: 'resolve',
+            },
+          ],
+        },
+      ],
+    })
+  }, [])
+  const review = await tools.list_comments.execute({ fileId: 'atlas' })
+  const open = await tools.list_comments.execute({ fileId: 'atlas', countsOnly: true })
+  const overview = await tools.list_comments.execute({ fileId: 'atlas', countsOnly: true, includeResolved: true })
+  if (typeof review === 'string' || typeof open === 'string' || typeof overview === 'string')
+    throw new Error('Comment read failed')
+  assert({
+    given: 'a resolved question, a written answer, and a resolution from a third collaborator',
+    should: 'deliver each record in order by default and omit reply bodies only for the explicit preview',
+    actual: {
+      review,
+      acceptedByModel: toolModelMessageSchema.safeParse({
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read',
+            toolName: 'list_comments',
+            output: { type: 'json', value: review },
+          },
+        ],
+      }).success,
+      open: open.comments.length,
+      overview: [overview.comments[0]?.replyCount, overview.repliesReturned, overview.comments[0]?.replies],
+      requestedReplyFields: fields.map((mask) => mask.match(/replies\((.*)\)\),nextPageToken/)?.[1]),
+    },
+    expected: {
+      review: {
+        comments: [
+          {
+            id: 'discussion',
+            author: 'Jane Doe',
+            content: 'Which milestone moved?',
+            quoted: 'Atlas launch',
+            anchored: true,
+            resolved: true,
+            replyCount: 2,
+            replies: [
+              {
+                id: 'answer',
+                author: 'Sam Example',
+                created: '2025-01-04T11:00:00Z',
+                content: 'Only the first milestone.',
+              },
+              { id: 'decision', author: 'Alex Example (me)', created: '2025-01-04T11:02:00Z', action: 'resolve' },
+            ],
+          },
+        ],
+        countsOnly: false,
+        repliesReturned: 2,
+        complete: true,
+      },
+      acceptedByModel: true,
+      open: 0,
+      overview: [2, 0, undefined],
+      requestedReplyFields: ['id,content,author(displayName,me),createdTime,action,deleted', 'id', 'id'],
+    },
+  })
+})
 
 test('read_file includes tab-local editing positions for whole-document and single-tab reads', async () => {
   const calls: DriveCall[] = []

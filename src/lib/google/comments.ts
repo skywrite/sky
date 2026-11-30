@@ -1,13 +1,23 @@
+import truncate from '#shared/strings/truncate.ts'
 import type { GoogleClient } from './client.ts'
 import { DRIVE_FILES_URL } from './drive.ts'
 
 // The Drive comments API rejects calls without an explicit fields selector.
 const COMMENT_FIELDS = 'id,anchor,content,author(displayName,me),createdTime,resolved,quotedFileContent(value)'
-const LIST_FIELDS = `comments(${COMMENT_FIELDS},replies(content,author(displayName,me),createdTime)),nextPageToken`
+const READ_REPLY_FIELDS = 'id,content,author(displayName,me),createdTime,action,deleted'
 
 export interface DriveCommentAuthor {
   displayName?: string
   me?: boolean
+}
+
+export interface DriveReply {
+  id: string
+  content?: string
+  author?: DriveCommentAuthor
+  createdTime?: string
+  action?: 'resolve' | 'reopen'
+  deleted?: boolean
 }
 
 export interface DriveComment {
@@ -18,7 +28,7 @@ export interface DriveComment {
   createdTime?: string
   resolved?: boolean
   quotedFileContent?: { value?: string }
-  replies?: Array<{ content?: string; author?: DriveCommentAuthor; createdTime?: string }>
+  replies?: DriveReply[]
 }
 
 /**
@@ -42,8 +52,22 @@ export async function createComment(
   return await client.postJson<DriveComment>(url.toString(), body)
 }
 
+export async function listCommentsPage(
+  client: GoogleClient,
+  fileId: string,
+  options: { pageToken?: string; countsOnly?: boolean; pageSize?: number } = {},
+): Promise<{ comments?: DriveComment[]; nextPageToken?: string }> {
+  const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/comments`)
+  const replies = options.countsOnly ? 'id' : READ_REPLY_FIELDS
+  url.searchParams.set('fields', `comments(${COMMENT_FIELDS},replies(${replies})),nextPageToken`)
+  url.searchParams.set('pageSize', String(options.pageSize ?? 25))
+  if (options.pageToken) url.searchParams.set('pageToken', options.pageToken)
+  return await client.getJson(url.toString())
+}
+
 const MAX_COMMENTS = 300
 
+/** Recent threads for verifying a newly created anchor. Review tools continue through every Drive page. */
 export async function listComments(
   client: GoogleClient,
   fileId: string,
@@ -52,24 +76,12 @@ export async function listComments(
   const comments: DriveComment[] = []
   let pageToken: string | undefined
   do {
-    const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/comments`)
-    url.searchParams.set('fields', LIST_FIELDS)
-    url.searchParams.set('pageSize', '100')
-    if (pageToken) url.searchParams.set('pageToken', pageToken)
-    const body = await client.getJson<{ comments?: DriveComment[]; nextPageToken?: string }>(url.toString())
+    const body = await listCommentsPage(client, fileId, { pageToken, pageSize: 100 })
     comments.push(...(body.comments ?? []))
     pageToken = body.nextPageToken
   } while (pageToken && comments.length < MAX_COMMENTS)
   return options.includeResolved ? comments : comments.filter((c) => !c.resolved)
 }
-
-export interface DriveReply {
-  id: string
-  content?: string
-  action?: string
-}
-
-const REPLY_FIELDS = 'id,content,action'
 
 /** Reply on a comment thread; with resolve, the reply also closes the thread. */
 export async function createReply(
@@ -81,7 +93,7 @@ export async function createReply(
   const url = new URL(
     `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/comments/${encodeURIComponent(commentId)}/replies`,
   )
-  url.searchParams.set('fields', REPLY_FIELDS)
+  url.searchParams.set('fields', 'id,content,action')
   const body: Record<string, unknown> = { content: options.content }
   if (options.resolve) body.action = 'resolve'
   return await client.postJson<DriveReply>(url.toString(), body)
@@ -104,27 +116,52 @@ export interface CompactComment {
   anchored?: boolean
   resolved?: boolean
   replyCount: number
+  replies?: CommentReply[]
+}
+
+export interface CommentReply {
+  id: string
+  author: string
+  created?: string
+  content?: string
+  action?: DriveReply['action']
+  deleted?: boolean
 }
 
 const CONTENT_LIMIT = 4000
 const QUOTED_LIMIT = 500
 
-/** Compact comments for the agent: who, when, what, and whether natively anchored — preserving full review text. */
-export function compactComments(comments: DriveComment[]): CompactComment[] {
+function authorName(author?: DriveCommentAuthor): string {
+  const name = author?.displayName ?? 'Unknown'
+  return author?.me ? `${name} (me)` : name
+}
+
+/** Drive supplies replies in chronological order, including actions that have no written message. */
+export function compactComments(comments: DriveComment[], countsOnly = false): CompactComment[] {
   return comments.map((comment) => {
-    const name = comment.author?.displayName ?? 'Unknown'
-    const content = (comment.content ?? '').trim()
+    const content = comment.content ?? ''
     const compact: CompactComment = {
       id: comment.id,
-      author: comment.author?.me ? `${name} (me)` : name,
-      created: comment.createdTime,
-      content: content.length > CONTENT_LIMIT ? `${content.slice(0, CONTENT_LIMIT)}…` : content,
+      author: authorName(comment.author),
+      content: countsOnly ? truncate(content.trim(), CONTENT_LIMIT, '…') : content,
       replyCount: comment.replies?.length ?? 0,
     }
-    const quoted = comment.quotedFileContent?.value?.trim()
-    if (quoted) compact.quoted = quoted.length > QUOTED_LIMIT ? `${quoted.slice(0, QUOTED_LIMIT)}…` : quoted
+    if (comment.createdTime) compact.created = comment.createdTime
+    if (!countsOnly) {
+      compact.replies = (comment.replies ?? []).map(({ id, author, createdTime, content, action, deleted }) => ({
+        id,
+        author: authorName(author),
+        ...(createdTime && { created: createdTime }),
+        ...(content !== undefined && { content }),
+        ...(action && { action }),
+        ...(deleted && { deleted }),
+      }))
+    }
+    const quote = comment.quotedFileContent?.value ?? ''
+    const quoted = countsOnly ? truncate(quote.trim(), QUOTED_LIMIT, '…') : quote
+    if (quoted) compact.quoted = quoted
     if (comment.anchor) compact.anchored = true
-    if (comment.resolved) compact.resolved = true
+    if (!countsOnly || comment.resolved) compact.resolved = comment.resolved === true
     return compact
   })
 }

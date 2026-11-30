@@ -9,8 +9,9 @@
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { AccountResolutionError, GoogleApiError, resolveFileRef } from '#lib/google/mod.ts'
+import { AccountResolutionError, GoogleApiError, getFile, resolveFileRef, workspaceKind } from '#lib/google/mod.ts'
 import type { WorkspaceKind } from '#lib/google/mod.ts'
+import { CommentPageError, readComments, type CommentPage } from './lib/readComments.ts'
 import { readWorkspaceFile } from './lib/readWorkspaceFile.ts'
 import { accountSwitchNote, findOwningGoogleClient } from './lib/resolveClient.ts'
 
@@ -21,14 +22,18 @@ const params = {
     { short: 'a' },
   ),
   tabId: Flag.string('Docs only: read a single tab by its tabId (a whole-file read lists them), as plain text'),
-  offset: Flag.number('Character offset a truncated read said to continue from'),
-  version: Flag.string('Docs only: version returned by the previous page; pass it when continuing with offset'),
+  comments: Flag.bool(
+    'Read the file-wide Drive discussion, including resolved threads, instead of exporting its content',
+  ),
+  pageToken: Flag.string('Drive page token from a comment result’s next position'),
+  offset: Flag.number('Continuation offset returned by the previous content or comment page'),
+  version: Flag.string('Version returned with an offset for a document or comment page'),
 }
 
 type Params = InferParams<typeof params>
 
 type ReadTab = { tabId?: string; title?: string }
-type Result = {
+type ContentResult = {
   account: string
   /** The readable file — the native twin's id when the target is an uploaded Office file. */
   id: string
@@ -45,6 +50,36 @@ type Result = {
   /** External files this read concerned — the chat host records them on the transcript. */
   files: Array<{ title: string; url: string }>
 }
+type CommentResult = Pick<ContentResult, 'account' | 'id' | 'name' | 'url' | 'note' | 'files'> &
+  CommentPage & { kind?: WorkspaceKind }
+type Result = ContentResult | CommentResult
+
+function formatCommentPage(name: string, page: CommentPage): string {
+  const lines = [`${name} — ${page.comments.length} comment thread(s), ${page.repliesReturned} replies on this page`]
+  for (const thread of page.comments) {
+    if ('content' in thread) {
+      lines.push(`\n${thread.id} (${thread.resolved ? 'resolved' : 'open'}) — ${thread.author} ${thread.created ?? ''}`)
+      if (thread.quoted) lines.push(`Quoted passage: ${thread.quoted}`)
+      lines.push(thread.content)
+    } else {
+      lines.push(`\n${thread.id} (continued)`)
+    }
+    for (const reply of thread.replies ?? []) {
+      const action = reply.action ? ` [${reply.action}]` : ''
+      lines.push(
+        `  ${reply.author} ${reply.created ?? ''}${action}${reply.deleted ? ' [deleted]' : ''}  ${reply.content ?? ''}`,
+      )
+    }
+  }
+  if (page.next) {
+    const { pageToken, offset, version } = page.next
+    const flags = ['--comments']
+    if (pageToken) flags.push(`--page-token ${pageToken}`)
+    if (offset) flags.push(`--offset ${offset} --version ${version}`)
+    lines.push(`Continue on the same file and account with ${flags.join(' ')}`)
+  }
+  return lines.join('\n')
+}
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   interface CommandTypesRegistry {
@@ -57,17 +92,20 @@ export default class GoogleReadTask extends Command {
   static override description: CommandDescription = {
     name: 'google:read',
     description:
-      'Read a Google Doc (markdown), Sheet (csv, first tab) or Slides (text) by URL or file id. Long files ' +
+      'Read a Google Doc (markdown), Sheet (csv, first tab) or Slides (text) by URL or file id. ' +
+      'For comments, feedback or replies, set comments=true. This reads open and resolved threads on the exact Drive file, ' +
+      'including reply text, authors, timestamps and resolve/reopen actions. Repeat with the same target, account, comments=true ' +
+      'and the fields in next until complete. Long document bodies ' +
       'return 40k chars per call — when the content ends with a [Truncated …] marker, call again with the ' +
       'offset and version it names. A Doc with several tabs exports ALL of them, each opening with its tab title as a ' +
       '# heading, plus a tabs list mapping titles to tabIds; pass tabId to read one tab as plain text. An ' +
-      'uploaded Office file is read through its native Google twin — use the returned id for follow-up ' +
-      'calls. The file is read from whichever connected account can open it; `account` in the result says ' +
+      'uploaded Office file’s body is read through its native Google twin. The file is read from whichever connected account can open it; `account` in the result says ' +
       'which. Reads only; to edit or create files, use google:agent.',
     usage: [
       'sky google:read <url-or-file-id>',
       'sky google:read <url> --offset 40000 --version 42',
       'sky google:read <doc-url> --tab-id t.abc123',
+      'sky google:read <url> --comments',
       'sky google:read <url> -a work',
     ],
     params,
@@ -83,23 +121,50 @@ export default class GoogleReadTask extends Command {
     if (!parsed) {
       return CommandResult.fail(`Not a Google file URL or id: ${args.target}`)
     }
+    if (args.pageToken && !args.comments) return CommandResult.fail('Use --comments with a comment page token.')
+    if (args.comments && args.tabId) {
+      return CommandResult.fail('Drive comments cover the whole file. Omit --tab-id to read its discussion.')
+    }
 
     // A URL copied from a specific tab reads that tab; an explicit tabId wins.
     const tabId = args.tabId ?? parsed.tabId
 
     // Drive answers 404 both for "gone" and "wrong account", so the file is
     // read from whichever connected account can open it.
+    const lookup = { secrets, requested: args.account, what: `The file ${parsed.fileId}` }
     let found
     try {
+      if (args.comments) {
+        const discussion = await findOwningGoogleClient({
+          ...lookup,
+          attempt: async (client) => {
+            const file = await getFile(client, parsed.fileId)
+            const { pageToken, offset, version } = args
+            const page = await readComments(client, file.id, { pageToken, offset, version })
+            return { file, page }
+          },
+        })
+        const { file, page } = discussion.value
+        output.log(formatCommentPage(file.name, page))
+        return CommandResult.success({
+          ...page,
+          account: discussion.client.email,
+          id: file.id,
+          name: file.name,
+          kind: workspaceKind(file.mimeType),
+          url: file.webViewLink,
+          note: accountSwitchNote(discussion),
+          files: file.webViewLink ? [{ title: file.name, url: file.webViewLink }] : [],
+        })
+      }
       found = await findOwningGoogleClient({
-        secrets,
-        requested: args.account,
-        what: `The file ${parsed.fileId}`,
+        ...lookup,
         attempt: (client) =>
           readWorkspaceFile(client, { fileId: parsed.fileId, tabId, offset: args.offset, version: args.version }),
       })
     } catch (err) {
-      if (err instanceof AccountResolutionError) return CommandResult.fail(err.message)
+      if (err instanceof AccountResolutionError || err instanceof CommentPageError)
+        return CommandResult.fail(err.message)
       if (err instanceof GoogleApiError) {
         return CommandResult.fail(`Google API error reading ${parsed.fileId}: ${err.message}`)
       }
@@ -114,7 +179,7 @@ export default class GoogleReadTask extends Command {
     if (switched) notes.push(switched)
     if (read.convertedFrom) {
       notes.push(
-        `"${read.convertedFrom.name}" is an uploaded file Drive stores as-is; this content is its native Google ${read.kind} twin "${read.file.name}" (${read.twinCreated ? 'converted just now' : 'converted earlier, reused'}). Use id ${read.file.id} for every follow-up call.`,
+        `"${read.convertedFrom.name}" is an uploaded file Drive stores as-is; this content is its native Google ${read.kind} twin "${read.file.name}" (${read.twinCreated ? 'converted just now' : 'converted earlier, reused'}). Use id ${read.file.id} for native Workspace operations and ${read.convertedFrom.id} for the original file's discussion.`,
       )
     }
     if (read.tabs) {

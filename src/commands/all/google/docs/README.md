@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-22
+updated: 2026-11-30
 ---
 
 # google — Workspace commands
@@ -13,6 +13,9 @@ The group's root commands, and where the depth lives:
   Slides (text) by URL or file id — paged at 40k chars, tab-aware, and exposed
   to ai:chat as the auto-approved `google_read` tool. Uploaded Office files are
   read through their native Google twin (converted once, reused).
+  `--comments` reads the discussion on the exact Drive file, including resolved threads and reply actions.
+  The chat tool and the Google Agent's `list_comments` use the same reader.
+  Each page reports how many replies it delivered and gives the next position when more remain.
 - `google:agent` is the write side: a sub-agent that creates and edits Docs,
   Sheets and Slides from a mission. Its docs live in
   [`agent/docs/`](../agent/docs/README.md).

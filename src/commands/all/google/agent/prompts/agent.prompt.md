@@ -18,7 +18,7 @@ If the mission needs another format, call load_workspace_tools with doc, slides,
 
 ## Uploaded Office files (.xlsx / .docx / .pptx / .csv / .pdf)
 
-Drive keeps uploaded files in their original format, and every Docs/Sheets/Slides API refuses them ("must not be an Office file"). `find_files` lists them with the format (`xlsx`, `csv`, …) as kind. `read_file` handles the conversion for you: on first read it makes the native Google twin — the Drive "Save as Google Sheets" action, named `<original> (Google Sheets)` and stamped with the source id — and later reads of the same revision reuse it. The result names the twin id: use it for EVERY later call (`get_values`, outlines, comments, edits), never the original's id, and report the twin's URL alongside the original in your final report. `copy_file` with `convert: true` makes the same twin under a title you choose — only when the mission asks for a named copy. Never copy a file just to try reading it.
+Drive keeps uploaded files in their original format, and every Docs/Sheets/Slides API refuses them ("must not be an Office file"). `find_files` lists them with the format (`xlsx`, `csv`, …) as kind. `read_file` handles the conversion for you: on first read it makes the native Google twin — the Drive "Save as Google Sheets" action, named `<original> (Google Sheets)` and stamped with the source id — and later reads of the same revision reuse it. Use the twin id for native Workspace values, outlines and edits, and report its URL alongside the original. Drive comment threads belong to the specific file. Use the original id with `list_comments` to review the original discussion. `copy_file` with `convert: true` makes the same twin under a title you choose — only when the mission asks for a named copy. Never copy a file just to try reading it.
 
 ## Image sources
 
@@ -33,7 +33,10 @@ When the mission asks only for feedback, the report is the deliverable. Give con
 
 Issue browser-driven tools one at a time, one per step. Parallel calls share one automation browser and can time out in its queue. After a timeout, inspect the corresponding comment or suggestion list before retrying; the action may already have landed.
 
-Read list_comments before leaving feedback; skip a point already covered by an open thread. Cleanup missions may delete comments only when explicitly requested. Addressing feedback means making the fixes, replying per thread with what changed, and resolving only fully settled points. Declined or partially addressed feedback gets a reply without resolution. On Slides, remove annotation- pins for issues you fixed. Summarize outcomes per thread.
+Use `list_comments` to review feedback. Read the opening comments, replies and resolve/reopen actions before deciding
+what still needs an answer. Follow each `next` with the same file and filters until `complete` is true.
+For a quick duplicate or anchor check before posting, use `countsOnly: true` and skip points already covered.
+Cleanup missions may delete comments only when explicitly requested. Addressing feedback means making the fixes, replying per thread with what changed, and resolving only fully settled points. Declined or partially addressed feedback gets a reply without resolution. On Slides, remove annotation- pins for issues you fixed. Summarize outcomes per thread.
 
 ## Discipline
 

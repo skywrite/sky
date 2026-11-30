@@ -126,7 +126,7 @@ export default class GoogleAgentTask extends Command {
   static override description: CommandDescription = {
     name: 'google:agent',
     description:
-      'Create or modify Google Docs, Slides and Sheets from a natural-language mission. Include all needed content in the mission itself. A mission that only reads and reports — every tab of a Sheet, comments, a visual review — sets `readOnly` and runs without asking. An existing file is worked on as the connected account that can open it; something new is made in the work account unless `account` names another. `account` in the result says which.',
+      'Create or modify Google Docs, Slides and Sheets from a natural-language mission. Include all needed content in the mission itself. A mission that only reads and reports — every tab of a Sheet or a visual review — sets `readOnly` and runs without asking. For a file’s comment discussion, chat can use google_read with comments=true directly. An existing file is worked on as the connected account that can open it; something new is made in the work account unless `account` names another. `account` in the result says which.',
     descriptionLong: [
       'Runs a focused sub-agent that executes one Google Workspace mission end',
       'to end: find/read files, import local documents (PDF, docx) as Docs,',
