@@ -21,7 +21,7 @@ export type SlackForYou = { dms: boolean; mentions: boolean; own: boolean }
 export interface RemindersConfig {
   /** Move unfinished reminders from recent unclosed past days onto Today on day:start (default: true). */
   autoRollover: boolean
-  /** Delete reminders untouched for this many days on day:start; 0 disables automatic expiry (default: 3). */
+  /** Remove unfinished reminders at day start when they reach this age in calendar days. Default is 7. Set 0 to disable. */
   expireDays: number
 }
 
