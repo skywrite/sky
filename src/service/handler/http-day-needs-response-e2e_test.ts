@@ -8,6 +8,7 @@ import { composerDraft, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 const TODAY = new PlainDate('2031-03-17')
 const YESTERDAY = TODAY.addDays(-1)
 const CAPTURE = 'time/Atlas meeting (notes).md'
+const SLACK_REPLY = 'https://example.slack.com/archives/D1/p1931342400000200?thread_ts=1931342060.000100&cid=D1'
 
 function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
   host: NeedsResponseHost
@@ -87,7 +88,7 @@ test(
         dropsInMinutes: 1260,
         personScore: 420,
         priority: 16.4,
-        href: 'https://example.slack.com/archives/D1/p1',
+        href: SLACK_REPLY,
       },
       {
         id: 'Beeper:imessage:!chat-1',
@@ -130,6 +131,20 @@ test(
         await page.goto(`${origin}/?view=record`)
         const card = page.locator('.sky-needs-response')
         await card.waitFor()
+
+        await page.context().route('https://example.slack.com/**', (route) => route.fulfill({ body: 'Slack message' }))
+        const [slackTab] = await Promise.all([
+          page.waitForEvent('popup'),
+          card.getByRole('link', { name: /Jane Doe/ }).click(),
+        ])
+        await slackTab.waitForLoadState()
+        assert({
+          given: 'a Slack reply in Needs response',
+          should: 'open its exact permalink in a new tab',
+          actual: slackTab.url(),
+          expected: SLACK_REPLY,
+        })
+        await slackTab.close()
 
         // Verify section ordering: Most important -> Needs response -> To-dos -> Reminders
         const headings = await page

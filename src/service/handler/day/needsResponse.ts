@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { resolveGmailClient } from '#commands/all/google/email/lib/resolveGmailClient.ts'
+import { slackApiCall } from '#commands/all/slack/lib/slack-api.ts'
 import { getThread, hasGmailScope, listAccountEmails, listThreads, loadAccountTokens } from '#lib/google/mod.ts'
 import { type MacSenderLookup, openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import {
@@ -112,6 +113,10 @@ export function createServiceNeedsResponseHost(options: {
     today: () => fetchNowSync().plainDateTime.plainDate,
     now: () => Instant.fromEpochMilliseconds(fetchNowSync().epochMilliseconds),
     gmail,
+    resolveSlackPermalink: async (workspace, channel, ts) => {
+      const result = await slackApiCall(workspace, 'chat.getPermalink', { channel, message_ts: ts })
+      return typeof result?.permalink === 'string' ? result.permalink : undefined
+    },
     createScreen: async () => {
       const model = decisionModel('default', { secrets })
       if (!(await model.hasKey())) return null

@@ -3,6 +3,8 @@ import { formatSlackTimestamp, normalizeFences, resolveContent } from '#commands
 import { markdownLabel, slackMessageId, type SlackWriteMessage } from '#shared/models/Message/slack/write.ts'
 import type { ClockStamps } from './clock.ts'
 
+export { parseSlackMessageId as parseMessageId } from '#shared/models/Message/slack/parse.ts'
+
 /** Names for the ids messages mention, as far as they resolved. */
 export type SlackNames = {
   users: Map<string, string>
@@ -59,12 +61,6 @@ export function authorOf(message: AgentSlackMessage, names: SlackNames): string 
 
 /** A reply's root, for the line that places the reply in its thread. */
 export type ThreadRoot = { author: string; timestamp: string }
-
-/** The channel and ts behind a cache anchor id (message-slack-<channel>-<seconds>-<micros>). */
-export function parseMessageId(id: string): { channelId: string; ts: string } | undefined {
-  const match = /^message-slack-([A-Z0-9]+)-(\d+)-(\d+)$/.exec(id)
-  return match ? { channelId: match[1], ts: `${match[2]}.${match[3]}` } : undefined
-}
 
 /** What a message's clock line says: the system's wall clock with its zone, and the moment in UTC. */
 export type ClockLine = { system: string; zone: string; utc: string }

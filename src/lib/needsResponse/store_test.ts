@@ -110,6 +110,8 @@ Hello are you looking to sell your property?
     )
 
     const screenedSenders: string[] = []
+    const permalinkRequests: string[][] = []
+    let slackPermalink: string | undefined
     const scores = new Map<string, number>([
       ['jane doe', 500],
       ['alex rivera', 40],
@@ -131,6 +133,10 @@ Hello are you looking to sell your property?
       getTimezone: () => 'UTC',
       now: () => now,
       today: () => today,
+      resolveSlackPermalink: async (...args) => {
+        permalinkRequests.push(args)
+        return slackPermalink
+      },
       createScreen: async () => ({
         version: 'test-screen-v1',
         assess: async ({ candidate }) => {
@@ -192,23 +198,45 @@ link: https://example.slack.com/archives/D2/p1742047200000100
 tz: UTC
 ---
 
-## 2025-03-15 14:00 - Alex Rivera
+## Conversation
+
+### 2025-03-15 14:00 - Alex Rivera
 
 Quick question about Monday's agenda?
 
-## 2025-03-15 15:30 - Alex Rivera
+<a id="message-slack-D2-1742052600-000200"></a>
+
+### 2025-03-15 15:30 - Alex Rivera
 
 Bumping this — need an answer before 5pm!
 `,
     )
     const report2 = await host.scan()
     const list2 = await host.list()
+    const replyLink = 'https://example.slack.com/archives/D2/p1742052600000200'
 
     assert({
       given: 'a previously dismissed sender follows up with a new message',
-      should: 're-screen only the changed thread and resurface it automatically',
-      actual: [report2.screened, list2.items.map((i) => i.sender)],
-      expected: [1, ['Jane Doe', 'Casey Arden', 'Alex Rivera']],
+      should:
+        're-screen only the changed thread, resurface it, and link to the new message even when Slack is unavailable',
+      actual: [report2.screened, list2.items.map((i) => i.sender), list2.items.find((i) => i.id === alex.id)?.href],
+      expected: [1, ['Jane Doe', 'Casey Arden', 'Alex Rivera'], replyLink],
+    })
+
+    slackPermalink = `${replyLink}?thread_ts=1742047200.000100&cid=D2`
+    await host.scan()
+    await host.scan()
+    assert({
+      given: 'Slack returns the thread permalink after a retry',
+      should: 'expose the reply with its thread context and reuse the permalink on later scans',
+      actual: {
+        href: (await host.list()).items.find((i) => i.id === alex.id)?.href,
+        requests: permalinkRequests,
+      },
+      expected: {
+        href: slackPermalink,
+        requests: Array.from({ length: 2 }, () => ['https://example.slack.com', 'D2', '1742052600.000200']),
+      },
     })
 
     // Advance clock past 7 days for Jane (received 2025-03-13 10:00 -> expires 2025-03-20 10:00).

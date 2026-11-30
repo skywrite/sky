@@ -3,7 +3,8 @@ export type NeedsResponseMedium = 'Slack' | 'Email' | 'Beeper'
 export type NeedsResponseKind = 'dm' | 'group' | 'mention' | 'thread' | 'inbox'
 
 export type NeedsResponseTarget =
-  | { medium: 'Slack'; link: string }
+  // Null requests Slack's canonical permalink for the message named by the local link.
+  | { medium: 'Slack'; link: string; permalink?: string | null }
   | { medium: 'Email'; account: string; thread: string; link: string }
   | { medium: 'Beeper'; account: string; chat: string; network: string }
 

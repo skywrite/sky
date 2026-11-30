@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { parseSlackPermalink } from '#commands/all/slack/lib/parseMessageLink.ts'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { Instant, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -33,6 +34,7 @@ import type {
   NeedsResponseScanReport,
   NeedsResponseScreen,
   NeedsResponseStateFile,
+  NeedsResponseTarget,
   StoredNeedsResponseEntry,
 } from './types.ts'
 
@@ -59,6 +61,8 @@ export interface NeedsResponseHostOptions {
   today?: () => PlainDate
   /** Optional live Gmail Inbox scanner (read-only across authorized accounts). */
   gmail?: GmailInboxClient | null
+  /** Resolve the exact permalink through the connected Slack workspace. */
+  resolveSlackPermalink?: (workspace: string, channelId: string, messageTs: string) => Promise<string | undefined>
   /** Jev screening adapter; when absent, scans cannot classify uncached candidates. */
   createScreen?: () => Promise<NeedsResponseScreen | null>
   /** Open a Beeper Desktop chat when the user clicks a Beeper row. */
@@ -154,8 +158,9 @@ function toPublicItem(
     kind: entry.kind,
     inMacContacts: resolved.inMacContacts,
   })
+  const target = entry.target
   const href =
-    entry.target?.medium === 'Slack' ? entry.target.link : entry.target?.medium === 'Email' ? entry.target.link : null
+    target?.medium === 'Slack' ? (target.permalink ?? target.link) : target?.medium === 'Email' ? target.link : null
   return {
     id: entry.id,
     version: entry.version,
@@ -252,6 +257,22 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       }
     }
     return listOf(state)
+  }
+
+  const resolveTarget = async (
+    target: NeedsResponseTarget | null,
+    previous: NeedsResponseTarget | null | undefined,
+  ): Promise<NeedsResponseTarget | null> => {
+    if (target?.medium !== 'Slack' || target.permalink !== null || !options.resolveSlackPermalink) return target
+    if (previous?.medium === 'Slack' && previous.link === target.link && previous.permalink) return previous
+    const message = parseSlackPermalink(target.link)
+    if (!message) return target
+    const result = await options
+      .resolveSlackPermalink(message.origin, message.channelId, message.messageTs)
+      .catch(() => undefined)
+    const permalink = result ? parseSlackPermalink(result) : undefined
+    if (permalink?.channelId !== message.channelId || permalink.messageTs !== message.messageTs) return target
+    return { ...target, permalink: permalink.link }
   }
 
   const performScan = async (): Promise<NeedsResponseScanReport> => {
@@ -416,7 +437,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         ownerParticipated: candidate.ownerParticipated,
         ...(candidate.hasPriorHistory ? { hasPriorHistory: true } : {}),
         ...(candidate.resolvedBeeperName ? { resolvedBeeperName: true } : {}),
-        target: candidate.target,
+        target: await resolveTarget(candidate.target, priorItem?.target),
         ...(candidate.savedPath ? { savedPath: candidate.savedPath } : {}),
         waitingSince,
         screen: verdict,

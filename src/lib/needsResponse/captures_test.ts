@@ -204,6 +204,110 @@ Are we still on for dinner at 7?
   }
 })
 
+test('scanCapturedConversations links to the exact Slack message shown on the card', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-slack-links-'))
+  try {
+    const today = new PlainDate('2025-03-15')
+    const workspace = 'https://atlas.slack.com'
+    const dm = `${workspace}/archives/D111`
+    const channel = `${workspace}/archives/C222`
+    const mergedChannel = 'https://beacon.slack.com/archives/C333'
+    const message = (id: string, time: string, sender: string, body: string) =>
+      `<a id="message-slack-${id}"></a>\n\n### ${today} ${time} - **${sender}**\n\n${body}\n`
+    const capture = ({ link, follow }: { link: string; follow?: string }, ...messages: string[]) =>
+      `---\nmedium: Slack\nlink: ${link}\n${follow ? `follow: ${follow}\n` : ''}tz: UTC\n---\n\n## Conversation\n\n${messages.join('\n')}`
+
+    const dmPath = await writeCapture(
+      root,
+      today,
+      '13-00_Slack_Atlas.md',
+      capture(
+        { link: `${dm}/p1742043600000100` },
+        message('D111-1742043600-000100', '13:00', 'Jane Doe', 'Can you review the Atlas plan?'),
+        message('D111-1742047200-000200', '14:00', 'Jane Doe', 'I added the estimate.'),
+      ),
+    )
+    await writeCapture(
+      root,
+      today,
+      '13-30_Slack_Atlas.md',
+      capture(
+        { link: `${dm}/p1742045400000300` },
+        message('D111-1742045400-000300', '13:30', 'Jane Doe', 'The draft is ready.'),
+      ),
+    )
+
+    const threadPath = await writeCapture(
+      root,
+      today,
+      '14-00_Slack_Beacon.md',
+      capture(
+        { link: `${channel}/p1742047200000300?thread_ts=1742043600.000400&cid=C222` },
+        message('C222-1742047200-000300', '14:00', 'Sam Owner', 'Is the Beacon estimate ready?'),
+        message('C222-1742050800-000500', '15:00', 'Alex Rivera', 'Can you confirm the last item?'),
+      ),
+    )
+
+    const firstRoot = `${workspace}/archives/C444/p1742047200000600`
+    const mergedPath = await writeCapture(
+      root,
+      today,
+      '14-00_Slack_Merged.md',
+      capture(
+        { link: firstRoot, follow: 'atlas-beacon' },
+        message('C444-1742047200-000600', '14:00', 'Sam Owner', 'Please compare both plans.'),
+        message('C333-1742050800-000800', '15:00', 'Pat Kim', 'The Beacon plan is ready for your review.'),
+      ),
+    )
+    const slackFollowActiveDir = path.join(root, 'state', 'follow', 'slack', 'active')
+    await mkdir(slackFollowActiveDir, { recursive: true })
+    await writeFile(
+      path.join(slackFollowActiveDir, 'atlas-beacon.yaml'),
+      `source: Slack\nref:\n  link: ${firstRoot}\nmerged:\n  - link: ${mergedChannel}/p1742047200000700\n`,
+    )
+
+    const { candidates } = await scanCapturedConversations({
+      markdownBaseDir: root,
+      timeDir: path.join(root, 'time'),
+      slackFollowActiveDir,
+      today,
+      now: Instant.from('2025-03-15T16:00:00Z'),
+      timezone: 'UTC',
+      ownerNames: ['Sam Owner'],
+    })
+
+    assert({
+      given: 'a DM with an overlapping capture, a capture linked to an earlier reply, and a merged follow',
+      should: 'link to the displayed message in its workspace and retain its thread context',
+      actual: candidates
+        .map(({ senderName, summary, target, savedPath }) => [
+          senderName,
+          summary,
+          target?.medium === 'Slack' && target.link,
+          savedPath,
+        ])
+        .sort(),
+      expected: [
+        [
+          'Alex Rivera',
+          'Can you confirm the last item?',
+          `${channel}/p1742050800000500?thread_ts=1742043600.000400&cid=C222`,
+          threadPath,
+        ],
+        ['Jane Doe', 'I added the estimate.', `${dm}/p1742047200000200`, dmPath],
+        [
+          'Pat Kim',
+          'The Beacon plan is ready for your review.',
+          `${mergedChannel}/p1742050800000800?thread_ts=1742047200.000700&cid=C333`,
+          mergedPath,
+        ],
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('scanCapturedConversations auto-clears when the owner replies on a later day across Slack and Beeper', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-autoclear-'))
   try {

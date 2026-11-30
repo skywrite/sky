@@ -6,9 +6,40 @@ export type ParsedMessageLink = {
   rootTs: string
 }
 
+export type SlackPermalink = ParsedMessageLink & { origin: string; link: string }
+
 /** p-link digits are epoch seconds + 6 fractional digits; the API's dotted form splits before the last 6 */
 function toDottedTs(digits: string): string {
   return `${digits.slice(0, -6)}.${digits.slice(-6)}`
+}
+
+function parseArchiveLink(url: URL): ParsedMessageLink | undefined {
+  const archive = url.pathname.match(/\/archives\/([A-Z0-9]+)\/p(\d{10,})$/)
+  if (!archive) return undefined
+  const messageTs = toDottedTs(archive[2])
+  return { channelId: archive[1], messageTs, rootTs: url.searchParams.get('thread_ts') ?? messageTs }
+}
+
+/** An HTTPS Slack archive URL suitable for opening from a saved document. */
+export function parseSlackPermalink(link: string | undefined): SlackPermalink | undefined {
+  if (!link) return undefined
+  let url: URL
+  try {
+    url = new URL(link)
+  } catch {
+    return undefined
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !(url.hostname.endsWith('.slack.com') || url.hostname.endsWith('.slack-gov.com'))
+  ) {
+    return undefined
+  }
+  const parsed = parseArchiveLink(url)
+  return parsed && { ...parsed, origin: url.origin, link: url.href }
 }
 
 /**
@@ -22,13 +53,8 @@ function toDottedTs(digits: string): string {
 export default function parseMessageLink(link: string): ParsedMessageLink | undefined {
   try {
     const url = new URL(link.trim())
-    const threadTs = url.searchParams.get('thread_ts') ?? undefined
-
-    const archive = url.pathname.match(/\/archives\/([A-Z0-9]+)\/p(\d{10,})$/)
-    if (archive) {
-      const messageTs = toDottedTs(archive[2])
-      return { channelId: archive[1], messageTs, rootTs: threadTs ?? messageTs }
-    }
+    const archive = parseArchiveLink(url)
+    if (archive) return archive
 
     if (url.protocol === 'slack:') {
       const channelId = url.searchParams.get('id')
@@ -38,7 +64,8 @@ export default function parseMessageLink(link: string): ParsedMessageLink | unde
         : /^\d{10,}$/.test(message)
           ? toDottedTs(message)
           : undefined
-      if (channelId && messageTs) return { channelId, messageTs, rootTs: threadTs ?? messageTs }
+      if (channelId && messageTs)
+        return { channelId, messageTs, rootTs: url.searchParams.get('thread_ts') ?? messageTs }
     }
   } catch {
     /* not a URL */

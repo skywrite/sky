@@ -38,6 +38,12 @@ export interface SlackConversation {
 const MESSAGE_HEADING = /^(\d{4}-\d{2}-\d{2}[ \t]+\d{1,2}:\d{2})[ \t]+[-–—][ \t]+(.+)$/
 const ANCHOR = /^\s*<a\s+id=(?:"([^"\s]+)"|'([^'\s]+)')\s*>\s*<\/a>\s*$/i
 
+/** Recover the Slack channel and exact timestamp from a saved message anchor. */
+export function parseSlackMessageId(id: string): { channelId: string; ts: string } | undefined {
+  const match = /^message-slack-([A-Z0-9]+)-(\d+)-(\d+)$/.exec(id)
+  return match ? { channelId: match[1], ts: `${match[2]}.${match[3]}` } : undefined
+}
+
 export function isConversationSection(section: SlackSection): boolean {
   return section.level === 2 && /^Conversation$/i.test(section.heading)
 }

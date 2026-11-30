@@ -1,12 +1,13 @@
 import { readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { parseDmRecord, type DmRecord } from '#commands/all/slack/land/lib/dms.ts'
-import parseMessageLink from '#commands/all/slack/lib/parseMessageLink.ts'
+import { messageLink } from '#commands/all/slack/land/lib/links.ts'
+import { parseSlackPermalink, type SlackPermalink } from '#commands/all/slack/lib/parseMessageLink.ts'
 import { hash, missing, readOptional } from '#lib/outbox/files.ts'
 import { beeperCapture } from '#lib/outbox/sources.ts'
 import Follow from '#shared/models/Follow/mod.ts'
 import MessageDocument from '#shared/models/Message/document/mod.ts'
-import { parseSlackConversation } from '#shared/models/Message/slack/parse.ts'
+import { parseSlackConversation, parseSlackMessageId } from '#shared/models/Message/slack/parse.ts'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import { resolveTimeRef, toTimeRef } from '#shared/nbfs/timeRef.ts'
 import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -34,6 +35,7 @@ interface ParsedTurn {
   author: string
   body: string
   timezone: string
+  slackMessage?: { channelId: string; ts: string }
 }
 
 interface LoadedCapture {
@@ -42,12 +44,14 @@ interface LoadedCapture {
   medium: 'Slack' | 'Beeper' | 'Email'
   sourceLabel: string
   beeper: { chat: string; account: string; group: boolean } | null
-  slackLink?: { origin: string; channelId: string; rootTs: string; fullLink: string }
+  slackLink?: SlackPermalink
   followName?: string
   previousRelPath?: string
   turns: ParsedTurn[]
   timezone: string
 }
+
+type CaptureTurn = ParsedTurn & { capture: LoadedCapture }
 
 const HEADING_TURN = /^## (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2})(?:[^\n]*?)\*\*(.+?)\*\*/gm
 const MAX_TRANSCRIPT_TURNS = 8
@@ -108,7 +112,13 @@ function parseDocTurns(doc: MessageDocument, defaultTimezone: string): ParsedTur
     for (const msg of parsed.messages) {
       try {
         const normalized = PlainDateTime.fromString(msg.timestamp).normalize().toString()
-        turns.push({ normalizedTime: normalized, author: msg.author.trim(), body: msg.body.trim(), timezone })
+        turns.push({
+          normalizedTime: normalized,
+          author: msg.author.trim(),
+          body: msg.body.trim(),
+          timezone,
+          slackMessage: msg.id ? parseSlackMessageId(msg.id) : undefined,
+        })
       } catch {
         // Ignore unparseable message headings
       }
@@ -206,14 +216,14 @@ async function loadSlackDmRecords(dir: string | undefined): Promise<Map<string, 
   return records
 }
 
-async function collectActiveFollowPaths(dir: string | undefined, cutoffYmd: string): Promise<string[]> {
-  if (!dir) return []
-  const paths: string[] = []
+async function loadActiveSlackFollows(dir: string | undefined, cutoffYmd: string): Promise<Map<string, Follow>> {
+  const follows = new Map<string, Follow>()
+  if (!dir) return follows
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
   } catch (error) {
-    if (missing(error)) return paths
+    if (missing(error)) return follows
     throw error
   }
   for (const entry of entries) {
@@ -223,14 +233,40 @@ async function collectActiveFollowPaths(dir: string | undefined, cutoffYmd: stri
     try {
       const follow = Follow.fromYaml(content)
       if (follow.lastActivity && follow.lastActivity.date < cutoffYmd) continue
-      for (const msg of follow.messages) {
-        if (msg.path) paths.push(msg.path)
-      }
+      follows.set(entry.name.slice(0, -5), follow)
     } catch {
       // Ignore unreadable follow files
     }
   }
-  return paths
+  return follows
+}
+
+function slackTarget(
+  turn: CaptureTurn,
+  group: readonly LoadedCapture[],
+  conversationLink: SlackPermalink | undefined,
+  follow: Follow | undefined,
+  isDm: boolean,
+): NeedsResponseTarget | null {
+  const sourceLink = turn.capture.slackLink ?? conversationLink
+  if (!turn.slackMessage) return sourceLink ? { medium: 'Slack', link: sourceLink.link } : null
+
+  const { channelId, ts } = turn.slackMessage
+  const followLinks = follow ? [follow.ref, ...follow.merged].map((ref) => parseSlackPermalink(ref?.link)) : []
+  const channelLinks = [sourceLink, ...followLinks, ...group.map((capture) => capture.slackLink)].filter(
+    (link): link is SlackPermalink => link?.channelId === channelId,
+  )
+  const exact = channelLinks.find((link) => link.messageTs === ts && link.rootTs !== ts)
+  if (exact) return { medium: 'Slack', link: exact.link }
+
+  const workspace = channelLinks[0]?.origin ?? sourceLink?.origin
+  if (!workspace) return null
+
+  // DMs and merged follows can contain more than one thread. Slack can resolve the parent by message ID.
+  const roots = new Set(channelLinks.map(({ rootTs }) => rootTs))
+  const root = channelLinks[0]?.rootTs
+  const threadTs = !isDm && !channelId.startsWith('D') && roots.size === 1 ? root : undefined
+  return { medium: 'Slack', link: messageLink(workspace, channelId, ts, threadTs), permalink: null }
 }
 
 function formatSlackDisplayLabel(
@@ -278,6 +314,7 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
   const ownerAddresses = options.ownerAddresses ?? []
 
   const dmRecords = await loadSlackDmRecords(options.slackDmsDir)
+  const activeFollows = await loadActiveSlackFollows(options.slackFollowActiveDir, cutoffYmd)
   const relPaths = new Set<string>()
 
   // 1. Walk recent day message directories (lookbackDays + 1 covers timezone boundaries).
@@ -305,8 +342,10 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       if (doc.date >= cutoffYmd) relPaths.add(doc.path.replace(/^\/+/, ''))
     }
   }
-  for (const followPath of await collectActiveFollowPaths(options.slackFollowActiveDir, cutoffYmd)) {
-    relPaths.add(followPath.replace(/^\/+/, ''))
+  for (const follow of activeFollows.values()) {
+    for (const msg of follow.messages) {
+      if (typeof msg?.path === 'string' && msg.path) relPaths.add(msg.path.replace(/^\/+/, ''))
+    }
   }
 
   // 3. Load and parse each capture, skipping Email (handled directly by Gmail Inbox scan) and other media.
@@ -328,21 +367,7 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
     const isSlack = doc.medium === 'Slack'
     if (!beeper && !isSlack) return null
 
-    const rawLink = typeof doc.yaml.link === 'string' ? doc.yaml.link.trim() : undefined
-    let slackLink: LoadedCapture['slackLink']
-    if (isSlack && rawLink) {
-      const parsed = parseMessageLink(rawLink)
-      if (parsed) {
-        try {
-          const url = new URL(rawLink)
-          if (url.protocol === 'https:' && url.hostname.endsWith('.slack.com')) {
-            slackLink = { origin: url.origin, channelId: parsed.channelId, rootTs: parsed.rootTs, fullLink: rawLink }
-          }
-        } catch {
-          // Ignore invalid URL
-        }
-      }
-    }
+    const slackLink = isSlack && typeof doc.yaml.link === 'string' ? parseSlackPermalink(doc.yaml.link) : undefined
 
     const timezone = typeof doc.yaml.tz === 'string' && doc.yaml.tz.trim() ? doc.yaml.tz.trim() : options.timezone
     const turns = parseDocTurns(doc, timezone)
@@ -455,13 +480,13 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
 
     // Deduplicate identical turns across overlapping day captures and sort chronologically.
     const seenTurn = new Set<string>()
-    const allTurns: ParsedTurn[] = []
+    const allTurns: CaptureTurn[] = []
     for (const cap of group) {
       for (const turn of cap.turns) {
         const key = `${turn.normalizedTime}|${turn.author}|${turn.body.slice(0, 120)}`
         if (seenTurn.has(key)) continue
         seenTurn.add(key)
-        allTurns.push(turn)
+        allTurns.push({ ...turn, capture: cap })
       }
     }
     allTurns.sort((a, b) => a.normalizedTime.localeCompare(b.normalizedTime))
@@ -550,9 +575,8 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
         kind = ownerMentioned ? 'mention' : 'thread'
       }
 
-      if (linkInfo) {
-        target = { medium: 'Slack', link: linkInfo.fullLink }
-      }
+      const follow = activeFollows.get(lastTurn.capture.followName ?? latestDoc.followName ?? '')
+      target = slackTarget(lastTurn, group, linkInfo, follow, slackDm)
       contextLabel = formatSlackDisplayLabel(latestDoc.doc, dmRecord, kind)
     }
 
@@ -582,7 +606,7 @@ export async function scanCapturedConversations(options: CaptureScanOptions): Pr
       ...(resolvedBeeperName ? { resolvedBeeperName: true } : {}),
       transcript: buildTranscript(allTurns),
       target,
-      savedPath: latestDoc.relPath,
+      savedPath: latestDoc.beeper ? latestDoc.relPath : lastTurn.capture.relPath,
     })
   }
 
