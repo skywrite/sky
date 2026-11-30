@@ -5,6 +5,7 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { ResponseScoreLink } from '../responseScore/ResponseScoreLink.tsx'
 import { ScoreDots } from '../responseScore/ScoreDots.tsx'
 import { Block, Cross } from './day.tsx'
+import { ItemHelpButton } from './dayItemHelp.tsx'
 import { ServiceLogo } from './ServiceLogo.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { type NeedsResponseDismissKind, useNeedsResponse } from './useNeedsResponse.ts'
@@ -139,16 +140,19 @@ function NeedsResponseRow({
         ) : (
           <span className="sky-ptext sky-nr-link">{content}</span>
         )}
-        <button
-          type="button"
-          className="sky-x"
-          aria-label={`Dismiss ${item.sender}`}
-          title="Dismiss"
-          disabled={removing}
-          onClick={() => onClear(item, 'dismissed')}
-        >
-          <Cross />
-        </button>
+        <span className="sky-item-actions">
+          <ItemHelpButton item={item} disabled={removing} />
+          <button
+            type="button"
+            className="sky-x"
+            aria-label={`Dismiss ${item.sender}`}
+            title="Dismiss"
+            disabled={removing}
+            onClick={() => onClear(item, 'dismissed')}
+          >
+            <Cross />
+          </button>
+        </span>
         <span className="sky-nr-age">{formatWaitingAge(item.ageHours)}</span>
         <span className="sky-nr-dots" title={worthNote(item)}>
           <ScoreDots points={item.points} />
@@ -159,10 +163,24 @@ function NeedsResponseRow({
 }
 
 /** Today's cross-app queue of messages awaiting a reply, ordered by age waiting + person score. */
-export function NeedsResponseCard({ enabled, navigate }: { enabled: boolean; navigate: (path: string) => void }) {
+export function NeedsResponseCard({
+  enabled,
+  navigate,
+  onUndoActive,
+}: {
+  enabled: boolean
+  navigate: (path: string) => void
+  onUndoActive: (active: boolean) => void
+}) {
   const { items, todayPoints, weekPoints, removing, undo, openError, clearItem, revertUndo, openInApp } =
     useNeedsResponse(enabled)
   const [showAll, setShowAll] = useState(false)
+  const undoActive = enabled && Boolean(undo)
+  useEffect(() => {
+    if (!undoActive) return
+    onUndoActive(true)
+    return () => onUndoActive(false)
+  }, [undoActive, onUndoActive])
 
   // With points earned this week the card stays even when nothing is waiting: it holds the only link to the score.
   const scoring = weekPoints > 0

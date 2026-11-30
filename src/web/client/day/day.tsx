@@ -1628,6 +1628,7 @@ export function DayView({
     if (due) void starting.run(due.ymd)
   }
   const checkOff = useCheckOff(view?.day.ymd ?? '', setView, locked)
+  const [responseUndoActive, setResponseUndoActive] = useState(false)
   const planning = useDayPlanning(view, setView, checkOff.dismissUndo, checkOff.undo)
   const organize = useDayOrganizing(
     view,
@@ -1908,7 +1909,11 @@ export function DayView({
                         </PlanCard>
                       )}
                     </DayMostImportant>
-                    <NeedsResponseCard enabled={isToday && !summarized} navigate={navigate} />
+                    <NeedsResponseCard
+                      enabled={isToday && !summarized}
+                      navigate={navigate}
+                      onUndoActive={setResponseUndoActive}
+                    />
                     <TodoCard
                       key={'todos-' + view!.day.ymd}
                       items={[...record.commitments, ...record.todos]}
@@ -2129,7 +2134,9 @@ export function DayView({
         <Fragment key={chatNotice.id}>
           <DayChatClose
             notice={chatNotice}
-            blocked={Boolean(checkOff.undo || planning.toast || organize.undo || organize.error || kept.length)}
+            blocked={Boolean(
+              responseUndoActive || checkOff.undo || planning.toast || organize.undo || organize.error || kept.length,
+            )}
             onDismiss={onDismissChatNotice}
           />
         </Fragment>

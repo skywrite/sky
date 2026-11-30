@@ -2,10 +2,12 @@ import type { NeedsResponseHost, NeedsResponseItem, NeedsResponseList } from '#l
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
+import { composerDraft, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const TODAY = new PlainDate('2031-03-17')
 const YESTERDAY = TODAY.addDays(-1)
+const CAPTURE = 'time/Atlas meeting (notes).md'
 
 function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
   host: NeedsResponseHost
@@ -76,6 +78,7 @@ test(
         source: 'Slack',
         kind: 'dm',
         sender: 'Jane Doe',
+        contextLabel: 'Atlas team',
         summary: 'Can you approve the Atlas scope?',
         receivedAt: '2031-03-15T12:00:00Z',
         receivedLocal: '2031-03-15 12:00',
@@ -102,6 +105,7 @@ test(
         priority: 9.4,
         href: null,
         openInApp: 'beeper',
+        savedPath: CAPTURE,
       },
     ]
     const { host, opened } = makeMockNeedsResponseHost(items)
@@ -113,12 +117,14 @@ test(
         files: {
           ['time/' + dayFile(YESTERDAY)]:
             `---\nstarted: 08:00\ntz: UTC\n---\n\n## Professional Todos\n\n- Wrap up slides\n`,
+          [CAPTURE]: 'Alex Rivera: Are we still meeting at 4?\n',
         },
         file: 'time/' + dayFile(TODAY),
         tempPrefix: 'day-needs-response-',
         day: true,
         now: new ZonedDateTime({ date: TODAY.ymd, time: '15:00', timezone: 'UTC' }),
         needsResponse: host,
+        chat: (root) => replyThreadTestHost(root),
       },
       async ({ page, origin, errors }) => {
         await page.goto(`${origin}/?view=record`)
@@ -151,6 +157,60 @@ test(
           .evaluateAll((els) => els.map((el) => [el.getAttribute('data-level'), el.getAttribute('aria-label')]))
         const scoreLink = card.locator('a.sky-score-link')
         const scoreAtStart = await scoreLink.getAttribute('aria-label')
+
+        let sent = 0
+        page.on('request', (request) => {
+          if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/messages')) sent++
+        })
+        const desktop = page.viewportSize()!
+        const temporary = page.locator('.sky-main[data-temporary="true"]')
+        const discard = page.getByRole('button', { name: 'Discard', exact: true, disabled: false })
+        for (const item of items) {
+          const help = card
+            .locator('.sky-nr-row', { hasText: item.sender })
+            .getByRole('button', { name: 'Get Sky’s help', exact: true })
+          if (item.openInApp) {
+            await page.setViewportSize({ width: 390, height: 844 })
+            await help.click()
+          } else {
+            await help.focus()
+            await page.keyboard.press('Enter')
+          }
+          await page.waitForURL(`${origin}/thread/*`)
+          await temporary.waitFor()
+          const id = new URL(page.url()).pathname.split('/').at(-1)!
+          const threadTitle = await page.title()
+          await page.goBack()
+          await card.waitFor()
+          const dayTitle = await page.title()
+          await page.goForward()
+          await temporary.waitFor()
+          const draft = await composerDraft(page, id)
+          assert({
+            given: `Sky help opened for ${item.sender}`,
+            should: 'preserve an unsent reply request with its source across browser navigation',
+            actual: {
+              request: draft.startsWith(`Help me draft a reply to ${item.sender} on ${item.source}`),
+              preview: draft.includes(`> ${item.summary}`),
+              source: draft.includes(item.href ?? '/explorer/time/Atlas%20meeting%20%28notes%29.md'),
+              context: item.contextLabel ? draft.includes(`(${item.contextLabel})`) : true,
+              titles: [threadTitle, dayTitle, await page.title()],
+              sent,
+            },
+            expected: {
+              request: true,
+              preview: true,
+              source: true,
+              context: true,
+              titles: ['sky:chat - New chat', 'sky · Monday, March 17, 2031 · Day record', 'sky:chat - New chat'],
+              sent: 0,
+            },
+          })
+          await discard.click()
+          await card.waitFor()
+          await page.locator('.sky-chat-close-toast').filter({ hasText: 'Chat discarded' }).waitFor()
+        }
+        await page.setViewportSize(desktop)
 
         // Clicking Beeper item invokes the native open endpoint.
         await card.locator('button.sky-nr-link', { hasText: 'Alex Rivera' }).click()

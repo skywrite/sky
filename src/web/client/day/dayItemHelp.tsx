@@ -1,9 +1,23 @@
 import { ActionIcon, Button, Tooltip } from '@mantine/core'
 import { Lexer, type Token } from 'marked'
 import { createContext, type ReactNode, useContext, useRef, useState } from 'react'
+import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import { stageChatDraft } from '../chat/chatDraft.ts'
 import { fileHref, resolvePath } from '../explorer/explorer.tsx'
 import type { DayItem, DayRef } from './day.tsx'
+
+type HelpItem = DayItem | NeedsResponseItem
+
+function markdownHref(href: string): string {
+  return href.replaceAll('(', '%28').replaceAll(')', '%29')
+}
+
+function quoteMarkdown(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => `> ${line}`)
+    .join('\n')
+}
 
 /** Copied item links still open from the source day, including links in its notes. */
 function itemMarkdown(raw: string, source: string | null): string {
@@ -24,7 +38,7 @@ function itemMarkdown(raw: string, source: string | null): string {
     if (token.type === 'link' || token.type === 'image') {
       const label = token.type === 'image' ? token.text : (token.tokens?.map(render).join('') ?? token.text)
       const title = token.title ? ` "${token.title.replace(/"/g, '&quot;')}"` : ''
-      const url = href(token.href).replaceAll('(', '%28').replaceAll(')', '%29')
+      const url = markdownHref(href(token.href))
       return `${token.type === 'image' ? '!' : ''}[${label}](${url}${title})`
     }
     const children = token.type === 'list' ? token.items : 'tokens' in token ? token.tokens : []
@@ -47,11 +61,21 @@ function helpMessage(item: DayItem, day: DayRef, href: string | null): string {
     'Use the context available to you and take the next useful step. Ask me for any information or decisions you need.',
     `From ${item.list} on ${day.ymd}${item.time ? ` at ${item.time}` : ''}.`,
     day.dayRelativePath ? `Source: [Day file](${fileHref(day.dayRelativePath)}).` : '',
-    `Original item and notes:\n\n${itemMarkdown(item.raw, day.dayRelativePath)
-      .split(/\r?\n/)
-      .map((line) => `> ${line}`)
-      .join('\n')}`,
+    `Original item and notes:\n\n${quoteMarkdown(itemMarkdown(item.raw, day.dayRelativePath))}`,
     href ? `Related: [${item.link?.title ?? item.text}](${href})` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+function responseHelpMessage(item: NeedsResponseItem): string {
+  const conversation = item.contextLabel ? ` (${item.contextLabel})` : ''
+  return [
+    `Help me draft a reply to ${item.sender} on ${item.source}${conversation}.`,
+    'Use the original conversation for context where available. Draft the reply here for me to review and ask me for any details or decisions you need.',
+    item.summary ? `Message preview from ${item.receivedLocal}\n\n${quoteMarkdown(item.summary)}` : '',
+    item.href ? `[Original conversation](${markdownHref(item.href)})` : '',
+    item.savedPath ? `[Saved conversation](${markdownHref(fileHref(item.savedPath))})` : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -83,7 +107,7 @@ export function useItemHelpChat(route: string, onOpen: (id: string) => void) {
 }
 
 const HelpContext = createContext<{
-  start: (item: DayItem, href: string | null) => void
+  start: (item: HelpItem, href: string | null) => void
   busy: boolean
 } | null>(null)
 
@@ -99,15 +123,17 @@ export function DayItemHelp({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const starting = useRef(false)
-  const start = async (item: DayItem, href: string | null) => {
+  const start = async (item: HelpItem, href: string | null) => {
     if (!day || !onStart || starting.current) return
     starting.current = true
     setBusy(true)
     setError(null)
+    const response = 'sender' in item
     try {
-      await onStart(helpMessage(item, day, href))
+      await onStart(response ? responseHelpMessage(item) : helpMessage(item, day, href))
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Could not open a temporary chat. Try again.')
+      const message = problem instanceof Error ? problem.message : 'Could not open a temporary chat. Try again.'
+      setError(response ? `Reply to ${item.sender} — ${message}` : message)
     } finally {
       starting.current = false
       setBusy(false)
@@ -130,12 +156,12 @@ export function DayItemHelp({
 
 export function ItemHelpButton({
   item,
-  href,
+  href = null,
   disabled,
   label = false,
 }: {
-  item: DayItem
-  href: string | null
+  item: HelpItem
+  href?: string | null
   disabled: boolean
   label?: boolean
 }) {
