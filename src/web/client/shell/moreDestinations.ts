@@ -27,7 +27,6 @@ const settings: MoreLink = { href: '/settings', label: 'Settings', icon: 'settin
 export function moreDestinations(experiments: SidebarExperiments) {
   const available = [...tools]
   if (experiments.outbox) available.push({ href: '/outbox', label: 'Outbox', icon: 'outbox' })
-  if (experiments.workstreams) available.push({ href: '/workstreams', label: 'Workstreams', icon: 'workstreams' })
   for (const entry of extensionNavItems) available.push({ ...entry, icon: 'extension' })
   return [
     { label: 'Notebook', links: records },

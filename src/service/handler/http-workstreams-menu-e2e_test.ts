@@ -17,7 +17,7 @@ async function camera(page: Page): Promise<string | null> {
 
 test(
   {
-    name: 'workstream menus delete the exact target and Undo restores its work without restarting Sky',
+    name: 'project menus delete the exact target and Undo restores its work without restarting Sky',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
@@ -99,16 +99,16 @@ test(
       page.setDefaultTimeout(10000)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await page.goto(`${origin}/workstreams/${anchor.id}`)
+      await page.goto(`${origin}/projects/${anchor.id}`)
       await page.locator('.sky-workstream-detail').waitFor()
       const card = page.locator(`.sky-workstreams-card[data-workstream="${target.id}"]`)
       await card.waitFor()
       const before = { url: page.url(), camera: await camera(page), revision: (await store.get(target.id))!.revision }
       await card.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.screenshot({ path: path.join(tmpdir(), 'sky-workstreams-menu-desktop.png') })
       assert({
-        given: 'a right-click on a different workstream while the pilot is selected',
+        given: 'a right-click on a different project while the pilot is selected',
         should: 'open the target menu without selecting, dragging, or changing its work',
         actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
         expected: [before.url, before.camera, before.revision],
@@ -133,15 +133,15 @@ test(
         expected: [before.url, before.camera, before.revision],
       })
       await card.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
-      const filterInput = page.getByRole('textbox', { name: 'Find a workstream', exact: true })
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
+      const filterInput = page.getByRole('textbox', { name: 'Find a project', exact: true })
       await filterInput.click()
       await page.getByRole('menu').waitFor({ state: 'hidden' })
       await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
       )
       assert({
-        given: 'an outside click on the workstream filter',
+        given: 'an outside click on the project filter',
         should: 'dismiss the menu and leave keyboard focus in the clicked input',
         actual: await filterInput.evaluate((input) => input === document.activeElement),
         expected: true,
@@ -149,7 +149,7 @@ test(
       const outsideDismissed: boolean[] = []
       for (const activation of ['click-only', 'interrupted-pointer'] as const) {
         await card.click({ button: 'right' })
-        await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+        await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
         await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem')
         if (activation === 'click-only') await filterInput.evaluate((input) => (input as HTMLInputElement).click())
         else {
@@ -164,7 +164,7 @@ test(
         const dismissed = (await page.getByRole('menu').count()) === 0
         outsideDismissed.push(dismissed)
         if (!dismissed) {
-          await page.getByRole('menuitem', { name: 'Open workstream', exact: true }).focus()
+          await page.getByRole('menuitem', { name: 'Open project', exact: true }).focus()
           await page.keyboard.press('Escape')
           await page.getByRole('menu').waitFor({ state: 'hidden' })
         }
@@ -177,9 +177,9 @@ test(
       })
       const detailHeader = page.locator('.sky-workstream-detail-header')
       for (const [surface, button] of [
-        [card.getByRole('button', { name: `Workstream menu for ${target.title}`, exact: true }), 'left'],
+        [card.getByRole('button', { name: `Project menu for ${target.title}`, exact: true }), 'left'],
         [detailHeader, 'right'],
-        [detailHeader.getByRole('button', { name: `Workstream menu for ${anchor.title}`, exact: true }), 'left'],
+        [detailHeader.getByRole('button', { name: `Project menu for ${anchor.title}`, exact: true }), 'left'],
       ] as const) {
         await surface.click({ button })
         await page.getByRole('menu').waitFor()
@@ -193,7 +193,7 @@ test(
         })
       }
       await card.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem')
       await page.keyboard.press('Escape')
       await page.getByRole('menu').waitFor({ state: 'hidden' })
@@ -203,7 +203,7 @@ test(
         target.id,
       )
       await page.keyboard.press('Shift+F10')
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.keyboard.press('Escape')
       await page.waitForFunction(
         (id) =>
@@ -239,16 +239,16 @@ test(
       const deletion = page.waitForResponse(
         (response) => response.url().endsWith(`/${target.id}/delete`) && response.request().method() === 'POST',
       )
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click()
       assert({
-        given: 'Delete chosen from the nonselected workstream menu',
+        given: 'Delete chosen from the nonselected project menu',
         should: 'use the exact target delete route',
         actual: (await deletion).status(),
         expected: 200,
       })
       await card.waitFor({ state: 'hidden' })
       assert({
-        given: 'one workstream deleted from Map',
+        given: 'one project deleted from Map',
         should: 'remove only that work while retaining its neighbor, child, and current selection',
         actual: [
           (await store.get(target.id)) === null,
@@ -285,7 +285,7 @@ test(
       })
 
       await card.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       const updated = await store.put(
         { ...restored, notes: 'A new human note must survive stale deletion.' },
         restored.revision,
@@ -293,7 +293,7 @@ test(
       const staleResponse = page.waitForResponse(
         (response) => response.url().endsWith(`/${target.id}/delete`) && response.request().method() === 'POST',
       )
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).click()
       const stale = await staleResponse
       assert({
         given: 'a menu opened before a new human edit, then its Delete action chosen',
@@ -303,7 +303,7 @@ test(
       })
       await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
 
-      await page.getByRole('button', { name: 'Close workstream', exact: true }).click()
+      await page.getByRole('button', { name: 'Close project', exact: true }).click()
       await page.getByText('Timeline', { exact: true }).click()
       const lane = page.locator(`.sky-workstreams-lane-label[data-workstream="${target.id}"]`)
       await lane.waitFor()
@@ -311,7 +311,7 @@ test(
       const timelineBlank = { x: timelineStage.x + timelineStage.width - 24, y: timelineStage.y + 24 }
       assert({
         given: 'the Timeline outside-click target',
-        should: 'hit the canvas outside a workstream or control',
+        should: 'hit the canvas outside a project or control',
         actual: await page.evaluate(({ x, y }) => {
           const hit = document.elementFromPoint(x, y)
           return Boolean(hit?.closest('.sky-workstreams-canvas') && !hit.closest('[data-workstream], button'))
@@ -324,12 +324,12 @@ test(
       ]) {
         const timelineCamera = await camera(page)
         await surface.click({ button: 'right' })
-        await page.getByRole('menu', { name: `Workstream menu for ${target.title}`, exact: true }).waitFor()
+        await page.getByRole('menu', { name: `Project menu for ${target.title}`, exact: true }).waitFor()
         assert({
-          given: 'a workstream lane or activity clip context menu',
+          given: 'a project lane or activity clip context menu',
           should: 'leave timeline placement and navigation unchanged',
           actual: [await camera(page), page.url()],
-          expected: [timelineCamera, `${origin}/workstreams`],
+          expected: [timelineCamera, `${origin}/projects`],
         })
         await page.keyboard.press('Escape')
         if (await surface.getAttribute('data-activity'))
@@ -344,10 +344,10 @@ test(
           given: 'a lane or activity menu dismissed by clicking outside on Timeline',
           should: 'retain navigation, camera, and the work revision',
           actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
-          expected: [`${origin}/workstreams`, timelineCamera, updated.revision],
+          expected: [`${origin}/projects`, timelineCamera, updated.revision],
         })
       }
-      await lane.getByRole('button', { name: `Workstream menu for ${target.title}`, exact: true }).click()
+      await lane.getByRole('button', { name: `Project menu for ${target.title}`, exact: true }).click()
       await page.getByRole('menu').waitFor()
       const ellipsisCamera = await camera(page)
       await page.mouse.click(timelineBlank.x, timelineBlank.y)
@@ -356,14 +356,14 @@ test(
         given: 'a Timeline ellipsis menu dismissed by clicking outside',
         should: 'retain navigation, camera, and the work revision',
         actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
-        expected: [`${origin}/workstreams`, ellipsisCamera, updated.revision],
+        expected: [`${origin}/projects`, ellipsisCamera, updated.revision],
       })
 
       const stageBox = (await page.locator('.sky-workstreams-canvas').boundingBox())!
       const targetLane = (await page.locator(`.sky-workstreams-lane[data-workstream="${target.id}"]`).boundingBox())!
       const emptyCamera = await camera(page)
       await page.mouse.click(stageBox.x + stageBox.width - 24, targetLane.y + 30, { button: 'right' })
-      await page.getByRole('menu', { name: `Workstream menu for ${target.title}`, exact: true }).waitFor()
+      await page.getByRole('menu', { name: `Project menu for ${target.title}`, exact: true }).waitFor()
       assert({
         given: 'a right-click in the empty horizontal space of a timeline lane',
         should: 'find the lane owner without moving the camera',
@@ -373,14 +373,14 @@ test(
       await page.keyboard.press('Escape')
 
       await page.getByRole('button', { name: 'Browse work', exact: true }).click()
-      const browse = page.getByRole('dialog', { name: 'Browse workstreams', exact: true })
-      await browse.getByRole('button', { name: `Workstream menu for ${target.title}`, exact: true }).click()
+      const browse = page.getByRole('dialog', { name: 'Browse projects', exact: true })
+      await browse.getByRole('button', { name: `Project menu for ${target.title}`, exact: true }).click()
       await browse.waitFor({ state: 'hidden' })
-      await page.getByRole('menuitem', { name: 'Delete workstream', exact: true }).waitFor()
+      await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.keyboard.press('Escape')
       await page.waitForFunction(() => document.activeElement?.matches('.sky-workstreams-canvas'))
       assert({
-        given: 'a workstream menu opened from Browse and then dismissed',
+        given: 'a project menu opened from Browse and then dismissed',
         should: 'close the Browse dialog and return keyboard focus to the canvas',
         actual: await page.getByRole('dialog').count(),
         expected: 0,
@@ -390,12 +390,12 @@ test(
       desktop = mobile
       mobile.setDefaultTimeout(10000)
       mobile.on('pageerror', (error) => errors.push(error.message))
-      await mobile.goto(`${origin}/workstreams`)
-      const more = mobile.getByRole('button', { name: `Workstream menu for ${anchor.title}`, exact: true })
+      await mobile.goto(`${origin}/projects`)
+      const more = mobile.getByRole('button', { name: `Project menu for ${anchor.title}`, exact: true })
       await more.waitFor()
       const touchTarget = (await more.boundingBox())!
       assert({
-        given: 'the visible workstream actions button on a phone',
+        given: 'the visible project actions button on a phone',
         should: 'provide a real forty-four-pixel touch target',
         actual: touchTarget.width >= 44 && touchTarget.height >= 44,
         expected: true,
@@ -422,7 +422,7 @@ test(
       await sheet.waitFor({ state: 'hidden' })
       await mobile.waitForFunction(
         (label) => document.activeElement?.getAttribute('aria-label') === label,
-        `Workstream menu for ${anchor.title}`,
+        `Project menu for ${anchor.title}`,
       )
       assert({
         given: 'the reopened phone sheet dismissed with its close button',
@@ -433,11 +433,11 @@ test(
       await more.tap()
       await sheet.waitFor()
       await mobile.screenshot({ path: path.join(tmpdir(), 'sky-workstreams-menu-mobile-sheet.png') })
-      await sheet.getByRole('button', { name: 'Delete workstream', exact: true }).tap()
+      await sheet.getByRole('button', { name: 'Delete project', exact: true }).tap()
       await mobile.getByRole('button', { name: `Undo delete ${anchor.title}`, exact: true }).waitFor()
       assert({
         given: 'Delete in the phone actions sheet',
-        should: 'delete the tapped workstream and retain the others',
+        should: 'delete the tapped project and retain the others',
         actual: [
           (await store.get(anchor.id)) === null,
           (await store.get(target.id))?.id,

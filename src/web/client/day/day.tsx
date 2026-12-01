@@ -718,7 +718,7 @@ function PlanRow({
             disabled={organize.busy || !organize.canMove(item)}
             title={
               item.workstream
-                ? 'Schedule this activity from its workstream'
+                ? 'Schedule this activity from its project'
                 : !item.revision
                   ? 'Open the day file to organize this item'
                   : undefined

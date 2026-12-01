@@ -191,7 +191,7 @@ test('repeated invalid output stops after two calls with a useful error instead 
           503,
           reason === 'length'
             ? 'Sky’s response was cut off twice. Try again with a smaller next step.'
-            : 'Sky could not produce a usable workstream response after retrying. Try again.',
+            : 'Sky could not produce a usable project response after retrying. Try again.',
         ],
       })
     }

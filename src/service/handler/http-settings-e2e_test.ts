@@ -46,7 +46,7 @@ test(
       },
       calendar: { classifyEvents: false },
       theme: 'light',
-      experimental: { contextPreflight: false, workstreams: false },
+      experimental: { contextPreflight: false, outbox: false },
       textSize: 'default',
       voice: { current: 'marin', groups: { male: ['ash'], female: ['marin'] } },
       models: [{ role: 'reasoning', label: 'Reasoning', value: 'Sample model', profile: 'sample' }],
@@ -68,7 +68,7 @@ test(
     }
     const app = new Hono()
     let refuseTranscriptionSave = false
-    let refuseWorkstreamSave = false
+    let refuseOutboxSave = false
     let persistBeforeRefusal = false
     let settingsReads = 0
     let modelRequests = 0
@@ -133,10 +133,10 @@ test(
       if (input.key === 'voice.voice') settings.voice.current = input.value
       if (input.key === 'web.textSize') settings.textSize = input.value
       if (input.key === 'openSavedIn') settings.notebook.openSavedIn = input.value
-      if (input.key === 'experimental.workstreams') {
-        if (persistBeforeRefusal) settings.experimental.workstreams = input.value === true || input.value === 'true'
-        if (refuseWorkstreamSave) return c.json({ message: 'This setting could not be saved.' }, 503)
-        settings.experimental.workstreams = input.value === true || input.value === 'true'
+      if (input.key === 'experimental.outbox') {
+        if (persistBeforeRefusal) settings.experimental.outbox = input.value === true || input.value === 'true'
+        if (refuseOutboxSave) return c.json({ message: 'This setting could not be saved.' }, 503)
+        settings.experimental.outbox = input.value === true || input.value === 'true'
       }
       return c.json({ ok: true })
     })
@@ -173,19 +173,18 @@ test(
         await sidebar.getByRole('button', { name: 'More', exact: true }).click()
         await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Settings', exact: true }).click()
       }
-      const workstreams = sidebar.getByRole('button', { name: 'Workstreams', exact: true })
       const outbox = sidebar.getByRole('button', { name: 'Outbox', exact: true })
       const returnToday = () =>
         page.locator('.sky-main > .sky-head').getByRole('button', { name: '‹ Today', exact: true }).click()
-      const setWorkstreams = async (enabled: boolean) => {
+      const setOutbox = async (enabled: boolean) => {
         const saved = page.waitForResponse(
           (response) =>
             response.url().endsWith('/settings/_api/set') &&
             response.request().method() === 'POST' &&
-            response.request().postDataJSON().key === 'experimental.workstreams',
+            response.request().postDataJSON().key === 'experimental.outbox',
         )
         await page
-          .locator('[aria-label="Workstreams"]')
+          .locator('[aria-label="Outbox"]')
           .getByText(enabled ? 'On' : 'Off', { exact: true })
           .click()
         return (await saved).status()
@@ -605,41 +604,41 @@ test(
       }
       await returnToday()
       assert({
-        given: 'the ordinary sidebar with experimental Workstreams and Outbox off by default',
-        should: 'omit both entries',
-        actual: [await workstreams.count(), await outbox.count()],
-        expected: [0, 0],
+        given: 'the ordinary sidebar with experimental Outbox off by default',
+        should: 'omit its entry and always offer Projects',
+        actual: [await outbox.count(), await sidebar.getByRole('button', { name: 'Projects', exact: true }).count()],
+        expected: [0, 1],
       })
       await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
       await page
-        .getByText('Show Workstreams in the sidebar to organize ongoing work with Sky.', { exact: true })
+        .getByText('Show Outbox in the sidebar to review replies Sky drafts for your messages.', { exact: true })
         .waitFor()
       await page.evaluate(() => {
         document.documentElement.dataset.settingsSession = 'same-document'
       })
-      const enabled = await setWorkstreams(true)
-      await capture('experimental-workstreams-desktop')
+      const enabled = await setOutbox(true)
+      await capture('experimental-outbox-desktop')
       await returnToday()
-      await workstreams.waitFor({ state: 'visible' })
+      await outbox.waitFor({ state: 'visible' })
       assert({
-        given: 'Workstreams is enabled from Settings and the owner returns to Today',
+        given: 'Outbox is enabled from Settings and the owner returns to Today',
         should: 'show the sidebar entry immediately without a document reload',
         actual: [
           enabled,
-          settings.experimental.workstreams,
+          settings.experimental.outbox,
           await page.locator('html').getAttribute('data-settings-session'),
         ],
         expected: [200, true, 'same-document'],
       })
       const readsBeforeReload = settingsReads
       await page.reload()
-      await workstreams.waitFor({ state: 'visible' })
+      await outbox.waitFor({ state: 'visible' })
       await page.waitForResponse('**/chat')
       assert({
-        given: 'Today is reloaded with Workstreams enabled and its chat list refreshes',
+        given: 'Today is reloaded with Outbox enabled and its chat list refreshes',
         should: 'read settings once and keep the saved sidebar entry visible',
-        actual: [settingsReads - readsBeforeReload, await workstreams.count()],
+        actual: [settingsReads - readsBeforeReload, await outbox.count()],
         expected: [1, 1],
       })
       assert({
@@ -655,58 +654,58 @@ test(
       })
       await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
-      refuseWorkstreamSave = true
-      const refused = await setWorkstreams(false)
+      refuseOutboxSave = true
+      const refused = await setOutbox(false)
       await page.waitForFunction(
-        () => document.querySelector<HTMLInputElement>('[aria-label="Workstreams"] input[value="on"]')?.checked,
+        () => document.querySelector<HTMLInputElement>('[aria-label="Outbox"] input[value="on"]')?.checked,
       )
       await returnToday()
-      await workstreams.waitFor({ state: 'visible' })
+      await outbox.waitFor({ state: 'visible' })
       assert({
-        given: 'the service refuses a Workstreams setting change',
+        given: 'the service refuses a Outbox setting change',
         should: 'restore the switch and keep the previously saved sidebar entry',
-        actual: [refused, settings.experimental.workstreams, await workstreams.count()],
+        actual: [refused, settings.experimental.outbox, await outbox.count()],
         expected: [503, true, 1],
       })
-      refuseWorkstreamSave = false
+      refuseOutboxSave = false
       await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
-      await setWorkstreams(false)
+      await setOutbox(false)
       await returnToday()
-      await workstreams.waitFor({ state: 'detached' })
+      await outbox.waitFor({ state: 'detached' })
       assert({
-        given: 'Workstreams is switched off again',
+        given: 'Outbox is switched off again',
         should: 'remove only its optional sidebar entry',
         actual: [
-          settings.experimental.workstreams,
-          await workstreams.count(),
+          settings.experimental.outbox,
+          await outbox.count(),
           await sidebar.getByRole('button', { name: 'Today', exact: true }).isVisible(),
         ],
         expected: [false, 0, true],
       })
       await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
-      refuseWorkstreamSave = true
+      refuseOutboxSave = true
       persistBeforeRefusal = true
-      const lostResponse = await setWorkstreams(true)
+      const lostResponse = await setOutbox(true)
       await page.waitForFunction(
-        () => document.querySelector<HTMLInputElement>('[aria-label="Workstreams"] input[value="on"]')?.checked,
+        () => document.querySelector<HTMLInputElement>('[aria-label="Outbox"] input[value="on"]')?.checked,
       )
       await returnToday()
-      await workstreams.waitFor({ state: 'visible' })
+      await outbox.waitFor({ state: 'visible' })
       assert({
-        given: 'the service saves Workstreams but its success response is lost',
+        given: 'the service saves Outbox but its success response is lost',
         should: 'recover the saved value and update the sidebar from the settings reload',
-        actual: [lostResponse, settings.experimental.workstreams, await workstreams.count()],
+        actual: [lostResponse, settings.experimental.outbox, await outbox.count()],
         expected: [503, true, 1],
       })
-      refuseWorkstreamSave = false
+      refuseOutboxSave = false
       persistBeforeRefusal = false
       await openDesktopSettings()
       await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
-      await setWorkstreams(false)
+      await setOutbox(false)
       await returnToday()
-      await workstreams.waitFor({ state: 'detached' })
+      await outbox.waitFor({ state: 'detached' })
       settings.theme = 'dark'
       await page.goto(`${base}/settings/me/writing-style`)
       await page.getByLabel('Your writing rules', { exact: true }).waitFor()
@@ -729,7 +728,7 @@ test(
       // A phone reaches the sections through the Settings list, and the tools through More.
       const bar = page.getByRole('navigation', { name: 'Main' })
       const more = page.getByRole('dialog', { name: 'More' })
-      const phoneWorkstreams = more.getByRole('link', { name: 'Workstreams', exact: true })
+      const phoneOutbox = more.getByRole('link', { name: 'Outbox', exact: true })
       const settingsList = page.locator('[data-settings-section="home"]')
       const backToSettings = page.getByRole('button', { name: '‹ Settings', exact: true })
       await backToSettings.click()
@@ -792,34 +791,34 @@ test(
       await bar.getByRole('button', { name: 'More', exact: true }).click()
       await more.waitFor()
       assert({
-        given: 'More on a phone with Workstreams off',
+        given: 'More on a phone with Outbox off',
         should: 'use the same saved visibility preference',
-        actual: await phoneWorkstreams.count(),
+        actual: await phoneOutbox.count(),
         expected: 0,
       })
       await more.getByRole('link', { name: 'Settings', exact: true }).click()
       await settingsList.getByRole('link', { name: 'Experimental', exact: true }).click()
-      await setWorkstreams(true)
-      await capture('experimental-workstreams-mobile')
+      await setOutbox(true)
+      await capture('experimental-outbox-mobile')
       await bar.getByRole('button', { name: 'More', exact: true }).click()
-      await phoneWorkstreams.waitFor({ state: 'visible' })
+      await phoneOutbox.waitFor({ state: 'visible' })
       assert({
-        given: 'Workstreams is enabled from mobile Settings',
+        given: 'Outbox is enabled from mobile Settings',
         should: 'show one usable entry in More',
-        actual: [await phoneWorkstreams.count(), await phoneWorkstreams.isVisible()],
+        actual: [await phoneOutbox.count(), await phoneOutbox.isVisible()],
         expected: [1, true],
       })
       await more.getByRole('link', { name: 'Settings', exact: true }).click()
       await settingsList.getByRole('link', { name: 'Experimental', exact: true }).click()
-      await setWorkstreams(false)
+      await setOutbox(false)
       await bar.getByRole('button', { name: 'More', exact: true }).click()
       await more.waitFor()
       assert({
-        given: 'Workstreams is disabled again on mobile',
+        given: 'Outbox is disabled again on mobile',
         should: 'hide the entry without overflow or browser errors',
         actual: [
-          await phoneWorkstreams.count(),
-          settings.experimental.workstreams,
+          await phoneOutbox.count(),
+          settings.experimental.outbox,
           await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
           errors,
         ],

@@ -52,8 +52,16 @@ test('Only current declared initiatives provide owner context, with migrated wor
       deletion: { at: '2025-03-15' },
     })
     await write(path.join(current, 'Pilot', 'artifacts', 'Sample', 'workstream.md'), { id: 'Sample', state: 'active' })
+    await write(path.join(current, 'Atlas', 'workstream.md'), {
+      id: 'Atlas',
+      project: 'Atlas',
+      title: 'Atlas',
+      state: 'active',
+      outcome: 'Alex chooses the pilot scope.',
+    })
     assert({
-      given: 'open and closed projects, migrated, paused, deleted and embedded workstreams',
+      given:
+        'open and closed projects, the work saved for an open project, and migrated, paused, deleted and embedded workstreams',
       should: 'supply only active project and canonical workstream intent without duplicate or historical context',
       actual: await loadOwnerInitiatives(config),
       expected: [

@@ -10,7 +10,7 @@ export function CaptureProgress({
   onMove: (index: number) => void
 }) {
   return (
-    <nav className="sky-workstream-capture-progress" aria-label="Workstream setup steps">
+    <nav className="sky-workstream-capture-progress" aria-label="Project setup steps">
       {labels.map((label, index) => (
         <button
           type="button"

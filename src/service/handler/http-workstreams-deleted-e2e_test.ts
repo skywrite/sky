@@ -85,11 +85,11 @@ test(
       page.setDefaultTimeout(10000)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await page.goto(`${origin}/workstreams`)
+      await page.goto(`${origin}/projects`)
       const notice = page.locator('.sky-workstreams-delete-notice')
       await notice.getByRole('button', { name: `Undo delete ${second.title}`, exact: true }).waitFor()
       assert({
-        given: 'multiple previously deleted workstreams',
+        given: 'multiple previously deleted projects',
         should: 'show only one compact notice and retain both recoverable records',
         actual: [await notice.count(), (await store.report()).deleted.length],
         expected: [1, 2],
@@ -114,7 +114,7 @@ test(
       const restored = (await store.get(second.id))!
       assert({
         given: 'a hidden deletion opened through Deleted work and restored',
-        should: 'recover that exact workstream while retaining the other deleted record',
+        should: 'recover that exact project while retaining the other deleted record',
         actual: [restored.id, (await store.report()).deleted.map((receipt) => receipt.id)],
         expected: [second.id, [first.id]],
       })
@@ -138,12 +138,12 @@ test(
       await deletedButton.waitFor()
       assert({
         given: 'a permanent deletion confirmation canceled and the page reloaded',
-        should: 'retain the recoverable workstream file and both deletion records',
+        should: 'retain the recoverable project file and both deletion records',
         actual: [await exists(path.join(root, second.path)), (await store.report()).deleted.length],
         expected: [true, 2],
       })
       const purgePath = `**/workstreams/_api/${second.id}/purge`
-      const failure = 'The workstream could not be permanently deleted. Try again.'
+      const failure = 'The project could not be permanently deleted. Try again.'
       await page.route(purgePath, async (route) => {
         await route.fulfill({
           status: 409,
@@ -174,10 +174,10 @@ test(
       await confirmation.getByRole('button', { name: 'Delete permanently', exact: true }).focus()
       await page.keyboard.press('Enter')
       const purgeResponse = await purged
-      await page.waitForURL(`${origin}/workstreams`)
+      await page.waitForURL(`${origin}/projects`)
       assert({
         given: 'permanent deletion confirmed with the keyboard',
-        should: 'delete only the selected workstream file and its recovery record, then return to the canvas',
+        should: 'delete only the selected project file and its recovery record, then return to the canvas',
         actual: [
           purgeResponse.status(),
           await exists(path.join(root, second.path)),
@@ -199,7 +199,7 @@ test(
       currentPage = mobile
       mobile.setDefaultTimeout(10000)
       mobile.on('pageerror', (error) => errors.push(error.message))
-      await mobile.goto(`${origin}/workstreams`)
+      await mobile.goto(`${origin}/projects`)
       const mobileNotice = mobile.locator('.sky-workstreams-delete-notice')
       await mobileNotice.waitFor()
       const hide = mobile.getByRole('button', { name: 'Hide deletion notices', exact: true })

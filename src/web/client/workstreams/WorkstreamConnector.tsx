@@ -16,8 +16,8 @@ export function WorkstreamConnector({
   return (
     <ActionIcon
       className="sky-workstreams-connector"
-      aria-label={`Relate ${title} to another workstream`}
-      title="Drag to another workstream to relate them, or click to choose."
+      aria-label={`Relate ${title} to another project`}
+      title="Drag to another project to relate them, or click to choose."
       variant="secondary"
       data-canvas-control
       data-workstream-connector={workstreamId}

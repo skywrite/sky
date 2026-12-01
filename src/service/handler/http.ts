@@ -845,7 +845,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     return c.html(renderAppHtml('sky'))
   })
 
-  app.on('GET', ['/projects', '/projects/'], (c) => c.html(renderAppHtml('sky · Projects')))
+  // /projects is every project; /projects/<id> opens one beside them.
+  app.on('GET', ['/projects', '/projects/', '/projects/*'], (c) => c.html(renderAppHtml('sky · Projects')))
   app.get('/places', (c) => c.html(renderAppHtml('sky · Places')))
   app.get('/recurring', (c) => c.html(renderAppHtml('sky · Recurring')))
   app.get('/places/*', (c) =>
@@ -913,9 +914,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       ? c.json({ message: 'Tracking is unavailable.' }, 404)
       : c.html(renderAppHtml('sky · tracking')),
   )
-  app.get('/workstreams', (c) => c.html(renderAppHtml('sky')))
+  // Links saved in day files before workstreams became projects still use this address.
+  app.get('/workstreams', (c) => c.html(renderAppHtml('sky · Projects')))
   app.get('/workstreams/*', (c) =>
-    c.req.path.startsWith('/workstreams/_api/') ? c.json({ message: 'Not found.' }, 404) : c.html(renderAppHtml('sky')),
+    c.req.path.startsWith('/workstreams/_api/')
+      ? c.json({ message: 'Not found.' }, 404)
+      : c.html(renderAppHtml('sky · Projects')),
   )
   app.get('/automations/*', (c) => {
     // A data path with no automations host stays a 404, not a page.

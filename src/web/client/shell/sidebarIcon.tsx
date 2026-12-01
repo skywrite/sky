@@ -49,14 +49,6 @@ const icons = {
     </>
   ),
   outbox: <path d="M4 11 3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2l-1-8M3.5 15H8l1.5 3h5l1.5-3h4.5M12 12V2m-4 4 4-4 4 4" />,
-  workstreams: (
-    <>
-      <circle cx="6" cy="5" r="2.5" />
-      <circle cx="18" cy="5" r="2.5" />
-      <circle cx="18" cy="18" r="2.5" />
-      <path d="M8.5 5h7M6 7.5V15a3 3 0 0 0 3 3h6.5" />
-    </>
-  ),
   // The phone's bar: More holds everything else, and search sits beside it.
   more: (
     <>

@@ -42,7 +42,6 @@ import { OutboxMain } from './outbox/outbox.tsx'
 import { outboxItemOf, outboxLegacyItemPath } from './outbox/outboxRoutes.ts'
 import { PeopleMain, peopleRouteOf } from './people/people.tsx'
 import { PlacesMain, placesRouteOf } from './places/places.tsx'
-import { ProjectsPage } from './projects/ProjectsPage.tsx'
 import { RecurringMain } from './recurring/RecurringMain.tsx'
 import { ResponseScoreMain } from './responseScore/ResponseScoreMain.tsx'
 import { isResponseScorePath } from './responseScore/routes.ts'
@@ -201,7 +200,14 @@ function Canvas() {
   const settingsHome = narrow && (path === '/settings' || path === '/settings/')
   const peopleRoute = peopleRouteOf(path)
   const placesRoute = placesRouteOf(path)
-  const isProjects = path === '/projects' || path === '/projects/'
+  // /projects is every project, /projects/<id> one open beside them. Links saved in day files still say
+  // /workstreams/<id>, so that address opens the same page.
+  const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
+  const isProjects = projectsPath !== undefined
+  const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
+  useEffect(() => {
+    if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
+  }, [projectsPath, path, search, go])
   const isRecurring = path === '/recurring'
   // /extensions/<author>/<slug> is an extension's own page.
   const extensionPage = extensionRouteOf(path)
@@ -227,8 +233,6 @@ function Canvas() {
   const isResponseScore = isResponseScorePath(path)
   const isSearch = path === '/search'
   const isWhiteboard = isWhiteboardPath(path)
-  const isWorkstreams = path === '/workstreams' || path.startsWith('/workstreams/')
-  const workstreamId = path.startsWith('/workstreams/') ? decodeURIComponent(path.slice('/workstreams/'.length)) : null
   // '' is the explorer itself, a path is a file open in it, null is any other page.
   const explorerFile = explorerFileOf(path)
   const threads = useThreads()
@@ -328,7 +332,6 @@ function Canvas() {
     !isResponseScore &&
     !isSearch &&
     !isWhiteboard &&
-    !isWorkstreams &&
     !isWeek &&
     filesRoute === null &&
     meetingRoute === null &&
@@ -360,6 +363,7 @@ function Canvas() {
       isStreaks ||
       isResponseScore ||
       isWhiteboard ||
+      isProjects ||
       importId ||
       explorerFile !== null
     )
@@ -399,6 +403,7 @@ function Canvas() {
     isFuture,
     isTracking,
     isWhiteboard,
+    isProjects,
     importId,
     explorerFile,
     onDayPage,
@@ -457,7 +462,7 @@ function Canvas() {
       ? 'chat'
       : isFuture
         ? 'future'
-        : moreActive !== null || isOutbox || isWorkstreams || extensionPage !== null || isClock
+        : moreActive !== null || isOutbox || isProjects || extensionPage !== null || isClock
           ? 'more'
           : isSearch
             ? null
@@ -664,18 +669,16 @@ function Canvas() {
                   <span>Outbox</span>
                 </button>
               )}
-              {sidebarExperiments.workstreams && (
-                <button
-                  type="button"
-                  className="sky-thread sky-side-primary"
-                  data-active={isWorkstreams}
-                  aria-current={isWorkstreams ? 'page' : undefined}
-                  onClick={() => navigate('/workstreams')}
-                >
-                  <SidebarIcon name="workstreams" />
-                  <span>Workstreams</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className="sky-thread sky-side-primary"
+                data-active={isProjects}
+                aria-current={isProjects ? 'page' : undefined}
+                onClick={() => navigate('/projects')}
+              >
+                <SidebarIcon name="projects" />
+                <span>Projects</span>
+              </button>
             </>
           )}
         </div>
@@ -756,8 +759,8 @@ function Canvas() {
           <ResponseScoreMain navigate={navigate} />
         ) : isWhiteboard ? (
           <WhiteboardMain search={search} navigate={navigate} />
-        ) : isWorkstreams ? (
-          <WorkstreamsMain id={workstreamId} navigate={navigate} />
+        ) : isProjects ? (
+          <WorkstreamsMain id={projectId} navigate={navigate} />
         ) : isNewAutomation ? (
           <NewAutomation
             back={{ label: 'Automations', onClick: () => navigate('/automations') }}
@@ -774,8 +777,6 @@ function Canvas() {
             onOpen={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
             onNew={() => navigate('/automations/new')}
           />
-        ) : isProjects ? (
-          <ProjectsPage />
         ) : isRecurring ? (
           <RecurringMain search={search} navigate={navigate} />
         ) : peopleRoute ? (

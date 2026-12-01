@@ -13,7 +13,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsList extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:list',
-    description: 'Read workstreams, current activities, decisions, and recorded Sky progress.',
+    description: 'Read projects, current activities, decisions, and recorded Sky progress.',
     usage: ['sky workstreams:list'],
   }
 

@@ -20,10 +20,7 @@ export async function readDecisions(
     const file = await notebookFile(contentRoot, activity.decisionPath)
     const text = await readOptional(file)
     if (!text)
-      throw new WorkstreamError(
-        'A linked decision document is missing. Restore it before editing this workstream.',
-        409,
-      )
+      throw new WorkstreamError('A linked decision document is missing. Restore it before editing this project.', 409)
     const document = Document.fromMarkdown(text)
     if (document.yamlError || document.yaml.activity !== activity.id || document.yaml.workstream !== work.id)
       throw new WorkstreamError('A linked decision document has invalid metadata or identity.', 409)

@@ -204,10 +204,10 @@ Pages:
   on, a web chat turn asks TypeSafe's Jev before reading the notebook and
   skips the reading when the message needs none. See the
   [chat note](../../chat/docs/2026-09-17-ask-first-whether-a-message-needs-the-notebook.md).
-  "Workstreams" — `experimental.workstreams`, off by default — shows the
-  Workstreams sidebar entry on desktop and mobile. A successful save updates
+  "Outbox" — `experimental.outbox`, off by default — shows the
+  Outbox sidebar entry on desktop and mobile. A successful save updates
   navigation immediately; the saved choice is loaded again when the app opens.
-  This controls navigation visibility, leaving workstream data and direct links intact.
+  This controls navigation visibility, leaving Outbox data and direct links intact.
   "Jev drives the browser" — `experimental.jevBrowser`, ON by default —
   `sky browser:task` lets Jev pick each move from a table of the page,
   with the reasoning model reading when Jev is stuck, typing, checking

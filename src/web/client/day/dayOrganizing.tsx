@@ -633,7 +633,7 @@ export function DayOrganizingHint() {
       <span>
         {organize.eligible.length
           ? 'Select items to move, or drag to reorder.'
-          : 'Drag to reorder. Schedule linked activities from their workstream.'}
+          : 'Drag to reorder. Schedule linked activities from their project.'}
       </span>
       {organize.eligible.length > 0 && (
         <Button variant="primary-quiet" disabled={organize.busy} onClick={organize.selectAll}>

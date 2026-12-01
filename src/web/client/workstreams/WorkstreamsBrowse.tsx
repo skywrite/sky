@@ -26,7 +26,7 @@ export function WorkstreamsBrowse({
   )
   const open = (id: string, activityId?: string) => {
     setOpened(false)
-    navigate(`/workstreams/${encodeURIComponent(id)}${activityId ? `?activity=${encodeURIComponent(activityId)}` : ''}`)
+    navigate(`/projects/${encodeURIComponent(id)}${activityId ? `?activity=${encodeURIComponent(activityId)}` : ''}`)
   }
   const menu = (target: WorkstreamMenuTarget) => {
     setOpened(false)
@@ -37,7 +37,7 @@ export function WorkstreamsBrowse({
       <Button variant="secondary" size="sm" onClick={() => setOpened(true)}>
         Browse work
       </Button>
-      <Modal opened={opened} onClose={() => setOpened(false)} title="Browse workstreams" size="lg" returnFocus={false}>
+      <Modal opened={opened} onClose={() => setOpened(false)} title="Browse projects" size="lg" returnFocus={false}>
         <TextInput
           label="Find work or an activity"
           value={search}
@@ -45,7 +45,7 @@ export function WorkstreamsBrowse({
           autoFocus
         />
         {!matches.length && <p>No work matches this view.</p>}
-        <ul aria-label="Workstreams and activities" style={{ listStyle: 'none', padding: 0 }}>
+        <ul aria-label="Projects and activities" style={{ listStyle: 'none', padding: 0 }}>
           {matches.map((item) => (
             <li
               key={item.id}

@@ -37,7 +37,7 @@ export function DeletedWorkDialog({
       )}
       {confirming ? (
         <>
-          <p>This removes the workstream and its own saved files.</p>
+          <p>This removes the project and its own saved files.</p>
           <p className="sky-workstreams-deleted-consequence">You won’t be able to undo it.</p>
           <div className="sky-dialog-actions">
             <Button disabled={busy} onClick={close}>
@@ -74,7 +74,7 @@ export function DeletedWorkDialog({
           </div>
         ))
       ) : (
-        <p>No deleted workstreams.</p>
+        <p>No deleted projects.</p>
       )}
     </div>
   )

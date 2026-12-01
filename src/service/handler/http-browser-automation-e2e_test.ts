@@ -41,7 +41,7 @@ test(
       c.json({
         theme,
         textSize: 'default',
-        experimental: { workstreams: false },
+        experimental: {},
         transcription: { value: 'openai/gpt-transcribe', choices: [] },
         calendar: { classifyEvents: false },
         voice: { current: 'marin', groups: { female: ['marin'], male: ['ash'] } },

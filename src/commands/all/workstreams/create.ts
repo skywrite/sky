@@ -19,7 +19,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsCreate extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:create',
-    description: 'Create a human-driven workstream without required dates, people, or metrics.',
+    description: 'Create a human-driven project without required dates, people, or metrics.',
     usage: ['sky workstreams:create "Atlas pilot" --outcome "Complete a useful pilot"'],
     params,
   }

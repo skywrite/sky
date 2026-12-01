@@ -8,13 +8,13 @@ export async function workstreamFile(root: string, file: string): Promise<string
   const absolute = path.resolve(file)
   const relative = path.relative(path.resolve(root), absolute)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
-    throw new WorkstreamError('This file must stay inside its workstream storage root.')
+    throw new WorkstreamError('This file must stay inside its project storage root.')
   let cursor = path.resolve(root)
   for (const component of relative.split(path.sep)) {
     cursor = path.join(cursor, component)
     try {
       if ((await lstat(cursor)).isSymbolicLink())
-        throw new WorkstreamError('Workstream files cannot follow symbolic links.')
+        throw new WorkstreamError('Project files cannot follow symbolic links.')
     } catch (error) {
       if (!missing(error)) throw error
     }

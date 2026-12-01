@@ -55,6 +55,13 @@ export type WorkstreamsRoutesOptions = {
   sent?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
   response?: (id: string, activityId: string, data: Record<string, unknown>) => Promise<unknown>
   reportDelivery?: Pick<ReturnType<typeof createReportDelivery>, 'list' | 'configure' | 'approve' | 'reconcilePending'>
+  /**
+   * Bring the saved work in line with the notebook's project folders; returns the overviews it could not read.
+   * Each project it adds is created through `place`, which gives it a position on the Map.
+   */
+  syncProjects?: (
+    place: (create: () => Promise<WorkstreamRecord>) => Promise<unknown>,
+  ) => Promise<{ path: string; message: string }[]>
 }
 
 const Revision = z.object({ revision: z.string().min(1) })
@@ -87,6 +94,10 @@ const Patch = z.record(z.string(), z.unknown()).transform((input): Partial<Works
       .map((key) => [key, parsed[key]]),
   ) as Partial<Workstream>
 })
+const folderDefined = () =>
+  new WorkstreamError(
+    'This project’s name, outcome and status come from its folder in your notebook. Edit its overview file, or move the folder, to change them.',
+  )
 const LayoutItem = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -101,9 +112,9 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   const today = host.today ?? (() => PlainDate.today().ymd)
   const required = async (id: string, revision?: string): Promise<WorkstreamRecord> => {
     const work = await host.store.get(id)
-    if (!work) throw new WorkstreamError('The workstream could not be found.', 404)
+    if (!work) throw new WorkstreamError('The project could not be found.', 404)
     if (revision && work.revision !== revision)
-      throw new WorkstreamError('The workstream changed. Reload before applying this change.', 409)
+      throw new WorkstreamError('The project changed. Reload before applying this change.', 409)
     return work
   }
   const history = (work: Workstream, summary: string, kind = 'updated', activityId?: string, operationId?: string) => [
@@ -207,14 +218,14 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
           item.id === activity.id ? { ...item, subworkstreamId: child.id } : item,
         ),
       },
-      `Expanded “${activity.title}” into a sub-workstream.`,
+      `Expanded “${activity.title}” into a sub-project.`,
     )
     return { parent, child }
   }
   app.use('*', async (c, next) => {
     const origin = c.req.header('Origin')
     if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
-      return c.json({ message: 'Open workstreams from the Sky app.' }, 403)
+      return c.json({ message: 'Open projects from the Sky app.' }, 403)
     if (c.req.method !== 'GET' && !c.req.header('Content-Type')?.startsWith('application/json'))
       return c.json({ message: 'Expected a JSON request.' }, 400)
     await next()
@@ -225,14 +236,20 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       error instanceof WorkstreamError || error instanceof OutboxError ? error.status : 400,
     ),
   )
-  app.get('/status', async (c) =>
-    c.json({
-      ...(await host.store.report()),
+  app.get('/status', async (c) => {
+    // A problem reading the notebook's project folders is shown beside the work; it must not hide the work.
+    const problems = host.syncProjects
+      ? await host.syncProjects(createPlaced).catch((error: Error) => [{ path: 'projects', message: error.message }])
+      : []
+    const report = await host.store.report()
+    return c.json({
+      ...report,
+      errors: [...report.errors, ...problems],
       automation: await host.automation(),
       today: today(),
       layout: await layout(),
-    }),
-  )
+    })
+  })
   app.put('/layout', async (c) => {
     const { id, ...patch } = LayoutItem.partial()
       .extend({ id: Id })
@@ -296,7 +313,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
             title,
             proposals: raw.proposals === undefined ? [] : WorkstreamSchema.shape.proposals.parse(raw.proposals),
             history: [
-              { id: randomUUID(), at: now(), actor: 'human', kind: 'created', summary: 'Started this workstream.' },
+              { id: randomUUID(), at: now(), actor: 'human', kind: 'created', summary: 'Started this project.' },
             ],
           },
           now(),
@@ -324,22 +341,26 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   app.put('/:id', async (c) => {
     const data = Revision.extend({ patch: Patch }).parse(await c.req.json())
     const work = await required(c.req.param('id'), data.revision)
+    // A project's folder in the notebook defines these. A different value here would be undone by the next read.
+    if (work.project)
+      for (const key of ['title', 'intent', 'outcome', 'state'] as const)
+        if (data.patch[key] !== undefined && data.patch[key] !== work[key]) throw folderDefined()
     // A promoted activity is a reference. Its independent work belongs to the child.
     for (const activity of data.patch.activities ?? []) {
       const previous = work.activities.find((item) => item.id === activity.id)
       if (previous?.subworkstreamId && activity.state !== previous.state)
-        throw new WorkstreamError('Update the sub-workstream to change this work’s status.')
+        throw new WorkstreamError('Update the sub-project to change this work’s status.')
     }
     return c.json(
-      await save(
-        work,
-        data.patch,
-        data.patch.state ? `Set workstream to ${data.patch.state}.` : 'Updated the workstream.',
-      ),
+      await save(work, data.patch, data.patch.state ? `Set project to ${data.patch.state}.` : 'Updated the project.'),
     )
   })
   app.post('/:id/delete', async (c) => {
     const data = Revision.parse(await c.req.json())
+    if ((await host.store.get(c.req.param('id')))?.project)
+      throw new WorkstreamError(
+        'This project is a folder in your notebook, so it cannot be deleted here. To take it off this page, move its folder out of projects/open.',
+      )
     return c.json(await host.store.delete(c.req.param('id'), data.revision, now()))
   })
   app.post('/:id/restore', async (c) => {
@@ -364,7 +385,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const work = await required(c.req.param('id'))
     if (replayed(work)) return c.json(work)
     if (work.revision !== data.revision)
-      throw new WorkstreamError('The workstream changed. Reload before applying this change.', 409)
+      throw new WorkstreamError('The project changed. Reload before applying this change.', 409)
     try {
       return c.json(
         await save(
@@ -467,7 +488,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const work = await required(c.req.param('id'), data.revision)
     const activity = work.activities.find((item) => item.id === c.req.param('activityId'))
     if (!activity) throw new WorkstreamError('This activity could not be found.', 404)
-    if (activity.subworkstreamId) throw new WorkstreamError('Open the sub-workstream to record its result.')
+    if (activity.subworkstreamId) throw new WorkstreamError('Open the sub-project to record its result.')
     return c.json(
       await save(
         work,
@@ -501,6 +522,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     if (!proposal) throw new WorkstreamError('This suggestion is no longer available.', 404)
     if (data.relation && proposal.kind !== 'relation')
       throw new WorkstreamError('Only a relationship suggestion can be accepted as a relationship.')
+    if (work.project && proposal.kind === 'outcome') throw folderDefined()
     const relationPatch = proposal.kind === 'relation' ? acceptRelationship(work, proposal, data.relation) : {}
     let created: WorkstreamRecord | undefined
     if (proposal.kind === 'subworkstream') {

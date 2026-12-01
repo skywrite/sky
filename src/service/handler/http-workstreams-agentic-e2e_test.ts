@@ -21,7 +21,7 @@ const FEEDBACK = 'Jane Doe confirms that the focused pilot is ready.'
 
 test(
   {
-    name: 'workstreams main app delegates work, delivers Slack reports, and keeps email reports in review',
+    name: 'projects main app delegates work, delivers Slack reports, and keeps email reports in review',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
@@ -160,7 +160,7 @@ test(
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       const modal = () => page.getByRole('dialog')
-      await page.goto(`http://127.0.0.1:${address.port}/workstreams/${item.id}`)
+      await page.goto(`http://127.0.0.1:${address.port}/projects/${item.id}`)
       await page.getByRole('tab', { name: /^Work/ }).click()
       await page.locator('.sky-workstream-coordination').getByText('By 2025-04-01').waitFor()
       await page.getByRole('button', { name: 'Apply suggestion', exact: true }).click()
@@ -237,9 +237,9 @@ test(
 
       await page.locator('.sky-workstream-detail').getByText('Details', { exact: true }).click()
       await page.getByRole('button', { name: 'Edit reporting', exact: true }).click()
-      await page.getByLabel('Include this workstream · Sensitive', { exact: true }).check()
+      await page.getByLabel('Include this project · Sensitive', { exact: true }).check()
       assert({
-        given: 'the full workstream selected as report context',
+        given: 'the full project selected as report context',
         should: 'leave sensitive audience permission unchanged until explicitly set',
         actual: await page.getByLabel('This audience may receive sensitive information', { exact: true }).isChecked(),
         expected: false,
@@ -372,7 +372,7 @@ test(
         await page.waitForFunction((expected) => document.activeElement?.textContent === expected, title)
         await page.waitForTimeout(250)
         assert({
-          given: 'keyboard browsing to an activity in an already open workstream',
+          given: 'keyboard browsing to an activity in an already open project',
           should: 'update the query target and focus its actual row after the navigation dialog closes',
           actual: await page.evaluate(() => [
             document.activeElement?.textContent,
@@ -403,7 +403,7 @@ test(
         }),
         clock,
       )
-      await page.goto(`http://127.0.0.1:${address.port}/workstreams/${emailItem.id}`)
+      await page.goto(`http://127.0.0.1:${address.port}/projects/${emailItem.id}`)
       await page.locator('.sky-workstream-detail').getByText('Details', { exact: true }).click()
       await page.getByRole('button', { name: 'Review settings', exact: true }).click()
       assert({

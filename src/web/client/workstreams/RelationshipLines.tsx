@@ -41,7 +41,7 @@ export function RelationshipLines({
   return (
     <svg
       className="sky-workstreams-edges sky-workstreams-relationship-graph"
-      aria-label="Relationships between workstreams"
+      aria-label="Relationships between projects"
     >
       <defs>
         <marker

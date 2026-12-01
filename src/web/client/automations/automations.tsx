@@ -375,7 +375,7 @@ function Foot({ report }: { report: AutomationsReport }) {
   return (
     <div className="sky-auto-foot">
       <span>During quiet hours (22:00–04:00) sky may sleep — anything due then runs when it wakes.</span>
-      <span>Automations are editable files in {shortDir}; managed workstream charters live in Sky’s data state.</span>
+      <span>Automations are editable files in {shortDir}; managed project charters live in Sky’s data state.</span>
     </div>
   )
 }

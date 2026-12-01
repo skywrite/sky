@@ -246,9 +246,7 @@ export function DecisionAuthorityEditor({
                 }
               />
             ))}
-            {!item.sources.length && (
-              <p className="sky-workstream-hint">Add supporting sources in workstream details.</p>
-            )}
+            {!item.sources.length && <p className="sky-workstream-hint">Add supporting sources in project details.</p>}
           </section>
           <section className="sky-workstream-source-permissions">
             <h3>Required stakeholder input</h3>

@@ -173,7 +173,7 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
       const rows = selected
         .map((address) => {
           if (workstreamDayReference(address.raw))
-            throw new ItemEditError('Schedule linked activities from their workstream.')
+            throw new ItemEditError('Schedule linked activities from their project.')
           return { address, row: checkedBlock(day.content, day.file, address) }
         })
         .sort((a, b) => a.row.from - b.row.from)
@@ -186,10 +186,7 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
           edited &&
           (workstreamDayReference(edited.raw) || DayDocument.isItemDone(edited.raw) !== DayDocument.isItemDone(row.raw))
         )
-          throw new ItemEditError(
-            'Use the checkbox for completion and add linked activities from their workstream.',
-            400,
-          )
+          throw new ItemEditError('Use the checkbox for completion and add linked activities from their project.', 400)
         const list = edited?.list ?? address.list
         const destination = taskDestination({ DIR_TIME: options.timeDir }, date, new PlainDate(today), list)
         const file = destination.file

@@ -207,7 +207,7 @@ export function ActivityRow({ activity }: { activity: Activity }) {
               Edit activity
             </Button>
             <Button size="xs" disabled={busy} onClick={() => actions.expand(activity)}>
-              Expand into sub-workstream
+              Expand into sub-project
             </Button>
           </div>
         </div>

@@ -86,7 +86,7 @@ export function createEditingRoutes(options: ItemRoutesOptions, organizer: DayOr
     const day = await dayFileOf(c, options)
     if (day instanceof Response) return day
     if (workstreamDayReference(body.raw))
-      throw new ItemEditError('Edit this activity in its workstream to keep its details in sync.')
+      throw new ItemEditError('Edit this activity in its project to keep its details in sync.')
     const occurrence = body.occurrence as number | undefined
     const fields = fieldsOf(body, body.list, body.raw)
     if (body.date !== undefined && typeof body.date !== 'string')
@@ -132,7 +132,7 @@ export function createEditingRoutes(options: ItemRoutesOptions, organizer: DayOr
     if (typeof body.revision === 'string')
       checkedBlock(day.content, day.file, { list: body.list, raw: body.raw, occurrence, revision: body.revision })
     if (workstreamDayReference(result.after.raw))
-      throw new ItemEditError('Add linked activities from their workstream.', 400)
+      throw new ItemEditError('Add linked activities from their project.', 400)
     if (DayDocument.isItemDone(result.after.raw) !== DayDocument.isItemDone(body.raw.split(/\r?\n/)[0]))
       throw new ItemEditError('Use the checkbox to change completion. Keep completion marks out of the text.', 400)
     const wasReminder = /^reminders$/i.test(body.list.trim())

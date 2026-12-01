@@ -110,7 +110,7 @@ function defaults(): SkyConfig {
     dayReview: { ...DAY_REVIEW_DEFAULTS },
     reminders: { ...REMINDERS_DEFAULTS },
     proofread: { ...PROOFREAD_DEFAULTS },
-    experimental: { workstreams: false },
+    experimental: {},
     ai: {
       models: {
         strong: 'anthropic/claude-sonnet-5',
@@ -276,9 +276,6 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (parsed.voice?.voice) config.voice.voice = parsed.voice.voice
     if (typeof parsed.experimental?.contextPreflight === 'boolean') {
       config.experimental.contextPreflight = parsed.experimental.contextPreflight
-    }
-    if (typeof parsed.experimental?.workstreams === 'boolean') {
-      config.experimental.workstreams = parsed.experimental.workstreams
     }
     if (typeof parsed.experimental?.outbox === 'boolean') {
       config.experimental.outbox = parsed.experimental.outbox

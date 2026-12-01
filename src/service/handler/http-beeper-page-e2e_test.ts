@@ -187,7 +187,7 @@ test(
       },
       calendar: { classifyEvents: false },
       theme: 'light',
-      experimental: { contextPreflight: false, workstreams: false },
+      experimental: { contextPreflight: false },
       textSize: 'default',
       voice: { current: 'marin', groups: { male: ['ash'], female: ['marin'] } },
       models: [],

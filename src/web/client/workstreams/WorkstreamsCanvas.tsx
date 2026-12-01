@@ -488,7 +488,7 @@ export function WorkstreamsCanvas({
       data-view={view}
       data-linking={!!linkDrag}
       data-compact-empty={!items.length && size.y < 220}
-      aria-label={`${view === 'map' ? 'Map' : 'Timeline'} of workstreams. Plus and minus zoom. Hold Space and drag to pan.`}
+      aria-label={`${view === 'map' ? 'Map' : 'Timeline'} of projects. Plus and minus zoom. Hold Space and drag to pan.`}
       onContextMenu={(event) => {
         if (view !== 'timeline' || (event.target instanceof Element && event.target.closest('[data-canvas-control]')))
           return
@@ -516,7 +516,7 @@ export function WorkstreamsCanvas({
           <CanvasToolbar
             canvas={canvas}
             snapping={snapping}
-            snappingLabel="Snap to workstreams"
+            snappingLabel="Snap to projects"
             onSnappingChange={view === 'map' ? changeSnapping : undefined}
             help={<WorkstreamsCanvasHelp view={view} />}
           />

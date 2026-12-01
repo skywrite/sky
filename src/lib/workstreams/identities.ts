@@ -25,7 +25,7 @@ export function readableWorkstreamId(
   if (local.toString() !== `${date} ${hour}:${minute}`)
     throw new WorkstreamError('Use a valid local creation date and time.')
   const timestamp = `${date}_${hour}-${minute}-${second}`
-  const words = [input.title, input.intent, input.outcome, 'Workstream']
+  const words = [input.title, input.intent, input.outcome, 'Project']
     .map((value) =>
       slugify((value ?? '').replace(/[_\s]+/g, ' ').trim(), { preserveCase: true })
         .split(/[-_]+/)

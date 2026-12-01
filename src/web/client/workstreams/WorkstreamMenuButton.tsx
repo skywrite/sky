@@ -24,9 +24,9 @@ export function WorkstreamMenuButton({
       className={`sky-workstream-menu-trigger ${className}`}
       style={style}
       variant="secondary"
-      aria-label={`Workstream menu for ${title}`}
+      aria-label={`Project menu for ${title}`}
       aria-haspopup={phone ? 'dialog' : 'menu'}
-      title="Workstream menu"
+      title="Project menu"
       data-canvas-control
       disabled={disabled}
       onPointerDown={(event) => event.stopPropagation()}

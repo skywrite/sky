@@ -91,7 +91,7 @@ test(
           await f.page.locator(card).getAttribute('data-selected'),
           await f.page.locator('.sky-workstream-detail').count(),
         ],
-        expected: ['/workstreams', 'false', 0],
+        expected: ['/projects', 'false', 0],
       })
       const shots = env.get('SKY_WORKSTREAM_CAPTURE_SCREENSHOTS')
       if (shots)
@@ -112,13 +112,13 @@ test(
       await f.page.locator(card).locator('.sky-workstreams-card-open').click()
       await f.page.locator('.sky-workstream-detail').waitFor()
       await pan(12000, -9000)
-      await f.page.getByRole('button', { name: 'Close workstream', exact: true }).click()
+      await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
       await visibleCanvasItem(f.page, card)
       assert({
         given: 'the camera moved away while details were open',
         should: 'recover the unselected overview when details close',
         actual: [new URL(f.page.url()).pathname, await f.page.locator(card).getAttribute('data-selected')],
-        expected: ['/workstreams', 'false'],
+        expected: ['/projects', 'false'],
       })
 
       await f.page.getByText('Timeline', { exact: true }).click()
@@ -207,7 +207,7 @@ async function fixture(mobile = false, theme: 'light' | 'dark' = 'light') {
       automation: async () => null,
       capture: (input) => new Promise((resolve, reject) => calls.push({ input, resolve, reject })),
       draft: async () => {
-        throw new Error('Capture must not request a full workstream draft.')
+        throw new Error('Capture must not request a full project draft.')
       },
       run: async () => {
         throw new Error('This fixture creates human-led work only.')
@@ -233,7 +233,7 @@ async function fixture(mobile = false, theme: 'light' | 'dark' = 'light') {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/settings/_api/settings', (route) => route.fulfill({ json: { theme, textSize: 'normal' } }))
-  await page.goto(`http://127.0.0.1:${address.port}/workstreams`)
+  await page.goto(`http://127.0.0.1:${address.port}/projects`)
   if (theme === 'dark')
     await page.waitForFunction(() => document.documentElement.getAttribute('data-mantine-color-scheme') === 'dark')
   const dialog = page.getByRole('dialog')
@@ -308,10 +308,10 @@ test(
   },
   async () => {
     const f = await fixture()
-    const nav = f.dialog.getByRole('navigation', { name: 'Workstream setup steps' })
+    const nav = f.dialog.getByRole('navigation', { name: 'Project setup steps' })
     const back = f.dialog.getByRole('button', { name: 'Back', exact: true })
     const next = f.dialog.getByRole('button', { name: 'Continue', exact: true })
-    const ready = f.dialog.getByRole('button', { name: 'Start workstream', exact: true })
+    const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
     const question = f.dialog.getByRole('textbox', { name: QUESTION, exact: true })
     try {
       await f.submit(INTENTION)
@@ -384,7 +384,7 @@ test(
       await next.click()
       await f.dialog.getByRole('button', { name: 'Add to this week', exact: true }).waitFor()
       assert({
-        given: 'timing changed to this week after reaching a workstream review',
+        given: 'timing changed to this week after reaching a project review',
         should: 'replace the old creation action without saving anything',
         actual: [await ready.count(), f.calls.length, (await f.store.list()).length],
         expected: [0, 3, 0],
@@ -458,7 +458,7 @@ test(
       const items = await f.store.list()
       assert({
         given: 'the final explicit Start click after revisiting and editing several steps',
-        should: 'create one workstream with the accepted wording and no browser errors',
+        should: 'create one project with the accepted wording and no browser errors',
         actual: [items.length, items[0]?.outcome, items[0]?.sky.mode, f.errors],
         expected: [1, SUGGESTION, 'off', []],
       })
@@ -476,7 +476,7 @@ test(
   },
   async () => {
     const f = await fixture()
-    const ready = f.dialog.getByRole('button', { name: 'Start workstream', exact: true })
+    const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
     try {
       await f.submit('First Atlas intention.')
       await f.dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -497,7 +497,7 @@ test(
         expected: [newer, 0],
       })
       await f.dialog
-        .getByRole('navigation', { name: 'Workstream setup steps' })
+        .getByRole('navigation', { name: 'Project setup steps' })
         .getByRole('button', { name: 'Intention', exact: true })
         .click()
       const edited = 'The edited Atlas intention.'
@@ -540,7 +540,7 @@ test(
         actual: [
           (await f.store.list()).length,
           await f.dialog
-            .getByRole('navigation', { name: 'Workstream setup steps' })
+            .getByRole('navigation', { name: 'Project setup steps' })
             .getByRole('button', { name: 'Intention', exact: true })
             .isDisabled(),
           await f.dialog.getByRole('button', { name: 'Edit outcome', exact: true }).isDisabled(),
@@ -551,7 +551,7 @@ test(
       await f.dialog.waitFor({ state: 'hidden' })
       assert({
         given: 'retrying the ambiguous save',
-        should: 'send the identical payload and request ID and retain exactly one saved workstream',
+        should: 'send the identical payload and request ID and retain exactly one saved project',
         actual: [payloads.length, payloads[1], (await f.store.list()).map((item) => item.outcome)],
         expected: [2, payloads[0], [edited]],
       })
@@ -569,11 +569,11 @@ test(
   },
   async () => {
     const f = await fixture(true, 'dark')
-    const nav = f.dialog.getByRole('navigation', { name: 'Workstream setup steps' })
+    const nav = f.dialog.getByRole('navigation', { name: 'Project setup steps' })
     const next = f.dialog.getByRole('button', { name: 'Continue', exact: true })
     const timingHeading = f.dialog.getByRole('heading', { name: 'Roughly when do you want this done?', exact: true })
     const timingText = f.dialog.locator('.sky-workstream-capture-question .sky-workstream-capture-intent')
-    const ready = f.dialog.getByRole('button', { name: 'Start workstream', exact: true })
+    const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
     try {
       const initialBox = f.page.getByRole('textbox', { name: 'What do you want to get done?', exact: true })
       await initialBox.fill(INTENTION)
@@ -619,7 +619,7 @@ test(
       await swipe(f.page, outcome, -140)
       assert({
         given: 'a left swipe on the final review',
-        should: 'never substitute for Start workstream',
+        should: 'never substitute for Start project',
         actual: [await ready.isVisible(), (await f.store.list()).length],
         expected: [true, 0],
       })
@@ -696,7 +696,7 @@ test(
         const moved = await f.page.request.put(new URL('/workstreams/_api/layout', f.page.url()).href, {
           data: { id, ...position },
         })
-        if (!moved.ok()) throw new Error('Could not arrange the synthetic workstream group.')
+        if (!moved.ok()) throw new Error('Could not arrange the synthetic project group.')
       }
       const before = await status()
       await f.page.evaluate(() => {
@@ -712,7 +712,7 @@ test(
       const creation = f.page.waitForResponse(
         (value) => value.url().endsWith('/workstreams/_api/create') && value.request().method() === 'POST',
       )
-      await f.dialog.getByRole('button', { name: 'Start workstream', exact: true }).click()
+      await f.dialog.getByRole('button', { name: 'Start project', exact: true }).click()
       const created = (await (await creation).json()) as WorkstreamRecord & {
         position?: WorkstreamReport['layout'][string]
       }
@@ -722,12 +722,12 @@ test(
       const initial = await status()
       const position = initial.layout[created.id]
       assert({
-        given: 'three workstreams manually stacked far from the default canvas origin',
+        given: 'three projects manually stacked far from the default canvas origin',
         should: 'persist the new placement before revealing the created card and return that exact placement',
         actual: [Boolean(position), created.position, f.calls.length],
         expected: [true, position, 1],
       })
-      if (!position) throw new Error('The newly created workstream has no saved canvas position.')
+      if (!position) throw new Error('The newly created project has no saved canvas position.')
       const dimensions = await f.page.locator(card).evaluate((element) => ({
         width: (element as HTMLElement).offsetWidth,
         height: (element as HTMLElement).offsetHeight,
@@ -767,12 +767,12 @@ test(
       await f.page.reload()
       await visibleCanvasItem(f.page, card)
       assert({
-        given: 'a reload while the new workstream remains selected',
+        given: 'a reload while the new project remains selected',
         should: 'restore the identical arrangement instead of recomputing a default grid position',
         actual: (await status()).layout,
         expected: initial.layout,
       })
-      await f.page.getByRole('button', { name: 'Close workstream', exact: true }).click()
+      await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
       await f.page.getByRole('button', { name: 'Fit', exact: true }).click()
       for (const id of [...Object.keys(arranged), created.id])
         await visibleCanvasItem(f.page, `.sky-workstreams-card[data-workstream="${id}"]`)
@@ -785,7 +785,7 @@ test(
       await f.page.getByRole('button', { name: 'Fit', exact: true }).click()
       await visibleCanvasItem(f.page, lane)
       assert({
-        given: 'the same new workstream in Timeline',
+        given: 'the same new project in Timeline',
         should: 'retain the Map card’s default blue background',
         actual: await f.page.locator(lane).evaluate((element) => getComputedStyle(element).backgroundColor),
         expected: mapColor,
@@ -827,7 +827,7 @@ test(
         localStorage.setItem('sky-workstreams-camera-map', JSON.stringify({ x: 18000, y: -12000, zoom: 0.1 }))
       })
       await f.page.reload()
-      const search = f.page.getByLabel('Find a workstream', { exact: true })
+      const search = f.page.getByLabel('Find a project', { exact: true })
       const person = f.page.getByRole('combobox', { name: 'Filter by stakeholder', exact: true })
       await search.fill('Earlier')
       await person.click()
@@ -838,7 +838,7 @@ test(
       await f.dialog.getByRole('button', { name: 'Continue', exact: true }).click()
       await f.answer(0)
       await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
-      await f.dialog.getByRole('button', { name: 'Start workstream', exact: true }).click()
+      await f.dialog.getByRole('button', { name: 'Start project', exact: true }).click()
       await f.dialog.waitFor({ state: 'hidden' })
       await f.page.locator('.sky-workstream-detail').waitFor()
       const created = (await f.store.list()).find((item) => item.id !== 'earlier-pilot')!
@@ -864,7 +864,7 @@ test(
         { timeout: 2000 },
       )
       assert({
-        given: 'a new workstream created through restrictive filters with a far-away, 10% saved camera',
+        given: 'a new project created through restrictive filters with a far-away, 10% saved camera',
         should: 'clear the filters and show the complete selected card alongside its open detail immediately',
         actual: [
           await search.inputValue(),

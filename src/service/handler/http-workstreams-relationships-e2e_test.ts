@@ -37,7 +37,7 @@ async function clickEdge(page: Page, name: RegExp): Promise<void> {
 
 test(
   {
-    name: 'workstream relationships connect real work through canvas gestures, exact required results, and reviewed Sky proposals',
+    name: 'project relationships connect real work through canvas gestures, exact required results, and reviewed Sky proposals',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
@@ -118,7 +118,7 @@ test(
       page.on('request', (request) => {
         if (request.method() === 'PUT' && request.url().endsWith('/layout')) layoutWrites++
       })
-      await page.goto(`${origin}/workstreams`)
+      await page.goto(`${origin}/projects`)
       const card = (id: string) => page.locator(`.sky-workstreams-card[data-workstream="${id}"]`)
       await card(source.id).waitFor()
       const originalCamera = await page.locator('.sky-canvas-world').getAttribute('style')
@@ -131,19 +131,19 @@ test(
       const beforeCamera = await camera()
       await card(source.id).hover()
       const from = await center(
-        page.getByRole('button', { name: 'Relate Atlas pilot to another workstream', exact: true }),
+        page.getByRole('button', { name: 'Relate Atlas pilot to another project', exact: true }),
       )
       const to = await center(card(provider.id))
       await page.mouse.move(from.x, from.y)
       await page.mouse.down()
       await page.mouse.move(to.x, to.y, { steps: 8 })
       await page.mouse.up()
-      await page.getByRole('dialog', { name: 'Relate workstreams', exact: true }).waitFor()
+      await page.getByRole('dialog', { name: 'Relate projects', exact: true }).waitFor()
       assert({
-        given: 'a connector dragged between workstreams',
+        given: 'a connector dragged between projects',
         should: 'open a relationship editor without moving, selecting, or mutating the work',
         actual: [layoutWrites, await camera(), page.url(), (await store.get(source.id))!.revision],
-        expected: [0, beforeCamera, `${origin}/workstreams`, source.revision],
+        expected: [0, beforeCamera, `${origin}/projects`, source.revision],
       })
       await choose(page, 'Relationship', 'Contributes to')
       await page
@@ -173,7 +173,7 @@ test(
       await card(source.id).click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Relate to…', exact: true }).click()
       await choose(page, 'Relationship', 'Needs a result from')
-      await choose(page, 'Other workstream', provider.title)
+      await choose(page, 'Other project', provider.title)
       await choose(page, 'Which activity is waiting?', 'Start the pilot')
       await choose(page, 'Which activity provides the result?', 'Agree the pilot brief')
       await page
@@ -194,30 +194,30 @@ test(
       const phone = await browser.newPage({ viewport: { width: 430, height: 900 }, isMobile: true, hasTouch: true })
       phone.setDefaultTimeout(10000)
       phone.on('pageerror', (error) => errors.push(error.message))
-      await phone.goto(`${origin}/workstreams`)
+      await phone.goto(`${origin}/projects`)
       await phone.locator(`.sky-workstreams-card[data-workstream="${source.id}"]`).waitFor()
-      await phone.getByRole('button', { name: `Workstream menu for ${source.title}`, exact: true }).click()
+      await phone.getByRole('button', { name: `Project menu for ${source.title}`, exact: true }).click()
       await phone.getByRole('button', { name: 'Relate to…', exact: true }).click()
-      await phone.getByRole('dialog', { name: 'Relate workstreams', exact: true }).waitFor()
+      await phone.getByRole('dialog', { name: 'Relate projects', exact: true }).waitFor()
       assert({
-        given: 'touching the workstream menu on a phone',
+        given: 'touching the project menu on a phone',
         should: 'open the relationship editor as a bottom sheet',
         actual: await phone.locator('.mantine-Drawer-content').count(),
         expected: 1,
       })
       await choose(phone, 'Relationship', 'Part of')
-      await choose(phone, 'Other workstream', umbrella.title)
+      await choose(phone, 'Other project', umbrella.title)
       await phone.getByRole('button', { name: 'Add relationship', exact: true }).click()
       await phone.getByRole('dialog').waitFor({ state: 'hidden' })
       assert({
-        given: 'choosing a larger workstream on mobile',
+        given: 'choosing a larger project on mobile',
         should: 'save the parent without losing the exact prerequisite',
         actual: [(await store.get(source.id))!.parentId, (await store.get(source.id))!.activities[0]!.requires.length],
         expected: [umbrella.id, 1],
       })
       await phone.close()
 
-      await page.goto(`${origin}/workstreams/${source.id}`)
+      await page.goto(`${origin}/projects/${source.id}`)
       await page.locator('.sky-workstream-detail').waitFor()
       const beforeFit = await camera()
       await page.getByRole('button', { name: 'Fit', exact: true }).click()

@@ -1,13 +1,19 @@
 ---
 created: 2026-09-04
-updated: 2026-11-04
+updated: 2026-11-29
 ---
 
 # Workstreams — from a loose objective to work that moves forward
 
-Status: implemented in the main app at `/workstreams`, with Map and Timeline,
+Status: implemented in the main app at `/projects`, with Map and Timeline,
 persistent Markdown work, one-shot and ongoing Sky assistance, Today links,
 delegated decisions, verified deliverables, and recurring report delivery.
+
+**The app calls these projects.**
+A workstream and a notebook project are one thing since 2026-11-29: the Projects page is this Map and Timeline,
+and every open project folder appears on it.
+This document and the code still say "workstream"; read it as "project".
+See [Projects and workstreams are one thing](2026-11-29-projects-and-workstreams-are-one-thing.md).
 The sections below describe the product model and its execution contracts.
 Decision authority and report destinations are explicit. Local preparation,
 provider-confirmed sending, signatures, and real-world acceptance have their
@@ -19,6 +25,15 @@ older saved send grants; the app offers no email-send or recurring email-send
 action. Existing Gmail draft commands still create and update native drafts for
 the user to send manually. See the
 [Gmail draft-only boundary](../../../src/commands/all/google/email/docs/2026-09-07-draft-only.md).
+
+## Projects in the notebook
+
+A project folder in the notebook defines its project: the folder's name is the name, the overview's "done" section
+is the outcome, and the status folder it sits in is the state.
+The record described below holds the rest, and follows the folder one way.
+`lib/workstreams/notebookProjects.ts` owns that rule.
+The page will not change or delete what a folder defines; it says where to change it instead.
+Work started on the page has no folder yet.
 
 ## The experience we are building
 
@@ -573,8 +588,7 @@ plan. The system must remain useful without following a prewritten sequence.
 | Part | Responsibility |
 | --- | --- |
 | Objective or goal | The direction or result the person cares about; may begin as ordinary text. |
-| Project | Shared context and related material, when that grouping is useful. |
-| Workstream | Continuing coordination of an outcome, its current plan, decisions, sources, and progress. |
+| Project (in code, a workstream) | Continuing coordination of an outcome, its current plan, decisions, sources, and progress. Its notebook folder, when it has one, holds the shared context and related material. |
 | Canvas | The primary spatial view of workstreams and their activities, with selection and actions on the underlying records. |
 | Activity | One identifiable piece of work, its executor, desired result, and actual result. |
 | Decision | One question, the judgment recorded, and the work it affects. Reuse the existing Decision document. |
@@ -585,7 +599,7 @@ plan. The system must remain useful without following a prewritten sequence.
 
 There is one authoritative record for each activity, decision, and communication.
 Other surfaces link to it and display its current state. Ordinary standalone day
-tasks remain valid. Existing projects and goals are not bulk-converted.
+tasks remain valid. Open project folders appear as projects without being converted; goals are untouched.
 
 ### Related work, required results, and larger activities
 
@@ -929,6 +943,7 @@ explicit ongoing responsibility.
 
 ## Design notes
 
+- [2026-11-29 — Projects and workstreams are one thing](2026-11-29-projects-and-workstreams-are-one-thing.md).
 - [2026-09-09 — Reveal existing work when entering an empty saved viewport](2026-09-09-reveal-work-on-canvas-entry.md).
 - [2026-09-08 — Hide deletion notices or permanently remove deleted work](2026-09-08-dismiss-and-permanently-delete.md).
 - [2026-09-07 — Readable workstream identities that survive retries](2026-09-07-readable-workstream-identities.md).

@@ -482,14 +482,14 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
     path.join(store.stateDir, `${id}.run.lock`),
     async () => {
       let workstream = await store.get(id)
-      if (!workstream) throw new WorkstreamError('This workstream could not be found.', 404)
+      if (!workstream) throw new WorkstreamError('This project could not be found.', 404)
       const grant = await store.getGrant(id)
       if (!['active', 'proposed'].includes(workstream.state))
-        return nothing(id, now, trigger, `Sky is stopped while this workstream is ${workstream.state}.`)
+        return nothing(id, now, trigger, `Sky is stopped while this project is ${workstream.state}.`)
       if (grant.mode === 'off' && trigger !== 'manual')
-        return nothing(id, now, trigger, 'This workstream has no active standing responsibility.')
+        return nothing(id, now, trigger, 'This project has no active standing responsibility.')
       if (trigger !== 'manual' && workstream.state !== 'active')
-        return nothing(id, now, trigger, 'This workstream has no active standing responsibility.')
+        return nothing(id, now, trigger, 'This project has no active standing responsibility.')
 
       if (reportDelivery) {
         await reportDelivery.reconcilePending(id)
@@ -795,7 +795,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               (relation) => !validIds.has(relation.workstreamId) || relation.workstreamId === id,
             )
           )
-            throw new WorkstreamError('Sky proposed a relationship to an unavailable workstream.')
+            throw new WorkstreamError('Sky proposed a relationship to an unavailable project.')
           if (proposal.artifact && proposal.communication)
             throw new WorkstreamError('Sky may prepare one artifact or one communication per review.')
           if (proposal.communication) {
@@ -806,7 +806,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               proposal.communication.sourceRef &&
               !sources.some((source) => source.path === proposal.communication?.sourceRef)
             )
-              throw new WorkstreamError('The communication source must be explicitly linked to this workstream.')
+              throw new WorkstreamError('The communication source must be explicitly linked to this project.')
             communication = proposal.communication
             next.activities = next.activities.map((activity) =>
               activity.id === communication?.activityId
@@ -825,7 +825,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                 existing.content.trim() === output.body.trim(),
             )
             if (prior)
-              summary = `Reviewed the workstream. The existing draft “${prior.title}” already contains this preparation.`
+              summary = `Reviewed the project. The existing draft “${prior.title}” already contains this preparation.`
             else
               artifact = {
                 id: run.id,
@@ -1130,7 +1130,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               : 'failed',
           finished: now,
           summary: applied
-            ? 'The workstream result was recorded; later bookkeeping needs reconciliation.'
+            ? 'The project result was recorded; later bookkeeping needs reconciliation.'
             : 'Sky could not complete this attempt.',
           error: message,
         }
@@ -1181,12 +1181,12 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
     false,
   ).catch(async (error: unknown) => {
     if ((error as { status?: number }).status === 409 && !(error instanceof WorkstreamError))
-      return nothing(id, now, trigger, 'Sky is already working on this workstream.')
+      return nothing(id, now, trigger, 'Sky is already working on this project.')
     await attention(
       store,
       id,
       now,
-      `Sky could not check this workstream. ${error instanceof Error ? error.message : String(error)}`,
+      `Sky could not check this project. ${error instanceof Error ? error.message : String(error)}`,
     )
     throw error
   })

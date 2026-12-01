@@ -68,7 +68,7 @@ export async function workstreamOutboxContext(
   return Promise.all(
     links.map(async (link) => {
       const record = await store.get(link.workstreamId)
-      if (!record) throw new OutboxError('A linked workstream is missing. Repair the link before approving.', 409)
+      if (!record) throw new OutboxError('A linked project is missing. Repair the link before approving.', 409)
       const activity = record.activities.find((item) => item.id === link.activityId)
       if (link.activityId && !activity)
         throw new OutboxError('A linked activity is missing. Repair the link before approving.', 409)
@@ -86,7 +86,7 @@ export async function workstreamOutboxContext(
       const sources = await Promise.all(
         (link.sourceIds ?? []).map(async (id) => {
           const source = record.sources.find((item) => item.id === id)
-          if (!source) throw new OutboxError('A selected source is no longer linked to this workstream.', 409)
+          if (!source) throw new OutboxError('A selected source is no longer linked to this project.', 409)
           const file = await store.resolveFile(source.path)
           const text = await readOptional(file)
           if (text === undefined || text.length > 160_000)
@@ -218,7 +218,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     actor: 'human' | 'sky' = 'human',
   ): Promise<WorkstreamRecord> {
     const record = await workstreams.get(id)
-    if (!record) throw new WorkstreamError('No such workstream.', 404)
+    if (!record) throw new WorkstreamError('No such project.', 404)
     const activity = record.activities.find((entry) => entry.id === activityId)
     if (!activity) throw new WorkstreamError('No such activity.', 404)
     if (activity.outboxId === item.id) return record
@@ -250,7 +250,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     input: PrepareWorkstreamCommunication,
   ): Promise<{ workstream: WorkstreamRecord; item: OutboxRecord }> {
     const record = await workstreams.get(input.workstreamId)
-    if (!record) throw new WorkstreamError('No such workstream.', 404)
+    if (!record) throw new WorkstreamError('No such project.', 404)
     if (!record.activities.some((activity) => activity.id === input.activityId))
       throw new WorkstreamError('No such activity.', 404)
     if (
@@ -326,7 +326,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
         target: null,
         limitations: [
           destination ? `Intended destination: ${destination}.` : 'A recipient has not been selected.',
-          'This is a workstream draft. Copy it into the intended app; no verified native conversation is linked.',
+          'This is a project draft. Copy it into the intended app; no verified native conversation is linked.',
         ],
       }
     }
@@ -374,7 +374,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
           conversation,
           title: input.title.trim(),
           situation: `Prepared to advance ${record.title}.`,
-          reasoning: 'Prepared from the linked workstream for your review. This has not been sent.',
+          reasoning: 'Prepared from the linked project for your review. This has not been sent.',
           questions: [],
           originalDraft: draft,
           draft,
@@ -397,7 +397,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
   async function reportSent(id: string, revision: string, evidence: string): Promise<OutboxRecord> {
     let item = await store.get(id)
     if (!item) throw new OutboxError('No such Outbox item.', 404)
-    if (!item.workstreams?.length) throw new OutboxError('This draft is not linked to a workstream.')
+    if (!item.workstreams?.length) throw new OutboxError('This draft is not linked to a project.')
     if (!evidence.trim() || evidence.length > 5000)
       throw new OutboxError('Describe where and when you sent this message.')
     if (item.status === 'placing' || item.status === 'placement_unknown')
@@ -463,7 +463,7 @@ export function createWorkstreamOutbox(options: WorkstreamOutboxOptions) {
     accepted: boolean
   }): Promise<WorkstreamRecord> {
     const record = await workstreams.get(input.workstreamId)
-    if (!record) throw new WorkstreamError('No such workstream.', 404)
+    if (!record) throw new WorkstreamError('No such project.', 404)
     const activity = record.activities.find((entry) => entry.id === input.activityId)
     if (!activity?.outboxId) throw new WorkstreamError('This activity has no linked communication.')
     if (!input.result.trim() || input.result.length > 5000)

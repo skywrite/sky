@@ -12,7 +12,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsScan extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:scan',
-    description: 'Review entrusted workstreams when context changes or agreed reviews and reports are due.',
+    description: 'Review entrusted projects when context changes or agreed reviews and reports are due.',
     usage: ['sky workstreams:scan'],
   }
 
@@ -23,10 +23,10 @@ export default class WorkstreamsScan extends Command {
       now: context.systemNow.toUTC().normalize().plainDateTime.toString(),
     })
     const message = result.failed
-      ? `Reviewed ${result.reviewed} workstreams; ${result.failed} need attention.`
+      ? `Reviewed ${result.reviewed} projects; ${result.failed} need attention.`
       : result.reviewed
-        ? `Reviewed ${result.reviewed} workstreams and recorded the results.`
-        : 'No workstream review is due.'
+        ? `Reviewed ${result.reviewed} projects and recorded the results.`
+        : 'No project review is due.'
     context.output.log(message)
     return result.failed ? CommandResult.fail(message, result) : CommandResult.success(result, message)
   }

@@ -49,7 +49,7 @@ export function WorkstreamColorPicker({
     buttons[next]?.focus()
   }
   return (
-    <div className="sky-workstream-colors" role="group" aria-label="Workstream color" onKeyDown={navigate}>
+    <div className="sky-workstream-colors" role="group" aria-label="Project color" onKeyDown={navigate}>
       {WORKSTREAM_COLORS.map((value) => (
         <button
           key={value}

@@ -966,7 +966,7 @@ test({ name: 'settings route - the Experimental switch is read as a value and wr
     should: 'report it on, accept the two words, refuse the third, and hand the host the words to keep as values',
     actual: [data.experimental, off.status, on.status, maybe.status, written],
     expected: [
-      { contextPreflight: true, workstreams: false, outbox: false, jevBrowser: false },
+      { contextPreflight: true, outbox: false, jevBrowser: false },
       200,
       200,
       400,
@@ -978,25 +978,25 @@ test({ name: 'settings route - the Experimental switch is read as a value and wr
   })
 })
 
-test('settings route - Workstreams defaults off and changes independently of notebook preflight', async () => {
+test('settings route - Outbox defaults off and changes independently of notebook preflight', async () => {
   const config = structuredClone(CONFIG)
   config.experimental.contextPreflight = true
   const { host } = hostWith(config)
   const written: Array<[SettableKey, string]> = []
   host.write = async (key, value) => {
     written.push([key, value])
-    if (key === 'experimental.workstreams') config.experimental.workstreams = value === 'true'
+    if (key === 'experimental.outbox') config.experimental.outbox = value === 'true'
   }
   const app = await appWith(host)
   const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).experimental
   const initial = await read()
-  const on = await post(app, '/settings/_api/set', { key: 'experimental.workstreams', value: 'true' })
+  const on = await post(app, '/settings/_api/set', { key: 'experimental.outbox', value: 'true' })
   const enabled = await read()
-  const invalid = await post(app, '/settings/_api/set', { key: 'experimental.workstreams', value: 'yes' })
-  const malformed = await post(app, '/settings/_api/set', { key: 'experimental.workstreams', value: true })
-  const off = await post(app, '/settings/_api/set', { key: 'experimental.workstreams', value: 'false' })
+  const invalid = await post(app, '/settings/_api/set', { key: 'experimental.outbox', value: 'yes' })
+  const malformed = await post(app, '/settings/_api/set', { key: 'experimental.outbox', value: true })
+  const off = await post(app, '/settings/_api/set', { key: 'experimental.outbox', value: 'false' })
   assert({
-    given: 'a missing Workstreams preference with preflight enabled, then valid and invalid switch changes',
+    given: 'a missing Outbox preference with preflight enabled, then valid and invalid switch changes',
     should: 'remain off until enabled, persist through the boolean settings path, and retain the independent flag',
     actual: [
       initial,
@@ -1006,21 +1006,21 @@ test('settings route - Workstreams defaults off and changes independently of not
       malformed.status,
       off.status,
       await read(),
-      BOOLEAN_KEYS.has('experimental.workstreams'),
+      BOOLEAN_KEYS.has('experimental.outbox'),
       written,
     ],
     expected: [
-      { contextPreflight: true, workstreams: false, outbox: false, jevBrowser: false },
+      { contextPreflight: true, outbox: false, jevBrowser: false },
       200,
-      { contextPreflight: true, workstreams: true, outbox: false, jevBrowser: false },
+      { contextPreflight: true, outbox: true, jevBrowser: false },
       400,
       400,
       200,
-      { contextPreflight: true, workstreams: false, outbox: false, jevBrowser: false },
+      { contextPreflight: true, outbox: false, jevBrowser: false },
       true,
       [
-        ['experimental.workstreams', 'true'],
-        ['experimental.workstreams', 'false'],
+        ['experimental.outbox', 'true'],
+        ['experimental.outbox', 'false'],
       ],
     ],
   })

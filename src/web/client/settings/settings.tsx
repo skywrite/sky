@@ -125,7 +125,7 @@ export interface SettingsData {
   about: { version: string | null; date: string | null }
   advanced: ConfigView
   /** The Experimental page's switches */
-  experimental: { contextPreflight: boolean; workstreams: boolean; outbox?: boolean; jevBrowser?: boolean }
+  experimental: { contextPreflight: boolean; outbox?: boolean; jevBrowser?: boolean }
 }
 
 // ── Talking to the service ──────────────────────────────────────────
@@ -165,10 +165,9 @@ export function applyTextSize(size: TextSize): void {
 }
 
 /** The sidebar entries that stay hidden until switched on under Experimental. */
-export type SidebarExperiments = { workstreams: boolean; outbox: boolean }
+export type SidebarExperiments = { outbox: boolean }
 
 const SIDEBAR_EXPERIMENTS: Record<string, keyof SidebarExperiments> = {
-  'experimental.workstreams': 'workstreams',
   'experimental.outbox': 'outbox',
 }
 
@@ -180,7 +179,7 @@ export function useSettingsBoot(): SidebarExperiments {
   const { setColorScheme } = useMantineColorScheme()
   // Mantine returns a new setter on every render. The shell reads settings once per mount.
   const applySavedTheme = useEffectEvent((theme: Theme) => setColorScheme(theme === 'system' ? 'auto' : theme))
-  const [sidebar, setSidebar] = useState<SidebarExperiments>({ workstreams: false, outbox: false })
+  const [sidebar, setSidebar] = useState<SidebarExperiments>({ outbox: false })
   useEffect(() => {
     let awaitingBoot = true
     const changed = new Set<keyof SidebarExperiments>()
@@ -188,9 +187,8 @@ export function useSettingsBoot(): SidebarExperiments {
       applySavedTheme(data.theme)
       applyTextSize(data.textSize)
       setSidebar((current) => {
-        const workstreams = changed.has('workstreams') ? current.workstreams : data.experimental?.workstreams === true
         const outbox = changed.has('outbox') ? current.outbox : data.experimental?.outbox === true
-        return workstreams === current.workstreams && outbox === current.outbox ? current : { workstreams, outbox }
+        return outbox === current.outbox ? current : { outbox }
       })
     }
     const onRead = (event: Event) => {
@@ -347,23 +345,6 @@ function ExperimentalPane({ data, change }: { data: SettingsData; change: Return
             change('experimental.jevBrowser', String(jevBrowser), (current) => ({
               ...current,
               experimental: { ...current.experimental, jevBrowser },
-            }))
-          }}
-          data={[
-            { value: 'off', label: 'Off' },
-            { value: 'on', label: 'On' },
-          ]}
-        />
-      </Row>
-      <Row label="Workstreams" sub="Show Workstreams in the sidebar to organize ongoing work with Sky.">
-        <SegmentedControl
-          aria-label="Workstreams"
-          value={data.experimental.workstreams === true ? 'on' : 'off'}
-          onChange={(value) => {
-            const workstreams = value === 'on'
-            change('experimental.workstreams', String(workstreams), (current) => ({
-              ...current,
-              experimental: { ...current.experimental, workstreams },
             }))
           }}
           data={[

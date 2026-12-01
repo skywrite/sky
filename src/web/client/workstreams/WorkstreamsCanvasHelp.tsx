@@ -18,8 +18,8 @@ export function WorkstreamsCanvasHelp({ view }: { view: WorkstreamView }) {
       </p>
       <p>
         {view === 'map'
-          ? 'Drag a card to align its edges, center, or spacing with nearby workstreams. The magnet turns snapping on or off.'
-          : 'Drag a lane heading vertically to reorder workstreams. Drag a dated activity horizontally to change its planned dates.'}
+          ? 'Drag a card to align its edges, center, or spacing with nearby projects. The magnet turns snapping on or off.'
+          : 'Drag a lane heading vertically to reorder projects. Drag a dated activity horizontally to change its planned dates.'}
       </p>
       {view === 'map' && (
         <p>
@@ -31,8 +31,8 @@ export function WorkstreamsCanvasHelp({ view }: { view: WorkstreamView }) {
         </p>
       )}
       <p>
-        Drag a card’s link handle to another workstream to relate them. Select a line to understand or edit the
-        relationship. On touch, use the workstream’s three-dot menu.
+        Drag a card’s link handle to another project to relate them. Select a line to understand or edit the
+        relationship. On touch, use the project’s three-dot menu.
       </p>
     </>
   )

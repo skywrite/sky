@@ -99,8 +99,6 @@ export interface SkyConfig {
   }
   /** Features still taking shape — the Experimental page's switches. */
   experimental: {
-    /** Show Workstreams in the app sidebar; hidden unless explicitly enabled. */
-    workstreams?: boolean
     /** Show Outbox in the app sidebar; hidden unless explicitly enabled. */
     outbox?: boolean
     /** Before a web chat reads the notebook, TypeSafe's Jev judges whether the message needs it. */

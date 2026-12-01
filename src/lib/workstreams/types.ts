@@ -178,6 +178,10 @@ export const WorkstreamSchema = z
     creationOperationId: CreationOperationId.optional(),
     deletion: z.object({ id: Id, at: z.string(), previousRevision: z.string() }).optional(),
     parentId: Id.optional(),
+    /** The notebook project this work belongs to, by its folder's name. The folder defines name, outcome and status. */
+    project: z.string().trim().min(1).max(200).optional(),
+    /** Where that folder is now, relative to the notebook. It moves when the project is paused or closed. */
+    projectFolder: z.string().min(1).max(2000).optional(),
     start: WorkDate.optional(),
     due: WorkDate.optional(),
     activities: z.array(ActivitySchema).default([]),

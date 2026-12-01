@@ -17,7 +17,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsDraft extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:draft',
-    description: 'Distill an objective into a tentative workstream proposal. Writes nothing.',
+    description: 'Distill an objective into a tentative project proposal. Writes nothing.',
     usage: ['sky workstreams:draft "Prepare the Atlas pilot"'],
     params,
   }
@@ -32,6 +32,6 @@ export default class WorkstreamsDraft extends Command {
       today: fetchNowSync().plainDateTime.plainDate.ymd,
     })
     context.output.log(JSON.stringify(result, null, 2))
-    return CommandResult.success(result, 'Prepared a proposal. No workstream or standing responsibility was created.')
+    return CommandResult.success(result, 'Prepared a proposal. No project or standing responsibility was created.')
   }
 }

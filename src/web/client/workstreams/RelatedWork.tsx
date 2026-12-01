@@ -10,7 +10,7 @@ export function RelatedWork({ limit }: { limit?: number }) {
         .map((relation) => {
           const id = relation.fromId === item.id ? relation.toId : relation.fromId
           const target = all.find((candidate) => candidate.id === id)
-          const title = target?.title ?? 'Unavailable workstream'
+          const title = target?.title ?? 'Unavailable project'
           return (
             <button
               type="button"

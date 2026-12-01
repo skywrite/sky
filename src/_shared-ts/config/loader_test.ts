@@ -34,23 +34,24 @@ test('calendar classification is opt-in and persists as a boolean without replac
   }
 })
 
-test('experimental Workstreams is off unless the config explicitly enables the boolean', async () => {
+test('experimental Outbox is off unless the config explicitly enables the boolean', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-experimental-config-'))
   const file = path.join(dir, 'config.jsonc')
   try {
-    const missing = loadSkyConfig(file).experimental.workstreams
+    const missing = loadSkyConfig(file).experimental.outbox === true
     const results: unknown[] = []
-    for (const workstreams of [undefined, true, false, 'true', 1, null]) {
-      await writeFile(file, JSON.stringify({ experimental: { contextPreflight: true, workstreams } }))
-      results.push(loadSkyConfig(file).experimental)
+    for (const outbox of [undefined, true, false, 'true', 1, null]) {
+      await writeFile(file, JSON.stringify({ experimental: { contextPreflight: true, outbox } }))
+      const { experimental } = loadSkyConfig(file)
+      results.push({ outbox: experimental.outbox === true, contextPreflight: experimental.contextPreflight })
     }
     assert({
       given: 'no config file, an omitted switch, valid booleans and truthy non-boolean values',
-      should: 'enable Workstreams only for true and preserve the independent preflight switch',
+      should: 'enable Outbox only for true and preserve the independent preflight switch',
       actual: [missing, results],
       expected: [
         false,
-        [false, true, false, false, false, false].map((workstreams) => ({ workstreams, contextPreflight: true })),
+        [false, true, false, false, false, false].map((outbox) => ({ outbox, contextPreflight: true })),
       ],
     })
   } finally {
@@ -58,17 +59,17 @@ test('experimental Workstreams is off unless the config explicitly enables the b
   }
 })
 
-test('saving the Workstreams switch preserves other experimental preferences and JSONC comments', async () => {
+test('saving the Outbox switch preserves other experimental preferences and JSONC comments', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-experimental-config-'))
   const file = path.join(dir, 'config.jsonc')
   try {
     await writeFile(file, '{\n  // Keep the other experiment.\n  "experimental": { "contextPreflight": true }\n}\n')
-    setConfigValue(['experimental', 'workstreams'], true, file)
+    setConfigValue(['experimental', 'outbox'], true, file)
     const enabled = loadSkyConfig(file).experimental
-    setConfigValue(['experimental', 'workstreams'], false, file)
+    setConfigValue(['experimental', 'outbox'], false, file)
     const text = await readFile(file, 'utf8')
     assert({
-      given: 'the Workstreams preference enabled and then disabled in an existing commented config',
+      given: 'the Outbox preference enabled and then disabled in an existing commented config',
       should: 'retain actual boolean values, the preflight setting and the owner’s comment',
       actual: [
         enabled,
@@ -77,9 +78,9 @@ test('saving the Workstreams switch preserves other experimental preferences and
         text.includes('// Keep the other experiment.'),
       ],
       expected: [
-        { workstreams: true, contextPreflight: true },
-        { workstreams: false, contextPreflight: true },
-        { contextPreflight: true, workstreams: false },
+        { outbox: true, contextPreflight: true },
+        { outbox: false, contextPreflight: true },
+        { contextPreflight: true, outbox: false },
         true,
       ],
     })

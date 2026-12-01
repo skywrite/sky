@@ -173,7 +173,7 @@ async function generateOngoingWork<T extends z.ZodType>(
   throw new WorkstreamError(
     incomplete
       ? 'Sky’s response was cut off twice. Try again with a smaller next step.'
-      : 'Sky could not produce a usable workstream response after retrying. Try again.',
+      : 'Sky could not produce a usable project response after retrying. Try again.',
     503,
   )
 }
@@ -181,11 +181,11 @@ async function generateOngoingWork<T extends z.ZodType>(
 function checkFinishReason(reason: string | undefined): void {
   if (reason === 'content-filter') {
     throw new WorkstreamError(
-      'The model could not provide this workstream response. Review the request before retrying.',
+      'The model could not provide this project response. Review the request before retrying.',
       503,
     )
   }
   if (reason === 'error' || reason === 'tool-calls') {
-    throw new WorkstreamError('The model did not finish this workstream response. Try again.', 503)
+    throw new WorkstreamError('The model did not finish this project response. Try again.', 503)
   }
 }

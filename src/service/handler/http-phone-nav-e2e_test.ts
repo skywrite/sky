@@ -4,6 +4,8 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { chromium } from 'playwright'
+import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
+import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -30,6 +32,17 @@ test(
   },
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'sky-phone-nav-'))
+    // Projects reads its work from Sky's own storage and its project folders from the notebook.
+    const projects = new WorkstreamStore(
+      path.join(root, 'state', 'content', 'workstreams'),
+      path.join(root, 'state'),
+      root,
+      undefined,
+      path.join(root, 'state', 'content'),
+    )
+    const unavailable = async (): Promise<never> => {
+      throw new Error('This fixture has no model or external executor.')
+    }
     const app = new Hono()
     app.get('/settings/_api/settings', (c) =>
       c.json({
@@ -37,13 +50,23 @@ test(
         textSize: 'default',
         models: [{ role: 'chat', label: 'New chats', value: '', profile: 'sol' }],
         profiles: [{ name: 'sol', builtin: true, provider: 'openai', model: 'gpt-6.1-sol', roles: ['chat'] }],
-        experimental: { contextPreflight: false, workstreams: false },
+        experimental: { contextPreflight: false },
       }),
     )
     app.get('/settings/_api/writing-voice/edits', (c) => c.json({ edits: [] }))
     app.route(
       '/',
       createTestHttpApp([path.join(root, 'time'), path.join(root, 'projects')], {
+        workstreams: {
+          store: projects,
+          setup: async () => ({}),
+          automation: async () => null,
+          draft: unavailable,
+          run: unavailable,
+          planDay: unavailable,
+          syncProjects: (place) =>
+            syncNotebookProjects({ store: projects, projectsDir: path.join(root, 'projects'), place }),
+        },
         chat: {
           timeDir: path.join(root, 'time'),
           settings: {
@@ -152,21 +175,23 @@ test(
         ],
       })
       await panel.getByRole('link', { name: 'Projects' }).click()
-      await page.getByRole('heading', { name: 'No open projects' }).waitFor()
+      await page.getByRole('heading', { name: 'What do you want to get done?' }).waitFor()
       await capture('empty-projects')
       const emptyTitle = await page.title()
       await mkdir(path.join(root, 'projects/open/Atlas'), { recursive: true })
       await writeFile(path.join(root, 'projects/open/Atlas/Brief.md'), '# Atlas brief\n')
       await page.goto(`${base}/projects/`)
-      const atlas = page.getByRole('link', { name: 'Atlas', exact: true })
+      const atlas = page.locator('[data-workstream="Atlas"] .sky-workstreams-card-open')
       await atlas.click()
       await page.waitForFunction(() => document.title === 'sky · Atlas')
+      const folder = await page.getByRole('link', { name: 'Open project folder ↗' }).getAttribute('href')
       await page.goBack()
       await atlas.waitFor()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
       assert({
         given: 'an empty notebook and then an open project folder',
-        should: 'name Projects on entry and on Back, and open the folder in Explorer',
-        actual: [emptyTitle, await page.title(), await atlas.getAttribute('href')],
+        should: 'name Projects on entry and on Back, show the folder as a project, and link to it in Explorer',
+        actual: [emptyTitle, await page.title(), folder],
         expected: ['sky · Projects', 'sky · Projects', '/explorer/projects/open/Atlas'],
       })
       await page.goForward()

@@ -1,5 +1,6 @@
 import { CARD_HEIGHT, CARD_WIDTH } from '#lib/workstreams/layout.ts'
 import type { Point } from '../lib/canvas/camera.ts'
+import { cardLine } from './cardLine.ts'
 import { workstreamColorStyle } from './colors.ts'
 import { WorkstreamConnector } from './WorkstreamConnector.tsx'
 import { WorkstreamMenuButton } from './WorkstreamMenuButton.tsx'
@@ -68,11 +69,11 @@ export function MapCard({
       <button type="button" className="sky-workstreams-card-open" onClick={() => onOpen(item.id)}>
         <strong title={item.title}>{item.title}</strong>
         <span className="sky-workstreams-card-outcome" title={item.outcome}>
-          {item.outcome || 'The outcome is taking shape.'}
+          {cardLine(item.outcome) || 'The outcome is taking shape.'}
         </span>
         <span className="sky-workstreams-card-bottom">
           <span className="sky-workstreams-card-summary">
-            {item.parentId && 'Sub-workstream · '}
+            {item.parentId && 'Sub-project · '}
             {summary}
           </span>
           {item.status === 'active' && (

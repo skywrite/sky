@@ -307,7 +307,7 @@ export function useCaptureFlow({
           : result?.horizon === 'this-week'
             ? 'Add this to your week'
             : parentId
-              ? 'Start a sub-workstream'
+              ? 'Start a sub-project'
               : 'Your starting point'
   const labels = ['Intention', ...steps.map(stepLabel)]
   const ready = Boolean(step && !question && !thinking)

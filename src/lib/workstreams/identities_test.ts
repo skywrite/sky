@@ -55,7 +55,7 @@ test('readable creation names preserve title case, seconds, word boundaries and 
       '2025-03-15_13-30-42_Agree-the-Cafe-Pilot-Scope-and',
       '2025-03-15_18-30-00_Atlas',
       '2025-03-15_13-30-42_Prepare-the-Atlas-Pilot',
-      '2025-03-15_13-30-42_Workstream',
+      '2025-03-15_13-30-42_Project',
       96,
       true,
       true,

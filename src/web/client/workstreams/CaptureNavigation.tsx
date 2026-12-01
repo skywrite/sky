@@ -50,7 +50,7 @@ export function CaptureNavigation({ flow, busy }: { flow: CaptureFlow; busy: boo
               ? 'Retry saving'
               : result?.horizon === 'this-week'
                 ? 'Add to this week'
-                : 'Start workstream'}
+                : 'Start project'}
           </Button>
         ) : (
           <>

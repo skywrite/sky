@@ -55,7 +55,7 @@ export function WorkstreamRelationshipEditor({
   const waiting = target.source.activities.find((activity) => activity.id === activityId)
   const required = other?.activities.find((activity) => activity.id === requiredActivityId)
   const ready = !!kind && !!other && (kind !== 'prerequisite' || (!!waiting && !!required && !!requiredResult.trim()))
-  const title = target.proposal ? 'Review relationship' : target.relationship ? 'Relationship' : 'Relate workstreams'
+  const title = target.proposal ? 'Review relationship' : target.relationship ? 'Relationship' : 'Relate projects'
   const existing = !!target.relationship && !target.proposal
   const content = (
     <div className="sky-workstream-relationship-editor">
@@ -66,24 +66,24 @@ export function WorkstreamRelationshipEditor({
         </div>
       )}
       <div className="sky-workstream-relationship-source">
-        <span>This workstream</span>
+        <span>This project</span>
         <strong>{target.source.title}</strong>
       </div>
       <Select
         label="Relationship"
         comboboxProps={{ withinPortal: !phone }}
-        placeholder="Choose how these workstreams relate"
+        placeholder="Choose how these projects relate"
         data={Object.entries(relationshipLabels).map(([value, label]) => ({ value, label }))}
         value={kind}
         allowDeselect={false}
         onChange={(value) => setKind(value as CanvasRelationship['kind'])}
       />
       <Select
-        label="Other workstream"
+        label="Other project"
         comboboxProps={{ withinPortal: !phone }}
-        placeholder="Find a workstream"
+        placeholder="Find a project"
         searchable
-        nothingFoundMessage="No matching workstreams"
+        nothingFoundMessage="No matching projects"
         data={all.filter((work) => work.id !== target.source.id).map((work) => ({ value: work.id, label: work.title }))}
         value={toId}
         onChange={(value) => {
@@ -96,7 +96,7 @@ export function WorkstreamRelationshipEditor({
           <Select
             label="Which activity is waiting?"
             comboboxProps={{ withinPortal: !phone }}
-            placeholder="Choose an activity in this workstream"
+            placeholder="Choose an activity in this project"
             searchable
             data={target.source.activities
               .filter((activity) => !activity.subworkstreamId)
@@ -110,7 +110,7 @@ export function WorkstreamRelationshipEditor({
           <Select
             label="Which activity provides the result?"
             comboboxProps={{ withinPortal: !phone }}
-            placeholder="Choose an activity in the other workstream"
+            placeholder="Choose an activity in the other project"
             searchable
             disabled={!other}
             data={(other?.activities ?? [])
@@ -142,16 +142,14 @@ export function WorkstreamRelationshipEditor({
             </p>
           )}
           {other && (!target.source.activities.length || !other.activities.length) && (
-            <p className="sky-workstream-hint">
-              Add the activities to their workstreams before setting a prerequisite.
-            </p>
+            <p className="sky-workstream-hint">Add the activities to their projects before setting a prerequisite.</p>
           )}
         </>
       ) : kind === 'parent' ? (
         <p className="sky-workstream-relationship-explanation">
           {other
             ? `“${target.source.title}” forms part of “${other.title}”.`
-            : 'Choose the larger workstream this work belongs to.'}
+            : 'Choose the larger project this work belongs to.'}
         </p>
       ) : (
         <Textarea
@@ -166,7 +164,7 @@ export function WorkstreamRelationshipEditor({
       {other && (
         <div className="sky-workstream-relationship-links">
           <Button variant="primary-quiet" size="sm" onClick={() => onOpen(target.source.id)}>
-            Open this workstream ↗
+            Open this project ↗
           </Button>
           <Button variant="primary-quiet" size="sm" onClick={() => onOpen(other.id)}>
             Open related work ↗

@@ -74,7 +74,7 @@ export function ActionCompletionEditor({
                 />
               ))}
               {!item.sources.length && (
-                <p className="sky-workstream-hint">You can add supporting sources in the workstream’s details.</p>
+                <p className="sky-workstream-hint">You can add supporting sources in the project’s details.</p>
               )}
             </div>
             <p className="sky-workstream-hint">

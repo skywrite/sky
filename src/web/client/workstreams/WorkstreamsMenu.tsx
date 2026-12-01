@@ -47,6 +47,7 @@ export function WorkstreamsMenu({
   onRelate,
   color,
   onColor,
+  canDelete = true,
   busy = false,
 }: {
   target: WorkstreamMenuTarget | null
@@ -56,6 +57,8 @@ export function WorkstreamsMenu({
   onRelate: (id: string) => void
   color?: WorkstreamColor
   onColor: (id: string, color: WorkstreamColor) => void
+  /** A project that is a folder in the notebook is removed there, not here. */
+  canDelete?: boolean
   busy?: boolean
 }) {
   const phone = useMediaQuery('(max-width: 900px)') ?? false
@@ -126,7 +129,7 @@ export function WorkstreamsMenu({
       >
         <div className="sky-workstream-menu-actions">
           <Button variant="secondary" fullWidth disabled={busy} onClick={() => choose(onOpen)}>
-            Open workstream
+            Open project
           </Button>
           <Button variant="secondary" fullWidth disabled={busy} onClick={() => choose(onRelate)}>
             Relate to…
@@ -135,9 +138,11 @@ export function WorkstreamsMenu({
             <span>Color</span>
             <WorkstreamColorPicker color={color} onChange={chooseColor} disabled={busy} />
           </div>
-          <Button variant="danger-quiet" fullWidth disabled={busy} onClick={() => choose(onDelete)}>
-            Delete workstream
-          </Button>
+          {canDelete && (
+            <Button variant="danger-quiet" fullWidth disabled={busy} onClick={() => choose(onDelete)}>
+              Delete project
+            </Button>
+          )}
         </div>
       </Drawer>
     )
@@ -171,10 +176,10 @@ export function WorkstreamsMenu({
             }}
           />
         </Menu.Target>
-        <Menu.Dropdown ref={attachDropdown} aria-label={`Workstream menu for ${target.title}`}>
+        <Menu.Dropdown ref={attachDropdown} aria-label={`Project menu for ${target.title}`}>
           <Menu.Label className="sky-workstream-menu-title">{target.title}</Menu.Label>
           <Menu.Item disabled={busy} onClick={() => choose(onOpen)}>
-            Open workstream
+            Open project
           </Menu.Item>
           <Menu.Item disabled={busy} onClick={() => choose(onRelate)}>
             Relate to…
@@ -182,10 +187,14 @@ export function WorkstreamsMenu({
           <Menu.Divider />
           <Menu.Label>Color</Menu.Label>
           <WorkstreamColorPicker color={color} onChange={chooseColor} disabled={busy} inMenu />
-          <Menu.Divider />
-          <Menu.Item className="sky-workstream-menu-delete" disabled={busy} onClick={() => choose(onDelete)}>
-            Delete workstream
-          </Menu.Item>
+          {canDelete && (
+            <>
+              <Menu.Divider />
+              <Menu.Item className="sky-workstream-menu-delete" disabled={busy} onClick={() => choose(onDelete)}>
+                Delete project
+              </Menu.Item>
+            </>
+          )}
         </Menu.Dropdown>
       </Menu>
     </Portal>

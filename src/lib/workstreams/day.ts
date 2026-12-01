@@ -18,8 +18,7 @@ export function workstreamDayReference(raw: string): { workstreamId: string; act
 
 function activityOf(record: WorkstreamRecord, activityId: string): Activity {
   const activity = record.activities.find((item) => item.id === activityId)
-  if (!activity)
-    throw new WorkstreamError('The linked activity is missing. Open its workstream to repair the link.', 404)
+  if (!activity) throw new WorkstreamError('The linked activity is missing. Open its project to repair the link.', 404)
   return activity
 }
 
@@ -46,12 +45,11 @@ export async function planWorkstreamDay(
 ): Promise<WorkstreamRecord> {
   const date = checkedDay(day)
   let record = await options.store.get(id)
-  if (!record) throw new WorkstreamError('No such workstream.', 404)
+  if (!record) throw new WorkstreamError('No such project.', 404)
   let activity = activityOf(record, activityId)
   const previous = activity.participation.find((entry) => entry.day === day)
   if (!previous || previous.removed) {
-    if (record.revision !== revision)
-      throw new WorkstreamError('The workstream changed. Reload before planning it.', 409)
+    if (record.revision !== revision) throw new WorkstreamError('The project changed. Reload before planning it.', 409)
     const now = (options.now ?? stamp)()
     const entry = { day, title: activity.title, state: activity.state, operationId: randomUUID(), removed: false }
     const next = { ...activity, participation: [...activity.participation.filter((part) => part.day !== day), entry] }
@@ -113,17 +111,14 @@ export async function updateWorkstreamDay(
   if (!ref) return false
   checkedDay(input.day)
   const record = await options.store.get(ref.workstreamId)
-  if (!record) throw new WorkstreamError('The linked workstream is missing. Its day history is preserved.', 404)
+  if (!record) throw new WorkstreamError('The linked project is missing. Its day history is preserved.', 404)
   const activity = activityOf(record, ref.activityId)
   const participation = activity.participation.find((part) => part.day === input.day)
   if (!participation)
-    throw new WorkstreamError(
-      'This day reference has no recorded participation. Plan it from the workstream first.',
-      409,
-    )
+    throw new WorkstreamError('This day reference has no recorded participation. Plan it from the project first.', 409)
   if (activity.subworkstreamId && (input.action === 'done' || input.action === 'reopen')) {
     throw new WorkstreamError(
-      'Open the sub-workstream to update its outcome. This day entry is a reference to that work.',
+      'Open the sub-project to update its outcome. This day entry is a reference to that work.',
       409,
     )
   }
@@ -222,13 +217,13 @@ export async function resolveWorkstreamDayItems<T extends LinkedDayItem>(
     try {
       if (!records.has(ref.workstreamId)) records.set(ref.workstreamId, await store.get(ref.workstreamId))
       const record = records.get(ref.workstreamId)
-      if (!record) throw new Error('Linked workstream unavailable')
+      if (!record) throw new Error('Linked project unavailable')
       const activity = activityOf(record, ref.activityId)
       const participation = activity.participation.find((part) => part.day === day)
       if (participation?.removed) continue
       if (activity.subworkstreamId) {
         const child = await store.get(activity.subworkstreamId)
-        if (!child) throw new Error('Linked sub-workstream unavailable')
+        if (!child) throw new Error('Linked sub-project unavailable')
         const title = day === currentDay ? child.title : (participation?.title ?? item.text)
         result.push({
           ...item,
@@ -239,7 +234,7 @@ export async function resolveWorkstreamDayItems<T extends LinkedDayItem>(
               : participation
                 ? participation.state === 'done'
                 : item.done,
-          link: { title, path: `/workstreams/${child.id}` },
+          link: { title, path: `/projects/${child.id}` },
           workstream: { id: record.id, activityId: activity.id, kind: 'subworkstream' },
         })
         continue
@@ -251,7 +246,7 @@ export async function resolveWorkstreamDayItems<T extends LinkedDayItem>(
         ...item,
         text: title,
         done,
-        link: { title, path: `/workstreams/${record.id}?activity=${activity.id}` },
+        link: { title, path: `/projects/${record.id}?activity=${activity.id}` },
         workstream: { id: record.id, activityId: activity.id, kind: activity.kind },
       })
     } catch (error) {

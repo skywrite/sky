@@ -122,7 +122,7 @@ export function OutboxRail({
                 variant="secondary"
                 onClick={() =>
                   navigate(
-                    `/workstreams/${encodeURIComponent(link.workstreamId)}${
+                    `/projects/${encodeURIComponent(link.workstreamId)}${
                       link.activityId ? `?activity=${encodeURIComponent(link.activityId)}` : ''
                     }`,
                   )

@@ -73,11 +73,11 @@ export function createReviewRoutes(options: Options) {
           title: item.text,
           detail: item.list,
           address: { list: item.list, raw: item.raw, occurrence: item.occurrence, revision: item.revision },
-          href: item.workstream ? `/workstreams/${encodeURIComponent(item.workstream.id)}` : `/${ymd}?view=record`,
+          href: item.workstream ? `/projects/${encodeURIComponent(item.workstream.id)}` : `/${ymd}?view=record`,
           blocked: summaryBlocksEdits
             ? 'This day has a saved summary. Remove its summary to finish or bring tasks forward again.'
             : item.workstream
-              ? 'Finish or schedule this activity from its workstream.'
+              ? 'Finish or schedule this activity from its project.'
               : undefined,
         })
       }

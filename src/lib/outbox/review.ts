@@ -31,7 +31,7 @@ export class OutboxReview {
 
   private async contextFresh(item: OutboxRecord): Promise<void> {
     if (!item.workstreams?.length) return
-    if (!this.currentContext) throw new OutboxError('Workstream context could not be checked. Reload first.', 409)
+    if (!this.currentContext) throw new OutboxError('Project context could not be checked. Reload first.', 409)
     const links = await this.currentContext(item.workstreams)
     if (links.some((link, index) => link.contextVersion !== item.workstreams![index]?.contextVersion)) {
       await this.store.put({ ...item, workstreams: links, stale: true, updated: this.now() }, item.revision)

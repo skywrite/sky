@@ -74,15 +74,12 @@ export class WorkstreamStore {
   private async read(file: string): Promise<WorkstreamRecord> {
     await workstreamFile(this.contentRoot, file)
     const text = await readOptional(file)
-    if (text === undefined) throw new WorkstreamError('This workstream could not be found.', 404)
+    if (text === undefined) throw new WorkstreamError('This project could not be found.', 404)
     const doc = Document.fromMarkdown(text)
-    if (doc.yamlError) throw new WorkstreamError('This workstream has invalid YAML frontmatter.')
+    if (doc.yamlError) throw new WorkstreamError('This project has invalid YAML frontmatter.')
     const parsed = WorkstreamSchema.parse({ ...doc.yaml, notes: doc.markdown })
     if (new Set(parsed.activities.map((activity) => activity.id)).size !== parsed.activities.length)
-      throw new WorkstreamError(
-        'This workstream has duplicate activity identities. Repair them before continuing.',
-        409,
-      )
+      throw new WorkstreamError('This project has duplicate activity identities. Repair them before continuing.', 409)
     // Tombstones retain their last projection. Removed work must remain discoverable even if a linked decision later moves.
     const { work, digest } = parsed.deletion
       ? { work: parsed, digest: '' }
@@ -115,12 +112,12 @@ export class WorkstreamStore {
     for (const item of items.filter((item) => duplicate.has(item.id)))
       errors.push({
         path: item.path,
-        message: `Duplicate workstream identity: ${item.id}. Give the copied workstream a new id.`,
+        message: `Duplicate project identity: ${item.id}. Give the copied project a new id.`,
       })
     for (const item of items.filter((item) => duplicateOperations.has(item.creationOperationId ?? '')))
       errors.push({
         path: item.path,
-        message: `Duplicate workstream creation operation: ${item.creationOperationId}. Repair the copied record before retrying.`,
+        message: `Duplicate project creation operation: ${item.creationOperationId}. Repair the copied record before retrying.`,
       })
     return {
       items: items.filter((item) => !duplicate.has(item.id)).sort((a, b) => b.updated.localeCompare(a.updated)),
@@ -157,11 +154,11 @@ export class WorkstreamStore {
   }
 
   private async getAny(id: string): Promise<WorkstreamRecord | null> {
-    if (!Id.safeParse(id).success) throw new WorkstreamError('Invalid workstream identity.', 404)
+    if (!Id.safeParse(id).success) throw new WorkstreamError('Invalid project identity.', 404)
     const report = await this.records()
-    if (report.errors.some((error) => error.message.includes(`Duplicate workstream identity: ${id}.`)))
+    if (report.errors.some((error) => error.message.includes(`Duplicate project identity: ${id}.`)))
       throw new WorkstreamError(
-        'More than one file has this workstream identity. Repair the duplicate before continuing.',
+        'More than one file has this project identity. Repair the duplicate before continuing.',
         409,
       )
     return report.items.find((item) => item.id === id) ?? null
@@ -182,19 +179,19 @@ export class WorkstreamStore {
       )
     )
       throw new WorkstreamError(
-        'The workstream created by this request was permanently deleted. Start a new request.',
+        'The project created by this request was permanently deleted. Start a new request.',
         409,
       )
     const report = await this.records()
-    if (report.errors.some((error) => error.message.includes(`Duplicate workstream creation operation: ${key}.`)))
+    if (report.errors.some((error) => error.message.includes(`Duplicate project creation operation: ${key}.`)))
       throw new WorkstreamError(
-        'More than one workstream records this creation. Repair the duplicate before retrying.',
+        'More than one project records this creation. Repair the duplicate before retrying.',
         409,
       )
     const work = report.items.find((item) => item.creationOperationId === key)
     if (work?.deletion)
       throw new WorkstreamError(
-        'The workstream created by this request was deleted. Restore it instead of retrying creation.',
+        'The project created by this request was deleted. Restore it instead of retrying creation.',
         409,
       )
     return work ?? null
@@ -228,16 +225,16 @@ export class WorkstreamStore {
     all.set(work.id, work)
     if (work.parentId) {
       if ((all.get(work.parentId)?.deletion || purged.has(work.parentId)) && previous?.parentId !== work.parentId)
-        throw new WorkstreamError('Restore that workstream before adding work beneath it.')
+        throw new WorkstreamError('Restore that project before adding work beneath it.')
       const seen = new Set([work.id])
       let parent: string | undefined = work.parentId
       while (parent) {
         if (seen.has(parent))
-          throw new WorkstreamError('A workstream cannot contain itself, even through another workstream.')
+          throw new WorkstreamError('A project cannot contain itself, even through another project.')
         seen.add(parent)
         const ancestor = all.get(parent)
         if (!ancestor && purged.has(parent)) break
-        if (!ancestor) throw new WorkstreamError('The parent workstream could not be found.')
+        if (!ancestor) throw new WorkstreamError('The parent project could not be found.')
         parent = ancestor.parentId
       }
     }
@@ -246,9 +243,9 @@ export class WorkstreamStore {
         (all.get(relation.targetId)?.deletion || purged.has(relation.targetId)) &&
         !previous?.relations.some((entry) => entry.targetId === relation.targetId)
       )
-        throw new WorkstreamError('Restore that workstream before adding a relationship to it.')
+        throw new WorkstreamError('Restore that project before adding a relationship to it.')
       if (relation.targetId === work.id || (!all.has(relation.targetId) && !purged.has(relation.targetId)))
-        throw new WorkstreamError('Choose another existing workstream for this relationship.')
+        throw new WorkstreamError('Choose another existing project for this relationship.')
     }
     for (const activity of work.activities) {
       for (const dependency of activity.requires) {
@@ -260,7 +257,7 @@ export class WorkstreamStore {
         if (!dependency.result.trim() && (!prior || prior.result.trim()))
           throw new WorkstreamError('Describe the result this activity needs before adding a prerequisite.')
         if ((all.get(dependency.workstreamId)?.deletion || purged.has(dependency.workstreamId)) && !prior)
-          throw new WorkstreamError('Restore that workstream before adding it as a prerequisite.')
+          throw new WorkstreamError('Restore that project before adding it as a prerequisite.')
       }
     }
     for (const peer of peers) {
@@ -324,7 +321,7 @@ export class WorkstreamStore {
         const existing =
           purged.has(id) ||
           report.items.some((item) => item.id === id) ||
-          report.errors.some((error) => error.message.includes(`Duplicate workstream identity: ${id}.`))
+          report.errors.some((error) => error.message.includes(`Duplicate project identity: ${id}.`))
         let occupied = existing
         try {
           await lstat(path.join(this.dir, id))
@@ -335,7 +332,7 @@ export class WorkstreamStore {
         if (!occupied) break
         if (input.id)
           throw new WorkstreamError(
-            'This workstream identity or folder already exists. Choose another identity or restore deleted work.',
+            'This project identity or folder already exists. Choose another identity or restore deleted work.',
             409,
           )
         id = collidingWorkstreamId(base, collision)
@@ -361,10 +358,10 @@ export class WorkstreamStore {
       if (input.deletion !== undefined)
         throw new WorkstreamError('Use the delete or restore operation to change deletion state.')
       const current = await this.get(input.id)
-      if (!current) throw new WorkstreamError('The workstream could not be found.', 404)
+      if (!current) throw new WorkstreamError('The project could not be found.', 404)
       if (current.revision !== revision)
         throw new WorkstreamError(
-          'This workstream changed. Reload it before saving; your changes have not been applied.',
+          'This project changed. Reload it before saving; your changes have not been applied.',
           409,
         )
       const work = this.syncParticipation(
@@ -391,14 +388,14 @@ export class WorkstreamStore {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       const current = await this.getAny(id)
-      if (!current) throw new WorkstreamError('The workstream could not be found.', 404)
+      if (!current) throw new WorkstreamError('The project could not be found.', 404)
       if (current.deletion) {
         if (revision !== current.deletion.previousRevision && revision !== current.deletion.id)
-          throw new WorkstreamError('This workstream was deleted by a different change. Reload before continuing.', 409)
+          throw new WorkstreamError('This project was deleted by a different change. Reload before continuing.', 409)
         return { id, title: current.title, revision: current.deletion.id }
       }
       if (current.revision !== revision)
-        throw new WorkstreamError('This workstream changed. Reload it before deleting.', 409)
+        throw new WorkstreamError('This project changed. Reload it before deleting.', 409)
       const deletion = { id: randomUUID(), at: now, previousRevision: revision }
       // Revoke first: a failed tombstone write must not leave a previous execution grant active.
       await this.revokeForRemoval(current)
@@ -417,7 +414,7 @@ export class WorkstreamStore {
               actor: 'human',
               kind: 'deleted',
               operationId: `delete:${deletion.id}`,
-              summary: 'Deleted this workstream. Its records remain available for Undo.',
+              summary: 'Deleted this project. Its records remain available for Undo.',
             },
           ],
         },
@@ -431,16 +428,16 @@ export class WorkstreamStore {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       if ((await readWorkstreamPurges(this.contentRoot, this.dir)).some((entry) => entry.id === id))
-        throw new WorkstreamError('This workstream was permanently deleted and cannot be restored.', 409)
+        throw new WorkstreamError('This project was permanently deleted and cannot be restored.', 409)
       const current = await this.getAny(id)
-      if (!current) throw new WorkstreamError('The deleted workstream could not be found.', 404)
+      if (!current) throw new WorkstreamError('The deleted project could not be found.', 404)
       if (!current.deletion) {
         const latest = current.history.findLast((entry) => entry.kind === 'deleted' || entry.kind === 'restored')
         if (latest?.kind === 'restored' && latest.operationId === `restore:${revision}`) return current
         throw new WorkstreamError('This deletion is no longer current. Reload before restoring.', 409)
       }
       if (current.deletion.id !== revision)
-        throw new WorkstreamError('This workstream was deleted again. Use its latest Undo action.', 409)
+        throw new WorkstreamError('This project was deleted again. Use its latest Undo action.', 409)
       // Read current canonical decisions so edits made while hidden survive restoration.
       const { work } = await readDecisions(this.contentRoot, current)
       const restored = WorkstreamSchema.parse({
@@ -456,7 +453,7 @@ export class WorkstreamStore {
             actor: 'human',
             kind: 'restored',
             operationId: `restore:${revision}`,
-            summary: 'Restored this workstream. Ongoing Sky responsibility remains off.',
+            summary: 'Restored this project. Ongoing Sky responsibility remains off.',
           },
         ],
       })
@@ -485,7 +482,7 @@ export class WorkstreamStore {
               const peers = await this.records()
               if (peers.errors.length)
                 throw new WorkstreamError(
-                  'Repair the reported workstream file errors before permanent deletion so shared files can be checked.',
+                  'Repair the reported project file errors before permanent deletion so shared files can be checked.',
                   409,
                 )
               await finishWorkstreamPurge(
@@ -499,13 +496,13 @@ export class WorkstreamStore {
               return { id, revision }
             }
             const current = await this.getAny(id)
-            if (!current) throw new WorkstreamError('The deleted workstream could not be found.', 404)
+            if (!current) throw new WorkstreamError('The deleted project could not be found.', 404)
             if (!current.deletion || current.deletion.id !== revision)
               throw new WorkstreamError('This deletion is no longer current. Reload before permanently deleting.', 409)
             const peers = await this.records()
             if (peers.errors.length)
               throw new WorkstreamError(
-                'Repair the reported workstream file errors before permanent deletion so shared files can be checked.',
+                'Repair the reported project file errors before permanent deletion so shared files can be checked.',
                 409,
               )
             await this.revokeForRemoval(current)
@@ -577,9 +574,9 @@ export class WorkstreamStore {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       let current = await this.get(id)
-      if (!current) throw new WorkstreamError('The workstream could not be found.', 404)
+      if (!current) throw new WorkstreamError('The project could not be found.', 404)
       if (current.revision !== revision)
-        throw new WorkstreamError('The workstream changed. Reload before changing Sky’s responsibility.', 409)
+        throw new WorkstreamError('The project changed. Reload before changing Sky’s responsibility.', 409)
       const settings = SkySchema.parse(input)
       const previousGrant = await this.getGrant(id)
       if (decision) {
@@ -622,7 +619,7 @@ export class WorkstreamStore {
         if (!activity || activity.kind !== 'action' || activity.subworkstreamId)
           throw new WorkstreamError('Deliverable completion must refer to an existing action.')
         if (policy.requiredSourceIds.some((sourceId) => !current.sources.some((source) => source.id === sourceId)))
-          throw new WorkstreamError('Select existing workstream sources for deliverable verification.')
+          throw new WorkstreamError('Select existing project sources for deliverable verification.')
         if (
           !policy.activityTitle ||
           JSON.stringify(policy) !== JSON.stringify(previousGrant.actionPolicies[activityId])
@@ -640,13 +637,13 @@ export class WorkstreamStore {
         )
           policy.activityTitle = activity.title
         if (policy.requiredSourceIds.some((sourceId) => !current.sources.some((source) => source.id === sourceId)))
-          throw new WorkstreamError('Select existing workstream sources for decision evidence.')
+          throw new WorkstreamError('Select existing project sources for decision evidence.')
         if (
           policy.requiredStakeholderIds.some(
             (stakeholderId) => !current.stakeholders.some((person) => person.id === stakeholderId),
           )
         )
-          throw new WorkstreamError('Select existing workstream stakeholders for decision input.')
+          throw new WorkstreamError('Select existing project stakeholders for decision input.')
         if (
           policy.requiredAssumptionIds.some(
             (assumptionId) => !activity.decisionAssumptions?.some((assumption) => assumption.id === assumptionId),
@@ -690,9 +687,9 @@ export class WorkstreamStore {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       if (next.deletion !== undefined)
-        throw new WorkstreamError('Sky cannot delete a workstream through an execution update.')
+        throw new WorkstreamError('Sky cannot delete a project through an execution update.')
       const current = await this.get(next.id)
-      if (!current) throw new WorkstreamError('This workstream could not be found.', 404)
+      if (!current) throw new WorkstreamError('This project could not be found.', 404)
       const grant = await this.getGrant(next.id)
       if (grant.revision !== expectedGrantRevision || (grant.mode === 'off' && !allowManual))
         throw new WorkstreamError('Sky’s responsibility changed while this work was being prepared.', 409)
@@ -700,7 +697,7 @@ export class WorkstreamStore {
         current.revision !== expectedRevision ||
         (current.state !== 'active' && !(allowManual && current.state === 'proposed'))
       )
-        throw new WorkstreamError('This workstream changed while Sky was preparing its next step.', 409)
+        throw new WorkstreamError('This project changed while Sky was preparing its next step.', 409)
       const work = this.syncParticipation(
         WorkstreamSchema.parse({ ...next, creationOperationId: current.creationOperationId }),
         current,
@@ -719,7 +716,7 @@ export class WorkstreamStore {
   private async saveRun(input: WorkstreamRun): Promise<void> {
     const run = RunSchema.parse(input)
     const work = await this.get(run.workstreamId)
-    if (!work) throw new WorkstreamError('The workstream could not be found.', 404)
+    if (!work) throw new WorkstreamError('The project could not be found.', 404)
     const file = await workstreamFile(
       this.contentRoot,
       path.join(this.contentRoot, path.dirname(work.path), 'runs', `${run.id}.md`),
@@ -755,7 +752,7 @@ export class WorkstreamStore {
   private async saveArtifact(id: string, value: Artifact, content: string): Promise<void> {
     const artifact = ArtifactSchema.parse(value)
     const work = await this.get(id)
-    if (!work) throw new WorkstreamError('The workstream could not be found.', 404)
+    if (!work) throw new WorkstreamError('The project could not be found.', 404)
     const file = await workstreamFile(
       this.contentRoot,
       path.join(this.contentRoot, path.dirname(work.path), 'artifacts', `${artifact.id}.md`),

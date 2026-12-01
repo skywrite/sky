@@ -8,6 +8,7 @@ import { captureWorkstream } from '#lib/workstreams/capture.ts'
 import { loadCaptureContext } from '#lib/workstreams/captureContext.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
+import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
 import { runWorkstream } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
@@ -40,6 +41,8 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
     now: workstreamNow,
     identityTime: workstreamIdentityTime,
     today: todayYmd,
+    syncProjects: (place) =>
+      syncNotebookProjects({ store, projectsDir: config.DIR_PROJECTS, now: workstreamNow, place }),
     automation: async () => {
       await store.initialize()
       const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [

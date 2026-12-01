@@ -36,7 +36,7 @@ export function createWorkstreamFileRoutes(
     relative === 'workstreams' || Boolean(relative?.startsWith('workstreams/'))
   const resolve = async (relative: string) => {
     if (relative.split('/').some((part) => !part || part.startsWith('.')) || relative.includes('\\'))
-      throw new WorkstreamError('Choose a workstream content path without hidden directories or traversal.', 403)
+      throw new WorkstreamError('Choose a project content path without hidden directories or traversal.', 403)
     await store.initialize()
     return workstreamFile(store.contentRoot, path.join(store.contentRoot, relative))
   }
@@ -46,7 +46,7 @@ export function createWorkstreamFileRoutes(
     if (error instanceof WorkstreamError) return c.json({ message: error.message }, error.status)
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR')
-      return c.json({ message: 'Workstream file not found.' }, 404)
+      return c.json({ message: 'Project file not found.' }, 404)
     return c.json({ message: error.message }, 500)
   })
 

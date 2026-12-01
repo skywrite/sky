@@ -1,5 +1,5 @@
 import { ActionIcon, Button, SegmentedControl, Select, TextInput } from '@mantine/core'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { WorkstreamColor } from '#lib/workstreams/colors.ts'
 import { defaultWorkstreamPosition } from '#lib/workstreams/layout.ts'
 import type {
@@ -56,6 +56,10 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
   const visibleDeletions = deleted.filter((receipt) => hiddenDeletions[receipt.id] !== receipt.revision)
   const primaryDeletion = visibleDeletions.find((receipt) => receipt.id === latestDeletionId) ?? visibleDeletions[0]
   const selected = report?.items.find((item) => item.id === id)
+  const selectedTitle = selected?.title
+  useEffect(() => {
+    document.title = selectedTitle ? `sky · ${selectedTitle}` : 'sky · Projects'
+  }, [selectedTitle])
   const openMenu = (target: WorkstreamMenuTarget) => {
     const item = report?.items.find((candidate) => candidate.id === target.workstreamId)
     if (!busy && item) setMenu({ target, item })
@@ -69,7 +73,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
         revision: item.revision,
       })
       setLatestDeletionId(item.id)
-      if (id === item.id) navigate('/workstreams')
+      if (id === item.id) navigate('/projects')
     })
   }
   const restoreWorkstream = (receipt: WorkstreamDeletionReceipt) =>
@@ -81,14 +85,14 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       setPerson(null)
       setFilter('all')
       setDeletedView(null)
-      navigate(`/workstreams/${encodeURIComponent(restored.id)}`)
+      navigate(`/projects/${encodeURIComponent(restored.id)}`)
       setNotice(`Restored “${restored.title}”. Ongoing Sky help is off.`)
     })
   const purgeWorkstream = (receipt: WorkstreamDeletionReceipt) =>
     void act(async () => {
       await workstreamRequest(`/${encodeURIComponent(receipt.id)}/purge`, 'POST', { revision: receipt.revision })
       setDeletedView(null)
-      if (id === receipt.id) navigate('/workstreams')
+      if (id === receipt.id) navigate('/projects')
     })
   const patch = (item: WorkstreamRecord, changes: Partial<Workstream>) => {
     const fields: Record<string, unknown> = { ...changes }
@@ -302,7 +306,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
     <main className="sky-main sky-workstreams" data-detail-open={!!selected}>
       <header className="sky-workstreams-header">
         <div>
-          <h1>Workstreams</h1>
+          <h1>Projects</h1>
           <span className="sky-workstreams-subtitle">See the whole picture. Move the work forward.</span>
         </div>
         <SegmentedControl
@@ -341,14 +345,14 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       {(report?.items.length ?? 0) > 0 && (
         <div className="sky-workstreams-toolbar">
           <TextInput
-            aria-label="Find a workstream"
-            placeholder="Find a workstream"
+            aria-label="Find a project"
+            placeholder="Find a project"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
             size="sm"
           />
           <Select
-            aria-label="Workstream status filter"
+            aria-label="Project status filter"
             value={filter}
             onChange={(value) => setFilter(value ?? 'active')}
             data={[
@@ -369,7 +373,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
             />
           )}
           <span className="sky-workstreams-count">
-            {visible.length} workstream{visible.length === 1 ? '' : 's'}
+            {visible.length} project{visible.length === 1 ? '' : 's'}
           </span>
           <WorkstreamsBrowse items={visible} navigate={navigate} onMenu={openMenu} busy={busy} />
         </div>
@@ -394,7 +398,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       {!!report?.errors.length && (
         <details className="sky-workstreams-alert">
           <summary>
-            {report.errors.length} workstream file{report.errors.length === 1 ? '' : 's'} could not be read
+            {report.errors.length} project file{report.errors.length === 1 ? '' : 's'} could not be read
           </summary>
           {report.errors.map((problem) => (
             <p key={problem.path}>
@@ -405,7 +409,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       )}
       <div className="sky-workstreams-body">
         {!report ? (
-          <div className="sky-workstreams-loading">Loading your workstreams…</div>
+          <div className="sky-workstreams-loading">Loading your projects…</div>
         ) : (
           <WorkstreamsCanvas
             items={canvasItems}
@@ -413,7 +417,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
             selected={relationshipEditor?.source.id ?? id}
             holdCamera={!!relationshipEditor}
             today={report.today}
-            onSelect={(workstreamId) => navigate(`/workstreams/${encodeURIComponent(workstreamId)}`)}
+            onSelect={(workstreamId) => navigate(`/projects/${encodeURIComponent(workstreamId)}`)}
             onMenu={openMenu}
             onRelate={relate}
             onInspectRelationship={inspectRelationship}
@@ -449,8 +453,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
               busy={busy}
               act={act}
               patch={patch}
-              onClose={() => navigate('/workstreams')}
-              onSelect={(workstreamId) => navigate(`/workstreams/${encodeURIComponent(workstreamId)}`)}
+              onClose={() => navigate('/projects')}
+              onSelect={(workstreamId) => navigate(`/projects/${encodeURIComponent(workstreamId)}`)}
               onSubstream={() => start(selected.id)}
               onMenu={openMenu}
               onRelate={relate}
@@ -463,8 +467,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
         )}
         {id && report && !selected && (
           <aside className="sky-workstream-detail">
-            <Button onClick={() => navigate('/workstreams')}>‹ All workstreams</Button>
-            <p>This workstream is unavailable.</p>
+            <Button onClick={() => navigate('/projects')}>‹ All projects</Button>
+            <p>This project is unavailable.</p>
           </aside>
         )}
       </div>
@@ -473,12 +477,13 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
         onClose={() => setMenu(null)}
         onOpen={(workstreamId) => {
           setMenu(null)
-          navigate(`/workstreams/${encodeURIComponent(workstreamId)}`)
+          navigate(`/projects/${encodeURIComponent(workstreamId)}`)
         }}
         onDelete={deleteWorkstream}
         onRelate={relate}
         color={menu ? report?.layout[menu.target.workstreamId]?.color : undefined}
         onColor={changeColor}
+        canDelete={!menu?.item.project}
         busy={busy}
       />
       <DeletedWorkDialog
@@ -501,7 +506,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
           onRemove={() => saveRelationship(null)}
           onOpen={(workstreamId) => {
             setRelationshipEditor(null)
-            navigate(`/workstreams/${encodeURIComponent(workstreamId)}`)
+            navigate(`/projects/${encodeURIComponent(workstreamId)}`)
           }}
         />
       )}
@@ -544,7 +549,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
           setPerson(null)
           setFilter('active')
           setCreating(false)
-          navigate(`/workstreams/${item.id}`)
+          navigate(`/projects/${item.id}`)
           if (item.sky.mode !== 'off') {
             setNotice('Sky is starting with the context you shared.')
             void workstreamRequest(`/${item.id}/run`, 'POST', {})

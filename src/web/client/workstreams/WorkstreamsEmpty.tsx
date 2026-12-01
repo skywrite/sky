@@ -26,7 +26,7 @@ export function WorkstreamsEmpty({
   if (hasWorkstreams)
     return (
       <div className="sky-workstreams-empty sky-workstreams-no-matches" data-canvas-control>
-        <h2>No matching workstreams</h2>
+        <h2>No matching projects</h2>
         <Button variant="secondary" onClick={onClearFilters} disabled={disabled}>
           Clear filters
         </Button>

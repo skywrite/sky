@@ -197,7 +197,7 @@ the ask, every request, linked work, and voice questions.
 
 ## Today and date navigation
 
-Today is a primary sidebar destination above Chat, Outbox, and Workstreams. It
+Today is a primary sidebar destination above Chat, Outbox, and Projects. It
 always opens the notebook's current day at `/`. Tomorrow, recent days, This week,
 and Next week appear beneath it only on day, week, streaks, and day-files pages.
 Tomorrow shares the indented date group with Yesterday and the other dates.

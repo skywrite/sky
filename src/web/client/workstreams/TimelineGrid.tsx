@@ -37,7 +37,7 @@ export function TimelineGrid({
         <span>Today</span>
       </div>
       <div className="sky-workstreams-label-column" style={{ left: laneLeft, height }}>
-        <span>Workstreams</span>
+        <span>Projects</span>
       </div>
     </>
   )

@@ -5,7 +5,7 @@ import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
 import type { WorkstreamRun } from '#lib/workstreams/types.ts'
 
 const params = {
-  id: Arg.string('The workstream identity'),
+  id: Arg.string('The project identity'),
   request: Flag.string('A specific piece of work or question to address', { optional: true }),
 }
 type Params = InferParams<typeof params>
@@ -19,7 +19,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsRun extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:run',
-    description: 'Have Sky review one entrusted workstream and prepare useful local work within its responsibility.',
+    description: 'Have Sky review one entrusted project and prepare useful local work within its responsibility.',
     usage: ['sky workstreams:run <id>'],
     params,
   }

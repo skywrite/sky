@@ -136,7 +136,7 @@ export function createReportDelivery(options: ReportDeliveryOptions) {
     path.join(store.stateDir, 'permissions', `report-${Id.parse(id)}-${Id.parse(policy)}.json`)
   const required = async (id: string) => {
     const work = await store.get(id)
-    if (!work) throw new WorkstreamError('This workstream could not be found.', 404)
+    if (!work) throw new WorkstreamError('This project could not be found.', 404)
     return work
   }
   const policyOf = (work: WorkstreamRecord, id: string) => {
@@ -387,7 +387,7 @@ export function createReportDelivery(options: ReportDeliveryOptions) {
     if (record.target?.medium === 'email') throw new ReportSendRejectedError(EMAIL_DRAFT_ONLY)
     const work = await required(record.workstreamId)
     if (work.state !== 'active')
-      throw new ReportSendRejectedError('Delivery is stopped while this workstream is not active.')
+      throw new ReportSendRejectedError('Delivery is stopped while this project is not active.')
     const policy = policyOf(work, record.reportingId)
     if (policy.medium === 'email') throw new ReportSendRejectedError(EMAIL_DRAFT_ONLY)
     if (policyVersion(policy) !== record.policyVersion)

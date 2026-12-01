@@ -68,6 +68,7 @@ export function WorkstreamDetail({
 }: Props) {
   const [editor, setEditor] = useState<Editor>(null)
   const [editBase, setEditBase] = useState(item)
+  const folder = item.project ? item.projectFolder : undefined
   const [activityEdit, setActivityEdit] = useState<Activity | null>(null)
   const [resolution, setResolution] = useState<Activity | null>(null)
   const [communication, setCommunication] = useState<Activity | null>(null)
@@ -149,7 +150,7 @@ export function WorkstreamDetail({
         setRequest('')
         setSavedRequest('')
         contextOperation.current = null
-        notice('Note saved to this workstream.')
+        notice('Note saved to this project.')
         return
       }
       const run = await workstreamRequest<WorkstreamRun>(`/${item.id}/run`, 'POST', {
@@ -157,10 +158,10 @@ export function WorkstreamDetail({
       })
       notice(
         run.status === 'running'
-          ? 'Sky has started reviewing this workstream.'
+          ? 'Sky has started reviewing this project.'
           : run.status === 'failed'
             ? (run.error ?? 'Sky could not finish this review.')
-            : run.summary || 'Sky finished reviewing this workstream.',
+            : run.summary || 'Sky finished reviewing this project.',
       )
       if (run.status !== 'failed') {
         setRequest('')
@@ -171,7 +172,7 @@ export function WorkstreamDetail({
   const today = (activity: Activity) =>
     void act(async () => {
       await workstreamRequest(`/${item.id}/activities/${activity.id}/today`, 'POST', { revision: item.revision })
-      notice('Added to Today. Changes there stay connected to this workstream.')
+      notice('Added to Today. Changes there stay connected to this project.')
     })
   const promote = (activity: Activity) =>
     void act(async () => {
@@ -257,7 +258,7 @@ export function WorkstreamDetail({
           keepMounted={false}
           className="sky-workstream-brief-tabs"
         >
-          <Tabs.List aria-label="Workstream views" className="sky-workstream-brief-tab-list">
+          <Tabs.List aria-label="Project views" className="sky-workstream-brief-tab-list">
             <Tabs.Tab value="brief">Brief</Tabs.Tab>
             <Tabs.Tab value="work">
               Work{' '}
@@ -289,7 +290,11 @@ export function WorkstreamDetail({
               <DetailsTab />
             </Tabs.Panel>
             <footer className="sky-workstream-footer">
-              <a href={fileHref(item.path)}>Open workstream file ↗</a>
+              {folder ? (
+                <a href={fileHref(folder)}>Open project folder ↗</a>
+              ) : (
+                <a href={fileHref(item.path)}>Open project file ↗</a>
+              )}
               <Button size="xs" onClick={() => navigate('/')}>
                 Today
               </Button>
@@ -472,13 +477,13 @@ function DetailHeader({
             ↳ {parent.title}
           </button>
         ) : (
-          <span className="sky-workstreams-eyebrow">Workstream</span>
+          <span className="sky-workstreams-eyebrow">Project</span>
         )}
         <h2>{item.title}</h2>
       </div>
       <div className="sky-workstream-header-actions">
         <WorkstreamMenuButton workstreamId={item.id} title={item.title} onMenu={onMenu} disabled={busy} />
-        <ActionIcon aria-label="Close workstream" onClick={onClose}>
+        <ActionIcon aria-label="Close project" onClick={onClose}>
           ×
         </ActionIcon>
       </div>
@@ -513,7 +518,7 @@ function ResolutionDialog({
         {resolution?.recommendation && <p>{resolution.recommendation}</p>}
         <Textarea
           label={resolution?.kind === 'decision' ? 'What did you decide?' : 'What happened?'}
-          description="This result becomes part of the workstream’s understanding."
+          description="This result becomes part of the project’s understanding."
           autosize
           minRows={4}
           value={result}

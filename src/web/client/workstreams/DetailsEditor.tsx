@@ -289,7 +289,7 @@ export function DetailsEditor({
                 <div className="sky-workstream-source-permissions">
                   <strong>Sources this audience may see</strong>
                   <Checkbox
-                    label="Include this workstream · Sensitive"
+                    label="Include this project · Sensitive"
                     description="Its outcome, progress, decisions, and working notes. The brief may contain mixed private context."
                     checked={sources.some(
                       (source) => source.path === item.path && report.permittedSourceIds.includes(source.id),
@@ -306,7 +306,7 @@ export function DetailsEditor({
                         : SourceSchema.parse({
                             id: crypto.randomUUID(),
                             path: item.path,
-                            label: 'This workstream',
+                            label: 'This project',
                             sensitive: true,
                           })
                       setSources(

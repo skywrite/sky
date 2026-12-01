@@ -12,7 +12,7 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class WorkstreamsSetup extends Command {
   static override description: CommandDescription = {
     name: 'workstreams:setup',
-    description: 'Enable scheduled reviews for workstreams explicitly entrusted to Sky.',
+    description: 'Enable scheduled reviews for projects explicitly entrusted to Sky.',
     usage: ['sky workstreams:setup'],
   }
 
@@ -21,8 +21,8 @@ export default class WorkstreamsSetup extends Command {
     await store.initialize()
     const result = await setupWorkstreams(context.config.DIR_AUTOMATIONS, store.stateDir, context.systemNow.date)
     const message = result.created
-      ? 'Workstream reviews enabled. Each workstream still needs its own Sky responsibility.'
-      : 'Workstreams already has an automation. Its schedule and status were preserved.'
+      ? 'Project reviews enabled. Each project still needs its own Sky responsibility.'
+      : 'Projects already has an automation. Its schedule and status were preserved.'
     context.output.log(message)
     return CommandResult.success(result, message)
   }

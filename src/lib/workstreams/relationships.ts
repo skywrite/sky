@@ -35,7 +35,7 @@ export function acceptRelationship(
   // Earlier Sky runs retained the kind only as a reason prefix. Do not turn those prerequisites into related work.
   const legacy = /^(related|contributes|part-of|prerequisite|child):\s*/.exec(proposal.reason)
   if (!override && !proposal.relationKind && legacy?.[1] === 'child')
-    throw new WorkstreamError('Choose which workstream is part of the other before accepting this relationship.')
+    throw new WorkstreamError('Choose which project is part of the other before accepting this relationship.')
   const relation = RelationshipEditSchema.parse(
     override ?? {
       kind: proposal.relationKind ?? legacy?.[1] ?? 'related',

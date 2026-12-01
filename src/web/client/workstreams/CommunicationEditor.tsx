@@ -24,7 +24,7 @@ export function CommunicationEditor({
   return (
     <Modal opened onClose={onClose} title="Prepare a message in Outbox" size="lg">
       <div className="sky-workstream-edit">
-        <p>Prepare the communication with its workstream context. Review and placement happen in Outbox.</p>
+        <p>Prepare the communication with its project context. Review and placement happen in Outbox.</p>
         <TextInput label="Title" value={title} onChange={(event) => setTitle(event.currentTarget.value)} />
         <div className="sky-workstream-form-grid">
           <Select

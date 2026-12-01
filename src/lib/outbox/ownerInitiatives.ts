@@ -42,6 +42,8 @@ export async function loadOwnerInitiatives(config: {
         const ref = `workstreams/${doc.yaml.id}`
         initiatives.delete(ref)
         if (doc.yaml.deletion || (doc.yaml.state ?? 'active') !== 'active') continue
+        // The work behind a notebook project repeats that project's overview, which is already listed.
+        if (typeof doc.yaml.project === 'string') continue
         initiatives.set(ref, {
           ref,
           title: String(doc.yaml.title ?? ''),

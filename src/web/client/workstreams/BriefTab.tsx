@@ -176,7 +176,7 @@ export function BriefTab({
         )}
         <div className="sky-workstream-brief-actions">
           <Button variant="primary" size="sm" disabled={busy || !!currentRun} onClick={() => onReview()}>
-            {request.trim() ? 'Send to Sky' : 'Review this workstream'}
+            {request.trim() ? 'Send to Sky' : 'Review this project'}
           </Button>
           <Button size="sm" disabled={busy || !request.trim()} onClick={() => onReview(true)}>
             Save note only

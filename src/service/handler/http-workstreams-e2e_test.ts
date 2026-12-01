@@ -21,7 +21,7 @@ const NOW = '2025-03-15 12:00'
 
 test(
   {
-    name: 'workstreams main app carries an objective through a decision, real local work, Today and Outbox',
+    name: 'projects main app carries an objective through a decision, real local work, Today and Outbox',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
@@ -131,7 +131,7 @@ test(
           setup: async () => ({}),
           automation: async () => null,
           draft: async () => {
-            throw new Error('The capture UI must not request a full workstream draft.')
+            throw new Error('The capture UI must not request a full project draft.')
           },
           capture: async (request) => {
             captureRequests.push(request)
@@ -193,11 +193,11 @@ test(
       })
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await page.goto(`${origin}/workstreams`)
+      await page.goto(`${origin}/projects`)
       const intention = 'Get the Atlas pilot going over the next few weeks.'
       await page.getByRole('textbox', { name: 'What do you want to get done?', exact: true }).fill(intention)
       await page.getByRole('textbox', { name: 'What do you want to get done?', exact: true }).press('Enter')
-      await page.getByRole('button', { name: 'Start workstream', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Start project', exact: true }).waitFor()
       assert({
         given: 'an intention whose timing and starting point are already understood',
         should: 'show a compact starting point and wait for explicit creation without a planning form',
@@ -210,7 +210,7 @@ test(
         ],
         expected: [[{ intent: intention, answers: [] }], 0, 0, 0, true],
       })
-      await page.getByRole('button', { name: 'Start workstream', exact: true }).click()
+      await page.getByRole('button', { name: 'Start project', exact: true }).click()
       await page.locator('.sky-workstream-detail').waitFor()
       await page.getByText('Pilot scope outline', { exact: true }).waitFor()
       const item = (await store.list())[0]!
@@ -251,7 +251,7 @@ test(
         expected: [intention, intention, 'Timing: A few weeks', 0, 2, 1, 1],
       })
       assert({
-        given: 'a workstream opened from the canvas',
+        given: 'a project opened from the canvas',
         should: 'start with its short brief and keep the complete work and details secondary',
         actual: [
           await page.getByRole('tab', { name: 'Brief', exact: true }).getAttribute('aria-selected'),
@@ -275,7 +275,7 @@ test(
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
       let current = (await store.get(item.id))!
       assert({
-        given: 'the same decision planned in Today and resolved from its workstream',
+        given: 'the same decision planned in Today and resolved from its project',
         should: 'record one canonical decision and update the day snapshot',
         actual: [
           current.activities.find((activity) => activity.id === decision.id)!.result,
@@ -308,7 +308,7 @@ test(
       })
       await page.getByRole('tab', { name: 'Brief', exact: true }).click()
 
-      await page.getByRole('button', { name: 'Close workstream', exact: true }).click()
+      await page.getByRole('button', { name: 'Close project', exact: true }).click()
       const card = page.locator(`[data-workstream="${item.id}"]`).first()
       const box = (await card.boundingBox())!
       await page.mouse.move(box.x + 100, box.y + 50)
@@ -321,7 +321,7 @@ test(
       }, item.id)
       const afterMove = (await store.get(item.id))!
       assert({
-        given: 'a workstream card dragged on Map',
+        given: 'a project card dragged on Map',
         should: 'preserve the work revision',
         actual: afterMove.revision,
         expected: current.revision,
@@ -378,11 +378,20 @@ test(
         ],
         expected: ['needs_review', null, queued.id, 2],
       })
+      // A link saved in a day file before workstreams became projects still opens the project.
       await page.goto(`${origin}/workstreams/${item.id}`)
+      await page.waitForURL(`${origin}/projects/${item.id}`)
       await page.locator('.sky-workstream-detail').waitFor()
+      await page.waitForFunction((title) => document.title === title, `sky · ${item.title}`)
+      assert({
+        given: 'the address older day-file links use',
+        should: 'open the same project at its current address and name it in the tab',
+        actual: [page.url(), await page.title()],
+        expected: [`${origin}/projects/${item.id}`, `sky · ${item.title}`],
+      })
       await composer.fill('The next discussion is scheduled; no preparation is needed yet.')
       await page.getByRole('button', { name: 'Save note only', exact: true }).click()
-      await page.getByText('Note saved to this workstream.', { exact: true }).waitFor()
+      await page.getByText('Note saved to this project.', { exact: true }).waitFor()
       await page.getByRole('tab', { name: 'Work', exact: false }).click()
       await page.getByRole('heading', { name: 'Actions & follow-through', exact: true }).waitFor()
       await page.getByRole('tab', { name: 'Details', exact: true }).click()
@@ -394,7 +403,7 @@ test(
         .getByText('The next discussion is scheduled; no preparation is needed yet.', { exact: true })
         .waitFor()
       assert({
-        given: 'Save note only and the secondary workstream views',
+        given: 'Save note only and the secondary project views',
         should: 'preserve the note and access to the complete work without starting another Sky run',
         actual: calls,
         expected: 2,

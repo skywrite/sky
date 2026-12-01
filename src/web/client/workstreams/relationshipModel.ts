@@ -74,7 +74,7 @@ export function relationshipChanges(
   previous?: CanvasRelationship,
 ): Partial<Workstream> {
   if ((next && next.fromId !== source.id) || (previous && previous.fromId !== source.id))
-    throw new Error('Open the workstream that owns this relationship.')
+    throw new Error('Open the project that owns this relationship.')
   const changes: Partial<Workstream> = {}
   if (previous) {
     if (previous.kind === 'parent') {
@@ -93,7 +93,7 @@ export function relationshipChanges(
     } else changes.relations = source.relations.filter((entry) => entry.targetId !== previous.toId)
   }
   if (!next) return changes
-  if (next.fromId === next.toId) throw new Error('Choose a different workstream.')
+  if (next.fromId === next.toId) throw new Error('Choose a different project.')
   if (next.kind === 'parent') changes.parentId = next.toId
   else if (next.kind === 'prerequisite') {
     if (!next.activityId || !next.requiredActivityId || !next.reason.trim())
