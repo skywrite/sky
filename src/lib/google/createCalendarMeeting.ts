@@ -6,7 +6,7 @@ import { getEvent, listEvents, type CalendarEvent } from '#lib/google/calendar.t
 import type { GoogleClient } from '#lib/google/client.ts'
 import { calendarInstant, calendarNow, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { GoogleBrowserSignInRequired, googleBrowserSignInMessage } from './browserSignIn.ts'
-import { addCalendarGuest, calendarGuestEmails } from './calendarGuests.ts'
+import { addCalendarGuest, verifyCalendarGuests } from './calendarGuests.ts'
 import { calendarRecurrenceMatches, calendarRepeatSummaryMatches } from './calendarRecurrence.ts'
 import { prepareCalendarRecurrence } from './calendarRecurrenceEditor.ts'
 
@@ -156,12 +156,13 @@ export async function prepareCalendarMeeting(page: Page, meeting: CalendarMeetin
   ) {
     throw new Error('Calendar did not keep the agenda. Nothing was saved.')
   }
-  for (const guest of meeting.guests) await addCalendarGuest(page, guest.email)
-  const guests = await calendarGuestEmails(page)
-  const actual = [...new Set(guests)].filter((email) => email !== meeting.account.toLowerCase()).sort()
-  const expected = meeting.guests.map((guest) => guest.email.toLowerCase()).sort()
-  if (JSON.stringify(actual) !== JSON.stringify(expected))
-    throw new Error('Calendar did not keep the exact guest list. Nothing was saved.')
+  const organizers = [meeting.account, meeting.calendarId]
+  for (const guest of meeting.guests) await addCalendarGuest(page, guest.email, organizers)
+  await verifyCalendarGuests(
+    page,
+    meeting.guests.map((guest) => guest.email),
+    organizers,
+  )
   if (conference === 'none') {
     // Adding guests can trigger Google's automatic conferencing even when none was requested.
     const remove = page.getByRole('button', { name: /remove.*(conferenc|Google Meet|Zoom)/i })
@@ -291,6 +292,11 @@ export async function createCalendarMeeting(
     await hooks.beforeSave()
     if (calendarInstant(meeting.start) <= calendarInstant(instantNow()))
       throw new Error('This meeting time has passed. Choose a future time.')
+    await verifyCalendarGuests(
+      page,
+      meeting.guests.map((guest) => guest.email),
+      [meeting.account, meeting.calendarId],
+    )
     await hooks.saving()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     return await finishCalendarInvitation(

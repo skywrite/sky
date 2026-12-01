@@ -6,7 +6,7 @@ import { meetingInterval } from '#lib/calendarScheduler/validation.ts'
 import { calendarInstant, calendarLocal, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { withGoogleBrowser } from './browserSession.ts'
 import { GoogleBrowserSignInRequired, googleBrowserSignInMessage } from './browserSignIn.ts'
-import { addCalendarGuest, calendarGuestEmails, calendarGuestRow } from './calendarGuests.ts'
+import { addCalendarGuest, calendarGuestRow, verifyCalendarGuests } from './calendarGuests.ts'
 import { formDate, formTime, zoomMeetingUrl } from './createCalendarMeeting.ts'
 
 const emails = (guests: { email: string }[]) => [...new Set(guests.map((guest) => guest.email.toLowerCase()))].sort()
@@ -74,11 +74,11 @@ async function readTiming(page: Page) {
 }
 
 async function verifyGuests(page: Page, event: CalendarEventSnapshot, fields: CalendarEventFields) {
-  const actual = await calendarGuestEmails(page)
-  const ignored = new Set([event.ref.account.toLowerCase(), event.ref.calendarId.toLowerCase()])
-  const expected = [...emails(fields.guests), ...event.resourceEmails].filter((email) => !ignored.has(email))
-  if (!same([...new Set(actual.filter((email) => !ignored.has(email)))].sort(), [...new Set(expected)].sort()))
-    throw new Error('Calendar did not keep the reviewed guests and rooms. Nothing was saved.')
+  await verifyCalendarGuests(
+    page,
+    [...emails(fields.guests), ...event.resourceEmails],
+    [event.ref.account, event.ref.calendarId],
+  )
 }
 
 /** Open one exact event and edit only requested fields; this boundary never clicks Save. */
@@ -170,7 +170,7 @@ export async function prepareCalendarEventUpdate(
   const existing = new Set(emails(event.fields.guests))
   for (const guest of fields.guests) {
     if (existing.has(guest.email.toLowerCase())) continue
-    await addCalendarGuest(page, guest.email)
+    await addCalendarGuest(page, guest.email, [event.ref.account, event.ref.calendarId])
   }
   await verifyGuests(page, event, fields)
   await preserveConference(page, event)
@@ -241,6 +241,7 @@ export async function updateCalendarEvent(
     await prepareCalendarEventUpdate(page, event, fields)
     await hooks.beforeSave()
     validateEventUpdate(event, fields, instantNow())
+    await verifyGuests(page, event, fields)
     await hooks.saving()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     return await finishCalendarEventUpdate(page, event, fields, read)

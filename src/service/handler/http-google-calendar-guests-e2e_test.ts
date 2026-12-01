@@ -41,6 +41,8 @@ test(
           row.setAttribute('data-email', email === 'alias@example.com' ? 'different@example.com' : email);
           row.textContent = row.getAttribute('data-email');
           guests.append(row);
+          if (email === 'owner-alias@example.org') setTimeout(() => row.remove(), 100);
+          if (email === 'later@example.net') setTimeout(() => guests.querySelector('[data-email="alex@example.com"]').remove(), 100);
           input.value = '';
         });
         input.addEventListener('keydown', event => {
@@ -71,13 +73,23 @@ test(
           () => '',
           (error: Error) => error.message,
         )
+        const removed = await addCalendarGuest(page, 'owner-alias@example.org').then(
+          () => '',
+          (error: Error) => error.message,
+        )
+        const priorGuestLost = await addCalendarGuest(page, 'later@example.net').then(
+          () => '',
+          (error: Error) => error.message,
+        )
         assert({
           given: 'a near-matching suggestion or a provider that substitutes a different address',
           should: 'stop with an actionable address-specific error without saving or accepting the substituted identity',
-          actual: [missing, changed, await page.evaluate(() => window['saves'])],
+          actual: [missing, changed, removed, priorGuestLost, await page.evaluate(() => window['saves'])],
           expected: [
             'Google Calendar could not select missing@example.com from its guest suggestions. Nothing was saved.',
-            'Google Calendar did not keep alias@example.com in the guest list. Nothing was saved.',
+            'Google Calendar’s guest list is missing alias@example.com. Calendar also lists different@example.com. Return to the draft to review the guest addresses. Nothing was saved.',
+            'Google Calendar’s guest list is missing owner-alias@example.org. Return to the draft to review the guest addresses. Nothing was saved.',
+            'Google Calendar’s guest list is missing alex@example.com. Return to the draft to review the guest addresses. Nothing was saved.',
             0,
           ],
         })
