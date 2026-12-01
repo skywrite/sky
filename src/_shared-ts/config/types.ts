@@ -17,11 +17,11 @@ export interface AiProfileConfig {
 /** What Sky lands in the day from Slack on its own: direct messages, mentions and thread replies, the owner's own messages. */
 export type SlackForYou = { dms: boolean; mentions: boolean; own: boolean }
 
-/** Automatic rollover and expiry for daily reminders on day:start. */
+/** Automatic rollover on day:start and approximate expiry via the hourly reminder-expunge automation. */
 export interface RemindersConfig {
   /** Move unfinished reminders from recent unclosed past days onto Today on day:start (default: true). */
   autoRollover: boolean
-  /** Remove unfinished reminders at day start when they reach this age in calendar days. Default is 7. Set 0 to disable. */
+  /** Expunge untouched ad-hoc reminders roughly this many days after creation during active hours. Default is 3. Set 0 to disable. */
   expireDays: number
 }
 

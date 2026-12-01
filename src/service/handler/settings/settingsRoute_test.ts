@@ -1121,7 +1121,7 @@ test('reminders settings validate autoRollover and expireDays and read live', as
   const config = structuredClone(CONFIG)
   const { host } = hostWith(config)
   host.write = async (key, value) => {
-    config.reminders = { autoRollover: true, expireDays: 7, ...config.reminders }
+    config.reminders = { autoRollover: true, expireDays: 3, ...config.reminders }
     if (key === 'reminders.autoRollover') config.reminders.autoRollover = value === 'true'
     if (key === 'reminders.expireDays') config.reminders.expireDays = Number(value)
   }
@@ -1146,7 +1146,7 @@ test('reminders settings validate autoRollover and expireDays and read live', as
     should: 'validate strictly and expose the saved values live',
     actual: [before, statuses, await read()],
     expected: [
-      { autoRollover: true, expireDays: 7 },
+      { autoRollover: true, expireDays: 3 },
       [200, 400, 200, 400, 400, 400, 400, 200],
       { autoRollover: false, expireDays: 0 },
     ],

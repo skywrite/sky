@@ -236,7 +236,7 @@ test('reminders rollover and expireDays default cleanly and reject invalid value
     const results: unknown[] = [loadSkyConfig(file).reminders]
     for (const reminders of [
       { autoRollover: false, expireDays: 0 },
-      { autoRollover: true, expireDays: 3 },
+      { autoRollover: true, expireDays: 5 },
       { autoRollover: 'no', expireDays: -1 },
       { autoRollover: true, expireDays: 2.5 },
       { autoRollover: true, expireDays: 366 },
@@ -249,12 +249,12 @@ test('reminders rollover and expireDays default cleanly and reject invalid value
       should: 'apply valid values and fall back to defaults otherwise',
       actual: results,
       expected: [
-        { autoRollover: true, expireDays: 7 },
-        { autoRollover: false, expireDays: 0 },
         { autoRollover: true, expireDays: 3 },
-        { autoRollover: true, expireDays: 7 },
-        { autoRollover: true, expireDays: 7 },
-        { autoRollover: true, expireDays: 7 },
+        { autoRollover: false, expireDays: 0 },
+        { autoRollover: true, expireDays: 5 },
+        { autoRollover: true, expireDays: 3 },
+        { autoRollover: true, expireDays: 3 },
+        { autoRollover: true, expireDays: 3 },
       ],
     })
   } finally {

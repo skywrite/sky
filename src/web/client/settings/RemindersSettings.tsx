@@ -8,9 +8,11 @@ type Change = (key: string, value: string, next: (current: SettingsData) => Sett
 export function RemindersSettings({
   reminders,
   change,
+  navigate,
 }: {
   reminders: { autoRollover: boolean; expireDays: number }
   change: Change
+  navigate?: (path: string) => void
 }) {
   const [value, setValue] = useState<number | string>(reminders.expireDays)
   const [saved, setSaved] = useState(reminders.expireDays)
@@ -26,7 +28,7 @@ export function RemindersSettings({
     ? 'Automatic expiry is off. Turn on automatic rollover to set when reminders expire.'
     : saved === 0
       ? 'Automatic expiry is off for all reminders. Save a value above 0 to turn it on.'
-      : `When a new day starts, Sky removes unfinished reminders at least ${plural(saved, 'calendar day')} old, counting from the day they first appeared. Each recurring reminder expires at the next day start and returns on its usual schedule. Set 0 to turn off expiry for all reminders.`
+      : `Sky expunges untouched reminders roughly ${plural(saved, 'day')} after they are added via an hourly system automation, only while you are active on today's day and at least 6 hours after your day begins. Reminders dropping within 24 hours rise to the top of Reminders with a countdown. Recurring reminders still clear at the next day start. Set 0 to turn off expiry.`
 
   return (
     <Block>
@@ -82,6 +84,11 @@ export function RemindersSettings({
             Save
           </Button>
           {note && <span role="status">{note}</span>}
+          {navigate && reminders.autoRollover && saved > 0 && (
+            <Button variant="subtle" size="sm" onClick={() => navigate('/automations/reminder-expunge')}>
+              View automation
+            </Button>
+          )}
         </div>
       </Row>
     </Block>

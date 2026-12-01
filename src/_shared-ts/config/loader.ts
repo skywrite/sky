@@ -131,7 +131,7 @@ export function readSkyConfigFile(configPath = SKY_CONFIG_PATH): { text: string;
 
 export const SLACK_FOR_YOU_DEFAULTS: SlackForYou = { dms: true, mentions: true, own: true }
 
-export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireDays: 7 }
+export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireDays: 3 }
 
 export const DAY_REVIEW_DEFAULTS: DayReviewConfig = {
   idleHours: 5,

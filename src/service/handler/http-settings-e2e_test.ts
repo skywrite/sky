@@ -120,7 +120,7 @@ test(
       if (input.key === 'reminders.autoRollover') {
         settings.reminders = {
           autoRollover: input.value === true || input.value === 'true',
-          expireDays: settings.reminders?.expireDays ?? 7,
+          expireDays: settings.reminders?.expireDays ?? 3,
         }
       }
       if (input.key === 'reminders.expireDays') {
@@ -563,12 +563,12 @@ test(
           await page.waitForFunction(() => document.title === 'sky · Reminders')
           const expireDays = page.getByLabel('Days until expiry', { exact: true })
           const saveReminders = page.getByRole('button', { name: 'Save reminder settings', exact: true })
-          const defaultRule = page.getByText(/at least 7 calendar days old/)
+          const defaultRule = page.getByText(/roughly 3 days after they are added/)
           await defaultRule.waitFor()
           await expireDays.fill('5')
           await defaultRule.waitFor()
           await saveReminders.click()
-          const savedRule = page.getByText(/at least 5 calendar days old/)
+          const savedRule = page.getByText(/roughly 5 days after they are added/)
           await savedRule.waitFor()
           await page.reload()
           await savedRule.waitFor()

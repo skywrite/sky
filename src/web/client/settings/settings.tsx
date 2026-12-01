@@ -633,7 +633,11 @@ export function SettingsMain({
             ) : section === 'day-review' ? (
               <DayReviewSettings dayReview={data.dayReview} change={change} />
             ) : section === 'reminders' ? (
-              <RemindersSettings reminders={data.reminders ?? { autoRollover: true, expireDays: 7 }} change={change} />
+              <RemindersSettings
+                reminders={data.reminders ?? { autoRollover: true, expireDays: 3 }}
+                change={change}
+                navigate={navigate}
+              />
             ) : section === 'advanced' ? (
               <AdvancedPane data={data} />
             ) : (
