@@ -579,6 +579,9 @@ test(
                 date: '2030-05-01',
                 timezone: fields.timezone,
                 accounts: ['work@example.com', 'personal@example.com'],
+                organizers: {
+                  'work@example.com': { personId: 'alex', emails: ['work@example.com', 'alex@example.org'] },
+                },
                 ...(defaultAccount ? { defaultAccount } : {}),
               },
             })
@@ -592,8 +595,16 @@ test(
                 invitees: [
                   {
                     query: 'Alex',
-                    candidates: [{ id: 'alex', name: 'Alex Morgan', hint: 'Atlas', emails: ['work@example.com'] }],
-                    selected: { name: 'Alex Morgan', email: 'work@example.com' },
+                    candidates: [
+                      {
+                        id: 'alex',
+                        name: 'Alex Morgan',
+                        hint: 'Atlas',
+                        emails: ['work@example.com', 'alex@example.org'],
+                      },
+                    ],
+                    personId: 'alex',
+                    selected: null,
                   },
                   {
                     query: 'Jane',
@@ -673,14 +684,17 @@ test(
         const footer = page.locator('.sky-meeting-footer')
         assert({
           given: 'choosing a From account while a scheduling conflict remains',
-          should: 'enable Create, show the organizer account in the footer, and mark the organizer in Invitees',
+          should: 'enable Create with only the other guest and skip the organizer email picker',
           actual: [
             await create.isDisabled(),
             await footer.getByText('From work@example.com').count(),
             await footer.getByText('1 invitation', { exact: true }).count(),
-            await page.locator('.sky-meeting-guest').first().getByText('work@example.com · Organizer').count(),
+            await page
+              .locator('.sky-meeting-guest')
+              .allTextContents()
+              .then((rows) => rows.length === 1 && rows[0]!.includes('Jane Doe')),
           ],
-          expected: [false, 1, 1, 1],
+          expected: [false, 1, 1, true],
         })
         if (artifacts)
           await page.screenshot({ path: path.join(artifacts, 'meeting-ready-conflict.png'), animations: 'disabled' })
@@ -733,9 +747,12 @@ test(
         await page.getByRole('option', { name: 'personal@example.com', exact: true }).click()
         assert({
           given: 'switching From to the secondary account',
-          should: 'update the footer account immediately',
-          actual: await footer.getByText('From personal@example.com').count(),
-          expected: 1,
+          should: 'restore the guest choice for the former organizer under the new account',
+          actual: [
+            await footer.getByText('From personal@example.com').count(),
+            await page.getByRole('button', { name: 'Use alex@example.org for Alex Morgan' }).count(),
+          ],
+          expected: [1, 1],
         })
       },
     )

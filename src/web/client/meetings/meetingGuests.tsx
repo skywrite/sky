@@ -1,21 +1,30 @@
 import { ActionIcon, Button, Loader, TextInput } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
-import type { CalendarInvitee, CalendarContact } from '#lib/calendarScheduler/types.ts'
+import { isOrganizerEmail, isOrganizerInvitee } from '#lib/calendarScheduler/organizer.ts'
+import type { CalendarInvitee, CalendarContact, CalendarOrganizers } from '#lib/calendarScheduler/types.ts'
 
 const isEmail = (value: string) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)
 
 function Candidates({
   people,
   choose,
+  account,
+  organizers,
 }: {
   people: CalendarContact[]
   choose: (person: CalendarContact, email: string) => void
+  account: string
+  organizers?: CalendarOrganizers
 }) {
   return (
     <div className="sky-meeting-candidates">
       {people.map((person) => (
         <div className="sky-meeting-candidate" key={person.id} role="group" aria-label={person.name}>
-          {person.emails.length > 1 ? (
+          {person.id === organizers?.[account]?.personId ? (
+            <button type="button" onClick={() => choose(person, account)}>
+              {person.name} · Already included as organizer
+            </button>
+          ) : person.emails.length > 1 ? (
             <>
               <div className="sky-meeting-person sky-meeting-candidate-profile">
                 <span className="sky-meeting-avatar" aria-hidden="true">
@@ -62,7 +71,17 @@ function Candidates({
   )
 }
 
-function Unresolved({ invitee, onChange }: { invitee: CalendarInvitee; onChange: (invitee: CalendarInvitee) => void }) {
+function Unresolved({
+  invitee,
+  account,
+  organizers,
+  onChange,
+}: {
+  invitee: CalendarInvitee
+  account: string
+  organizers?: CalendarOrganizers
+  onChange: (invitee: CalendarInvitee) => void
+}) {
   const [email, setEmail] = useState('')
   const emailInput = useRef<HTMLInputElement>(null)
   const knownPerson = invitee.candidates.find((candidate) => candidate.id === invitee.personId)
@@ -101,6 +120,8 @@ function Unresolved({ invitee, onChange }: { invitee: CalendarInvitee; onChange:
           {!candidates.length && <p>Add an email for {invitee.query}</p>}
           <Candidates
             people={candidates}
+            account={account}
+            organizers={organizers}
             choose={(candidate, address) => {
               setEmail('')
               onChange({
@@ -138,14 +159,16 @@ function Unresolved({ invitee, onChange }: { invitee: CalendarInvitee; onChange:
 
 export function MeetingGuests({
   value,
-  account,
+  account = '',
+  organizers,
   onChange,
 }: {
   value: CalendarInvitee[]
   account?: string
+  organizers?: CalendarOrganizers
   onChange: (value: CalendarInvitee[]) => void
 }) {
-  const organizer = account?.trim().toLowerCase() ?? ''
+  const visible = value.filter((invitee) => !isOrganizerInvitee(invitee, account, organizers))
   const [query, setQuery] = useState('')
   const [people, setPeople] = useState<CalendarContact[]>([])
   const [busy, setBusy] = useState(false)
@@ -183,6 +206,7 @@ export function MeetingGuests({
   const add = (items: CalendarInvitee[]) => {
     const existing = new Set(value.flatMap((item) => (item.selected ? [item.selected.email.toLowerCase()] : [])))
     const fresh = items.filter((item) => {
+      if (isOrganizerInvitee(item, account, organizers)) return false
       const email = item.selected?.email.toLowerCase()
       if (!email) return true
       if (existing.has(email)) return false
@@ -195,18 +219,19 @@ export function MeetingGuests({
   }
   const addresses = query.split(/[,;\s]+/).filter(Boolean)
   const emailsReady = addresses.length > 0 && addresses.every(isEmail)
+  const onlyOrganizer = emailsReady && addresses.every((email) => isOrganizerEmail(email, account, organizers))
   const addEmails = () =>
     add(addresses.map((email) => ({ query: email, candidates: [], selected: { name: email, email } })))
 
   return (
     <section className="sky-meeting-guests" aria-label="Invitees">
       <div className="sky-meeting-section-label">
-        Invitees <span>{value.length}</span>
+        Invitees <span>{visible.length}</span>
       </div>
       <div className="sky-meeting-guest-list">
-        {value.map((invitee, index) => (
+        {visible.map((invitee) => (
           <div
-            key={`${index}:${invitee.query}`}
+            key={`${value.indexOf(invitee)}:${invitee.query}`}
             className="sky-meeting-guest"
             data-unresolved={!invitee.selected || undefined}
           >
@@ -217,16 +242,13 @@ export function MeetingGuests({
                 </span>
                 <span>
                   <strong>{invitee.selected.name}</strong>
-                  <small>
-                    {invitee.selected.email}
-                    {organizer && invitee.selected.email.toLowerCase() === organizer && ' · Organizer'}
-                  </small>
+                  <small>{invitee.selected.email}</small>
                 </span>
                 <Button
                   size="compact-sm"
                   onClick={() =>
                     onChange(
-                      value.map((item, i) => (i === index ? { ...item, personId: undefined, selected: null } : item)),
+                      value.map((item) => (item === invitee ? { ...item, personId: undefined, selected: null } : item)),
                     )
                   }
                 >
@@ -236,13 +258,15 @@ export function MeetingGuests({
             ) : (
               <Unresolved
                 invitee={invitee}
-                onChange={(next) => onChange(value.map((item, i) => (i === index ? next : item)))}
+                account={account}
+                organizers={organizers}
+                onChange={(next) => onChange(value.map((item) => (item === invitee ? next : item)))}
               />
             )}
             <ActionIcon
               size="sm"
               aria-label={`Remove ${invitee.selected?.name ?? invitee.query}`}
-              onClick={() => onChange(value.filter((_, i) => i !== index))}
+              onClick={() => onChange(value.filter((item) => item !== invitee))}
             >
               ×
             </ActionIcon>
@@ -263,15 +287,18 @@ export function MeetingGuests({
           }}
           rightSection={busy ? <Loader size="xs" /> : undefined}
         />
-        {emailsReady && (
+        {emailsReady && !onlyOrganizer && (
           <Button size="sm" onClick={addEmails}>
             Add
           </Button>
         )}
       </div>
+      {onlyOrganizer && <p className="sky-meeting-note">You’re already included as the organizer.</p>}
       {query.trim() && !emailsReady && (
         <Candidates
           people={people}
+          account={account}
+          organizers={organizers}
           choose={(person, email) =>
             add([
               {

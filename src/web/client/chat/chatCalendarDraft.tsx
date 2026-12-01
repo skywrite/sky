@@ -1,12 +1,13 @@
 import { Button } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import { calendarConference } from '#lib/calendarScheduler/conference.ts'
+import { meetingParticipants } from '#lib/calendarScheduler/organizer.ts'
 import { recurrenceLabel } from '#lib/calendarScheduler/recurrence.ts'
 import type {
   CalendarAvailability,
   CalendarDraft,
   CalendarFields,
-  CalendarGuest,
+  CalendarOrganizers,
   CalendarJob,
   CalendarPreparedDraft,
   CalendarSetup,
@@ -30,11 +31,13 @@ const pageAttempts = new Set<string>()
 function MeetingEditor({
   saved,
   accounts,
+  organizers,
   busy,
   onChange,
 }: {
   saved: CalendarPreparedDraft
   accounts: string[]
+  organizers?: CalendarOrganizers
   busy: boolean
   onChange: (edit: Edit | null) => void
 }) {
@@ -99,26 +102,15 @@ function MeetingEditor({
   }, [])
 
   useEffect(() => {
-    const guests = [
-      ...new Map<string, CalendarGuest>(
-        draft.invitees
-          .flatMap((invitee) => (invitee.selected ? [invitee.selected] : []))
-          .map((guest) => [guest.email.toLowerCase(), guest] as const),
-      ).values(),
-    ].filter((guest) => guest.email.toLowerCase() !== fields.account.toLowerCase())
-    const ready =
-      !!fields.title.trim() &&
-      accounts.includes(fields.account) &&
-      draft.invitees.every((invitee) => invitee.selected) &&
-      !checking &&
-      !!available
+    const { guests, unresolved } = meetingParticipants(draft.invitees, fields.account, organizers)
+    const ready = !!fields.title.trim() && accounts.includes(fields.account) && !unresolved && !checking && !!available
     changeRef.current(ready ? { id: saved.id, fields: { ...fields, guests }, reviewKey: available!.reviewKey } : null)
-  }, [draft, accounts, checking, available])
+  }, [draft, accounts, organizers, checking, available])
 
   return (
     <fieldset className="sky-calendar-edit" disabled={busy}>
       <div className="sky-calendar-edit-grid">
-        <MeetingDetails draft={draft} accounts={accounts} onChange={setDraft} />
+        <MeetingDetails draft={draft} accounts={accounts} organizers={organizers} onChange={setDraft} />
         <div>
           <DaySchedule
             available={available}
@@ -609,6 +601,7 @@ export function ChatCalendarDraft({
                 <MeetingEditor
                   saved={draft}
                   accounts={setup?.accounts ?? []}
+                  organizers={setup?.organizers}
                   busy={busy}
                   onChange={(edit) => {
                     edits.current[activeIndex] = edit

@@ -1,12 +1,13 @@
 import { Alert, Button, Loader, Select, Textarea, TextInput } from '@mantine/core'
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { calendarConference } from '#lib/calendarScheduler/conference.ts'
+import { meetingParticipants } from '#lib/calendarScheduler/organizer.ts'
 import { recurrenceLabel } from '#lib/calendarScheduler/recurrence.ts'
 import type {
   CalendarAvailability,
   CalendarDraft,
   CalendarFields,
-  CalendarGuest,
+  CalendarOrganizers,
   CalendarJob,
   CalendarSetup,
 } from '#lib/calendarScheduler/types.ts'
@@ -43,16 +44,16 @@ function eventClock(value: string, day: string): string {
 export function MeetingDetails({
   draft,
   accounts,
+  organizers,
   onChange,
 }: {
   draft: CalendarDraft
   accounts: string[]
+  organizers?: CalendarOrganizers
   onChange: (change: (draft: CalendarDraft) => CalendarDraft) => void
 }) {
   const fields = draft.fields
-  const guests = draft.invitees
-    .flatMap((invitee) => (invitee.selected ? [invitee.selected] : []))
-    .filter((guest) => guest.email.toLowerCase() !== fields.account.toLowerCase())
+  const { guests } = meetingParticipants(draft.invitees, fields.account, organizers)
   const conference = calendarConference({ ...fields, guests })
   const missingAccount = !fields.account && accounts.length > 0
   const change = <K extends keyof CalendarFields>(key: K, value: CalendarFields[K]) =>
@@ -85,6 +86,7 @@ export function MeetingDetails({
       <MeetingGuests
         value={draft.invitees}
         account={fields.account}
+        organizers={organizers}
         onChange={(invitees) => onChange((current) => ({ ...current, assumptions: [], invitees }))}
       />
       <div className="sky-meeting-when">
@@ -387,9 +389,11 @@ export function MeetingComposer({
         recurrence: fields.recurrence,
       })
     : ''
+  const meetingTitle =
+    (job && (job.result?.title || job.fields?.title || sentFields?.title)) || fields?.title || 'Book a meeting'
   useEffect(() => {
-    if (opened) document.title = `sky · ${job?.result?.title || fields?.title || 'Book a meeting'}`
-  }, [opened, job?.result?.title, fields?.title])
+    if (opened) document.title = `sky · ${meetingTitle}`
+  }, [opened, meetingTitle])
 
   const active = sending || job?.state === 'creating'
   const browserAccount = job ? (sentFields?.account ?? '') : (fields?.account ?? '')
@@ -549,7 +553,7 @@ export function MeetingComposer({
   useEffect(() => {
     if (!job) return
     if (job.state !== 'creating') {
-      if (job.state !== 'uncertain') {
+      if (job.state === 'created') {
         try {
           sessionStorage.removeItem(PENDING_KEY)
         } catch {}
@@ -565,7 +569,6 @@ export function MeetingComposer({
         setJob(next)
         setError('')
         if (next.state !== 'creating') {
-          if (next.state !== 'uncertain') sessionStorage.removeItem(PENDING_KEY)
           return
         }
       } catch (failure) {
@@ -600,14 +603,7 @@ export function MeetingComposer({
     setParseAttempt((value) => value + 1)
   }
 
-  const unresolved = draft?.invitees.filter((invitee) => !invitee.selected).length ?? 0
-  const guests = [
-    ...new Map<string, CalendarGuest>(
-      (draft?.invitees.flatMap((invitee) => (invitee.selected ? [invitee.selected] : [])) ?? []).map(
-        (guest) => [guest.email.toLowerCase(), guest] as const,
-      ),
-    ).values(),
-  ].filter((guest) => guest.email.toLowerCase() !== fields?.account.toLowerCase())
+  const { unresolved, guests } = meetingParticipants(draft?.invitees ?? [], fields?.account ?? '', setup?.organizers)
   const conference = calendarConference({ ...fields, guests })
   const stale = query.trim() !== parsedQuery
   const blocker = createBlocker({
@@ -831,11 +827,18 @@ export function MeetingComposer({
               <h2>{job?.state === 'uncertain' ? 'Check Calendar before retrying' : 'The meeting wasn’t created'}</h2>
               {job?.recovery !== 'google_sign_in' && <p>{job?.message}</p>}
               <MeetingGoogleSignIn connection={connection} />
-              <Button component="a" href={calendarUrl} target="_blank" rel="noreferrer" variant="primary">
+              <Button
+                component="a"
+                href={calendarUrl}
+                target="_blank"
+                rel="noreferrer"
+                variant={job?.state === 'failed' ? 'subtle' : 'primary'}
+              >
                 Open Google Calendar
               </Button>
               {(job?.state === 'failed' || job?.state === 'uncertain') && (
                 <Button
+                  variant={job.state === 'failed' ? 'primary' : 'subtle'}
                   onClick={() => {
                     if (!draft && sentFields) {
                       const recoveredQuery = query || sentFields.title
@@ -936,6 +939,7 @@ export function MeetingComposer({
                   <MeetingDetails
                     draft={draft}
                     accounts={setup?.accounts ?? []}
+                    organizers={setup?.organizers}
                     onChange={(update) => {
                       const next = update(draft)
                       for (const key of Object.keys(next.fields) as Array<keyof CalendarFields>) {
