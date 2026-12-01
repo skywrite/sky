@@ -62,8 +62,12 @@ export interface CalendarSetup {
   timezone: string
   accounts: string[]
   defaultAccount?: string
+  organizers?: CalendarOrganizers
   browserSignIn?: boolean
 }
+
+/** Each connected calendar has its own identity, even when several belong to one person. */
+export type CalendarOrganizers = Record<string, { personId: string; emails: string[] }>
 
 export interface CalendarBrowserState {
   account: string
@@ -178,6 +182,7 @@ export interface CalendarPreparation extends CalendarDraft {
   status: 'ready' | 'needs_input' | 'unsupported'
   draftId?: string
   accounts: string[]
+  organizers?: CalendarOrganizers
   availability?: CalendarAvailability
   /** Questions about the request itself; contact and account choices have their own pickers. */
   requestQuestions: string[]

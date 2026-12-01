@@ -139,6 +139,58 @@ test('calendar preparation returns unresolved contacts and accounts without a se
     })
   }))
 
+test('organizer aliases are removed before choosing an email, sending and recovering older drafts', async () =>
+  fixture(async (host, sent) => {
+    const alias = { name: 'Organizer', email: 'work@example.org' }
+    const original = { ...FIELDS, guests: [alias, ...FIELDS.guests] }
+    const scheduler = schedulerFor(host)
+    const legacy = await scheduler.review({ fields: original })
+    const create = host.create
+    host.create = async () => {
+      throw new Error('The guest list changed before Save.')
+    }
+    await scheduler.send(legacy.draftId!)
+    const failed = await finished(scheduler, legacy.draftId!)
+    host.create = create
+    const setup = await host.setup()
+    host.setup = async () => ({
+      ...setup,
+      organizers: { [FIELDS.account]: { personId: 'organizer', emails: [FIELDS.account, alias.email] } },
+    })
+    const parse = host.parse
+    host.parse = async (...args) => {
+      const draft = await parse(...args)
+      draft.invitees.unshift({ query: 'Organizer', personId: 'organizer', candidates: [], selected: null })
+      return draft
+    }
+    const prepared = await scheduler.prepare({ request: 'Book the kickoff with the organizer and Jane.' })
+    const recovered = await scheduler.retryReview(legacy.draftId!)
+    const approval = await scheduler.approval(legacy.draftId!, 'schedule')
+    await scheduler.retry({ draftId: recovered.id, attemptId: failed.attemptId, reviewKey: recovered.reviewKey })
+    const retried = await finished(scheduler, recovered.id)
+    const receipt = await scheduler.approval(recovered.id, 'schedule')
+    const request = { id: crypto.randomUUID(), fields: original, reviewKey: recovered.reviewKey }
+    await scheduler.create(request)
+    await finished(scheduler, request.id)
+    const replay = await schedulerFor(host).create(request)
+    assert({
+      given: 'a recognized organizer with several addresses and an earlier failed invitation containing their alias',
+      should: 'skip their email choice, keep the other guest on recovery and reuse a receipt for a repeated submission',
+      actual: [
+        prepared.status,
+        prepared.questions,
+        prepared.invitees.length,
+        recovered.fields,
+        approval.draft?.fields,
+        retried.state,
+        receipt.draft?.fields,
+        replay.state,
+        sent,
+      ],
+      expected: ['ready', [], 1, FIELDS, FIELDS, 'created', FIELDS, 'created', [FIELDS, FIELDS]],
+    })
+  }))
+
 test('calendar preparation respects account overrides and the default timezone supplied to interpretation', async () =>
   fixture(async (host) => {
     const parse = host.parse

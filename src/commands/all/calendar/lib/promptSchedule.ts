@@ -2,10 +2,12 @@ import { z } from 'zod'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import type { Prompter } from '#commands/lib/prompt/Prompter.ts'
 import type { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
+import { isOrganizerInvitee, isOrganizerEmail } from '#lib/calendarScheduler/organizer.ts'
 import type {
   CalendarContact,
   CalendarGuest,
   CalendarInvitee,
+  CalendarOrganizers,
   CalendarPreparation,
   CalendarRequest,
 } from '#lib/calendarScheduler/types.ts'
@@ -16,15 +18,13 @@ export interface Interaction {
   signal?: AbortSignal
 }
 
-async function emailFor(name: string, account: string, interaction: Interaction): Promise<string | null> {
+async function emailFor(name: string, interaction: Interaction): Promise<string | null> {
   for (;;) {
     const email = await interaction.prompt.text({ message: `Email address for ${name}` })
     if (email === null || !email.trim()) return null
     const normalized = email.trim().toLowerCase()
     if (!z.email().safeParse(normalized).success) {
       interaction.output.log('Enter a valid email address.')
-    } else if (normalized === account.toLowerCase()) {
-      interaction.output.log('That is the organizer address. Choose a different guest address.')
     } else return normalized
   }
 }
@@ -33,11 +33,11 @@ export async function pickGuest(
   invitee: CalendarInvitee,
   account: string,
   interaction: Interaction,
+  organizers?: CalendarOrganizers,
 ): Promise<CalendarGuest | null> {
   const { prompt } = interaction
   const selected = invitee.selected
-  if (selected && z.email().safeParse(selected.email).success && selected.email.toLowerCase() !== account.toLowerCase())
-    return selected
+  if (selected && z.email().safeParse(selected.email).success) return selected
 
   let person: CalendarContact | undefined = invitee.candidates.find((candidate) => candidate.id === invitee.personId)
   if (!person && invitee.candidates.length === 1) person = invitee.candidates[0]
@@ -57,6 +57,7 @@ export async function pickGuest(
     person = choice === 'email' ? undefined : invitee.candidates[Number(choice)]
   }
   const name = person?.name ?? invitee.query
+  if (person && person.id === organizers?.[account]?.personId) return { name, email: account }
   const emails = [...new Set(person?.emails ?? [])].filter(
     (email) => z.email().safeParse(email).success && email.toLowerCase() !== account.toLowerCase(),
   )
@@ -72,7 +73,7 @@ export async function pickGuest(
     if (email === null) return null
     if (email !== 'email') return { name, email }
   }
-  const email = await emailFor(name, account, interaction)
+  const email = await emailFor(name, interaction)
   return email ? { name, email } : null
 }
 
@@ -115,9 +116,10 @@ export async function promptSchedule(
   fields.guests = []
   for (const invitee of prepared.invitees) {
     signal?.throwIfAborted()
-    const guest = await pickGuest(invitee, fields.account, interaction)
+    if (isOrganizerInvitee(invitee, fields.account, prepared.organizers)) continue
+    const guest = await pickGuest(invitee, fields.account, interaction, prepared.organizers)
     if (!guest) return null
-    fields.guests.push(guest)
+    if (!isOrganizerEmail(guest.email, fields.account, prepared.organizers)) fields.guests.push(guest)
   }
   return client.review({ fields, assumptions: prepared.assumptions }, signal)
 }

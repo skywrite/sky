@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { calendarNow, instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { describeUpdatePreparation } from './describe.ts'
 import type { CalendarDrafts } from './drafts.ts'
+import { isOrganizerInvitee } from './organizer.ts'
 import { inviteeQuestion } from './people.ts'
 import type { CalendarSchedulerHost } from './types.ts'
 import type { CalendarUpdatePreparation, CalendarUpdateRequest, CalendarEventSnapshot } from './updateTypes.ts'
@@ -87,6 +88,7 @@ export class CalendarUpdates {
       event = await this.provider.read(found.events[0]!.ref)
     }
     result.event = event
+    result.organizers = setup.organizers
     result.candidates = [event]
     result.fields = structuredClone(event.fields)
     if (event.unsupported.length) {
@@ -99,7 +101,9 @@ export class CalendarUpdates {
     const checked = eventFieldsSchema.omit({ account: true, guests: true }).partial().safeParse(parsed.changes)
     const changes = checked.success ? checked.data : parsed.changes
     Object.assign(result, {
-      addGuests: parsed.addGuests,
+      addGuests: parsed.addGuests.filter(
+        (invitee) => !isOrganizerInvitee(invitee, event.ref.account, setup.organizers),
+      ),
       removeGuests: parsed.removeGuests,
       assumptions: parsed.assumptions,
       questions: [...parsed.questions],
@@ -119,11 +123,11 @@ export class CalendarUpdates {
       ...changes,
       guests: [
         ...event.fields.guests.filter((guest) => !removed.has(guest.email.toLowerCase())),
-        ...parsed.addGuests.flatMap((guest) => (guest.selected ? [guest.selected] : [])),
+        ...result.addGuests.flatMap((guest) => (guest.selected ? [guest.selected] : [])),
       ],
     }
     for (const [action, guests] of [
-      ['add', parsed.addGuests],
+      ['add', result.addGuests],
       ['remove', parsed.removeGuests],
     ] as const) {
       for (const guest of guests) {
@@ -169,14 +173,15 @@ export class CalendarUpdates {
       ...empty(),
       event,
       candidates: [event],
-      fields: validateEventUpdate(event, reviewed.fields, this.now()),
+      fields: validateEventUpdate(event, reviewed.fields, this.now(), setup.organizers),
+      organizers: setup.organizers,
       assumptions: reviewed.assumptions,
     })
   }
 
   private async finish(result: CalendarUpdatePreparation): Promise<CalendarUpdatePreparation> {
     const event = result.event!
-    const fields = validateEventUpdate(event, result.fields, this.now())
+    const fields = validateEventUpdate(event, result.fields, this.now(), result.organizers)
     const availability = await this.host.availability(fields, event)
     const prepared: CalendarUpdatePreparation = { ...result, status: 'ready', fields, availability }
     prepared.draftId = await this.drafts.save({

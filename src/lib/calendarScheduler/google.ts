@@ -20,7 +20,7 @@ import type { GoogleAccountCategory } from '#shared/config/types.ts'
 import { calendarNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { currentTimezoneIANA } from '#universal/dates/timezones/mod.ts'
 import { createGoogleCalendarUpdates } from './googleUpdates.ts'
-import type { CalendarSchedulerHost } from './types.ts'
+import type { CalendarOrganizers, CalendarSchedulerHost } from './types.ts'
 
 interface CalendarListPage {
   items?: Array<{ id: string; summary: string; primary?: boolean }>
@@ -32,6 +32,7 @@ export function createGoogleCalendarHost(options: {
   dir: string
   secrets: SecretsProvider
   people: CalendarSchedulerHost['people']
+  organizers?: (accounts: string[]) => CalendarOrganizers
   categoryOf?: (email: string) => GoogleAccountCategory
 }): CalendarSchedulerHost {
   const { dir, secrets, people, categoryOf } = options
@@ -116,6 +117,7 @@ export function createGoogleCalendarHost(options: {
         date: calendarNow(timezone).date,
         timezone,
         accounts: list,
+        organizers: options.organizers?.(list),
         ...(defaultAccount ? { defaultAccount } : {}),
         browserSignIn: true,
       }

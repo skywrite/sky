@@ -61,6 +61,36 @@ test('ambiguous or incomplete event searches return candidates without choosing 
     })
   }))
 
+test('an event update skips the organizer picker and preserves guests already on the event', async () =>
+  withUpdateFixture(async ({ host, state, scheduler }) => {
+    const account = UPDATE_EVENT.ref.account
+    const alternate = { name: 'Organizer', email: 'calendar-owner@example.org' }
+    const setup = await host.setup()
+    host.setup = async () => ({
+      ...setup,
+      organizers: { [account]: { personId: 'owner', emails: [account, alternate.email] } },
+    })
+    state.parsed.addGuests = [{ query: 'Organizer', personId: 'owner', candidates: [], selected: null }]
+    const prepared = await scheduler.prepareUpdate({
+      request: 'Move the meeting to four with the organizer.',
+      event: UPDATE_EVENT.ref,
+    })
+    const review = {
+      event: UPDATE_EVENT.ref,
+      version: UPDATE_EVENT.version,
+      fields: { ...prepared.fields!, guests: [...UPDATE_EVENT.fields.guests, alternate] },
+    }
+    const normalized = await scheduler.reviewUpdate(review)
+    state.event.fields.guests.push(alternate)
+    const kept = await scheduler.reviewUpdate(review)
+    assert({
+      given: 'an organizer alias newly supplied on review, then already present in a provider snapshot',
+      should: 'omit the redundant addition without removing an existing guest during a time edit',
+      actual: [prepared.status, prepared.addGuests, prepared.questions, normalized.fields?.guests, kept.fields?.guests],
+      expected: ['ready', [], [], UPDATE_EVENT.fields.guests, [...UPDATE_EVENT.fields.guests, alternate]],
+    })
+  }))
+
 test('event changes and newly incomplete calendars stop a reviewed update before save', async () => {
   for (const change of ['version', 'availability'])
     await withUpdateFixture(async ({ host, state, saved, scheduler }) => {

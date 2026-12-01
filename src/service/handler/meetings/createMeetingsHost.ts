@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 import { createGoogleCalendarHost } from '#lib/calendarScheduler/google.ts'
-import { meetingPeople } from '#lib/calendarScheduler/people.ts'
+import { meetingOrganizers, meetingPeople } from '#lib/calendarScheduler/people.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { createWritingVoice } from '#lib/writingVoice/runtime.ts'
@@ -19,6 +19,7 @@ export function createMeetingsHost(
     dir: path.join(config.DIR_USER_DATA, 'meetings'),
     secrets: new KeychainSecretsProvider(),
     people: async (query) => meetingPeople(store(), query, scores.getPeopleWithScores()),
+    organizers: (accounts) => meetingOrganizers(store(), accounts),
   })
   const voice = createWritingVoice(config)
   return { ...calendar, writingRules: async () => (await voice.store.rules()).text }

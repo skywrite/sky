@@ -1,8 +1,29 @@
-import { inviteeQuestion, meetingPeople, resolveInvitee } from '#lib/calendarScheduler/people.ts'
+import { inviteeQuestion, meetingOrganizers, meetingPeople, resolveInvitee } from '#lib/calendarScheduler/people.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { INTERACTION_WEIGHTS, Store } from '../../store.ts'
+
+test('organizer aliases require a unique notebook address and respect independent calendars', async () => {
+  const notebook = await MarkdownStore.build({ peopleDirs: [], orgDirs: [] })
+  const id = '/notebook/people/Jane-Doe.md'
+  notebook.people.set(
+    id,
+    '---\nname: Jane Doe\nemail: [Work@example.com, work@example.org, home@example.net, team@example.com]\n---\n',
+  )
+  notebook.people.set('/notebook/people/Alex.md', '---\nname: Alex\nemail: team@example.com\n---\n')
+  const accounts = ['work@example.com', 'home@example.net', 'team@example.com']
+  assert({
+    given: 'one person with two connected calendars, an alternate address, and a shared mailbox',
+    should:
+      'identify the person and their unique alternate while keeping other calendars and shared addresses separate',
+    actual: meetingOrganizers(notebook, accounts),
+    expected: {
+      'work@example.com': { personId: id, emails: ['work@example.com', 'work@example.org'] },
+      'home@example.net': { personId: id, emails: ['work@example.org', 'home@example.net'] },
+    },
+  })
+})
 
 test('meeting people use the IntelliSense interaction scores, combining aliases once per contact', async () => {
   const notebook = await MarkdownStore.build({ peopleDirs: [], orgDirs: [] })

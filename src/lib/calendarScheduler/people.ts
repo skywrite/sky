@@ -1,4 +1,4 @@
-import type { CalendarInvitee, CalendarContact } from '#lib/calendarScheduler/types.ts'
+import type { CalendarInvitee, CalendarContact, CalendarOrganizers } from '#lib/calendarScheduler/types.ts'
 import { matchScore } from '#lib/string/matchScore.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { normalizeName } from '#shared/models/Store/normalize.ts'
@@ -14,6 +14,28 @@ export function contactEmails(raw: unknown): string[] {
     return []
   }
   return [...new Set(collect(raw).map((email) => email.toLowerCase()))]
+}
+
+/** Only an address unique to a single notebook contact can identify the organizer. */
+export function meetingOrganizers(store: MarkdownStore | null, accounts: string[]): CalendarOrganizers {
+  const organizers: CalendarOrganizers = {}
+  if (!store || !accounts.length) return organizers
+  const byEmail = new Map<string, CalendarOrganizers[string] | null>()
+  for (const { doc, path } of store.people.getAll()) {
+    const person = { personId: path, emails: contactEmails(doc.yaml['email']) }
+    for (const email of person.emails) byEmail.set(email, byEmail.has(email) ? null : person)
+  }
+  for (const account of accounts) {
+    const person = byEmail.get(account)
+    if (person)
+      organizers[account] = {
+        personId: person.personId,
+        emails: person.emails.filter(
+          (email) => byEmail.get(email) === person && (email === account || !accounts.includes(email)),
+        ),
+      }
+  }
+  return organizers
 }
 
 export function meetingPeople(

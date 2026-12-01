@@ -7,6 +7,8 @@ import { validateEventFields, requireEditable } from './updateValidation.ts'
 
 interface SavedJob extends CalendarJob {
   fields: CalendarFields
+  /** A replay from an older client can include the organizer in the original guest list. */
+  submittedGuests?: CalendarFields['guests']
   reviewKey: string
   saving: boolean
   owner: string
@@ -101,7 +103,7 @@ export class CalendarJobs {
   }
 
   /** Explicit user retry. Publish one successor atomically; the original draft and all attempts stay intact. */
-  async retry(id: string, attemptId: string, reviewKey: string): Promise<CalendarJob> {
+  async retry(id: string, attemptId: string, reviewKey: string, fields: CalendarFields): Promise<CalendarJob> {
     const previous = await this.latest(id)
     if (!previous) throw new Error('This calendar request was not found.')
     if (previous.id !== attemptId) return (await this.get(id))!
@@ -109,6 +111,7 @@ export class CalendarJobs {
       throw new Error('This request cannot be retried. Check its existing Calendar result.')
     const next: SavedJob = {
       ...previous,
+      fields,
       id: crypto.randomUUID(),
       owner: this.owner,
       state: 'creating',
@@ -143,11 +146,13 @@ export class CalendarJobs {
     fields: CalendarFields,
     reviewKey: string,
     update?: CalendarEventSnapshot,
+    submittedGuests = fields.guests,
   ): Promise<CalendarJob> {
     await mkdir(this.host.dir, { recursive: true })
     const job: SavedJob = {
       id,
       fields,
+      ...(JSON.stringify(fields.guests) !== JSON.stringify(submittedGuests) ? { submittedGuests } : {}),
       reviewKey,
       state: update ? 'updating' : 'creating',
       saving: false,
@@ -162,7 +167,9 @@ export class CalendarJobs {
       const previous = await this.read(id)
       if (
         !previous ||
-        JSON.stringify(previous.fields) !== JSON.stringify(fields) ||
+        (JSON.stringify(previous.fields) !== JSON.stringify(fields) &&
+          JSON.stringify({ ...previous.fields, guests: previous.submittedGuests ?? previous.fields.guests }) !==
+            JSON.stringify({ ...fields, guests: submittedGuests })) ||
         JSON.stringify(previous.update) !== JSON.stringify(update)
       )
         throw new Error('This request already belongs to another meeting.')

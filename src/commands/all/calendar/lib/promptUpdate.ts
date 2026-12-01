@@ -56,7 +56,7 @@ export async function promptUpdate(
     fields.guests = fields.guests.filter((item) => item.email.toLowerCase() !== email.toLowerCase())
   }
   for (const guest of prepared.addGuests.filter((item) => !item.selected)) {
-    const selected = await pickGuest(guest, fields.account, interaction)
+    const selected = await pickGuest(guest, fields.account, interaction, prepared.organizers)
     if (!selected) return null
     fields.guests.push(selected)
   }

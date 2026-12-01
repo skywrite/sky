@@ -4,6 +4,7 @@ import { calendarBatch, calendarDraftIdsSchema } from './batch.ts'
 import { describePreparation, describeUpdatePreparation } from './describe.ts'
 import { CalendarDrafts } from './drafts.ts'
 import { CalendarJobs } from './jobs.ts'
+import { meetingParticipants } from './organizer.ts'
 import { inviteeQuestion } from './people.ts'
 import type {
   CalendarApproval,
@@ -73,14 +74,13 @@ export class CalendarScheduler {
 
   async create(input: unknown) {
     const { id, fields: value, reviewKey } = createSchema.parse(input)
-    const fields = validateMeeting(value)
+    const submitted = validateMeeting(value)
     // Existing IDs retrieve their original outcome, even after the meeting time has passed.
-    if (!(await this.jobs.get(id))) {
-      this.requireFuture(fields)
-      const setup = await this.host.setup()
-      if (!setup.accounts.includes(fields.account)) throw new Error('Choose a connected Google account.')
-    }
-    return this.jobs.start(id, fields, reviewKey)
+    if (await this.jobs.get(id)) return this.jobs.start(id, submitted, reviewKey)
+    this.requireFuture(submitted)
+    const setup = await this.host.setup()
+    if (!setup.accounts.includes(submitted.account)) throw new Error('Choose a connected Google account.')
+    return this.jobs.start(id, validateMeeting(submitted, setup.organizers), reviewKey, undefined, submitted.guests)
   }
 
   get(id: string) {
@@ -93,11 +93,11 @@ export class CalendarScheduler {
     const job = await this.jobs.get(id)
     if (draft.update || !job?.retryable || job.state !== 'failed')
       throw new Error('Only a failed event that was not saved can be retried. Check its existing result.')
-    const fields = validateMeeting(draft.fields)
-    if (JSON.stringify(validateMeeting(job.fields)) !== JSON.stringify(fields))
+    const setup = await this.host.setup()
+    const fields = validateMeeting(draft.fields, setup.organizers)
+    if (JSON.stringify(validateMeeting(job.fields, setup.organizers)) !== JSON.stringify(fields))
       throw new Error('The saved calendar result does not match this draft. Check Calendar before continuing.')
     this.requireFuture(fields)
-    const setup = await this.host.setup()
     if (!setup.accounts.includes(fields.account)) throw new Error('Choose a connected Google account.')
     const availability = await this.host.availability(fields)
     return { id, fields, assumptions: draft.assumptions ?? [], availability, reviewKey: availability.reviewKey, job }
@@ -118,7 +118,7 @@ export class CalendarScheduler {
       const reviewed = await this.retryReview(draftId)
       if (reviewed.reviewKey !== reviewKey)
         throw new Error('Calendar availability changed. Review the saved draft again before retrying.')
-      return await this.jobs.retry(draftId, attemptId, reviewKey)
+      return await this.jobs.retry(draftId, attemptId, reviewKey, reviewed.fields)
     } catch (error) {
       // Another tab may have started the same retry during the availability check.
       const latest = await this.jobs.get(draftId)
@@ -132,16 +132,25 @@ export class CalendarScheduler {
     const draft = await this.drafts.get(id)
     if (Boolean(draft.update) !== (operation === 'update'))
       throw new Error(`Use calendar:${draft.update ? 'update' : 'schedule'} for this draft.`)
+    const job = await this.jobs.get(id)
+    // Old drafts can include the organizer as a guest. Once created, the receipt records the actual guest list.
+    let guestListChanged = false
+    if (!draft.update) {
+      const fields =
+        job?.fields && !job.retryable ? job.fields : validateMeeting(draft.fields, (await this.host.setup()).organizers)
+      guestListChanged = fields.guests.length !== draft.fields.guests.length
+      draft.fields = fields
+    }
     let summary = draft.summary
-    if (!summary) {
+    if (!summary || guestListChanged) {
       // Drafts prepared before conversational tools existed have no saved presentation.
-      const availability = await this.host.availability(draft.fields, draft.update)
-      if (availability.reviewKey !== draft.reviewKey)
+      const availability = summary ? draft.availability : await this.host.availability(draft.fields, draft.update)
+      if (availability && availability.reviewKey !== draft.reviewKey)
         throw new Error('Calendar availability changed. Review the event again before saving.')
       const common = {
         status: 'ready' as const,
         availability,
-        assumptions: [],
+        assumptions: draft.assumptions ?? [],
         questions: [],
         requestQuestions: [],
         unsupported: [],
@@ -171,7 +180,6 @@ export class CalendarScheduler {
         ? ' and notify guests.'
         : ' and send invitations.'
       : ' on your calendar.'
-    const job = await this.jobs.get(id)
     return {
       summary: `${action}${delivery}\n${summary}`,
       needsApproval: affectsGuests && !job,
@@ -203,10 +211,11 @@ export class CalendarScheduler {
       ? [exact]
       : accounts.filter((account) => !requestedAccount || account.includes(requestedAccount))
     const account = matches.length === 1 ? matches[0]! : ''
+    const { invitees, guests } = meetingParticipants(parsed.invitees, account, setup.organizers)
     const fields = {
       ...parsed.fields,
       account,
-      guests: parsed.invitees.flatMap((invitee) => (invitee.selected ? [invitee.selected] : [])),
+      guests,
     }
     const questions = [...parsed.questions]
     const requestQuestions = [...parsed.questions]
@@ -223,7 +232,7 @@ export class CalendarScheduler {
             : 'Which Google account should organize the meeting? Choose one with --account.',
       )
     }
-    for (const invitee of parsed.invitees) {
+    for (const invitee of invitees) {
       if (!invitee.selected) questions.push(inviteeQuestion(invitee))
     }
     const checked = meetingFieldsSchema.safeParse(fields)
@@ -267,6 +276,8 @@ export class CalendarScheduler {
     const status = parsed.unsupported.length ? 'unsupported' : questions.length ? 'needs_input' : 'ready'
     const result: CalendarPreparation = {
       ...parsed,
+      invitees,
+      organizers: setup.organizers,
       fields,
       questions: [...new Set(questions)],
       requestQuestions: [...new Set(requestQuestions)],
@@ -299,9 +310,9 @@ export class CalendarScheduler {
       })
       .strict()
       .parse(input)
-    const fields = validateMeeting(reviewed.fields)
-    this.requireFuture(fields)
     const setup = await this.host.setup()
+    const fields = validateMeeting(reviewed.fields, setup.organizers)
+    this.requireFuture(fields)
     if (!setup.accounts.includes(fields.account)) throw new Error('Choose a connected Google account.')
     const availability = await this.host.availability(fields)
     if (reviewed.reviewKey && reviewed.reviewKey !== availability.reviewKey)
@@ -341,7 +352,7 @@ export class CalendarScheduler {
     const setup = await this.host.setup()
     const fields = drafts.map((draft, index) => {
       if (draft.update) throw new Error('Use calendar:update for event update drafts.')
-      const fields = validateMeeting(draft.fields)
+      const fields = validateMeeting(draft.fields, previous[index] ? undefined : setup.organizers)
       if (!previous[index]) {
         this.requireFuture(fields)
         if (!setup.accounts.includes(fields.account)) throw new Error('Choose a connected Google account.')
@@ -351,7 +362,10 @@ export class CalendarScheduler {
     const jobs: CalendarJobBatch['jobs'] = []
     for (const [index, id] of ids.entries()) {
       try {
-        jobs.push(await this.jobs.start(id, fields[index]!, drafts[index]!.reviewKey))
+        const draft = drafts[index]!
+        jobs.push(
+          await this.jobs.start(id, fields[index]!, draft.reviewKey, undefined, validateMeeting(draft.fields).guests),
+        )
       } catch (error) {
         jobs.push({
           id,
@@ -379,8 +393,8 @@ export class CalendarScheduler {
     if (!draft.update) throw new Error('Prepare an event update with calendar:update first.')
     const previous = await this.jobs.get(id)
     if (previous) return previous
-    const fields = validateEventUpdate(draft.update, draft.fields, (this.options.now ?? instantNow)())
     const setup = await this.host.setup()
+    const fields = validateEventUpdate(draft.update, draft.fields, (this.options.now ?? instantNow)(), setup.organizers)
     if (!setup.accounts.includes(fields.account)) throw new Error('Choose a connected Google account.')
     return this.jobs.start(id, fields, draft.reviewKey, draft.update)
   }

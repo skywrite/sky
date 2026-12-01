@@ -1,4 +1,10 @@
-import type { CalendarAvailability, CalendarFields, CalendarInvitee, CalendarSchedulerHost } from './types.ts'
+import type {
+  CalendarAvailability,
+  CalendarFields,
+  CalendarInvitee,
+  CalendarOrganizers,
+  CalendarSchedulerHost,
+} from './types.ts'
 
 export interface CalendarEventRef {
   account: string
@@ -50,6 +56,7 @@ export interface CalendarUpdateDraft {
 }
 
 export interface CalendarUpdatePreparation {
+  organizers?: CalendarOrganizers
   status: 'ready' | 'needs_input' | 'unsupported'
   draftId?: string
   event?: CalendarEventSnapshot

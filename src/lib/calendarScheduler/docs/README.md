@@ -1,6 +1,6 @@
 ---
 created: 2026-09-07
-updated: 2026-11-22
+updated: 2026-11-30
 ---
 
 # CalendarScheduler
@@ -99,6 +99,9 @@ A unique exact name/alias or stronger direct name prefix resolves the identity
 ahead of fuzzy or email-domain matches. Equal-quality namesakes stay a choice;
 interaction scores order that choice. One explicit saved email completes the
 guest. Multiple emails retain `personId` and ask only which saved address to use.
+When the selected calendar address uniquely identifies a notebook contact, that person is already the organizer.
+Their other unshared addresses are recognized on old drafts and direct submissions.
+An explicitly addressed, independently connected calendar remains eligible as a guest.
 The terminal, composer and conversation preserve that identity during email
 selection. Voice offers the returned choices instead of asking for a surname or
 having the user dictate addresses that were already found.

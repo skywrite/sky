@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import type { CalendarFields, CalendarTiming } from '#lib/calendarScheduler/types.ts'
 import { calendarInterval, PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { meetingGuests } from './organizer.ts'
 import { recurrenceSchema, validateRecurrence } from './recurrence.ts'
+import type { CalendarOrganizers } from './types.ts'
 
 export const meetingTimingSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -36,15 +38,10 @@ export function meetingInterval(timing: CalendarTiming) {
   }
 }
 
-export function validateMeeting(value: unknown): CalendarFields {
+export function validateMeeting(value: unknown, organizers?: CalendarOrganizers): CalendarFields {
   const fields = meetingFieldsSchema.parse(value)
   meetingInterval(fields)
   fields.account = fields.account.toLowerCase()
-  fields.guests = [
-    ...new Map(
-      fields.guests.map((guest) => [guest.email.toLowerCase(), { ...guest, email: guest.email.toLowerCase() }]),
-    ).values(),
-  ]
-  fields.guests = fields.guests.filter((guest) => guest.email !== fields.account)
+  fields.guests = meetingGuests(fields.guests, fields.account, organizers)
   return fields
 }
