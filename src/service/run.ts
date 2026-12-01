@@ -9,12 +9,13 @@ import { automationPassInput, createAutomationProcess } from '#lib/automations/p
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
+import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { getDarwinIdleMs, openFdCount, readSystemTimezone } from '#lib/sys/mod.ts'
 import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
-import { dayReviewConfig, loadSkyConfig } from '#shared/config/loader.ts'
+import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
 import { beginEvent, configureLogging, logger } from '#shared/log.ts'
 import { env, exit } from '#shared/sys/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
@@ -294,6 +295,14 @@ export default async function run() {
     const startStarted = performance.now()
     await server.start()
     dayReview.monitor()
+    const reminderSettings = remindersConfig(loadSkyConfig())
+    if (reminderSettings.autoRollover && reminderSettings.expireDays > 0) {
+      ensureReminderExpungeAutomation(config.DIR_AUTOMATIONS, config.DIR_STATE, PlainDate.today().ymd).catch((err) =>
+        logAutomations.warn('Could not install reminder-expunge automation: {message}', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    }
     boot.emit('ok', {
       startMs: Math.round(performance.now() - startStarted),
       port: server.port,

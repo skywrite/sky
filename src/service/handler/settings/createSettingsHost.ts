@@ -7,15 +7,17 @@ import { getMacWhisperModels } from '#commands/all/audio/transcript/lib/macwhisp
 import { preferredVoice, VOICE_GROUPS } from '#commands/lib/voice/sessionConfig.ts'
 import { DIR_AI_MEMORY, DIR_CODE } from '#config'
 import * as notebookConfig from '#config'
+import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
 import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
 import { PROVIDER_KEYS, type ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
 import { KNOWN_PROVIDERS, PROFILES, ROLES } from '#shared/ai/models.ts'
 import { TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
-import { loadSkyConfig, readSkyConfigFile, SKY_CONFIG_PATH } from '#shared/config/loader.ts'
+import { loadSkyConfig, readSkyConfigFile, remindersConfig, SKY_CONFIG_PATH } from '#shared/config/loader.ts'
 import { removeConfigValue, setConfigValue, setConfigValues } from '#shared/config/write.ts'
 import { createPromptCatalog } from '#shared/prompts/load.ts'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createAboutMeHost } from './createAboutMeHost.ts'
 import { createBrowserAutomationHost } from './createBrowserAutomationHost.ts'
 import { createConnectionsHost } from './createConnectionsHost.ts'
@@ -115,7 +117,7 @@ export function createSettingsHost(): SettingsRoutesOptions {
       }
     },
     about: aboutBuild,
-    write: (key, value, rolePreset) => {
+    write: async (key, value, rolePreset) => {
       setConfigValues([
         {
           path: [...SETTABLE_KEYS[key]],
@@ -123,7 +125,17 @@ export function createSettingsHost(): SettingsRoutesOptions {
         },
         ...(rolePreset ? [{ path: ['ai', 'profiles', value], value: rolePreset }] : []),
       ])
-      return Promise.resolve()
+      if (key === 'reminders.expireDays' || key === 'reminders.autoRollover') {
+        const next = remindersConfig(loadSkyConfig())
+        if (next.autoRollover && next.expireDays > 0) {
+          await ensureReminderExpungeAutomation(
+            notebookConfig.DIR_AUTOMATIONS,
+            notebookConfig.DIR_STATE,
+            PlainDate.today().ymd,
+            { force: true },
+          ).catch(() => {})
+        }
+      }
     },
     writeAccountCategory: (email, category) => {
       setConfigValue(['google', 'accountCategories', email], category)
