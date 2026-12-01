@@ -1,0 +1,101 @@
+.sky-reminder-expiry-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--sky-amber) 28%, var(--sky-bg));
+  background: color-mix(in srgb, var(--sky-amber) 7%, var(--sky-bg));
+  color: var(--sky-text);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.sky-reminder-expiry-notice[data-urgency='critical'] {
+  border-color: color-mix(in srgb, var(--sky-danger, var(--sky-amber)) 38%, var(--sky-bg));
+  background: color-mix(in srgb, var(--sky-danger, var(--sky-amber)) 9%, var(--sky-bg));
+}
+
+.sky-reminder-expiry-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sky-amber);
+}
+
+.sky-reminder-expiry-notice[data-urgency='critical'] .sky-reminder-expiry-dot {
+  background: var(--sky-danger, var(--sky-amber));
+}
+
+.sky-reminder-expiry-notice-text {
+  font-weight: 500;
+}
+
+.sky-reminders-group + .sky-reminders-group {
+  margin-top: 12px;
+}
+
+.sky-igroup-expiring {
+  color: var(--sky-amber);
+}
+
+.sky-reminder-expiry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.sky-reminder-expiry-badge {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sky-amber);
+}
+
+.sky-reminder-expiry-badge[data-urgency='critical'] {
+  color: var(--sky-danger, var(--sky-amber));
+}
+
+.sky-reminder-expiry-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-reminder-expiry-action {
+  appearance: none;
+  border: 1px solid var(--sky-hair);
+  background: transparent;
+  color: var(--sky-dim);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.sky-reminder-expiry-action:hover:not(:disabled) {
+  color: var(--sky-text);
+  border-color: color-mix(in srgb, var(--sky-text) 28%, transparent);
+  background: color-mix(in srgb, var(--sky-text) 4%, transparent);
+}
+
+.sky-reminder-expiry-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 700px) {
+  .sky-reminder-expiry-action {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+}

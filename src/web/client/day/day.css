@@ -601,7 +601,8 @@ button.sky-todo-time:not(:disabled):hover {
   gap: 8px;
 }
 
-.sky-item-body[data-notes] {
+.sky-item-body[data-notes],
+.sky-item-body[data-expiring] {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -609,7 +610,8 @@ button.sky-todo-time:not(:disabled):hover {
   gap: 6px;
 }
 
-.sky-item-body[data-notes] .sky-item-title {
+.sky-item-body[data-notes] .sky-item-title,
+.sky-item-body[data-expiring] .sky-item-title {
   display: flex;
   min-width: 0;
   align-items: baseline;

@@ -186,6 +186,7 @@ export async function runWysiwygE2e(
     /** Watch this isolated notebook for changes made on disk; it is polled either way, 'poll' kept for the tests that name it. */
     watch?: boolean | 'poll'
     dayReview?: import('./day/review/types.ts').ReviewRuntime
+    remindersSettings?: () => import('#shared/config/types.ts').RemindersConfig
     /** Use ordinary browser popup restrictions instead of Playwright's permissive default. */
     popupBlocking?: boolean
     now?: ZonedDateTime
@@ -283,6 +284,7 @@ export async function runWysiwygE2e(
         },
         journal: options.journal,
         dayReview: options.dayReview,
+        remindersSettings: options.remindersSettings,
         now: options.now ? () => options.now! : undefined,
         ...(options.chat ? { chat: options.chat(notebookBaseDir, userDataDir) } : {}),
         ...(options.week ? { week: options.week(notebookBaseDir) } : {}),

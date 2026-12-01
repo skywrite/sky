@@ -98,3 +98,32 @@ test('pending completion brings the next highest priority into the top five', ()
     expected: [['Task 2', 'Task 3', 'Task 4', 'Task 5', 'Task 6'], 2, true],
   })
 })
+
+test('expiring-soon reminders rise above regular reminders soonest first in their own organize group', () => {
+  const items: DayItem[] = [
+    item('Regular high priority', 0, null, false, 'Reminders'),
+    {
+      ...item('Expiring in 4 hours', 5, null, false, 'Reminders'),
+      expiry: { expiresAt: '2031-04-10T18:00:00Z', expiresAtMs: 18_000, remainingMs: 4 * 3_600_000, soon: true },
+    },
+    {
+      ...item('Expiring in 1 hour', 9, null, false, 'Reminders'),
+      expiry: { expiresAt: '2031-04-10T15:00:00Z', expiresAtMs: 15_000, remainingMs: 3_600_000, soon: true },
+    },
+    {
+      ...item('Fresh reminder', 1, null, false, 'Reminders'),
+      expiry: { expiresAt: '2031-04-13T14:00:00Z', expiresAtMs: 99_000, remainingMs: 72 * 3_600_000, soon: false },
+    },
+  ]
+  const { open } = priorityItems(items, (row) => row.done)
+  assert({
+    given: 'reminders with lower priority scores that are expiring in 1h and 4h alongside regular reminders',
+    should: 'place expiring reminders first soonest-to-expire and separate their organize group from regular ones',
+    actual: [open.map((row) => row.text), organizeGroup(open[0]), organizeGroup(open[2])],
+    expected: [
+      ['Expiring in 1 hour', 'Expiring in 4 hours', 'Regular high priority', 'Fresh reminder'],
+      'Reminders-expiring',
+      'Reminders',
+    ],
+  })
+})

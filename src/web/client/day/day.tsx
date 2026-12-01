@@ -1,6 +1,13 @@
 import { ActionIcon, Button, Checkbox, Popover, SegmentedControl, Tooltip, UnstyledButton } from '@mantine/core'
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { documentWorkWhen, workDurationLabel } from '#commands/all/notes/lib/documentInput.ts'
+import {
+  EXPIRING_SOON_MS,
+  formatReminderExpiry,
+  reminderExpiryUrgency,
+  type ReminderExpiry,
+  type ReminderExpiryUrgency,
+} from '#lib/nbfs/reminderExpiry.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { dayItemKey, type CommitmentOrder } from '../../../service/handler/day/organizingTypes.ts'
 import { comparePlanItems } from '../../../service/handler/day/planningTypes.ts'
@@ -46,8 +53,10 @@ import { DayTracking } from './dayTracking.tsx'
 import { NeedsResponseCard } from './NeedsResponseCard.tsx'
 import { organizeGroup, priorityItems } from './priorityItems.ts'
 import { PriorityStatus } from './PriorityStatus.tsx'
+import { ReminderExpiryNotice } from './ReminderExpiryNotice.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { useDayPriority } from './useDayPriority.ts'
+import { type ReminderExpiryActions, useReminderExpiryActions } from './useReminderExpiryActions.ts'
 
 /**
  * The day is the page. Its column is what needs to get done — with
@@ -125,6 +134,7 @@ export interface DayItem {
   occurrence?: number
   revision?: string
   workstream?: { id: string; activityId: string; kind: string; error?: string }
+  expiry?: ReminderExpiry
 }
 
 export interface DayDocRow {
@@ -144,6 +154,7 @@ export interface DayRecord {
   reminderOrderRevision?: string
   todoPriority?: DayPriorityStatus
   reminderPriority?: DayPriorityStatus
+  reminderExpireDays?: number
   mostImportant: DayItem[]
   commitments: DayItem[]
   todos: DayItem[]
@@ -572,6 +583,15 @@ function itemHref(item: DayItem, at: string): string {
   return fileHref(resolvePath(at, file).replace(/^\/+/, '')) + suffix
 }
 
+interface PlanRowExpiryInfo {
+  label: string
+  urgency: ReminderExpiryUrgency
+  keepDays?: number
+  busy: boolean
+  onKeep: () => void
+  onMoveToTodo: () => void
+}
+
 /**
  * One plan item: checkbox, its time when the list is timed, the text,
  * Personal when it's the exception, and Details and Delete controls.
@@ -587,6 +607,7 @@ function PlanRow({
   chip,
   soft,
   at,
+  expiryInfo,
   onCheck,
   onDelete,
 }: {
@@ -604,6 +625,7 @@ function PlanRow({
   /** The lighter reminder voice */
   soft: boolean
   at: string
+  expiryInfo?: PlanRowExpiryInfo
   onCheck: (item: DayItem) => void
   onDelete: (item: DayItem) => void
 }) {
@@ -737,7 +759,11 @@ function PlanRow({
             {item.time ? clock(item.time) : '—'}
           </span>
         )}
-        <div className="sky-item-body" data-notes={Boolean(notes) || undefined}>
+        <div
+          className="sky-item-body"
+          data-notes={Boolean(notes) || undefined}
+          data-expiring={Boolean(expiryInfo && !struck) || undefined}
+        >
           <div className="sky-item-title">
             {inline ? (
               <InlineItemEditor />
@@ -820,6 +846,41 @@ function PlanRow({
             )}
           </div>
           {notes && <DayItemNotes source={notes} at={at} />}
+          {expiryInfo && !struck && (
+            <div className="sky-reminder-expiry-row">
+              <span className="sky-reminder-expiry-badge" data-urgency={expiryInfo.urgency}>
+                {expiryInfo.label}
+              </span>
+              {!readOnly && !organizing && !inline && (
+                <span className="sky-reminder-expiry-actions">
+                  <button
+                    type="button"
+                    className="sky-reminder-expiry-action"
+                    aria-label={`Keep reminder: ${item.text}`}
+                    title={
+                      expiryInfo.keepDays
+                        ? `Keep for another ${expiryInfo.keepDays} ${expiryInfo.keepDays === 1 ? 'day' : 'days'}`
+                        : 'Reset expiry clock'
+                    }
+                    disabled={Boolean(phase) || locked || expiryInfo.busy}
+                    onClick={expiryInfo.onKeep}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    className="sky-reminder-expiry-action"
+                    aria-label={`Move to To-dos: ${item.text}`}
+                    title="Move to To-dos so this reminder does not expire"
+                    disabled={Boolean(phase) || locked || expiryInfo.busy}
+                    onClick={expiryInfo.onMoveToTodo}
+                  >
+                    Move to To-dos
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
           {organizing && (trailingTime || soft) && !struck && organize.canPromote(item) && (
             <Button
               variant="secondary"
@@ -1082,13 +1143,17 @@ function TodoCard({
 /** Reminders: lighter rows; a checked one leaves and lands nowhere. */
 function ReminderCard({
   items,
+  expireDays,
   checkOff,
+  expiryActions,
   at,
   children,
   action,
 }: {
   items: DayItem[]
+  expireDays?: number
   checkOff: CheckOff
+  expiryActions: ReminderExpiryActions
   at: string
   children?: ReactNode
   action?: ReactNode
@@ -1096,6 +1161,20 @@ function ReminderCard({
   const organize = useItemOrganizing()
   const editor = useItemEditing()
   const [showAll, setShowAll] = useState(false)
+  const capturedAt = useRef(performance.now())
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const hasExpiry = items.some((item) => !item.done && Boolean(item.expiry))
+  useEffect(() => {
+    capturedAt.current = performance.now()
+    setElapsedMs(0)
+  }, [items])
+  useEffect(() => {
+    if (!hasExpiry) return
+    const timer = window.setInterval(() => {
+      setElapsedMs(performance.now() - capturedAt.current)
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [hasExpiry])
   const suggestions = useDayPriority(
     organize.priorityDay,
     'reminders',
@@ -1104,16 +1183,63 @@ function ReminderCard({
       Boolean(organize.sorting) ||
       Boolean(editor.draft) ||
       editor.busy ||
+      Boolean(expiryActions.busyKey) ||
       Object.keys(checkOff.phases).length > 0,
     organize.applyPriorityView,
   )
   const visible = priorityItems(items, () => false).open.filter((i) => !i.done || checkOff.phases[itemKey(i)])
   if (visible.length === 0 && !children && !action) return null
   const open = items.filter((i) => !i.done).length
+  const remainingOf = (item: DayItem): number | null => (item.expiry ? item.expiry.remainingMs - elapsedMs : null)
+  const isExpiring = (item: DayItem): boolean => {
+    if (!item.expiry || item.done) return false
+    const left = remainingOf(item)
+    return item.expiry.soon || (left !== null && left <= EXPIRING_SOON_MS)
+  }
+  const expiring = visible
+    .filter(isExpiring)
+    .sort((a, b) => (remainingOf(a) ?? Number.MAX_SAFE_INTEGER) - (remainingOf(b) ?? Number.MAX_SAFE_INTEGER))
+  const regular = visible.filter((item) => !isExpiring(item))
+  // Never hide expiring reminders behind the Top 5 fold.
+  const limit = Math.max(5, expiring.length)
+  const shownRegular = showAll || organize.active ? regular : regular.slice(0, Math.max(0, limit - expiring.length))
+  const hiddenCount = regular.length - shownRegular.length
+  const renderRow = (item: DayItem) => {
+    const key = itemKey(item)
+    const left = isExpiring(item) ? remainingOf(item) : null
+    const expiryInfo: PlanRowExpiryInfo | undefined =
+      left !== null
+        ? {
+            label: formatReminderExpiry(left),
+            urgency: reminderExpiryUrgency(left),
+            keepDays: expireDays,
+            busy: Boolean(expiryActions.busyKey),
+            onKeep: () => expiryActions.keep(item),
+            onMoveToTodo: () => expiryActions.moveToTodo(item),
+          }
+        : undefined
+    return (
+      <Fragment key={key}>
+        <PlanRow
+          item={item}
+          readOnly={checkOff.readOnly}
+          phase={checkOff.phases[key]}
+          timed={false}
+          tone={undefined}
+          chip={false}
+          soft
+          at={at}
+          expiryInfo={expiryInfo}
+          onCheck={checkOff.check}
+          onDelete={checkOff.remove}
+        />
+      </Fragment>
+    )
+  }
   return (
     <Block
       head="Reminders"
-      mini={`${open > 5 && !showAll && !organize.active ? 'Top 5 · ' : ''}${open} left`}
+      mini={`${open > limit && !showAll && !organize.active ? (limit === 5 ? 'Top 5 · ' : `${limit} shown · `) : ''}${open} left`}
       action={
         <>
           {organize.active && organize.hasPriorityOverrides('reminders') && (
@@ -1130,28 +1256,37 @@ function ReminderCard({
         suggestions={suggestions}
         paused={organize.active}
       />
+      {expiring.length > 0 && (
+        <ReminderExpiryNotice
+          items={expiring.map((item) => ({ text: item.text, remainingMs: remainingOf(item) ?? 0 }))}
+        />
+      )}
       <div className="sky-reminders-open">
-        {(showAll || organize.active ? visible : visible.slice(0, 5)).map((item) => (
-          <Fragment key={itemKey(item)}>
-            <PlanRow
-              item={item}
-              readOnly={checkOff.readOnly}
-              phase={checkOff.phases[itemKey(item)]}
-              timed={false}
-              tone={undefined}
-              chip={false}
-              soft
-              at={at}
-              onCheck={checkOff.check}
-              onDelete={checkOff.remove}
-            />
-          </Fragment>
-        ))}
+        {expiring.length > 0 ? (
+          <>
+            <div className="sky-reminders-group" data-group="expiring">
+              <div className="sky-igroup sky-igroup-expiring" role="heading" aria-level={3}>
+                Expiring soon
+              </div>
+              {expiring.map(renderRow)}
+            </div>
+            {shownRegular.length > 0 && (
+              <div className="sky-reminders-group" data-group="other">
+                <div className="sky-igroup" role="heading" aria-level={3}>
+                  Other reminders
+                </div>
+                {shownRegular.map(renderRow)}
+              </div>
+            )}
+          </>
+        ) : (
+          shownRegular.map(renderRow)
+        )}
       </div>
-      {visible.length > 5 && !organize.active && (
+      {(hiddenCount > 0 || (showAll && regular.length > Math.max(0, limit - expiring.length))) && !organize.active && (
         <UnstyledButton className="sky-todos-disclosure" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
           <span aria-hidden="true">{showAll ? '⌄' : '›'}</span>
-          {showAll ? 'Show top 5' : `Show ${visible.length - 5} more`}
+          {showAll ? (limit === 5 ? 'Show top 5' : 'Show less') : `Show ${hiddenCount} more`}
         </UnstyledButton>
       )}
       {children}
@@ -1640,6 +1775,17 @@ export function DayView({
     checkOff.undo ?? planning.undo,
     navigate,
   )
+  const reminderActions = useReminderExpiryActions(
+    view?.day.ymd ?? '',
+    setView,
+    locked,
+    () => {
+      checkOff.dismissUndo()
+      planning.dismissUndo()
+      organize.dismissUndo()
+    },
+    checkOff.undo ?? planning.undo ?? organize.undo,
+  )
   // The rail beside the day: a third column on a wide window, an overlay from
   // the header on a narrow one — the same rule as a document's Details.
   const rail = useRail(view?.day.ymd ?? null)
@@ -1928,7 +2074,9 @@ export function DayView({
                     <ReminderCard
                       key={`reminders-${view!.day.ymd}`}
                       items={record.reminders}
+                      expireDays={record.reminderExpireDays}
                       checkOff={checkOff}
+                      expiryActions={reminderActions}
                       at={at}
                       action={
                         !organize.active && <RecurringLink href="/recurring?category=reminders" navigate={navigate} />
@@ -2109,6 +2257,32 @@ export function DayView({
       {organize.picker}
       <DayOrganizingFeedback />
 
+      {reminderActions.undo && !planning.toast && !organize.undo && !organize.error && !checkOff.undo && (
+        <div className="sky-undo" key={reminderActions.undo.id}>
+          <span className="sky-undo-tick" data-how="done">
+            <Tick />
+          </span>
+          <span className="sky-undo-text">
+            {reminderActions.undo.message} — “{reminderActions.undo.text}”
+          </span>
+          <button type="button" className="sky-undo-btn" onClick={reminderActions.revert}>
+            Undo
+          </button>
+          <span className="sky-undo-track">
+            <span className="sky-undo-fill" />
+          </span>
+        </div>
+      )}
+
+      {reminderActions.error && !planning.toast && !organize.undo && !organize.error && !checkOff.undo && (
+        <div className="sky-undo" role="alert">
+          <span className="sky-undo-text">{reminderActions.error}</span>
+          <button type="button" className="sky-undo-btn" onClick={reminderActions.dismissError}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {checkOff.undo && !planning.toast && !organize.undo && !organize.error && (
         <div className="sky-undo" key={checkOff.undo.key}>
           <span className="sky-undo-tick" data-how={checkOff.undo.how}>
@@ -2126,16 +2300,29 @@ export function DayView({
         </div>
       )}
 
-      {kept.length > 0 && !checkOff.undo && !planning.toast && !organize.undo && !organize.error && (
-        <KeptToast kept={kept} todayYmd={view?.today.ymd ?? null} onUndo={onUndoKept} onDone={onDismissKept} />
-      )}
+      {kept.length > 0 &&
+        !checkOff.undo &&
+        !reminderActions.undo &&
+        !reminderActions.error &&
+        !planning.toast &&
+        !organize.undo &&
+        !organize.error && (
+          <KeptToast kept={kept} todayYmd={view?.today.ymd ?? null} onUndo={onUndoKept} onDone={onDismissKept} />
+        )}
 
       {chatNotice && (
         <Fragment key={chatNotice.id}>
           <DayChatClose
             notice={chatNotice}
             blocked={Boolean(
-              responseUndoActive || checkOff.undo || planning.toast || organize.undo || organize.error || kept.length,
+              responseUndoActive ||
+              checkOff.undo ||
+              reminderActions.undo ||
+              reminderActions.error ||
+              planning.toast ||
+              organize.undo ||
+              organize.error ||
+              kept.length,
             )}
             onDismiss={onDismissChatNotice}
           />
@@ -2148,6 +2335,8 @@ export function DayView({
             job={importNotice}
             blocked={Boolean(
               checkOff.undo ||
+              reminderActions.undo ||
+              reminderActions.error ||
               planning.toast ||
               organize.undo ||
               organize.error ||
@@ -2170,12 +2359,13 @@ export function DayView({
         day={view}
         applyView={setView}
         onDelete={checkOff.remove}
-        otherUndo={checkOff.undo ?? planning.undo ?? organize.undo}
+        otherUndo={checkOff.undo ?? planning.undo ?? organize.undo ?? reminderActions.undo}
         navigate={navigate}
         dismissOtherUndo={() => {
           checkOff.dismissUndo()
           planning.dismissUndo()
           organize.dismissUndo()
+          reminderActions.dismissUndo()
         }}
       >
         <DayOrganizingContext.Provider value={organize}>{content}</DayOrganizingContext.Provider>
