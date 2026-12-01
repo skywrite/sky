@@ -26,6 +26,7 @@ import { bodyOf, dayFileOf, type ItemRoutesOptions } from './itemContext.ts'
 import { orderPlanList } from './order.ts'
 import { createDayOrganizer } from './organizing.ts'
 import { createPlanningRoutes } from './planning.ts'
+import { createReminderActionRoutes } from './reminderActions.ts'
 import { createRowActions } from './rowActions.ts'
 
 type ItemAddress = Record<string, unknown> & { list: string; raw: string }
@@ -42,7 +43,7 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
   const guard: MiddlewareHandler = async (c, next) => {
     if (
       c.req.method !== 'POST' ||
-      !/\/item(?:\/(?:delete|restore|add|pull|undo|next\/delete|row\/undo|edit(?:\/undo)?|organize\/(?:move|reorder|order|priority|undo)))?$/.test(
+      !/\/item(?:\/(?:delete|restore|add|pull|undo|next\/delete|row\/undo|edit(?:\/undo)?|reminder\/keep(?:\/undo)?|organize\/(?:move|reorder|order|priority|undo)))?$/.test(
         c.req.path,
       )
     )
@@ -168,5 +169,6 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
   const organizer = createDayOrganizer(options)
   app.route('/', organizer.routes)
   app.route('/', createEditingRoutes(options, organizer))
+  app.route('/', createReminderActionRoutes(options))
   return app
 }

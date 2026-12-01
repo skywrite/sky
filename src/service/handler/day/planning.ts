@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { Hono } from 'hono'
 import { ItemEditError } from '#lib/nbfs/listBlocks.ts'
 import { writePlanningChanges as writeChanges, type PlanningChange as Change } from '#lib/nbfs/planningChanges.ts'
+import { recordReminderCreated } from '#lib/nbfs/reminderState.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { bodyOf, dayFileOf, type ItemRoutesOptions } from './itemContext.ts'
@@ -179,6 +180,11 @@ export function createPlanningRoutes(options: ItemRoutesOptions): Hono {
       throw new PlanningError('That item is already on this day.')
     const changes = [{ file: day.file, before: day.exists ? day.content : undefined, after: result.content }]
     await writeChanges(changes, options.writePlanning)
+    if (input.kind === 'reminders' && options.reminderState && day.ymd === options.today().ymd) {
+      await recordReminderCreated(options.reminderState.stateDir, [result.raw], options.reminderState.now(), {
+        reset: true,
+      })
+    }
     const message =
       input.kind === 'complete'
         ? `Entry added at ${input.time}`
@@ -257,6 +263,14 @@ export function createPlanningRoutes(options: ItemRoutesOptions): Hono {
       if (before !== after) changes.push({ file: path.join(options.timeDir, name), before, after })
     }
     await writeChanges(changes, options.writePlanning)
+    if (body.kind === 'reminders' && options.reminderState && day.ymd === options.today().ymd) {
+      await recordReminderCreated(
+        options.reminderState.stateDir,
+        added.map((entry) => entry.raw),
+        options.reminderState.now(),
+        { reset: true },
+      )
+    }
     const message = `Moved ${added.length} ${added.length === 1 ? 'item' : 'items'} to the day`
     remember(id, { day: day.ymd, request, changes, added, removed, message })
     return c.json({ view: await options.view(day.ymd), undo: id, message })

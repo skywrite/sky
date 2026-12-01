@@ -129,6 +129,8 @@ export interface HttpHandlerOptions {
   dayReview?: ReviewRuntime
   /** Test seam — production reads `~/.sky/config.jsonc` live. */
   dayReviewSettings?: () => DayReviewConfig
+  /** Test seam — production reads `~/.sky/config.jsonc` live. */
+  remindersSettings?: () => import('#shared/config/types.ts').RemindersConfig
   tracking?: TrackingRoutesOptions
   streaks?: StreaksRoutesOptions
   future?: FutureRoutesOptions
@@ -283,6 +285,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         }),
       needsResponse: options.needsResponse,
       dayReviewSettings: readDayReviewSettings,
+      reminders: {
+        stateDir: path.join(userDataDir, 'state'),
+        remindersFile: path.join(chat.timeDir, 'reminders.md'),
+        settings: options.remindersSettings ?? (() => remindersConfig(loadSkyConfig())),
+      },
       refreshSummary: options.dayReview
         ? (ymd: string, signal: AbortSignal) => options.dayReview!.summarize(ymd, signal, { force: true })
         : undefined,

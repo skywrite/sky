@@ -41,6 +41,7 @@ export function createTestHttpApp(
     chat?: ChatRoutesOptions
     dayReview?: import('./day/review/types.ts').ReviewRuntime
     dayReviewSettings?: () => import('#shared/config/types.ts').DayReviewConfig
+    remindersSettings?: () => import('#shared/config/types.ts').RemindersConfig
     voice?: VoiceRoutesOptions
     settings?: SettingsRoutesOptions
     clock?: ClockRoutesOptions
@@ -79,6 +80,7 @@ export function createTestHttpApp(
     chat: options.chat,
     dayReview: options.dayReview,
     dayReviewSettings: options.dayReviewSettings,
+    remindersSettings: options.remindersSettings,
     now: options.now,
     voice: options.voice,
     settings: options.settings,

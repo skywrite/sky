@@ -6,9 +6,15 @@ import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import isDay from './isDay.ts'
 import type { DayView } from './mod.ts'
+
+export interface ReminderStateHook {
+  stateDir: string
+  now: () => ZonedDateTime
+  expireDays: () => number
+}
 
 export interface ItemRoutesOptions {
   /** Notebook time root — where the day files are */
@@ -20,6 +26,8 @@ export interface ItemRoutesOptions {
   dictation?: DictationNames
   markdownBaseDir: string
   stateDir?: string
+  /** Reminder expiry state store, clock, and configured expireDays (outside the synced notebook). */
+  reminderState?: ReminderStateHook
   today: () => PlainDate
   /** Test seam for a failed multi-file write. */
   writePlanning?: (file: string, content: string) => Promise<void>

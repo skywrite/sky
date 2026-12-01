@@ -11,6 +11,14 @@ import {
   priorityOrderRows,
   priorityOrderRevision,
 } from '#lib/nbfs/priorityOrder.ts'
+import {
+  deleteReminderMetadata,
+  normalizeReminderKey,
+  readReminderState,
+  recordReminderCreated,
+  restoreReminderMetadata,
+  type ReminderMetadata,
+} from '#lib/nbfs/reminderState.ts'
 import { emptySchedule, scheduledBlock } from '#lib/nbfs/scheduledItems.ts'
 import { taskDestination, taskFiling, type TaskFiling } from '#lib/nbfs/taskDestination.ts'
 import { readOptional, withLock } from '#lib/outbox/files.ts'
@@ -54,6 +62,7 @@ interface Operation {
   target?: string
   filed?: TaskFiling
   moved?: MovedBlock[]
+  priorReminderMeta?: Array<{ block: string; meta: ReminderMetadata | null }>
   lists?: string[]
 }
 
@@ -234,13 +243,41 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
         changes.push({ file: day.file, before: day.content, after: source })
       }
       // Keep a destination copy before removing anything from the source.
+      let priorReminderMeta: Array<{ block: string; meta: ReminderMetadata | null }> | undefined
+      const reminderMoves = moved.filter(
+        (item) => /^reminders$/i.test(item.before.list.trim()) || /^reminders$/i.test(item.after.list.trim()),
+      )
+      if (options.reminderState && reminderMoves.length > 0) {
+        const now = options.reminderState.now()
+        const state = await readReminderState(options.reminderState.stateDir, now.timezone)
+        priorReminderMeta = reminderMoves.map((item) => ({
+          block: item.before.block,
+          meta: state.items[normalizeReminderKey(item.before.block)] ?? null,
+        }))
+      }
       await writeChanges(changes, options.writePlanning)
+      if (options.reminderState && reminderMoves.length > 0) {
+        const now = options.reminderState.now()
+        // Rescheduling a reminder to a future date resets its clock (clears prior age so it starts fresh later).
+        if (!input.copy && input.date > today) {
+          const toClear = reminderMoves.flatMap((item) => [item.before.block, item.after.block])
+          await deleteReminderMetadata(options.reminderState.stateDir, toClear, now.timezone)
+        } else if (input.date === today) {
+          const toReset = reminderMoves
+            .filter((item) => /^reminders$/i.test(item.after.list.trim()))
+            .map((item) => item.after.block)
+          if (toReset.length > 0) {
+            await recordReminderCreated(options.reminderState.stateDir, toReset, now, { reset: true })
+          }
+        }
+      }
       const when = input.date === new PlainDate(today).addDays(1).ymd ? 'tomorrow' : input.date
       remember(input.requestId, {
         day: day.ymd,
         request,
         changes,
         moved,
+        priorReminderMeta,
         target: input.date,
         filed,
         message: `${moved.length} ${moved.length === 1 ? 'item' : 'items'} ${filed === 'schedule' ? 'scheduled for' : input.copy ? 'copied to' : 'moved to'} ${when}`,
@@ -435,6 +472,12 @@ export function createDayOrganizer(options: ItemRoutesOptions) {
       }
       // Restore the original day before deleting its destination copies.
       await writeChanges(changes.reverse(), options.writePlanning)
+      if (options.reminderState && operation.priorReminderMeta?.length) {
+        const tz = options.reminderState.now().timezone
+        for (const entry of operation.priorReminderMeta) {
+          await restoreReminderMetadata(options.reminderState.stateDir, entry.block, entry.meta, tz)
+        }
+      }
       operation.undone = true
       return c.json(await options.view(day.ymd))
     }

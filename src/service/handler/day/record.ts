@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import { Lexer, type Token, type Tokens } from 'marked'
 import gatherDayDocs from '#commands/all/summary/lib/gatherDayDocs.ts'
 import { priorityAddressKey, priorityOrderRows, priorityOrderRevision } from '#lib/nbfs/priorityOrder.ts'
+import type { ReminderExpiry } from '#lib/nbfs/reminderExpiry.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import AboutMeDocument from '#shared/models/AboutMe/document/mod.ts'
 import { parseMeetingEntry } from '#shared/models/Day/document/meetings.ts'
@@ -47,6 +48,8 @@ export interface DayItem {
   occurrence?: number
   revision?: string
   workstream?: { id: string; activityId: string; kind: string; error?: string }
+  /** Expiry countdown for open ad-hoc reminders on Today when automatic expiry is enabled. */
+  expiry?: ReminderExpiry
 }
 
 /** A document filed under the day, as a row. */
@@ -105,6 +108,8 @@ export interface DayRecord {
   reminderOrderRevision?: string
   todoPriority?: DayPriorityStatus
   reminderPriority?: DayPriorityStatus
+  /** Configured expireDays (> 0) when reminder expiry is active on Today. */
+  reminderExpireDays?: number
   mostImportant: DayItem[]
   commitments: DayItem[]
   todos: DayItem[]

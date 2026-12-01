@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { setMostImportantComplete } from '#lib/mostImportant/store.ts'
 import { rebasePriorityOrder, priorityOrder, priorityGroupOf, priorityOrderKey } from '#lib/nbfs/priorityOrder.ts'
+import {
+  deleteReminderMetadata,
+  normalizeReminderKey,
+  readReminderState,
+  restoreReminderMetadata,
+  type ReminderMetadata,
+} from '#lib/nbfs/reminderState.ts'
 import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { ItemEditError, planSection, replaceEditedBlock } from './editingText.ts'
@@ -15,6 +22,7 @@ interface RowOperation {
   after: string
   item: { list: string; raw: string; block: string; occurrence: number; index: number }
   changed?: { list: string; raw: string; block: string; occurrence: number }
+  priorReminderMeta?: ReminderMetadata | null
   expires: number
   undone: boolean
 }
@@ -58,6 +66,12 @@ export function createRowActions(options: ItemRoutesOptions) {
       changed = { list: body.list, raw, block, occurrence: nextOccurrence }
     }
     content = rebasePriorityOrder(day.content, content, [{ before: item, after: changed }])
+    const isDeletedReminder = done === undefined && /^reminders$/i.test(body.list.trim())
+    let priorReminderMeta: ReminderMetadata | null | undefined
+    if (isDeletedReminder && options.reminderState) {
+      const state = await readReminderState(options.reminderState.stateDir, options.reminderState.now().timezone)
+      priorReminderMeta = state.items[normalizeReminderKey(row.block)] ?? null
+    }
     const rollback =
       done === undefined
         ? undefined
@@ -68,6 +82,14 @@ export function createRowActions(options: ItemRoutesOptions) {
       await rollback?.()
       throw error
     }
+    if (isDeletedReminder && options.reminderState) {
+      const stillPresent = (planSection(content, body.list)?.rows ?? []).some(
+        (candidate) => candidate.raw && normalizeReminderKey(candidate.block) === normalizeReminderKey(row.block),
+      )
+      if (!stillPresent) {
+        await deleteReminderMetadata(options.reminderState.stateDir, [row.block], options.reminderState.now().timezone)
+      }
+    }
     for (const [id, operation] of operations) if (operation.expires < performance.now()) operations.delete(id)
     while (operations.size >= 200) operations.delete(operations.keys().next().value!)
     const undo = randomUUID()
@@ -77,6 +99,7 @@ export function createRowActions(options: ItemRoutesOptions) {
       after: content,
       item,
       changed,
+      priorReminderMeta,
       expires: performance.now() + 10 * 60_000,
       undone: false,
     })
@@ -148,6 +171,14 @@ export function createRowActions(options: ItemRoutesOptions) {
       } catch (error) {
         await rollback?.()
         throw error
+      }
+      if (!operation.changed && options.reminderState && operation.priorReminderMeta !== undefined) {
+        await restoreReminderMetadata(
+          options.reminderState.stateDir,
+          operation.item.block,
+          operation.priorReminderMeta,
+          options.reminderState.now().timezone,
+        )
       }
       operation.undone = true
     }

@@ -105,9 +105,13 @@ export function createDayPriority(options: DayPriorityOptions, group: PriorityGr
     const byPrevious = (a: ReturnType<typeof groupItems>[number], b: ReturnType<typeof groupItems>[number]) =>
       (previous.get(key(a)) ?? Number.MAX_SAFE_INTEGER) - (previous.get(key(b)) ?? Number.MAX_SAFE_INTEGER)
     const items = [...groupItems(view)].sort((a, b) => a.priority! - b.priority!)
-    // A to-do with a time always sits above the ones without, so each of the two runs is ordered separately.
-    const timed = (item: ReturnType<typeof groupItems>[number]) => group === 'todos' && Boolean(item.time)
-    let runs = [items.filter((item) => !item.done && timed(item)), items.filter((item) => !item.done && !timed(item))]
+    // Timed to-dos and expiring-soon reminders (< 24h) each form a promoted top tier above ordinary items.
+    const promoted = (item: ReturnType<typeof groupItems>[number]) =>
+      (group === 'todos' && Boolean(item.time)) || (group === 'reminders' && Boolean(item.expiry?.soon))
+    let runs = [
+      items.filter((item) => !item.done && promoted(item)),
+      items.filter((item) => !item.done && !promoted(item)),
+    ]
     if (
       identities &&
       snapshot &&
@@ -126,12 +130,20 @@ export function createDayPriority(options: DayPriorityOptions, group: PriorityGr
         return run.map((item) => (item.priorityManual ? item : automatic[index++]))
       })
     }
-    // Timed to-dos follow the clock; their ranking only breaks ties. Extended hours count past midnight.
-    const clock = (item: ReturnType<typeof groupItems>[number]) => {
-      const [hours, minutes] = item.time!.split(':').map(Number)
-      return hours * 60 + minutes
+    if (group === 'todos') {
+      // Timed to-dos follow the clock; their ranking only breaks ties. Extended hours count past midnight.
+      const clock = (item: ReturnType<typeof groupItems>[number]) => {
+        const [hours, minutes] = item.time!.split(':').map(Number)
+        return hours * 60 + minutes
+      }
+      runs[0].sort((a, b) => clock(a) - clock(b))
+    } else {
+      // Expiring-soon reminders sort soonest expiry first; their ranking breaks ties.
+      runs[0].sort(
+        (a, b) =>
+          (a.expiry?.expiresAtMs ?? Number.MAX_SAFE_INTEGER) - (b.expiry?.expiresAtMs ?? Number.MAX_SAFE_INTEGER),
+      )
     }
-    runs[0].sort((a, b) => clock(a) - clock(b))
     // A new explicit override already carries the complete chosen order in the day file.
     const open = runs.flat()
     open.forEach((item, priority) => {
@@ -184,7 +196,28 @@ export function createDayPriority(options: DayPriorityOptions, group: PriorityGr
       revision: identities ? input.revision : saved?.fingerprint,
       sources: input.sources,
     })
-    if (!saved) return view
+    if (!saved) {
+      if (group === 'reminders') {
+        const items = [...view.record.reminders]
+        const expiring = items
+          .filter((item) => !item.done && item.expiry?.soon)
+          .sort(
+            (a, b) =>
+              (a.expiry?.expiresAtMs ?? Number.MAX_SAFE_INTEGER) - (b.expiry?.expiresAtMs ?? Number.MAX_SAFE_INTEGER) ||
+              (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+          )
+        if (expiring.length > 0) {
+          const rest = items
+            .filter((item) => !item.done && !item.expiry?.soon)
+            .sort((a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER))
+          const done = items.filter((item) => item.done)
+          ;[...expiring, ...rest, ...done].forEach((item, index) => {
+            item.priority = index
+          })
+        }
+      }
+      return view
+    }
     orderItems(view, content, saved, identities, input.snapshot)
     return view
   }

@@ -10,23 +10,36 @@ import { Hono } from 'hono'
 import { checkSummaryFreshness, findOpenPastDays } from '#lib/dayRecovery/mod.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
+import { blockRaw } from '#lib/nbfs/listBlocks.ts'
+import { computeReminderExpiry, dayStartedEpochMs } from '#lib/nbfs/reminderExpiry.ts'
+import {
+  loadRecurringReminderKeys,
+  metadataForNow,
+  normalizeReminderKey,
+  parseInstantMs,
+  recordDayActive,
+  updateReminderState,
+} from '#lib/nbfs/reminderState.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import type { NeedsResponseHost } from '#lib/needsResponse/mod.ts'
+import { readOptional } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
-import { DAY_REVIEW_DEFAULTS } from '#shared/config/loader.ts'
-import type { DayReviewConfig } from '#shared/config/types.ts'
+import { DAY_REVIEW_DEFAULTS, REMINDERS_DEFAULTS } from '#shared/config/loader.ts'
+import type { DayReviewConfig, RemindersConfig } from '#shared/config/types.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { chatActivityDays, type DayChatActivity } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import { listDayChats } from '#shared/models/Chat/ChatStore/mod.ts'
+import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayAIChatsDir, dayDir, dayFile, fetchNowSync } from '#shared/nbfs/mod.ts'
-import { PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { nextViewVersion, type ViewVersion } from '../../viewVersion.ts'
 import { formatDateLabel } from '../home/today.ts'
+import { editableRow } from './editingText.ts'
 import { createDayFilesRoutes, type DayFilesOptions } from './files.ts'
 import isDay from './isDay.ts'
 import { createItemRoutes } from './item.ts'
@@ -71,6 +84,12 @@ export interface DayRoutesOptions {
   needsResponse?: NeedsResponseHost
   /** Day review recovery settings (all off by default). */
   dayReviewSettings?: () => DayReviewConfig
+  /** Reminder expiry state and settings (outside the notebook); omitted disables expiry enrichment. */
+  reminders?: {
+    stateDir: string
+    remindersFile?: string
+    settings?: () => RemindersConfig
+  }
   /** Re-runs `summary:day --force` when Refreshable closed days is enabled. */
   refreshSummary?: (ymd: string, signal: AbortSignal) => Promise<void>
   todoPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
@@ -191,6 +210,82 @@ function dueDay(options: DayRoutesOptions, today: PlainDate): DayDue | null {
   return { ymd: due.ymd, weekday: due.dayLong, dateLabel: formatDateLabel(due), night: hour % 24 < NIGHT_ENDS }
 }
 
+/** Attach approximate expiry countdowns to open ad-hoc reminders on Today when expiry is enabled. */
+async function enrichReminderExpiries(
+  options: DayRoutesOptions,
+  day: PlainDate,
+  today: PlainDate,
+  record: DayRecord,
+): Promise<void> {
+  if (!options.reminders || day.ymd !== today.ymd || record.summarized) return
+  const settings = options.reminders.settings?.() ?? REMINDERS_DEFAULTS
+  if (!settings.autoRollover || settings.expireDays <= 0) return
+
+  record.reminderExpireDays = settings.expireDays
+  const nowZdt = readClock(options) ?? new ZonedDateTime()
+  const file = path.join(options.timeDir, dayFile(day))
+  const dayContent = await readOptional(file)
+  const dayDoc = dayContent !== undefined ? DayDocument.fromMarkdown(dayContent) : null
+  const rawTz =
+    dayDoc && typeof dayDoc.yaml['tz'] === 'string' && dayDoc.yaml['tz'].trim()
+      ? dayDoc.yaml['tz'].trim()
+      : dayDoc && typeof dayDoc.yaml['timezone'] === 'string' && dayDoc.yaml['timezone'].trim()
+        ? dayDoc.yaml['timezone'].trim()
+        : null
+  const dayTz = rawTz ?? nowZdt.timezone
+  const nowMs = nowZdt.epochMilliseconds
+  const dayStartedMs = dayStartedEpochMs(day.ymd, record.started, dayTz)
+  const dayFirstActiveMs =
+    dayStartedMs !== null
+      ? await recordDayActive(options.reminders.stateDir, day.ymd, nowMs, dayTz, dayStartedMs)
+      : null
+
+  const openReminders = record.reminders.filter((item) => !item.done)
+  if (openReminders.length === 0) return
+
+  const recurringKeys = await loadRecurringReminderKeys(options.reminders.remindersFile)
+  const addressed = openReminders.map((item) => {
+    let block = item.raw
+    if (dayContent !== undefined) {
+      try {
+        block = editableRow(dayContent, item.list, item.raw, item.occurrence).block
+      } catch {
+        /* Fallback to item.raw when block lookup fails. */
+      }
+    }
+    const key = normalizeReminderKey(block)
+    const titleKey = blockRaw(block)
+    return { item, key, isRecurring: recurringKeys.has(titleKey) }
+  })
+
+  const nonRecurring = addressed.filter((entry) => !entry.isRecurring)
+  if (nonRecurring.length === 0) return
+
+  const itemsState = await updateReminderState(options.reminders.stateDir, dayTz, (state) => {
+    let dirty = false
+    const fresh = metadataForNow(nowZdt)
+    for (const entry of nonRecurring) {
+      if (entry.key && !state.items[entry.key]) {
+        state.items[entry.key] = fresh
+        dirty = true
+      }
+    }
+    return { result: { ...state.items }, dirty }
+  })
+
+  for (const entry of nonRecurring) {
+    const createdAtMs = parseInstantMs(itemsState[entry.key]?.createdAt) ?? nowMs
+    entry.item.expiry = computeReminderExpiry({
+      createdAtMs,
+      expireDays: settings.expireDays,
+      nowMs,
+      timezone: dayTz,
+      dayStartedMs,
+      dayFirstActiveMs,
+    })
+  }
+}
+
 /** The view of one day: today by default, or the day named by `ymd`. */
 export async function buildDayView(options: DayRoutesOptions, ymd?: string): Promise<DayView> {
   const version = nextViewVersion()
@@ -252,6 +347,8 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
       )
     }
   }
+
+  await enrichReminderExpiries(options, day, today, record)
 
   const reviewSettings = options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS
   if (summary && reviewSettings.autoRefreshSummaries) {
@@ -405,6 +502,13 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
       timeDir: options.timeDir,
       markdownBaseDir: options.markdownBaseDir,
       stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
+      reminderState: options.reminders
+        ? {
+            stateDir: options.reminders.stateDir,
+            now: () => readClock(options) ?? new ZonedDateTime(),
+            expireDays: () => (options.reminders?.settings?.() ?? REMINDERS_DEFAULTS).expireDays,
+          }
+        : undefined,
       writePlanning: options.writePlanning,
       today: () => planningToday(options),
       view: (ymd) => view(ymd),

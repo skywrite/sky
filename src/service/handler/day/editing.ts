@@ -1,5 +1,14 @@
 import { Hono } from 'hono'
 import { setPlanOrder } from '#lib/nbfs/planOrder.ts'
+import {
+  deleteReminderMetadata,
+  normalizeReminderKey,
+  readReminderState,
+  recordReminderCreated,
+  renameReminderMetadata,
+  restoreReminderMetadata,
+  type ReminderMetadata,
+} from '#lib/nbfs/reminderState.ts'
 import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import { workstreamDayReference } from '#lib/workstreams/day.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
@@ -16,6 +25,7 @@ interface EditOperation {
   request: string
   before: string
   result: ReturnType<typeof editPlanItem>
+  priorReminderMeta?: ReminderMetadata | null
   expires: number
   undone: boolean
 }
@@ -125,12 +135,31 @@ export function createEditingRoutes(options: ItemRoutesOptions, organizer: DayOr
       throw new ItemEditError('Add linked activities from their workstream.', 400)
     if (DayDocument.isItemDone(result.after.raw) !== DayDocument.isItemDone(body.raw.split(/\r?\n/)[0]))
       throw new ItemEditError('Use the checkbox to change completion. Keep completion marks out of the text.', 400)
+    const wasReminder = /^reminders$/i.test(body.list.trim())
+    const isReminder = /^reminders$/i.test(result.after.list.trim())
+    let priorReminderMeta: ReminderMetadata | null | undefined
+    if (options.reminderState && (wasReminder || isReminder)) {
+      const now = options.reminderState.now()
+      const state = await readReminderState(options.reminderState.stateDir, now.timezone)
+      priorReminderMeta = wasReminder ? (state.items[normalizeReminderKey(result.before.block)] ?? null) : undefined
+    }
     await write(day.file, day.content, result.content)
+    if (options.reminderState) {
+      const now = options.reminderState.now()
+      if (wasReminder && isReminder) {
+        await renameReminderMetadata(options.reminderState.stateDir, result.before.block, result.after.block, now)
+      } else if (!wasReminder && isReminder && day.ymd === options.today().ymd) {
+        await recordReminderCreated(options.reminderState.stateDir, [result.after.block], now, { reset: true })
+      } else if (wasReminder && !isReminder) {
+        await deleteReminderMetadata(options.reminderState.stateDir, [result.before.block], now.timezone)
+      }
+    }
     operations.set(body.requestId, {
       day: day.ymd,
       request,
       before: day.content,
       result,
+      priorReminderMeta,
       expires: performance.now() + 10 * 60_000,
       undone: false,
     })
@@ -174,6 +203,28 @@ export function createEditingRoutes(options: ItemRoutesOptions, organizer: DayOr
         }
       }
       await write(day.file, day.content, after)
+      if (options.reminderState) {
+        const now = options.reminderState.now()
+        const wasReminder = /^reminders$/i.test(operation.result.before.list.trim())
+        const isReminder = /^reminders$/i.test(operation.result.after.list.trim())
+        if (wasReminder && isReminder) {
+          await renameReminderMetadata(
+            options.reminderState.stateDir,
+            operation.result.after.block,
+            operation.result.before.block,
+            now,
+          )
+        } else if (wasReminder && !isReminder && operation.priorReminderMeta !== undefined) {
+          await restoreReminderMetadata(
+            options.reminderState.stateDir,
+            operation.result.before.block,
+            operation.priorReminderMeta,
+            now.timezone,
+          )
+        } else if (!wasReminder && isReminder) {
+          await deleteReminderMetadata(options.reminderState.stateDir, [operation.result.after.block], now.timezone)
+        }
+      }
       operation.undone = true
     }
     return c.json(await options.view(day.ymd))
