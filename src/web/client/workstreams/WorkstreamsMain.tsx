@@ -1,4 +1,5 @@
 import { ActionIcon, Button, SegmentedControl, Select, TextInput } from '@mantine/core'
+import { useMediaQuery } from '@mantine/hooks'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { WorkstreamColor } from '#lib/workstreams/colors.ts'
 import { defaultWorkstreamPosition } from '#lib/workstreams/layout.ts'
@@ -56,6 +57,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
   const visibleDeletions = deleted.filter((receipt) => hiddenDeletions[receipt.id] !== receipt.revision)
   const primaryDeletion = visibleDeletions.find((receipt) => receipt.id === latestDeletionId) ?? visibleDeletions[0]
   const selected = report?.items.find((item) => item.id === id)
+  // A phone has no room for a dialog; a project keeps its full-screen sheet there.
+  const sheet = useMediaQuery('(max-width: 900px)', false, { getInitialValueInEffect: false })
   const selectedTitle = selected?.title
   useEffect(() => {
     document.title = selectedTitle ? `sky · ${selectedTitle}` : 'sky · Projects'
@@ -302,6 +305,29 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
     </div>
   )
 
+  // An open project's dialog covers the page, so what Sky has to say about the last action is shown inside it.
+  const inDialog = !!selected && !sheet
+  const messages = (error || notice) && (
+    <>
+      {error && (
+        <div className="sky-workstreams-alert sky-workstreams-operation-error" role="alert">
+          <span>{error}</span>
+          <ActionIcon aria-label="Dismiss error" onClick={() => setError('')}>
+            ×
+          </ActionIcon>
+        </div>
+      )}
+      {notice && (
+        <div className="sky-workstreams-notice sky-workstreams-notice-dismissable" role="status">
+          <span>{notice}</span>
+          <ActionIcon aria-label="Dismiss notice" onClick={() => setNotice('')}>
+            ×
+          </ActionIcon>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <main className="sky-main sky-workstreams" data-detail-open={!!selected}>
       <header className="sky-workstreams-header">
@@ -378,22 +404,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
           <WorkstreamsBrowse items={visible} navigate={navigate} onMenu={openMenu} busy={busy} />
         </div>
       )}
-      {error && (
-        <div className="sky-workstreams-alert sky-workstreams-operation-error" role="alert">
-          <span>{error}</span>
-          <ActionIcon aria-label="Dismiss error" onClick={() => setError('')}>
-            ×
-          </ActionIcon>
-        </div>
-      )}
-      {notice && (
-        <div className="sky-workstreams-notice sky-workstreams-notice-dismissable" role="status">
-          <span>{notice}</span>
-          <ActionIcon aria-label="Dismiss notice" onClick={() => setNotice('')}>
-            ×
-          </ActionIcon>
-        </div>
-      )}
+      {!inDialog && messages}
       {primaryDeletion && deletionNotice(primaryDeletion)}
       {!!report?.errors.length && (
         <details className="sky-workstreams-alert">
@@ -462,6 +473,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
               onInspectRelationship={inspectRelationship}
               navigate={navigate}
               notice={setNotice}
+              dialog={!sheet}
+              banner={inDialog ? messages : undefined}
             />
           </Fragment>
         )}

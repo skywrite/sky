@@ -208,3 +208,101 @@
 .sky-workstream-brief .sky-workstream-detail-header .sky-workstreams-eyebrow {
   display: none;
 }
+
+.sky-workstream-brief-outcome-text .sky-workstream-prose {
+  font-size: 19px;
+  line-height: 1.55;
+  letter-spacing: -0.015em;
+  color: var(--sky-text);
+}
+
+/* A project opens as a large dialog over the map. On a phone it stays a sheet (WorkstreamsMain.css). */
+.sky-workstream-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(840px, 88dvh);
+  overflow: hidden;
+}
+
+.sky-workstream-dialog-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sky-workstream-dialog .sky-workstream-detail {
+  flex: 1;
+  min-height: 0;
+}
+
+.sky-workstream-dialog .sky-workstream-detail-header {
+  padding: 30px 40px 12px;
+}
+
+.sky-workstream-dialog .sky-workstream-detail-header h2 {
+  font-size: 30px;
+}
+
+.sky-workstream-dialog .sky-workstream-brief-tab-list {
+  margin: 0 40px 6px;
+  gap: 28px;
+}
+
+.sky-workstream-dialog-banner {
+  margin: 0 40px 10px;
+}
+
+/* The page's links stay in reach at the foot of the dialog while the project scrolls above them. */
+.sky-workstream-dialog .sky-workstream-detail-scroll {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 40px 0;
+}
+
+.sky-workstream-dialog .sky-workstream-detail-scroll > [role='tabpanel'] {
+  flex: 1 0 auto;
+}
+
+/* The Brief fills the space above the footer, so the line between its columns runs all the way down. */
+.sky-workstream-dialog .sky-workstream-detail-scroll > [role='tabpanel']:has(> .sky-workstream-brief-columns) {
+  display: flex;
+}
+
+.sky-workstream-dialog .sky-workstream-brief-columns {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-workstream-dialog .sky-workstream-footer {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+  padding: 12px 0 16px;
+  background: var(--sky-bg);
+}
+
+/* Lines of prose stay a readable length however wide the dialog is. */
+.sky-workstream-dialog .sky-workstream-prose,
+.sky-workstream-dialog .sky-workstream-hint {
+  max-width: 72ch;
+}
+
+/* Two columns when there is room: the project on the left, Sky and what the project connects to on the right. */
+@media (min-width: 1100px) {
+  .sky-workstream-dialog .sky-workstream-brief-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    column-gap: 48px;
+  }
+
+  .sky-workstream-dialog .sky-workstream-brief-side {
+    padding-left: 40px;
+    border-left: 1px solid var(--sky-border-soft);
+  }
+
+  .sky-workstream-dialog .sky-workstream-brief-side > .sky-workstream-brief-sky {
+    margin-top: 0;
+    padding-top: 4px;
+    border-top: 0;
+  }
+}

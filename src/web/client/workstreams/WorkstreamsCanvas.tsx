@@ -429,8 +429,8 @@ export function WorkstreamsCanvas({
     const rect = element.getBoundingClientRect()
     if (!rect.width || !rect.height) return
     const detail = element.parentElement?.querySelector('.sky-workstream-detail')?.getBoundingClientRect()
-    // Tablet details overlay part of the canvas. A full phone sheet hides the
-    // canvas entirely; prepare its card underneath for when the sheet closes.
+    // On a narrow screen an open project is a sheet over part of the canvas, or all of it on a phone; prepare its
+    // card underneath for when the sheet closes. A wide screen opens it as a dialog, which is not beside the canvas.
     const uncovered = detail ? Math.min(rect.width, detail.left - rect.left) : rect.width
     const width = uncovered >= 280 ? uncovered : rect.width
     const viewport = { x: width, y: rect.height }

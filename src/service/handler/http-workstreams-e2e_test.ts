@@ -214,27 +214,35 @@ test(
       await page.locator('.sky-workstream-detail').waitFor()
       await page.getByText('Pilot scope outline', { exact: true }).waitFor()
       const item = (await store.list())[0]!
-      await page.waitForFunction(
-        (id) => {
-          const canvas = document.querySelector('.sky-workstreams-canvas')
-          const card = document.querySelector(`.sky-workstreams-card[data-workstream="${id}"]`)
-          if (!canvas || !card) return false
-          const viewport = canvas.getBoundingClientRect()
-          const rect = card.getBoundingClientRect()
-          const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-          return (
-            rect.width > 0 &&
-            rect.left >= viewport.left &&
-            rect.right <= viewport.right &&
-            rect.top >= viewport.top &&
-            rect.bottom <= viewport.bottom &&
-            !!center &&
-            card.contains(center)
-          )
-        },
-        item.id,
-        { timeout: 2000 },
-      )
+      // The map brings the new card into view. The open project is a dialog over it until it is closed.
+      const cardInView = (uncovered: boolean) =>
+        page.waitForFunction(
+          ({ id, uncovered }) => {
+            const canvas = document.querySelector('.sky-workstreams-canvas')
+            const card = document.querySelector(`.sky-workstreams-card[data-workstream="${id}"]`)
+            if (!canvas || !card) return false
+            const viewport = canvas.getBoundingClientRect()
+            const rect = card.getBoundingClientRect()
+            const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return (
+              rect.width > 0 &&
+              rect.left >= viewport.left &&
+              rect.right <= viewport.right &&
+              rect.top >= viewport.top &&
+              rect.bottom <= viewport.bottom &&
+              (!uncovered || (!!center && card.contains(center)))
+            )
+          },
+          { id: item.id, uncovered },
+          { timeout: 2000 },
+        )
+      await cardInView(false)
+      assert({
+        given: 'a project opened on a wide screen',
+        should: 'open as a dialog named after it, over the map',
+        actual: await page.getByRole('dialog', { name: item.title, exact: true }).count(),
+        expected: 1,
+      })
       assert({
         given: 'an intention shaped and created through the main app',
         should:
@@ -272,7 +280,7 @@ test(
       await page.getByRole('button', { name: `Complete ${decision.title}`, exact: true }).click()
       await page.getByLabel('What did you decide?').fill('Use a small invited group.')
       await page.getByRole('button', { name: 'Save decision', exact: true }).click()
-      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page.getByRole('dialog', { name: 'Record the decision', exact: true }).waitFor({ state: 'hidden' })
       let current = (await store.get(item.id))!
       assert({
         given: 'the same decision planned in Today and resolved from its project',
@@ -309,6 +317,7 @@ test(
       await page.getByRole('tab', { name: 'Brief', exact: true }).click()
 
       await page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await cardInView(true)
       const card = page.locator(`[data-workstream="${item.id}"]`).first()
       const box = (await card.boundingBox())!
       await page.mouse.move(box.x + 100, box.y + 50)

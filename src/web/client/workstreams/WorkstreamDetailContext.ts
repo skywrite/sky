@@ -40,6 +40,8 @@ export type WorkstreamDetailState = {
   openEditor: (editor: 'overview' | 'details' | 'sky') => void
   openArtifact: (artifact: Artifact) => void
   showView: (view: 'brief' | 'work' | 'details') => void
+  /** The project is open in the wide dialog, which has room to show long text whole. */
+  roomy: boolean
   expandedActivity: string | null
   expandActivity: (id: string | null) => void
   highlightedActivity: string | null

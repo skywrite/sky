@@ -99,8 +99,8 @@ test(
       page.setDefaultTimeout(10000)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      await page.goto(`${origin}/projects/${anchor.id}`)
-      await page.locator('.sky-workstream-detail').waitFor()
+      // An open project is a dialog over the map, so the map's own menus are used with no project open.
+      await page.goto(`${origin}/projects`)
       const card = page.locator(`.sky-workstreams-card[data-workstream="${target.id}"]`)
       await card.waitFor()
       const before = { url: page.url(), camera: await camera(page), revision: (await store.get(target.id))!.revision }
@@ -108,8 +108,8 @@ test(
       await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.screenshot({ path: path.join(tmpdir(), 'sky-workstreams-menu-desktop.png') })
       assert({
-        given: 'a right-click on a different project while the pilot is selected',
-        should: 'open the target menu without selecting, dragging, or changing its work',
+        given: 'a right-click on a project card on the map',
+        should: 'open the target menu without opening, dragging, or changing its work',
         actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
         expected: [before.url, before.camera, before.revision],
       })
@@ -171,27 +171,20 @@ test(
       }
       assert({
         given: 'outside click activation without a pointer event and outside pointer input whose bubbling is stopped',
-        should: 'dismiss either menu without changing selected work or the camera',
+        should: 'dismiss either menu without opening a project or moving the camera',
         actual: [outsideDismissed, page.url(), await camera(page), (await store.get(target.id))!.revision],
         expected: [[true, true], before.url, before.camera, before.revision],
       })
-      const detailHeader = page.locator('.sky-workstream-detail-header')
-      for (const [surface, button] of [
-        [card.getByRole('button', { name: `Project menu for ${target.title}`, exact: true }), 'left'],
-        [detailHeader, 'right'],
-        [detailHeader.getByRole('button', { name: `Project menu for ${anchor.title}`, exact: true }), 'left'],
-      ] as const) {
-        await surface.click({ button })
-        await page.getByRole('menu').waitFor()
-        await page.mouse.click(blankPoint.x, blankPoint.y)
-        await page.getByRole('menu').waitFor({ state: 'hidden' })
-        assert({
-          given: 'a Map ellipsis or detail-header menu dismissed on blank canvas',
-          should: 'retain the selected detail, camera, and work revision',
-          actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
-          expected: [before.url, before.camera, before.revision],
-        })
-      }
+      await card.getByRole('button', { name: `Project menu for ${target.title}`, exact: true }).click()
+      await page.getByRole('menu').waitFor()
+      await page.mouse.click(blankPoint.x, blankPoint.y)
+      await page.getByRole('menu').waitFor({ state: 'hidden' })
+      assert({
+        given: 'a Map ellipsis menu dismissed on blank canvas',
+        should: 'open no project and retain the camera and work revision',
+        actual: [page.url(), await camera(page), (await store.get(target.id))!.revision],
+        expected: [before.url, before.camera, before.revision],
+      })
       await card.click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Delete project', exact: true }).waitFor()
       await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'menuitem')
@@ -249,7 +242,7 @@ test(
       await card.waitFor({ state: 'hidden' })
       assert({
         given: 'one project deleted from Map',
-        should: 'remove only that work while retaining its neighbor, child, and current selection',
+        should: 'remove only that work while retaining its neighbor and child, and open no project',
         actual: [
           (await store.get(target.id)) === null,
           (await store.get(anchor.id))?.relations,
@@ -268,6 +261,9 @@ test(
       })
       await page.getByRole('button', { name: `Undo delete ${target.title}`, exact: true }).click()
       await card.waitFor()
+      // Undo opens the restored project; close it to get back to the map.
+      await page.getByRole('dialog', { name: target.title, exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Close project', exact: true }).click()
       const restored = (await store.get(target.id))!
       assert({
         given: 'Undo after reload',
@@ -303,6 +299,28 @@ test(
       })
       await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
 
+      // The open project's own menu. Dismissing it with a click elsewhere in the dialog leaves the project open.
+      await page.locator(`.sky-workstreams-card[data-workstream="${anchor.id}"] .sky-workstreams-card-open`).click()
+      const project = page.getByRole('dialog', { name: anchor.title, exact: true })
+      await project.waitFor()
+      const detailHeader = project.locator('.sky-workstream-detail-header')
+      const footer = (await project.locator('.sky-workstream-footer').boundingBox())!
+      const opened = { camera: await camera(page), revision: (await store.get(anchor.id))!.revision }
+      for (const [surface, button] of [
+        [detailHeader, 'right'],
+        [detailHeader.getByRole('button', { name: `Project menu for ${anchor.title}`, exact: true }), 'left'],
+      ] as const) {
+        await surface.click({ button })
+        await page.getByRole('menu').waitFor()
+        await page.mouse.click(footer.x + footer.width / 2, footer.y + footer.height / 2)
+        await page.getByRole('menu').waitFor({ state: 'hidden' })
+        assert({
+          given: 'the open project’s header menu dismissed by a click elsewhere in its dialog',
+          should: 'keep the project open and retain the camera and work revision',
+          actual: [page.url(), await project.count(), await camera(page), (await store.get(anchor.id))!.revision],
+          expected: [`${origin}/projects/${anchor.id}`, 1, opened.camera, opened.revision],
+        })
+      }
       await page.getByRole('button', { name: 'Close project', exact: true }).click()
       await page.getByText('Timeline', { exact: true }).click()
       const lane = page.locator(`.sky-workstreams-lane-label[data-workstream="${target.id}"]`)

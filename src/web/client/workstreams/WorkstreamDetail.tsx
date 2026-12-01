@@ -1,5 +1,5 @@
-import { ActionIcon, Button, Modal, Tabs, Textarea } from '@mantine/core'
-import { useEffect, useRef, useState } from 'react'
+import { ActionIcon, Button, FocusTrap, Modal, Tabs, Textarea } from '@mantine/core'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { Activity, Artifact, Workstream, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { outboxHref } from '../outbox/outboxRoutes.ts'
@@ -45,6 +45,10 @@ type Props = {
   onMenu: (target: WorkstreamMenuTarget) => void
   navigate: (path: string) => void
   notice: (message: string) => void
+  /** A wide screen opens the project as a dialog over the map; a phone keeps its full-screen sheet. */
+  dialog: boolean
+  /** The page's notices. The dialog covers the page, so they are shown inside it. */
+  banner?: ReactNode
 }
 type Editor = 'overview' | 'details' | 'sky' | null
 
@@ -65,6 +69,8 @@ export function WorkstreamDetail({
   onMenu,
   navigate,
   notice,
+  dialog,
+  banner,
 }: Props) {
   const [editor, setEditor] = useState<Editor>(null)
   const [editBase, setEditBase] = useState(item)
@@ -237,21 +243,31 @@ export function WorkstreamDetail({
         openEditor,
         openArtifact,
         showView: setView,
+        roomy: dialog,
         expandedActivity,
         expandActivity: setExpandedActivity,
         highlightedActivity,
         activityActions,
       }}
     >
-      <aside className="sky-workstream-detail sky-workstream-brief" aria-label={item.title}>
+      <Surface
+        dialog={dialog}
+        title={item.title}
+        // Unsent words in the message box would be lost; only the close button dismisses then.
+        dismissable={!request.trim() || request.trim() === savedRequest}
+        quietFocus={!highlightedActivity}
+        onClose={onClose}
+      >
         <DetailHeader
           item={item}
           parent={all.find((candidate) => candidate.id === item.parentId)}
           busy={busy}
+          dialog={dialog}
           onSelect={onSelect}
           onMenu={onMenu}
           onClose={onClose}
         />
+        {banner && <div className="sky-workstream-dialog-banner">{banner}</div>}
         <Tabs
           value={view}
           onChange={(value) => setView(value ?? 'brief')}
@@ -444,8 +460,65 @@ export function WorkstreamDetail({
           />
         )}
         <ArtifactReader artifact={artifact} onClose={() => setArtifact(null)} />
-      </aside>
+      </Surface>
     </WorkstreamDetailContext.Provider>
+  )
+}
+
+/** What a project opens in: a large dialog over the map, or on a phone the sheet it has always had. */
+function Surface({
+  dialog,
+  title,
+  dismissable,
+  quietFocus,
+  onClose,
+  children,
+}: {
+  dialog: boolean
+  title: string
+  dismissable: boolean
+  /** Nothing in the project asks for focus, so opening it should not ring its first button. */
+  quietFocus: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  // Every open dialog hears Escape. This one closes only when the key was pressed inside it, or when nothing has
+  // focus and no other dialog is open, so closing an editor or a menu opened on top of it leaves the project open.
+  const escape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing || !dismissable) return
+    const target = event.target instanceof Element ? event.target : null
+    const inside = !!target?.closest('.sky-workstream-dialog')
+    const unfocused = target === document.body && document.querySelectorAll('[role="dialog"]').length === 1
+    if (inside || unfocused) onClose()
+  })
+  useEffect(() => {
+    if (!dialog) return
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [dialog])
+  if (!dialog)
+    return (
+      <aside className="sky-workstream-detail sky-workstream-brief" aria-label={title}>
+        {children}
+      </aside>
+    )
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      withCloseButton={false}
+      closeOnEscape={false}
+      closeOnClickOutside={dismissable}
+      centered
+      padding={0}
+      size="min(1180px, 92vw)"
+      classNames={{ content: 'sky-workstream-dialog', body: 'sky-workstream-dialog-body' }}
+    >
+      <div className="sky-workstream-detail sky-workstream-brief">
+        {quietFocus && <FocusTrap.InitialFocus />}
+        {children}
+      </div>
+    </Modal>
   )
 }
 
@@ -453,6 +526,7 @@ function DetailHeader({
   item,
   parent,
   busy,
+  dialog,
   onSelect,
   onMenu,
   onClose,
@@ -460,6 +534,7 @@ function DetailHeader({
   item: WorkstreamRecord
   parent?: WorkstreamRecord
   busy: boolean
+  dialog: boolean
   onSelect: (id: string) => void
   onMenu: (target: WorkstreamMenuTarget) => void
   onClose: () => void
@@ -479,7 +554,8 @@ function DetailHeader({
         ) : (
           <span className="sky-workstreams-eyebrow">Project</span>
         )}
-        <h2>{item.title}</h2>
+        {/* The dialog takes its name from this title. */}
+        {dialog ? <Modal.Title>{item.title}</Modal.Title> : <h2>{item.title}</h2>}
       </div>
       <div className="sky-workstream-header-actions">
         <WorkstreamMenuButton workstreamId={item.id} title={item.title} onMenu={onMenu} disabled={busy} />

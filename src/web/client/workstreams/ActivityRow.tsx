@@ -50,6 +50,8 @@ export function ActivityRow({ activity }: { activity: Activity }) {
         <button
           type="button"
           className="sky-workstream-activity-title"
+          // A link to this activity opens its project with the activity in focus, in the dialog too.
+          data-autofocus={highlightedActivity === activity.id || undefined}
           aria-expanded={expanded}
           aria-controls={`activity-detail-${activity.id}`}
           onClick={() => expandActivity(expanded ? null : activity.id)}

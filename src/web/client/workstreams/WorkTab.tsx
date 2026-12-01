@@ -94,7 +94,7 @@ export function WorkTab({
 
       <div className="sky-workstream-structure-actions">
         <Button size="sm" onClick={onSubstream}>
-          ＋ Sub-workstream
+          ＋ Sub-project
         </Button>
         <Button size="sm" onClick={() => onRelate(item.id)}>
           Relate to…

@@ -217,33 +217,34 @@ test(
       })
       await phone.close()
 
+      // An open project is a dialog over the map, so its Sky suggestion is reviewed from inside the project.
       await page.goto(`${origin}/projects/${source.id}`)
       await page.locator('.sky-workstream-detail').waitFor()
-      const beforeFit = await camera()
-      await page.getByRole('button', { name: 'Fit', exact: true }).click()
-      await page.waitForFunction(
-        (before) => document.querySelector('.sky-canvas-world')?.getAttribute('style') !== before,
-        beforeFit,
-      )
-      await clickEdge(page, /Review Sky suggestion: Atlas pilot needs a result from Widget research/)
-      await page.getByRole('dialog', { name: 'Review relationship', exact: true }).waitFor()
+      const suggestedLine = page.getByRole('button', {
+        name: /Review Sky suggestion: Atlas pilot needs a result from Widget research/,
+      })
+      await suggestedLine.waitFor({ state: 'attached' })
+      await page.getByRole('button', { name: 'Review relationship', exact: true }).click()
+      const review = page.getByRole('dialog', { name: 'Review relationship', exact: true })
+      await review.waitFor()
       assert({
-        given: 'a typed Sky suggestion drawn on the canvas',
+        given: 'a typed Sky suggestion, drawn on the map under its open project and reviewed from the project',
         should: 'retain its exact activities while requiring an explicit missing result before Apply',
         actual: [
+          await suggestedLine.count(),
           await page.getByRole('combobox', { name: 'Relationship', exact: true }).inputValue(),
           await page.getByRole('combobox', { name: 'Which activity is waiting?', exact: true }).inputValue(),
           await page.getByRole('combobox', { name: 'Which activity provides the result?', exact: true }).inputValue(),
           await page.getByRole('textbox', { name: 'What result is needed?', exact: true }).inputValue(),
           await page.getByRole('button', { name: 'Apply relationship', exact: true }).isDisabled(),
         ],
-        expected: ['Needs a result from', 'Start the pilot', 'Agree the pilot brief', '', true],
+        expected: [1, 'Needs a result from', 'Start the pilot', 'Agree the pilot brief', '', true],
       })
       await page
         .getByRole('textbox', { name: 'What result is needed?', exact: true })
         .fill('A brief accepted by the pilot team and research lead.')
       await page.getByRole('button', { name: 'Apply relationship', exact: true }).click()
-      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await review.waitFor({ state: 'hidden' })
       const accepted = (await store.get(source.id))!
       assert({
         given: 'applying an edited Sky relationship proposal',

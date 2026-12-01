@@ -16,9 +16,10 @@ const QUESTION = 'Is the vendor approval still holding up invitations?'
 const CONTEXT = 'The pilot scope is agreed. Customer invitations are the next step.'
 const NOW = '2025-03-15 12:00'
 
-async function visibleCanvasItem(page: Page, selector: string): Promise<void> {
+/** With `underProject`, the item is in view on the map beneath the open project's dialog, so it has no hit target yet. */
+async function visibleCanvasItem(page: Page, selector: string, underProject = false): Promise<void> {
   await page.waitForFunction(
-    (target) => {
+    ({ target, underProject }) => {
       const canvas = document.querySelector('.sky-workstreams-canvas')
       const card = document.querySelector(target)
       if (!canvas || !card) return false
@@ -31,11 +32,10 @@ async function visibleCanvasItem(page: Page, selector: string): Promise<void> {
         rect.right <= viewport.right &&
         rect.top >= viewport.top &&
         rect.bottom <= viewport.bottom &&
-        !!center &&
-        card.contains(center)
+        (underProject || (!!center && card.contains(center)))
       )
     },
-    selector,
+    { target: selector, underProject },
     { timeout: 2000 },
   )
 }
@@ -109,10 +109,15 @@ test(
           previous,
         )
       }
+      // Only a narrow window leaves the map in reach beside an open project; a wide one covers it with a dialog.
+      await f.page.setViewportSize({ width: 880, height: 1000 })
+      await visibleCanvasItem(f.page, card)
       await f.page.locator(card).locator('.sky-workstreams-card-open').click()
       await f.page.locator('.sky-workstream-detail').waitFor()
       await pan(12000, -9000)
       await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await visibleCanvasItem(f.page, card)
+      await f.page.setViewportSize({ width: 1440, height: 1000 })
       await visibleCanvasItem(f.page, card)
       assert({
         given: 'the camera moved away while details were open',
@@ -236,7 +241,8 @@ async function fixture(mobile = false, theme: 'light' | 'dark' = 'light') {
   await page.goto(`http://127.0.0.1:${address.port}/projects`)
   if (theme === 'dark')
     await page.waitForFunction(() => document.documentElement.getAttribute('data-mantine-color-scheme') === 'dark')
-  const dialog = page.getByRole('dialog')
+  // The capture dialog. The project it creates opens as a dialog of its own on a wide screen.
+  const dialog = page.getByRole('dialog').and(page.locator(':not(.sky-workstream-dialog)'))
   const intention = () => dialog.getByRole('textbox', { name: 'What do you want to get done?', exact: true })
   const submit = async (text: string) => {
     const count = calls.length
@@ -718,7 +724,7 @@ test(
       }
       await f.dialog.waitFor({ state: 'hidden' })
       const card = `.sky-workstreams-card[data-workstream="${created.id}"]`
-      await visibleCanvasItem(f.page, card)
+      await visibleCanvasItem(f.page, card, true)
       const initial = await status()
       const position = initial.layout[created.id]
       assert({
@@ -765,7 +771,7 @@ test(
       })
 
       await f.page.reload()
-      await visibleCanvasItem(f.page, card)
+      await visibleCanvasItem(f.page, card, true)
       assert({
         given: 'a reload while the new project remains selected',
         should: 'restore the identical arrangement instead of recomputing a default grid position',
@@ -849,15 +855,12 @@ test(
           if (!canvas || !card) return false
           const viewport = canvas.getBoundingClientRect()
           const rect = card.getBoundingClientRect()
-          const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
           return (
             rect.width >= Math.min(240, viewport.width * 0.7) &&
             rect.left >= viewport.left &&
             rect.right <= viewport.right &&
             rect.top >= viewport.top &&
-            rect.bottom <= viewport.bottom &&
-            !!center &&
-            card.contains(center)
+            rect.bottom <= viewport.bottom
           )
         },
         created.id,
@@ -865,7 +868,7 @@ test(
       )
       assert({
         given: 'a new project created through restrictive filters with a far-away, 10% saved camera',
-        should: 'clear the filters and show the complete selected card alongside its open detail immediately',
+        should: 'clear the filters, bring the complete selected card into view on the map and open the project',
         actual: [
           await search.inputValue(),
           await person.inputValue(),
@@ -878,6 +881,9 @@ test(
       if (shots)
         await f.page.screenshot({ path: path.join(shots, 'created-card-low-zoom-filters.png'), animations: 'disabled' })
 
+      // The open project is a dialog over the map; close it to reach the card and move the camera.
+      await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await visibleCanvasItem(f.page, `.sky-workstreams-card[data-workstream="${created.id}"]`)
       const world = f.page.locator('.sky-canvas-world')
       const revealedCamera = await world.getAttribute('style')
       const canvas = await f.page.locator('.sky-workstreams-canvas').boundingBox()

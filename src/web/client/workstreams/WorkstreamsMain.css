@@ -561,15 +561,12 @@ details.sky-workstreams-alert {
   font-size: 13px;
   color: var(--sky-dim);
 }
+/* An open project. It fills a dialog on a wide screen (WorkstreamDetail.css) and is a sheet over the map below. */
 .sky-workstream-detail {
-  flex: 0 0 550px;
-  width: 550px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--sky-bg);
-  border-left: 1px solid var(--sky-border-soft);
-  z-index: 2;
 }
 .sky-workstream-detail-header {
   display: flex;
@@ -1220,10 +1217,6 @@ details.sky-workstreams-alert {
 }
 
 @media (max-width: 1400px) {
-  .sky-workstream-detail {
-    flex-basis: 470px;
-    width: 470px;
-  }
   .sky-workstreams-header {
     padding-left: 24px;
     padding-right: 24px;
@@ -1242,14 +1235,6 @@ details.sky-workstreams-alert {
 }
 
 @media (max-width: 1100px) {
-  .sky-workstream-detail {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: min(560px, 100%);
-    box-shadow: -6px 0 24px rgb(0 0 0 / 5%);
-  }
   .sky-workstreams-header {
     flex-wrap: wrap;
   }
@@ -1270,6 +1255,17 @@ details.sky-workstreams-alert {
 }
 
 @media (max-width: 900px) {
+  /* No room for a dialog: an open project is a sheet over the map, the whole width of a phone. */
+  .sky-workstream-detail {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(560px, 100%);
+    z-index: 2;
+    border-left: 1px solid var(--sky-border-soft);
+    box-shadow: -6px 0 24px rgb(0 0 0 / 5%);
+  }
   .sky-workstreams[data-detail-open='true'] .sky-workstreams-toolbar {
     display: none;
   }

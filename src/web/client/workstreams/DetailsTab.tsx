@@ -22,7 +22,7 @@ export function DetailsTab() {
         </div>
         <RelatedWork />
         <Button size="xs" onClick={onSubstream}>
-          ＋ Sub-workstream
+          ＋ Sub-project
         </Button>
       </section>
       {item.artifacts.length > 0 && (

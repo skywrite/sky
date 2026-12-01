@@ -159,7 +159,8 @@ test(
       const page = await browser.newPage({ viewport: { width: 1500, height: 1050 } })
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
-      const modal = () => page.getByRole('dialog')
+      // The editor opened over the project, which is a dialog itself.
+      const modal = () => page.getByRole('dialog').and(page.locator(':not(.sky-workstream-dialog)'))
       await page.goto(`http://127.0.0.1:${address.port}/projects/${item.id}`)
       await page.getByRole('tab', { name: /^Work/ }).click()
       await page.locator('.sky-workstream-coordination').getByText('By 2025-04-01').waitFor()
@@ -367,13 +368,15 @@ test(
       })
       await page.screenshot({ path: path.join(tmpdir(), 'sky-workstreams-agentic-integrated.png'), fullPage: true })
       for (const title of ['Choose the pilot approach', 'Prepare the pilot scope']) {
+        // Browse work is on the page, under the open project's dialog.
+        await page.getByRole('button', { name: 'Close project', exact: true }).click()
         await page.getByRole('button', { name: 'Browse work', exact: true }).click()
         await modal().getByRole('button', { name: title, exact: true }).click()
         await page.waitForFunction((expected) => document.activeElement?.textContent === expected, title)
         await page.waitForTimeout(250)
         assert({
-          given: 'keyboard browsing to an activity in an already open project',
-          should: 'update the query target and focus its actual row after the navigation dialog closes',
+          given: 'browsing to an activity of a project',
+          should: 'open the project on that activity and focus its actual row after the navigation dialog closes',
           actual: await page.evaluate(() => [
             document.activeElement?.textContent,
             new URLSearchParams(window.location.search).get('activity'),
