@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Model registry — roles, profiles, providers
@@ -184,6 +184,12 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   tier's 6x price. A thread's picker overrides the chat preset for that thread,
   and the CLI's `--ai-reasoning` starts from the same role
   ([2026-10-24](2026-10-24-chat-opens-on-sol-ultrafast.md)).
+- `SOL_ULTRAFAST_LOW`, Sol's Ultrafast tier at low effort, is chosen only inside
+  a voice call. The voice route runs a call's tools in `duringVoiceCall`
+  (`voiceCall.ts`), and a step someone on the line is waiting for asks
+  `inVoiceCall()`; the notebook query `ai:context:sel` writes is the one that
+  does. What a save or an import files runs on `OPUS`, the Opus 5.5 profile,
+  named by profile so repointing the reasoning role does not move it.
 - Superseded profiles stay in the catalog unless explicitly retired: a
   person's config or a command flag may still name them. The retired
   built-ins are Fable 5.1 (2026-11-09), Haiku 4.5 (2026-10-08), Sonnet 5 (2026-09-28),

@@ -8,8 +8,9 @@ import colors from 'picocolors'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelFor, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
+import { aiModelFor, OPUS, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { cachedInstructions } from '#shared/ai/promptCache.ts'
+import { inVoiceCall } from '#shared/ai/voiceCall.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { parseDuration } from '#shared/models/DomainCollection/query/filters/mod.ts'
@@ -140,11 +141,13 @@ export default class AIContextSelectorTask extends Command {
 
 Write the GraphQL query to gather context for answering this question.`
 
-    // Query generation runs on Sol Ultrafast at low effort: a capture on a voice
-    // call waits on it, and the owner moved it off the balanced role (Sonnet),
-    // which had matched Opus on query quality here (eval 2026-06-13).
+    // Query generation runs on Opus 5.5. Inside a voice call, where a capture or
+    // a lookup has someone waiting on the line, it runs on Sol Ultrafast at low
+    // effort instead: the tier is for voice only. The balanced role (Sonnet)
+    // had matched Opus on query quality here (eval 2026-06-13).
+    const model = inVoiceCall() ? SOL_ULTRAFAST_LOW : OPUS
     const result = await generateText({
-      ...aiModelFor(SOL_ULTRAFAST_LOW),
+      ...aiModelFor(model),
       instructions: cachedInstructions(systemPrompt),
       prompt: userPrompt,
     })
@@ -172,7 +175,7 @@ Write the GraphQL query to gather context for answering this question.`
       })
 
       const repair = await generateText({
-        ...aiModelFor(SOL_ULTRAFAST_LOW),
+        ...aiModelFor(model),
         instructions: cachedInstructions(systemPrompt),
         prompt: `${userPrompt}
 

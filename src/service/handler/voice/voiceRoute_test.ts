@@ -1,5 +1,6 @@
 import { afterEach } from 'bun:test'
 import type { FunctionTool, MediaSessionConfig } from 'openai/resources/live/live'
+import { inVoiceCall } from '#shared/ai/voiceCall.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { holding, touch } from '../../activity.ts'
@@ -545,5 +546,29 @@ test({ name: 'voice route - an ungated tool still runs straight through' }, asyn
     should: 'run immediately as before',
     actual: ((await response.json()) as { output: string }).output,
     expected: 'echo:{"a":1}',
+  })
+})
+
+test({ name: "voice route - a tool runs as the call's work" }, async () => {
+  const { host } = hostWith()
+  const seen: boolean[] = []
+  const thread = await host.createThread('t')
+  thread.tools.set('lookup', {
+    definition: { type: 'function', name: 'lookup', parameters: { type: 'object' } },
+    run: async () => {
+      // A lookup reaches its model call several awaits in.
+      await Promise.resolve()
+      seen.push(inVoiceCall())
+      return 'found'
+    },
+  })
+  const app = await appWith(host)
+
+  await post(app, '/voice/mark/tools', { name: 'lookup', arguments: '{}' })
+  assert({
+    given: 'a tool a voice call runs',
+    should: 'do its work marked as the call, and leave everything outside it unmarked',
+    actual: [seen, inVoiceCall()],
+    expected: [[true], false],
   })
 })

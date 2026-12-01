@@ -6,6 +6,7 @@ import type { ResponseFunctionToolCallOutputItem } from 'openai/resources/respon
 import { withoutBlankStrings } from '#commands/lib/chat/notebookTools.ts'
 import { byteLength, clip } from '#commands/lib/voice/page.ts'
 import { openingInstructions } from '#commands/lib/voice/sessionConfig.ts'
+import { duringVoiceCall } from '#shared/ai/voiceCall.ts'
 import { logger } from '#shared/log.ts'
 import type { PreparedToolApproval } from '#shared/models/Chat/ChatSession/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
@@ -388,7 +389,8 @@ export function createVoiceRoutes(options: VoiceRoutesOptions): Hono {
     let output: VoiceToolOutput
     try {
       signal.throwIfAborted()
-      output = await tool.run(input, signal, delegationId, callId)
+      // Marked as the call's work, so a lookup inside it may choose speed (ai/voiceCall.ts).
+      output = await duringVoiceCall(() => tool.run(input, signal, delegationId, callId))
     } catch (err) {
       // Failures cross this boundary as strings only, clamped — the same
       // rule ai:chat's tool runner enforces.
