@@ -84,7 +84,7 @@ export function sourceSpan(pieces: Piece[], start: number, end: number): { start
 }
 
 /** One block's visible text, with the text nodes it came from. */
-interface Run {
+export interface Run {
   block: HTMLElement
   text: string
   pieces: Piece[]
@@ -99,27 +99,33 @@ const HIDDEN = '.syntax, .content, .block-syntax'
 /** Where a rendered document's text breaks into blocks. */
 const BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre, blockquote, dt, dd, figcaption, summary'
 
+/** One of the editor's blocks as a reader sees it: its text without the hidden syntax, mapped back to its markdown. */
+export function blockRun(block: HTMLElement): Run {
+  const run: Run = { block, text: '', pieces: [], nodes: [], markdown: '' }
+  const walker = textWalker(block)
+  let afterEscape = false
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const source = run.markdown.length
+    run.markdown += node.data
+    const hidden = node.parentElement?.closest(HIDDEN)
+    if (hidden && block.contains(hidden)) {
+      afterEscape = node.data === '\\' && hidden.parentElement?.dataset.inline === 'escape'
+      continue
+    }
+    if (node.data.length > 0) {
+      run.pieces.push({ at: run.text.length, length: node.data.length, source, afterEscape })
+      run.nodes.push(node)
+      run.text += node.data
+    }
+    afterEscape = false
+  }
+  return run
+}
+
 function editorRuns(root: HTMLElement): Run[] {
   const runs: Run[] = []
   for (const block of root.querySelectorAll<HTMLElement>(`${LEAF_SELECTOR}[data-node]`)) {
-    const run: Run = { block, text: '', pieces: [], nodes: [], markdown: '' }
-    const walker = textWalker(block)
-    let afterEscape = false
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      const source = run.markdown.length
-      run.markdown += node.data
-      const hidden = node.parentElement?.closest(HIDDEN)
-      if (hidden && block.contains(hidden)) {
-        afterEscape = node.data === '\\' && hidden.parentElement?.dataset.inline === 'escape'
-        continue
-      }
-      if (node.data.length > 0) {
-        run.pieces.push({ at: run.text.length, length: node.data.length, source, afterEscape })
-        run.nodes.push(node)
-        run.text += node.data
-      }
-      afterEscape = false
-    }
+    const run = blockRun(block)
     if (run.text.length > 0) runs.push(run)
   }
   return runs
@@ -148,7 +154,7 @@ function readerRuns(root: HTMLElement): Run[] {
 }
 
 /** The live range over [start, end) of a run's visible text. */
-function rangeOver(run: Run, start: number, end: number): Range {
+export function rangeOver(run: Run, start: number, end: number): Range {
   const range = document.createRange()
   let first = 0
   while (first < run.pieces.length - 1 && start >= run.pieces[first]!.at + run.pieces[first]!.length) first++

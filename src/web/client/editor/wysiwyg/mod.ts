@@ -12,6 +12,7 @@
  * tableKeys, clipboard, format, repaint, saving, handle.
  */
 
+import { attachProofreading } from '../proofread/proofread.ts'
 import { saveDocument } from './api.ts'
 import { type Bookmark, bookmarkFromSelection, elementFor, leafElementAt, selectedLeaf } from './bookmark.ts'
 import { onSelectionChange } from './caret.ts'
@@ -153,6 +154,11 @@ const POLL_MS = 4000
 
 export function mountEditor(root: HTMLElement, state: EditorState, hooks: EditorHooks): EditorHandle {
   const editor = new Editor(root, state, hooks)
+  // Every input the editor is mounted in is proofread: spelling marks and their fixes (../proofread).
+  const proofreading = attachProofreading(root, {
+    replaceText: (edits, text) => replaceText(editor, edits, text),
+    selectText: (span) => selectText(editor, span),
+  })
   return {
     content: () => editor.content(),
     format: (command) => format(editor, command),
@@ -167,7 +173,10 @@ export function mountEditor(root: HTMLElement, state: EditorState, hooks: Editor
     insertMarkdown: (markdown) => insertMarkdown(editor, markdown),
     attach: (files, attachPath) => void storeFiles(editor, files, attachPath),
     savePending: () => savePending(editor),
-    destroy: () => editor.destroy(),
+    destroy: () => {
+      proofreading.detach()
+      editor.destroy()
+    },
   }
 }
 

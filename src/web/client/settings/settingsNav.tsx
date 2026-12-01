@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { SETTINGS_PAGES, settingsHref, type SettingsGroup, type SettingsSection } from './settingsRoutes.ts'
 
 const GROUPS: Array<{ label: SettingsGroup; pages: SettingsSection[] }> = [
-  { label: 'Me', pages: ['about-me', 'writing-voice'] },
+  { label: 'Me', pages: ['about-me', 'writing-voice', 'spelling-grammar'] },
   { label: 'AI', pages: ['models', 'speech', 'prompts'] },
   { label: 'Notebook', pages: ['files-folders', 'day-review', 'reminders'] },
 ]

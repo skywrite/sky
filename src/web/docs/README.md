@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # The web app's shell and client
@@ -32,7 +32,8 @@ tests beside them; this folder holds everything that runs in the browser.
   theme), `shell.css` (the CSS entrypoint), the layout, dialog, and token
   stylesheets, the sidebar, the phone's bar and More panel, the Details
   rail's fold, the service's restart notice. `client/editor/` is the one Markdown editor every page mounts,
-  with the `wysiwyg/` engine under it; `client/frontmatter/` is the
+  with the `wysiwyg/` engine under it and `proofread/` marking spelling and grammar in every input
+  ([design](../../lib/proofread/docs/README.md)); `client/frontmatter/` is the
   properties panel; `client/writing/` the drafts chat and outbox share;
   `client/lib/` the few pieces more than one feature uses, such as
   `renderedHtml.tsx` and the effort control.
@@ -68,6 +69,7 @@ Keep changes with the feature they affect, including its responsive rules:
 | `explorer/explorer.css` | File tree, directory listings, document headers, breadcrumbs |
 | `editor/document.css` | Reader/editor typography, markdown blocks, code highlighting |
 | `editor/editor.css` | Editing status, visible markdown syntax, editable blocks, table tools |
+| `editor/proofread/proofread.css` | Spelling and grammar marks, and the menu a marked word opens |
 | `frontmatter/frontmatter.css` | Properties, completion, YAML, identity, property overrides in Details |
 | `shell/details.css` | Shared Details rail, attachments, backlinks, document outline |
 | `day/day.css` | Today tasks, reminders, record, swipe deletion, undo |

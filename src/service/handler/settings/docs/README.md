@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Settings — the web's settings section
@@ -21,7 +21,7 @@ The profile pages and their records are owned by [People & Orgs](../../people/do
 
 The Settings navigation includes Appearance, Me, AI, Connections, Browser automation, Extensions,
 Notebook, Advanced, Experimental, and About Sky.
-Me groups About me and Writing style. AI groups Models, Speech & audio, and Prompts.
+Me groups About me, Writing style, and Spelling & grammar. AI groups Models, Speech & audio, and Prompts.
 Group labels open their first page; the adjacent disclosure toggles their children.
 `web/client/settings/settingsRoutes.ts` owns canonical paths and legacy aliases, including
 prompt detail paths. Existing `/settings/ai`, `/settings/voice`,
@@ -57,6 +57,10 @@ Pages:
   practice, revision questions, and example compaction. Storage and learning
   belong to [writing voice](../../../../lib/writingVoice/docs/README.md).
   The selection saves to `ai.writingVoiceProfile` and applies on the next call.
+- **Me → Spelling & grammar** — `/settings/me/spelling-grammar`: a switch for each check, saved as
+  `proofread.spelling` and `proofread.grammar`.
+  The page asks whether a Cerebras key is saved and says so when grammar is on without one.
+  What the checks do belongs to [proofreading](../../../../lib/proofread/docs/README.md).
 - **AI → Models** — `/settings/ai/models` shows the language-model assignments and the active background decision model.
   A language role points to a preset in `ai.roles`.
   Saving its assignment and an optional change to the preset’s shared effort publishes both in one configuration write.

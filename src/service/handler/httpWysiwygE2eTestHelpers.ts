@@ -194,6 +194,8 @@ export async function runWysiwygE2e(
     mostImportant?: MostImportantAI
     /** Script the names live dictation knows and the check it runs on finished text */
     dictation?: import('#lib/dictation/names.ts').DictationNames
+    /** Script what the spelling check finds; left out, it finds nothing */
+    proofread?: import('./proofread/mod.ts').ProofreadRoutesOptions
     needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
@@ -273,6 +275,7 @@ export async function runWysiwygE2e(
         meetings: options.meetings?.(userDataDir),
         mostImportant: options.mostImportant,
         dictation: options.dictation,
+        proofread: options.proofread,
         needsResponse: options.needsResponse,
         reminderPriority: options.reminderPriority ?? {
           rank: async ({ tasks }) => tasks.map(() => 0),

@@ -1,0 +1,100 @@
+/* Sky's marks under misspelled words (marks.ts). Highlights take no custom properties, so each scheme names its
+   color: the red the browser's own spell check uses, a step lighter in the dark. */
+::highlight(sky-spelling) {
+  text-decoration: underline dotted #e03131;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+[data-mantine-color-scheme='dark'] ::highlight(sky-spelling) {
+  text-decoration-color: #ff8787;
+}
+
+/* Grammar slips get the same dotted line in blue, the color word processors keep for them. */
+::highlight(sky-grammar) {
+  text-decoration: underline dotted #1971c2;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+[data-mantine-color-scheme='dark'] ::highlight(sky-grammar) {
+  text-decoration-color: #74c0fc;
+}
+
+/* The menu a marked word opens (menu.ts): the fixes read first and largest, the dictionary or dismiss line sits
+   quieter under them. It lives on the page's body, above dialogs, since an editor can sit inside one. */
+.sky-proofread-menu {
+  position: fixed;
+  z-index: 400;
+  box-sizing: border-box;
+  min-width: 190px;
+  max-width: min(380px, calc(100vw - 16px));
+  padding: 6px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 12px;
+  background: var(--sky-card);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+  color: var(--sky-text);
+  font-family: var(--mantine-font-family);
+  user-select: none;
+}
+
+.sky-proofread-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sky-proofread-menu button:hover,
+.sky-proofread-menu button[data-active] {
+  background: var(--sky-hover);
+}
+
+.sky-proofread-menu button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Two classes, so the size and weight outrank the plain button rule above, whose `font: inherit` would undo them. */
+.sky-proofread-menu .sky-proofread-fix {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.sky-proofread-none {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--sky-dim);
+  font-size: 0.9rem;
+}
+
+.sky-proofread-menu .sky-proofread-other {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sky-border-soft);
+  border-radius: 0 0 8px 8px;
+  color: var(--sky-dim);
+  font-size: 0.875rem;
+}
+
+.sky-proofread-problem {
+  margin: 0;
+  padding: 6px 12px 8px;
+  color: #c92a2a;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+[data-mantine-color-scheme='dark'] .sky-proofread-problem {
+  color: #ffa8a8;
+}

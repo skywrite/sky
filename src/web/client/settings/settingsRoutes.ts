@@ -17,6 +17,12 @@ export const SETTINGS_PAGES = {
     group: 'Me',
     description: 'Help Sky write in your voice, with your preferences and examples it can learn from.',
   },
+  'spelling-grammar': {
+    label: 'Spelling & grammar',
+    href: '/settings/me/spelling-grammar',
+    group: 'Me',
+    description: 'Catch misspelled words and grammar slips as you write, in every text input.',
+  },
   models: {
     label: 'Models',
     href: '/settings/ai/models',

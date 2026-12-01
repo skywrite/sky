@@ -18,6 +18,7 @@ import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
+import { ProofreadSettings } from './ProofreadSettings.tsx'
 import { RemindersSettings } from './RemindersSettings.tsx'
 import { AboutMePane } from './settingsAboutMe.tsx'
 import { BeeperMain } from './settingsBeeper.tsx'
@@ -96,6 +97,8 @@ export interface SettingsData {
     multiDayCatchUp?: boolean
   }
   reminders?: { autoRollover: boolean; expireDays: number }
+  /** The Spelling & grammar page's two switches */
+  proofread?: { spelling: boolean; grammar: boolean }
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
   calendar: { classifyEvents: boolean }
@@ -632,6 +635,12 @@ export function SettingsMain({
               <FilesFoldersPane data={data} change={change} />
             ) : section === 'day-review' ? (
               <DayReviewSettings dayReview={data.dayReview} change={change} />
+            ) : section === 'spelling-grammar' ? (
+              <ProofreadSettings
+                proofread={data.proofread ?? { spelling: true, grammar: true }}
+                change={change}
+                navigate={navigate}
+              />
             ) : section === 'reminders' ? (
               <RemindersSettings
                 reminders={data.reminders ?? { autoRollover: true, expireDays: 3 }}
