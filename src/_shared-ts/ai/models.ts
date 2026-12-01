@@ -406,6 +406,14 @@ export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): Res
 
 /**
  * Sol on its Ultrafast tier at low effort. The owner moved what a voice call reaches off the balanced role (Sonnet)
- * onto it: the notebook query a capture drafts, rel selection, and what a chat's save reads.
+ * onto it: the notebook query a capture drafts, and from a chat's save the references to dated records, the memory
+ * updates and the people-profile updates. Tag and rel picking left it for OPUS.
  */
 export const SOL_ULTRAFAST_LOW: ModelChoice = { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'low' }
+
+/**
+ * Opus 5.5 at the effort its profile sets: what picks a chat's tags and every capture's rel. Named by profile, not
+ * by the reasoning role, so repointing that role does not move filing onto a model that takes minutes a pick.
+ * Nobody waits on filing, so a speed tier buys nothing there (Chat docs, 2026-11-30).
+ */
+export const OPUS: ModelChoice = { profile: 'default-opus-5.5' }
