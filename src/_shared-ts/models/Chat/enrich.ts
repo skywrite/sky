@@ -1,4 +1,4 @@
-import { type ModelChoice, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
+import { type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import truncate from '#shared/strings/truncate.ts'
 
@@ -16,12 +16,13 @@ export const CHAT_ENRICH: { mediums: string[]; kind: string; role: ModelChoice }
   kind: 'AI chat conversation',
   // Tag choice runs on a stronger model than the fast role for chats: run twice
   // over the same fifty chats, the fast role picked the same tag set for 42% of
-  // them, the balanced role for 61% (2026-10-10). The owner then moved chats off
-  // the balanced role (Sonnet) to Sol Ultrafast at low effort. Subject
-  // extraction stays on the fast default — the balanced role measured no gain
-  // there, the candidate-bound selection already keeps rel stable. Other
-  // mediums keep fast throughout.
-  role: SOL_ULTRAFAST_LOW,
+  // them, the balanced role for 61% (2026-10-10). It runs on Opus 5.5 since
+  // 2026-11-30: of seven models run over the same chats it tied for the most
+  // accurate pick, and a speed tier buys nothing for work nobody waits on.
+  // Subject extraction stays on the fast default — the balanced role measured
+  // no gain there and Opus listed fewer names; the candidate-bound selection
+  // already keeps rel stable. Other mediums keep fast for their tags.
+  role: OPUS,
 }
 
 // The classifier prompts keep only the head of an over-long body, and chat

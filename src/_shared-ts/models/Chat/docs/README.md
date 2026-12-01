@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Chat model — the pieces under every chat host
@@ -133,9 +133,14 @@ Chat tag choice runs on a stronger model than the fast default other mediums
 keep (`CHAT_ENRICH.role`): run twice over the same fifty chats, the fast role
 picked the same tag set for 42% of them, the balanced role for 61%
 ([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Since
-2026-11-28 it runs on Sol Ultrafast at low effort, with the rest of what a voice
-call reaches, where the owner moved it off Sonnet. Subject extraction stays on
-the fast role; the balanced role measured no gain there.
+2026-11-30 it runs on Opus 5.5, as every capture's rel pick does (`OPUS` in
+`ai/models.ts`): of seven models run over the same chats it tied for the most
+accurate tag pick and repeated its rel pick on every chat
+([narrative](2026-11-30-nobody-waits-on-filing.md)).
+The choice names the Opus profile, not the reasoning role, so repointing that
+role does not move filing.
+Subject extraction stays on the fast role: the balanced role measured no gain
+there, and Opus listed fewer names.
 None of the current models accept a sampling temperature, so consistency has to
 come from the model and from what it is allowed to answer.
 
@@ -303,6 +308,8 @@ item, as `slack:unread` does per conversation. Read the
 [2026-09-23 note](2026-09-23-stop-reaches-the-command.md).
 
 ## Notes
+
+- [2026-11-30 — nobody waits on filing](2026-11-30-nobody-waits-on-filing.md): a chat's tag pick and every capture's rel pick run on Opus 5.5, named by profile; a speed tier at low effort was the wrong trade for work that is read later.
 
 - [2026-11-28 — Claude clears old tool results itself](2026-11-28-claude-clears-old-tool-results.md): at 70% of the window, before Sky's own compaction, keeping the model's reasoning valid.
 
