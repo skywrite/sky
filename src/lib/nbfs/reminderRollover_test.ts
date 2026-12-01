@@ -7,6 +7,7 @@ import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { planSection } from './listBlocks.ts'
 import { rolloverReminders, type ReminderRolloverConfig } from './reminderRollover.ts'
+import { readReminderState } from './reminderState.ts'
 
 async function withNotebook(
   run: (nb: {
@@ -90,36 +91,44 @@ test('rollover moves unfinished reminders to today, dedupes copies, skips summar
   })
 })
 
-test('reminders expire after 3 days untouched and start fresh if re-added later', async () => {
+test('rollover preserves ad-hoc reminders and their original firstSeen across mornings without dropping them overnight', async () => {
   await withNotebook(async ({ config, writeDay, remindersOf }) => {
     await writeDay('2031-04-10', '## Reminders\n\n- Renew passport\n')
     await writeDay('2031-04-11', '## Reminders\n\n-\n')
     await writeDay('2031-04-12', '## Reminders\n\n-\n')
     await writeDay('2031-04-13', '## Reminders\n\n-\n')
 
-    // Day 2 (age 1): rolls forward
     const day2 = await rolloverReminders({
       config,
       targetDay: new PlainDate('2031-04-11'),
       autoRollover: true,
       expireDays: 3,
     })
-    // Day 3 (age 2): rolls forward
     const day3 = await rolloverReminders({
       config,
       targetDay: new PlainDate('2031-04-12'),
       autoRollover: true,
       expireDays: 3,
     })
-    // Day 4 (age 3 >= 3): expires and leaves day 3 clean
+    // Day 4: still rolls onto today so the owner gets a daytime grace window before expunge runs
     const day4 = await rolloverReminders({
       config,
       targetDay: new PlainDate('2031-04-13'),
       autoRollover: true,
       expireDays: 3,
     })
+    const state = await readReminderState(config.DIR_STATE)
 
-    // Re-adding the same text later starts a fresh 3-day clock
+    // Removing the reminder on Day 13 -> next day start (Day 14) prunes its stale metadata;
+    // re-adding the same text on Day 14 then starts a fresh clock.
+    await writeDay('2031-04-13', '## Reminders\n\n-\n')
+    await writeDay('2031-04-14', '## Reminders\n\n-\n')
+    await rolloverReminders({
+      config,
+      targetDay: new PlainDate('2031-04-14'),
+      autoRollover: true,
+      expireDays: 3,
+    })
     await writeDay('2031-04-14', '## Reminders\n\n- Renew passport\n')
     await writeDay('2031-04-15', '## Reminders\n\n-\n')
     const readded = await rolloverReminders({
@@ -128,21 +137,24 @@ test('reminders expire after 3 days untouched and start fresh if re-added later'
       autoRollover: true,
       expireDays: 3,
     })
+    const freshState = await readReminderState(config.DIR_STATE)
 
     assert({
-      given: 'one reminder left untouched across four mornings, then re-added later',
-      should: 'roll on days 2 and 3, expire on day 4, and roll fresh when added again',
+      given: 'one ad-hoc reminder left untouched across four mornings, then cleared and re-added later',
+      should: 'roll it forward every morning with its original firstSeen intact, and reset its age when re-added',
       actual: {
         moves: [day2.moved, day3.moved, day4.moved, day4.expired, readded.moved, readded.expired],
         day12: await remindersOf('2031-04-12'),
-        day13: await remindersOf('2031-04-13'),
+        day13BeforeClear: state.items['Renew passport']?.firstSeen,
         day15: await remindersOf('2031-04-15'),
+        day15FirstSeen: freshState.items['Renew passport']?.firstSeen,
       },
       expected: {
-        moves: [1, 1, 0, 1, 1, 0],
+        moves: [1, 1, 1, 0, 1, 0],
         day12: [],
-        day13: [],
+        day13BeforeClear: '2031-04-10',
         day15: ['Renew passport'],
+        day15FirstSeen: '2031-04-14',
       },
     })
   })

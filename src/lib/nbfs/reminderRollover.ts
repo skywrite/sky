@@ -1,28 +1,30 @@
 import * as path from 'node:path'
-import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import type { WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
-import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
-import ListDocument from '#shared/models/Markdown/ListDocument/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
-import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { appendTaskBlock } from './fileTaskItems.ts'
 import { blockRaw, planSection, removeBlock } from './listBlocks.ts'
 import { moveItemMarkdown } from './moveItemMarkdown.ts'
 import { writePlanningChanges } from './planningChanges.ts'
+import { legacyFirstSeenEpochMs } from './reminderExpiry.ts'
+import {
+  loadRecurringReminderKeys,
+  metadataForNow,
+  normalizeReminderKey,
+  parseInstantMs,
+  pruneDayFirstActive,
+  updateReminderState,
+  type ReminderMetadata,
+} from './reminderState.ts'
 import withDayWrite from './withDayWrite.ts'
+
+export { loadRecurringReminderKeys, normalizeReminderKey } from './reminderState.ts'
 
 const REMINDERS_LIST = 'Reminders'
 const DEFAULT_LOOKBACK_DAYS = 14
-const AGES_VERSION = 1
-
-interface ReminderAgesFile {
-  version: number
-  /** Normalized reminder block -> YYYY-MM-DD when the reminder was first seen. */
-  firstSeen: Record<string, string>
-}
 
 export interface ReminderRolloverConfig extends WorkstreamStorageConfig {
   DIR_TIME: string
@@ -36,6 +38,7 @@ export interface ReminderRolloverOptions {
   autoRollover: boolean
   expireDays: number
   lookbackDays?: number
+  now?: ZonedDateTime
 }
 
 export interface ReminderRolloverResult {
@@ -45,16 +48,6 @@ export interface ReminderRolloverResult {
   daysCleared: string[]
 }
 
-/** Normalize a reminder block so bullet style and trailing spaces do not create false duplicates. */
-export function normalizeReminderKey(block: string): string {
-  const lines = block.replace(/\r\n/g, '\n').split('\n')
-  lines[0] = blockRaw(lines[0])
-  return lines
-    .map((line) => line.trimEnd())
-    .join('\n')
-    .trim()
-}
-
 function daysBetween(from: PlainDate, to: PlainDate): number {
   const hours = new PlainDateTime({ date: from.ymd, time: '00:00' })
     .until(new PlainDateTime({ date: to.ymd, time: '00:00' }))
@@ -62,68 +55,53 @@ function daysBetween(from: PlainDate, to: PlainDate): number {
   return Math.round(hours / 24)
 }
 
-function isValidYmd(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  try {
-    return new PlainDate(value).ymd === value
-  } catch {
-    return false
+function earlierMetadata(
+  recorded: ReminderMetadata | undefined,
+  fallbackYmd: string,
+  timezone: string,
+): ReminderMetadata {
+  const fallbackMs = legacyFirstSeenEpochMs(fallbackYmd, timezone)
+  const fallback: ReminderMetadata = {
+    createdAt: Instant.fromEpochMilliseconds(fallbackMs).toString(),
+    firstSeen: fallbackYmd,
   }
-}
-
-/** Every recurring reminder line defined in reminders.md, regardless of which day pattern owns it. */
-export async function loadRecurringReminderKeys(remindersFile: string | undefined): Promise<Set<string>> {
-  const keys = new Set<string>()
-  if (!remindersFile || !(await exists(remindersFile))) return keys
-  const markdown = await readTextFile(remindersFile)
-  const doc = ListDocument.fromMarkdown(markdown)
-  for (const list of doc.lists) {
-    for (const item of list.items) {
-      const normalized = blockRaw(item)
-      if (normalized) keys.add(normalized)
-    }
-  }
-  return keys
-}
-
-function readFirstSeen(raw: ReminderAgesFile | null | undefined): Record<string, string> {
-  const result: Record<string, string> = {}
-  if (!raw || typeof raw !== 'object' || !raw.firstSeen || typeof raw.firstSeen !== 'object') return result
-  for (const [key, ymd] of Object.entries(raw.firstSeen)) {
-    if (key && isValidYmd(ymd)) result[key] = ymd
-  }
-  return result
+  if (!recorded) return fallback
+  const recordedMs = parseInstantMs(recorded.createdAt)
+  if (recordedMs === null) return fallback
+  // Keep recorded creation timestamp if it belongs to the source day or an earlier day.
+  return recorded.firstSeen <= fallbackYmd ? recorded : fallback
 }
 
 /**
  * Roll unfinished reminders from recent unclosed past days onto targetDay,
- * deduplicating identical items and expiring untouched items past the configured window.
+ * deduplicating copies and preserving creation timestamps in state/reminders/ages.json.
+ *
  * Recurring reminders from reminders.md expire after 1 day when expiry is enabled.
+ * Ad-hoc reminders are NOT expunged here — they roll onto targetDay so the owner always
+ * gets a fair daytime window before the hourly `day:reminders:expunge` automation drops them.
  */
 export async function rolloverReminders(options: ReminderRolloverOptions): Promise<ReminderRolloverResult> {
   const empty: ReminderRolloverResult = { moved: 0, expired: 0, deduped: 0, daysCleared: [] }
   if (!options.autoRollover) return empty
 
   const { config, targetDay, expireDays } = options
+  const now = options.now ?? new ZonedDateTime()
   const lookbackDays = options.lookbackDays ?? DEFAULT_LOOKBACK_DAYS
   const targetFile = path.join(config.DIR_TIME, dayFile(targetDay))
 
   // Never modify a day that is already closed with a summary.
   if (await hasDaySummary(targetFile)) return empty
 
-  const stateDir = path.join(config.DIR_STATE, 'reminders')
-  const agesPath = path.join(stateDir, 'ages.json')
-  const lockPath = path.join(stateDir, 'ages.lock')
   const recurringKeys = await loadRecurringReminderKeys(config.FILE_REMINDERS)
 
-  return withProcessLock(lockPath, async () => {
-    const ages = readFirstSeen(await readJson<ReminderAgesFile>(agesPath))
+  return updateReminderState(config.DIR_STATE, now.timezone, async (state) => {
+    const items = state.items
     let moved = 0
     let expired = 0
     let deduped = 0
     const daysCleared: string[] = []
 
-    // Walk chronologically (oldest -> newest) so the earliest firstSeen wins naturally.
+    // Walk chronologically (oldest -> newest) so the earliest creation timestamp wins naturally.
     for (let offset = lookbackDays; offset >= 1; offset--) {
       const from = targetDay.addDays(-offset)
       const sourceFile = path.join(config.DIR_TIME, dayFile(from))
@@ -144,7 +122,7 @@ export async function rolloverReminders(options: ReminderRolloverOptions): Promi
             if (row.raw && DayDocument.isItemNotDone(row.raw)) {
               const key = normalizeReminderKey(row.block)
               targetSeen.add(key)
-              if (!ages[key]) ages[key] = targetDay.ymd
+              if (!items[key]) items[key] = metadataForNow(now)
             }
           }
 
@@ -156,22 +134,21 @@ export async function rolloverReminders(options: ReminderRolloverOptions): Promi
             const key = normalizeReminderKey(movedBlock)
             const titleKey = blockRaw(movedBlock)
 
-            const recorded = ages[key]
-            const firstSeen = recorded && recorded < from.ymd ? recorded : from.ymd
-            const ageDays = daysBetween(new PlainDate(firstSeen), targetDay)
+            const meta = earlierMetadata(items[key], from.ymd, now.timezone)
+            const ageDays = daysBetween(new PlainDate(meta.firstSeen), targetDay)
             const isRecurring = recurringKeys.has(titleKey)
-            const limit = expireDays > 0 ? (isRecurring ? 1 : expireDays) : 0
-            const isExpired = limit > 0 && ageDays >= limit
+            // Recurring reminders clear after 1 day on rollover; ad-hoc reminders are expunged during active daytime hours.
+            const isExpired = expireDays > 0 && isRecurring && ageDays >= 1
 
             if (isExpired) {
               expired++
             } else if (targetSeen.has(key)) {
               deduped++
-              // Keep the earlier firstSeen when an identical item was already on targetDay.
-              ages[key] = firstSeen
+              // Keep the earlier creation timestamp when an identical item was already on targetDay.
+              items[key] = meta
             } else {
               targetSeen.add(key)
-              ages[key] = firstSeen
+              items[key] = meta
               targetAfter = appendTaskBlock(targetAfter, targetDay, REMINDERS_LIST, movedBlock, false)
               targetMutated = true
               moved++
@@ -192,19 +169,20 @@ export async function rolloverReminders(options: ReminderRolloverOptions): Promi
       })
     }
 
-    // Prune age entries to reminders currently alive on targetDay so completed/expired
+    // Prune metadata entries to reminders currently alive on targetDay so completed/expired
     // items start fresh if re-added later.
-    const nextFirstSeen: Record<string, string> = {}
+    const nextItems: Record<string, ReminderMetadata> = {}
     const targetCurrent = await readOptional(targetFile)
     if (targetCurrent !== undefined) {
       for (const row of planSection(targetCurrent, REMINDERS_LIST)?.rows ?? []) {
         if (!row.raw || !DayDocument.isItemNotDone(row.raw)) continue
         const key = normalizeReminderKey(row.block)
-        nextFirstSeen[key] = ages[key] ?? targetDay.ymd
+        nextItems[key] = items[key] ?? metadataForNow(now)
       }
     }
-    await writeJson(agesPath, { version: AGES_VERSION, firstSeen: nextFirstSeen } satisfies ReminderAgesFile, 2)
+    state.items = nextItems
+    state.dayFirstActive = pruneDayFirstActive(state.dayFirstActive, targetDay)
 
-    return { moved, expired, deduped, daysCleared }
+    return { result: { moved, expired, deduped, daysCleared }, dirty: true }
   })
 }

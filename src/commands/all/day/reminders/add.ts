@@ -2,8 +2,10 @@ import { taskLinkLabel } from '#commands/lib/linkLabel.ts'
 import { ArgOrFlag, Command, CommandResult, dayFlag, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { fileTaskItems } from '#lib/nbfs/fileTaskItems.ts'
+import { recordReminderCreated } from '#lib/nbfs/reminderState.ts'
 import { commandPlanningDate } from '#lib/nbfs/taskDestination.ts'
 import type { Link } from '#shared/models/Markdown/Link/mod.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 
 const params = {
   task: ArgOrFlag.string('Task to add', { short: 't', required: true }),
@@ -48,7 +50,13 @@ export default class DayRemindersAddTask extends Command {
       taskWithLink = `${task} [${commandDesc}][]`
     }
 
-    await fileTaskItems(config, commandPlanningDate(context), when, 'Reminders', [taskWithLink], linkMap)
+    const today = commandPlanningDate(context)
+    await fileTaskItems(config, today, when, 'Reminders', [taskWithLink], linkMap)
+    if (!when || when.ymd === today.ymd) {
+      await recordReminderCreated(config.DIR_STATE, [taskWithLink], context.systemNow ?? new ZonedDateTime(), {
+        reset: true,
+      }).catch(() => {})
+    }
     return CommandResult.success()
   }
 }
