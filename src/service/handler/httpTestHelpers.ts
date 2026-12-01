@@ -14,6 +14,7 @@ import { createHttpApp } from './http.ts'
 import type { ImportRoutesOptions } from './import/mod.ts'
 import type { OutboxRoutesOptions } from './outbox/mod.ts'
 import type { PeopleOptions } from './people/types.ts'
+import type { ProofreadRoutesOptions } from './proofread/mod.ts'
 import type { SettingsRoutesOptions } from './settings/mod.ts'
 import type { StreaksRoutesOptions } from './streaks/mod.ts'
 import type { TrackingRoutesOptions } from './tracking/mod.ts'
@@ -48,6 +49,7 @@ export function createTestHttpApp(
     meetings?: CalendarSchedulerHost
     mostImportant?: MostImportantAI
     dictation?: DictationNames
+    proofread?: ProofreadRoutesOptions
     needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
@@ -89,6 +91,11 @@ export function createTestHttpApp(
     mostImportant: options.mostImportant,
     // Never the real model or the owner's saved corrections: a test that dictates scripts its own names.
     dictation: options.dictation ?? { keywords: async () => [], correct: async (text) => text },
+    // Never the real spelling engine, the owner's added words or a model: a test that proofreads scripts its findings.
+    proofread: options.proofread ?? {
+      spelling: { check: async (texts) => texts.map(() => []), addWord: async () => {} },
+      grammar: { check: async () => [] },
+    },
     needsResponse: options.needsResponse,
     todoPriority: options.todoPriority ?? { rank: async ({ tasks }) => tasks.map(() => 0), context: async () => [] },
     reminderPriority: options.reminderPriority ?? {

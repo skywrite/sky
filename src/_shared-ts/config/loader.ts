@@ -8,6 +8,7 @@ import type {
   DayReviewConfig,
   GoogleAccountCategory,
   OpenSavedTarget,
+  ProofreadConfig,
   RemindersConfig,
   SkyConfig,
   SlackForYou,
@@ -108,6 +109,7 @@ function defaults(): SkyConfig {
     voice: {},
     dayReview: { ...DAY_REVIEW_DEFAULTS },
     reminders: { ...REMINDERS_DEFAULTS },
+    proofread: { ...PROOFREAD_DEFAULTS },
     experimental: { workstreams: false },
     ai: {
       models: {
@@ -132,6 +134,9 @@ export function readSkyConfigFile(configPath = SKY_CONFIG_PATH): { text: string;
 export const SLACK_FOR_YOU_DEFAULTS: SlackForYou = { dms: true, mentions: true, own: true }
 
 export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireDays: 3 }
+
+/** Both checks are on until switched off. Grammar still needs its model's key, and is skipped without one. */
+export const PROOFREAD_DEFAULTS: ProofreadConfig = { spelling: true, grammar: true }
 
 export const DAY_REVIEW_DEFAULTS: DayReviewConfig = {
   idleHours: 5,
@@ -159,6 +164,11 @@ export function slackForYou(config: Pick<SkyConfig, 'slack'>): SlackForYou {
 /** Daily reminder rollover and expiry settings, with defaults filled in. */
 export function remindersConfig(config?: Pick<SkyConfig, 'reminders'>): RemindersConfig {
   return { ...REMINDERS_DEFAULTS, ...config?.reminders }
+}
+
+/** The spelling and grammar switches, with defaults filled in. */
+export function proofreadConfig(config?: Pick<SkyConfig, 'proofread'>): ProofreadConfig {
+  return { ...PROOFREAD_DEFAULTS, ...config?.proofread }
 }
 
 /** Day review, refreshable summary, auto-close, meeting expiry, and multi-day catch-up settings. */
@@ -259,6 +269,10 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
       reminders.expireDays = parsed.reminders.expireDays
     }
     config.reminders = reminders
+    const proofread = { ...PROOFREAD_DEFAULTS }
+    if (typeof parsed.proofread?.spelling === 'boolean') proofread.spelling = parsed.proofread.spelling
+    if (typeof parsed.proofread?.grammar === 'boolean') proofread.grammar = parsed.proofread.grammar
+    config.proofread = proofread
     if (parsed.voice?.voice) config.voice.voice = parsed.voice.voice
     if (typeof parsed.experimental?.contextPreflight === 'boolean') {
       config.experimental.contextPreflight = parsed.experimental.contextPreflight

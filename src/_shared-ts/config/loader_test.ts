@@ -289,3 +289,28 @@ test('openSavedIn defaults to browser, validates allowed targets, and preserves 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('proofread switches start on, and take only true or false', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-proofread-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const results: unknown[] = [loadSkyConfig(file).proofread]
+    for (const proofread of [{ spelling: false, grammar: false }, { grammar: false }, { spelling: 'no', grammar: 0 }]) {
+      await writeFile(file, JSON.stringify({ proofread }))
+      results.push(loadSkyConfig(file).proofread)
+    }
+    assert({
+      given: 'no setting, both checks off, grammar alone off, and values that are not true or false',
+      should: 'start with both on, take each switch on its own, and keep the default for anything else',
+      actual: results,
+      expected: [
+        { spelling: true, grammar: true },
+        { spelling: false, grammar: false },
+        { spelling: true, grammar: false },
+        { spelling: true, grammar: true },
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

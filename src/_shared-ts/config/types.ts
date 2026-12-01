@@ -25,6 +25,14 @@ export interface RemindersConfig {
   expireDays: number
 }
 
+/** Sky's own spelling and grammar checks in every rich text input. */
+export interface ProofreadConfig {
+  /** Mark misspelled words with Sky's check (default: true). Off leaves the browser's own spell check in charge. */
+  spelling: boolean
+  /** Send the paragraph being written to the grammar model (default: true). Off sends nothing. */
+  grammar: boolean
+}
+
 /** Day review, summary refresh, auto-close, meeting expiry, and multi-day catch-up settings. */
 export interface DayReviewConfig {
   /** Idle hours for automatic day start and the return prompt. Zero disables both. Defaults to 5. */
@@ -83,6 +91,8 @@ export interface SkyConfig {
   dayReview?: DayReviewConfig
   /** Daily reminder rollover and automatic expiry on day:start. */
   reminders?: RemindersConfig
+  /** Spelling and grammar checks in every rich text input. */
+  proofread?: ProofreadConfig
   voice: {
     /** The voice Sky uses in browser calls; unset means the built-in default. */
     voice?: string

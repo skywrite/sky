@@ -12,7 +12,9 @@ import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
-import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
+import { createGrammar } from '#lib/proofread/grammar.ts'
+import { createSpelling } from '#lib/proofread/spelling.ts'
+import { dayReviewConfig, loadSkyConfig, proofreadConfig, remindersConfig } from '#shared/config/loader.ts'
 import type { DayReviewConfig } from '#shared/config/types.ts'
 import { createChatActivityReader } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -62,6 +64,7 @@ import { profileHref, type PeopleOptions } from './people/types.ts'
 import { createPlacesRoutes } from './places/mod.ts'
 import { createPlacesStore } from './places/store.ts'
 import type { PlacesOptions } from './places/types.ts'
+import { createProofreadRoutes, type ProofreadRoutesOptions } from './proofread/mod.ts'
 import { createRecurringRoutes } from './recurring/mod.ts'
 import { RecurringStore } from './recurring/store.ts'
 import { createSearchRoutes } from './search/mod.ts'
@@ -114,6 +117,8 @@ export interface HttpHandlerOptions {
   mostImportant?: MostImportantAI
   /** Test seam: production reads the notebook's names from the stores below */
   dictation?: DictationNames
+  /** Test seam: production checks spelling with Harper and the notebook's own names, and grammar with a model */
+  proofread?: ProofreadRoutesOptions
   needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
   todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
   reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
@@ -230,6 +235,29 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       timeDir: chat?.timeDir ?? path.join(markdownBaseDir, 'time'),
       markdownStore,
     }),
+  )
+
+  // Spelling and grammar for every rich text input. The people, organizations and projects the notebook names
+  // are known words; grammar goes to a model and is skipped when the model is down.
+  app.route(
+    '/proofread/_api',
+    createProofreadRoutes(
+      options.proofread ?? {
+        spelling: createSpelling({
+          names: () => [
+            ...store.getPeopleWithScores().map((person) => person.name),
+            ...store.getOrganizationsWithScores().map((org) => org.name),
+            ...(markdownStore?.projects
+              .getAll()
+              .getAllItems()
+              .map(({ doc }) => doc.name) ?? []),
+          ],
+          wordsFile: path.join(userDataDir, 'state/proofread/words.json'),
+        }),
+        grammar: createGrammar(),
+        settings: () => proofreadConfig(loadSkyConfig()),
+      },
+    ),
   )
 
   // GraphQL HTTP queries (WebSocket upgrades handled at server level)

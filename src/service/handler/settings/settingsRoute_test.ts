@@ -1189,3 +1189,31 @@ test('decisions settings stay locked to TypeSafe and report key presence only', 
     ],
   })
 })
+
+test('proofread switches are saved as true or false and read back live', async () => {
+  const config = structuredClone(CONFIG)
+  const { host } = hostWith(config)
+  host.write = async (key, value) => {
+    config.proofread = { spelling: true, grammar: true, ...config.proofread }
+    if (key === 'proofread.spelling') config.proofread.spelling = value === 'true'
+    if (key === 'proofread.grammar') config.proofread.grammar = value === 'true'
+  }
+  const app = await appWith(host)
+  const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).proofread
+  const before = await read()
+  const statuses: number[] = []
+  for (const [key, value] of [
+    ['proofread.grammar', 'false'],
+    ['proofread.spelling', 'maybe'],
+    ['proofread.spelling', 'false'],
+    ['proofread.grammar', 'true'],
+  ]) {
+    statuses.push((await post(app, '/settings/_api/set', { key, value })).status)
+  }
+  assert({
+    given: 'the spelling and grammar switches flipped, once with a value that is neither on nor off',
+    should: 'start with both on, refuse the bad value, and show the saved switches',
+    actual: [before, statuses, await read()],
+    expected: [{ spelling: true, grammar: true }, [200, 400, 200, 200], { spelling: false, grammar: true }],
+  })
+})

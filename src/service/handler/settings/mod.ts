@@ -33,12 +33,14 @@ import {
   ENV_OVERRIDES,
   OPEN_SAVED_TARGETS,
   openSavedIn,
+  proofreadConfig,
   remindersConfig,
 } from '#shared/config/loader.ts'
 import type {
   DayReviewConfig,
   GoogleAccountCategory,
   OpenSavedTarget,
+  ProofreadConfig,
   RemindersConfig,
   SkyConfig,
 } from '#shared/config/types.ts'
@@ -300,6 +302,8 @@ export interface DecisionSettings {
 export interface SettingsData {
   dayReview?: DayReviewConfig
   reminders?: RemindersConfig
+  /** The Spelling & grammar page's two switches */
+  proofread?: ProofreadConfig
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
   calendar: { classifyEvents: boolean }
@@ -390,6 +394,8 @@ export const SETTABLE_KEYS = {
   'dayReview.multiDayCatchUp': ['dayReview', 'multiDayCatchUp'],
   'reminders.autoRollover': ['reminders', 'autoRollover'],
   'reminders.expireDays': ['reminders', 'expireDays'],
+  'proofread.spelling': ['proofread', 'spelling'],
+  'proofread.grammar': ['proofread', 'grammar'],
   'calendar.classifyEvents': ['calendar', 'classifyEvents'],
   'web.theme': ['web', 'theme'],
   'web.textSize': ['web', 'textSize'],
@@ -421,6 +427,8 @@ export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
   'dayReview.autoCloseDays',
   'dayReview.multiDayCatchUp',
   'reminders.autoRollover',
+  'proofread.spelling',
+  'proofread.grammar',
   'calendar.classifyEvents',
   'experimental.contextPreflight',
   'experimental.workstreams',
@@ -504,6 +512,8 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
     case 'dayReview.autoCloseDays':
     case 'dayReview.multiDayCatchUp':
     case 'reminders.autoRollover':
+    case 'proofread.spelling':
+    case 'proofread.grammar':
     case 'experimental.contextPreflight':
     case 'experimental.workstreams':
     case 'experimental.outbox':
@@ -527,6 +537,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     theme: config.web.theme ?? 'system',
     dayReview: dayReviewConfig(config),
     reminders: remindersConfig(config),
+    proofread: proofreadConfig(config),
     decisions: {
       profile: decisionProfileName,
       provider: decisionProfile.provider,
