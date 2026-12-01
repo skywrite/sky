@@ -2,7 +2,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { fetchPeopleIndex, readServiceDocument } from '#lib/service/documents.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelFor, type ModelChoice, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE } from '#shared/models/Person/format.ts'
 import {
   findPersonSubjects,
@@ -96,7 +96,7 @@ export interface PersonFactsDistillation extends PersonDistillResult {
  */
 export async function distillPersonFactsFromText(
   input: { text: string; today: string; userLabel: string; kind: string; anchors?: string[]; contextNames?: string[] },
-  model: ModelChoice = SOL_ULTRAFAST_LOW,
+  model: ModelChoice = OPUS,
 ): Promise<PersonFactsDistillation | undefined> {
   let index: PersonIndexEntry[] = []
   let subjects: PersonSubject[] = []
@@ -183,7 +183,7 @@ export function personFactsPrompt(input: { kind: string; userLabel: string; toda
  */
 export async function distillPersonFacts(
   input: PersonDistillInput,
-  model: ModelChoice = SOL_ULTRAFAST_LOW,
+  model: ModelChoice = OPUS,
 ): Promise<PersonDistillResult | undefined> {
   if (!input.transcript.trim()) return undefined
   const kind = input.kind ?? 'conversation'

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # The memory store — what the assistant carries between chats
@@ -110,7 +110,7 @@ When Jane says "the big deck" she means the Atlas overview deck.
   A new request cannot overwrite an existing ID; a correction must match the revision it read.
   Identical kind and body return the existing memory without another write.
 - `lib/notebook/enrich/distillMemories.ts` runs at chat save
-  (`Chat/ChatStore/save.ts`) on Sol Ultrafast at low effort: the packed transcript
+  (`Chat/ChatStore/save.ts`) on Opus 5.5: the packed transcript
   against the store's index → ops `create` / `confirm` / `update` /
   `delete`. No `propose` from the distiller — a proposal printed at chat
   exit had no consumer.

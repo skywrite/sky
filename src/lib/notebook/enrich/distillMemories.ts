@@ -1,7 +1,7 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelFor, type ModelChoice, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { MEMORY_KINDS, type MemoryEntry } from '#shared/models/Memory/mod.ts'
 import { MAX_CREATES_PER_SAVE, type MemoryOp } from '#shared/models/Memory/write.ts'
 
@@ -62,15 +62,12 @@ function indexLine(m: MemoryEntry): string {
  * Returns undefined on model error — the save proceeds without memory ops,
  * mirroring the other enrichers' abstain behavior.
  *
- * It runs on Sol Ultrafast at low effort by default, not the fast role:
- * telling what the user taught apart from what the assistant said is a
- * judgment call the fast model did not hold in its first live week. The owner
- * moved it off the balanced role (Sonnet).
+ * It runs on Opus 5.5 by default, not the fast role: telling what the user
+ * taught apart from what the assistant said is a judgment call the fast model
+ * did not hold in its first live week. Nobody waits on a save, so it does not
+ * run on a speed tier.
  */
-export async function distillMemories(
-  input: DistillInput,
-  model: ModelChoice = SOL_ULTRAFAST_LOW,
-): Promise<MemoryOp[] | undefined> {
+export async function distillMemories(input: DistillInput, model: ModelChoice = OPUS): Promise<MemoryOp[] | undefined> {
   if (!input.transcript.trim()) return undefined
   const kind = input.kind ?? 'conversation'
   const index = input.memories.length > 0 ? input.memories.map(indexLine).join('\n') : '(the store is empty)'

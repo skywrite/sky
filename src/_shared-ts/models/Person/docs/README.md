@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-11-28
+updated: 2026-11-30
 ---
 
 # Person profiles — what the AI may write, and how it must read
@@ -21,9 +21,10 @@ Pieces:
 
 ## Model and source evidence
 
-Person curation runs on Sol Ultrafast at low effort, independently of the
-`fast` role used by other extractors; the owner moved it off the `balanced`
-role (Sonnet) on 2026-11-28. Its request timeout is three minutes.
+Person curation runs on Opus 5.5 (`OPUS` in `ai/models.ts`), independently of
+the `fast` role used by other extractors.
+Nobody waits on a save or an import, so it does not run on a speed tier.
+Its request timeout is three minutes.
 
 - Chats supply every visible word of every turn, with speaker labels and
   notebook timestamps where available. There is no per-turn or head/tail

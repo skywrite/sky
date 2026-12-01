@@ -114,7 +114,7 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
   evening's Loom", "Jane's deck from yesterday" become dated mentions by rule;
   the matcher still decides what they refer to, and a dated mention also
   offers the context documents from that day as candidates. The model's own
-  extraction runs on Sol Ultrafast at low effort.
+  extraction runs on Opus 5.5, as the match does.
 - **The chat's own products are facts.** Notebook documents a writing tool
   created during the session arrive through the session's created-documents
   hook and join rel directly, without a chooser, even with auto-rel off.
