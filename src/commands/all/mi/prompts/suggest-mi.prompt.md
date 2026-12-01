@@ -1,6 +1,6 @@
 ---
 name: suggest-mi
-schema: 0.3.0
+schema: 0.2.0
 created: 2026-01-26
 updated: 2026-11-30
 description: Recommend a daily priority and distinct alternatives
