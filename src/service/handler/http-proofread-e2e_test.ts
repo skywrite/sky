@@ -12,8 +12,10 @@ import { type ReplyTestCall, replyThreadTestHost } from './chat/replyThreadsTest
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import {
   composerText,
+  leafTexts,
   modShortcut,
   openEditor,
+  placeCaret,
   readMarkdownFromDisk,
   ROOT,
   runWysiwygE2e,
@@ -313,10 +315,11 @@ const GRAMMAR_MARKDOWN = `# Atlas launch notes
 The team have not send the first draft.
 `
 
-/** Starts a new paragraph under the document's last one and leaves the caret in it. */
+/** Splits after the last top-level paragraph, even when it wraps across several lines. */
 async function newParagraph(page: Page) {
-  await page.locator(`${ROOT} p`).last().click()
-  await page.keyboard.press('End')
+  const paragraph = `${ROOT} > p:last-of-type`
+  const [text] = await leafTexts(page, paragraph)
+  await placeCaret(page, paragraph, text!.length)
   await page.keyboard.press('Enter')
 }
 
@@ -481,6 +484,7 @@ test(
         proofread: { spelling, grammar, settings: () => switches },
       },
       async ({ page, origin, errors }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
         await openEditor(page, origin)
         await newParagraph(page)
         await page.keyboard.type('Today the team have not send it')

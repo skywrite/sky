@@ -1,9 +1,11 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { Page } from 'playwright'
 import { dayDir, dayFile, weekDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, Week } from '#universal/dates/nbdt/mod.ts'
+import type { DayView } from './day/mod.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2031-03-17')
@@ -28,6 +30,20 @@ tz: UTC
 - Pause before replying
 - Keep the long-term goal in mind
 `
+
+/** A response with both rankings current can supersede the other request. */
+function waitForRankings(page: Page, origin: string) {
+  const endpoints = ['todo', 'reminder'].map((group) => `${origin}/day/${DAY.ymd}/${group}-priority`)
+  return page.waitForResponse(async (response) => {
+    if (!response.ok() || !endpoints.includes(response.url())) return false
+    const result = (await response.json().catch(() => null)) as { view?: DayView } | null
+    if (!result?.view) return false
+    const { todoPriority, reminderPriority } = result.view.record
+    return [todoPriority, reminderPriority].every(
+      (priority) => priority?.inputRevision !== undefined && priority.revision === priority.inputRevision,
+    )
+  })
+}
 
 for (const width of [1500, 390]) {
   test({ name: `completing tasks and reminders keeps the visible order at ${width}px`, timeout: 60000 }, async (t) => {
@@ -81,11 +97,7 @@ for (const width of [1500, 390]) {
           if (request.url().endsWith('/todo-priority')) requests.todos++
           if (request.url().endsWith('/reminder-priority')) requests.reminders++
         })
-        const initial = Promise.all(
-          ['todo', 'reminder'].map((group) =>
-            page.waitForResponse((response) => response.url().endsWith(`/${group}-priority`)),
-          ),
-        )
+        const initial = waitForRankings(page, origin)
         await page.goto(`${origin}/${DAY.ymd}?view=record`)
         await initial
         const openTodos = page.locator('.sky-todos-open')
@@ -204,12 +216,7 @@ test(
           if (request.url().endsWith('/todo-priority')) requests.todos++
           if (request.url().endsWith('/reminder-priority')) requests.reminders++
         })
-        const rankings = () =>
-          Promise.all(
-            ['todo', 'reminder'].map((kind) =>
-              page.waitForResponse((response) => response.url().endsWith(`/${kind}-priority`)),
-            ),
-          )
+        const rankings = () => waitForRankings(page, origin)
         const dayRead = () => page.waitForResponse((response) => response.url() === `${origin}/day/${DAY.ymd}`)
         await page.clock.install({ time: '2031-03-17T08:00:00Z' })
         const initial = rankings()
