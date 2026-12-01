@@ -138,7 +138,7 @@ Hello are you looking to sell your property?
         return slackPermalink
       },
       createScreen: async () => ({
-        version: 'test-screen-v1',
+        version: () => 'test-screen-v1',
         assess: async ({ candidate }) => {
           screenedSenders.push(candidate.senderName)
           if (candidate.senderName === 'Maya Lin') {
@@ -294,7 +294,7 @@ test('NeedsResponseHost scores replies: a tick or a reply earns the message, a f
       now: () => now,
       today: () => day,
       createScreen: async () => ({
-        version: 'test-screen-v1',
+        version: () => 'test-screen-v1',
         assess: async () => ({ needsResponse: 0.9, ownerAddressed: 0.95 }),
       }),
     })
@@ -462,7 +462,7 @@ test('NeedsResponseHost counts a reply for the notebook day that is still open p
       now: () => now,
       today: () => openDay,
       createScreen: async () => ({
-        version: 'test-screen-v1',
+        version: () => 'test-screen-v1',
         assess: async () => ({ needsResponse: 0.9, ownerAddressed: 0.95 }),
       }),
     })
@@ -485,6 +485,83 @@ test('NeedsResponseHost counts a reply for the notebook day that is still open p
         today: { points: 100, replies: 1, quick: 1 },
         lastDay: { date: '2025-03-15', points: 100, replies: 1 },
       },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('NeedsResponseHost asks again only about the conversations whose screen version changed', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-versions-'))
+  try {
+    const today = new PlainDate('2025-03-15')
+    const dir = path.join(root, 'time', dayActionDir('message', today))
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      path.join(dir, '10-00_Slack_Jane.md'),
+      `---
+medium: Slack
+from: Jane Doe
+link: https://example.slack.com/archives/D1/p1742032800000100
+tz: UTC
+---
+
+## 2025-03-15 10:00 - Jane Doe
+
+Can you sign off on the budget?
+`,
+    )
+    await writeFile(
+      path.join(dir, '11-00_Slack_Atlas.md'),
+      `---
+medium: Slack
+from: Alex Rivera
+channel: atlas
+link: https://example.slack.com/archives/C1/p1742032800000200
+tz: UTC
+---
+
+## 2025-03-15 10:00 - Sam Owner
+
+Where are we on the launch?
+
+## 2025-03-15 11:00 - Alex Rivera
+
+Can you confirm the date?
+`,
+    )
+
+    let oneToOneVersion = 'one-to-one-v1'
+    const asked: string[] = []
+    const host = createNeedsResponseHost({
+      stateDir: path.join(root, 'state', 'needs-response'),
+      markdownBaseDir: root,
+      timeDir: path.join(root, 'time'),
+      getOwnerNames: async () => ['Sam Owner', 'Sam'],
+      getSenderLookup: () => ({ scoreLookup: () => 100 }),
+      getTimezone: () => 'UTC',
+      now: () => Instant.from('2025-03-15T12:00:00Z'),
+      today: () => today,
+      createScreen: async () => ({
+        version: (candidate) => (candidate.kind === 'dm' ? oneToOneVersion : 'everything-else-v1'),
+        assess: async ({ candidate }) => {
+          asked.push(`${candidate.kind}:${candidate.senderName}`)
+          return { needsResponse: 0.9, ownerAddressed: 0.95 }
+        },
+      }),
+    })
+
+    await host.scan()
+    await host.scan()
+    const first = [...asked].sort()
+    oneToOneVersion = 'one-to-one-v2'
+    await host.scan()
+
+    assert({
+      given: 'a one-to-one message and a channel thread, then a new screen version for one-to-one conversations only',
+      should: 'ask about each once, then ask again only about the one-to-one message',
+      actual: { first, afterTheChange: asked.slice(first.length) },
+      expected: { first: ['dm:Jane Doe', 'thread:Alex Rivera'], afterTheChange: ['dm:Jane Doe'] },
     })
   } finally {
     await rm(root, { recursive: true, force: true })

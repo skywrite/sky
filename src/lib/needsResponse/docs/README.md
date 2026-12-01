@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-01
 ---
 
 # Needs response and the response score
@@ -8,6 +8,26 @@ updated: 2026-11-25
 `lib/needsResponse` finds the conversations waiting on the owner and scores how fast they get an answer.
 Its two screens are the Today card and the `/responses` page.
 The routes live in `service/handler/day/needsResponse.ts`.
+
+## Screening
+
+Every waiting conversation is put to the decision model before it can be listed (`screen.ts`).
+The model gives two probabilities: that the latest message needs a reply, and that it is addressed to the owner.
+A conversation is listed when both clear their bar (`NEEDS_RESPONSE_SCREEN_THRESHOLDS`).
+
+- A one-to-one conversation is asked only the first question.
+  Its messages are written to the owner by definition, so the second answer is set in code.
+- The one-to-one question also says that a name written with `@` is a person being talked about.
+  The model reads literally: without that sentence it takes the name for the person addressed.
+  A direct message asking why two people, each named with `@`, keep missing a deadline scored 0.40 and 0.28, and was
+  dropped.
+  With the sentence it scores 0.75.
+- A verdict is saved per message and reused until the message changes or the screen's version for it does.
+  One-to-one conversations have their own version, so a change to their question asks again only about them.
+- Keep the versions apart when changing a question.
+  The same question asked twice moves an answer by a few hundredths, enough to flip a message that sits near a bar:
+  2 of 89 one-to-one conversations flipped on a second ask.
+  Asking again about every conversation makes unrelated messages appear or vanish.
 
 ## The score
 

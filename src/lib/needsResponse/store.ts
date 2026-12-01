@@ -391,7 +391,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       let verdict: { needsResponse: number; ownerAddressed: number } | null = null
 
       if (screen) {
-        const key = screenCacheKey(candidate, screen.version)
+        const key = screenCacheKey(candidate, screen.version(candidate))
         const cached = nextScreens[key]
         if (cached) {
           verdict = { needsResponse: cached.needsResponse, ownerAddressed: cached.ownerAddressed }

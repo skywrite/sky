@@ -123,7 +123,11 @@ export interface NeedsResponseScreenVerdict {
 }
 
 export interface NeedsResponseScreen {
-  version: string
+  /**
+   * Names the questions asked about a candidate. A saved verdict is reused only while this stays the same,
+   * so changing the questions for one kind of conversation re-asks only that kind.
+   */
+  version: (candidate: NeedsResponseCandidate) => string
   assess: (input: {
     candidate: NeedsResponseCandidate
     ownerName: string
