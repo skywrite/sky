@@ -87,11 +87,13 @@ const JOB_LABELS: Partial<Record<ReviewJob['status'], string>> = {
 function Job({
   job,
   retry,
+  rerun,
   stop,
   busy,
 }: {
   job: ReviewJob
   retry: () => void
+  rerun?: () => void
   /** Offered while the job runs; a job without one runs to its end. */
   stop?: () => void
   busy: boolean
@@ -117,6 +119,11 @@ function Job({
       {(job.status === 'error' || job.status === 'stopped' || job.status === 'missing' || job.status === 'skipped') && (
         <Button size="compact-sm" loading={busy} onClick={retry}>
           {job.status === 'stopped' ? 'Start again' : job.status === 'error' ? 'Retry' : 'Run'}
+        </Button>
+      )}
+      {job.status === 'done' && rerun && (
+        <Button size="compact-sm" disabled={busy} aria-label={`Rerun ${job.title}`} onClick={rerun}>
+          Rerun
         </Button>
       )}
     </div>
@@ -345,7 +352,7 @@ export function DayReviewDialog({
   const recapFailed = view?.recaps.some((job) => job.status === 'error') ?? false
   // What holds the summary back until the person runs or skips it.
   const recapsHolding = view?.recaps.filter((job) => job.status === 'missing' || job.status === 'error') ?? []
-  const runRecaps = (action: 'run' | 'skip', ids: string[]) =>
+  const runRecaps = (action: 'run' | 'rerun' | 'skip', ids: string[]) =>
     void run(`recaps-${action}`, () => reviewRequest(`${day}/recaps`, { action, ids }))
   const goTo = (next: ReviewStep, skip = false) =>
     void run('step', () =>
@@ -563,7 +570,13 @@ export function DayReviewDialog({
                     </span>
                   </h3>
                   {view.recaps.map((job) => (
-                    <Job key={job.id} job={job} busy={Boolean(busy)} retry={() => runRecaps('run', [job.id])} />
+                    <Job
+                      key={job.id}
+                      job={job}
+                      busy={Boolean(busy)}
+                      retry={() => runRecaps('run', [job.id])}
+                      rerun={() => runRecaps('rerun', [job.id])}
+                    />
                   ))}
                 </section>
               </>

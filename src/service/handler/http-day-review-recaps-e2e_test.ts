@@ -9,19 +9,24 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 
 test(
   {
-    name: 'a missing recap holds the summary until the person runs it from the review',
+    name: 'a missing recap holds the summary and an empty recap can be rerun when activity arrives',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 120000,
   },
   async () => {
     const f = await reviewFixture()
-    // The Slack recap has no file yet; running it saves one, as the real command does.
-    const saved = new Set(['github', 'codex', 'claude-code'])
+    const saved = new Set(['codex', 'claude-code'])
+    let pushed = false
     f.runtime.recaps = async () =>
-      ['slack', 'github', 'codex', 'claude-code'].map((id) => ({ id, title: `${id} recap`, saved: saved.has(id) }))
+      ['slack', 'github', 'codex', 'claude-code'].map((id) => ({
+        id,
+        title: id === 'github' ? 'GitHub recap' : `${id} recap`,
+        saved: saved.has(id),
+      }))
     const recap = f.runtime.recap
     f.runtime.recap = async (id, day) => {
       const message = await recap(id, day)
+      if (id === 'github' && !pushed) return 'Nothing to recap for this day.'
       saved.add(id)
       return message
     }
@@ -80,18 +85,35 @@ test(
       const held = {
         summary: (await f.view()).summary.status,
         missing: await dialog.getByText('Missing', { exact: true }).count(),
-        calls: f.calls.filter((call) => call === 'slack' || call === 'summary'),
+        calls: f.calls.filter((call) => call !== 'start'),
       }
       if (screenshots)
         await page.screenshot({ path: path.join(screenshots, 'recaps-held.png'), animations: 'disabled' })
-      await dialog.getByRole('button', { name: 'Run missing recaps (1)' }).click()
+      await dialog.getByRole('button', { name: 'Run missing recaps (2)' }).click()
       await dialog.getByRole('button', { name: 'Read summary' }).waitFor()
       if (screenshots) await page.screenshot({ path: path.join(screenshots, 'recaps-run.png'), animations: 'disabled' })
       assert({
-        given: 'the Slack recap missing when the review reaches its summary, then Run missing recaps',
-        should: 'hold the summary without running anything, then save the recap before writing the summary',
-        actual: [held, f.calls.filter((call) => call === 'slack' || call === 'summary'), errors],
-        expected: [{ summary: 'waiting', missing: 1, calls: [] }, ['slack', 'summary'], []],
+        given: 'the Slack and GitHub recaps missing, then Run missing recaps',
+        should: 'save the Slack recap and check GitHub for activity before writing the summary',
+        actual: [held, f.calls.filter((call) => call !== 'start'), errors],
+        expected: [{ summary: 'waiting', missing: 2, calls: [] }, ['slack', 'github', 'summary'], []],
+      })
+
+      const github = dialog.locator('.sky-review-job').filter({ hasText: 'GitHub recap' })
+      await github.getByText('Nothing to recap for this day.').waitFor()
+      pushed = true
+      await github.getByRole('button', { name: 'Rerun GitHub recap' }).click()
+      await github.getByText('Ready', { exact: true }).waitFor()
+      assert({
+        given: 'a push after the first GitHub recap found no activity',
+        should: 'rerun just GitHub for the reviewed day and keep the summary available',
+        actual: [
+          f.calls.filter((call) => call !== 'start'),
+          await dialog.getByRole('button', { name: 'Read summary' }).count(),
+          await page.title(),
+          errors,
+        ],
+        expected: [['slack', 'github', 'summary', 'github'], 1, `sky · Review ${REVIEW_DAY} · Summary`, []],
       })
     } finally {
       await browser?.close()

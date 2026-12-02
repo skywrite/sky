@@ -256,12 +256,14 @@ test('Stop ends the running summary unwritten and keeps it stopped until Start a
     const running = (await store.view(DAY)).summary.status
     const stopped = await store.stop(DAY, 'summary')
     await store.settled(DAY)
+    await store.runRecaps(DAY, ['github'], { force: true })
+    await store.settled(DAY)
     await store.close(DAY)
     await store.open(DAY)
     await store.refresh(DAY)
     await store.settled(DAY)
     assert({
-      given: 'Stop while the summary runs, then closing and reopening the review',
+      given: 'Stop while the summary runs, rerun GitHub, then close and reopen the review',
       should: 'abort the run, write nothing, and wait instead of starting another',
       actual: [
         running,

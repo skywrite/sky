@@ -23,6 +23,20 @@ export function createReviewRuntime(
     const result = await (signal ? tasks.withSignal(signal) : tasks).run(command, args)
     if (result.status !== 'success') throw new Error(result.message ?? `${command} did not finish.`)
   }
+  const unavailableRecapSource = async (id: string) => {
+    if (id === 'codex') {
+      const codexDir = env.CODEX_HOME || path.join(config.DIR_HOME, '.codex')
+      if (!(await exists(path.join(codexDir, 'sessions'))) && !(await exists(path.join(codexDir, 'archived_sessions'))))
+        return 'No Codex sessions on this computer.'
+    }
+    if (id === 'claude-code' && !(await exists(path.join(config.DIR_HOME, '.claude', 'projects'))))
+      return 'No Claude Code sessions on this computer.'
+    if (id === 'github') {
+      if (!(await isCommandAvailable('gh'))) return 'Install the GitHub CLI to read GitHub activity.'
+      if (!(await runCommand('gh', ['auth', 'status'])).success)
+        return 'Sign in with gh auth login to read GitHub activity.'
+    }
+  }
   const idle = new ReviewIdle(path.join(config.DIR_USER_DATA, 'state/day-review'), (startedAt) =>
     run('day:start', { day: startedAt.plainDateTime.plainDate, startedAt }),
   )
@@ -86,20 +100,14 @@ export function createReviewRuntime(
         })),
       )
     },
-    recap: async (id, ymd) => {
+    recap: async (id, ymd, options) => {
       const day = new PlainDate(ymd)
-      if (await findRecapFile(day, id, config.DIR_TIME)) return 'Already saved.'
-      if (
-        id === 'codex' &&
-        !(await exists(path.join(env.CODEX_HOME || path.join(config.DIR_HOME, '.codex'), 'sessions'))) &&
-        !(await exists(path.join(env.CODEX_HOME || path.join(config.DIR_HOME, '.codex'), 'archived_sessions')))
-      )
-        return 'No Codex sessions on this computer.'
-      if (id === 'claude-code' && !(await exists(path.join(config.DIR_HOME, '.claude', 'projects'))))
-        return 'No Claude Code sessions on this computer.'
-      if (id === 'github') {
-        if (!(await isCommandAvailable('gh'))) return 'GitHub CLI is not connected.'
-        if (!(await runCommand('gh', ['auth', 'status'])).success) return 'GitHub CLI is not signed in.'
+      const existing = await findRecapFile(day, id, config.DIR_TIME)
+      if (existing && !options?.force) return 'Already saved.'
+      const unavailable = await unavailableRecapSource(id)
+      if (unavailable) {
+        if (existing) throw new Error(unavailable)
+        return unavailable
       }
       await run(`recap:${id}`, { day, noEditor: true })
       // A quiet day writes no file, and the row should say so rather than show missing with no reason.

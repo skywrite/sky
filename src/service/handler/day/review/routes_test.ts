@@ -1,8 +1,14 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { spyOn } from 'bun:test'
+import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import writeRecapFile, { findRecapFile } from '#commands/all/recap/lib/writeRecapFile.ts'
+import { CommandResult, CommandService } from '#commands/mod.ts'
+import * as config from '#config'
 import { exists } from '#shared/fs/mod.ts'
 import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
 import { assert, test } from '#test'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { createReviewRuntime } from './createReviewHost.ts'
 import { reviewFixture, REVIEW_DAY, REVIEW_TODAY } from './testFixture.ts'
 import { isReminder, reviewItemStep, type ReviewView } from './types.ts'
 
@@ -322,6 +328,58 @@ test('the return prompt stays offered to every tab until a person acts on it', a
       expected: [REVIEW_DAY, 200, null],
     })
   } finally {
+    await f.dispose()
+  }
+})
+
+test('rerunning a saved recap coalesces active requests and keeps a failed refresh retryable', async () => {
+  const f = await reviewFixture()
+  const day = new PlainDate(REVIEW_DAY)
+  const target = { day, app: 'slack', timeDir: f.timeDir }
+  const original = await writeRecapFile({ ...target, prefix: '10-00', contents: 'First recap.' })
+  const replacement = path.join(path.dirname(original), '09-30_slack.md')
+  await mkdir(replacement)
+  f.runtime.recap = createReviewRuntime({ ...config, DIR_TIME: f.timeDir, DIR_USER_DATA: f.root }, {}).recap
+  const finish = Promise.withResolvers<void>()
+  const run = spyOn(CommandService.prototype, 'run').mockImplementation(async () => {
+    await finish.promise
+    await writeRecapFile({ ...target, prefix: '09-30', contents: 'Updated recap.' })
+    return CommandResult.success()
+  })
+  const slack = (view: ReviewView) => view.recaps.find((job) => job.id === 'slack')!
+  const request = (action: 'run' | 'rerun') => f.post(`${REVIEW_DAY}/recaps`, { action, ids: ['slack'] })
+  try {
+    await f.post(`${REVIEW_DAY}/open`)
+    await request('rerun')
+    await f.waitFor((view) => slack(view).status === 'running')
+    await request('rerun')
+    finish.resolve()
+    const failed = slack(await f.waitFor((view) => slack(view).status === 'error'))
+    const expectedCall = ['recap:slack', { day, noEditor: true }]
+    assert({
+      given: 'two rerun requests while the first refresh is active and its new filename is occupied by a directory',
+      should: 'run once, show the write error, and retain the saved recap',
+      actual: [run.mock.calls, failed.message?.includes(path.basename(replacement)), await readFile(original, 'utf8')],
+      expected: [[expectedCall], true, 'First recap.'],
+    })
+    await rmdir(replacement)
+    await request('run')
+    const retried = await f.waitFor((view) => slack(view).status === 'done')
+    const saved = await findRecapFile(day, 'slack', f.timeDir)
+    assert({
+      given: 'Retry on a failed refresh with the previous recap still saved',
+      should: 'replace the saved file with the new result and return the recap to Ready',
+      actual: [
+        run.mock.calls,
+        saved && (await readFile(saved, 'utf8')),
+        await exists(original),
+        slack(retried).message,
+      ],
+      expected: [[expectedCall, expectedCall], 'Updated recap.', false, undefined],
+    })
+  } finally {
+    finish.resolve()
+    run.mockRestore()
     await f.dispose()
   }
 })

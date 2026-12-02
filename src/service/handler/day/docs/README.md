@@ -339,8 +339,10 @@ or Summary when nothing is pending.
 Continuing chats offers optional Save & close; conversations carry forward without blocking the summary.
 
 The review lists every installed `recap:<app>` command that takes a day: ready when the day has its file, else missing.
-Nothing runs on its own. Run starts a missing recap, or all of them at once, and Retry a failed one;
-a run that writes no file says why.
+The person chooses which recaps to run, individually or in bulk.
+Retry starts a failed recap.
+A run that writes no file says why.
+Rerun checks the selected source again, even after an empty result or when a recap is already saved.
 The summary runs once every current review item is resolved or skipped and every recap is ready, has run, or was skipped.
 Until then it offers Run missing recaps, or Write summary without them, which skips the missing and failed ones.
 Closing pauses completion, while already-running recaps can finish; reopening resumes without repeating saved work.

@@ -8,6 +8,8 @@ import {
   type ReviewItem,
   type ReviewChat,
   type ReviewJob,
+  type ReviewRecapJob,
+  type ReviewRecapSource,
   type ReviewRuntime,
   type ReviewState,
   type ReviewStep,
@@ -32,6 +34,18 @@ export interface ReviewHost {
   outcome?(day: string, item: ReviewItem, outcome: string): Promise<void>
   carry?(day: string, items: ReviewItem[], today: string, how: 'copy' | 'move'): Promise<void>
   runtime: ReviewRuntime
+}
+
+function recapView({ id, title, saved }: ReviewRecapSource, job?: ReviewRecapJob): ReviewJob {
+  // A saved file can predate an explicit rerun, including one that failed.
+  if (job?.status === 'waiting' || job?.status === 'running' || (job?.force && job.status === 'error'))
+    return { id, title, status: job.status, message: job.message }
+  if (saved) return { id, title, status: 'done' }
+  if (job?.status === 'done')
+    return { id, title, status: 'done', message: job.message ?? 'Nothing to recap for this day.' }
+  if (job?.status === 'error' || job?.status === 'skipped')
+    return { id, title, status: job.status, message: job.message }
+  return { id, title, status: 'missing' }
 }
 
 function firstStep(steps: ReviewStep[], items: ReviewItem[], inventory: ReviewInventory): ReviewStep {
@@ -95,15 +109,12 @@ export class DayReviewStore {
       ...inventory,
       steps,
       start: start ?? null,
-      // A run in progress shows as one; otherwise the file decides, then what the person did here.
-      recaps: recaps.map(({ id, title, saved }): ReviewJob => {
-        const job = state.recaps.find((job) => job.id === id)
-        if (job?.status === 'waiting' || job?.status === 'running') return { ...job, title }
-        if (saved) return { id, title, status: 'done' }
-        if (job?.status === 'done') return { ...job, title, message: job.message ?? 'Nothing to recap for this day.' }
-        if (job?.status === 'error' || job?.status === 'skipped') return { ...job, title }
-        return { id, title, status: 'missing' }
-      }),
+      recaps: recaps.map((source) =>
+        recapView(
+          source,
+          state.recaps.find((job) => job.id === source.id),
+        ),
+      ),
       // Deleting a summary reopens editing; only explicitly reopening review regenerates it.
       paused: missingSummary || state.paused,
       items,
@@ -282,24 +293,29 @@ export class DayReviewStore {
     this.kick(day)
     return this.view(day)
   }
-  /** Starts the listed recaps that are missing, failed or skipped; nothing runs on its own. */
-  runRecaps(day: string, ids: string[]) {
-    return this.markRecaps(day, ids, 'waiting')
+  /** Ordinary runs fill missing recaps. Only an explicit rerun refreshes a completed one. */
+  runRecaps(day: string, ids: string[], options?: { force?: boolean }) {
+    return this.markRecaps(day, ids, options?.force ? 'rerun' : 'run')
   }
   /** Lets the summary go ahead without the listed missing or failed recaps. */
   skipRecaps(day: string, ids: string[]) {
-    return this.markRecaps(day, ids, 'skipped')
+    return this.markRecaps(day, ids, 'skip')
   }
-  private async markRecaps(day: string, ids: string[], status: 'waiting' | 'skipped') {
-    const rows = (await this.view(day)).recaps.filter(
-      (job) => ids.includes(job.id) && (job.status === 'missing' || job.status === 'error' || job.status === 'skipped'),
-    )
-    await this.change(day, (state) => {
-      for (const row of rows) {
-        const started = state.recaps.find((job) => job.id === row.id)
-        // Started in another tab meanwhile: it keeps running.
-        if (started?.status === 'waiting' || started?.status === 'running') continue
-        state.recaps = [...state.recaps.filter((job) => job.id !== row.id), { id: row.id, title: row.title, status }]
+  private async markRecaps(day: string, ids: string[], action: 'run' | 'rerun' | 'skip') {
+    await this.change(day, async (state) => {
+      const sources = await this.host.runtime.recaps(day)
+      for (const source of sources.filter(({ id }) => ids.includes(id))) {
+        const job = state.recaps.find((job) => job.id === source.id)
+        const { status } = recapView(source, job)
+        if (status === 'waiting' || status === 'running' || (status === 'done' && action !== 'rerun')) continue
+        const force = action === 'rerun' || (action === 'run' && job?.force)
+        const next: ReviewRecapJob = {
+          id: source.id,
+          title: source.title,
+          status: action === 'skip' ? 'skipped' : 'waiting',
+          ...(force && { force: true }),
+        }
+        state.recaps = [...state.recaps.filter((job) => job.id !== source.id), next]
       }
     })
     this.kick(day)
@@ -351,7 +367,7 @@ export class DayReviewStore {
     await Promise.all(
       recaps.map(async (recap) => {
         try {
-          const message = await this.host.runtime.recap(recap.id, day)
+          const message = await this.host.runtime.recap(recap.id, day, { force: recap.force })
           await this.change(day, (state) => {
             Object.assign(
               state.recaps.find((job) => job.id === recap.id)!,
@@ -380,6 +396,7 @@ export class DayReviewStore {
       return
     const start = await this.change(day, async (state) => {
       if (state.paused || state.summary.status !== 'waiting') return false
+      if (state.recaps.some((job) => job.status === 'waiting' || job.status === 'running')) return false
       const inventory = await this.host.inventory(day)
       // Give the person looking at completed priorities a chance to record their outcomes before closing the day.
       if (state.step === 'important' && inventory.completedMostImportant?.length) return false

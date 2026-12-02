@@ -410,10 +410,14 @@ export function createReviewRoutes(options: Options) {
   })
   app.post('/:day/recaps', async (c) => {
     const body = z
-      .object({ action: z.enum(['run', 'skip']), ids: z.array(z.string().max(100)).min(1).max(50) })
+      .object({ action: z.enum(['run', 'rerun', 'skip']), ids: z.array(z.string().max(100)).min(1).max(50) })
       .parse(await c.req.json())
     const day = reviewDay(c)
-    return c.json(await (body.action === 'run' ? store.runRecaps(day, body.ids) : store.skipRecaps(day, body.ids)))
+    return c.json(
+      await (body.action === 'skip'
+        ? store.skipRecaps(day, body.ids)
+        : store.runRecaps(day, body.ids, { force: body.action === 'rerun' })),
+    )
   })
   app.post('/:day/stop', async (c) => {
     const body = z.object({ id: z.string().max(100) }).parse(await c.req.json())

@@ -44,6 +44,17 @@ export interface ReviewJob {
   message?: string
 }
 
+export interface ReviewRecapSource {
+  id: string
+  title: string
+  saved: boolean
+}
+
+export interface ReviewRecapJob extends ReviewJob {
+  /** An explicit rerun must read the source even when the day already has this recap. */
+  force?: boolean
+}
+
 /** The automatic start after an idle gap, with the failure reason when it could not finish. */
 export interface ReviewStart {
   ymd: string
@@ -60,7 +71,7 @@ export interface ReviewState {
   /** A `copied` to-do stayed on its day; a `moved` reminder left it, as did tasks in reviews saved before copying. */
   answers: Record<string, { item: ReviewItem; result: 'skipped' | 'done' | 'copied' | 'moved'; target?: string }>
   drafts: Record<string, Record<string, string>>
-  recaps: ReviewJob[]
+  recaps: ReviewRecapJob[]
   summary: ReviewJob
 }
 
@@ -99,9 +110,9 @@ export interface ReviewRuntime {
   startStatus?(day: string): Promise<ReviewStart | null>
   startAgain?(day: string): Promise<void>
   /** Every installed recap in display order, `saved` when the day has its file; `id` is the app, run as `recap:<id>`. */
-  recaps(day: string): Promise<{ id: string; title: string; saved: boolean }[]>
+  recaps(day: string): Promise<ReviewRecapSource[]>
   /** Runs one recap; a message says why no file came of it. */
-  recap(id: string, day: string): Promise<string | void>
+  recap(id: string, day: string, options?: { force?: boolean }): Promise<string | void>
   /** The signal is the person's Stop: the run ends before it writes. Pass `force: true` to refresh an existing summary. */
   summarize(day: string, signal: AbortSignal, options?: { force?: boolean }): Promise<void>
 }
