@@ -1,7 +1,8 @@
 import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_TIME } from '#config'
-import { outputFile, readDir } from '#shared/fs/mod.ts'
+import { atomicWrite } from '#lib/outbox/files.ts'
+import { readDir } from '#shared/fs/mod.ts'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
@@ -41,9 +42,8 @@ export default async function writeRecapFile(opts: {
   const dir = path.join(timeDir, dayActionDir('recap', day))
 
   const existing = await findExisting(dir, app)
-  if (existing) await rm(existing)
-
   const file = path.join(dir, `${prefix}_${app}.md`)
-  await outputFile(file, contents)
+  await atomicWrite(file, contents)
+  if (existing && existing !== file) await rm(existing, { force: true })
   return file
 }
