@@ -78,20 +78,34 @@ export async function saveMostImportant(
 ): Promise<MISaved> {
   const draft = { summary: toSingleLine(input.summary), dueBy: toSingleLine(input.dueBy), body: input.body.trim() }
   if (!draft.summary || !draft.body) throw new MostImportantError('Give the task a title and a description.', 400)
+  return saveMostImportantRecord(storage, day, requestId, () => ({
+    summary: draft.summary,
+    fingerprint: hash(JSON.stringify(draft)),
+    markdown: () => miMarkdown(draft, { rel: enrichment.rel ?? null, tags: enrichment.tags ?? null }),
+  }))
+}
+
+/** Both creation and copying claim a fresh daily ordinal. Prepare the source snapshot under the planning lock. */
+export async function saveMostImportantRecord(
+  storage: MIStorage,
+  day: PlainDate,
+  requestId: string,
+  prepare: () => Promise<MIRecord> | MIRecord,
+): Promise<MISaved> {
   const run = async (): Promise<MISaved> => {
+    const record = await prepare()
     const file = path.join(storage.timeDir, dayFile(day))
     const before = await readOptional(file)
     const dayDoc = before === undefined ? DayDocument.createFutureDay(day) : DayDocument.fromMarkdown(before)
     const dir = path.join(storage.timeDir, dayDir(day), 'most-important')
     const items = await records(dir)
-    const fingerprint = hash(JSON.stringify(draft))
     const receiptDir = receiptDirectory(storage, day)
     // This opaque key belongs to the save protocol, never to the notebook document.
     const receiptFile = path.join(receiptDir, `${hash(requestId)}.json`)
     const existing = await readOptional(receiptFile)
     let receipt: SaveReceipt | undefined = existing ? JSON.parse(existing) : undefined
     const remember = async (value: SaveReceipt) => atomicWrite(receiptFile, JSON.stringify(value))
-    if (receipt && receipt.fingerprint !== fingerprint)
+    if (receipt && receipt.fingerprint !== record.fingerprint)
       throw new MostImportantError('This save was already used for a different draft. Review the saved task.')
     if (receipt?.linked) return { file: receipt.file, count: receipt.count }
     if (!receipt) {
@@ -104,12 +118,13 @@ export async function saveMostImportant(
           ...(await receipts(receiptDir)).map((item) => item.count),
         ) + 1
       // The daily MI ordinal is the established identity shared with the day list.
-      const slug = slugify(draft.summary, { suggestedLength: 40, preserveCase: true })
+      const slug = slugify(record.summary, { suggestedLength: 40, preserveCase: true })
+      const relative = `most-important/MI${count}${slug ? `_${slug}` : ''}.md`
       receipt = {
-        file: `most-important/MI${count}${slug ? `_${slug}` : ''}.md`,
+        file: relative,
         count,
-        fingerprint,
-        markdown: miMarkdown(draft, { rel: enrichment.rel ?? null, tags: enrichment.tags ?? null }),
+        fingerprint: record.fingerprint,
+        markdown: record.markdown(path.join(path.dirname(file), relative), count),
         linked: false,
       }
       // Keep an unfinished save outside the notebook until its day link can be written.
@@ -132,7 +147,7 @@ export async function saveMostImportant(
     if (await hasDaySummary(file))
       throw new MostImportantError('This day has a saved summary. Choose another day or remove its summary.')
     const encoded = target(relative)
-    const raw = `MI/${count} -> [${label(draft.summary)}](${encoded})`
+    const raw = `MI/${count} -> [${label(record.summary)}](${encoded})`
     let after: string | undefined
     // A retry repairs an interrupted publication without adding another day row.
     if (!before?.includes(`](${encoded})`)) {
@@ -161,6 +176,12 @@ export async function saveMostImportant(
   )
 }
 
+interface MIRecord {
+  summary: string
+  fingerprint: string
+  markdown(file: string, count: number): string
+}
+
 function firstLink(tokens: Token[]): Tokens.Link | undefined {
   for (const token of tokens) {
     if (token.type === 'link') return token as Tokens.Link
@@ -172,6 +193,32 @@ function firstLink(tokens: Token[]): Tokens.Link | undefined {
   return undefined
 }
 
+/** Resolve the same inline or reference-style MI link for completion and copying. */
+export async function readLinkedMostImportant(timeDir: string, dayPath: string, raw: string, dayContent?: string) {
+  const lexer = new Lexer()
+  if (dayContent)
+    lexer.tokens.links = Object.fromEntries(
+      [...Document.fromMarkdown(dayContent).links].map(([key, link]) => [key, link]),
+    )
+  const link = firstLink(lexer.inlineTokens(raw.split('\n')[0]))
+  if (!link || /^(?:[a-z]+:|\/\/)/i.test(link.href)) return null
+  let relative: string
+  try {
+    relative = decodeURIComponent(link.href.split(/[?#]/)[0])
+  } catch {
+    return null
+  }
+  const absolute = path.resolve(path.dirname(dayPath), relative)
+  if (path.basename(path.dirname(absolute)) !== 'most-important' || !MI_FILE.test(path.basename(absolute))) return null
+  try {
+    const file = await notebookFile(timeDir, path.relative(timeDir, absolute))
+    return { file, content: await readOptional(file) }
+  } catch (error) {
+    if (missing(error)) return { file: absolute, content: undefined }
+    throw error
+  }
+}
+
 /** Caller holds the day write lock. Return a conditional rollback if its day write fails. */
 export async function setMostImportantComplete(
   timeDir: string,
@@ -181,30 +228,9 @@ export async function setMostImportantComplete(
   dayContent?: string,
 ): Promise<() => Promise<void>> {
   const noop = async () => {}
-  const lexer = new Lexer()
-  if (dayContent)
-    lexer.tokens.links = Object.fromEntries(
-      [...Document.fromMarkdown(dayContent).links].map(([key, link]) => [key, link]),
-    )
-  const link = firstLink(lexer.inlineTokens(raw.split('\n')[0]))
-  if (!link || /^(?:[a-z]+:|\/\/)/i.test(link.href)) return noop
-  let relative: string
-  try {
-    relative = decodeURIComponent(link.href.split(/[?#]/)[0])
-  } catch {
-    return noop
-  }
-  const absolute = path.resolve(path.dirname(dayPath), relative)
-  if (path.basename(path.dirname(absolute)) !== 'most-important' || !MI_FILE.test(path.basename(absolute))) return noop
-  let file: string
-  try {
-    file = await notebookFile(timeDir, path.relative(timeDir, absolute))
-  } catch (error) {
-    if (missing(error)) return noop
-    throw error
-  }
-  const before = await readOptional(file)
-  if (before === undefined) return noop
+  const linked = await readLinkedMostImportant(timeDir, dayPath, raw, dayContent)
+  if (linked?.content === undefined) return noop
+  const { file, content: before } = linked
   const doc = Document.fromMarkdown(before)
   if (doc.yaml['complete'] === done) return noop
   doc.yaml['complete'] = done

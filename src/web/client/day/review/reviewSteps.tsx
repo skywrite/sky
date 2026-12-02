@@ -6,6 +6,12 @@ import {
 } from '../../../../service/handler/day/review/types.ts'
 
 export const steps: Record<ReviewStep, { label: string; title: string; description: string; empty: string }> = {
+  important: {
+    label: 'Most important',
+    title: 'How did your Most Importants go?',
+    description: 'Save an outcome on this day or copy unfinished work to today.',
+    empty: 'No unfinished Most Importants to review.',
+  },
   carry: {
     label: 'Todos',
     title: 'What’s coming with you?',

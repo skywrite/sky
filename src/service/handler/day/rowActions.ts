@@ -119,6 +119,37 @@ export function createRowActions(options: ItemRoutesOptions) {
     return c.json({ ...view, itemUndo: undo, item: fresh })
   }
 
+  routes.post('/:ymd/item/outcome', async (c) => {
+    const body = await bodyOf(c)
+    if (
+      !body ||
+      typeof body.list !== 'string' ||
+      !/^most important$/i.test(body.list) ||
+      typeof body.raw !== 'string' ||
+      typeof body.revision !== 'string' ||
+      typeof body.occurrence !== 'number' ||
+      typeof body.outcome !== 'string' ||
+      !body.outcome.trim() ||
+      body.outcome.length > 4000 ||
+      /[\r\n]/.test(body.outcome)
+    )
+      throw new ItemEditError('Choose a Most Important and enter one line about what happened.', 400)
+    const day = await dayFileOf(c, options)
+    if (day instanceof Response) return day
+    const row = checkedBlock(day.content, day.file, {
+      list: body.list,
+      raw: body.raw,
+      revision: body.revision,
+      occurrence: body.occurrence,
+    })
+    const eol = day.content.includes('\r\n') ? '\r\n' : '\n'
+    const indent = ' '.repeat(row.block.match(/^\s*[-*+][ \t]+/)?.[0].length ?? 2)
+    const after =
+      day.content.slice(0, row.to) + eol + indent + 'Outcome: ' + body.outcome.trim() + day.content.slice(row.to)
+    await write(day.file, day.content, after)
+    return c.json({ ok: true })
+  })
+
   routes.post('/:ymd/item/row/undo', async (c) => {
     const body = await bodyOf(c)
     const operation = typeof body?.id === 'string' ? operations.get(body.id) : undefined

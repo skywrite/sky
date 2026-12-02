@@ -170,14 +170,14 @@ function firstItemLink(tokens: Token[]): Tokens.Link | null {
   return null
 }
 
-function parseItem(raw: string, category: string | null, list: string): DayItem {
+function parseItem(raw: string, category: string | null, list: string, lexer?: Lexer): DayItem {
   // Attached notes stay in raw for file operations; only the first line is the task label.
   const head = raw.split(/\r?\n/)[0]
   const done = DayDocument.isItemDone(head)
   const { time, minutes, text: words } = splitItemTime(head.replace(STRUCK, '$1'), list)
   // The strike may wrap only what follows the time: `09:30 > ~~[t](p)~~`.
   let text = words.replace(STRUCK, '$1').trim()
-  const linked = firstItemLink(Lexer.lexInline(text))
+  const linked = firstItemLink(lexer ? lexer.inlineTokens(text) : Lexer.lexInline(text))
   const link = linked ? { title: linked.text, path: linked.href } : null
   if (linked) text = text.replace(linked.raw, linked.text).trim()
   // MI labels organize the notebook; the day view shows just the task.
@@ -326,13 +326,16 @@ export async function buildDayRecord(input: DayRecordInput): Promise<DayRecord> 
     for (const list of dayDoc.lists) {
       const heading = list.title.trim()
       const category = categoryOf(heading)
+      const important = /^most important$/i.test(heading)
+      const lexer = important ? new Lexer() : undefined
+      if (lexer) lexer.tokens.links = Object.fromEntries(dayDoc.links)
       // A bare `-` is an empty slot a template or sweep left behind, not an item.
       const occurrences = new Map<string, number>()
       const items = list.items
         .map((raw) => raw.trim())
         .filter(Boolean)
         .map((raw) => {
-          const item = parseItem(raw, category, heading)
+          const item = parseItem(raw, category, heading, lexer)
           const firstLine = raw.split(/\r?\n/)[0]
           const occurrence = occurrences.get(firstLine) ?? 0
           occurrences.set(firstLine, occurrence + 1)
@@ -350,7 +353,7 @@ export async function buildDayRecord(input: DayRecordInput): Promise<DayRecord> 
           }
           return item
         })
-      if (/^most important$/i.test(heading)) record.mostImportant.push(...items)
+      if (important) record.mostImportant.push(...items)
       else if (/commitments$/i.test(heading)) record.commitments.push(...items)
       else if (/(todos|incomplete)$/i.test(heading)) record.todos.push(...items)
       else if (/^reminders$/i.test(heading)) record.reminders.push(...items)

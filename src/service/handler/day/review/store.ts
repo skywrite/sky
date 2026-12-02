@@ -17,6 +17,7 @@ import {
 export interface ReviewInventory {
   today: string
   items: ReviewItem[]
+  completedMostImportant?: ReviewItem[]
   steps?: ReviewStep[]
   hasDay: boolean
   summarized: boolean
@@ -28,8 +29,19 @@ export interface ReviewInventory {
 export interface ReviewHost {
   inventory(day: string): Promise<ReviewInventory>
   apply(day: string, item: ReviewItem, values?: Record<string, string>): Promise<void>
+  outcome?(day: string, item: ReviewItem, outcome: string): Promise<void>
   carry?(day: string, items: ReviewItem[], today: string, how: 'copy' | 'move'): Promise<void>
   runtime: ReviewRuntime
+}
+
+function firstStep(steps: ReviewStep[], items: ReviewItem[], inventory: ReviewInventory): ReviewStep {
+  return (
+    steps.find(
+      (step) =>
+        (step === 'important' && !inventory.summarized && Boolean(inventory.completedMostImportant?.length)) ||
+        items.some((item) => reviewItemStep(item) === step),
+    ) ?? (inventory.chats?.length ? 'chat' : 'summary')
+  )
 }
 
 /** The date is the natural key: one resumable review of one notebook day. */
@@ -96,10 +108,7 @@ export class DayReviewStore {
       paused: missingSummary || state.paused,
       items,
       chats: inventory.chats ?? [],
-      step:
-        savedStep ??
-        steps.find((step) => items.some((item) => reviewItemStep(item) === step)) ??
-        (inventory.chats?.length ? 'chat' : 'summary'),
+      step: savedStep ?? firstStep(steps, items, inventory),
       summary: inventory.summaryHref
         ? { ...state.summary, status: 'done' }
         : missingSummary
@@ -128,10 +137,11 @@ export class DayReviewStore {
       }
       const steps = inventory.steps ?? [...REVIEW_STEPS]
       if (!state.step || !steps.includes(state.step)) {
-        state.step =
-          steps.find((step) =>
-            inventory.items.some((item) => !state.answers[item.id] && reviewItemStep(item) === step),
-          ) ?? (inventory.chats?.length ? 'chat' : 'summary')
+        state.step = firstStep(
+          steps,
+          inventory.items.filter((item) => !state.answers[item.id]),
+          inventory,
+        )
       }
       if (!this.workers.has(day)) {
         for (const job of [...state.recaps, state.summary]) {
@@ -172,32 +182,69 @@ export class DayReviewStore {
           throw new Error('Some items changed. Refresh the review before skipping this step.')
         for (const item of items as ReviewItem[]) {
           state.answers[item.id] = { item, result: 'skipped' }
-          delete state.drafts[item.id]
+          if (item.kind !== 'important') delete state.drafts[item.id]
         }
       }
       state.step = step
     })
-    if (skipIds.length) this.kick(day)
+    this.kick(day)
     return this.view(day)
   }
-  /** A to-do is copied, so its day keeps it unfinished; a reminder is moved, since it lives on one day at a time. */
-  async carry(day: string, ids: string[], how: 'copy' | 'move') {
+  /** An explicit outcome stays on the reviewed day's row, independently of its completion or copy. */
+  async saveOutcome(day: string, id: string, outcome: string) {
     await this.change(day, async (state) => {
+      const inventory = await this.host.inventory(day)
+      const item = [...inventory.items, ...(inventory.completedMostImportant ?? [])].find((row) => row.id === id)
+      if (!item || item.kind !== 'important' || state.answers[id])
+        throw new Error('This Most Important changed. Refresh the review before adding an outcome.')
+      if (item.blocked) throw new Error(`${item.title}: ${item.blocked}`)
+      if (!this.host.outcome) throw new Error('Saving an outcome is unavailable.')
+      try {
+        await this.host.outcome(day, item, outcome)
+      } catch (error) {
+        throw new Error(`${item.title}: ${(error as Error).message}`)
+      }
+      delete state.drafts[id]
+    })
+    return this.view(day)
+  }
+  /** Most Importants and to-dos are copied. A reminder lives on one day at a time. */
+  async carry(day: string, ids: string[], how: 'copy' | 'move') {
+    const failure = await this.change(day, async (state) => {
       const pending = ids.filter((id) => !state.answers[id])
       if (!pending.length) return
       const inventory = await this.host.inventory(day)
       const items = pending.map((id) => inventory.items.find((item) => item.id === id))
-      if (items.some((item) => !item || item.kind !== 'carry' || isReminder(item) !== (how === 'move')))
+      if (
+        items.some(
+          (item) =>
+            !item || (item.kind !== 'carry' && item.kind !== 'important') || isReminder(item) !== (how === 'move'),
+        )
+      )
         throw new Error('The selected tasks changed. Refresh the review before bringing them to today.')
       const selected = items as ReviewItem[]
-      const blocked = selected.filter((item) => item.blocked)
+      const blocked = selected.filter((item) => item.blocked && !item.canCopy)
       if (blocked.length) throw new Error(blocked.map((item) => `${item.title}: ${item.blocked}`).join('\n'))
       if (!this.host.carry) throw new Error('Bringing tasks to today is unavailable.')
-      await this.host.carry(day, selected, inventory.today, how)
+      const batches = selected.filter((item) => item.kind === 'important').map((item) => [item])
+      const ordinary = selected.filter((item) => item.kind === 'carry')
+      if (ordinary.length) batches.push(ordinary)
       const result = how === 'copy' ? 'copied' : 'moved'
-      for (const item of selected) state.answers[item.id] = { item, result, target: inventory.today }
+      for (const batch of batches) {
+        try {
+          await this.host.carry(day, batch, inventory.today, how)
+        } catch (error) {
+          // Persist the earlier copies so a retry only needs to finish the remaining items.
+          return error as Error
+        }
+        for (const item of batch) {
+          state.answers[item.id] = { item, result, target: inventory.today }
+          delete state.drafts[item.id]
+        }
+      }
     })
     this.kick(day)
+    if (failure) throw failure
     return this.view(day)
   }
   async answer(day: string, id: string, action: 'skip' | 'apply' | 'restore', values?: Record<string, string>) {
@@ -219,7 +266,7 @@ export class DayReviewStore {
         }
       }
       state.answers[id] = { item, result: action === 'skip' ? 'skipped' : 'done' }
-      delete state.drafts[id]
+      if (item.kind !== 'important' || action !== 'skip') delete state.drafts[id]
     })
     this.kick(day)
     return this.view(day)
@@ -334,6 +381,8 @@ export class DayReviewStore {
     const start = await this.change(day, async (state) => {
       if (state.paused || state.summary.status !== 'waiting') return false
       const inventory = await this.host.inventory(day)
+      // Give the person looking at completed priorities a chance to record their outcomes before closing the day.
+      if (state.step === 'important' && inventory.completedMostImportant?.length) return false
       if (inventory.items.some((item) => !state.answers[item.id]) || inventory.summaryHref) return false
       state.summary.status = 'running'
       return true

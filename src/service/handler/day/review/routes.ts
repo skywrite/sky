@@ -14,7 +14,9 @@ import isDay from '../isDay.ts'
 import { buildDayView, type DayRoutesOptions } from '../mod.ts'
 import { dayItemKey } from '../organizingTypes.ts'
 import type { ScheduleHost } from '../schedule.ts'
+import { daySourceHref } from '../summary.ts'
 import { createCatchUpRoutes } from './catchUp.ts'
+import { copyReviewImportant } from './important.ts'
 import { DayReviewStore } from './store.ts'
 import { isReminder, REVIEW_STEPS, reviewSteps, type ReviewItem, type ReviewRuntime } from './types.ts'
 
@@ -36,7 +38,7 @@ interface Options {
 const fingerprint = (kind: string, value: unknown) => `${kind}:${hash(JSON.stringify(value))}`
 const reviewDay = (c: Context) =>
   z.string().refine(isDay, 'Use a real date in YYYY-MM-DD format.').parse(c.req.param('day'))
-const ItemId = z.string().regex(/^(carry|streak|tracking|meeting|check):[a-f0-9]{64}$/)
+const ItemId = z.string().regex(/^(important|carry|streak|tracking|meeting|check):[a-f0-9]{64}$/)
 const scheduled = (date: PlainDate, rule: { start: string | null; end: string | null; schedule: string }) =>
   (!rule.start || rule.start <= date.ymd) &&
   (!rule.end || rule.end >= date.ymd) &&
@@ -55,6 +57,7 @@ export function createReviewRoutes(options: Options) {
     const date = new PlainDate(ymd)
     const view = await buildDayView(options.day, ymd)
     const items: ReviewItem[] = []
+    const completedMostImportant: ReviewItem[] = []
     const hasDay = Boolean(view.day.dayRelativePath)
     const summarized = view.record.summarized
     const autoRollover = options.reminderRollover?.() ?? true
@@ -65,21 +68,37 @@ export function createReviewRoutes(options: Options) {
     let expiredMeetingsCount = 0
     if (hasDay) {
       const carryItems = autoRollover ? view.record.todos : [...view.record.todos, ...view.record.reminders]
-      for (const item of carryItems.filter((item) => !item.done)) {
+      for (const item of [...view.record.mostImportant, ...carryItems.filter((item) => !item.done)]) {
         if (!item.revision) continue
-        items.push({
-          id: fingerprint('carry', [dayItemKey(item), item.revision]),
-          kind: 'carry',
+        const important = /^most important$/i.test(item.list)
+        const kind = important ? 'important' : 'carry'
+        const source =
+          important && item.link && view.day.dayRelativePath
+            ? daySourceHref(item.link.path, view.day.dayRelativePath)
+            : null
+        const reviewItem: ReviewItem = {
+          id: fingerprint(kind, [dayItemKey(item), item.revision]),
+          kind,
           title: item.text,
-          detail: item.list,
+          detail: important ? item.raw.split(/\r?\n/).slice(1).join('\n').trim() : item.list,
           address: { list: item.list, raw: item.raw, occurrence: item.occurrence, revision: item.revision },
-          href: item.workstream ? `/projects/${encodeURIComponent(item.workstream.id)}` : `/${ymd}?view=record`,
-          blocked: summaryBlocksEdits
-            ? 'This day has a saved summary. Remove its summary to finish or bring tasks forward again.'
-            : item.workstream
-              ? 'Finish or schedule this activity from its project.'
-              : undefined,
-        })
+          href: item.workstream
+            ? `/projects/${encodeURIComponent(item.workstream.id)}`
+            : source?.startsWith('/')
+              ? source
+              : `/${ymd}?view=record`,
+          ...(important && { canCopy: !item.done && !item.workstream }),
+          blocked:
+            important && summaryBlocksEdits
+              ? 'This day has a saved summary. Its recorded outcome is read-only.'
+              : summaryBlocksEdits
+                ? 'This day has a saved summary. Remove its summary to finish or bring tasks forward again.'
+                : item.workstream
+                  ? 'Finish or schedule this activity from its project.'
+                  : undefined,
+        }
+        if (important && item.done) completedMostImportant.push(reviewItem)
+        else items.push(reviewItem)
       }
       const warning = (title: string, message: string, link: string) =>
         items.push({
@@ -190,7 +209,8 @@ export function createReviewRoutes(options: Options) {
     }
     return {
       items,
-      steps: reviewSteps(!autoRollover),
+      steps: reviewSteps(!autoRollover, view.record.mostImportant.length > 0),
+      completedMostImportant,
       hasDay,
       summarized,
       expiredMeetingsCount,
@@ -221,6 +241,15 @@ export function createReviewRoutes(options: Options) {
     inventory,
     runtime: options.runtime,
     carry: async (ymd, items, date, how) => {
+      if (items[0]?.kind === 'important') {
+        const item = items[0]
+        try {
+          await copyReviewImportant(options.day, ymd, item, date)
+        } catch (error) {
+          throw new Error(`${item.title}: ${(error as Error).message}`)
+        }
+        return
+      }
       const response = await itemRequest(ymd, '/organize/move', {
         items: items.map((item) => item.address),
         date,
@@ -235,7 +264,7 @@ export function createReviewRoutes(options: Options) {
       }
     },
     apply: async (ymd, item, values) => {
-      if (item.kind === 'carry' && item.address) {
+      if ((item.kind === 'carry' || item.kind === 'important') && item.address) {
         // What the day page's checkbox does: a to-do is struck, a reminder leaves the list.
         const response = isReminder(item)
           ? await itemRequest(ymd, '/delete', item.address)
@@ -254,6 +283,10 @@ export function createReviewRoutes(options: Options) {
           operationId: operationId(`${ymd}:${item.id}:${JSON.stringify(values)}`),
         })
       } else throw new Error('Open this item to finish it, or skip it for this review.')
+    },
+    outcome: async (ymd, item, outcome) => {
+      const response = await itemRequest(ymd, '/outcome', { ...item.address, outcome })
+      if (!response.ok) throw new Error(((await response.json()) as { error: string }).error)
     },
   })
   const app = new Hono()
@@ -340,6 +373,20 @@ export function createReviewRoutes(options: Options) {
   }
   app.post('/:day/copy', carryRoute('copy'))
   app.post('/:day/move', carryRoute('move'))
+  app.post('/:day/outcome', async (c) => {
+    const body = z
+      .object({
+        id: ItemId,
+        outcome: z
+          .string()
+          .trim()
+          .min(1)
+          .max(4000)
+          .regex(/^[^\r\n]+$/),
+      })
+      .parse(await c.req.json())
+    return c.json(await store.saveOutcome(reviewDay(c), body.id, body.outcome))
+  })
   app.post('/:day/answer', async (c) => {
     const body = z
       .object({

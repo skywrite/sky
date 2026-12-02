@@ -26,7 +26,8 @@
 }
 .sky-review-steps ol {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -156,6 +157,26 @@
 }
 .sky-review-copy strong {
   font-weight: 550;
+}
+.sky-review-priority-title {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.sky-review-priority-title:hover {
+  text-decoration: underline;
+}
+.sky-review-priority-title span {
+  color: var(--sky-dim);
+  font-size: 0.8em;
+}
+.sky-review-item > .sky-review-copy + .sky-review-actions {
+  margin-top: 8px;
 }
 .sky-review-copy p,
 .sky-review-detail,
@@ -316,7 +337,17 @@
     font-size: 13px;
     gap: 6px;
   }
-  /* Seven labels can't share a phone's width: the current step is named, the others stay numbered. */
+  .sky-review-steps ol {
+    display: flex;
+  }
+  .sky-review-steps li {
+    flex: 1;
+    min-width: 0;
+  }
+  .sky-review-steps li:has([aria-current='step']) {
+    flex: 1.8;
+  }
+  /* Only the current step needs its label below the numbered controls on a phone. */
   .sky-review-steps button:not([aria-current='step']) > span:last-child {
     display: none;
   }

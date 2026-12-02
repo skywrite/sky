@@ -16,6 +16,7 @@ import {
 import type { MeetingImport } from '../../import/import.tsx'
 import { useDialogTitle } from '../../lib/useDialogTitle.ts'
 import { SunIcon } from '../dayStart.tsx'
+import { MostImportantReviewItem } from './MostImportantReviewItem.tsx'
 import { ReviewSteps, steps } from './reviewSteps.tsx'
 
 const api = '/day-review/_api'
@@ -136,9 +137,7 @@ function StartLine({ start, busy, retry }: { start: ReviewStart; busy: boolean; 
   return (
     <p className="sky-review-start" role="status">
       <SunIcon size={15} />
-      {start.status === 'running'
-        ? `Starting ${start.weekday}…`
-        : `${start.weekday} has started. Anything you add now goes there.`}
+      {start.status === 'running' ? `Starting ${start.weekday}…` : `${start.weekday} has started.`}
     </p>
   )
 }
@@ -232,7 +231,7 @@ export function DayReviewDialog({
   const visibleSteps = view?.steps ?? [...REVIEW_STEPS]
   const step = view?.step ?? visibleSteps[0]
   const stepIndex = Math.max(0, visibleSteps.indexOf(step))
-  useDialogTitle(`sky · Review ${day} · ${steps[step].label}`)
+  useDialogTitle(view ? `sky · Review ${day} · ${steps[step].label}` : `sky · Review ${day}`)
   useEffect(() => {
     if (view?.step) heading.current?.focus()
   }, [view?.step])
@@ -333,12 +332,14 @@ export function DayReviewDialog({
     void close(() => navigate(href))
   }
   const items = view?.items.filter((item) => reviewItemStep(item) === step) ?? []
+  const standardItems = step === 'important' ? [] : items
   // Todos are copied and reminders moved, so each of those steps names its own action.
   const carrying = step === 'carry' ? 'copy' : step === 'reminder' ? 'move' : null
   const ready = items.filter((item) => !item.blocked).slice(0, 100)
   const history = Object.entries<ReviewView['answers'][string]>(view?.answers ?? {}).filter(
-    ([, answer]) => reviewItemStep(answer.item) === step,
+    ([, answer]) => reviewItemStep(answer.item) === step && !(step === 'important' && answer.result === 'done'),
   )
+  const completed = step === 'important' ? (view?.completedMostImportant ?? []) : []
   const pending = view?.items.length ?? 0
   const recapsDone = view?.recaps.filter((job) => job.status === 'done').length ?? 0
   const recapFailed = view?.recaps.some((job) => job.status === 'error') ?? false
@@ -350,6 +351,21 @@ export function DayReviewDialog({
     void run('step', () =>
       reviewRequest(`${day}/step`, { step: next, ...(skip ? { skipIds: items.map((item) => item.id) } : {}) }),
     )
+  const importantRow = (item: ReviewItem, done: boolean) => (
+    <MostImportantReviewItem
+      key={item.id}
+      item={item}
+      completed={done}
+      busy={Boolean(busy)}
+      initialOutcome={drafts.current[item.id]?.outcome ?? view?.drafts[item.id]?.outcome ?? ''}
+      onDraft={(outcome) => saveDraft(item.id, { outcome })}
+      onSave={(outcome) => void run(item.id, () => reviewRequest(`${day}/outcome`, { id: item.id, outcome }))}
+      onDone={() => void answer(item, 'apply')}
+      onCopy={() => void run(item.id, () => reviewRequest(`${day}/copy`, { ids: [item.id] }))}
+      onSkip={() => void answer(item, 'skip')}
+      openSource={openSource}
+    />
+  )
   const content = (
     <div className="sky-review" onPointerDownCapture={() => engage()} onKeyDownCapture={() => engage()}>
       <input
@@ -575,7 +591,7 @@ export function DayReviewDialog({
                   </div>
                 )}
                 <section className="sky-review-section" aria-label={steps[step].label}>
-                  {!items.length && (
+                  {!items.length && !completed.length && (
                     <div className="sky-review-empty" role="status">
                       <span aria-hidden="true">✓</span>
                       <div>
@@ -588,7 +604,8 @@ export function DayReviewDialog({
                       </div>
                     </div>
                   )}
-                  {items.map((item) => (
+                  {step === 'important' && items.map((item) => importantRow(item, false))}
+                  {standardItems.map((item) => (
                     <div className="sky-review-item" key={item.id}>
                       <div className="sky-review-row">
                         <div className="sky-review-copy">
@@ -648,6 +665,7 @@ export function DayReviewDialog({
                       )}
                     </div>
                   ))}
+                  {completed.map((item) => importantRow(item, true))}
                 </section>
                 {step === 'streak' && items.length > 0 && (
                   <p className="sky-review-hint">
@@ -655,20 +673,26 @@ export function DayReviewDialog({
                   </p>
                 )}
                 {history.length > 0 && (
-                  <details className="sky-review-history" key={step}>
+                  <details className="sky-review-history" key={step} open={step === 'important' || undefined}>
                     <summary>{history.length} handled or skipped</summary>
                     {history.map(([id, answer]) => (
                       <div className="sky-review-row" key={id}>
                         <span>
                           {answer.item.title}
                           <small>
-                            {answer.result === 'moved'
-                              ? `Moved to ${answer.target}`
-                              : answer.result === 'copied'
-                                ? `Copied to ${answer.target}`
-                                : answer.result === 'skipped'
-                                  ? 'Skipped'
-                                  : 'Done'}
+                            {answer.result === 'moved' ? (
+                              `Moved to ${answer.target}`
+                            ) : answer.result === 'copied' ? (
+                              <a href={`/${answer.target}?view=record`}>Copied to {answer.target}</a>
+                            ) : answer.result === 'skipped' ? (
+                              answer.item.kind === 'important' ? (
+                                'Left on this day'
+                              ) : (
+                                'Skipped'
+                              )
+                            ) : (
+                              'Done'
+                            )}
                           </small>
                         </span>
                         {answer.result === 'skipped' && (

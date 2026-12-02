@@ -1,6 +1,6 @@
 ---
 created: 2026-09-20
-updated: 2026-09-21
+updated: 2026-12-01
 ---
 
 # Daily Most Important creation
@@ -69,6 +69,7 @@ or recreates a day item the user has removed.
 The day checkbox and `day:items:done` update the linked MI's `complete` field as
 well as the day row. A failed day write conditionally restores the MI's old bytes;
 notes and custom sections stay intact. Source links must remain inside the
-notebook's time directory and may not traverse symlinks. Existing context gathering
-then gives later suggestions the completion state, without a separate close-out
-interview or an automatic rollover.
+notebook's time directory and may not traverse symlinks.
+Later suggestions use this completion state.
+[Day Review](../../../service/handler/day/docs/README.md#reviewing-a-previous-day) also uses this writer
+when the person copies an unfinished priority to today.

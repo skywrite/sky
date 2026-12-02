@@ -1,11 +1,20 @@
 import type { Tracker } from '#lib/tracking/types.ts'
 import type { DayItemAddress } from '../organizingTypes.ts'
 
-export type ReviewKind = 'carry' | 'streak' | 'tracking' | 'meeting' | 'check'
-export const REVIEW_STEPS = ['streak', 'tracking', 'meeting', 'carry', 'reminder', 'chat', 'summary'] as const
+export type ReviewKind = 'important' | 'carry' | 'streak' | 'tracking' | 'meeting' | 'check'
+export const REVIEW_STEPS = [
+  'important',
+  'streak',
+  'tracking',
+  'meeting',
+  'carry',
+  'reminder',
+  'chat',
+  'summary',
+] as const
 export type ReviewStep = (typeof REVIEW_STEPS)[number]
-export const reviewSteps = (includeReminders: boolean): ReviewStep[] =>
-  includeReminders ? [...REVIEW_STEPS] : REVIEW_STEPS.filter((step) => step !== 'reminder')
+export const reviewSteps = (includeReminders: boolean, hasMostImportant: boolean): ReviewStep[] =>
+  REVIEW_STEPS.filter((step) => (step !== 'reminder' || includeReminders) && (step !== 'important' || hasMostImportant))
 /** A `carry` item from the Reminders list: reminders are moved to today, where to-dos are copied. */
 export const isReminder = (item: ReviewItem) =>
   item.kind === 'carry' && /^reminders$/i.test(item.address?.list.trim() ?? '')
@@ -18,6 +27,8 @@ export interface ReviewItem {
   detail?: string
   href?: string
   blocked?: string
+  /** An unfinished Most Important can be copied even when its source day is read-only. */
+  canCopy?: boolean
   address?: DayItemAddress
   name?: string
   tracker?: Tracker
@@ -58,6 +69,7 @@ export interface ReviewView extends ReviewState {
   steps: ReviewStep[]
   today: string
   items: ReviewItem[]
+  completedMostImportant?: ReviewItem[]
   hasDay: boolean
   summarized: boolean
   summaryHref: string | null

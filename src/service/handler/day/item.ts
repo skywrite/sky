@@ -43,7 +43,7 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
   const guard: MiddlewareHandler = async (c, next) => {
     if (
       c.req.method !== 'POST' ||
-      !/\/item(?:\/(?:delete|restore|add|pull|undo|next\/delete|row\/undo|edit(?:\/undo)?|reminder\/keep(?:\/undo)?|organize\/(?:move|reorder|order|priority|undo)))?$/.test(
+      !/\/item(?:\/(?:delete|restore|add|pull|undo|outcome|next\/delete|row\/undo|edit(?:\/undo)?|reminder\/keep(?:\/undo)?|organize\/(?:move|reorder|order|priority|undo)))?$/.test(
         c.req.path,
       )
     )

@@ -40,12 +40,12 @@ const escapeHtml = (value: string) =>
 const CITATION =
   /^(?:slack|email|meeting|chat|recap|journal|day|tracking|github|gdoc|call|video|loom|audio|imessage|notes?|source)(?:\s+\d{1,2}:\d{2})?$/i
 
-/** A source is relative to summary.md, never to the day page's URL. */
-function sourceHref(href: string, summaryPath: string): string | null {
+/** A source link resolves against the notebook document that contains it. */
+export function daySourceHref(href: string, documentPath: string): string | null {
   if (/[\u0000-\u0020\\]/.test(href.replaceAll(' ', ''))) return null
   if (/^(?:https?:\/\/|mailto:)/i.test(href)) return href
   if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith('//')) return null
-  if (href.startsWith('#')) return `${explorerHref(summaryPath)}${href}`
+  if (href.startsWith('#')) return `${explorerHref(documentPath)}${href}`
   if (href.startsWith('/explorer/') || href.startsWith('/docs/')) return href
   const split = href.search(/[?#]/)
   const pathname = split < 0 ? href : href.slice(0, split)
@@ -57,12 +57,12 @@ function sourceHref(href: string, summaryPath: string): string | null {
     return null
   }
   const resolved = path.posix.normalize(
-    decoded.startsWith('/') ? decoded.slice(1) : path.posix.join(path.posix.dirname(summaryPath), decoded),
+    decoded.startsWith('/') ? decoded.slice(1) : path.posix.join(path.posix.dirname(documentPath), decoded),
   )
   if (resolved === '..' || resolved.startsWith('../')) return null
   return /\.md$/i.test(resolved)
     ? `${explorerHref(resolved)}${suffix}`
-    : `/docs/_api/file/${resolved.split('/').map(encodeURIComponent).join('/')}?document=${encodeURIComponent(summaryPath)}`
+    : `/docs/_api/file/${resolved.split('/').map(encodeURIComponent).join('/')}?document=${encodeURIComponent(documentPath)}`
 }
 
 const lexer = new Marked()
@@ -104,7 +104,7 @@ function passage(tokens: Token[], summaryPath: string, collectSources = true): S
       image: ({ text }) => escapeHtml(text),
       link({ href, text, tokens: inline }) {
         const label = textOf(text)
-        const resolved = sourceHref(href, summaryPath)
+        const resolved = daySourceHref(href, summaryPath)
         const html = inline ? this.parser.parseInline(inline) : escapeHtml(text)
         if (!resolved) return html
         if (collectSources && CITATION.test(label)) {

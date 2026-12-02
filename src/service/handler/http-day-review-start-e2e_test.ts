@@ -80,7 +80,7 @@ test(
       })
       commands.startDay = startDay
       await failure.getByRole('button', { name: 'Try again' }).click()
-      const started = dialog.getByText('Tuesday has started. Anything you add now goes there.')
+      const started = dialog.getByText('Tuesday has started.')
       await started.waitFor()
       if (shots) {
         await page.screenshot({ path: path.join(shots, 'started.png') })

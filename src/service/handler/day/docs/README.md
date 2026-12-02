@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-29
+updated: 2026-12-01
 ---
 
 # The day's items, the day's rail, and the day's files
@@ -316,6 +316,13 @@ The date is then not offered again; the day page's status line still reaches it:
 and `summary:day`.
 Review progress, the current wizard step, drafts, job outcomes and the prompt's pending and offered dates live under
 the local user-data `state/day-review` directory, keyed by the reviewed date.
+
+A day with Most Importants opens a new review on those priorities.
+An outcome is an attached note on the original day row, so the summary can read it even for a plain-text priority.
+Copy to today gives the new day its own MI document and checkbox.
+Linking both day rows to the original file would let a later completion rewrite the earlier outcome.
+A read-only day can still supply a copy because only the destination is written.
+
 Todos and Reminders are separate steps because they carry differently.
 A to-do is copied: the reviewed day keeps it, still unfinished, and today gets its own row unless it already has one.
 A reminder is moved, matching `day:reminders:move-*`: it lives on one day at a time and leaves no record behind.

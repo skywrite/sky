@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { appendFile, mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
@@ -37,6 +37,7 @@ test(
     const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
     let browser
     try {
+      await appendFile(f.file(REVIEW_DAY), '\n## Most Important\n\n- Draft the Widget proposal\n')
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('No test server port.')
       const origin = `http://127.0.0.1:${address.port}`
@@ -68,15 +69,33 @@ test(
       await f.returnFromIdle()
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await dialog.waitFor()
-      await dialog.getByRole('heading', { name: 'Did you do these?' }).waitFor()
+      await dialog.getByRole('heading', { name: 'How did your Most Importants go?' }).waitFor()
+      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most important`, REVIEW_DAY)
       const shots = env.get('SKY_REVIEW_SCREENSHOTS')
       if (shots) {
         await mkdir(shots, { recursive: true })
-        await page.screenshot({ path: path.join(shots, 'desktop.png'), fullPage: true })
+        await page.screenshot({ path: path.join(shots, 'most-important.png'), fullPage: true })
       }
+      await dialog.getByRole('button', { name: 'Add outcome' }).click()
+      await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The first draft is ready.')
+      await f.waitFor((view) =>
+        Object.values(view.drafts).some((draft) => draft.outcome === 'The first draft is ready.'),
+      )
+      await page.reload()
+      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most important`, REVIEW_DAY)
+      await dialog.getByRole('button', { name: 'Save outcome' }).click()
+      await dialog.getByText('Outcome: The first draft is ready.').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      if (shots) await page.screenshot({ path: path.join(shots, 'most-important-phone.png'), fullPage: true })
+      await dialog.getByRole('button', { name: 'Copy to today', exact: true }).click()
+      await dialog.getByRole('link', { name: `Copied to ${REVIEW_TODAY}` }).waitFor()
+      await dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+      await page.setViewportSize({ width: 1440, height: 1100 })
+      await dialog.getByRole('heading', { name: 'Did you do these?' }).waitFor()
+      if (shots) await page.screenshot({ path: path.join(shots, 'desktop.png'), fullPage: true })
       await page.waitForFunction((day) => document.title === `sky · Review ${day} · Streaks`, REVIEW_DAY)
       assert({
-        given: 'the first wizard step',
+        given: 'the Streaks step after reviewing the Most Important',
         should: 'focus on streaks while later decisions stay out of the way',
         actual: [
           await dialog.getByRole('heading', { name: 'Did you do these?' }).count(),
