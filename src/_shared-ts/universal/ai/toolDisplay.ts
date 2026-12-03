@@ -7,7 +7,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   legal_review: { displayName: 'Legal Review' },
 }
 
-const ACRONYMS = new Set(['ai', 'api', 'id', 'pdf', 'srt', 'url'])
+const ACRONYMS = new Set(['ai', 'api', 'dm', 'id', 'pdf', 'srt', 'url'])
 
 /** Resolve labels at render time, so saved calls also use the current name. */
 export function toolDisplayName(toolName: string): string {

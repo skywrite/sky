@@ -5,9 +5,10 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import * as config from '#config'
 import { assert, test } from '#test'
-import { slackConnection } from './lib/agentSlack.ts'
-import { parseThreadTarget, type readSlackThread } from './lib/readThread.ts'
-import SlackRead from './read.ts'
+import { slackConnection } from '../lib/agentSlack.ts'
+import type { SlackThreadResult } from './lib/readThread.ts'
+import { parseThreadTarget } from './lib/targets.ts'
+import SlackReadThread from './thread.ts'
 
 const workspace = 'https://atlas.slack.com'
 const channel = 'C0ATLAS0001'
@@ -18,7 +19,7 @@ const threadId = 'message-slack-C0ATLAS0001-1700000000-000100'
 const rootLink = `${workspace}/archives/${channel}/p1700000000000100`
 const replyLink = `${workspace}/archives/${channel}/p1700000000000101?thread_ts=${rootTs}&cid=${channel}`
 
-const opening = { ts: rootTs, text: 'Which release is ready?', user: 'U0JANE0001' }
+const opening = { ts: rootTs, text: 'Which release is ready, <@U0JOHN0001>?', user: 'U0JANE0001' }
 const reply = { ts: replyTs, thread_ts: rootTs, text: 'Atlas is ready.', user: 'U0JOHN0001' }
 
 async function withSlack(
@@ -31,7 +32,7 @@ async function withSlack(
   }) => Promise<void>,
 ) {
   const tasks = new CommandService(CommandContext.test(config))
-  const command = spyOn(CommandService.prototype, 'get').mockResolvedValue(SlackRead)
+  const command = spyOn(CommandService.prototype, 'get').mockResolvedValue(SlackReadThread)
   const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({
     workspace,
     token: 'mock-slack-token',
@@ -48,9 +49,9 @@ async function withSlack(
     return respond(method, init.body, init.signal)
   }) as typeof fetch)
   const entry = {
-    commandName: SlackRead.description.name!,
-    toolName: 'slack_read',
-    needsApproval: getAIChatToolOptions(SlackRead)?.needsApproval,
+    commandName: SlackReadThread.description.name!,
+    toolName: 'slack_read_thread',
+    needsApproval: getAIChatToolOptions(SlackReadThread)?.needsApproval,
   }
   try {
     await run({
@@ -77,6 +78,7 @@ test('Slack thread references identify the same channel and parent without readi
       parseThreadTarget(`${channel}-${rootTs}`),
       parseThreadTarget(rootTs, channel),
       parseThreadTarget(replyLink),
+      parseThreadTarget(`${workspace}/messages/${channel}/p1700000000000101?thread_ts=${rootTs}&skip_today=1`),
       parseThreadTarget(replyLink.replace(workspace, 'https://app.slack.com')),
       parseThreadTarget(`https://app.slack.com/client/T0ATLAS0001/C0ANOTHER1/thread/${channel}-${rootTs}`),
       parseThreadTarget(`slack://channel?team=T0ATLAS0001&id=${channel}&message=${rootTs}`),
@@ -89,6 +91,7 @@ test('Slack thread references identify the same channel and parent without readi
       { channelId: channel, ts: rootTs },
       { channelId: channel, ts: rootTs },
       { channelId: channel, ts: rootTs, workspace },
+      { channelId: channel, ts: rootTs, workspace },
       { channelId: channel, ts: rootTs, workspace: undefined },
       { channelId: channel, ts: rootTs, workspace: 'T0ATLAS0001' },
       { channelId: channel, ts: rootTs, workspace: 'T0ATLAS0001' },
@@ -98,7 +101,7 @@ test('Slack thread references identify the same channel and parent without readi
   })
 })
 
-test('slack_read fetches fresh replies from the saved connection on every chat call', async () => {
+test('slack_read_thread fetches fresh replies and resolves mentions on every chat call', async () => {
   const latest = {
     ...reply,
     ts: latestTs,
@@ -121,15 +124,14 @@ test('slack_read fetches fresh replies from the saved connection on every chat c
       const first = await call({ thread: replyLink })
       posted = true
       const second = await call({ thread: replyLink })
-      type Result = Awaited<ReturnType<typeof readSlackThread>>
-      const messages = (second as unknown as Result).messages
+      const messages = (second as unknown as SlackThreadResult).messages
       assert({
         given: 'a reply link and a message posted after the earlier chat read',
-        should: 'read the parent and new Slack reply immediately, in order, with attribution and links',
+        should: 'read the parent and new Slack reply immediately, in order, with resolved names, mentions, and links',
         actual: {
           success: [first.success, second.success],
-          readOnly: getAIChatToolOptions(SlackRead)?.needsApproval === false,
-          counts: [(first as unknown as Result).messages.length, messages.length],
+          readOnly: getAIChatToolOptions(SlackReadThread)?.needsApproval === false,
+          counts: [(first as unknown as SlackThreadResult).messages.length, messages.length],
           root: second.link,
           threadId: second.threadId,
           messages: messages.map(({ author, text, link }) => [author, text, link]),
@@ -147,7 +149,7 @@ test('slack_read fetches fresh replies from the saved connection on every chat c
           root: rootLink,
           threadId,
           messages: [
-            ['Jane Doe', opening.text, rootLink],
+            ['Jane Doe', 'Which release is ready, @John Roe?', rootLink],
             ['John Roe', reply.text, replyLink],
             [
               'John Roe',
@@ -168,7 +170,7 @@ test('slack_read fetches fresh replies from the saved connection on every chat c
   )
 })
 
-test('slack_read follows the permalink of a bare reply when Slack needs its parent', async () => {
+test('slack_read_thread follows the permalink of a bare reply when Slack needs its parent', async () => {
   await withSlack(
     (method, body) => {
       if (method === 'chat.getPermalink') return Response.json({ ok: true, permalink: replyLink })
@@ -185,7 +187,7 @@ test('slack_read follows the permalink of a bare reply when Slack needs its pare
         actual: {
           success: result.success,
           link: result.link,
-          authors: (result as unknown as { messages: { author: string }[] }).messages.map((row) => row.author),
+          authors: (result as unknown as SlackThreadResult).messages.map((row) => row.author),
           retrieval: requests.filter(({ method }) => method !== 'users.info').map(({ method }) => method),
         },
         expected: {
@@ -199,7 +201,8 @@ test('slack_read follows the permalink of a bare reply when Slack needs its pare
   )
 })
 
-test('slack_read continues after the last delivered message without clipping a reply', async () => {
+test('slack_read_thread continues after the last delivered message without clipping a reply', async () => {
+  const plainOpening = { ts: rootTs, text: 'Which release is ready?', user: 'U0JANE0001' }
   const longReply = { ...reply, text: 'Release notes. '.repeat(2000) }
   const latest = { ...reply, ts: latestTs, text: 'Review notes. '.repeat(2000) }
   const finalTs = '1700000030.000100'
@@ -213,16 +216,15 @@ test('slack_read continues after the last delivered message without clipping a r
           ? { ok: true, messages: [final] }
           : {
               ok: true,
-              messages: [opening, longReply, latest],
+              messages: [plainOpening, longReply, latest],
               response_metadata: { next_cursor: 'another-page' },
             },
       )
     },
     async ({ call, requests }) => {
-      type Result = Awaited<ReturnType<typeof readSlackThread>>
-      const first = (await call({ thread: threadId })) as unknown as Result
-      const second = (await call(first.next!)) as unknown as Result
-      const third = (await call(second.next!)) as unknown as Result
+      const first = (await call({ thread: threadId })) as unknown as SlackThreadResult
+      const second = (await call(first.next!)) as unknown as SlackThreadResult
+      const third = (await call(second.next!)) as unknown as SlackThreadResult
       assert({
         given: 'a thread spanning both the chat result budget and a Slack page',
         should: 'deliver each message once and in full across continuations',
@@ -235,7 +237,7 @@ test('slack_read continues after the last delivered message without clipping a r
         },
         expected: {
           complete: [false, false, true],
-          messages: [opening.text, longReply.text, latest.text, final.text],
+          messages: [plainOpening.text, longReply.text, latest.text, final.text],
           after: [null, replyTs, latestTs],
         },
       })
@@ -243,7 +245,7 @@ test('slack_read continues after the last delivered message without clipping a r
   )
 })
 
-test('slack_read explains unavailable private threads and distinguishes Stop from a connection failure', async () => {
+test('slack_read_thread explains unavailable private threads and distinguishes Stop from a connection failure', async () => {
   const abort = new AbortController()
   let reading = false
   await withSlack(

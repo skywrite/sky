@@ -152,7 +152,9 @@ test({ name: 'tool lines - shared names identify agents and keep acronyms' }, ()
   assert({
     given: 'the writer, named agents, and tools without presentation metadata',
     should: 'use the agent name or a capitalized fallback, preserving acronyms',
-    actual: ['me_voice', 'ai_research', 'google_agent', 'web_search', 'custom_agent'].map(toolDisplayName),
-    expected: ['Ghostwriter', 'AI Research', 'Google Agent', 'Web Search', 'Custom Agent'],
+    actual: ['me_voice', 'ai_research', 'google_agent', 'web_search', 'custom_agent', 'slack_read_dm'].map(
+      toolDisplayName,
+    ),
+    expected: ['Ghostwriter', 'AI Research', 'Google Agent', 'Web Search', 'Custom Agent', 'Slack Read DM'],
   })
 })

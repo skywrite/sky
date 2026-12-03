@@ -1,6 +1,6 @@
 ---
 created: 2026-01-18
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Slack Tasks
@@ -9,13 +9,18 @@ Run `nb cli:commands | grep slack` to see all available Slack commands.
 
 Saved message boundaries and layout compatibility are owned by the [Slack conversation parser](../../../_shared-ts/models/Message/slack/docs/README.md).
 
-## Live thread reads
+## Live reads
 
-`sky slack:read` and chat's `slack_read` read from Slack using the saved connection.
-Give either tool a message link, a Sky Slack message ID, or Slack's timestamp and the conversation ID.
-The read returns the current opening message and replies with authors, timestamps and original links.
-Long threads return `next` arguments to continue reading after the last delivered message.
-The tool reads on demand, independently of the channel cache and landings, and leaves Slack's read state alone.
+`sky slack:read:thread`, `sky slack:read:channel`, and `sky slack:read:dm` (chat's `slack_read_thread`,
+`slack_read_channel`, and `slack_read_dm`) read live from Slack using the saved connection.
+`slack:read:thread` takes a message link, a Sky Slack message ID, or a timestamp and conversation ID, returning the
+opening message and replies with `next` arguments for long threads.
+`slack:read:channel` takes a `#name`, channel URL, or conversation ID (resolving names via the pull roster and
+`client.userBoot` so Enterprise Grid works) and returns the 5 most recent top-level messages by default along with their
+thread replies.
+`slack:read:dm` takes person name(s), `"self"`, a DM URL, or a DM/user ID with the same default limit and inline thread
+replies.
+All three read on demand, independently of the channel cache and landings, and leave Slack's read state alone.
 
 ## Channel cache
 
