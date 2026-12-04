@@ -56,6 +56,8 @@ import {
   shortDate,
   weekdayName,
 } from '#universal/dates/whenLabel/mod.ts'
+import { copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
+import type { LocatedSourceFile, SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 import { dayFileHref, sizeLabel } from '../attachments/files.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
@@ -70,6 +72,8 @@ import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { LinksInput } from '../links/links.tsx'
 import { ActionItemEditor } from './ActionItemEditor.tsx'
 import { DocumentSummaryDialog } from './documentImport.tsx'
+import { SourceTrashNotice } from './SourceTrashNotice.tsx'
+import { SourceTrashOption } from './SourceTrashOption.tsx'
 
 /**
  * Meeting from a file. A transcript, a recording, a screenshot, a video's
@@ -88,7 +92,15 @@ export type ImportState = 'new' | 'running' | 'needs-you' | 'done' | 'failed' | 
 
 export interface ImportJob {
   id: string
-  file: { name: string; size: number; lastModified: number | null; opening?: string }
+  file: {
+    name: string
+    size: number
+    lastModified: number | null
+    opening?: string
+    originalName?: string
+    source?: LocatedSourceFile
+    ambiguousSources?: LocatedSourceFile[]
+  }
   files?: ImportJob['file'][]
   readback: {
     /** `selection` is text dragged onto the day */
@@ -134,6 +146,8 @@ export interface ImportJob {
     appendTo?: string
     videoUrl?: string
     acceptAllReviews?: boolean
+    trashSource?: boolean
+    trashSourcePaths?: Record<string, string>
   } | null
   state: ImportState
   /** The steps the command announced, in the words a person reads */
@@ -146,6 +160,7 @@ export interface ImportJob {
   audioAdded?: number
   canUndo?: boolean
   undone?: boolean
+  sourceTrash?: SourceTrashState
   error: string | null
   created: string
   when: string
@@ -205,6 +220,7 @@ type PromptOnWire = { id: string } & (
 
 type ImportEvent = { seq: number } & (
   | { type: 'links'; links: string[]; error: string | null }
+  | { type: 'source-trash'; sourceTrash: SourceTrashState }
   | { type: 'listen'; listen: NonNullable<ImportJob['listen']> }
   | { type: 'opening'; file: string; opening: string }
   | { type: 'calendar'; calendar: NonNullable<ImportJob['calendar']> }
@@ -224,6 +240,7 @@ type ImportEvent = { seq: number } & (
       audioAdded?: number
       canUndo?: boolean
       undone?: boolean
+      sourceTrash?: SourceTrashState
     }
 )
 
@@ -293,6 +310,7 @@ export function uploadImport(
   onProgress: (fraction: number) => void,
   text?: string,
   day?: string,
+  existing?: boolean,
 ): Promise<{ job: ImportJob; options: ImportOptions } | { existing: ImportJob }> {
   return new Promise((resolve, reject) => {
     const form = new FormData()
@@ -302,6 +320,7 @@ export function uploadImport(
     }
     if (text !== undefined) form.append('text', text)
     if (day) form.append('day', day)
+    if (existing) form.append('existing', '1')
     const xhr = new XMLHttpRequest()
     xhr.open('POST', '/import')
     xhr.upload.onprogress = (e) => {
@@ -393,12 +412,15 @@ export function useImportFeed(id: string | null): ImportFeed {
                 ...(prev.fields?.appendTo
                   ? { audioAdded: event.audioAdded, canUndo: event.canUndo, undone: event.undone }
                   : {}),
+                ...(event.sourceTrash ? { sourceTrash: event.sourceTrash } : {}),
               }
             : prev,
         )
         if (SETTLED.has(event.state)) source?.close()
       } else if (event.type === 'links') {
         setJob((prev) => (prev ? { ...prev, links: event.links, linkError: event.error } : prev))
+      } else if (event.type === 'source-trash') {
+        setJob((prev) => (prev ? { ...prev, sourceTrash: event.sourceTrash } : prev))
       } else if (event.type === 'listen') {
         setJob((prev) => (prev ? { ...prev, listen: event.listen } : prev))
       } else if (event.type === 'opening') {
@@ -423,6 +445,7 @@ export function useImportFeed(id: string | null): ImportFeed {
       source = new EventSource(`/import/${id}/events`)
       for (const type of [
         'links',
+        'source-trash',
         'listen',
         'opening',
         'calendar',
@@ -668,6 +691,8 @@ interface QueuedImport {
   meeting: MeetingImport | null
   day?: string
   conversation?: string
+  /** True when the file came from the day's own Files page rather than a local drop. */
+  existing?: boolean
   /** One file selection's review choice; separate drops never inherit it. */
   reviewChoice?: { current: boolean }
 }
@@ -703,7 +728,13 @@ export function useImportQueue(
   )
 
   /** Every file dropped on the day is an import; the Files pad keeps files on its own. */
-  const take = (files: File[], meeting: MeetingImport | null = null, filingDay = day, conversation?: string) => {
+  const take = (
+    files: File[],
+    meeting: MeetingImport | null = null,
+    filingDay = day,
+    conversation?: string,
+    existing = false,
+  ) => {
     const reviewChoice = { current: false }
     const inspection = Promise.all(files.map((file) => inspectAudioBlob(file).catch(() => null)))
     // Preserve the order of separate drops even if their header reads finish out of order.
@@ -719,11 +750,12 @@ export function useImportQueue(
       )
       for (const file of files) {
         if (screenshots.includes(file)) {
-          if (file === screenshots[0]) imports.push({ files: screenshots, meeting: null, day: filingDay })
+          if (file === screenshots[0]) imports.push({ files: screenshots, meeting: null, day: filingDay, existing })
           continue
         }
         if (audioTurns.includes(file)) {
-          if (file === audioTurns[0]) imports.push({ files: audioTurns, meeting: null, day: filingDay, conversation })
+          if (file === audioTurns[0])
+            imports.push({ files: audioTurns, meeting: null, day: filingDay, conversation, existing })
           continue
         }
         const group = videoGroups.find((group) => group.includes(file)) ?? [file]
@@ -731,6 +763,7 @@ export function useImportQueue(
         imports.push({
           files: group,
           day: filingDay,
+          existing,
           meeting:
             ['.vtt', '.txt', ...RECORDING_EXTS].some((ext) => file.name.toLowerCase().endsWith(ext)) ||
             file.type.startsWith('audio/')
@@ -748,7 +781,7 @@ export function useImportQueue(
 
   useEffect(() => {
     if (pending || again || queue.length === 0) return
-    const [{ files, text, meeting, day, conversation, reviewChoice }, ...rest] = queue
+    const [{ files, text, meeting, day, conversation, existing, reviewChoice }, ...rest] = queue
     setQueue(rest)
     const key = crypto.randomUUID()
     pendingKey.current = key
@@ -759,6 +792,7 @@ export function useImportQueue(
       meeting,
       day,
       conversation,
+      existing,
       reviewChoice,
       fraction: 0,
       job: null,
@@ -776,7 +810,13 @@ export function useImportQueue(
             return
           }
         }
-        const uploaded = await uploadImport(files, (fraction) => patch((p) => ({ ...p, fraction })), text, day)
+        const uploaded = await uploadImport(
+          files,
+          (fraction) => patch((p) => ({ ...p, fraction })),
+          text,
+          day,
+          existing,
+        )
         if ('existing' in uploaded) {
           if (pendingKey.current !== key) return
           pendingKey.current = null
@@ -802,7 +842,7 @@ export function useImportQueue(
     takeExisting: async (ymd: string, relative: string, name: string) => {
       const response = await fetch(dayFileHref(ymd, relative))
       if (!response.ok) throw new Error('The attachment could not be opened.')
-      take([new File([await response.blob()], name)], null, ymd)
+      take([new File([await response.blob()], name)], null, ymd, undefined, true)
     },
     takeText,
     pending,
@@ -830,6 +870,8 @@ type Fields = {
   body: string
   tags: string[]
   acceptAllReviews: boolean
+  trashSource: boolean
+  trashSourcePaths: Record<string, string>
 }
 
 function Pills<T extends string>({
@@ -1076,6 +1118,11 @@ function ConfirmBody({
   const [touched, setTouched] = useState(Boolean(job?.fields))
   const categoryTouched = useRef(job?.fields?.categoryStated ?? Boolean(job?.fields?.category))
   const whenTouched = useRef(Boolean(job?.fields?.when))
+  const trashTouched = useRef(job?.fields?.trashSource !== undefined)
+  const initialJobFiles = live ? (live.files ?? [live.file]) : []
+  const initialTrashDefault =
+    initialJobFiles.some((file) => Boolean(file.source)) &&
+    !initialJobFiles.some((file) => !file.source && Boolean(file.ambiguousSources?.length))
   const [fields, setFields] = useState<Fields>({
     kind: meeting ? 'meeting' : (job?.fields?.kind ?? kinds[0] ?? 'meeting'),
     when: job?.fields?.when ?? proposedWhen ?? '',
@@ -1086,6 +1133,8 @@ function ConfirmBody({
     body: job?.fields?.body ?? '',
     tags: [...TagSet.fromString(job?.fields?.tags ?? '')],
     acceptAllReviews: job?.fields?.acceptAllReviews ?? pending?.reviewChoice?.current ?? false,
+    trashSource: job?.fields?.trashSource ?? initialTrashDefault,
+    trashSourcePaths: job?.fields?.trashSourcePaths ?? {},
   })
   const [starting, setStarting] = useState(false)
   const [started, setStarted] = useState(false)
@@ -1120,11 +1169,16 @@ function ConfirmBody({
   // upload ran was only a placeholder.
   useEffect(() => {
     if (!live) return
+    const liveFiles = live.files ?? [live.file]
+    const liveTrashDefault =
+      liveFiles.some((file) => Boolean(file.source)) &&
+      !liveFiles.some((file) => !file.source && Boolean(file.ambiguousSources?.length))
     setFields((f) => ({
       ...f,
       when: !whenTouched.current && (documentSource || !f.when.trim()) ? (proposedWhen ?? live.suggestedWhen) : f.when,
       kind: touched ? f.kind : meeting ? 'meeting' : (live.listen?.kind ?? live.readback.kinds[0] ?? f.kind),
       category: categoryTouched.current ? f.category : (live.listen?.category ?? f.category),
+      trashSource: trashTouched.current ? f.trashSource : (live.fields?.trashSource ?? liveTrashDefault),
     }))
   }, [live, touched, proposedWhen, meeting])
 
@@ -1136,6 +1190,13 @@ function ConfirmBody({
     : receivedFiles
   const count = files.length
   const source = live?.readback.source ?? (pending?.text !== undefined ? 'selection' : 'audio')
+  const liveFiles = live ? (live.files ?? [live.file]) : []
+  const locatedFiles = liveFiles.filter((file) => Boolean(file.source) || Boolean(file.ambiguousSources?.length))
+  const ambiguousFiles = liveFiles.filter((file) => !file.source && Boolean(file.ambiguousSources?.length))
+  const offerTrashSource = Boolean(
+    live && !refusal && copiesToDayAttachments(source, fields.kind) && locatedFiles.length > 0,
+  )
+  const alreadyTrashedSource = Boolean(live?.sourceTrash?.trashed.length)
   const audioConversation = source === 'imessage-audio'
   const appendTo = destination ?? job?.fields?.appendTo ?? pending?.conversation ?? ''
   const conversationDay = job?.fields?.appendTo
@@ -1237,6 +1298,11 @@ function ConfirmBody({
         throw new Error("Enter who's speaking in each audio file.")
       }
       if (audioConversation && count === 1 && !appendTo && !to.trim()) throw new Error('Enter who the message is to.')
+      if (offerTrashSource && fields.trashSource) {
+        if (ambiguousFiles.some((file) => !fields.trashSourcePaths[file.name])) {
+          throw new Error('Choose which original copy to move to Trash.')
+        }
+      }
       const calendarDurationMinutes =
         fields.kind === 'meeting'
           ? meeting?.when
@@ -1256,6 +1322,14 @@ function ConfirmBody({
         category: fields.category,
         categoryStated: categoryTouched.current,
         fresh: fields.fresh,
+        ...(offerTrashSource
+          ? {
+              trashSource: fields.trashSource,
+              ...(fields.trashSource && Object.keys(fields.trashSourcePaths).length > 0
+                ? { trashSourcePaths: fields.trashSourcePaths }
+                : {}),
+            }
+          : {}),
         ...(fields.kind === 'video' ? { acceptAllReviews: fields.acceptAllReviews } : {}),
         ...(audioConversation
           ? {
@@ -1300,6 +1374,7 @@ function ConfirmBody({
           job={live?.state === 'new' ? job : (live ?? job)}
           onClose={onCancel}
           onRetry={() => setStarted(false)}
+          onRefresh={feed.refresh}
         />
       </div>
     )
@@ -1606,6 +1681,24 @@ function ConfirmBody({
                 categoryTouched.current = true
                 setFields((f) => ({ ...f, category }))
               }}
+            />
+          )}
+          {offerTrashSource && !alreadyTrashedSource && (
+            <SourceTrashOption
+              files={liveFiles}
+              checked={fields.trashSource}
+              disabled={starting || retryDocument}
+              selectedPaths={fields.trashSourcePaths}
+              onCheckedChange={(checked) => {
+                trashTouched.current = true
+                setFields((f) => ({ ...f, trashSource: checked }))
+              }}
+              onSelectPath={(fileName, chosenPath) =>
+                setFields((f) => ({
+                  ...f,
+                  trashSourcePaths: { ...f.trashSourcePaths, [fileName]: chosenPath },
+                }))
+              }
             />
           )}
           <ImportLinks job={live} onBusy={setLinkBusy} />
@@ -3191,6 +3284,9 @@ export function ImportMain({
                 </Button>
               )}
               {undoError && <p role="alert">{undoError}</p>}
+              {job.sourceTrash && (
+                <SourceTrashNotice jobId={job.id} sourceTrash={job.sourceTrash} onRestored={refresh} />
+              )}
               {d.placed && <Placed placed={d.placed} lines={d.lines} />}
               {journalFiles && (
                 <Block head="Journals" mini={`${journalFiles.length} saved`}>
@@ -3225,6 +3321,9 @@ export function ImportMain({
           {(job?.state === 'failed' || job?.state === 'cancelled') && (
             <Block head={job.state === 'failed' ? "It didn't finish" : 'Cancelled'}>
               <div className="sky-lead">{job.error ?? job.line}</div>
+              {job.sourceTrash && (
+                <SourceTrashNotice jobId={job.id} sourceTrash={job.sourceTrash} onRestored={refresh} />
+              )}
               {d.lines.length > 0 && (
                 <div className="sky-log" style={{ marginTop: 12 }}>
                   {d.lines.slice(-12).join('\n')}

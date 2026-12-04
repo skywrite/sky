@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-22
+updated: 2026-12-03
 ---
 
 # Meeting from a file — the import
@@ -232,18 +232,40 @@ Start runs the same command, which reads the record on its own. The
 record itself is the transcript pipeline's: see
 `commands/all/audio/transcript/docs/README.md`.
 
+## Moving copied source files to Trash
+
+When a web import will copy the uploaded file(s) into the day's attachments (`copiesToDayAttachments` in `copiesAttachment.ts`),
+the service looks up each file's local original on this Mac at upload time via `sourceFiles.ts` (Desktop and Downloads first,
+then Spotlight), matching name, size, modified time, and SHA-256 while excluding Sky's user-data directory, saved attachments,
+and Trash.
+Files opened from the day's Files page (`existing=1`) skip lookup.
+
+When an unambiguous local original is found and the chosen kind copies the file to the day's attachments,
+the import dialog offers **Move original file to Trash after copying**, checked by default.
+Kinds that do not retain the file in attachments (such as voice memos filed as meetings, notes, messages, or events,
+and iMessage Audio clips) hide the option and never touch the source.
+When identical copies exist in competing folders, the option starts unchecked and requires picking which copy to trash;
+the server rejects any path it did not locate.
+
+The original is moved to the OS Trash (`trashFile`, never permanently deleted) only after filing saves the document and
+`verifyFiledAttachments` confirms an identical SHA-256 copy exists in the document's attachments on disk, and the original
+still matches its uploaded facts and bytes.
+Trashing errors never fail an already-saved import.
+Completed imports show what was trashed with a **Put back** action (`POST /import/:id/restore-source`).
+
 ## Routes
 
 | Route | Does |
 | --- | --- |
-| `POST /import` | multipart `file` (+ `lastModified`), repeated in matching order for an image or CAF group → one job, read back; optional `day` selects a document or image note's work day; or a `text` field alone for a dragged text; a file whose import runs or waits on the person gets that import back as `existing`, with nothing staged |
+| `POST /import` | multipart `file` (+ `lastModified`), repeated in matching order for an image or CAF group → one job, read back; optional `day` selects a document or image note's work day; optional `existing=1` skips local source lookup for files opened from the day's Files page; or a `text` field alone for a dragged text; a file whose import runs or waits on the person gets that import back as `existing`, with nothing staged |
 | `GET /import` | the rows for the Running block |
 | `GET /import/audio-conversations?day=YYYY-MM-DD` | eligible saved audio conversations, with participants and a last-turn preview |
 | `GET /import/:id` | one job, plus the journal types the dialog offers |
 | `GET /import/:id/events` | SSE: every event so far, then live until the job settles |
-| `POST /import/:id/start` | `{kind, when, whenStated?, dayStated?, category?, journalType?, fresh?, summary?, body?, tags?, fileOrder?, audioSpeakers?, to?, appendTo?}` — runs the door command; document notes require `summary`, accept a range in `when`, and accept semicolon-separated `tags`; `fileOrder` is the CAF group's complete ordered list of staged names, `audioSpeakers` who speaks in each by staged name, and `to` who a single new clip is to; `appendTo` selects a saved audio conversation; `fresh` starts a transcript pipeline over; refused while another import of the same file runs |
+| `POST /import/:id/start` | `{kind, when, whenStated?, dayStated?, category?, journalType?, fresh?, summary?, body?, tags?, fileOrder?, audioSpeakers?, to?, appendTo?, trashSource?, trashSourcePaths?}` — runs the door command; document notes require `summary`, accept a range in `when`, and accept semicolon-separated `tags`; `fileOrder` is the CAF group's complete ordered list of staged names, `audioSpeakers` who speaks in each by staged name, and `to` who a single new clip is to; `appendTo` selects a saved audio conversation; `trashSource` (and `trashSourcePaths` for ambiguous copies) moves verified copied originals to the OS Trash; `fresh` starts a transcript pipeline over; refused while another import of the same file runs |
 | `POST /import/:id/answer` | `{promptId, answer}` |
 | `POST /import/:id/cancel`, `/remove` | abandon the run; forget the job and its file |
+| `POST /import/:id/restore-source` | put source file(s) moved to Trash by this import back in their original folder |
 | `POST /import/:id/undo` | undo an audio addition while its completed import and unchanged saved result remain available |
 
 ## Events
@@ -251,7 +273,7 @@ record itself is the transcript pipeline's: see
 `listen`, `calendar`, `plan` (the command's steps), `stage` (the step
 running now, with its detail), `tick` (a real count), `line` (a log line —
 the terminal's words, uncolored), `text` (a streamed piece: the transcript,
-the write-up), `prompt`, `answered`, `state`. Each carries `seq`; a
+the write-up), `prompt`, `answered`, `source-trash`, `state`. Each carries `seq`; a
 reconnecting client drops what it has seen.
 
 ## How commands report progress

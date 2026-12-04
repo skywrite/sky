@@ -5,6 +5,7 @@ import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import { useItemEditing } from '../day/dayItemEditing.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import type { ImportJob } from './import.tsx'
+import { SourceTrashNotice } from './SourceTrashNotice.tsx'
 
 /** Notify once when a capture finishes; opening a day never replays old completions. */
 export function useDocumentNotices(imports: ImportJob[]) {
@@ -29,10 +30,12 @@ export function DocumentSummaryDialog({
   job,
   onClose,
   onRetry,
+  onRefresh,
 }: {
   job: ImportJob
   onClose: () => void
   onRetry: () => void
+  onRefresh?: () => void
 }) {
   const busy = job.state === 'running' || job.state === 'needs-you' || job.state === 'new'
   const images = job.readback.source === 'image'
@@ -75,6 +78,7 @@ export function DocumentSummaryDialog({
             : (job.error ?? job.line)}
         </p>
       )}
+      {job.sourceTrash && <SourceTrashNotice jobId={job.id} sourceTrash={job.sourceTrash} onRestored={onRefresh} />}
       <div className="sky-dialog-actions">
         <Button onClick={onClose}>Close</Button>
         {job.result && (

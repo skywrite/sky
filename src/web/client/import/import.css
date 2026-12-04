@@ -222,6 +222,34 @@
   max-width: 72ch;
 }
 
+.sky-source-trash {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-source-trash-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 28px;
+}
+
+.sky-source-trash-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sky-source-trash-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+
 /* labelled rows of pills */
 .sky-choice {
   display: flex;
