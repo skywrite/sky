@@ -15,6 +15,7 @@ function compactPath(filePath: string): string {
 
 export function SourceTrashOption({
   files,
+  copiesAttachment,
   checked,
   onCheckedChange,
   selectedPaths,
@@ -22,6 +23,7 @@ export function SourceTrashOption({
   disabled = false,
 }: {
   files: LocatedImportFile[]
+  copiesAttachment: boolean
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   selectedPaths: Record<string, string>
@@ -33,21 +35,25 @@ export function SourceTrashOption({
   const total = unambiguous.length + ambiguous.length
   if (total === 0) return null
 
+  const after = copiesAttachment ? 'after copying' : 'after importing'
   const single = total === 1 ? (unambiguous[0] ?? ambiguous[0]) : null
   const label = single
     ? files.length === 1
-      ? 'Move original file to Trash after copying'
-      : `Move “${single.originalName ?? single.name}” to Trash after copying`
-    : `Move ${total} original files to Trash after copying`
+      ? `Move original file to Trash ${after}`
+      : `Move “${single.originalName ?? single.name}” to Trash ${after}`
+    : `Move ${total} original files to Trash ${after}`
 
   let description: string
   if (ambiguous.length > 0) {
     const folders = [...new Set(ambiguous.flatMap((file) => file.ambiguousSources!.map((item) => item.where)))]
     description = `Found identical copies in ${folders.join(', ')} — choose which copy to move to Trash.`
-  } else {
+  } else if (copiesAttachment) {
     const folders = [...new Set(unambiguous.map((file) => file.source!.where))]
     const noun = total === 1 ? 'the copy is' : 'the copies are'
     description = `From ${folders.join(', ')} · Only after ${noun} saved in the day’s attachments.`
+  } else {
+    const folders = [...new Set(unambiguous.map((file) => file.source!.where))]
+    description = `From ${folders.join(', ')} · Only after the import is saved (audio isn’t kept in attachments).`
   }
 
   return (

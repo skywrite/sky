@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Meeting from a file — the import
@@ -232,24 +232,25 @@ Start runs the same command, which reads the record on its own. The
 record itself is the transcript pipeline's: see
 `commands/all/audio/transcript/docs/README.md`.
 
-## Moving copied source files to Trash
+## Moving imported source files to Trash
 
-When a web import will copy the uploaded file(s) into the day's attachments (`copiesToDayAttachments` in `copiesAttachment.ts`),
+When a web import arrives from a local file (`canTrashSourceFile` in `copiesAttachment.ts`),
 the service looks up each file's local original on this Mac at upload time via `sourceFiles.ts` (Desktop and Downloads first,
 then Spotlight), matching name, size, modified time, and SHA-256 while excluding Sky's user-data directory, saved attachments,
 and Trash.
-Files opened from the day's Files page (`existing=1`) skip lookup.
+Files opened from the day's Files page (`existing=1`) and dragged text (`selection`) skip lookup.
 
-When an unambiguous local original is found and the chosen kind copies the file to the day's attachments,
-the import dialog offers **Move original file to Trash after copying**, checked by default.
-Kinds that do not retain the file in attachments (such as voice memos filed as meetings, notes, messages, or events,
-and iMessage Audio clips) hide the option and never touch the source.
+When an unambiguous local original is found, the import dialog offers to move it to Trash, checked by default.
+Imports that copy the file into the day's attachments (`copiesToDayAttachments`) show **Move original file to Trash after copying**;
+voice memos filed as meetings, notes, messages, or events and iMessage Audio clips show **Move original file to Trash after importing**
+and note that audio isn't kept in attachments.
 When identical copies exist in competing folders, the option starts unchecked and requires picking which copy to trash;
 the server rejects any path it did not locate.
 
 The original is moved to the OS Trash (`trashFile`, never permanently deleted) only after filing saves the document and
-`verifyFiledAttachments` confirms an identical SHA-256 copy exists in the document's attachments on disk, and the original
-still matches its uploaded facts and bytes.
+the original still matches its uploaded facts and bytes.
+Copied imports require `verifyFiledAttachments` to confirm an identical SHA-256 copy exists in the document's attachments on disk;
+non-copied audio imports require the import to complete cleanly and `verifyFiledDocuments` to confirm the saved document exists on disk.
 Trashing errors never fail an already-saved import.
 Completed imports show what was trashed with a **Put back** action (`POST /import/:id/restore-source`).
 

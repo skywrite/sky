@@ -7,7 +7,7 @@ import dayFile from '#shared/nbfs/dayFile.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { dispatchFileDrop, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
-import { readAudio, readDocument, readTranscript } from './import/readback.ts'
+import { readAudio, readDocument, readIMessageAudio, readTranscript } from './import/readback.ts'
 import { startArgs } from './import/startArgs.ts'
 
 const DAY = new PlainDate('2026-01-27')
@@ -32,7 +32,7 @@ Alex Chen: Ready to review the Atlas plan.
 
 test(
   {
-    name: 'import dialog defaults Trash on for copied sources, hides it for non-copied kinds, respects opt-out, and puts back',
+    name: 'import dialog defaults Trash on for copied files, voice memos, and iMessage Audio, respects opt-out, and puts back',
     timeout: 60000,
   },
   async (t) => {
@@ -48,8 +48,15 @@ test(
         now: new ZonedDateTime('2026-01-27 10:00', 'America/Chicago'),
         imports: {
           openJournals: async () => {},
+          audioConversations: {
+            list: async () => [],
+            get: async () => {
+              throw new Error('not used')
+            },
+          },
           read: async ({ path: filePath, name, size }) => {
             if (name.endsWith('.pdf')) return readDocument(name)
+            if (name.endsWith('.caf')) return readIMessageAudio(size, 32)
             if (name.endsWith('.m4a')) return readAudio(size, 95)
             if (name.endsWith('.vtt')) return readTranscript(await readFile(filePath, 'utf8'), name)
             return readDocument(name)
@@ -89,6 +96,22 @@ test(
               const file = result.data ? path.relative(root, result.data.filePath) : null
               return result.ok ? { ok: true, file } : { ok: false, file, message: result.message! }
             }
+            if (job.readback.source === 'audio' && job.fields?.kind === 'meeting') {
+              // Voice memos filed as meetings do NOT copy audio into attachments.
+              const rel = 'time/2026/W05/01-27/actions/meetings/1000_Zoom_Jane-Doe_Atlas.md'
+              const docPath = path.join(root, rel)
+              await mkdir(path.dirname(docPath), { recursive: true })
+              await writeFile(docPath, '---\nsummary: Atlas\n---\n\n# Atlas\n')
+              return { ok: true, file: rel }
+            }
+            if (job.readback.source === 'imessage-audio') {
+              // iMessage Audio clips do NOT copy audio into attachments.
+              const rel = 'time/2026/W05/01-27/actions/messages/1000_iMessage-Audio_Jane-Doe.md'
+              const docPath = path.join(root, rel)
+              await mkdir(path.dirname(docPath), { recursive: true })
+              await writeFile(docPath, '---\nsummary: Quick voice note\n---\n\n**Jane Doe:** Hello.\n')
+              return { ok: true, file: rel }
+            }
             if (job.fields?.kind === 'journal') {
               const rel = 'time/2026/W05/01-27/journal/Reflection_Morning.md'
               const docPath = path.join(root, rel)
@@ -119,6 +142,7 @@ test(
           route.fulfill({ json: { read: false, errors: [], meetings: [] } }),
         )
         await page.route('**/docs/_api/complete?kind=tags&**', (route) => route.fulfill({ json: { items: [] } }))
+        await page.route('**/docs/_api/complete?kind=people&**', (route) => route.fulfill({ json: { items: [] } }))
         page.on('response', async (response) => {
           if (response.status() >= 500) errors.push(`${new URL(response.url()).pathname}: ${await response.text()}`)
         })
@@ -130,9 +154,14 @@ test(
         const pdfMtime = Math.floor((await stat(pdfPath)).mtimeMs)
 
         const audioText = 'synthetic voice memo bytes'
-        const audioPath = path.join(downloads, 'morning-memo.m4a')
+        const audioPath = path.join(downloads, 'meeting-memo.m4a')
         await writeFile(audioPath, audioText)
         const audioMtime = Math.floor((await stat(audioPath)).mtimeMs)
+
+        const cafText = 'caff\u0000\u0001\u0000\u0000synthetic caf clip bytes'
+        const cafPath = path.join(downloads, 'voice-reply.caf')
+        await writeFile(cafPath, cafText)
+        const cafMtime = Math.floor((await stat(cafPath)).mtimeMs)
 
         const vttPath = path.join(downloads, 'atlas-sync.vtt')
         await writeFile(vttPath, VTT)
@@ -168,36 +197,59 @@ test(
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
         await dialog.waitFor({ state: 'detached' })
 
-        // 2. Voice memo dropped from Downloads: hidden on Meeting, appears checked on Journal, and trashes on Start.
+        // 2. Voice memo dropped from Downloads: checked by default on Meeting with "after importing" copy,
+        // switches to "after copying" on Journal, preserves uncheck across toggle, and trashes when filed as Meeting.
         await dispatchFileDrop(page, '.sky-day .sky-col', {
-          name: 'morning-memo.m4a',
+          name: 'meeting-memo.m4a',
           type: 'audio/mp4',
           text: audioText,
           lastModified: audioMtime,
         })
         await dialog.getByText('New meeting from a voice memo', { exact: true }).waitFor()
-        const checkboxOnMeeting = await dialog
-          .getByRole('checkbox', { name: /Move original file to Trash after copying/ })
-          .count()
+        const meetingCheckbox = dialog.getByRole('checkbox', { name: /Move original file to Trash after importing/ })
+        await meetingCheckbox.waitFor()
+        const checkedOnMeeting = await meetingCheckbox.isChecked()
+        const meetingMentionsNoAttachment = await dialog.getByText(/audio isn’t kept in attachments/).isVisible()
         await dialog.getByRole('button', { name: 'Journal', exact: true }).click()
         const journalCheckbox = dialog.getByRole('checkbox', { name: /Move original file to Trash after copying/ })
         await journalCheckbox.waitFor()
         const checkedOnJournal = await journalCheckbox.isChecked()
-        // Uncheck, toggle to Meeting and back to Journal: manual choice persists.
+        // Uncheck, toggle back to Meeting: manual choice persists.
         await journalCheckbox.uncheck()
         await dialog.getByRole('button', { name: 'Meeting', exact: true }).click()
-        await dialog.getByRole('button', { name: 'Journal', exact: true }).click()
-        const stayedUnchecked = !(await journalCheckbox.isChecked())
-        await journalCheckbox.check()
+        const stayedUncheckedOnMeeting = !(await meetingCheckbox.isChecked())
+        await meetingCheckbox.check()
         await dialog.getByRole('button', { name: 'Start', exact: true }).click()
         await dialog.waitFor({ state: 'detached' })
-        // Start opens the import page; verify SourceTrashNotice appears there once the journal finishes.
-        await page.getByText('Moved “morning-memo.m4a” from Downloads to Trash.').waitFor({ timeout: 10000 })
-        const journalPutBackVisible = await page.getByRole('button', { name: 'Put back', exact: true }).isVisible()
-        const audioGoneAfterJournal = !(await exists(audioPath))
-        const audioInTrash = (await readdir(trash)).includes('morning-memo.m4a')
+        await page.getByText('Moved “meeting-memo.m4a” from Downloads to Trash.').waitFor({ timeout: 10000 })
+        const audioGoneAfterMeeting = !(await exists(audioPath))
+        const audioInTrash = (await readdir(trash)).includes('meeting-memo.m4a')
+        await page.getByRole('button', { name: 'Put back', exact: true }).click()
+        await page.getByText('Put “meeting-memo.m4a” back in Downloads.').waitFor()
+        const audioRestoredAfterMeeting = await exists(audioPath)
 
-        // 3. Meeting transcript dropped from Downloads: user unchecks Trash -> original stays in Downloads.
+        // 3. iMessage Audio CAF dropped from Downloads: checked by default with "after importing" copy and trashes.
+        await page.goto(`${origin}/${DAY}`)
+        await page.waitForSelector('.sky-day .sky-col')
+        await dispatchFileDrop(page, '.sky-day .sky-col', {
+          name: 'voice-reply.caf',
+          type: 'audio/x-caf',
+          text: cafText,
+          lastModified: cafMtime,
+        })
+        await dialog.getByText('New iMessage Audio conversation', { exact: true }).waitFor()
+        const cafCheckbox = dialog.getByRole('checkbox', { name: /Move original file to Trash after importing/ })
+        await cafCheckbox.waitFor()
+        const cafDefaultChecked = await cafCheckbox.isChecked()
+        await dialog.getByRole('combobox', { name: "Who's speaking in voice-reply.caf?", exact: true }).fill('Jane Doe')
+        await dialog.getByRole('combobox', { name: 'Who is it to?', exact: true }).fill('Alex Chen')
+        await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+        await dialog.waitFor({ state: 'detached' })
+        await page.getByText('Moved “voice-reply.caf” from Downloads to Trash.').waitFor({ timeout: 10000 })
+        const cafGoneAfterImport = !(await exists(cafPath))
+        const cafInTrash = (await readdir(trash)).includes('voice-reply.caf')
+
+        // 4. Meeting transcript dropped from Downloads: user unchecks Trash -> original stays in Downloads.
         await page.goto(`${origin}/${DAY}`)
         await page.waitForSelector('.sky-day .sky-col')
         await dispatchFileDrop(page, '.sky-day .sky-col', {
@@ -224,7 +276,7 @@ test(
         )
         const vttKeptInDownloads = await exists(vttPath)
 
-        // 4. "Create note" on an existing attachment from the day's Files page never offers to trash Downloads.
+        // 5. "Create note" on an existing attachment from the day's Files page never offers to trash Downloads.
         const keptText = '%PDF-1.4 already kept attachment'
         await writeFile(path.join(downloads, 'kept-brief.pdf'), keptText)
         const kept = await page.request.put(`${origin}/day/${DAY}/files?name=kept-brief.pdf`, {
@@ -237,26 +289,31 @@ test(
         await page.getByRole('button', { name: 'Create note', exact: true }).click()
         await dialog.getByText('Capture document', { exact: true }).waitFor()
         const checkboxOnExistingAttachment = await dialog
-          .getByRole('checkbox', { name: /Move original file to Trash after copying/ })
+          .getByRole('checkbox', { name: /Move original file to Trash/ })
           .count()
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
         assert({
-          given: 'a PDF, voice memo, meeting transcript, and existing day attachment imported through the web dialog',
+          given:
+            'a PDF, meeting voice memo, iMessage Audio CAF, meeting transcript, and existing day attachment imported through the web dialog',
           should:
-            'default Trash on only when copied from disk, restore on Put back, honor opt-out, and skip existing attachments',
+            'default Trash on with accurate copy, trash and restore copied and non-copied audio imports, honor opt-out, and skip existing attachments',
           actual: {
             pdfDefaultChecked,
             pdfMentionsDownloads,
             pdfGoneAfterImport,
             pdfInTrash,
             pdfRestored,
-            checkboxOnMeeting,
+            checkedOnMeeting,
+            meetingMentionsNoAttachment,
             checkedOnJournal,
-            stayedUnchecked,
-            journalPutBackVisible,
-            audioGoneAfterJournal,
+            stayedUncheckedOnMeeting,
+            audioGoneAfterMeeting,
             audioInTrash,
+            audioRestoredAfterMeeting,
+            cafDefaultChecked,
+            cafGoneAfterImport,
+            cafInTrash,
             vttDefaultChecked,
             vttKeptInDownloads,
             checkboxOnExistingAttachment,
@@ -268,12 +325,16 @@ test(
             pdfGoneAfterImport: true,
             pdfInTrash: true,
             pdfRestored: true,
-            checkboxOnMeeting: 0,
+            checkedOnMeeting: true,
+            meetingMentionsNoAttachment: true,
             checkedOnJournal: true,
-            stayedUnchecked: true,
-            journalPutBackVisible: true,
-            audioGoneAfterJournal: true,
+            stayedUncheckedOnMeeting: true,
+            audioGoneAfterMeeting: true,
             audioInTrash: true,
+            audioRestoredAfterMeeting: true,
+            cafDefaultChecked: true,
+            cafGoneAfterImport: true,
+            cafInTrash: true,
             vttDefaultChecked: true,
             vttKeptInDownloads: true,
             checkboxOnExistingAttachment: 0,

@@ -56,7 +56,7 @@ import {
   shortDate,
   weekdayName,
 } from '#universal/dates/whenLabel/mod.ts'
-import { copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
+import { canTrashSourceFile, copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
 import type { LocatedSourceFile, SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 import { dayFileHref, sizeLabel } from '../attachments/files.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
@@ -1193,8 +1193,9 @@ function ConfirmBody({
   const liveFiles = live ? (live.files ?? [live.file]) : []
   const locatedFiles = liveFiles.filter((file) => Boolean(file.source) || Boolean(file.ambiguousSources?.length))
   const ambiguousFiles = liveFiles.filter((file) => !file.source && Boolean(file.ambiguousSources?.length))
+  const copiesAttachment = copiesToDayAttachments(source, fields.kind)
   const offerTrashSource = Boolean(
-    live && !refusal && copiesToDayAttachments(source, fields.kind) && locatedFiles.length > 0,
+    live && !refusal && canTrashSourceFile(source, fields.kind) && locatedFiles.length > 0,
   )
   const alreadyTrashedSource = Boolean(live?.sourceTrash?.trashed.length)
   const audioConversation = source === 'imessage-audio'
@@ -1686,6 +1687,7 @@ function ConfirmBody({
           {offerTrashSource && !alreadyTrashedSource && (
             <SourceTrashOption
               files={liveFiles}
+              copiesAttachment={copiesAttachment}
               checked={fields.trashSource}
               disabled={starting || retryDocument}
               selectedPaths={fields.trashSourcePaths}
