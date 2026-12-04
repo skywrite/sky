@@ -1,6 +1,7 @@
 import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import EventNewTask from '#commands/all/event/new.ts'
 import MeetingNewTask from '#commands/all/meeting/new.ts'
 import MessageNewTask from '#commands/all/message/new.ts'
 import NotesNewTask from '#commands/all/notes/new.ts'
@@ -17,10 +18,11 @@ import * as summaries from '#lib/notebook/enrich/summarize.ts'
 import * as sys from '#lib/sys/mod.ts'
 import * as chatDocument from '#shared/models/Chat/document/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
+import dayDir from '#shared/nbfs/dayDir.ts'
 import * as promptLoader from '#shared/prompts/load.ts'
 import * as prompts from '#shared/prompts/mod.ts'
 import { assert, test } from '#test'
-import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import AudioTranscriptCleanTask from '../clean.ts'
 import AudioTranscriptCreateTask from '../create.ts'
 import * as entities from './entityLists.ts'
@@ -464,6 +466,74 @@ for (const Task of [MeetingNewTask, NotesNewTask, MessageNewTask]) {
           attachments: [],
           sourceFiles: ['memo.m4a'],
           source: 'mock recording bytes',
+        },
+      })
+    } finally {
+      child.mockRestore()
+      for (const mock of mocks) mock.mockRestore()
+      await w.close()
+    }
+  })
+}
+
+for (const Task of [MeetingNewTask, NotesNewTask, EventNewTask]) {
+  test(`${Task.description.name} returns an absolute path on the resolved filing day`, async () => {
+    const w = await world()
+    const resolvedWhen = '2031-03-12 12:00'
+    const resolvedDayDir = path.join(w.context.config.DIR_TIME, dayDir(new PlainDate('2031-03-12')))
+    const mocks = [
+      spyOn(nbfs, 'writeDayItems').mockResolvedValue(),
+      spyOn(personFacts, 'distillPersonFactsFromText').mockResolvedValue(undefined),
+    ]
+    const tasks = new CommandService(w.context)
+    const child = spyOn(tasks, 'run').mockResolvedValue(
+      CommandResult.success({
+        run: null,
+        title: 'Atlas kickoff',
+        body: '## Summary\n\nMet about Atlas.',
+        cleanedText: WORDS,
+        who: ['Jane Doe'],
+        rel: [],
+        time: resolvedWhen,
+        durationMinutes: 30,
+        medium: 'Zoom',
+        actionItems: [],
+        from: 'Jane Doe',
+        to: 'Notebook owner',
+        audioFilePath: w.audio,
+        transcriptFilePath: null,
+      }),
+    )
+    try {
+      const args = {
+        ...(Task === MeetingNewTask ? { fromVoiceMemo: w.audio } : { fromAudio: w.audio }),
+        when: new PlainDateTime(NOW),
+        category: 'Professional Complete',
+        noAutoTag: true,
+        noAutoRel: true,
+        noActions: true,
+        fresh: false,
+      }
+      const result = await new Task().run({ args, context: w.context, tasks, rawArgs: { _: [] } } as CommandArgs<any>)
+      const returned =
+        (result.data as { file?: string; filePath?: string } | undefined)?.file ??
+        (result.data as { filePath?: string } | undefined)?.filePath ??
+        ''
+      const saved = returned ? await readFile(returned, 'utf8').catch(() => '') : ''
+      assert({
+        given: 'a voice memo recorded a day after the meeting, note, or event it describes',
+        should: 'return the absolute path under the resolved filing day where the file actually landed',
+        actual: {
+          ok: result.ok,
+          isAbsolute: path.isAbsolute(returned),
+          underResolvedDay: returned.startsWith(`${resolvedDayDir}${path.sep}`),
+          savedNonEmpty: saved.length > 0,
+        },
+        expected: {
+          ok: true,
+          isAbsolute: true,
+          underResolvedDay: true,
+          savedNonEmpty: true,
         },
       })
     } finally {

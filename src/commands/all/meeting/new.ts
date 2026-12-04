@@ -350,7 +350,7 @@ export default class MeetingNewTask extends Command {
     }
     if (importFiles.length > 0) output.log('')
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, config.DIR_TIME)
     const meeting = new MeetingDocument({
       who,
       when: When.from(when, duration),
@@ -454,7 +454,7 @@ export default class MeetingNewTask extends Command {
 
     output.log(`\n  Successfully created meeting ${file}.\n`)
 
-    return CommandResult.success({ file })
+    return CommandResult.success({ file: path.join(ddfw.fullDir, file) })
   }
 
   // A run that filed the meeting and stopped after — in the action items, in
@@ -488,8 +488,7 @@ export default class MeetingNewTask extends Command {
 
     await run.clear()
     output.log(`\n  Meeting ${path.basename(file)} is filed.\n`)
-    // Absolute, where the fresh path returns the day-relative name: the day
-    // it was filed under is the record's, not this run's.
+    // Absolute path under the day it was filed on, matching the fresh path.
     return CommandResult.success({ file })
   }
 

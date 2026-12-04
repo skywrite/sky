@@ -60,7 +60,7 @@ export default class NotesNewTask extends Command {
   }
 
   async run({ args, context, tasks, rawArgs }: CommandArgs<Params>): Promise<CommandResult<Result>> {
-    const { output } = context
+    const { output, config } = context
     const imageCapture = args.fromImage !== undefined && args.workWhen !== undefined
     if (args.fromFile !== undefined || imageCapture) {
       if (args.fromAudio !== undefined || (args.fromFile !== undefined && args.fromImage !== undefined)) {
@@ -210,7 +210,7 @@ export default class NotesNewTask extends Command {
 
     const fileName = `${actionKindRel('note')}/${summarySlug}.md`
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, config.DIR_TIME)
     const entryWhen = when.time
 
     const yamlLines: string[] = ['---', `summary: ${summary}`, `when: ${entryWhen}`, `type: Notes`, 'context:']
@@ -258,6 +258,6 @@ export default class NotesNewTask extends Command {
 
     output.log(`\n  Successfully created ${filePath}.\n`)
 
-    return CommandResult.success({ filePath })
+    return CommandResult.success({ filePath: path.join(ddfw.fullDir, filePath) })
   }
 }

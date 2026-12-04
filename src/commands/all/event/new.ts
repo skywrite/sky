@@ -35,7 +35,7 @@ export default class EventNewTask extends Command {
   }
 
   async run({ args, context, tasks, rawArgs }: CommandArgs<Params>): Promise<CommandResult<Result>> {
-    const { output } = context
+    const { output, config } = context
     let { what, when, category, fromAudio } = args
     let body: string | undefined
     let rel: string[] | undefined
@@ -86,7 +86,7 @@ export default class EventNewTask extends Command {
 
     const eventFileName = `${actionKindRel('event')}/${whatSlug}.md`
 
-    const ddfw = new DayDirFileWriter(whenDate)
+    const ddfw = new DayDirFileWriter(whenDate, config.DIR_TIME)
     const whoVal = Array.isArray(who) && who.length > 4 ? who : Array.isArray(who) ? who.join(', ') : who
     const relVal: string | string[] | undefined = rel && rel.length > 4 ? rel : rel ? rel.join(', ') : undefined
     const event = EventDocument.create({ what, when, who: whoVal, rel: relVal, body })
@@ -116,6 +116,6 @@ export default class EventNewTask extends Command {
 
     output.log(`\n  Successfully created event ${file}.\n`)
 
-    return CommandResult.success({ file })
+    return CommandResult.success({ file: path.join(ddfw.fullDir, file) })
   }
 }
