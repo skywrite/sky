@@ -30,7 +30,7 @@ import { cleanName } from '../attachments/keep.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { linkValues } from '../links/mod.ts'
 import type { ImportLinksHost } from '../links/types.ts'
-import { copiesToDayAttachments } from './copiesAttachment.ts'
+import { canTrashSourceFile, copiesToDayAttachments } from './copiesAttachment.ts'
 import {
   type CalendarMatch,
   type ImportJob,
@@ -278,7 +278,7 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
     }
     if (kind === 'meeting') calendarDurationMinutes = b.calendarDurationMinutes
   }
-  const canTrashSource = copiesToDayAttachments(readback.source, kind as StartFields['kind'])
+  const canTrashSource = canTrashSourceFile(readback.source, kind as StartFields['kind'])
   let trashSource: boolean | undefined
   let trashSourcePaths: Record<string, string> | undefined
   if (canTrashSource && typeof b.trashSource === 'boolean') {
@@ -384,12 +384,15 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     store.emit(record, { type: 'links', links: desired, error: job.linkError ?? null })
   }
 
-  const trashCopiedSources = async (record: JobRecord, succeeded: boolean) => {
+  const trashImportedSources = async (record: JobRecord, succeeded: boolean) => {
     const { job } = record
     const host = options.sourceFiles
     const fields = job.fields
     if (!host || !fields?.trashSource || !job.result) return
-    if (!copiesToDayAttachments(job.readback.source, fields.kind)) return
+    if (!canTrashSourceFile(job.readback.source, fields.kind)) return
+    const copiesAttachment = copiesToDayAttachments(job.readback.source, fields.kind)
+    // Non-copied audio imports keep no copy in attachments, so never trash unless the import succeeded.
+    if (!copiesAttachment && !succeeded) return
     if (job.sourceTrash?.trashed.length) return
 
     const stagedFiles = job.files ?? [job.file]
@@ -417,37 +420,50 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     const trashed: TrashedSourceFile[] = []
     const failed: FailedSourceTrash[] = []
     try {
-      const verifiedHashes = await host.verifyCopiedAttachments(
-        filedDocs,
-        targets.map((target) => target.sha256),
-      )
-      for (const target of targets) {
-        if (!verifiedHashes.has(target.sha256)) {
-          if (succeeded) {
-            failed.push({
-              name: target.displayName,
-              where: target.source.where,
-              reason: 'no matching copy was found in the day’s attachments',
-            })
-          }
-          continue
-        }
-        const result = await host.trash({
-          sourcePath: target.source.path,
-          name: target.displayName,
-          size: target.file.size,
-          lastModified: target.file.lastModified,
-          sha256: target.sha256,
-        })
-        if (result.ok) {
-          trashed.push({
+      let verifiedHashes: Set<string> | null = null
+      if (copiesAttachment) {
+        verifiedHashes = await host.verifyCopiedAttachments(
+          filedDocs,
+          targets.map((target) => target.sha256),
+        )
+      } else if (!(await host.verifyFiledDocuments(filedDocs))) {
+        for (const target of targets) {
+          failed.push({
             name: target.displayName,
             where: target.source.where,
-            from: target.source.path,
-            to: result.to,
+            reason: 'the saved document could not be verified on disk',
           })
-        } else {
-          failed.push({ name: target.displayName, where: target.source.where, reason: result.reason })
+        }
+      }
+      if (failed.length === 0) {
+        for (const target of targets) {
+          if (verifiedHashes && !verifiedHashes.has(target.sha256)) {
+            if (succeeded) {
+              failed.push({
+                name: target.displayName,
+                where: target.source.where,
+                reason: 'no matching copy was found in the day’s attachments',
+              })
+            }
+            continue
+          }
+          const result = await host.trash({
+            sourcePath: target.source.path,
+            name: target.displayName,
+            size: target.file.size,
+            lastModified: target.file.lastModified,
+            sha256: target.sha256,
+          })
+          if (result.ok) {
+            trashed.push({
+              name: target.displayName,
+              where: target.source.where,
+              from: target.source.path,
+              to: result.to,
+            })
+          } else {
+            failed.push({ name: target.displayName, where: target.source.where, reason: result.reason })
+          }
         }
       }
     } catch (error) {
@@ -932,7 +948,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               ? { file: outcome.file, ...(outcome.files ? { files: outcome.files } : {}) }
               : null
             await saveLinks(record)
-            await trashCopiedSources(record, true)
+            await trashImportedSources(record, true)
             const action = record.job.fields?.appendTo ? 'Added to conversation' : 'Filed'
             record.job.line = outcome.file ? `${action} · ${path.basename(outcome.file).replace(/\.md$/, '')}` : action
             record.job.stage = null
@@ -943,7 +959,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
             await withLinks(record.job.id, async () => {
               record.job.result = { file: outcome.file!, ...(outcome.files ? { files: outcome.files } : {}) }
               await saveLinks(record)
-              await trashCopiedSources(record, false)
+              await trashImportedSources(record, false)
             })
           }
           record.job.error = outcome.message

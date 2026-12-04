@@ -4,43 +4,84 @@ import { Hono } from 'hono'
 import { sha256File } from '#lib/notebook/attachments.ts'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
-import { copiesToDayAttachments } from './copiesAttachment.ts'
+import { canTrashSourceFile, copiesToDayAttachments } from './copiesAttachment.ts'
 import { createImportRoutes, type ImportEvent, type ImportJob, type ImportRoutesOptions } from './mod.ts'
-import { readAudio, readDocument, readSrt, readTranscript, readVideo } from './readback.ts'
-import { createImportSourceFilesHost } from './sourceFiles.ts'
+import { readAudio, readDocument, readIMessageAudio, readSrt, readTranscript, readVideo } from './readback.ts'
+import { createImportSourceFilesHost, verifyFiledDocuments } from './sourceFiles.ts'
 
-test('copiesToDayAttachments matches every import door that retains a copy in day attachments', () => {
+test('copiesToDayAttachments and canTrashSourceFile match every import door', () => {
   const matrix: [
     Parameters<typeof copiesToDayAttachments>[0],
     Parameters<typeof copiesToDayAttachments>[1],
     boolean,
+    boolean,
   ][] = [
-    ['document', 'note', true],
-    ['video', 'video', true],
-    ['video', 'journal', true],
-    ['audio', 'journal', true],
-    ['audio', 'meeting', false],
-    ['audio', 'note', false],
-    ['audio', 'message', false],
-    ['audio', 'event', false],
-    ['transcript', 'meeting', true],
-    ['transcript', 'video', true],
-    ['transcript', 'journal', true],
-    ['srt', 'video', true],
-    ['text', 'meeting', true],
-    ['text', 'message', true],
-    ['text', 'video', true],
-    ['image', 'message', true],
-    ['image', 'note', true],
-    ['imessage-audio', 'message', false],
-    ['selection', 'meeting', false],
-    ['selection', 'message', false],
+    ['document', 'note', true, true],
+    ['document', 'meeting', false, false],
+    ['video', 'video', true, true],
+    ['video', 'journal', true, true],
+    ['audio', 'journal', true, true],
+    ['audio', 'meeting', false, true],
+    ['audio', 'note', false, true],
+    ['audio', 'message', false, true],
+    ['audio', 'event', false, true],
+    ['transcript', 'meeting', true, true],
+    ['transcript', 'video', true, true],
+    ['transcript', 'journal', true, true],
+    ['srt', 'video', true, true],
+    ['text', 'meeting', true, true],
+    ['text', 'message', true, true],
+    ['text', 'video', true, true],
+    ['image', 'message', true, true],
+    ['image', 'note', true, true],
+    ['imessage-audio', 'message', false, true],
+    ['imessage-audio', 'meeting', false, false],
+    ['selection', 'meeting', false, false],
+    ['selection', 'message', false, false],
   ]
   assert({
     given: 'every import source and kind pair',
-    should: 'return true only when the command copies the file into day attachments',
-    actual: matrix.map(([source, kind]) => copiesToDayAttachments(source, kind)),
-    expected: matrix.map(([, , expected]) => expected),
+    should: 'identify attachment-copied doors and source-trash-eligible doors accurately',
+    actual: {
+      copies: matrix.map(([source, kind]) => copiesToDayAttachments(source, kind)),
+      canTrash: matrix.map(([source, kind]) => canTrashSourceFile(source, kind)),
+    },
+    expected: {
+      copies: matrix.map(([, , expected]) => expected),
+      canTrash: matrix.map(([, , , expected]) => expected),
+    },
+  })
+})
+
+test('verifyFiledDocuments requires every saved document to be a non-empty file inside the notebook', async () => {
+  const root = await makeTempDir({ prefix: 'sky-import-docs-' })
+  const notebook = path.join(root, 'notebook')
+  const relDoc = 'time/2026/W05/01-27/actions/meetings/0930_Atlas.md'
+  const emptyDoc = 'time/2026/W05/01-27/actions/meetings/0930_Empty.md'
+  await mkdir(path.join(notebook, 'time/2026/W05/01-27/actions/meetings'), { recursive: true })
+  await writeFile(path.join(notebook, relDoc), '---\nsummary: Atlas\n---\n\n# Atlas\n')
+  await writeFile(path.join(notebook, emptyDoc), '')
+  await writeFile(path.join(root, 'outside.md'), 'outside')
+
+  assert({
+    given: 'valid, empty, missing, and escaping document paths',
+    should: 'return true only when every document exists inside the notebook and is non-empty',
+    actual: {
+      valid: await verifyFiledDocuments(notebook, [relDoc]),
+      empty: await verifyFiledDocuments(notebook, [emptyDoc]),
+      missing: await verifyFiledDocuments(notebook, ['time/2026/W05/01-27/actions/meetings/missing.md']),
+      none: await verifyFiledDocuments(notebook, []),
+      outside: await verifyFiledDocuments(notebook, ['../outside.md']),
+      mixed: await verifyFiledDocuments(notebook, [relDoc, emptyDoc]),
+    },
+    expected: {
+      valid: true,
+      empty: false,
+      missing: false,
+      none: false,
+      outside: false,
+      mixed: false,
+    },
   })
 })
 
@@ -270,7 +311,9 @@ async function createRouteFixture() {
     mkdir(desktop, { recursive: true }),
     mkdir(path.join(userDataDir, 'imports'), { recursive: true }),
     mkdir(path.join(root, 'time/2026/W05/01-27/actions/meetings'), { recursive: true }),
+    mkdir(path.join(root, 'time/2026/W05/01-27/actions/messages'), { recursive: true }),
     mkdir(path.join(root, 'time/2026/W05/01-27/actions/notes'), { recursive: true }),
+    mkdir(path.join(root, 'time/2026/W05/01-27/actions/events'), { recursive: true }),
     mkdir(path.join(root, 'time/2026/W05/01-27/actions/videos'), { recursive: true }),
     mkdir(path.join(root, 'time/2026/W05/01-27/journal'), { recursive: true }),
   ])
@@ -300,6 +343,7 @@ async function createRouteFixture() {
         read: async ({ path: filePath, name, size }) => {
           if (name.endsWith('.vtt')) return readTranscript(await readFile(filePath, 'utf8'), name)
           if (name.endsWith('.srt')) return readSrt(await readFile(filePath, 'utf8'), name)
+          if (name.endsWith('.caf')) return readIMessageAudio(size, 45)
           if (name.endsWith('.m4a')) return readAudio(size, 120)
           if (name.endsWith('.mp4')) return readVideo(120)
           return readDocument(name)
@@ -407,9 +451,136 @@ test('import route trashes source only after verified copy to attachments and su
   })
 })
 
-test('import route never trashes non-copied kinds, unverified copies, opt-outs, failures, or existing attachments', async () => {
+test('import route trashes voice memos and iMessage Audio after verifying saved docs, never on failure or missing doc', async () => {
   const f = await createRouteFixture()
-  const audio = await f.makeFile(f.downloads, 'memo.m4a', 'synthetic voice memo audio')
+  const meetingMemo = await f.makeFile(f.desktop, 'meeting-memo.m4a', 'synthetic meeting voice memo')
+  const noteMemo = await f.makeFile(f.downloads, 'note-memo.m4a', 'synthetic note voice memo')
+  const eventMemo = await f.makeFile(f.downloads, 'event-memo.m4a', 'synthetic event voice memo')
+  const failedMemo = await f.makeFile(f.desktop, 'failed-memo.m4a', 'synthetic failing voice memo')
+  const missingDocMemo = await f.makeFile(f.desktop, 'missing-doc.m4a', 'synthetic missing-doc memo')
+  const clipA = await f.makeFile(f.desktop, 'turn-1.caf', 'caff\u0000\u0001\u0000\u0000turn one')
+  const clipB = await f.makeFile(f.desktop, 'turn-2.caf', 'caff\u0000\u0001\u0000\u0000turn two')
+
+  const app = f.buildApp(async function* (job) {
+    if (job.file.name === 'meeting-memo.m4a') {
+      const rel = 'time/2026/W05/01-27/actions/meetings/0930_Atlas.md'
+      await writeFile(path.join(f.root, rel), '---\nsummary: Atlas\n---\n\n# Atlas\n')
+      return { ok: true, file: rel }
+    }
+    if (job.file.name === 'note-memo.m4a') {
+      const rel = 'time/2026/W05/01-27/actions/notes/Atlas-Note.md'
+      await writeFile(path.join(f.root, rel), '---\nsummary: Atlas Note\n---\n\n# Atlas Note\n')
+      return { ok: true, file: rel }
+    }
+    if (job.file.name === 'event-memo.m4a') {
+      const rel = 'time/2026/W05/01-27/actions/events/Atlas-Launch.md'
+      await writeFile(path.join(f.root, rel), '---\nwhat: Atlas Launch\n---\n\n# Atlas Launch\n')
+      return { ok: true, file: rel }
+    }
+    if (job.file.name === 'failed-memo.m4a') {
+      // Even if a partial doc path is returned on failure, non-copied audio must NOT be trashed.
+      const rel = 'time/2026/W05/01-27/actions/meetings/0930_Partial.md'
+      await writeFile(path.join(f.root, rel), '---\nsummary: Partial\n---\n\n# Partial\n')
+      return { ok: false, file: rel, message: 'Action item review failed' }
+    }
+    if (job.file.name === 'missing-doc.m4a') {
+      // Returned doc path does not exist on disk: trashing must be refused safely.
+      return { ok: true, file: 'time/2026/W05/01-27/actions/meetings/0930_Missing.md' }
+    }
+    const rel = 'time/2026/W05/01-27/actions/messages/0930_iMessage-Audio_Jane-Doe.md'
+    await writeFile(path.join(f.root, rel), '---\nsummary: Audio chat\n---\n\n**Jane Doe:** Hello.\n')
+    return { ok: true, file: rel }
+  })
+
+  const runMemo = async (file: typeof meetingMemo, kind: string) => {
+    const { job } = (await (await app.request('/import', { method: 'POST', body: uploadForm([file]) })).json()) as {
+      job: ImportJob
+    }
+    await postJson(app, `/import/${job.id}/start`, {
+      kind,
+      when: '2026-01-27 09:30',
+      trashSource: true,
+    })
+    await readEvents(
+      await app.request(`/import/${job.id}/events`),
+      (event) => event.type === 'state' && (event.state === 'done' || event.state === 'failed'),
+    )
+    return ((await (await app.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+  }
+
+  const meetingDone = await runMemo(meetingMemo, 'meeting')
+  const noteDone = await runMemo(noteMemo, 'note')
+  const eventDone = await runMemo(eventMemo, 'event')
+  const failedDone = await runMemo(failedMemo, 'meeting')
+  const missingDone = await runMemo(missingDocMemo, 'meeting')
+
+  // Multi-clip iMessage Audio conversation (reordered via fileOrder) trashes every located clip and restores all.
+  const cafJob = (
+    (await (await app.request('/import', { method: 'POST', body: uploadForm([clipA, clipB]) })).json()) as {
+      job: ImportJob
+    }
+  ).job
+  await postJson(app, `/import/${cafJob.id}/start`, {
+    kind: 'message',
+    when: '2026-01-27 09:30',
+    fileOrder: ['turn-2.caf', 'turn-1.caf'],
+    audioSpeakers: { 'turn-1.caf': 'Jane Doe', 'turn-2.caf': 'Alex Chen' },
+    trashSource: true,
+  })
+  await readEvents(
+    await app.request(`/import/${cafJob.id}/events`),
+    (event) => event.type === 'state' && event.state === 'done',
+  )
+  const cafDone = ((await (await app.request(`/import/${cafJob.id}`)).json()) as { job: ImportJob }).job
+  const clipsGoneBeforeRestore = !(await exists(clipA.path)) && !(await exists(clipB.path))
+  const restoreMeeting = await postJson(app, `/import/${meetingDone.id}/restore-source`, {})
+  const restoreCaf = await postJson(app, `/import/${cafDone.id}/restore-source`, {})
+
+  assert({
+    given: 'voice memos (meeting, note, event, failed, missing doc) and multi-clip iMessage Audio',
+    should:
+      'trash originals after verifying saved documents, support Put back, and keep originals on failure or missing doc',
+    actual: {
+      meetingTrashed: meetingDone.sourceTrash?.trashed.map((item) => [item.name, item.where]),
+      noteTrashed: noteDone.sourceTrash?.trashed.map((item) => [item.name, item.where]),
+      eventTrashed: eventDone.sourceTrash?.trashed.map((item) => [item.name, item.where]),
+      failedSourceTrash: failedDone.sourceTrash,
+      failedStillExists: await exists(failedMemo.path),
+      missingState: missingDone.state,
+      missingReason: missingDone.sourceTrash?.failed[0]?.reason,
+      missingStillExists: await exists(missingDocMemo.path),
+      cafTrashedNames: cafDone.sourceTrash?.trashed.map((item) => item.name).sort(),
+      clipsGoneBeforeRestore,
+      restoreMeetingStatus: restoreMeeting.status,
+      meetingRestored: await exists(meetingMemo.path),
+      restoreCafStatus: restoreCaf.status,
+      clipsRestored: (await exists(clipA.path)) && (await exists(clipB.path)),
+      noteGone: !(await exists(noteMemo.path)),
+      eventGone: !(await exists(eventMemo.path)),
+    },
+    expected: {
+      meetingTrashed: [['meeting-memo.m4a', 'Desktop']],
+      noteTrashed: [['note-memo.m4a', 'Downloads']],
+      eventTrashed: [['event-memo.m4a', 'Downloads']],
+      failedSourceTrash: undefined,
+      failedStillExists: true,
+      missingState: 'done',
+      missingReason: 'the saved document could not be verified on disk',
+      missingStillExists: true,
+      cafTrashedNames: ['turn-1.caf', 'turn-2.caf'],
+      clipsGoneBeforeRestore: true,
+      restoreMeetingStatus: 200,
+      meetingRestored: true,
+      restoreCafStatus: 200,
+      clipsRestored: true,
+      noteGone: true,
+      eventGone: true,
+    },
+  })
+})
+
+test('import route never trashes unverified copies, opt-outs, failures, or existing attachments', async () => {
+  const f = await createRouteFixture()
   const transcript = await f.makeFile(f.downloads, 'unverified.vtt', VTT)
   const optOut = await f.makeFile(f.downloads, 'keep-me.vtt', VTT)
   const failing = await f.makeFile(f.downloads, 'fail-first.vtt', VTT)
@@ -418,11 +589,6 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
 
   let failAttempts = 0
   const app = f.buildApp(async function* (job, files) {
-    if (job.file.name === 'memo.m4a') {
-      const rel = 'time/2026/W05/01-27/actions/meetings/0930_Memo.md'
-      await writeFile(path.join(f.root, rel), '---\nsummary: Memo\n---\n\n# Memo\n')
-      return { ok: true, file: rel }
-    }
     if (job.file.name === 'unverified.vtt') {
       // Filed doc has NO copied attachment on disk: trashing must be refused safely.
       const rel = 'time/2026/W05/01-27/actions/meetings/0930_Unverified.md'
@@ -441,23 +607,7 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
     return { ok: true, file: rel }
   })
 
-  // 1. Voice memo as meeting (does NOT copy to attachments): ignore trashSource: true.
-  const memoJob = (
-    (await (await app.request('/import', { method: 'POST', body: uploadForm([audio]) })).json()) as {
-      job: ImportJob
-    }
-  ).job
-  await postJson(app, `/import/${memoJob.id}/start`, {
-    kind: 'meeting',
-    when: '2026-01-27 09:30',
-    trashSource: true,
-  })
-  await readEvents(
-    await app.request(`/import/${memoJob.id}/events`),
-    (event) => event.type === 'state' && event.state === 'done',
-  )
-
-  // 2. Unverified copy: import succeeds, original is untouched, failure is reported clearly.
+  // 1. Unverified copy: import succeeds, original is untouched, failure is reported clearly.
   const unverifiedJob = (
     (await (await app.request('/import', { method: 'POST', body: uploadForm([transcript]) })).json()) as {
       job: ImportJob
@@ -474,7 +624,7 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
   )
   const unverifiedDone = ((await (await app.request(`/import/${unverifiedJob.id}`)).json()) as { job: ImportJob }).job
 
-  // 3. Explicit opt-out (`trashSource: false`): original stays in Downloads.
+  // 2. Explicit opt-out (`trashSource: false`): original stays in Downloads.
   const optOutJob = (
     (await (await app.request('/import', { method: 'POST', body: uploadForm([optOut]) })).json()) as {
       job: ImportJob
@@ -490,7 +640,7 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
     (event) => event.type === 'state' && event.state === 'done',
   )
 
-  // 4. Failed run before filing leaves original untouched; retry then trashes it.
+  // 3. Failed run before filing leaves original untouched; retry then trashes it.
   const failJob = (
     (await (await app.request('/import', { method: 'POST', body: uploadForm([failing]) })).json()) as {
       job: ImportJob
@@ -517,7 +667,7 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
   )
   const existsAfterRetry = await exists(failing.path)
 
-  // 5. Existing attachment flag (`existing: '1'`) never locates Downloads copies.
+  // 4. Existing attachment flag (`existing: '1'`) never locates Downloads copies.
   const existingJob = (
     (await (
       await app.request('/import', { method: 'POST', body: uploadForm([optOut], { existing: '1' }) })
@@ -525,11 +675,9 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
   ).job
 
   assert({
-    given:
-      'audio-as-meeting, unverified attachment copy, trashSource:false, failure-then-retry, and existing attachment',
-    should: 'leave originals untouched unless copied and opted in, then trash cleanly after retry succeeds',
+    given: 'unverified attachment copy, trashSource:false, failure-then-retry, and existing attachment',
+    should: 'leave originals untouched unless verified and opted in, then trash cleanly after retry succeeds',
     actual: {
-      audioStillExists: await exists(audio.path),
       unverifiedStillExists: await exists(transcript.path),
       unverifiedState: unverifiedDone.state,
       unverifiedFailedReason: unverifiedDone.sourceTrash?.failed[0]?.reason,
@@ -540,7 +688,6 @@ test('import route never trashes non-copied kinds, unverified copies, opt-outs, 
       trashFiles: await readdir(f.trashDir),
     },
     expected: {
-      audioStillExists: true,
       unverifiedStillExists: true,
       unverifiedState: 'done',
       unverifiedFailedReason: 'no matching copy was found in the day’s attachments',

@@ -2,10 +2,11 @@
  * Locating, verifying, trashing, and restoring source files for web imports.
  *
  * A browser drop uploads bytes into Sky's staging folder and never reveals the
- * source path. When an import copies those bytes into the day's attachments,
- * the local service can identify the original on this Mac (same name, size,
- * modified time, and SHA-256), verify that a matching byte-for-byte copy landed
- * in the filed document's attachments, and move the original to the OS Trash.
+ * source path. The local service can identify the original on this Mac (same
+ * name, size, modified time, and SHA-256), verify that the import landed on
+ * disk (a byte-for-byte copy in attachments when the door retains the file, or
+ * the saved document for non-copied audio imports), and move the original to
+ * the OS Trash.
  */
 
 import { existsSync, realpathSync } from 'node:fs'
@@ -64,6 +65,7 @@ export interface SourceTrashState {
 export interface ImportSourceFilesHost {
   locate: (input: { name: string; size: number; lastModified: number; sha256: string }) => Promise<LocateSourceResult>
   verifyCopiedAttachments: (filedDocs: string[], expectedHashes: string[]) => Promise<Set<string>>
+  verifyFiledDocuments: (filedDocs: string[]) => Promise<boolean>
   trash: (input: {
     sourcePath: string
     name: string
@@ -165,6 +167,23 @@ export async function verifyFiledAttachments(
   return verified
 }
 
+/**
+ * Confirm every filed document exists as a non-empty regular file inside the
+ * notebook before trashing a source file that is not copied into attachments
+ * (such as a voice memo or iMessage Audio clip).
+ */
+export async function verifyFiledDocuments(markdownBaseDir: string, filedDocs: string[]): Promise<boolean> {
+  if (filedDocs.length === 0) return false
+  for (const relDoc of filedDocs) {
+    if (!relDoc) return false
+    const docPath = path.resolve(markdownBaseDir, relDoc)
+    if (!isInsideDir(docPath, markdownBaseDir)) return false
+    const info = await stat(docPath).catch(() => null)
+    if (!info?.isFile() || info.size <= 0) return false
+  }
+  return true
+}
+
 export function createImportSourceFilesHost(options: CreateImportSourceFilesOptions): ImportSourceFilesHost {
   const searchDirs = options.keep?.searchDirs ?? defaultSearchDirs()
   const spotlight = options.keep?.spotlight ?? process.platform === 'darwin'
@@ -199,6 +218,10 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
 
     verifyCopiedAttachments(filedDocs, expectedHashes) {
       return verifyFiledAttachments(options.markdownBaseDir, options.userDataDir, filedDocs, expectedHashes)
+    },
+
+    verifyFiledDocuments(filedDocs) {
+      return verifyFiledDocuments(options.markdownBaseDir, filedDocs)
     },
 
     async trash({ sourcePath, name, size, lastModified, sha256 }) {
