@@ -115,7 +115,8 @@ export function createTestHttpApp(
     week: options.week,
     // Never the real user-data directory: what a test stores stays in its temp notebook.
     userDataDir: options.userDataDir ?? path.join(markdownBaseDir, '.user-data'),
-    keep: options.keep,
+    // Never the real Desktop, Downloads, or Spotlight unless the test supplies its own folders.
+    keep: options.keep ?? { searchDirs: [], spotlight: false },
     // Never the Mac's Trash: what a test deletes stays in its temp notebook.
     trashDir: options.trashDir ?? path.join(markdownBaseDir, '.trash'),
   })

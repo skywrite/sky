@@ -1,0 +1,240 @@
+/**
+ * Locating, verifying, trashing, and restoring source files for web imports.
+ *
+ * A browser drop uploads bytes into Sky's staging folder and never reveals the
+ * source path. When an import copies those bytes into the day's attachments,
+ * the local service can identify the original on this Mac (same name, size,
+ * modified time, and SHA-256), verify that a matching byte-for-byte copy landed
+ * in the filed document's attachments, and move the original to the OS Trash.
+ */
+
+import { existsSync, realpathSync } from 'node:fs'
+import { lstat, readFile, stat } from 'node:fs/promises'
+import * as path from 'node:path'
+import { sha256File } from '#lib/notebook/attachments.ts'
+import { type FileFacts, type Located, locateFile, matchesFacts } from '#lib/sys/locateFile.ts'
+import { Document } from '#shared/models/Markdown/mod.ts'
+import {
+  cleanName,
+  defaultSearchDirs,
+  defaultTrashDir,
+  type KeepOptions,
+  moveFile,
+  trashFile,
+} from '../attachments/keep.ts'
+import { attachmentCandidates, attachmentDestination } from '../attachments/mod.ts'
+
+export interface LocatedSourceFile {
+  /** Absolute path on this Mac */
+  path: string
+  /** Human-readable folder name: "Downloads", "Desktop", "Documents" */
+  where: string
+}
+
+export interface LocateSourceResult {
+  /** Unambiguous original outside excluded folders, verified by facts and SHA-256 */
+  source?: LocatedSourceFile
+  /** Identical copies in competing folders when no single likely folder won */
+  ambiguousSources?: LocatedSourceFile[]
+}
+
+export interface TrashedSourceFile {
+  /** Display filename */
+  name: string
+  /** Folder it was moved from */
+  where: string
+  /** Original absolute path */
+  from: string
+  /** Absolute path inside the OS Trash */
+  to: string
+}
+
+export interface FailedSourceTrash {
+  name: string
+  where: string
+  reason: string
+}
+
+export interface SourceTrashState {
+  trashed: TrashedSourceFile[]
+  failed: FailedSourceTrash[]
+  restored?: boolean
+}
+
+export interface ImportSourceFilesHost {
+  locate: (input: { name: string; size: number; lastModified: number; sha256: string }) => Promise<LocateSourceResult>
+  verifyCopiedAttachments: (filedDocs: string[], expectedHashes: string[]) => Promise<Set<string>>
+  trash: (input: {
+    sourcePath: string
+    name: string
+    size: number
+    lastModified: number | null
+    sha256: string
+  }) => Promise<{ ok: true; to: string } | { ok: false; reason: string }>
+  restore: (from: string, to: string) => Promise<'ok' | 'moved-on'>
+}
+
+export interface CreateImportSourceFilesOptions {
+  markdownBaseDir: string
+  userDataDir: string
+  keep?: KeepOptions
+  trashDir?: string
+}
+
+function canonicalPath(target: string): string {
+  const resolved = path.resolve(target)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    try {
+      return path.join(realpathSync(path.dirname(resolved)), path.basename(resolved))
+    } catch {
+      return resolved
+    }
+  }
+}
+
+/** Whether `candidate` sits inside `dir` (or equals `dir`), resolving symlinks like `/tmp` → `/private/tmp`. */
+function isInsideDir(candidate: string, dir: string): boolean {
+  const rel = path.relative(canonicalPath(dir), canonicalPath(candidate))
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+async function filterVerifiedCandidates(
+  candidates: Located[],
+  sha256: string,
+  excludedDirs: string[],
+): Promise<LocatedSourceFile[]> {
+  const verified: LocatedSourceFile[] = []
+  for (const candidate of candidates) {
+    if (excludedDirs.some((dir) => isInsideDir(candidate.path, dir))) continue
+    const hash = await sha256File(candidate.path).catch(() => null)
+    if (hash === sha256) verified.push({ path: candidate.path, where: candidate.where })
+  }
+  return verified
+}
+
+/**
+ * Resolve every attachment file referenced by the filed document(s) and return
+ * the subset of `expectedHashes` confirmed present on disk with identical bytes.
+ */
+export async function verifyFiledAttachments(
+  markdownBaseDir: string,
+  userDataDir: string,
+  filedDocs: string[],
+  expectedHashes: string[],
+): Promise<Set<string>> {
+  const wanted = new Set(expectedHashes.filter(Boolean))
+  const verified = new Set<string>()
+  if (wanted.size === 0 || filedDocs.length === 0) return verified
+
+  const checkedPaths = new Set<string>()
+  for (const relDoc of filedDocs) {
+    if (verified.size === wanted.size) break
+    const docPath = path.resolve(markdownBaseDir, relDoc)
+    if (!isInsideDir(docPath, markdownBaseDir)) continue
+    let text: string
+    try {
+      text = await readFile(docPath, 'utf8')
+    } catch {
+      continue
+    }
+    const doc = Document.fromMarkdown(text)
+    if (doc.attachments.length === 0) continue
+    const destination = attachmentDestination(relDoc, userDataDir)
+    for (const attachment of doc.attachments) {
+      if (verified.size === wanted.size) break
+      const candidates = [
+        path.join(destination.dir, attachment.file),
+        ...attachmentCandidates(path.posix.join(path.posix.dirname(relDoc), attachment.file), userDataDir, relDoc),
+      ]
+      for (const candidate of candidates) {
+        const resolved = path.resolve(candidate)
+        if (checkedPaths.has(resolved) || !isInsideDir(resolved, userDataDir)) continue
+        checkedPaths.add(resolved)
+        const info = await stat(resolved).catch(() => null)
+        if (!info?.isFile()) continue
+        const hash = await sha256File(resolved).catch(() => null)
+        if (hash && wanted.has(hash)) {
+          verified.add(hash)
+          break
+        }
+      }
+    }
+  }
+  return verified
+}
+
+export function createImportSourceFilesHost(options: CreateImportSourceFilesOptions): ImportSourceFilesHost {
+  const searchDirs = options.keep?.searchDirs ?? defaultSearchDirs()
+  const spotlight = options.keep?.spotlight ?? process.platform === 'darwin'
+  const trashDir = options.trashDir ?? defaultTrashDir(options.userDataDir)
+  // Never mistake Sky's own staging folder, saved attachments, or Trash for a user source file.
+  const excludedDirs = [
+    path.resolve(options.userDataDir),
+    path.resolve(options.userDataDir, 'attachments'),
+    path.resolve(trashDir),
+  ]
+
+  return {
+    async locate({ name, size, lastModified, sha256 }) {
+      const clean = cleanName(name)
+      if (!clean || !Number.isInteger(size) || size <= 0 || !Number.isFinite(lastModified) || lastModified <= 0) {
+        return {}
+      }
+      const facts: FileFacts = { name: clean, size, lastModified: Math.floor(lastModified) }
+      // Check Desktop/Downloads first without spawning Spotlight: a single match there always wins.
+      const quickHits = await locateFile(facts, { searchDirs, spotlight: false })
+      const quickVerified = await filterVerifiedCandidates(quickHits, sha256, excludedDirs)
+      if (quickVerified.length === 1) return { source: quickVerified[0] }
+      if (quickVerified.length > 1) return { ambiguousSources: quickVerified }
+      if (!spotlight) return {}
+
+      const allHits = await locateFile(facts, { searchDirs: [], spotlight: true })
+      const verified = await filterVerifiedCandidates(allHits, sha256, excludedDirs)
+      if (verified.length === 1) return { source: verified[0] }
+      if (verified.length > 1) return { ambiguousSources: verified }
+      return {}
+    },
+
+    verifyCopiedAttachments(filedDocs, expectedHashes) {
+      return verifyFiledAttachments(options.markdownBaseDir, options.userDataDir, filedDocs, expectedHashes)
+    },
+
+    async trash({ sourcePath, name, size, lastModified, sha256 }) {
+      const resolved = path.resolve(sourcePath)
+      if (excludedDirs.some((dir) => isInsideDir(resolved, dir))) {
+        return { ok: false, reason: 'it is already inside Sky’s storage or Trash' }
+      }
+      if (!existsSync(resolved)) {
+        return { ok: false, reason: 'it is no longer in its original folder' }
+      }
+      const linkInfo = await lstat(resolved).catch(() => null)
+      if (!linkInfo || !linkInfo.isFile()) {
+        return { ok: false, reason: 'the file changed since it was dropped' }
+      }
+      if (lastModified !== null) {
+        const clean = cleanName(name)
+        if (!clean || !(await matchesFacts(resolved, { name: clean, size, lastModified: Math.floor(lastModified) }))) {
+          return { ok: false, reason: 'the file changed since it was dropped' }
+        }
+      }
+      const currentHash = await sha256File(resolved).catch(() => null)
+      if (currentHash !== sha256) {
+        return { ok: false, reason: 'the file changed since it was dropped' }
+      }
+      try {
+        const to = await trashFile(resolved, trashDir)
+        return { ok: true, to }
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+      }
+    },
+
+    async restore(from, to) {
+      if (!existsSync(to) || existsSync(from)) return 'moved-on'
+      await moveFile(to, from)
+      return 'ok'
+    },
+  }
+}

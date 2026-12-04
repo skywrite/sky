@@ -43,6 +43,7 @@ import { type ExtensionRoutesOptions, createExtensionRoutes } from './extensions
 import { createFutureRoutes, type FutureRoutesOptions } from './future/mod.ts'
 import { searchNotebook } from './home/mod.ts'
 import { createImportRoutes, type ImportRoutesOptions } from './import/mod.ts'
+import { createImportSourceFilesHost } from './import/sourceFiles.ts'
 import { createJournalRoutes, type JournalOptions } from './journal/mod.ts'
 import { createLinks } from './links/mod.ts'
 import { localRequestsOnly } from './localRequest.ts'
@@ -181,7 +182,14 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     scores: () => scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), []),
     owner: async () => (await loadOwnerNames(chat?.aboutMePath))[0],
   })
-  const importRoutes = imports ? createImportRoutes({ ...imports, links: links.host }) : null
+  const importRoutes = imports
+    ? createImportRoutes({
+        ...imports,
+        links: links.host,
+        sourceFiles:
+          imports.sourceFiles ?? createImportSourceFilesHost({ markdownBaseDir, userDataDir, keep, trashDir }),
+      })
+    : null
   const placesStore =
     options.places && markdownStore
       ? createPlacesStore(markdownStore, markdownBaseDir, markdownDirs, options.places)

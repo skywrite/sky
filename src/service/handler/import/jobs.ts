@@ -4,6 +4,7 @@ import type { PlanStep } from '#commands/lib/output/OutputHandler.ts'
 import type { PromptRequest } from '#commands/lib/prompt/Prompter.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
 import { type ImportKind, type ReadBack, VIDEO_KINDS } from './readback.ts'
+import type { LocatedSourceFile, SourceTrashState } from './sourceFiles.ts'
 
 export type ImportState = 'new' | 'running' | 'needs-you' | 'done' | 'failed' | 'cancelled'
 
@@ -15,6 +16,14 @@ export interface StagedFile {
   lastModified: number | null
   /** A CAF clip's opening words, heard at upload so the clips in a group can be told apart; absent until heard */
   opening?: string
+  /** Original filename from the browser before staging sanitization (when different from `name`) */
+  originalName?: string
+  /** SHA-256 of the uploaded bytes, used to match the source on disk and the copied attachment */
+  sha256?: string
+  /** Unambiguous original located on this Mac outside Sky's storage and Trash */
+  source?: LocatedSourceFile
+  /** Identical originals found in competing folders when no single likely folder won */
+  ambiguousSources?: LocatedSourceFile[]
 }
 
 /** The first minute of a recording, heard: the opening words and suggested kind and category. */
@@ -76,6 +85,10 @@ export interface StartFields {
   recordedAt?: string
   /** Scoped to this selected import; persisted for retries. */
   acceptAllReviews?: boolean
+  /** Move located source file(s) to the OS Trash after copying to the day's attachments. */
+  trashSource?: boolean
+  /** Explicit original path per staged filename when identical copies existed in competing folders. */
+  trashSourcePaths?: Record<string, string>
 }
 
 /** The step a command says it is on, in its own words. */
@@ -132,6 +145,8 @@ export interface ImportJob {
   audioAdded?: number
   canUndo?: boolean
   undone?: boolean
+  /** Outcome of moving the original source file(s) to the OS Trash after copying to attachments. */
+  sourceTrash?: SourceTrashState
   error: string | null
   /** ISO, when the file arrived */
   created: string
@@ -143,6 +158,7 @@ export type PromptOnWire = { id: string } & PromptRequest
 
 export type ImportEventBody =
   | { type: 'links'; links: string[]; error: string | null }
+  | { type: 'source-trash'; sourceTrash: SourceTrashState }
   | { type: 'listen'; listen: Listen }
   | { type: 'opening'; file: string; opening: string }
   | { type: 'calendar'; calendar: CalendarMatch }
@@ -162,6 +178,7 @@ export type ImportEventBody =
       audioAdded?: number
       canUndo?: boolean
       undone?: boolean
+      sourceTrash?: SourceTrashState
     }
 
 export type ImportEvent = ImportEventBody & { seq: number }
@@ -372,6 +389,7 @@ export class JobStore {
       ...(record.job.fields?.appendTo
         ? { audioAdded: record.job.audioAdded, canUndo: record.job.canUndo, undone: record.job.undone }
         : {}),
+      ...(record.job.sourceTrash ? { sourceTrash: record.job.sourceTrash } : {}),
     }
     record.stateSaved = this.persist(record.job).then(() => {
       this.emit(record, event)

@@ -21,13 +21,16 @@ import type { AudioConversation } from '#commands/all/message/_lib/savedAudioCon
 import { documentWorkWhen, isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import { videoSource } from '#commands/all/video/lib/source.ts'
 import type { RunEvent } from '#commands/lib/core/runCommand.ts'
+import { sha256File } from '#lib/notebook/attachments.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { videoTranscriptPair } from '#shared/models/Video/importFiles.ts'
 import { Instant, instantNow, PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
+import { cleanName } from '../attachments/keep.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { linkValues } from '../links/mod.ts'
 import type { ImportLinksHost } from '../links/types.ts'
+import { copiesToDayAttachments } from './copiesAttachment.ts'
 import {
   type CalendarMatch,
   type ImportJob,
@@ -43,6 +46,14 @@ import {
   summarize,
 } from './jobs.ts'
 import { KINDS, type ReadBack, readSelection } from './readback.ts'
+import type {
+  FailedSourceTrash,
+  ImportSourceFilesHost,
+  LocatedSourceFile,
+  LocateSourceResult,
+  SourceTrashState,
+  TrashedSourceFile,
+} from './sourceFiles.ts'
 
 export type {
   CalendarMatch,
@@ -58,6 +69,7 @@ export type {
   Tick,
 } from './jobs.ts'
 export type { ImportKind, ImportSource, ReadBack } from './readback.ts'
+export type { ImportSourceFilesHost, LocatedSourceFile, SourceTrashState } from './sourceFiles.ts'
 export type { RunEvent } from '#commands/lib/core/runCommand.ts'
 
 export type RunOutcome =
@@ -73,6 +85,8 @@ export interface ImportRoutesOptions {
     get: (file: string) => Promise<AudioConversation>
   }
   links?: ImportLinksHost
+  /** Locating, verifying, trashing, and restoring source files copied into attachments. */
+  sourceFiles?: ImportSourceFilesHost
   /** The clock the sweep of finished imports reads — a test seam; the wall clock otherwise */
   now?: () => number
   /** Where uploads and their job files live */
@@ -185,6 +199,7 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
   const kind = typeof b.kind === 'string' ? b.kind : ''
   if (b.acceptAllReviews !== undefined && typeof b.acceptAllReviews !== 'boolean')
     return 'acceptAllReviews must be true or false.'
+  if (b.trashSource !== undefined && typeof b.trashSource !== 'boolean') return 'trashSource must be true or false.'
   let videoUrl: string | undefined
   if (kind === 'video') {
     const sourceUrl = b.videoUrl === undefined ? job.fields?.videoUrl : b.videoUrl
@@ -263,6 +278,38 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
     }
     if (kind === 'meeting') calendarDurationMinutes = b.calendarDurationMinutes
   }
+  const canTrashSource = copiesToDayAttachments(readback.source, kind as StartFields['kind'])
+  let trashSource: boolean | undefined
+  let trashSourcePaths: Record<string, string> | undefined
+  if (canTrashSource && typeof b.trashSource === 'boolean') {
+    trashSource = b.trashSource
+    if (trashSource) {
+      const files = job.files ?? [job.file]
+      const rawPaths = b.trashSourcePaths
+      if (rawPaths !== undefined) {
+        if (!rawPaths || typeof rawPaths !== 'object' || Array.isArray(rawPaths)) {
+          return 'Choose which original copy to move to Trash.'
+        }
+        const validated: Record<string, string> = {}
+        for (const [fileName, chosen] of Object.entries(rawPaths as Record<string, unknown>)) {
+          if (typeof chosen !== 'string' || !chosen) return 'Choose which original copy to move to Trash.'
+          const staged = files.find((item) => item.name === fileName)
+          if (!staged) return 'Choose which original copy to move to Trash.'
+          const allowed = [staged.source?.path, ...(staged.ambiguousSources?.map((s) => s.path) ?? [])].filter(
+            (p): p is string => Boolean(p),
+          )
+          if (!allowed.includes(chosen)) return 'Choose a located copy to move to Trash.'
+          validated[fileName] = chosen
+        }
+        if (Object.keys(validated).length > 0) trashSourcePaths = validated
+      }
+      for (const staged of files) {
+        if (!staged.source && staged.ambiguousSources?.length && !trashSourcePaths?.[staged.name]) {
+          return 'Choose which original copy to move to Trash.'
+        }
+      }
+    }
+  }
   return {
     kind: kind as StartFields['kind'],
     when,
@@ -273,6 +320,8 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
     ...(typeof b.categoryStated === 'boolean' ? { categoryStated: b.categoryStated } : {}),
     journalType,
     fresh: b.fresh === true,
+    ...(trashSource !== undefined ? { trashSource } : {}),
+    ...(trashSourcePaths ? { trashSourcePaths } : {}),
     ...(kind === 'video'
       ? {
           ...(videoUrl ? { videoUrl } : {}),
@@ -335,6 +384,86 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     store.emit(record, { type: 'links', links: desired, error: job.linkError ?? null })
   }
 
+  const trashCopiedSources = async (record: JobRecord, succeeded: boolean) => {
+    const { job } = record
+    const host = options.sourceFiles
+    const fields = job.fields
+    if (!host || !fields?.trashSource || !job.result) return
+    if (!copiesToDayAttachments(job.readback.source, fields.kind)) return
+    if (job.sourceTrash?.trashed.length) return
+
+    const stagedFiles = job.files ?? [job.file]
+    const targets: Array<{ file: StagedFile; displayName: string; source: LocatedSourceFile; sha256: string }> = []
+    const seenPaths = new Set<string>()
+    for (const staged of stagedFiles) {
+      if (!staged.sha256) continue
+      const chosen =
+        staged.source ??
+        staged.ambiguousSources?.find((candidate) => candidate.path === fields.trashSourcePaths?.[staged.name])
+      if (!chosen) continue
+      const resolved = path.resolve(chosen.path)
+      if (seenPaths.has(resolved)) continue
+      seenPaths.add(resolved)
+      targets.push({
+        file: staged,
+        displayName: staged.originalName ?? staged.name,
+        source: chosen,
+        sha256: staged.sha256,
+      })
+    }
+    if (targets.length === 0) return
+
+    const filedDocs = job.result.files?.length ? job.result.files : [job.result.file]
+    const trashed: TrashedSourceFile[] = []
+    const failed: FailedSourceTrash[] = []
+    try {
+      const verifiedHashes = await host.verifyCopiedAttachments(
+        filedDocs,
+        targets.map((target) => target.sha256),
+      )
+      for (const target of targets) {
+        if (!verifiedHashes.has(target.sha256)) {
+          if (succeeded) {
+            failed.push({
+              name: target.displayName,
+              where: target.source.where,
+              reason: 'no matching copy was found in the day’s attachments',
+            })
+          }
+          continue
+        }
+        const result = await host.trash({
+          sourcePath: target.source.path,
+          name: target.displayName,
+          size: target.file.size,
+          lastModified: target.file.lastModified,
+          sha256: target.sha256,
+        })
+        if (result.ok) {
+          trashed.push({
+            name: target.displayName,
+            where: target.source.where,
+            from: target.source.path,
+            to: result.to,
+          })
+        } else {
+          failed.push({ name: target.displayName, where: target.source.where, reason: result.reason })
+        }
+      }
+    } catch (error) {
+      if (succeeded || trashed.length > 0) {
+        failed.push({
+          name: targets[0].displayName,
+          where: targets[0].source.where,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    if (trashed.length > 0 || failed.length > 0) {
+      job.sourceTrash = { trashed, failed }
+    }
+  }
+
   const notFound = (c: { json: (body: unknown, status: 404) => Response }) => c.json({ message: 'no such import' }, 404)
 
   // A file arrives: staged, read back, and — for a recording — listened to.
@@ -356,6 +485,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         return c.json({ message: 'Choose a valid day.' }, 400)
       }
     }
+    const existingAttachment = body?.get('existing') === '1'
     const uploads = body?.getAll('file') ?? []
     if (!uploads.every((upload): upload is File => upload instanceof File)) {
       return c.json({ message: 'a file is required' }, 400)
@@ -397,7 +527,13 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         const lastModified = Number.isFinite(raw) && raw > 0 ? raw : null
         // message:new orders screenshots by their capture times, not upload times.
         if (lastModified !== null) await utimes(filePath, lastModified / 1000, lastModified / 1000)
-        files.push({ name, size: upload.size, lastModified })
+        const originalName = cleanName(upload.name)
+        files.push({
+          name,
+          size: upload.size,
+          lastModified,
+          ...(originalName && originalName !== name ? { originalName } : {}),
+        })
         readbacks.push(await options.read({ path: filePath, name, size: upload.size }))
       }
     } catch (error) {
@@ -485,6 +621,27 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     if (existing) {
       await rm(dir, { recursive: true, force: true })
       return c.json({ existing: summarize(existing) })
+    }
+    if (!readback.refusal && !existingAttachment && options.sourceFiles && readback.source !== 'selection') {
+      await Promise.all(
+        files.map(async (staged) => {
+          if (staged.lastModified === null) return
+          const stagedPath = path.join(dir, staged.name)
+          const sha256 = await sha256File(stagedPath).catch(() => null)
+          if (!sha256) return
+          staged.sha256 = sha256
+          const located = await options
+            .sourceFiles!.locate({
+              name: staged.originalName ?? staged.name,
+              size: staged.size,
+              lastModified: staged.lastModified,
+              sha256,
+            })
+            .catch((): LocateSourceResult => ({}))
+          if (located.source) staged.source = located.source
+          else if (located.ambiguousSources?.length) staged.ambiguousSources = located.ambiguousSources
+        }),
+      )
     }
     const job: ImportJob = {
       id,
@@ -737,6 +894,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       job.linked = []
     }
     job.linkError = null
+    if (!job.sourceTrash?.trashed.length) job.sourceTrash = undefined
     job.error = null
     job.line = 'Starting…'
     record.events = record.events.filter((e) => e.type === 'listen' || e.type === 'opening' || e.type === 'calendar')
@@ -774,6 +932,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               ? { file: outcome.file, ...(outcome.files ? { files: outcome.files } : {}) }
               : null
             await saveLinks(record)
+            await trashCopiedSources(record, true)
             const action = record.job.fields?.appendTo ? 'Added to conversation' : 'Filed'
             record.job.line = outcome.file ? `${action} · ${path.basename(outcome.file).replace(/\.md$/, '')}` : action
             record.job.stage = null
@@ -784,6 +943,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
             await withLinks(record.job.id, async () => {
               record.job.result = { file: outcome.file!, ...(outcome.files ? { files: outcome.files } : {}) }
               await saveLinks(record)
+              await trashCopiedSources(record, false)
             })
           }
           record.job.error = outcome.message
@@ -885,6 +1045,37 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     } catch (error) {
       return c.json({ message: (error as Error).message }, 409)
     }
+  })
+
+  app.post('/:id/restore-source', async (c) => {
+    const origin = c.req.header('Origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ message: 'Restore files from the Sky app.' }, 403)
+    await loaded
+    const record = store.get(c.req.param('id'))
+    if (!record) return notFound(c)
+    const state = record.job.sourceTrash
+    if (!state || state.trashed.length === 0 || state.restored || !options.sourceFiles)
+      return c.json({ message: 'There is no trashed source file to put back.' }, 409)
+    const remaining: TrashedSourceFile[] = []
+    const problems: string[] = []
+    for (const item of state.trashed) {
+      const outcome = await options.sourceFiles.restore(item.from, item.to)
+      if (outcome !== 'ok') {
+        remaining.push(item)
+        problems.push(`${item.name} has moved on and could not be put back in ${item.where}.`)
+      }
+    }
+    if (problems.length > 0) {
+      record.job.sourceTrash = { ...state, trashed: remaining, restored: remaining.length === 0 }
+      await store.persist(record.job)
+      store.emit(record, { type: 'source-trash', sourceTrash: record.job.sourceTrash })
+      return c.json({ message: problems.join(' '), job: summarize(record.job) }, 409)
+    }
+    record.job.sourceTrash = { ...state, restored: true }
+    await store.persist(record.job)
+    store.emit(record, { type: 'source-trash', sourceTrash: record.job.sourceTrash })
+    return c.json({ job: summarize(record.job) })
   })
 
   app.post('/:id/remove', async (c) => {
