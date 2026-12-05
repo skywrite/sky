@@ -30,12 +30,10 @@ import {
   driveImageUrl,
   exportFileBytes,
   extractChartIds,
-  fetchThumbnailPng,
   getDocTabTexts,
   getElementAnchor,
   getFile,
   getPresentationOutline,
-  getSlideThumbnail,
   getSpreadsheetOutline,
   getValues,
   presentationUrl,
@@ -71,6 +69,15 @@ import {
 import { suggestDocsEdit } from './browserSuggestions.ts'
 import { applyCreationStyle } from './createDocStyle.ts'
 import { DocumentCopies } from './documentCopies.ts'
+import {
+  SLIDE_REVIEW_CONCURRENCY,
+  inspectListProblem,
+  mapConcurrent,
+  renderSlide,
+  reviewSlide,
+  reviewSlidesAfterWrite,
+} from './slideReview.ts'
+import type { SlideReview } from './slideReview.ts'
 import { svgToPng, validateSvgSource } from './svgToPng.ts'
 
 export interface MissionFile {
@@ -86,6 +93,7 @@ type RestyleInput = RestyleSpec & { fileId: string }
 type ReadFileInput = WorkspaceReadRequest & { includeOutline?: boolean }
 type DocReadBack = 'content' | 'contentAndOutline'
 type DocBatchInput = { fileId: string; requests: Array<Record<string, unknown>>; readBack?: DocReadBack }
+type SlidesBatchInput = { presentationId: string; requests: Array<Record<string, unknown>>; inspect?: string[] }
 
 /** What the mission touched — drives the notebook artifact and the command result. */
 export interface MissionState {
@@ -249,6 +257,24 @@ export function createAgentTools(deps: {
     } catch (err) {
       return toolError(err)
     }
+  }
+
+  /** The slides a write just changed, looked at together; the feed says how they came out. */
+  const reviewSlides = async (presentationId: string, slideObjectIds: string[]): Promise<SlideReview[]> => {
+    const reviews = await reviewSlidesAfterWrite({
+      client,
+      model: missionModel,
+      presentationId,
+      slideObjectIds,
+      instruction: critiquePrompt,
+    })
+    const clean = reviews.filter((review) => 'critique' in review && review.critique === 'OK').length
+    const unseen = reviews.filter((review) => 'notReviewed' in review).length
+    const flagged = reviews.length - clean - unseen
+    log(
+      `Looked at ${reviews.length} slide(s): ${clean} OK${flagged ? `, ${flagged} with issues` : ''}${unseen ? `, ${unseen} not reviewed` : ''}`,
+    )
+    return reviews
   }
 
   const tools = {
@@ -566,8 +592,8 @@ export function createAgentTools(deps: {
 
     batch_update_slides: {
       description:
-        'Apply Google Slides API batchUpdate requests (createSlide, createShape, insertText, updateTextStyle, ...). Assign your own objectIds in createSlide/createShape so later requests can target them without re-inspection.',
-      inputSchema: jsonSchema<{ presentationId: string; requests: Array<Record<string, unknown>> }>({
+        'Apply Google Slides API batchUpdate requests (createSlide, createShape, insertText, updateTextStyle, ...). Assign your own objectIds in createSlide/createShape so later requests can target them without re-inspection. Pass inspect with slide objectIds to have those slides rendered and reviewed for layout defects once the write has landed: they are all looked at at the same time and each review comes back in this result, so no inspect_slide_visually call follows a write.',
+      inputSchema: jsonSchema<SlidesBatchInput>({
         type: 'object',
         properties: {
           presentationId: { type: 'string' },
@@ -576,33 +602,36 @@ export function createAgentTools(deps: {
             items: { type: 'object' },
             description: 'Slides API request objects, one kind-key each',
           },
+          inspect: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Slide objectIds to render and review after this batch applies — every slide on the batch that completes the deck, then only the slides a fix touched',
+          },
         },
         required: ['presentationId', 'requests'],
       }),
-      execute: async ({
-        presentationId,
-        requests,
-      }: {
-        presentationId: string
-        requests: Array<Record<string, unknown>>
-      }) => {
-        const problem = validateSlidesRequests(requests)
+      execute: async ({ presentationId, requests, inspect }: SlidesBatchInput) => {
+        const problem = validateSlidesRequests(requests) ?? inspectListProblem(inspect)
         if (problem) return `Error: ${problem}`
+        let applied: number
         try {
-          const applied = await batchUpdateSlides(client, presentationId, requests)
+          applied = await batchUpdateSlides(client, presentationId, requests)
           const file = await getFile(client, presentationId)
           track(state, 'updated', file)
           log(`Applied ${applied} update(s) to "${file.name}"`)
-          return { applied }
         } catch (err) {
           return toolError(err)
         }
+        const slideObjectIds = [...new Set(inspect ?? [])]
+        if (slideObjectIds.length === 0) return { applied }
+        return { applied, reviews: await reviewSlides(presentationId, slideObjectIds) }
       },
     },
 
     inspect_slide_visually: {
       description:
-        'Render one slide to an image and look at it. Without purpose: strict layout-defect QA (overflow, overlap, cramped spacing, misalignment) — use this while building. With purpose: answers that instruction instead (describe an image, holistic feedback, any visual question from the mission).',
+        'Render one slide to an image and look at it. Without purpose: strict layout-defect QA (overflow, overlap, cramped spacing, misalignment) — after a write, pass inspect to batch_update_slides instead of calling this. With purpose: answers that instruction instead (describe an image, holistic feedback, any visual question from the mission).',
       inputSchema: jsonSchema<{ presentationId: string; slideObjectId: string; purpose?: string }>({
         type: 'object',
         properties: {
@@ -625,24 +654,16 @@ export function createAgentTools(deps: {
         purpose?: string
       }) => {
         try {
-          const thumbnail = await getSlideThumbnail(client, presentationId, slideObjectId)
-          const png = await fetchThumbnailPng(thumbnail.contentUrl)
           const instruction = purpose?.trim()
             ? `You are shown one rendered slide from a presentation.\n\n${purpose.trim()}`
             : critiquePrompt
-          const { text } = await generateText({
-            ...missionModel,
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'file', data: png, mediaType: 'image/png' },
-                  { type: 'text', text: instruction },
-                ],
-              },
-            ],
+          const critique = await reviewSlide({
+            client,
+            model: missionModel,
+            presentationId,
+            slideObjectId,
+            instruction,
           })
-          const critique = text.trim()
           log(
             purpose?.trim()
               ? `Looked at slide ${slideObjectId}`
@@ -674,11 +695,9 @@ export function createAgentTools(deps: {
           const outline = await getPresentationOutline(client, presentationId)
           const slides = outline.slides.slice(0, 12)
           if (slides.length === 0) return 'Error: the presentation has no slides'
-          const images: Uint8Array[] = []
-          for (const slide of slides) {
-            const thumbnail = await getSlideThumbnail(client, presentationId, slide.objectId)
-            images.push(await fetchThumbnailPng(thumbnail.contentUrl))
-          }
+          const images = await mapConcurrent(slides, SLIDE_REVIEW_CONCURRENCY, (slide) =>
+            renderSlide(client, presentationId, slide.objectId),
+          )
           const instruction = purpose?.trim()
             ? `You are shown the slides of one presentation, numbered in order.\n\n${purpose.trim()}`
             : deckCritiquePrompt

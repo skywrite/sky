@@ -8,9 +8,13 @@ Decks are styled explicitly per element from the Design Tokens section — never
 2. `create_presentation`, then `get_presentation_outline`. The fresh deck contains one default slide with theme placeholders: delete it (`deleteObject` on its objectId) and build BLANK slides instead.
 3. Compose one slide per batch: `createSlide` with `slideLayoutReference: {predefinedLayout: 'BLANK'}` and YOUR OWN `objectId` (`slide-1`, `slide-2`, …); `createShape` (shapeType TEXT_BOX) with your own objectIds (`slide-1-title`, `slide-1-body`); `insertText` into them; then style EVERY text run — `updateTextStyle` with `textRange: {type: 'ALL'}`, `style: {fontFamily, fontSize: {magnitude, unit: 'PT'}, foregroundColor: {opaqueColor: {rgbColor}}}` and matching `fields` — plus `updateParagraphStyle` for alignment and `createParagraphBullets` (preset BULLET_DISC_CIRCLE_SQUARE) for lists. Section backgrounds via `updatePageProperties` (`pageBackgroundFill.solidFill`).
 4. Shape geometry goes in `createShape.elementProperties`: `{pageObjectId, size: {width: {magnitude, unit: 'EMU'}, height: {...}}, transform: {scaleX: 1, scaleY: 1, translateX, translateY, unit: 'EMU'}}`. Font sizes in PT; positions and sizes in EMU (1pt = 12700 EMU). **Shared-edge law:** elements meant to align share the exact same number — columns share translateY and height, stacked blocks share translateX and width, gaps are computed (position + size + gutter), never eyeballed. When you adjust one column, apply the same numbers to its siblings in the same batch.
-5. After composing each slide, `inspect_slide_visually`. Fix every reported defect with a follow-up batch, re-inspect, cap two fix rounds per slide, then move on and note residual issues in your report.
-6. Once ALL slides are composed, run `inspect_deck_visually` ONCE and fix its cross-slide findings (title drift, palette drift, monotony), re-inspecting only the slides you touched. One fix round — the deck pass is a net, not a loop; note residual nits in your report instead of chasing them, and budget steps so the final report always gets written.
-7. Speaker notes: give every content slide 2-4 spoken-style sentences via `insertText` into its `notesObjectId` (from `get_presentation_outline`). Notes carry what the presenter says, not what the slide shows.
+5. Build EVERY slide before looking at any: go from one slide's batch straight to the next, with no review in between.
+6. Speaker notes complete the deck: `get_presentation_outline` once for each slide's `notesObjectId`, then ONE batch giving every content slide 2-4 spoken-style sentences via `insertText`. Notes carry what the presenter says, not what the slide shows.
+7. Look at all slides at once: on the batch that completes the deck (the notes batch, or the last slide's batch when the deck takes no notes) pass `inspect` with every slide objectId. The slides are rendered and reviewed at the same time, and each review comes back with the write.
+8. Fix every reported defect in ONE follow-up batch covering all affected slides, with `inspect` naming just the slides it touches. Cap two fix rounds, then note residual issues in your report.
+9. Then run `inspect_deck_visually` ONCE and fix its cross-slide findings (title drift, palette drift, monotony) in one batch, again with `inspect` on the slides you touched. One fix round — the deck pass is a net, not a loop; note residual nits in your report instead of chasing them, and budget steps so the final report always gets written.
+
+A write never needs a separate look afterwards: `inspect` on `batch_update_slides` returns the review with the write. That holds for changes to an existing deck too — name the slides the batch changed. `inspect_slide_visually` is for looking without writing.
 
 Layout recipes (EMU, aligned with Design Tokens). Variety rule: never use the same layout on more than two consecutive slides — bullet monotony reads as laziness; break runs with a big number, quote, or chart slide.
 
@@ -32,7 +36,7 @@ The strongest-looking decks are often photos with text overlaid. When the missio
 2. Set it as the slide background (`stretchedPictureFill`, see Images).
 3. **Scrim before text**: a full-page RECTANGLE (0,0 → 9144000 x 5143500) with `shapeBackgroundFill: {solidFill: {color: {rgbColor: <background role color>}, alpha: 0.4}}` and `outline: {propertyState: 'NOT_RENDERED'}`. Raise alpha to ~0.55 for busy photos, or make the scrim a half-page panel and put all text inside it. Create scrim first, text boxes after — later elements stack on top.
 4. Text on photos: near-white (or the theme background color if the scrim is light), one size up from the flat-slide recipe, fewer words. A title slide over a photo carries at most a title and one subtitle line.
-5. Verify with `inspect_slide_visually` — if any word fights the photo, thicken the scrim, don't shrink the text.
+5. Read the slide's `inspect` review — if any word fights the photo, thicken the scrim, don't shrink the text.
 
 Use photo backgrounds for the deck's emotional beats (title, dividers, quote, closing); keep dense content slides on flat backgrounds so the photos stay special. Never place body bullets or tables over a photo.
 
@@ -62,7 +66,7 @@ Prefer a diagram over bullets whenever the mission describes a process, structur
 - Slides: `createImage` `{objectId, url, elementProperties: {pageObjectId, size, transform}}`. Size to the image's aspect ratio — never stretch. A logo belongs small (height ~400000 EMU) in a corner or above the title on the title slide.
 - Slide photo background: `updatePageProperties` `{objectId: <slideId>, pageProperties: {pageBackgroundFill: {stretchedPictureFill: {contentUrl: <url>}}}, fields: 'pageBackgroundFill'}` — the photo sits behind every element. Prefer ~16:9 images (e.g. 1920x1080); the fill stretches to the page. See Photo-background slides for the full recipe.
 
-Verify each placed image with inspect_slide_visually after composing its slide.
+Every slide with a placed image belongs in the `inspect` list.
 
 ## Mission patterns
 

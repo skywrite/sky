@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-11-22
+updated: 2026-12-02
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -83,6 +83,7 @@ Changing any constant means re-checking the ordering:
 | 60s warm-browser idle (`WARM_IDLE_MS`) | `#lib/google/browserSession.ts` | a parked browser → closed, owned tab or profile lease released |
 | 90s stream idle × 3 (`STREAM_IDLE_MS`) | `#shared/ai/llm/anthropicProvider.ts` → `idleGuardFetch.ts` | a wedged model request → invisible in-place retry (pre-response) or a fast stream error (mid-body) |
 | 120s lock wait (`LOCK_WAIT_MS`) | `#lib/google/browserSession.ts` → `#lib/browser/signIn/profile.ts` | another process's turn → `BrowserProfileError`, not a silent queue |
+| 120s review budget (`SLIDE_REVIEW_BUDGET_MS`) | `lib/slideReview.ts` | slow slide reviews after a write → those slides reported as not looked at, the write's result intact |
 | 150s flow deadline (`FLOW_DEADLINE_MS`) | `#lib/google/browserSession.ts` | a wedged page operation → browser closed under it, queue advances |
 | 180s tool timer (`TOOL_TIMEOUT_MS`) | `lib/tools.ts` | any hung tool → an error string the agent routes around |
 | 360s stream watchdog (`STREAM_STALL_MS`) | `mod.ts` | a truly dead stream → mission aborted with a files-touched report |
@@ -92,6 +93,9 @@ Invariants behind the ordering:
 - **flow deadline < tool timer** — a wedged browser flow surfaces as one
   failed tool call, and the closed browser frees the queue; before this,
   one wedge made every queued browser call time out in turn.
+- **review budget < tool timer** — a slide write and its reviews answer as
+  one tool call. Were the timer to fire with the write already landed, its
+  message would invite the agent to send the write again.
 - **tool timer < watchdog** — every tool call answers within its window, so
   watchdog-level silence can only mean the model stream itself.
 - **idle guard total (≈270s) < watchdog** — the transport gives up, retries,
@@ -152,6 +156,23 @@ missions can opt out with `stylePreset: "none"`. A style failure returns the
 already-created file and an incomplete-style warning so recovery cannot
 mistake it for a failed creation and make a duplicate. The preset does not
 replace the final visual review or apply automatically to existing files.
+
+## Slides are looked at with the write
+
+A deck is written first and looked at afterwards.
+`batch_update_slides` takes an optional `inspect` list of slide ids.
+Once the write has landed, those slides are rendered and reviewed a few at a time (`lib/slideReview.ts`),
+and every review returns in the write's own result.
+The prompt builds every slide, names all of them on the batch that completes the deck,
+and names only the touched slides on each fix.
+
+The reviewer, its prompt and its fresh context per slide are unchanged; only when it runs changed.
+A slide that cannot be rendered, or is not reached within the review budget, says so beside the other reviews.
+The write has landed by then, so its result never reads as a failure and never invites a resend.
+`inspect_slide_visually` stays for looking without writing.
+
+A look that needs its own model turn costs a step and a replay of the conversation for nothing but the request
+([2026-12-02](2026-12-02-slides-are-looked-at-with-the-write.md)).
 
 ## Every mission says how long
 
