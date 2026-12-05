@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-10-27
+updated: 2026-12-05
 ---
 
 # The week page
@@ -50,12 +50,15 @@ Sunday's End is one step back.
   goal carries a chip with what the latest check-in said about it — done,
   on track, at risk, no motion, dropped — matched by the words the two
   share, since the entry compresses each goal to a phrase; a goal the entry
-  never named gets no chip. A week without a plan says so.
+  never named gets no chip. A week without a written plan, this one or one
+  still ahead, offers to plan it: see [Planning the week](#planning-the-week).
   A short intention captured for this week goes straight into `## Goals`
   under `### To do`, without needing a workstream or a category decision.
   Capture creates a minimal plan when one is missing and preserves an
   existing plan. Retry receipts keep the original target week; an invisible
   per-capture marker in the plan prevents duplicates after an interrupted save.
+  A file that holds only such lines is not a written plan yet: the block shows
+  the lines and still offers to plan the week around them.
 - **Check-in.** The latest entry of `checkins.md`: the grade and its
   verdict line, the suggested edits, and the way into the file.
 - **For next week**, **Scheduled**, **Next** — on a week still ahead only.
@@ -85,12 +88,49 @@ be waiting for it in the standing files at the top of `time/`:
 
 The × on any of these lines is the person's hand: the line leaves, and a
 list it leaves empty leaves with it. Nothing else empties the queue —
-week:plan reads it and drafts from it. Planning itself stays in the terminal
-for now (`sky week:plan 37`); the page says so in one line.
+planning reads it and proposes from it. A week is planned from its own page,
+or in the terminal with `sky week:plan 37`.
 
 Day start and task moves create individual days when needed. `week:plan`
 creates its own directory without preparing the days. The lifecycle is
 described in the [day commands](../../../../commands/all/day/docs/README.md#day-files-are-created-as-needed).
+
+## Planning the week
+
+The Plan block of a week with no written plan carries one button, and the plan is made in a dialog over the page.
+The terminal's `week:plan` asks the person to type their list first and orders it for them.
+The dialog turns that around: Sky reads the notebook and proposes the week, and the person ticks what stays.
+Typing is only for adding a line of their own or giving Sky a direction.
+The file that comes out is the same week.md, in the same shape, so the check-in, the weekly summary and the terminal
+command read it unchanged.
+
+Three steps, in the Most important dialog's frame:
+
+1. **Priorities.** The standing order, started from the last plan that exists rather than only the week before, since
+   weeks go by unplanned. Each line says whether it was kept or is new, with one reason. Lines Sky left out stay one
+   tap away.
+2. **Goals.** Candidates by Professional and Personal, each with two or three words on why it is on the list and one
+   sentence of reason. Sky ticks what has to happen this week and leaves the rest for the person to tick. A direction
+   reruns the proposal for the goals only; the order and every typed line stay.
+3. **Review.** The plan as a document in the app's own editor, from `## Summary` on. The week heading and the dates
+   are written by code, so they are not on screen to be broken.
+
+The model's part is three stateless steps, in `lib/weekPlan/ai.ts`; the page holds every choice in between, and the
+browser keeps the draft until the plan is saved, so the dialog can be closed, or the service restarted, mid-plan.
+
+- **Propose** reads what `week:plan` reads, plus the open decisions and those still in force.
+- **Compose** sees only the chosen lines. Priorities and ticked goals pass into the plan exactly as chosen, assembled
+  by code; the model writes the summary and tidies the wording of lines the person typed. It has no notebook to add
+  from, so what was ticked is what is saved.
+- **Revise** applies one requested change to the plan under review, and is refused when the answer no longer has
+  the plan's two lists.
+
+All three run on the reasoning role with its effort turned down to medium.
+The proposal can read a large amount of notebook context. Medium effort reduces the wait during interactive planning.
+
+Saving creates week.md and never replaces a written plan: a second plan for the same week is refused with a link to
+the first. The same save sent twice is one save. Quick additions already in the file are kept under the goals, and
+the save takes the lock those additions take.
 
 ## Weekly check-ins
 
@@ -112,11 +152,18 @@ All under `/week/_api`, mounted when the service has a notebook.
 | `POST /:id/queue` | `{text, category, day?}` → Week-Next, or the schedule file under the day |
 | `POST /:id/queue/remove` | `{file, list, raw, occurrence?, revision?}` → the selected complete block leaves |
 | `POST /:id/queue/promote` | `{file, list, raw}` → the line moves from its list into Week-Next |
+| `POST /:id/plan/propose` | `{direction?, priorities?}` → Sky's proposal, what it read, and the week the order came from |
+| `POST /:id/plan/compose` | `{priorities, goals, direction?}` → `{plan: {summaryLine, body}}` from exactly those lines |
+| `POST /:id/plan/revise` | `{plan, feedback}` → the plan with the requested change |
+| `POST /:id/plan/save` | `{plan}` → week.md is written; answers the fresh view, or 409 when a plan is already written |
+
+The three model steps stream their progress when the page asks for an event stream.
 
 A command that fails answers 502 with its message; without a command host
 the two command routes answer 501. `mod.ts` holds the view and the
 routes, `plan.ts` and `checkins.ts` the two file readers, `queue.ts` the
-standing files, `createWeekHost.ts` the in-process command runs. Tests run
+standing files, `planning.ts` the planning routes and the save, `createWeekHost.ts`
+the in-process command runs and the planner. Tests run
 against a temp notebook with a scripted clock and scripted commands.
 
 Narrative: [2026-09-04 — the week page](2026-09-04-the-week-page.md).

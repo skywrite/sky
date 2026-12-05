@@ -1,18 +1,21 @@
 import { Button } from '@mantine/core'
-import { Fragment, type KeyboardEvent, useCallback, useEffect, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { Block, clock, Cross } from '../day/day.tsx'
 import { SunIcon } from '../day/dayStart.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
+import { monthDay, rangeLabel, shortDate } from './dates.ts'
+import { PlanDialog } from './PlanDialog.tsx'
 import { WeekSummary } from './WeekSummary.tsx'
 
 /**
  * The week is a page. Its column is the seven days and what state each is
  * in — the one waiting to be started carries the page's primary button, a
  * past day without a summary offers Review — then the plan against the latest
- * check-in, and, for a week still ahead, what is already waiting for it:
- * the queue, the dated items, the backlog. Every button writes through the
- * week routes and the page renders the view that comes back.
+ * check-in, or the way to plan a week that has none, and, for a week still
+ * ahead, what is already waiting for it: the queue, the dated items, the
+ * backlog. Every button writes through the week routes and the page renders
+ * the view that comes back.
  */
 
 // -----------------------------------------------------------------------------
@@ -85,6 +88,8 @@ export interface WeekData {
   days: WeekDay[]
   plan: {
     path: string
+    /** False while the file holds only quick additions: the week can still be planned */
+    written: boolean
     summary: string | null
     priorities: string[]
     goals: Array<{ category: string; text: string; done: boolean; raw: string; status: GoalStatus | null }>
@@ -147,45 +152,6 @@ export function useWeek(id: string | null): {
 // -----------------------------------------------------------------------------
 // Words for dates
 // -----------------------------------------------------------------------------
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-]
-
-function parts(ymd: string): { year: number; month: number; day: number } {
-  const [year, month, day] = ymd.split('-').map(Number)
-  return { year, month, day }
-}
-
-/** `September 7` */
-function monthDay(ymd: string): string {
-  const { month, day } = parts(ymd)
-  return `${MONTHS[month - 1]} ${day}`
-}
-
-/** `Sep 7` */
-function shortDate(ymd: string): string {
-  const { month, day } = parts(ymd)
-  return `${MONTHS[month - 1].slice(0, 3)} ${day}`
-}
-
-/** `August 31 – September 6`, or `September 7 – 13` inside one month */
-function rangeLabel(start: string, end: string): string {
-  const a = parts(start)
-  const b = parts(end)
-  return a.month === b.month ? `${MONTHS[a.month - 1]} ${a.day} – ${b.day}` : `${monthDay(start)} – ${monthDay(end)}`
-}
 
 function weekdayOf(ymd: string): string {
   return new PlainDate(ymd).dayLong
@@ -289,7 +255,7 @@ function DaysBlock({
 }
 
 /** The plan: priorities, then goals by category, each with the latest check-in's word on it. */
-function PlanBlock({ plan }: { plan: NonNullable<WeekData['plan']> }) {
+function PlanBlock({ plan, children }: { plan: NonNullable<WeekData['plan']>; children?: ReactNode }) {
   const done = plan.goals.filter((g) => g.done || g.status?.status === 'done').length
   const categories: string[] = []
   for (const goal of plan.goals) if (!categories.includes(goal.category)) categories.push(goal.category)
@@ -334,6 +300,7 @@ function PlanBlock({ plan }: { plan: NonNullable<WeekData['plan']> }) {
             ))}
         </Fragment>
       ))}
+      {children}
     </Block>
   )
 }
@@ -646,6 +613,17 @@ export function WeekMain({
   }
 
   const title = view ? `Week ${view.number} · ${rangeLabel(view.start, view.end)}` : 'Week'
+  /** The way to plan the week, while it has no written plan and has not passed. */
+  const planning = view && (view.current || view.future) && !view.plan?.written && (
+    <PlanDialog
+      key={view.id}
+      week={view}
+      onSaved={(next) => {
+        setView(next)
+        onChanged?.()
+      }}
+    />
+  )
   return (
     <div className="sky-main sky-week">
       <header className="sky-head">
@@ -689,13 +667,10 @@ export function WeekMain({
           {view?.queue && <QueueBlock queue={view.queue} days={view.days} actions={actions} />}
           {view?.queue && <ScheduledBlock scheduled={view.queue.scheduled} actions={actions} />}
           {view?.queue && <NextBlock next={view.queue.next} actions={actions} />}
-          {view?.plan && <PlanBlock plan={view.plan} />}
-          {view && !view.plan && (view.current || view.future) && (
+          {view?.plan && <PlanBlock plan={view.plan}>{planning}</PlanBlock>}
+          {view && !view.plan && planning && (
             <Block head="Plan" mini="not written yet">
-              <div className="sky-wempty">
-                No plan yet. The week is planned in the terminal for now
-                {view.queue ? '; everything above is what the planning draws from.' : '.'}
-              </div>
+              {planning}
             </Block>
           )}
           {view?.checkins && <CheckinBlock checkins={view.checkins} />}

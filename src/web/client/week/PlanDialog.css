@@ -1,0 +1,547 @@
+/* Planning the week. The dialog's frame, footer and activity block are the Most important
+   dialog's (day/dayMostImportant.css); what is here is the plan's own: its steps, its lines,
+   and the document it becomes. */
+
+/* A long list must not squeeze the dialog's title row. */
+.sky-wplan-modal .sky-dialog-header {
+  flex-shrink: 0;
+}
+
+.sky-wplan-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sky-wplan-path {
+  display: flex;
+  gap: 2px;
+  margin-right: -6px;
+}
+
+.sky-wplan-path button {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 5px 13px;
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.sky-wplan-path button:disabled {
+  color: var(--sky-dim);
+  cursor: default;
+}
+
+.sky-wplan-path button[aria-current='step'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-weight: 600;
+}
+
+.sky-wplan-path button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+/* The question each step asks, and the one line under it. */
+.sky-wplan-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.sky-wplan-ask h2 {
+  margin: 0;
+  font-size: 1.3em;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+}
+
+.sky-wplan-ask p {
+  margin: 0;
+  max-width: 54ch;
+  color: var(--sky-dim);
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+/* A row is a line of the plan: its mark in a column of its own, the words beside it, and under
+   them where the line came from. Priorities and goals share it, and the week page draws the
+   saved plan on the same columns. */
+.sky-wplan-priorities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sky-wplan-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  padding: 11px 0;
+}
+
+/* Rows arrive once, while their list is new. Afterwards nothing animates them, so a row can be
+   moved in the page, or held under the pointer, without its arrival getting in the way. */
+[data-entering] > .sky-wplan-row {
+  animation: sky-wplan-in 260ms ease-out backwards;
+  animation-delay: calc(min(var(--sky-wplan-order, 0), 8) * 32ms);
+}
+
+.sky-wplan-row .sky-num {
+  width: auto;
+  padding-left: 6px;
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+/* A priority is sorted by dragging it. Its number is the grip, with the dots under it; with a
+   mouse the row's words lift it too. */
+.sky-wplan-priority {
+  margin: 0 -12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+}
+
+.sky-wplan-grip {
+  appearance: none;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: -6px 0 -6px -6px;
+  padding: 6px 0 6px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+
+.sky-wplan-grip:disabled {
+  cursor: default;
+}
+
+.sky-wplan-grip svg {
+  margin-left: 1px;
+  color: var(--sky-dim);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sky-wplan-priority:hover .sky-wplan-grip svg,
+.sky-wplan-grip:focus-visible svg,
+.sky-wplan-priority[data-lifted] .sky-wplan-grip svg {
+  opacity: 0.85;
+}
+
+.sky-wplan-grip:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: -2px;
+}
+
+.sky-wplan-priorities[data-sorting] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sky-wplan-priorities[data-sorting] .sky-wplan-row {
+  transition: transform 170ms ease;
+}
+
+.sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted] {
+  z-index: 2;
+  background: var(--sky-dialog-bg);
+  box-shadow:
+    0 10px 30px rgba(28, 35, 43, 0.16),
+    0 0 0 1px var(--sky-border-soft);
+  transition: box-shadow 170ms ease;
+}
+
+.sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
+  transition:
+    transform 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.sky-wplan-priorities[data-sorting] .sky-wplan-grip,
+.sky-wplan-priorities[data-sorting] .sky-wplan-text {
+  cursor: grabbing;
+}
+
+.sky-wplan-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sky-wplan-text {
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--sky-text);
+  overflow-wrap: anywhere;
+}
+
+.sky-wplan-why {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+}
+
+.sky-wplan-why b {
+  font-weight: 550;
+  color: var(--sky-text-2);
+}
+
+/* A priority's words are typed over in place. */
+.sky-wplan-text[contenteditable] {
+  border-radius: 5px;
+  outline: none;
+  cursor: text;
+}
+
+.sky-wplan-text[contenteditable]:hover {
+  background: var(--sky-action-quiet-hover);
+  box-shadow: 0 0 0 4px var(--sky-action-quiet-hover);
+}
+
+.sky-wplan-text[contenteditable]:focus {
+  background: var(--sky-accent-soft);
+  box-shadow: 0 0 0 4px var(--sky-accent-soft);
+}
+
+/* What acts on one line sits right after its last word. */
+.sky-wplan-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 10px;
+  vertical-align: -5px;
+}
+
+.sky-wplan-tools button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: color-mix(in srgb, var(--sky-dim) 70%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sky-wplan-tools button:hover {
+  color: var(--sky-text);
+  background: var(--sky-hover);
+}
+
+.sky-wplan-tools button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+
+/* A goal is picked with the whole row. */
+.sky-wplan-goal {
+  margin: 0 -12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.sky-wplan-goal:hover {
+  background: var(--sky-action-quiet-hover);
+}
+
+.sky-wplan-goal input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sky-wplan-box {
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: transparent;
+  box-shadow: inset 0 0 0 1.6px color-mix(in srgb, var(--sky-dim) 60%, transparent);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.sky-wplan-goal[data-picked='true'] .sky-wplan-box {
+  background: var(--sky-action-primary);
+  box-shadow: none;
+  color: var(--sky-action-primary-text);
+}
+
+.sky-wplan-goal input:focus-visible + .sky-wplan-box {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+
+.sky-wplan-goal[data-picked='false'] .sky-wplan-text,
+.sky-wplan-goal[data-picked='false'] .sky-wplan-why b {
+  color: var(--sky-dim);
+}
+
+.sky-wplan-group .sky-igroup {
+  padding-top: 6px;
+}
+
+/* Typing lives behind one quiet line at the end of each list. */
+.sky-wplan-add {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 4px 0 2px;
+}
+
+.sky-wplan-add > span {
+  padding-left: 4px;
+  color: var(--sky-accent);
+  font-size: 17px;
+}
+
+.sky-wplan-add input {
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  padding: 7px 0 6px;
+  font: inherit;
+  font-size: 18px;
+  color: var(--sky-text);
+  outline: none;
+}
+
+.sky-wplan-add input::placeholder {
+  color: var(--sky-accent);
+  opacity: 1;
+}
+
+.sky-wplan-add input:focus {
+  border-bottom-color: var(--sky-accent);
+}
+
+.sky-wplan-add input:focus::placeholder {
+  color: var(--sky-dim);
+}
+
+/* What a fold opens onto. The fold's own flex gap does not reach its content in every browser. */
+.sky-wplan-fold {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.sky-wplan-fold > .mantine-Textarea-root {
+  align-self: stretch;
+}
+
+.sky-wplan-out {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+.sky-wplan-out .sky-mv {
+  margin-left: 12px;
+}
+
+.sky-wplan-rethought {
+  margin: 0;
+  font-size: 15px;
+  color: var(--sky-accent);
+}
+
+.sky-wplan-read {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--sky-dim);
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+.sky-wplan-empty {
+  margin: 0;
+  color: var(--sky-dim);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.sky-wplan-tally {
+  color: var(--sky-dim);
+  font-size: 15px;
+}
+
+.sky-wplan-over {
+  padding-inline: 0;
+  color: var(--sky-dim);
+  font-size: 0.85em;
+}
+
+.sky-wplan-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 4px 0 8px;
+}
+
+.sky-wplan-skeleton {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+}
+
+/* The last step is the file itself, typed in like any document. */
+.sky-wplan-document.sky-wysiwyg {
+  min-height: 120px;
+  padding: 0;
+  font-size: var(--sky-content-font-size);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+/* Its headings name the plan's sections; they sit quiet, like the week page's group labels. */
+.sky-wplan-document :is(h2, h3, p[data-looks-like='h2'], p[data-looks-like='h3']) {
+  margin: 0 0 0.3em;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: var(--sky-text-2);
+}
+
+.sky-wplan-document > * + :is(h2, p[data-looks-like='h2']) {
+  margin-top: 1.5em;
+}
+
+.sky-wplan-document > * + :is(h3, p[data-looks-like='h3']) {
+  margin-top: 1em;
+}
+
+/* A line's reason sits under it, quieter than the line. */
+.sky-wplan-document li > :is(ul, ol) {
+  margin: 2px 0 6px;
+  padding-left: 0;
+  list-style: none;
+}
+
+.sky-wplan-document li li {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+}
+
+.sky-wplan-document > :first-child {
+  margin-top: 0;
+}
+
+.sky-wplan-document > :last-child {
+  margin-bottom: 0;
+}
+
+.sky-wplan-document[contenteditable='false'] {
+  opacity: 0.75;
+}
+
+/* The week page's Plan block before there is a plan. */
+.sky-wplan-invite {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 4px 0 6px;
+}
+
+.sky-wplan-invite p {
+  margin: 0;
+  max-width: 50ch;
+  font-size: 18px;
+  color: var(--sky-text-2);
+}
+
+.sky-block .sky-goal + .sky-wplan-invite {
+  padding-top: 18px;
+}
+
+@keyframes sky-wplan-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A finger has no hover: the grip shows wherever it can be used. */
+@media (pointer: coarse) {
+  .sky-wplan-grip svg {
+    opacity: 0.7;
+  }
+}
+
+@media (max-width: 900px) {
+  .sky-wplan-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+
+  .sky-wplan-add {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+  }
+
+  .sky-wplan-tally,
+  .sky-wplan-over {
+    order: -1;
+  }
+
+  .sky-wplan-over {
+    align-self: flex-start;
+    min-height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-entering] > .sky-wplan-row {
+    animation: none;
+  }
+
+  .sky-wplan-priorities[data-sorting] .sky-wplan-row,
+  .sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
+    transition: none;
+  }
+
+  .sky-wplan-box {
+    transition: none;
+  }
+}
