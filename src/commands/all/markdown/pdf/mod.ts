@@ -7,7 +7,7 @@ import { DIR_OUTPUT } from '#config'
 import { readTextFile } from '#shared/fs/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 
-const THEMES_DIR = new URL('./themes', import.meta.url).pathname
+const THEMES_DIR = new URL('../../../../lib/markdownPdf/themes', import.meta.url).pathname
 const AVAILABLE_THEMES = ['github', 'gothic', 'newsprint', 'night', 'pixyll', 'whitey'] as const
 type Theme = (typeof AVAILABLE_THEMES)[number]
 

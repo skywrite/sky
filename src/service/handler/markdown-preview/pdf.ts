@@ -6,7 +6,7 @@ import { readTextFile } from '#shared/fs/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import type { MarkdownPreviewTheme } from './types.ts'
 
-const THEMES_DIR = new URL('../../../commands/all/markdown/pdf/themes', import.meta.url).pathname
+const THEMES_DIR = new URL('../../../lib/markdownPdf/themes', import.meta.url).pathname
 const BRAVE_EXECUTABLE = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'
 
 export async function exportMarkdownPreviewPdf(filePath: string, theme: MarkdownPreviewTheme): Promise<string> {
