@@ -59,18 +59,13 @@ export interface DecisionCommands {
   update(input: DecisionUpdate): Promise<{ text: string; edited: boolean }>
   /** The made call takes the place of an open decision's file, and keeps the day it came up */
   settle(input: DecisionSettle): Promise<{ name: string; file: string }>
-  /** `day:items:add`: a to-do for a day, or a reminder that surfaces on a later one */
-  addItem(input: {
-    task: string
-    list: 'todos' | 'reminders'
-    when: string
-    category: 'Personal' | 'Professional'
-  }): Promise<void>
+  /** `day:items:add`: a to-do on a day, among the to-dos of the decision's category */
+  addItem(input: { task: string; when: string; category: 'Personal' | 'Professional' }): Promise<void>
 }
 
 /**
  * Each write is the one the terminal and chat make: `decisions:create` for a
- * new decision, `day:items:add` for a to-do or a reminder, both run in-process.
+ * new decision, `day:items:add` for a to-do, both run in-process.
  *
  * Settling an open decision has no command to run. `decisions:decide` asks
  * for the decision at a terminal prompt, so the wizard goes through the same
@@ -119,8 +114,13 @@ export function createDecisionCommands(
       })
       return { name, file: written.file }
     },
-    async addItem({ task, list, when, category }) {
-      const result = await createTasks().run('day:items:add', { task, list, category, when: new PlainDate(when) })
+    async addItem({ task, when, category }) {
+      const result = await createTasks().run('day:items:add', {
+        task,
+        list: 'todos',
+        category,
+        when: new PlainDate(when),
+      })
       if (result.status !== 'success') throw new Error(result.message ?? 'The item was not added.')
     },
   }

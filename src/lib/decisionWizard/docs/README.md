@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-11-28
+updated: 2026-12-01
 ---
 
 # The decision wizard
@@ -18,6 +18,8 @@ Sky thinks the decision through once, and the page then asks one question per st
 ## Think once, then ask
 
 One request to the reasoning role, at the highest effort the model offers, writes the whole plan (`think.ts`).
+One short question to the decision model follows it, for the category:
+see [Personal or Professional](#personal-or-professional).
 No step makes a model call after that, which is why every step is instant.
 Only an option, a want or a wording the person types in sends Sky back to think.
 
@@ -35,6 +37,16 @@ Nearly all of the wait is the model reasoning before it writes, not the reading 
 `screens.ts` works the steps out from the two, so a step with nothing to ask is left out.
 `record.ts` builds the record from the two, and both the page's preview and the server's save call it.
 What is shown is what is saved; do not build the record in two places.
+
+## Personal or Professional
+
+A decision's category decides which side of the day its day line, its first step and its look-back to-dos go to.
+Sky's pick comes from the decision model once the plan is written (`category.ts`).
+It is judged on the person's own words and the plan's situation,
+by the same judge that sorts day items, messages and chats.
+The plan's prompt gives the reasoning model no rule for the category,
+so the `category` it returns is only the stand-in for when the decision model cannot answer.
+The record screen starts on Sky's pick, and what the person chooses there is what is saved.
 
 ## A decision typed in at the call
 
@@ -80,7 +92,12 @@ Everything that does write goes through a command or the write core:
 - A new decision: `decisions:create`.
 - An open decision being settled: the write core's `settles`.
   `decisions:decide` asks at a terminal prompt, so it cannot be run from the page.
-- A check kept as a to-do, and a reminder on each day chosen to look back: `day:items:add`.
+- A check kept as a to-do, and a to-do on each day chosen to look back: `day:items:add`.
+  A look-back is a to-do and not a reminder, because a to-do has the decision's category.
+  It goes to that category's to-dos, or to that category's schedule when the day is more than a week out,
+  and it stays on its day once checked.
+  Reminders are one list with no category, so a far-off one waits in the personal schedule,
+  and a checked one is deleted.
 
 ## A run is Sky's working state
 
@@ -169,6 +186,6 @@ When the call is saved the run ends, so the plan and the answers are kept beside
 ## Not here yet
 
 - Asking how the checks came out when a decision saved as open is picked up.
-- Looking back: the reminder only reminds; nothing walks the person through what they expected against what happened.
+- Looking back: the to-do only asks; nothing walks the person through what they expected against what happened.
 - Ending or retiring a decision in force from its page: no command ends one yet.
 - Decisions that wait on each other.

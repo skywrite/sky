@@ -365,13 +365,11 @@ test('decision wizard: "check first" saves an open decision, and finishing later
         [
           {
             task: 'Email Sam Rivera and Priya Shah about July',
-            list: 'todos',
             when: '2030-06-18',
             category: 'Professional',
           },
           {
             task: 'Ask Jane whether she wants to lead the team',
-            list: 'todos',
             when: '2030-06-18',
             category: 'Professional',
           },
@@ -450,7 +448,7 @@ test('decision wizard: "check first" saves an open decision, and finishing later
     const made = await readFile(path.join(f.root, 'decisions', madeFile), 'utf8')
     assert({
       given: 'the call made later, and marked as staying in force',
-      should: 'put the made decision in place of the open one, with reminders to look back, and end the run',
+      should: 'put the made decision in place of the open one, with to-dos to look back, and end the run',
       actual: [
         [saved.name === opened.name, saved.open, saved.inForce, saved.look],
         f.filed.map(([id, name]) => [id === run.id, name === opened.name]),
@@ -472,13 +470,11 @@ test('decision wizard: "check first" saves an open decision, and finishing later
         [
           {
             task: 'Look back on “Who leads sales through the October launch”: did it go the way you expected?',
-            list: 'reminders',
             when: '2030-09-01',
             category: 'Professional',
           },
           {
             task: 'Look back on “Who leads sales through the October launch”: did it go the way you expected?',
-            list: 'reminders',
             when: '2030-12-31',
             category: 'Professional',
           },
@@ -538,8 +534,9 @@ test('decision wizard: a decision already made is filed on the day it was made',
     await f.wizard.progress(run.id, { answers, step: 'record' })
     const saved = await f.wizard.save(run.id)
     assert({
-      given: 'a rule made in March and written down in June, with one reminder that cannot be set',
-      should: 'date it in March, keep it in force, set the reminder that can be set, and say which could not',
+      given: 'a rule made in March and written down in June, with one day to look back that is not a day',
+      should:
+        'date it in March, keep it in force, add the to-do to look back that can be added, and say which could not',
       actual: [
         saved.when,
         saved.inForce,
@@ -554,7 +551,7 @@ test('decision wizard: a decision already made is filed on the day it was made',
         '2030-03-12',
         true,
         ['2030-09-30'],
-        ['The reminder for someday was not set: That is not a day.'],
+        ['The to-do to look back on someday was not added: That is not a day.'],
         '2030-03-12',
         ['goals/Learn-Spanish'],
         'Tell the hiring managers about the rule.',

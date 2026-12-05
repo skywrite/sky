@@ -726,7 +726,7 @@ export function DecidingStep(props: DecidingStepProps) {
           onPick={(band) => set({ sure: band as Band })}
         />
         <h3 className="sky-wizard-ask">When should Sky ask how it went?</h3>
-        <p className="sky-wizard-note">A reminder appears on your day page that day.</p>
+        <p className="sky-wizard-note">A to-do appears on your day page that day.</p>
         <Chips
           label="When to look back"
           labels={labels}

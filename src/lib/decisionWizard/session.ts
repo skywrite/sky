@@ -80,7 +80,7 @@ export interface WizardSaved {
   inForce: boolean
   /** The day it is dated, when that is not today */
   when: string | null
-  /** The days a reminder to look back was set for */
+  /** The days a to-do to look back was added on */
   look: string[]
   /** The to-dos added to today */
   todos: string[]

@@ -29,8 +29,8 @@ import { FutureError, type FutureWeighing } from './types.ts'
  * A run is Sky's working state, kept as one JSON file in the state folder. A
  * decision being made is also written to the notebook as an open decision
  * once the person moves past the first step, and rewritten at each step.
- * Saving at the end settles it, and adds the to-dos they asked for and a
- * reminder on each day they chose to look back. A decision already made is
+ * Saving at the end settles it, and adds the to-dos they asked for and one
+ * on each day they chose to look back. A decision already made is
  * written once, when it is saved.
  *
  * Thinking takes minutes, so it runs in the background and the page reads the
@@ -564,7 +564,7 @@ export class DecisionWizard {
       const todo = checks[at]?.todo
       if (!todo) continue
       try {
-        await this.options.commands.addItem({ task: todo, list: 'todos', when: today, category: record.category })
+        await this.options.commands.addItem({ task: todo, when: today, category: record.category })
         todos.push(todo)
       } catch (error) {
         warnings.push(`“${todo}” was not added to today’s to-dos: ${said(error)}`)
@@ -580,7 +580,7 @@ export class DecisionWizard {
 
   /**
    * Save the decision as made. A run that was saved as open settles that open
-   * decision; any other run writes a new one. A reminder goes on each day the
+   * decision; any other run writes a new one. A to-do goes on each day the
    * person chose to look back.
    */
   async save(id: string): Promise<WizardSaved> {
@@ -629,15 +629,16 @@ export class DecisionWizard {
     const look: string[] = []
     for (const day of record.look) {
       try {
+        // A to-do, not a reminder: it goes with the decision's category to that category's to-dos and schedule,
+        // and it stays on its day once checked. Reminders are one list with no category, and a checked one is gone.
         await this.options.commands.addItem({
           task: `Look back on “${record.title}”: did it go the way you expected?`,
-          list: 'reminders',
           when: day,
           category: record.category,
         })
         look.push(day)
       } catch (error) {
-        warnings.push(`The reminder for ${day} was not set: ${said(error)}`)
+        warnings.push(`The to-do to look back on ${day} was not added: ${said(error)}`)
       }
     }
     // The run ends here. What was weighed stays with the decision, so its page can still show it.

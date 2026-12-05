@@ -59,7 +59,7 @@ function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; 
             )}
             {saved.look.length ? (
               <p>
-                A reminder to look back appears on your day page on {listed(saved.look, today)}. It asks whether it went
+                A to-do to look back appears on your day page on {listed(saved.look, today)}. It asks whether it went
                 the way you expected.
               </p>
             ) : (

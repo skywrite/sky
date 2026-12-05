@@ -63,3 +63,54 @@ test('Future saves a decision by running decisions:create itself, with the field
     await rm(temp, { recursive: true, force: true })
   }
 })
+
+test('Future adds a look-back as a to-do of the decision’s own category, near or far', async () => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'future-decisions-test-'))
+  try {
+    // Config is resolved on import, so a child process isolates the notebook.
+    const result = await runCommand(
+      'bun',
+      [
+        '--eval',
+        `
+      import { strict as check } from 'node:assert'
+      import { readFile } from 'node:fs/promises'
+      import * as path from 'node:path'
+      import * as config from '#config'
+      import dayFile from '#shared/nbfs/dayFile.ts'
+      import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+      const { createDecisionCommands } = await import('#service/handler/future/decisionCommands.ts')
+      const commands = createDecisionCommands(config, {}, { enrich: false })
+      const ask = (title) => 'Look back on “' + title + '”: did it go the way you expected?'
+      const far = PlainDate.today().addDays(60).ymd
+      const soon = PlainDate.today().addDays(3)
+
+      await commands.addItem({ task: ask('Ship the Atlas beta'), when: far, category: 'Professional' })
+      await commands.addItem({ task: ask('Run a 5k'), when: far, category: 'Personal' })
+      const work = await readFile(config.FILE_SCHEDULE_PROFESSIONAL, 'utf8')
+      const home = await readFile(config.FILE_SCHEDULE_PERSONAL, 'utf8')
+      // The line ends at the task: a to-do needs no note saying which list it returns to.
+      check.ok(work.includes('## ' + far + '\\n- ' + ask('Ship the Atlas beta') + '\\n'), work)
+      check.ok(home.includes('## ' + far + '\\n- ' + ask('Run a 5k') + '\\n'), home)
+      check.ok(!work.includes('Run a 5k') && !home.includes('Atlas'), work + home)
+
+      await commands.addItem({ task: ask('Move the launch'), when: soon.ymd, category: 'Professional' })
+      await commands.addItem({ task: ask('Hire a coach'), when: soon.ymd, category: 'Personal' })
+      const day = await readFile(path.join(config.DIR_TIME, dayFile(soon)), 'utf8')
+      check.ok(day.includes('## Professional Todos\\n- ' + ask('Move the launch') + '\\n'), day)
+      check.ok(day.includes('## Personal Todos\\n- ' + ask('Hire a coach') + '\\n'), day)
+    `,
+      ],
+      { env: { SKY_DIR: path.join(temp, 'notebook'), SKY_DATA_DIR: path.join(temp, 'user-data') } },
+    )
+    assert({
+      given: 'look-backs for a work decision and a personal one, two months out and three days out',
+      should:
+        'add each as a to-do of its own category: in that category’s schedule when far off, with nothing after the task, and on the day itself when near',
+      actual: result.success || result.stderr,
+      expected: true,
+    })
+  } finally {
+    await rm(temp, { recursive: true, force: true })
+  }
+})

@@ -682,7 +682,6 @@ test(
           [
             {
               task: 'Ask Jane whether she wants to lead the team',
-              list: 'todos',
               when: '2030-06-18',
               category: 'Professional',
             },
@@ -822,7 +821,7 @@ test(
       assert({
         given: 'the call saved',
         should:
-          'show the record as it is saved, put the made decision in force in place of the open one, set a reminder for each day to look back, and end the run',
+          'show the record as it is saved, put the made decision in force in place of the open one, add a to-do for each day to look back, and end the run',
         actual: [
           preview.includes(
             'The call Promote Jane Doe to lead sales. Sky would have chosen “Bring in a part-time sales lead for six months”.',
@@ -841,7 +840,7 @@ test(
             '\nfirstStep: Tell the sales team the plan.\n',
           ].map((part) => made?.text.includes(part)),
           firstSteps,
-          f.items.slice(1).map((item) => [item.list, item.when, item.task]),
+          f.items.slice(1).map((item) => [item.category, item.when, item.task]),
           report.decisions
             .filter((decision) => decision.title === 'Who leads sales through the October launch')
             .map((decision) => decision.state),
@@ -851,7 +850,7 @@ test(
         expected: [
           true,
           'It is on your Decisions list under In force, dated today.',
-          'What happens next Added to today’s to-dos: Tell the sales team the plan. Checking it off marks the decision as actioned. A reminder to look back appears on your day page on Sep 1 and Dec 31. It asks whether it went the way you expected.',
+          'What happens next Added to today’s to-dos: Tell the sales team the plan. Checking it off marks the decision as actioned. A to-do to look back appears on your day page on Sep 1 and Dec 31. It asks whether it went the way you expected.',
           true,
           [true, true, true, true, true, true, true, true],
           [
@@ -862,12 +861,12 @@ test(
           ],
           [
             [
-              'reminders',
+              'Professional',
               '2030-09-01',
               'Look back on “Who leads sales through the October launch”: did it go the way you expected?',
             ],
             [
-              'reminders',
+              'Professional',
               '2030-12-31',
               'Look back on “Who leads sales through the October launch”: did it go the way you expected?',
             ],
@@ -1147,7 +1146,6 @@ test(
           [
             {
               task: 'Look back on “Who leads sales through the October launch”: did it go the way you expected?',
-              list: 'reminders',
               when: '2030-09-01',
               category: 'Personal',
             },
@@ -1222,7 +1220,6 @@ test(
           },
           {
             task: 'Look back on “No senior hires before the Series B closes”: did it go the way you expected?',
-            list: 'reminders',
             when: '2030-09-30',
             category: 'Professional',
           },

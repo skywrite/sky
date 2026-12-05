@@ -125,13 +125,13 @@ export async function futureFixture({
     streaks: await StreakStore.build(path.join(root, 'streaks')),
   }
   // The decision commands, stood in for: the writes go through the same write core the real
-  // commands use, into this notebook, and each to-do or reminder asked for is kept to look at.
+  // commands use, into this notebook, and each to-do asked for is kept to look at.
   const created: DecisionCreate[] = []
   /** Each open decision settled as made, as the wizard asked for it */
   const made: Array<Omit<DecisionSettle, 'file'>> = []
   /** Each rewrite of an open decision's file, by the title it was written with */
   const updated: string[] = []
-  const items: Array<{ task: string; list: string; when: string; category: string }> = []
+  const items: Array<{ task: string; when: string; category: string }> = []
   const dirs = { decisionsDir: path.join(root, 'decisions'), timeDir: path.join(root, 'time') }
   const at = (day: string) => new ZonedDateTime(new PlainDateTime('08:15', day), 'America/Chicago')
   const commands: DecisionCommands = {

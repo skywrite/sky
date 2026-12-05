@@ -24,6 +24,7 @@ import { renderPromptFile, type RenderInput } from '#shared/prompts/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { withCategory } from './category.ts'
 import type { DecidingPlan, Find, WizardPlan } from './plan.ts'
 import type { ReadCounts, ThinkStage } from './session.ts'
 import {
@@ -45,7 +46,9 @@ import {
  * Sky's thinking for the decision wizard. A decision is thought through once,
  * on the reasoning model at the most effort it offers, and the wizard then
  * walks the person through the result without another model call. Only an
- * option or a want the person types in sends Sky back to think.
+ * option or a want the person types in sends Sky back to think. Whether the
+ * decision is Personal or Professional is asked of the decision model once
+ * the plan is written (`category.ts`).
  *
  * These are model calls with no notebook writes, so they are plain functions
  * the Future handler calls, like the Most Important suggestions. They are not
@@ -241,7 +244,8 @@ export function createDecisionThinking(tasks: () => CommandService): DecisionThi
           )
       // What a later addition is worked out against: the same notes this plan rested on.
       const evidence = [related.notebookContext, recent.text].filter(Boolean).join('\n\n')
-      return { plan, read, related: evidence }
+      // Personal or Professional is the decision model's call, as it is for day items; the plan's own pick is the stand-in.
+      return { plan: await withCategory(plan, { statement, why }), read, related: evidence }
     },
 
     async addOption({ plan, title, text, related }) {
