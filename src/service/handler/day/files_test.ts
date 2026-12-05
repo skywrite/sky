@@ -145,6 +145,40 @@ test({ name: 'day files - a located file moves off the desktop into the day, and
   })
 })
 
+test({ name: 'day files - locates and moves a Desktop file whose macOS POSIX name contains a colon' }, async () => {
+  const w = await world()
+  const original = await fileOn(w.desktop, '2026-03-05_Jane:Alex.txt', 'twelve bytes')
+  const look = (await (
+    await w.app.request(`/${YMD}/files/locate`, json(facts('2026-03-05_Jane:Alex.txt', 12)))
+  ).json()) as LocateAnswer
+  const moved = await w.app.request(
+    `/${YMD}/files/move`,
+    json({ token: look.token, path: look.match?.path, name: '2026-03-05_Jane:Alex.txt' }),
+  )
+  const body = (await moved.json()) as { file: { name: string }; moveId: string }
+  const landed = path.join(w.dayDir, '2026-03-05_Jane-Alex.txt')
+  const movedState = [moved.status, body.file.name, await exists(original), await exists(landed)]
+  const undone = await w.app.request(`/${YMD}/files/undo`, json({ moveId: body.moveId }))
+  assert({
+    given: 'a Desktop file with a colon in its POSIX name (Finder slash)',
+    should: 'locate it, move it into the day under a safe sanitized filename, and put it back on undo',
+    actual: {
+      locatedPath: look.match?.path,
+      movedState,
+      undoneStatus: undone.status,
+      restoredOriginal: await exists(original),
+      landedRemoved: !(await exists(landed)),
+    },
+    expected: {
+      locatedPath: original,
+      movedState: [200, '2026-03-05_Jane-Alex.txt', false, true],
+      undoneStatus: 200,
+      restoredOriginal: true,
+      landedRemoved: true,
+    },
+  })
+})
+
 test({ name: 'day files - only a located file moves' }, async () => {
   const w = await world()
   const original = await fileOn(w.desktop, 'report.pdf', 'twelve bytes')

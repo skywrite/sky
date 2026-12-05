@@ -7,7 +7,7 @@ import dayFile from '#shared/nbfs/dayFile.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { dispatchFileDrop, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
-import { readAudio, readDocument, readIMessageAudio, readTranscript } from './import/readback.ts'
+import { readAudio, readDocument, readIMessageAudio, readText, readTranscript } from './import/readback.ts'
 import { startArgs } from './import/startArgs.ts'
 
 const DAY = new PlainDate('2026-01-27')
@@ -59,6 +59,7 @@ test(
             if (name.endsWith('.caf')) return readIMessageAudio(size, 32)
             if (name.endsWith('.m4a')) return readAudio(size, 95)
             if (name.endsWith('.vtt')) return readTranscript(await readFile(filePath, 'utf8'), name)
+            if (name.endsWith('.txt')) return readText(await readFile(filePath, 'utf8'), name)
             return readDocument(name)
           },
           suggestWhen: () => '2026-01-27 10:00',
@@ -166,6 +167,11 @@ test(
         const vttPath = path.join(downloads, 'atlas-sync.vtt')
         await writeFile(vttPath, VTT)
         const vttMtime = Math.floor((await stat(vttPath)).mtimeMs)
+
+        const colonTxtText = '00:00:01 Jane Doe: Morning.\n00:03:20 Alex Chen: Let us review Atlas.\n'
+        const colonTxtPath = path.join(downloads, '2026-01-27_Jane:Alex.txt')
+        await writeFile(colonTxtPath, colonTxtText)
+        const colonTxtMtime = Math.floor((await stat(colonTxtPath)).mtimeMs)
 
         await page.setViewportSize({ width: 1400, height: 1000 })
         await page.goto(`${origin}/${DAY}`)
@@ -276,6 +282,29 @@ test(
         )
         const vttKeptInDownloads = await exists(vttPath)
 
+        // 4b. Plain-text meeting transcript with a macOS POSIX colon (Finder slash) in its filename:
+        // checkbox appears checked by default, trashes after copying, and Put back restores it.
+        await page.goto(`${origin}/${DAY}`)
+        await page.waitForSelector('.sky-day .sky-col')
+        await dispatchFileDrop(page, '.sky-day .sky-col', {
+          name: '2026-01-27_Jane:Alex.txt',
+          type: 'text/plain',
+          text: colonTxtText,
+          lastModified: colonTxtMtime,
+        })
+        await dialog.getByText('New meeting from a text file', { exact: true }).waitFor()
+        const colonCheckbox = dialog.getByRole('checkbox', { name: /Move original file to Trash after copying/ })
+        await colonCheckbox.waitFor()
+        const colonDefaultChecked = await colonCheckbox.isChecked()
+        await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+        await dialog.waitFor({ state: 'detached' })
+        await page.getByText('Moved “2026-01-27_Jane:Alex.txt” from Downloads to Trash.').waitFor({ timeout: 10000 })
+        const colonGoneAfterImport = !(await exists(colonTxtPath))
+        const colonInTrash = (await readdir(trash)).includes('2026-01-27_Jane:Alex.txt')
+        await page.getByRole('button', { name: 'Put back', exact: true }).click()
+        await page.getByText('Put “2026-01-27_Jane:Alex.txt” back in Downloads.').waitFor()
+        const colonRestored = await exists(colonTxtPath)
+
         // 5. "Create note" on an existing attachment from the day's Files page never offers to trash Downloads.
         const keptText = '%PDF-1.4 already kept attachment'
         await writeFile(path.join(downloads, 'kept-brief.pdf'), keptText)
@@ -316,6 +345,10 @@ test(
             cafInTrash,
             vttDefaultChecked,
             vttKeptInDownloads,
+            colonDefaultChecked,
+            colonGoneAfterImport,
+            colonInTrash,
+            colonRestored,
             checkboxOnExistingAttachment,
             errors,
           },
@@ -337,6 +370,10 @@ test(
             cafInTrash: true,
             vttDefaultChecked: true,
             vttKeptInDownloads: true,
+            colonDefaultChecked: true,
+            colonGoneAfterImport: true,
+            colonInTrash: true,
+            colonRestored: true,
             checkboxOnExistingAttachment: 0,
             errors: [],
           },

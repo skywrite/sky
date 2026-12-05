@@ -228,11 +228,24 @@ export function defaultSearchDirs(): string[] {
   return [path.join(home, 'Desktop'), path.join(home, 'Downloads')]
 }
 
-/** A name the routes accept: exactly what `safeAttachmentName` would keep, so no path ever hides in it. */
+/** A name the routes accept for stored attachments: exactly what `safeAttachmentName` would keep, so no path ever hides in it. */
 export function cleanName(name: unknown): string | null {
   if (typeof name !== 'string') return null
   const trimmed = name.trim()
   return trimmed.length > 0 && safeAttachmentName(trimmed) === trimmed && trimmed !== 'file' ? trimmed : null
+}
+
+/**
+ * A local filename as a browser drop reports it: a single path segment with no
+ * slashes, NUL, or control characters. Unlike `cleanName`, this allows
+ * characters valid in POSIX names on macOS — notably `:`, which Finder displays
+ * as `/` in filenames like `2026-01-27_Alice/Bob.txt`.
+ */
+export function sourceFileName(name: unknown): string | null {
+  if (typeof name !== 'string') return null
+  if (name.length === 0 || name === '.' || name === '..') return null
+  if (name.includes('/') || name.includes('\\') || /[\u0000-\u001f\u007f]/.test(name)) return null
+  return path.basename(name) === name ? name : null
 }
 
 /**
@@ -250,7 +263,7 @@ export function cleanRelativePath(rel: unknown): string | null {
 /** The three facts a drop carries, out of a request body; null when any is missing or malformed. */
 export function factsOf(body: unknown): FileFacts | null {
   const record = body as Record<string, unknown> | null
-  const name = cleanName(record?.name)
+  const name = sourceFileName(record?.name)
   const size = typeof record?.size === 'number' && Number.isInteger(record.size) && record.size > 0 ? record.size : null
   const lastModified =
     typeof record?.lastModified === 'number' && Number.isFinite(record.lastModified) && record.lastModified > 0
@@ -260,10 +273,12 @@ export function factsOf(body: unknown): FileFacts | null {
   return { name, size, lastModified }
 }
 
-/** A move request out of a request body; null without a clean name. */
+/** A move request out of a request body; null without a valid destination name. */
 export function moveRequestOf(body: unknown): MoveRequest | null {
   const record = body as Record<string, unknown> | null
-  const name = cleanName(record?.name)
+  const raw = typeof record?.name === 'string' ? record.name.trim() : ''
+  const sanitized = sourceFileName(raw) ? safeAttachmentName(raw) : null
+  const name = cleanName(raw) ?? (sanitized && sanitized !== 'file' ? sanitized : null)
   if (!name) return null
   return {
     token: typeof record?.token === 'string' ? record.token : '',

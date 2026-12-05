@@ -9,18 +9,18 @@
  * the OS Trash.
  */
 
-import { existsSync, realpathSync } from 'node:fs'
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { type Dirent, existsSync, realpathSync } from 'node:fs'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { sha256File } from '#lib/notebook/attachments.ts'
-import { type FileFacts, type Located, locateFile, matchesFacts } from '#lib/sys/locateFile.ts'
+import { type FileFacts, type Located, locateFile, matchesFacts, whereWord } from '#lib/sys/locateFile.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import {
-  cleanName,
   defaultSearchDirs,
   defaultTrashDir,
   type KeepOptions,
   moveFile,
+  sourceFileName,
   trashFile,
 } from '../attachments/keep.ts'
 import { attachmentCandidates, attachmentDestination } from '../attachments/mod.ts'
@@ -184,6 +184,30 @@ export async function verifyFiledDocuments(markdownBaseDir: string, filedDocs: s
   return true
 }
 
+async function scanSearchDirsByFacts(searchDirs: string[], size: number, lastModified: number): Promise<Located[]> {
+  const homeDir = process.env.HOME ?? ''
+  const found: Located[] = []
+  const seen = new Set<string>()
+  for (const dir of searchDirs) {
+    let entries: Dirent[]
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      const resolved = path.resolve(dir, entry.name)
+      if (seen.has(resolved)) continue
+      seen.add(resolved)
+      if (await matchesFacts(resolved, { name: entry.name, size, lastModified })) {
+        found.push({ path: resolved, where: whereWord(resolved, homeDir) })
+      }
+    }
+  }
+  return found
+}
+
 export function createImportSourceFilesHost(options: CreateImportSourceFilesOptions): ImportSourceFilesHost {
   const searchDirs = options.keep?.searchDirs ?? defaultSearchDirs()
   const spotlight = options.keep?.spotlight ?? process.platform === 'darwin'
@@ -197,19 +221,32 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
 
   return {
     async locate({ name, size, lastModified, sha256 }) {
-      const clean = cleanName(name)
-      if (!clean || !Number.isInteger(size) || size <= 0 || !Number.isFinite(lastModified) || lastModified <= 0) {
+      if (!Number.isInteger(size) || size <= 0 || !Number.isFinite(lastModified) || lastModified <= 0) {
         return {}
       }
-      const facts: FileFacts = { name: clean, size, lastModified: Math.floor(lastModified) }
-      // Check Desktop/Downloads first without spawning Spotlight: a single match there always wins.
-      const quickHits = await locateFile(facts, { searchDirs, spotlight: false })
-      const quickVerified = await filterVerifiedCandidates(quickHits, sha256, excludedDirs)
-      if (quickVerified.length === 1) return { source: quickVerified[0] }
-      if (quickVerified.length > 1) return { ambiguousSources: quickVerified }
-      if (!spotlight) return {}
+      const roundedModified = Math.floor(lastModified)
+      const sourceName = sourceFileName(name)
+      // Check Desktop/Downloads by exact name first without scanning directories or spawning Spotlight.
+      if (sourceName) {
+        const facts: FileFacts = { name: sourceName, size, lastModified: roundedModified }
+        const quickHits = await locateFile(facts, { searchDirs, spotlight: false })
+        const quickVerified = await filterVerifiedCandidates(quickHits, sha256, excludedDirs)
+        if (quickVerified.length === 1) return { source: quickVerified[0] }
+        if (quickVerified.length > 1) return { ambiguousSources: quickVerified }
+      }
 
-      const allHits = await locateFile(facts, { searchDirs: [], spotlight: true })
+      // Fallback inside Desktop/Downloads by size + mtime + SHA-256: survives any browser or macOS filename mangling.
+      const scanHits = await scanSearchDirsByFacts(searchDirs, size, roundedModified)
+      const scanVerified = await filterVerifiedCandidates(scanHits, sha256, excludedDirs)
+      if (scanVerified.length === 1) return { source: scanVerified[0] }
+      if (scanVerified.length > 1) return { ambiguousSources: scanVerified }
+
+      if (!spotlight || !sourceName) return {}
+
+      const allHits = await locateFile(
+        { name: sourceName, size, lastModified: roundedModified },
+        { searchDirs: [], spotlight: true },
+      )
       const verified = await filterVerifiedCandidates(allHits, sha256, excludedDirs)
       if (verified.length === 1) return { source: verified[0] }
       if (verified.length > 1) return { ambiguousSources: verified }
@@ -224,7 +261,7 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
       return verifyFiledDocuments(options.markdownBaseDir, filedDocs)
     },
 
-    async trash({ sourcePath, name, size, lastModified, sha256 }) {
+    async trash({ sourcePath, size, lastModified, sha256 }) {
       const resolved = path.resolve(sourcePath)
       if (excludedDirs.some((dir) => isInsideDir(resolved, dir))) {
         return { ok: false, reason: 'it is already inside Sky’s storage or Trash' }
@@ -237,8 +274,13 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
         return { ok: false, reason: 'the file changed since it was dropped' }
       }
       if (lastModified !== null) {
-        const clean = cleanName(name)
-        if (!clean || !(await matchesFacts(resolved, { name: clean, size, lastModified: Math.floor(lastModified) }))) {
+        if (
+          !(await matchesFacts(resolved, {
+            name: path.basename(resolved),
+            size,
+            lastModified: Math.floor(lastModified),
+          }))
+        ) {
           return { ok: false, reason: 'the file changed since it was dropped' }
         }
       }

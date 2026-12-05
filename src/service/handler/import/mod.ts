@@ -26,7 +26,7 @@ import TagSet from '#shared/models/TagSet/mod.ts'
 import { videoTranscriptPair } from '#shared/models/Video/importFiles.ts'
 import { Instant, instantNow, PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
-import { cleanName } from '../attachments/keep.ts'
+import { sourceFileName } from '../attachments/keep.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { linkValues } from '../links/mod.ts'
 import type { ImportLinksHost } from '../links/types.ts'
@@ -409,7 +409,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       seenPaths.add(resolved)
       targets.push({
         file: staged,
-        displayName: staged.originalName ?? staged.name,
+        displayName: staged.originalName ?? path.basename(chosen.path),
         source: chosen,
         sha256: staged.sha256,
       })
@@ -543,7 +543,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         const lastModified = Number.isFinite(raw) && raw > 0 ? raw : null
         // message:new orders screenshots by their capture times, not upload times.
         if (lastModified !== null) await utimes(filePath, lastModified / 1000, lastModified / 1000)
-        const originalName = cleanName(upload.name)
+        const originalName = sourceFileName(upload.name)
         files.push({
           name,
           size: upload.size,

@@ -4,9 +4,10 @@ import { Hono } from 'hono'
 import { sha256File } from '#lib/notebook/attachments.ts'
 import { exists, makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
+import { sourceFileName } from '../attachments/keep.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from './copiesAttachment.ts'
 import { createImportRoutes, type ImportEvent, type ImportJob, type ImportRoutesOptions } from './mod.ts'
-import { readAudio, readDocument, readIMessageAudio, readSrt, readTranscript, readVideo } from './readback.ts'
+import { readAudio, readDocument, readIMessageAudio, readSrt, readText, readTranscript, readVideo } from './readback.ts'
 import { createImportSourceFilesHost, verifyFiledDocuments } from './sourceFiles.ts'
 
 test('copiesToDayAttachments and canTrashSourceFile match every import door', () => {
@@ -342,6 +343,7 @@ async function createRouteFixture() {
         sourceFiles,
         read: async ({ path: filePath, name, size }) => {
           if (name.endsWith('.vtt')) return readTranscript(await readFile(filePath, 'utf8'), name)
+          if (name.endsWith('.txt')) return readText(await readFile(filePath, 'utf8'), name)
           if (name.endsWith('.srt')) return readSrt(await readFile(filePath, 'utf8'), name)
           if (name.endsWith('.caf')) return readIMessageAudio(size, 45)
           if (name.endsWith('.m4a')) return readAudio(size, 120)
@@ -842,6 +844,128 @@ test('import route handles ambiguous copies, paired video+transcript trashing, a
       pdfDoneState: 'done',
       pdfTrashedCount: 1,
       trashFiles: ['Atlas.mp4', 'Atlas.srt', 'Brief.pdf', 'dup.vtt'],
+    },
+  })
+})
+
+test('sourceFileName allows macOS POSIX colons and rejects path traversal or control chars', () => {
+  assert({
+    given: 'valid POSIX basenames (including colons) and unsafe names',
+    should: 'preserve real basenames while rejecting traversal, slashes, and control characters',
+    actual: {
+      colon: sourceFileName('2026-01-27_Jane:Alex.txt'),
+      comma: sourceFileName('2026-01-27_Jane, Alex.txt'),
+      spaced: sourceFileName(' notes.txt'),
+      slash: sourceFileName('2026-01-27_Jane/Alex.txt'),
+      backslash: sourceFileName('dir\\notes.txt'),
+      dotdot: sourceFileName('..'),
+      nul: sourceFileName('bad\u0000.txt'),
+      newline: sourceFileName('bad\n.txt'),
+      empty: sourceFileName(''),
+    },
+    expected: {
+      colon: '2026-01-27_Jane:Alex.txt',
+      comma: '2026-01-27_Jane, Alex.txt',
+      spaced: ' notes.txt',
+      slash: null,
+      backslash: null,
+      dotdot: null,
+      nul: null,
+      newline: null,
+      empty: null,
+    },
+  })
+})
+
+test('import route locates, trashes, and restores Desktop transcripts with colons and falls back when a browser mangles the name', async () => {
+  const f = await createRouteFixture()
+  const attachDir = path.join(f.userDataDir, 'attachments/2026/01/27')
+  await mkdir(attachDir, { recursive: true })
+
+  const transcriptText = '00:00:01 Jane Doe: Welcome to the Atlas sync.\n00:05:12 Alex Chen: Reviewing Q1 plans.\n'
+  const colonFile = await f.makeFile(f.desktop, '2026-01-27_Jane:Alex.txt', transcriptText)
+  // A same-size, same-mtime decoy with different bytes must never match the fallback scan.
+  const decoyText = '00:00:01 Jane Doe: Welcome to the Other sync.\n00:05:12 Alex Chen: Reviewing Q2 plans.\n'
+  const decoy = await f.makeFile(f.desktop, '2026-01-27_Other.txt', decoyText, colonFile.lastModified)
+
+  const app = f.buildApp(async function* (_job, files) {
+    const rel = 'time/2026/W05/01-27/actions/meetings/0930_Zoom_Jane-Alex.md'
+    await writeFile(path.join(attachDir, '2026-01-27_Zoom_Jane-Alex.txt'), await readFile(files[0]))
+    await writeFile(
+      path.join(f.root, rel),
+      '---\nsummary: Atlas sync\nattachments:\n  - file: 2026-01-27_Zoom_Jane-Alex.txt\n---\n\n# Atlas sync\n',
+    )
+    return { ok: true, file: rel }
+  })
+
+  // 1. Direct upload carrying the real macOS POSIX colon filename.
+  const colonJob = (
+    (await (await app.request('/import', { method: 'POST', body: uploadForm([colonFile]) })).json()) as {
+      job: ImportJob
+    }
+  ).job
+  await postJson(app, `/import/${colonJob.id}/start`, {
+    kind: 'meeting',
+    when: '2026-01-27 09:30',
+    trashSource: true,
+  })
+  await readEvents(
+    await app.request(`/import/${colonJob.id}/events`),
+    (event) => event.type === 'state' && event.state === 'done',
+  )
+  const colonDone = ((await (await app.request(`/import/${colonJob.id}`)).json()) as { job: ImportJob }).job
+  const goneAfterTrash = !(await exists(colonFile.path))
+  const trashNames = await readdir(f.trashDir)
+
+  const restoredRes = await postJson(app, `/import/${colonJob.id}/restore-source`, {})
+  const backOnDesktop = await exists(colonFile.path)
+
+  // 2. Fallback scan: browser sends a mangled filename (e.g. Finder slash) while disk holds the colon filename.
+  const mangledUpload = { ...colonFile, name: '2026-01-27_Jane/Alex.txt' }
+  const mangledJob = (
+    (await (await app.request('/import', { method: 'POST', body: uploadForm([mangledUpload]) })).json()) as {
+      job: ImportJob
+    }
+  ).job
+  await postJson(app, `/import/${mangledJob.id}/start`, {
+    kind: 'meeting',
+    when: '2026-01-27 09:30',
+    trashSource: true,
+  })
+  await readEvents(
+    await app.request(`/import/${mangledJob.id}/events`),
+    (event) => event.type === 'state' && event.state === 'done',
+  )
+  const mangledDone = ((await (await app.request(`/import/${mangledJob.id}`)).json()) as { job: ImportJob }).job
+
+  assert({
+    given: 'a Desktop .txt transcript with a colon in its filename, uploaded directly and with a mangled browser name',
+    should: 'locate by exact POSIX name or size+mtime+SHA-256 fallback, trash to OS Trash, restore, and spare decoys',
+    actual: {
+      colonOriginalName: colonJob.file.originalName,
+      colonLocatedPath: colonJob.file.source?.path,
+      colonTrashed: colonDone.sourceTrash?.trashed.map((item) => [item.name, item.where]),
+      goneAfterTrash,
+      trashNames,
+      restoredStatus: restoredRes.status,
+      backOnDesktop,
+      mangledLocatedPath: mangledJob.file.source?.path,
+      mangledTrashed: mangledDone.sourceTrash?.trashed.map((item) => [item.name, item.where]),
+      goneAfterMangled: !(await exists(colonFile.path)),
+      decoyIntact: await exists(decoy.path),
+    },
+    expected: {
+      colonOriginalName: '2026-01-27_Jane:Alex.txt',
+      colonLocatedPath: path.resolve(colonFile.path),
+      colonTrashed: [['2026-01-27_Jane:Alex.txt', 'Desktop']],
+      goneAfterTrash: true,
+      trashNames: ['2026-01-27_Jane:Alex.txt'],
+      restoredStatus: 200,
+      backOnDesktop: true,
+      mangledLocatedPath: path.resolve(colonFile.path),
+      mangledTrashed: [['2026-01-27_Jane:Alex.txt', 'Desktop']],
+      goneAfterMangled: true,
+      decoyIntact: true,
     },
   })
 })

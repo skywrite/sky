@@ -54,10 +54,11 @@ export function whereWord(filePath: string, homeDir = ''): string {
 async function spotlightHits(name: string): Promise<string[]> {
   const result = await runCommand('mdfind', ['-name', name])
   if (!result.success) return []
+  const normalized = name.normalize('NFC')
   return result.stdout
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && path.basename(line) === name)
+    .filter((line) => line.length > 0 && path.basename(line).normalize('NFC') === normalized)
 }
 
 /**
