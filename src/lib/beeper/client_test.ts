@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { BeeperClient, BeeperError, beeperInfo } from './client.ts'
+import { BEEPER_UNRESPONSIVE, BeeperClient, BeeperError, beeperInfo } from './client.ts'
 
 type Call = { url: string; method: string; body?: string; auth?: string }
 
@@ -102,6 +102,38 @@ test('beeper client - a closed app, a refused token, and a plain failure each re
     should: 'name unavailable, unauthorized, and request failures',
     actual: [kinds, await beeperInfo({ baseUrl: 'http://127.0.0.1:1', fetchFn: closed['options'].fetchFn })],
     expected: [['unavailable:-', 'unauthorized:401', 'request:404', 'request:200'], null],
+  })
+})
+
+test('beeper client - a call the open app never answers reads as unresponsive, not closed', async () => {
+  const silent = new BeeperClient('t', {
+    baseUrl: 'http://127.0.0.1:1',
+    timeoutMs: 20,
+    // Accepts the call and stays quiet until Sky gives up on it.
+    fetchFn: ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)),
+      )) as unknown as typeof fetch,
+  })
+  // Bun ends a silent call on its own after six minutes with this error.
+  const bunLimit = new BeeperClient('t', {
+    baseUrl: 'http://127.0.0.1:1',
+    fetchFn: (() =>
+      Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'))) as unknown as typeof fetch,
+  })
+  const failures = await Promise.all(
+    [silent, bunLimit].map((client) =>
+      client
+        .messages('c1')
+        .then(() => 'ok')
+        .catch((error: unknown) => (error instanceof BeeperError ? `${error.kind}: ${error.message}` : 'other')),
+    ),
+  )
+  assert({
+    given: 'a messages call the app accepts but never answers, and one Bun gives up on',
+    should: 'name both unresponsive, apart from a closed app',
+    actual: failures,
+    expected: [`unresponsive: ${BEEPER_UNRESPONSIVE}`, `unresponsive: ${BEEPER_UNRESPONSIVE}`],
   })
 })
 

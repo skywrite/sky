@@ -5,15 +5,19 @@ import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_ATTACHMENTS, DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_STATE, DIR_TIME, FILE_ABOUT_ME } from '#config'
 import {
+  BEEPER_UNRESPONSIVE,
   BeeperClient,
   BeeperError,
   createFirstContactPitchScreen,
   grantExpired,
   loadBeeperGrant,
+  loadBeeperSyncState,
   notebookSenderNames,
+  restartStuckBeeper,
   syncBeeper,
+  syncRestartingBeeper,
 } from '#lib/beeper/mod.ts'
-import type { BeeperSyncResult } from '#lib/beeper/mod.ts'
+import type { BeeperSyncOptions, BeeperSyncResult } from '#lib/beeper/mod.ts'
 import { openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import probeMedia from '#lib/media/ffmpeg/probeMedia.ts'
 import { notebookMessageDayCategorizer } from '#lib/messageDayCategory.ts'
@@ -71,6 +75,9 @@ export default class BeeperInboxSyncTask extends Command {
       'is filed under that record’s name on every network, whatever the phone calls them.',
       'A voice note is transcribed with the provider chosen under Settings → AI →',
       'Speech & audio → File transcription when Beeper offers no words, so the file carries them.',
+      'When Beeper Desktop is open but stops answering, Sky restarts it and tries again: never while',
+      'it is the app in front, at most once an hour, and after a restart that did not help, not for a day.',
+      'A dry run never restarts it.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky beeper:inbox:sync', 'sky beeper:inbox:sync --days 7', 'sky beeper:inbox:sync --dry-run'],
@@ -86,16 +93,14 @@ export default class BeeperInboxSyncTask extends Command {
     }
     if (!grant) return unavailable('Beeper is not connected. Run: sky beeper:auth')
     if (grantExpired(grant)) return unavailable('The Beeper grant expired. Run: sky beeper:auth')
-    const now = new ZonedDateTime()
     try {
       const people = await PeopleStore.build([DIR_PEOPLE, DIR_PEOPLE_OLD]).catch(() => null)
-      const result = await syncBeeper({
+      const options: Omit<BeeperSyncOptions, 'now'> = {
         client: new BeeperClient(grant.token),
         timeDir: DIR_TIME,
         attachmentsDir: DIR_ATTACHMENTS,
         stateFile: BEEPER_SYNC_STATE,
         stateDir: DIR_STATE,
-        now: Instant.fromEpochMilliseconds(now.epochMilliseconds).toString(),
         timezone: (await fetchNow()).timezone,
         backfillDays: args.days,
         chatLimit: args.limit,
@@ -120,8 +125,17 @@ export default class BeeperInboxSyncTask extends Command {
         },
         duration: async (file) => (await probeMedia(file)).durationSeconds,
         dryRun: args.dryRun,
-        log: (line) => output.log(line),
-      })
+        log: (line: string) => output.log(line),
+      }
+      const sync = () =>
+        syncBeeper({ ...options, now: Instant.fromEpochMilliseconds(new ZonedDateTime().epochMilliseconds).toString() })
+      const result = args.dryRun
+        ? await sync()
+        : await syncRestartingBeeper(sync, async () => {
+            output.log(`${BEEPER_UNRESPONSIVE} Restarting it…`)
+            const state = await loadBeeperSyncState(BEEPER_SYNC_STATE)
+            return restartStuckBeeper({ stateDir: DIR_STATE, lastFinished: state.lastRun?.at })
+          })
       if (result.accountsSkipped.length) output.log(`Left to agent-slack: ${result.accountsSkipped.join(', ')}`)
       if (result.accountsOff.length) output.log(`Switched off in Settings: ${result.accountsOff.join(', ')}`)
       for (const held of result.held) output.log(`Held for a look: ${held.chat} (${held.network})`)

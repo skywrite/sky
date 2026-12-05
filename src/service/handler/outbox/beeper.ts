@@ -24,7 +24,9 @@ export async function beeperOutboxClient(secrets: SecretsProvider): Promise<Beep
 /** A Beeper failure as the page reads it; anything else passes through. */
 export function outboxErrorFromBeeper(error: unknown): unknown {
   if (!(error instanceof BeeperError)) return error
-  return new OutboxError(error.message, error.kind === 'unavailable' ? 503 : error.kind === 'unauthorized' ? 409 : 400)
+  const status =
+    error.kind === 'unavailable' || error.kind === 'unresponsive' ? 503 : error.kind === 'unauthorized' ? 409 : 400
+  return new OutboxError(error.message, status)
 }
 
 const plain = (text: string) => beeperText(text).replace(/\s+/g, ' ').trim()

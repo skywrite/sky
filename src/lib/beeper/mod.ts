@@ -1,7 +1,17 @@
-// Beeper Desktop: the local API, its sign-in, the keychain entry, and the
-// capture that turns its chats into saved messages.
+// Beeper Desktop: the local API, its sign-in, the keychain entry, the
+// capture that turns its chats into saved messages, and the restart for an
+// app that stopped answering.
 
-export { BEEPER_BASE_URL, BEEPER_NOT_RUNNING, BeeperClient, BeeperError, beeperInfo } from './client.ts'
+export {
+  BEEPER_BASE_URL,
+  BEEPER_NOT_RUNNING,
+  BEEPER_UNRESPONSIVE,
+  BeeperClient,
+  BeeperError,
+  beeperInfo,
+} from './client.ts'
+export { BEEPER_RESTARTED, restartStuckBeeper, syncRestartingBeeper } from './restart.ts'
+export type { BeeperAppHost, BeeperRestart } from './restart.ts'
 export type {
   BeeperAccount,
   BeeperAttachment,

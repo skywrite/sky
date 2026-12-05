@@ -1,6 +1,6 @@
 ---
 created: 2026-09-16
-updated: 2026-11-28
+updated: 2026-12-04
 ---
 
 # Beeper — every chat on this Mac, saved as messages
@@ -15,8 +15,9 @@ Optional pitch screening sends conversation evidence to TypeSafe's Jev before ca
 ## The pieces
 
 - `client.ts` — the local API over plain fetch, with zod for the fields Sky
-  reads. `BeeperError` names the three ways a call fails: `unavailable` (the
-  app is closed), `unauthorized` (the grant is gone), `request`.
+  reads. `BeeperError` names the four ways a call fails: `unavailable` (the
+  app is closed), `unresponsive` (it is open but left the call unanswered),
+  `unauthorized` (the grant is gone), `request`.
 - `oauth.ts` — the sign-in. Sky registers itself as a public client on the
   spot (Beeper supports dynamic registration), opens Beeper's own approval
   page, and trades the code for a bearer token over PKCE, with the loopback
@@ -27,6 +28,7 @@ Optional pitch screening sends conversation evidence to TypeSafe's Jev before ca
 - `text.ts` — Matrix HTML folded back into markdown. Plain text passes
   through untouched.
 - `capture.ts` — the sync, below.
+- `restart.ts` — quitting and reopening a Beeper that stopped answering, below.
 - `../macMessages/` — names for the senders Beeper shows by number alone,
   from this Mac's Contacts and Messages; the capture takes it as `names`.
 
@@ -197,6 +199,25 @@ Capture and settings mutations share a process lock, and state files are replace
 A settings change must not be overwritten by an older capture snapshot; previews never write their snapshot back.
 Account discovery reconciles against the latest state under the same lock.
 
+## When Beeper stops answering
+
+Beeper can stay open while one call never gets an answer, and that call used to stall every sync after it
+(the 2026-12-04 note).
+Each call now gives up after 30 seconds, a download after two minutes, and fails as `unresponsive`.
+The sync then restarts Beeper Desktop once and runs again (`restart.ts`).
+The restart sends SIGTERM, then SIGKILL if Beeper still runs 20 seconds later.
+It reopens Beeper with `open -g` and waits for `/v1/info` to answer.
+Beeper brings itself to the front as it starts despite `-g`, so a restart takes the front from the app in use
+(the 2026-12-04 note).
+Beeper installs a waiting update as it quits, so when the first launch comes to nothing, Sky launches it once more.
+
+Sky never restarts Beeper while it is the app in front, and at most once an hour.
+After a restart that did not help, meaning no sync finished since, Sky waits a day before the next one.
+`state/beeper/restart.json` keeps the last restart's instant; the sync state's `lastRun` says whether a sync
+finished after it.
+A dry run never restarts Beeper.
+A sync still stuck after a restart fails with the reason, and the heartbeat logs it as `beeper-sync-failed`.
+
 ## Outbox
 
 Discovery admits a saved message when it carries `chat` and `account`,
@@ -213,7 +234,7 @@ Beeper brings the app forward on the chat.
 
 - Unit: `bun test lib/beeper/` (text, client, sign-in with a real loopback,
   the capture against a scripted Beeper and a temporary notebook, the
-  rules, the hold and the preview); `lib/outbox/sources_test.ts` for
+  rules, the hold, the preview and the restart); `lib/outbox/sources_test.ts` for
   admission and joining; `service/handler/outbox/beeper_test.ts` for
   placement rules; `service/handler/settings/connections_test.ts` for the
   routes.
@@ -225,6 +246,7 @@ Beeper brings the app forward on the chat.
 
 ## Notes
 
+- [2026-12-04 — Beeper stopped answering](2026-12-04-beeper-stopped-answering.md).
 - [2026-10-20 — Beeper pages iMessage only forward](2026-10-20-beeper-pages-imessage-only-forward.md).
 - [2026-10-20 — iMessage names come from the Mac](2026-10-20-imessage-names-come-from-the-mac.md).
 - [2026-09-22 — Each network has a switch](2026-09-22-each-network-has-a-switch.md).

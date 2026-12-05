@@ -10,7 +10,20 @@ export const BEEPER_BASE_URL = 'http://127.0.0.1:23373'
 
 export const BEEPER_NOT_RUNNING = 'Beeper Desktop is not running on this Mac.'
 
-export type BeeperFailure = 'unavailable' | 'unauthorized' | 'request'
+export const BEEPER_UNRESPONSIVE = 'Beeper Desktop is open but stopped answering Sky.'
+
+/**
+ * Beeper answers from its own database in well under a second. A call it
+ * leaves unanswered this long is stuck: without a limit, Bun's fetch waits six
+ * minutes and every sync after it stalls (docs/2026-12-04-beeper-stopped-answering.md).
+ */
+const CALL_TIMEOUT_MS = 30_000
+/** A download waits on the network: Beeper fetches the media before it answers. */
+const DOWNLOAD_TIMEOUT_MS = 120_000
+const INFO_TIMEOUT_MS = 5_000
+
+/** `unavailable`: the app is closed. `unresponsive`: it is open but left a call unanswered. */
+export type BeeperFailure = 'unavailable' | 'unresponsive' | 'unauthorized' | 'request'
 
 export class BeeperError extends Error {
   constructor(
@@ -131,7 +144,7 @@ export const BeeperTokenInfoSchema = z.object({
 
 export type BeeperQuery = Record<string, string | number | boolean | string[] | undefined>
 
-export type BeeperClientOptions = { baseUrl?: string; fetchFn?: typeof fetch }
+export type BeeperClientOptions = { baseUrl?: string; fetchFn?: typeof fetch; timeoutMs?: number }
 
 export type ChatSearch = {
   inbox?: 'primary' | 'low-priority' | 'archive'
@@ -149,7 +162,9 @@ export type ChatSearch = {
 /** Whether Beeper Desktop answers on this Mac, without a token. */
 export async function beeperInfo(options: BeeperClientOptions = {}): Promise<BeeperInfo | null> {
   try {
-    const response = await (options.fetchFn ?? fetch)(new URL('/v1/info', options.baseUrl ?? BEEPER_BASE_URL))
+    const response = await (options.fetchFn ?? fetch)(new URL('/v1/info', options.baseUrl ?? BEEPER_BASE_URL), {
+      signal: AbortSignal.timeout(options.timeoutMs ?? INFO_TIMEOUT_MS),
+    })
     if (!response.ok) return null
     const parsed = BeeperInfoSchema.safeParse(await response.json())
     return parsed.success ? parsed.data : null
@@ -209,7 +224,7 @@ export class BeeperClient {
       z.object({ srcURL: maybe(z.string()), error: maybe(z.string()) }),
       'POST',
       '/v1/assets/download',
-      { json: { url } },
+      { json: { url }, timeoutMs: DOWNLOAD_TIMEOUT_MS },
     )
   }
 
@@ -217,14 +232,16 @@ export class BeeperClient {
     schema: z.ZodType<T>,
     method: string,
     route: string,
-    options: { query?: BeeperQuery; json?: unknown } = {},
+    options: { query?: BeeperQuery; json?: unknown; timeoutMs?: number } = {},
   ): Promise<T> {
     const url = new URL(route, this.baseUrl)
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value === undefined) continue
       for (const one of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(one))
     }
+    const signal = AbortSignal.timeout(options.timeoutMs ?? this.options.timeoutMs ?? CALL_TIMEOUT_MS)
     let response: Response
+    let text: string
     try {
       response = await (this.options.fetchFn ?? fetch)(url, {
         method,
@@ -234,11 +251,15 @@ export class BeeperClient {
           ...(options.json === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
+        signal,
       })
-    } catch {
+      text = await response.text()
+    } catch (error) {
+      // Bun's own limit ends a silent call with the same TimeoutError.
+      if (signal.aborted || (error as { name?: string } | null)?.name === 'TimeoutError')
+        throw new BeeperError(BEEPER_UNRESPONSIVE, 'unresponsive')
       throw new BeeperError(BEEPER_NOT_RUNNING, 'unavailable')
     }
-    const text = await response.text()
     let body: unknown
     try {
       body = text ? JSON.parse(text) : undefined
