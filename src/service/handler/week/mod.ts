@@ -21,6 +21,8 @@ import { emptySchedule } from '#lib/nbfs/scheduledItems.ts'
 import { taskDestination } from '#lib/nbfs/taskDestination.ts'
 import { hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import { isWrittenPlan } from '#lib/weekPlan/document.ts'
+import type { WeekPlanning } from '#lib/weekPlan/types.ts'
 import { exists, readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
@@ -32,6 +34,7 @@ import type { DayCommands } from '../day/mod.ts'
 import { captureWeekGoal, WeekCaptureError } from './capture.ts'
 import { type CheckinGoal, parseCheckins, statusesFor, type WeekCheckins } from './checkins.ts'
 import { parseWeekPlan, type PlanGoal, type WeekPlan } from './plan.ts'
+import { registerPlanRoutes } from './planning.ts'
 import {
   addQueueItem,
   isQueueFile,
@@ -46,6 +49,8 @@ import { type SummarizeWeek, WeekSummaries, WeekSummaryError } from './summary.t
 /** The commands the pages can run; production runs them in-process, tests script them. */
 export interface WeekCommands extends DayCommands {
   summarizeWeek?: SummarizeWeek
+  /** Sky's part of planning a week from its page; without it the page plans nothing. */
+  planning?: WeekPlanning
 }
 
 export interface WeekRoutesOptions {
@@ -100,6 +105,8 @@ export interface PlanGoalView extends PlanGoal {
 export interface WeekPlanView extends Omit<WeekPlan, 'goals'> {
   /** week.md, relative to the notebook root */
   path: string
+  /** False while the file holds only quick additions: the week can still be planned */
+  written: boolean
   goals: PlanGoalView[]
 }
 
@@ -217,11 +224,13 @@ export async function buildWeekView(options: WeekRoutesOptions, id?: string): Pr
     : null
   let plan: WeekPlanView | null = null
   if (await exists(planPath)) {
-    const parsed = parseWeekPlan(await readTextFile(planPath))
+    const md = await readTextFile(planPath)
+    const parsed = parseWeekPlan(md)
     const statuses = statusesFor(parsed.goals, checkins?.latest ?? null)
     plan = {
       ...parsed,
       path: path.relative(options.markdownBaseDir, planPath),
+      written: isWrittenPlan(md),
       goals: parsed.goals.map((goal, i) => ({ ...goal, status: statuses[i] })),
     }
   }
@@ -301,6 +310,16 @@ export function createWeekRoutes(options: WeekRoutesOptions): Hono {
   }
 
   app.get('/', async (c) => c.json(await buildWeekView(options)))
+
+  // Planning the week from the page: Sky proposes, the person chooses, the plan is saved.
+  registerPlanRoutes(app, {
+    markdownBaseDir: options.markdownBaseDir,
+    timeDir: options.timeDir,
+    stateDir: options.captureStateDir,
+    planning: options.commands?.planning,
+    clock: () => readClock(options),
+    view: (id) => buildWeekView(options, id),
+  })
 
   app.post('/capture', async (c) => {
     c.header('Cache-Control', 'no-store')

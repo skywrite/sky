@@ -71,7 +71,13 @@ function withGoal(content: string | undefined, week: Week, today: PlainDate, tex
   return lines.join(newline)
 }
 
-async function safePlanFile(timeDir: string, week: Week): Promise<string> {
+/** Everything that writes a week.md takes this lock: a quick addition, and the plan being saved. */
+export function weekWriteLock(options: { timeDir: string; stateDir?: string }): string {
+  const stateDir = options.stateDir ?? path.join(tmpdir(), `sky-week-capture-${hash(path.resolve(options.timeDir))}`)
+  return path.join(stateDir, 'write.lock')
+}
+
+export async function safePlanFile(timeDir: string, week: Week): Promise<string> {
   const root = path.resolve(timeDir)
   const file = path.resolve(root, weekDir(week.startInYear), 'week.md')
   const relative = path.relative(root, file)
@@ -100,8 +106,9 @@ export async function captureWeekGoal(
   const text = goalText(parsed.data.text)
   const textHash = hash(text)
   const requestHash = hash(parsed.data.requestId)
-  const stateDir = options.stateDir ?? path.join(tmpdir(), `sky-week-capture-${hash(path.resolve(options.timeDir))}`)
-  return withLock(path.join(stateDir, 'write.lock'), async () => {
+  const lock = weekWriteLock(options)
+  const stateDir = path.dirname(lock)
+  return withLock(lock, async () => {
     const receiptFile = path.join(stateDir, `${requestHash}.json`)
     const saved = await readOptional(receiptFile)
     const receipt = saved ? Receipt.parse(JSON.parse(saved)) : undefined
