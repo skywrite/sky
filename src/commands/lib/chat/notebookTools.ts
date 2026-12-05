@@ -23,6 +23,7 @@ import { apiErrorMessage } from '#shared/models/Chat/ChatEngine/turnErrorMessage
 import { researchContext, type ResearchContext } from '#shared/models/Chat/researchContext.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { CalendarSchedulingTurn, type CalendarSchedulingRun } from './calendarScheduling.ts'
+import { pdfDraftModelOutput } from './pdfDrafts.ts'
 
 // -----------------------------------------------------------------------------
 // Discovery
@@ -436,6 +437,7 @@ export async function createNotebookTools(
         const run = () => runToolCommand(tasks, entry, input, { ...options, signal: call?.abortSignal })
         return entry.commandName === 'calendar:schedule' ? calendarTurn.run(input, run) : run()
       },
+      ...(entry.commandName === 'markdown:pdf' ? { toModelOutput: pdfDraftModelOutput } : {}),
     })
   }
 

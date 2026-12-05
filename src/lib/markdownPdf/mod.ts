@@ -17,6 +17,9 @@ import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts
 export const MARKDOWN_PDF_THEMES = ['github', 'gothic', 'newsprint', 'night', 'pixyll', 'whitey'] as const
 export type MarkdownPdfTheme = (typeof MARKDOWN_PDF_THEMES)[number]
 
+/** Where drafts go: Sky's own scratch space, private to the user and cleared by the system. */
+export const MARKDOWN_PDF_DRAFTS_DIR = path.join(tmpdir(), 'sky-pdf-drafts')
+
 const THEMES_DIR = new URL('./themes', import.meta.url).pathname
 
 /** Page breaks: a heading stays with what follows it; rows, pictures, charts, code and quotes stay whole. */

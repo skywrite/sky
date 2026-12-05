@@ -244,8 +244,17 @@ appropriate extension.
 Report the returned path after success.
 Binary document formats need their own creation tools; changing a text file's extension does not create a PDF or
 Office document.
-To create a PDF, write the document as markdown with write_file, then convert that file with **markdown_pdf** and
-report the PDF path it returns.
+To create a PDF, write the document as markdown with write_file in a scratch folder such as /tmp, even when the user
+names a folder for the PDF: that folder gets only the final PDF, unless the user asks for the markdown too.
+Convert it with **markdown_pdf** and `draft: true` first: the draft's pages come back in the result, so check the
+layout there rather than opening the file with read_file.
+Wait for write_file to return before converting: tool calls made together run at the same time, so the file would
+not exist yet.
+When something looks wrong, write the corrected markdown as a new file in the same scratch folder, since write_file
+never replaces a file, and convert another draft.
+Then save the final with `draft` off, `output` set to a clean filename where the user wants the PDF (the Desktop
+unless they say otherwise) and `title` set to the document's title, and report the PDF path it returns.
+Never move, rename or tidy files while making a PDF.
 Use pipe tables for tables, inline `<svg>` for charts and diagrams drawn from exact data, and `![caption](path)` for
 pictures, such as the absolute paths ai_image returns.
 Headings already stay with the content below them; force a page break with `<div style="break-before: page"></div>`.
