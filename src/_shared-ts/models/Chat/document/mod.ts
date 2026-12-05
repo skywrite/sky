@@ -14,7 +14,7 @@ import {
   type SpeakerHeading,
   speakerHeading,
   speakerOf,
-  summaryHeading,
+  SUMMARY_HEADING,
   summaryHeadingOf,
 } from './shape.ts'
 
@@ -28,13 +28,8 @@ export interface ChatTurn {
   content: string
 }
 
-/**
- * The summary a save writes above the conversation. Not the title, which
- * is the frontmatter `summary:`.
- */
+/** The summary a save writes above the conversation. The YAML `summary:` holds the title. */
 export interface ChatSummary {
-  /** The model and effort that wrote it, as its heading names them ("Opus 5.5, High"); null when the heading names none */
-  by: string | null
   text: string
 }
 
@@ -132,7 +127,7 @@ function readTranscript(body: string, userLabel: string): ParsedTranscript {
  *
  * # Topic Summary
  *
- * ## Summary (Opus 5.5, High)
+ * ## Summary
  *
  * What the chat covered.
  *
@@ -153,18 +148,16 @@ function readTranscript(body: string, userLabel: string): ParsedTranscript {
  * speaker headings at H2, no Conversation section — reads as no
  * conversation and reports `legacyShape`; `ai:chat:migrate` converts it.
  *
- * The header names no model: a chat may switch models between turns, and
- * each turn's context-log entry records the `settings` it ran under.
- * Transcripts written before 2026-09-17 carry `provider:` and `model:`
- * lines (the model set when the file was saved); they are read as any
- * other key and never written again.
+ * The context log records each turn's model and effort under `settings`.
+ * Older YAML `provider:` and `model:` fields reflect the selection at save
+ * time. Saving or migrating a transcript removes those fields.
  */
 export default class ChatDocument extends SectionDocument {
   static override yamlKeyOrder = [
     'created',
     'updated',
     'summary',
-    // Older transcripts only — kept in place when such a file is rewritten, never written anew.
+    // Ordering for legacy frontmatter read from existing transcripts.
     'provider',
     'model',
     'turns',
@@ -215,7 +208,7 @@ export default class ChatDocument extends SectionDocument {
     if (at === -1) return null
     const next = above.slice(at + 1).find((line) => line.structural && (atxHeading(line.text)?.level ?? 3) <= 2)
     const text = body.slice(above[at]!.end, (next ?? lines[end]!).start).trim()
-    return { by: summaryHeadingOf(above[at]!.text)!.by, text }
+    return { text }
   }
 
   /** The messages under `## Conversation`, one per speaker heading, unmerged */
@@ -319,7 +312,7 @@ export default class ChatDocument extends SectionDocument {
   }): string {
     const lines: string[] = [`# ${input.summary}`, '']
     if (input.summarySection?.text) {
-      lines.push(summaryHeading(input.summarySection.by), '', input.summarySection.text, '')
+      lines.push(`## ${SUMMARY_HEADING}`, '', input.summarySection.text, '')
     }
     lines.push(`## ${CONVERSATION_HEADING}`, '')
     const userLabel = userSpeakerLabel()

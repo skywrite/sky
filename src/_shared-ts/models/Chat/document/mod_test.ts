@@ -345,12 +345,12 @@ test('ChatDocument.create - a summary goes between the title and the Conversatio
     ],
     created: '2026-02-10',
     updated: '2026-02-10',
-    summarySection: { by: 'Opus 5.5, High', text: 'Jane said hello. Sky answered.' },
+    summarySection: { text: 'Jane said hello. Sky answered.' },
   })
   const reread = ChatDocument.fromMarkdown(doc.toMarkdown())
   assert({
     given: 'a created chat with a summary',
-    should: 'write it under a heading naming its writer, above the messages, and read both back',
+    should: 'write it under a plain Summary heading above the messages, and read both back',
     actual: {
       head: doc.markdown.split('### ')[0],
       summary: reread.summarySection,
@@ -361,7 +361,7 @@ test('ChatDocument.create - a summary goes between the title and the Conversatio
         '',
         '# Test Chat',
         '',
-        '## Summary (Opus 5.5, High)',
+        '## Summary',
         '',
         'Jane said hello. Sky answered.',
         '',
@@ -369,7 +369,7 @@ test('ChatDocument.create - a summary goes between the title and the Conversatio
         '',
         '',
       ].join('\n'),
-      summary: { by: 'Opus 5.5, High', text: 'Jane said hello. Sky answered.' },
+      summary: { text: 'Jane said hello. Sky answered.' },
       conversation: ['Hello', 'Hi there!'],
     },
   })
@@ -381,15 +381,16 @@ test('ChatDocument.summarySection - only the section above the conversation, nam
       '\n',
     ),
   )
+  const legacy = ChatDocument.fromMarkdown(bare.markdown.replace('## Summary\n', '## Summary (Opus 5.5, High)\n'))
   const inReply = ChatDocument.fromMarkdown(
     transcript('Chat', '### **Jane**', '', 'Hi.', '', '### **Sky**', '', '## Summary (Opus 5.5, High)', '', 'A reply.'),
   )
   const none = ChatDocument.fromMarkdown(transcript('Chat', '### **Jane**', '', 'Hi.'))
   assert({
-    given: 'a bare Summary heading, a Summary heading inside a reply, and no summary at all',
-    should: 'read the bare one with no writer, and no section for the other two',
-    actual: [bare.summarySection, inReply.summarySection, none.summarySection],
-    expected: [{ by: null, text: 'Written by hand.' }, null, null],
+    given: 'a plain heading, an older attributed heading, a heading inside a reply, and no heading',
+    should: 'read the summary text from the first two transcripts alone',
+    actual: [bare.summarySection, legacy.summarySection, inReply.summarySection, none.summarySection],
+    expected: [{ text: 'Written by hand.' }, { text: 'Written by hand.' }, null, null],
   })
 })
 

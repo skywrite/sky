@@ -2596,7 +2596,7 @@ test('chat route - a parent filed for its branch is on its day, and closing it w
     enricher: {
       ...stubEnricher,
       chooseTags: async () => 'Atlas/Planning',
-      writeSummary: async () => ({ by: 'Opus 5.5, High', text: '- Jane asked what to focus on.' }),
+      writeSummary: async () => ({ text: '- Jane asked what to focus on.' }),
       chooseDayCategory: async (subject) => {
         categorized++
         return subject.body.includes('board prep') ? 'Professional' : 'Personal'

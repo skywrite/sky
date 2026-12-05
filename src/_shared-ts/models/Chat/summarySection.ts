@@ -1,8 +1,7 @@
 /**
  * The summary a save writes above a chat's conversation: two to five short
- * bullets from the Thinking model that follow the conversation as it moved,
- * under a heading that names the model and effort that wrote them,
- * `## Summary (Opus 5.5, High)`. A chat changes direction as it goes, and
+ * bullets from the reasoning model that follow the conversation as it moved,
+ * under `## Summary`. A chat changes direction as it goes, and
  * the title and first message already say what was asked, so the bullets
  * never restate the request.
  *
@@ -13,8 +12,7 @@
 
 import { generateText } from 'ai'
 import { getProfile, type ModelProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
-import { effectiveEffort, type EffortOverride, effortLabel, effortLevels } from '#universal/ai/effort.ts'
-import { prettyModel } from '#universal/ai/modelName.ts'
+import { type EffortOverride, effortLevels } from '#universal/ai/effort.ts'
 import type { ChatSummary } from './document/mod.ts'
 import { ASSISTANT_LABEL, atxHeading } from './document/shape.ts'
 import { buildPersonTranscript, keepHeadAndTail } from './enrich.ts'
@@ -28,17 +26,9 @@ const MAX_EARLIER_CHARS = 100_000
 // A thinking model over a long chat; the save waits for it alongside tags and rel.
 const TIMEOUT_MS = 180_000
 
-/**
- * The effort the summary runs at and the heading's name for its writer.
- * High when the model offers it: enough thinking for a few bullets without
- * xhigh's wait. Otherwise the preset's own.
- */
-export function summaryModel(profile: ModelProfile): { effort: EffortOverride; by: string } {
-  const effort: EffortOverride = effortLevels(profile).includes('high') ? 'high' : 'default'
-  const level = effort === 'default' ? effectiveEffort(profile) : effort
-  // "Opus 5.5", not "Claude Opus 5.5": the vendor adds nothing beside the model's own name.
-  const name = prettyModel(profile.model).replace(/^Claude /, '')
-  return { effort, by: level ? `${name}, ${effortLabel(level)}` : name }
+/** High when the model offers it, with the preset's effort as the fallback. */
+export function summaryEffort(profile: ModelProfile): EffortOverride {
+  return effortLevels(profile).includes('high') ? 'high' : 'default'
 }
 
 export function summaryPrompt(input: { transcript: string; earlier?: string; userLabel: string }): string {
@@ -121,13 +111,12 @@ export async function writeChatSummary(input: {
     : ''
 
   const profile = getProfile(roleProfile('reasoning'))
-  const { effort, by } = summaryModel(profile)
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
   const { text } = await generateText({
-    ...resolveProfile(profile, { effort }),
+    ...resolveProfile(profile, { effort: summaryEffort(profile) }),
     abortSignal: input.signal ? AbortSignal.any([input.signal, timeout]) : timeout,
     prompt: summaryPrompt({ transcript, earlier: earlier || undefined, userLabel: input.userLabel }),
   })
   const cleaned = cleanSummaryText(text)
-  return cleaned ? { by, text: cleaned } : undefined
+  return cleaned ? { text: cleaned } : undefined
 }

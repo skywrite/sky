@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Chat model — the pieces under every chat host
@@ -45,10 +45,9 @@ next time the chat is saved, or all at once with `sky ai:chat:migrate --execute`
 Crash snapshots keep the comment.
 See [the chat log leaves the notebook](2026-11-21-the-chat-log-leaves-the-notebook.md).
 
-The summary is `## Summary (Opus 5.5, High)`, between the title and the
-conversation: two to five short bullets from the Thinking role's model that
-follow the conversation as it moved, its heading naming the model and effort
-that wrote it (`summarySection.ts`). A chat changes direction as it goes, and
+The summary is `## Summary`, between the title and the conversation.
+Two to five short bullets from the Reasoning role's model follow the conversation as it moved (`summarySection.ts`).
+A chat changes direction as it goes, and
 the title and first message already say what was asked, so the bullets never
 restate the request.
 Past chats enter a session's context as that summary, on a card
@@ -74,9 +73,9 @@ context pipeline skips its transcript-section filter on chats: a reply's
 Nothing reads the earlier shape, where messages were `##` headings under the
 title. Such a file reads as no conversation and reports `legacyShape`, and
 resuming it fails with a pointer to `sky ai:chat:migrate --execute` instead
-of saving new turns over the old ones. The migration rewrites only speaker
-headings and adds the section heading; frontmatter, message text and the
-context log keep every byte. Transcripts the earlier reader cut short, where
+of saving new turns over the old ones. The migration rewrites speaker headings and adds the Conversation heading.
+It also removes legacy model fields from the YAML and attribution from the Summary heading.
+Message text and the context log are preserved. Transcripts the earlier reader cut short, where
 a reply carried a top-level heading of its own, read back whole now.
 
 ## Relationships to records discussed in the chat

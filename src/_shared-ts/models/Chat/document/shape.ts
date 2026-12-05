@@ -5,9 +5,9 @@
  * ```
  * # Title
  *
- * ## Summary (Opus 5.5, High)
+ * ## Summary
  *
- * What the chat covered, written at save time by the model the heading names.
+ * What the chat covered, written at save time.
  *
  * ## Conversation
  *
@@ -41,6 +41,8 @@ import {
 export const CONVERSATION_HEADING = 'Conversation'
 
 export const SUMMARY_HEADING = 'Summary'
+
+const SUMMARY_PATTERN = new RegExp(`^${SUMMARY_HEADING}(?: \\(.+\\))?$`)
 
 /** The assistant's speaker label — Sky, the same name as the product. */
 export const ASSISTANT_LABEL = 'Sky'
@@ -107,21 +109,10 @@ export function isConversationHeading(line: string): boolean {
   return heading?.level === 2 && heading.text === CONVERSATION_HEADING
 }
 
-/**
- * The summary heading: `## Summary (Opus 5.5, High)`. The parenthesis names
- * the model, and its effort, that wrote the section. Null when the line is
- * not one; `by` is null for a bare `## Summary`.
- */
-export function summaryHeadingOf(line: string): { by: string | null } | null {
+/** The text of a summary heading, including attribution on older transcripts. */
+export function summaryHeadingOf(line: string): string | null {
   const heading = atxHeading(line)
-  if (heading?.level !== 2) return null
-  const match = new RegExp(`^${SUMMARY_HEADING}(?: \\((.+)\\))?$`).exec(heading.text)
-  return match ? { by: match[1] ?? null } : null
-}
-
-/** The line a summary section is written under. */
-export function summaryHeading(by: string | null): string {
-  return by ? `## ${SUMMARY_HEADING} (${by})` : `## ${SUMMARY_HEADING}`
+  return heading?.level === 2 && SUMMARY_PATTERN.test(heading.text) ? heading.text : null
 }
 
 /** The speaker an H3 message heading names, or null when the line is not one. */

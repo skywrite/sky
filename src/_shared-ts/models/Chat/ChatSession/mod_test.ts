@@ -1288,7 +1288,7 @@ test('ChatSession.end - a chat filed for a branch gets its real end without anot
   const enricher: SaveEnricher = {
     ...stubEnricher,
     chooseTags: async () => 'Atlas/Planning',
-    writeSummary: async () => ({ by: 'Opus 5.5, High', text: '- Jane asked what to focus on.' }),
+    writeSummary: async () => ({ text: '- Jane asked what to focus on.' }),
   }
   const end = { save: true, autoTag: true, writeSummary: true, enricher }
   const finished = async (file: string) => {

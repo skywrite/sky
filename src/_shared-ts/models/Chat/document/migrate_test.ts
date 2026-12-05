@@ -105,6 +105,51 @@ test('migrateChatMarkdown - a migrated transcript is left alone', () => {
   })
 })
 
+test('migrateChatMarkdown - removes model metadata from a saved transcript', () => {
+  const header = FRONTMATTER.replace('turns: 3', 'turns: 1\nprovider: openai\nmodel: gpt-6.1-sol\n# Keep this note')
+  const body = lines(
+    '',
+    '# Legacy Forms',
+    '',
+    '## Summary (Opus 5.5, High)',
+    '',
+    'Jane reviewed an Atlas draft.',
+    '',
+    '## Conversation',
+    '',
+    '### **Jane**',
+    '',
+    'Please review the draft.',
+    '',
+    '### **Sky**',
+    '',
+    '## Summary (Atlas draft)',
+    '',
+    'It is ready.',
+    '',
+  )
+  const log = serializeContextLog([{ turn: 1, queries: [], settings: { model: 'gpt-6.1-sol', effort: 'low' } }])
+  const raw = header + body + log
+  const migrated = migrateChatMarkdown(raw, 'Jane')
+  assert({
+    given: 'legacy YAML fields and a credited summary above the messages',
+    should: 'strip model metadata from the header and summary while preserving the reply and its log',
+    actual: migrated,
+    expected: {
+      markdown: raw
+        .replace('provider: openai\nmodel: gpt-6.1-sol\n', '')
+        .replace('## Summary (Opus 5.5, High)', '## Summary'),
+      outcome: 'migrated',
+    },
+  })
+  assert({
+    given: 'the cleaned transcript',
+    should: 'report it current on a second pass',
+    actual: migrateChatMarkdown(migrated.markdown, 'Jane').outcome,
+    expected: 'current',
+  })
+})
+
 test('migrateChatMarkdown - a reply keeps the headings the earlier reader folded into it', () => {
   const migrated = migrateChatMarkdown(
     lines(

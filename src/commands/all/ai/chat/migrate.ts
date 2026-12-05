@@ -67,8 +67,9 @@ export default class AiChatMigrateTask extends Command {
       '`### 2026-02-08 14:32 - **Name**` heading per message. Chats saved before',
       'that put each message at `##` under the title, and this version no longer',
       'reads them. This rewrites every saved chat and crash snapshot still in the',
-      'earlier shape: only the speaker headings change and the section heading is',
-      'added; frontmatter, message text and the context log keep every byte.',
+      'earlier shape. It also removes old model fields from the YAML and the',
+      'model and effort from the Summary heading. Message text and context',
+      'logs keep every byte.',
       'A file whose result would not read back as the same messages is left',
       'untouched and listed.',
       '',
@@ -123,9 +124,9 @@ export default class AiChatMigrateTask extends Command {
         result.current++
         continue
       }
-      // Every speaker heading the earlier shape had must come back as a message, and nothing else.
+      // When speaker headings were converted, each must read back as a message.
       const doc = ChatDocument.fromMarkdown(migration.markdown)
-      if (doc.legacyShape || doc.turns.length !== migration.speakers) {
+      if (doc.legacyShape || (migration.speakers !== undefined && doc.turns.length !== migration.speakers)) {
         result.refused.push(shown)
         continue
       }

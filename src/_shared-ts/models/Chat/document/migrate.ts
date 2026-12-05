@@ -1,14 +1,10 @@
 /**
- * Moving a saved transcript from the earlier shape, speaker headings at H2
- * under the title, into the current one (see shape.ts): `## Conversation`
- * before the first message, every speaker heading at H3.
- *
- * Only speaker heading lines change, and one heading is added. Frontmatter,
- * message text and the trailing context log keep every byte, so a transcript
- * reads back as the same conversation: reply-thread keys and the resume
- * history key, which hash the messages, still match. Headings normalize to
- * the one written form on the way: `AI Assistant` becomes Sky, a trailing
- * `(stamp)` moves to the front, and an unstamped name turns bold.
+ * Bring a saved transcript to the current shape: a plain `## Summary`,
+ * `## Conversation` before the first message, and speaker headings at H3.
+ * Strip legacy model and provider fields from frontmatter. Preserve each
+ * message's text and the context log so the reply-thread and resume keys
+ * still match. `AI Assistant` becomes Sky, a trailing `(stamp)` moves to
+ * the front, and an unstamped speaker name turns bold.
  *
  * The earlier reader treated every H2 under the title as a message, folding
  * the ones that named no speaker into the message before. So the section
@@ -16,6 +12,8 @@
  * written inside the message it belongs to.
  */
 
+import { isDeepStrictEqual } from 'node:util'
+import { isMap, parseDocument } from 'yaml'
 import {
   atxHeading,
   CONVERSATION_HEADING,
@@ -23,6 +21,8 @@ import {
   legacySpeakerOf,
   markdownLines,
   speakerHeading,
+  SUMMARY_HEADING,
+  summaryHeadingOf,
 } from './shape.ts'
 
 export interface ChatShapeMigration {
@@ -30,22 +30,44 @@ export interface ChatShapeMigration {
   markdown: string
   /** `current`: already in the shape. `migrated`: rewritten. */
   outcome: 'current' | 'migrated'
-  /** Speaker headings rewritten */
-  speakers: number
+  /** Expected message count when speaker headings were converted */
+  speakers?: number
 }
 
-/** Where the body starts: after the closing `---` of a leading frontmatter block, or 0. */
-function bodyStart(raw: string): number {
-  const match = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(raw)
-  return match ? match[0].length : 0
+/** Remove the generated YAML lines while retaining comments and all other fields verbatim. */
+function removeLegacyModelFields(yaml: string): string {
+  const stripped = yaml.replace(/^(?:provider|model):(?:[ \t][^\r\n]*)?\r?\n/gm, '')
+  if (stripped === yaml) return yaml
+  try {
+    const before = parseDocument(yaml)
+    const after = parseDocument(stripped)
+    if (before.errors.length > 0 || after.errors.length > 0 || !isMap(before.contents)) return yaml
+    const fields = before.toJS() as Record<string, unknown>
+    delete fields.provider
+    delete fields.model
+    return isDeepStrictEqual(fields, after.toJS() ?? {}) ? stripped : yaml
+  } catch {
+    return yaml
+  }
 }
 
 export function migrateChatMarkdown(raw: string, userLabel: string): ChatShapeMigration {
-  const offset = bodyStart(raw)
+  const frontmatter = /^(\uFEFF?---[ \t]*\r?\n)((?:[^\n]*\n)*?)(---[ \t]*(?:\r?\n|$))/.exec(raw)
+  const offset = frontmatter?.[0].length ?? 0
+  const header = frontmatter ? frontmatter[1]! + removeLegacyModelFields(frontmatter[2]!) + frontmatter[3]! : ''
   const lines = markdownLines(raw.slice(offset))
   const structural = lines.filter((line) => line.structural)
-  if (structural.some((line) => isConversationHeading(line.text))) {
-    return { markdown: raw, outcome: 'current', speakers: 0 }
+  const conversation = structural.findIndex((line) => isConversationHeading(line.text))
+  if (conversation !== -1) {
+    const summary = structural.slice(0, conversation).find((line) => summaryHeadingOf(line.text))
+    if (summary && summaryHeadingOf(summary.text) !== SUMMARY_HEADING) {
+      const start = offset + summary.start
+      const markdown =
+        header + raw.slice(offset, start) + `## ${SUMMARY_HEADING}` + raw.slice(start + summary.text.length)
+      return { markdown, outcome: 'migrated' }
+    }
+    if (header !== raw.slice(0, offset)) return { markdown: header + raw.slice(offset), outcome: 'migrated' }
+    return { markdown: raw, outcome: 'current' }
   }
 
   const edits: Array<{ start: number; end: number; text: string }> = []
@@ -82,5 +104,5 @@ export function migrateChatMarkdown(raw: string, userLabel: string): ChatShapeMi
   edits.sort((a, b) => b.start - a.start || b.end - a.end)
   let markdown = raw
   for (const edit of edits) markdown = markdown.slice(0, edit.start) + edit.text + markdown.slice(edit.end)
-  return { markdown, outcome: 'migrated', speakers }
+  return { markdown: header + markdown.slice(offset), outcome: 'migrated', speakers }
 }

@@ -1509,28 +1509,34 @@ test('saveChat - a chat opened on a record carries that record in rel, with or w
   })
 })
 
-test('saveChat - the summary goes between the title and the conversation, under its writer', async () => {
+test('saveChat - a plain heading for the summary and model settings in the log', async () => {
   let asked: { turns: number; earlier: number } | undefined
-  const { report } = await saveNew({
+  const settings = { model: 'gpt-6.1-sol', effort: 'low' } as const
+  const { report, timeDir } = await saveNew({
+    contextLog: [{ turn: 1, queries: [], settings }],
     writeSummary: true,
     enricher: stubEnricher({
       writeSummary: async (input) => {
         asked = { turns: input.turns.length, earlier: input.earlier.length }
-        return { by: 'Opus 5.5, High', text: 'Jane asked what the Atlas launch needs. Sky named the demo script.' }
+        return { text: 'Jane asked what the Atlas launch needs. Sky named the demo script.' }
       },
     }),
   })
   const markdown = await readTextFile(report.path)
   assert({
     given: 'a new chat saved with a summary',
-    should: 'hand the writer the whole conversation and write the section above the messages',
-    actual: { asked, head: markdown.slice(markdown.indexOf('# '), markdown.indexOf('### ')) },
+    should: 'summarize the full conversation under a plain heading and record the reply model in the log',
+    actual: {
+      asked,
+      head: markdown.slice(markdown.indexOf('# '), markdown.indexOf('### ')),
+      settings: (await logOf(report.path, timeDir)).at(0)?.settings,
+    },
     expected: {
       asked: { turns: 2, earlier: 0 },
       head: [
         '# Atlas Launch Planning',
         '',
-        '## Summary (Opus 5.5, High)',
+        '## Summary',
         '',
         'Jane asked what the Atlas launch needs. Sky named the demo script.',
         '',
@@ -1538,6 +1544,7 @@ test('saveChat - the summary goes between the title and the conversation, under 
         '',
         '',
       ].join('\n'),
+      settings,
     },
   })
 })
@@ -1548,7 +1555,7 @@ test('saveChat - no summary unless the host asks for one', async () => {
     enricher: stubEnricher({
       writeSummary: async () => {
         called = true
-        return { by: 'Opus 5.5, High', text: 'Unwanted.' }
+        return { text: 'Unwanted.' }
       },
     }),
   })
@@ -1563,8 +1570,10 @@ test('saveChat - no summary unless the host asks for one', async () => {
 test('saveChat - a resume rewrites the summary for new turns and keeps it otherwise', async () => {
   const { timeDir, report: first } = await saveNew({
     writeSummary: true,
-    enricher: stubEnricher({ writeSummary: async () => ({ by: 'Opus 5.5, High', text: 'The first summary.' }) }),
+    enricher: stubEnricher({ writeSummary: async () => ({ text: 'The first summary.' }) }),
   })
+  const firstMarkdown = await readTextFile(first.path)
+  await writeTextFile(first.path, firstMarkdown.replace('## Summary\n', '## Summary (Opus 5.5, High)\n'))
   const resave = async (turns: ConversationMessage[], writeSummary: SaveEnricher['writeSummary']) => {
     const report = await saveChat({
       turns,
@@ -1586,16 +1595,17 @@ test('saveChat - a resume rewrites the summary for new turns and keeps it otherw
     msg('assistant', 'Intro, demo, pricing, call to action.', '2026-01-28 08:13'),
   ]
   const unchanged = await resave(TURNS, () => Promise.reject(new Error('no new turns, no new summary')))
+  const heading = (await readTextFile(first.path)).split('\n').find((line) => line.startsWith('## Summary'))
   const abstained = await resave(more, async () => undefined)
   const rewritten = await resave(
     [...more, msg('user', 'Who signs off?', '2026-01-28 08:30'), msg('assistant', 'Jane does.', '2026-01-28 08:31')],
-    async (input) => ({ by: 'Opus 5.5, High', text: `A summary of ${input.turns.length} messages.` }),
+    async (input) => ({ text: `A summary of ${input.turns.length} messages.` }),
   )
   assert({
-    given: 'a resume with no new turns, then new turns the writer declines, then new turns it summarizes',
-    should: 'keep the file summary until a new one is written, then replace it',
-    actual: [unchanged, abstained, rewritten],
-    expected: ['The first summary.', 'The first summary.', 'A summary of 6 messages.'],
+    given: 'a resume with an attributed heading, new turns the writer declines, and new turns it summarizes',
+    should: 'remove attribution, keep the summary text until a new one is written, then replace it',
+    actual: [heading, unchanged, abstained, rewritten],
+    expected: ['## Summary', 'The first summary.', 'The first summary.', 'A summary of 6 messages.'],
   })
 })
 

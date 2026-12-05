@@ -1,8 +1,8 @@
 import type { ModelProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
-import { cleanSummaryText, summaryModel, summaryPrompt, writeChatSummary } from './summarySection.ts'
+import { cleanSummaryText, summaryEffort, summaryPrompt, writeChatSummary } from './summarySection.ts'
 
-test('summaryModel - High where the model offers it, named without the vendor', () => {
+test('summaryEffort - High where the model offers it', () => {
   const opus: ModelProfile = {
     provider: 'anthropic',
     model: 'claude-opus-5-5',
@@ -12,13 +12,9 @@ test('summaryModel - High where the model offers it, named without the vendor', 
   const local: ModelProfile = { provider: 'ollama', model: 'qwen3' }
   assert({
     given: 'an Opus 5.5 preset at X-high, a GPT 6.1 Sol preset, and a local model with no effort levels',
-    should: 'run the first two at High and say so, and run the local model as its preset, named alone',
-    actual: [summaryModel(opus), summaryModel(sol), summaryModel(local)],
-    expected: [
-      { effort: 'high', by: 'Opus 5.5, High' },
-      { effort: 'high', by: 'GPT 6.1 Sol, High' },
-      { effort: 'default', by: 'Qwen3' },
-    ],
+    should: 'run the first two at High and use the local preset as configured',
+    actual: [summaryEffort(opus), summaryEffort(sol), summaryEffort(local)],
+    expected: ['high', 'high', 'default'],
   })
 })
 
