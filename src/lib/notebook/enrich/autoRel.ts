@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
 import { aiModel, OPUS, type Role } from '#shared/ai/models.ts'
-import truncate from '#shared/strings/truncate.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
 import { excludeParties, partyExclusionSet } from './parties.ts'
@@ -23,12 +22,6 @@ const MAX_EXEMPLARS = 3
  * named nine times in an 8k-character answer never reached it (2026-10-06).
  */
 const WINDOW_OVERLAP_CHARS = 500
-const MAX_WINDOWS = 12
-/** Union caps — the selector chooses from these, so breadth costs little. */
-const MAX_UNION_PER_KIND = 12
-const EVIDENCE_EXCERPT_CHARS = 350
-const EVIDENCE_HEAD_SHARE = 0.4
-const EVIDENCE_MARK = '\n[…]\n'
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff
@@ -43,17 +36,12 @@ function sliceWhole(text: string, start: number, end: number): string {
 }
 
 /** Overlapping windows covering the whole text, each within the extractor's budget. */
-export function textWindows(
-  text: string,
-  size = MAX_TRANSCRIPT_CHARS,
-  overlap = WINDOW_OVERLAP_CHARS,
-  maxWindows: number | null = MAX_WINDOWS,
-): string[] {
+export function textWindows(text: string, size = MAX_TRANSCRIPT_CHARS, overlap = WINDOW_OVERLAP_CHARS): string[] {
   const body = text.trim()
   if (body.length <= size) return [body]
   const windows: string[] = []
   let start = 0
-  while (start < body.length && (maxWindows === null || windows.length < maxWindows)) {
+  while (start < body.length) {
     windows.push(sliceWhole(body, start, start + size))
     if (start + size >= body.length) break
     start += size - overlap
@@ -62,10 +50,7 @@ export function textWindows(
 }
 
 /** One subject list from every window's: deduped by spelling, first spelling kept, places by name and kind. */
-export function unionSubjects(
-  outcomes: ExtractedSubjects[],
-  max: number | null = MAX_UNION_PER_KIND,
-): ExtractedSubjects {
+export function unionSubjects(outcomes: ExtractedSubjects[]): ExtractedSubjects {
   const dedupe = (lists: string[][]) => {
     const seen = new Set<string>()
     const out: string[] = []
@@ -75,7 +60,7 @@ export function unionSubjects(
       seen.add(key)
       out.push(value.trim())
     }
-    return max === null ? out : out.slice(0, max)
+    return out
   }
   const places: ExtractedSubjects['places'] = []
   const seenPlaces = new Set<string>()
@@ -89,44 +74,8 @@ export function unionSubjects(
     people: dedupe(outcomes.map((o) => o.people)),
     orgs: dedupe(outcomes.map((o) => o.orgs)),
     projects: dedupe(outcomes.map((o) => o.projects)),
-    places: max === null ? places : places.slice(0, max),
+    places,
   }
-}
-
-/**
- * What the selector reads when the text outruns its budget: the opening,
- * then the passages naming each extracted subject — the evidence extraction
- * saw, not whichever characters came first.
- */
-export function selectionEvidence(body: string, names: string[], maxChars = MAX_TRANSCRIPT_CHARS): string {
-  const text = body.trim()
-  if (text.length <= maxChars) return text
-  const headChars = Math.floor(maxChars * EVIDENCE_HEAD_SHARE)
-  const parts = [truncate(text, headChars)]
-  const covered: Array<[number, number]> = [[0, headChars]]
-  let used = headChars
-  const lower = text.toLowerCase()
-  for (const name of names) {
-    const needle = name.trim().toLowerCase()
-    if (needle.length < 2) continue
-    let from = 0
-    let found = 0
-    while (found < 2) {
-      const at = lower.indexOf(needle, from)
-      if (at < 0) break
-      from = at + needle.length
-      if (covered.some(([s, e]) => at >= s && at < e)) continue
-      const start = Math.max(0, at - EVIDENCE_EXCERPT_CHARS / 2)
-      const end = Math.min(text.length, at + needle.length + EVIDENCE_EXCERPT_CHARS / 2)
-      const excerpt = sliceWhole(text, start, end)
-      if (used + EVIDENCE_MARK.length + excerpt.length > maxChars) return parts.join(EVIDENCE_MARK)
-      parts.push(excerpt)
-      covered.push([start, end])
-      used += EVIDENCE_MARK.length + excerpt.length
-      found++
-    }
-  }
-  return parts.join(EVIDENCE_MARK)
 }
 
 export type AutoRelInput = {
@@ -158,7 +107,7 @@ export type AutoRelInput = {
 export interface AutoRelOptions {
   mediums: string[]
   kind?: string
-  /** Whole-day digests read every section and retain all substantive relationships. */
+  /** Whole-day digests link every substantively discussed entity, not only what the owner would look them up under. */
   comprehensive?: boolean
   /** Saved chats can append newly discussed places while preserving their other entity links. */
   placesOnly?: boolean
@@ -196,11 +145,12 @@ export interface AutoRelProposal {
 }
 
 /**
- * Propose rel entries for a new capture: extract the subjects the conversation
- * is about (never its parties), resolve them against the entity graph (open
- * projects only — new conversations are about live work), then a selection
- * pass picks the 0-2 refs worth a cross-reference, guided by the
- * conversation's own past choices in the given mediums' archives.
+ * Propose rel entries for a new capture: extract every subject the whole
+ * text discusses (never its parties), resolve them against the entity graph
+ * (projects of any status), then a selection pass reads the whole text and
+ * picks the refs its owner would look it up under — as many as it is really
+ * about, with no count limit — guided by the conversation's own past choices
+ * in the given mediums' archives. Digests link every substantive entity.
  *
  * Parties are excluded deterministically, not just by prompt: anyone `to:` or
  * `from:` names never becomes a candidate, however the extraction or the
@@ -267,31 +217,27 @@ export async function proposeRel(
       .slice(-MAX_EXEMPLARS)
       .map((r) => ({ summary: r.summary ?? '(no summary)', rel: r.rel }))
 
+    // Every capture is read whole and every name it discusses is offered: the
+    // selector's bar, not a count, decides how many become links (2026-12-02).
     const request = {
       body: input.body,
       summary: input.summary,
       kind: opts.kind,
       to: input.to,
       from: input.from,
-      comprehensive: opts.comprehensive,
+      comprehensive: true,
     }
     // Every window of the text is read. The extractor grounds each window's
     // places against the window that quoted them, so the union needs no
     // second grounding pass; one failed window loses its evidence, not the save.
     const outcomes = await Promise.all(
-      textWindows(input.body, MAX_TRANSCRIPT_CHARS, WINDOW_OVERLAP_CHARS, opts.comprehensive ? null : undefined).map(
-        (body) => services.extract({ ...request, body }, opts.extractRole ?? 'fast'),
-      ),
+      textWindows(input.body).map((body) => services.extract({ ...request, body }, opts.extractRole ?? 'fast')),
     )
     const failures = outcomes.filter((o) => o.error)
     if (failures.length === outcomes.length) return { rel: [], unresolvedPlaces: [], error: failures[0]!.error }
-    const subjects = unionSubjects(
-      outcomes.filter((o) => !o.error).map((o) => o.subjects),
-      opts.comprehensive ? null : undefined,
-    )
+    const subjects = unionSubjects(outcomes.filter((o) => !o.error).map((o) => o.subjects))
     const places = subjects.places
     const resolved = resolveSubjects({ ...subjects, places }, index, scores, {
-      projectStatuses: opts.comprehensive ? undefined : ['open'],
       contextNames: new Set((input.contextNames ?? []).map(normalizeEntityName)),
     })
     const parties = partyExclusionSet([input.from, input.to], { index, scores })
@@ -344,14 +290,7 @@ export async function proposeRel(
 
     const selection = await services.select(
       {
-        body: opts.comprehensive
-          ? input.body
-          : selectionEvidence(input.body, [
-              ...subjects.people,
-              ...subjects.orgs,
-              ...subjects.projects,
-              ...places.map((p) => p.quote),
-            ]),
+        body: input.body,
         summary: input.summary,
         kind: opts.kind,
         to: input.to,
@@ -363,7 +302,7 @@ export async function proposeRel(
       },
       OPUS,
     )
-    const rel = validateSelection(selection.rel, candidates, opts.comprehensive ? null : undefined).filter(
+    const rel = validateSelection(selection.rel, candidates).filter(
       (ref) => !opts.placesOnly || ref.startsWith('places/'),
     )
     return {

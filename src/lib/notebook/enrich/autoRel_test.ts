@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { mergeRel, proposeRel, selectionEvidence, subsetOf, textWindows, unionSubjects } from './autoRel.ts'
+import { mergeRel, proposeRel, subsetOf, textWindows, unionSubjects } from './autoRel.ts'
 import { normalizeEntityName } from './resolve.ts'
 import { selectRel } from './select.ts'
 
@@ -123,21 +123,6 @@ test('unionSubjects merges windows, dropping respellings and keeping the first',
   })
 })
 
-test('selectionEvidence shows the selector the passages naming a late subject', () => {
-  const body = `${'Opening remarks about the launch. '.repeat(400)}The partner on payments is Acme Labs, who sign next week. ${'Closing notes. '.repeat(50)}`
-  const evidence = selectionEvidence(body, ['Acme Labs'], 8000)
-  assert({
-    given: 'a 14k-character body whose organization appears only after the first 8k',
-    should: 'stay within budget and include the passage naming it',
-    actual: {
-      within: evidence.length <= 8000,
-      named: evidence.includes('Acme Labs'),
-      head: evidence.startsWith('Opening remarks'),
-    },
-    expected: { within: true, named: true, head: true },
-  })
-})
-
 test('proposeRel reads a subject named only at the end of a long conversation', async () => {
   const late = 'Acme Labs'
   const body = `${'User: What should the launch plan cover?\n\nAI: The demo, the pricing page, and the announcement. '.repeat(120)}AI: The payments partner is ${late}; they sign next week and own settlement.`
@@ -169,12 +154,12 @@ test('proposeRel reads a subject named only at the end of a long conversation', 
   )
   assert({
     given: 'a 12k-character conversation whose organization appears only in its last sentence',
-    should: 'read every window, offer the organization to the selector with the passage naming it, and propose it',
+    should: 'read every window, show the selector the whole conversation, and propose it',
     actual: {
       windows: windowsRead.length > 1,
       lastWindowNamesIt: windowsRead.at(-1)?.includes(late),
       candidates: selectCandidates,
-      selectorSawIt: selectBody.includes(late) && selectBody.length <= 8000,
+      selectorSawIt: selectBody === body,
       rel: proposal.rel,
     },
     expected: { windows: true, lastWindowNamesIt: true, candidates: [late], selectorSawIt: true, rel: [late] },
@@ -237,5 +222,40 @@ test('proposeRel offers the namesake on the records the text was read with, not 
     should: 'offer and propose the namesake on the record',
     actual: { offered, rel: proposal.rel },
     expected: { offered: ['Michael Vance'], rel: ['Michael Vance'] },
+  })
+})
+
+test('rel reads the whole text and keeps every pick past two', async () => {
+  const refs = ['Atlas Partner 01', 'Atlas Partner 02', 'Atlas Partner 03']
+  const body = 'Opening context. '.repeat(600) + refs.join('\n')
+  let selectedBody = ''
+  let everyName = true
+  const proposal = await proposeRel(
+    { body },
+    { mediums: ['message'], kind: 'Slack conversation' },
+    {
+      buildIndex: async () => ({
+        candidates: refs.map((ref) => ({ ref, kind: 'org' as const, norm: normalizeEntityName(ref) })),
+        canResolve: (ref) => refs.includes(ref),
+      }),
+      fetchScores: async () => new Map(),
+      loadCorpus: async () => ({ records: [] }),
+      extract: async (req) => {
+        everyName &&= req.comprehensive === true
+        return {
+          subjects: { people: [], orgs: refs.filter((ref) => req.body.includes(ref)), projects: [], places: [] },
+        }
+      },
+      select: async (req, model) => {
+        selectedBody = req.body
+        return selectRel(req, model, { ask: async () => ({ rel: refs }), report: async () => {} })
+      },
+    },
+  )
+  assert({
+    given: "a conversation about three organizations, named past the extractor's first window",
+    should: 'ask for every name, show the selector the whole text, and keep all three',
+    actual: { rel: proposal.rel, whole: selectedBody === body, everyName },
+    expected: { rel: refs, whole: true, everyName: true },
   })
 })

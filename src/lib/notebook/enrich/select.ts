@@ -4,10 +4,11 @@ import { type AIErrorEntry, logAIError } from '#shared/ai/errorLog.ts'
 import { aiModelFor, type ModelChoice } from '#shared/ai/models.ts'
 import { currentUsageSource } from '#shared/ai/usageLog.ts'
 import truncate from '#shared/strings/truncate.ts'
-import { groundedPlaces, MAX_TRANSCRIPT_CHARS } from './extract.ts'
+import { groundedPlaces } from './extract.ts'
 import { normalizeEntityName } from './resolve.ts'
 
-const MAX_SELECTED = 2
+/** `rankCandidates`, the evals' deterministic control, keeps the former limit of two as its baseline. */
+const CONTROL_PICKS = 2
 const MAX_EXEMPLARS = 3
 const AI_TIMEOUT_MS = 60_000
 const MAX_ATTEMPTS = 2
@@ -40,7 +41,7 @@ export type SelectRequest = {
   from?: string
   /** Other entity candidates remain context while only place additions are requested. */
   placesOnly?: boolean
-  /** Whole-day digests include every substantive relationship, without a count limit. */
+  /** Whole-day digests link every substantively discussed entity, not only what the owner would look them up under. */
   comprehensive?: boolean
   candidates: RelCandidate[]
   /** This conversation's past (summary → rel) pairs — demonstrations of the owner's selectivity */
@@ -52,8 +53,6 @@ export type SelectOutcome = {
   error?: string
 }
 
-// Asked for, not schema-enforced — an over-long reply must not become no reply
-// at all. validateSelection caps it. See the note in classify.ts.
 const schemaFor = (comprehensive = false) =>
   z.object({
     rel: z
@@ -61,7 +60,7 @@ const schemaFor = (comprehensive = false) =>
       .describe(
         comprehensive
           ? 'All substantive candidate refs copied verbatim, with no count limit. Empty when none apply.'
-          : `0-${MAX_SELECTED} candidate refs copied verbatim. Empty when nothing deserves a cross-reference.`,
+          : 'Candidate refs copied verbatim, as many as the entry is really about, with no count limit. Empty when nothing deserves a cross-reference.',
       ),
   })
 
@@ -105,18 +104,33 @@ function candidateLine(c: RelCandidate): string {
   )
 }
 
+/**
+ * How many entities to link, in the selector's words: what the owner would
+ * later look the entry up under, as many as it is really about, with no
+ * number. Under "choose 0-2; one is typical, two occasionally" chats averaged
+ * 1.2 links, so the wording, not a limit, keeps the count down (2026-12-02).
+ * Digests link every substantive entity instead.
+ */
+function countRules(req: SelectRequest): [string, string] {
+  if (req.comprehensive) {
+    return [
+      '- Choose ONLY from the candidates below, copied verbatim. Include every substantively discussed entity; there is no relationship-count limit.',
+      '- Assess every section of the document. Prior history alone does not justify a link; each selected entity must be substantively discussed here.',
+    ]
+  }
+  return [
+    '- Choose ONLY from the candidates below, copied verbatim. There is no count limit.',
+    '- The notebook links an entry to the entities its owner would later look it up under — not to everything discussed. Often that is one or two; it is as many as the entry is really about, and none when nothing deserves it. A name that only comes up along the way is not one of them.',
+  ]
+}
+
 export function buildSelectInstructions(req: SelectRequest): string {
   const kind = req.kind ?? 'conversation'
   const parts = [
     `You choose which entities an archived ${kind} should be cross-referenced under in a personal notebook.`,
     '',
     'Rules:',
-    req.comprehensive
-      ? '- Choose ONLY from the candidates below, copied verbatim. Include every substantively discussed entity; there is no relationship-count limit.'
-      : `- Choose ONLY from the candidates below, copied verbatim. Choose 0-${MAX_SELECTED}.`,
-    req.comprehensive
-      ? '- Assess every section of the document. Prior history alone does not justify a link; each selected entity must be substantively discussed here.'
-      : `- The notebook links a ${kind} to the entity its owner would later look it up under — not to everything discussed. One is typical, two occasionally, none when nothing deserves it.`,
+    ...countRules(req),
     `- Candidates that are both named in the ${kind} and carry prior precedent are the strongest signals.`,
     '- Places have two retrieval purposes: discussions about a place and accounts or plans for travel to a named destination. Either qualifies under the place assessment below.',
     '- The candidates are suggestions, not established subjects. The actual subject may be missing from the list. Never choose a place merely because it is the only available candidate.',
@@ -127,9 +141,7 @@ export function buildSelectInstructions(req: SelectRequest): string {
   ]
   if (req.placesOnly) {
     parts.push(
-      req.comprehensive
-        ? '- This request adds only place relationships. Mark every qualifying subject or destination, with no count limit.'
-        : '- This request adds only place relationships. Other entity candidates explain the entry’s subject but do not consume the two place slots. Your subject and destination judgments are the additions: mark at most two places with these roles in total, or none if no place qualifies.',
+      '- This request adds only place relationships. Other entity candidates explain the entry’s subject. Your subject and destination judgments are the additions: mark every place that qualifies, with no count limit, or none if no place qualifies.',
     )
   }
   if (req.candidates.some((c) => c.ref.startsWith('places/'))) {
@@ -172,26 +184,22 @@ export function buildSelectPrompt(req: SelectRequest): string {
     `From: ${req.from ?? '-'}`,
     `Summary: ${req.summary ?? '-'}`,
     '',
-    req.comprehensive ? req.body.trim() : truncate(req.body.trim(), MAX_TRANSCRIPT_CHARS),
+    req.body.trim(),
     '</document>',
     '',
     'Choose the cross-references now.',
   ].join('\n')
 }
 
-/** Keep only verbatim candidate members, deduped and capped. */
-export function validateSelection(
-  raw: string[],
-  candidates: RelCandidate[],
-  max: number | null = MAX_SELECTED,
-): string[] {
+/** Keep only verbatim candidate members, deduped. There is no count limit. */
+export function validateSelection(raw: string[], candidates: RelCandidate[]): string[] {
   const byNorm = new Map(candidates.map((c) => [normalizeEntityName(c.ref), c.ref]))
   const out: string[] = []
   for (const entry of raw) {
     const ref = byNorm.get(normalizeEntityName(entry))
     if (ref && !out.includes(ref)) out.push(ref)
   }
-  return max === null ? out : out.slice(0, max)
+  return out
 }
 
 /** Places need a unique subject or destination judgment and the original grounded mention. */
@@ -200,7 +208,7 @@ export function validatePlaceSelection(raw: string[], judgments: PlaceJudgment[]
   // A place-only request has one authoritative decision per place, not a second
   // rel list that can contradict those decisions or spend slots on other entities.
   const selected = req.placesOnly ? judgments.filter(qualifiesForPlaceLink).map((j) => j.ref) : raw
-  return validateSelection(selected, eligible, req.comprehensive ? null : undefined).filter((ref) => {
+  return validateSelection(selected, eligible).filter((ref) => {
     if (!ref.startsWith('places/')) return true
     const matches = judgments.filter((j) => normalizeEntityName(j.ref) === normalizeEntityName(ref))
     const judgment = matches[0]
@@ -208,13 +216,8 @@ export function validatePlaceSelection(raw: string[], judgments: PlaceJudgment[]
     const mentions = req.candidates.find((c) => c.ref === ref)?.placeEvidence ?? []
     // Reuse extraction evidence. Asking the selector to quote it again adds
     // transcription/formatting failures without proving semantic relevance.
-    return (
-      groundedPlaces(mentions, {
-        body: req.comprehensive ? req.body.trim() : truncate(req.body.trim(), MAX_TRANSCRIPT_CHARS),
-        summary: req.summary,
-        comprehensive: req.comprehensive,
-      }).length > 0
-    )
+    // The selector reads the whole text, so the evidence may sit anywhere in it.
+    return groundedPlaces(mentions, { body: req.body.trim(), summary: req.summary, comprehensive: true }).length > 0
   })
 }
 
@@ -288,13 +291,11 @@ async function selectOnce(
       ? Object.entries(judgments.parse(object).places).map(([ref, judgment]) => ({ ref, ...judgment }))
       : []
     const rel = req.placesOnly ? [] : schema.parse(object).rel
-    if (rel.length > 0 && validateSelection(rel, req.candidates, req.comprehensive ? null : undefined).length === 0) {
+    if (rel.length > 0 && validateSelection(rel, req.candidates).length === 0) {
       return { rel: [], error: `Named no candidate: ${truncate(JSON.stringify(rel), MAX_LOGGED_ANSWER_CHARS, '…')}` }
     }
     return {
-      rel: hasPlaces
-        ? validatePlaceSelection(rel, places, req)
-        : validateSelection(rel, req.candidates, req.comprehensive ? null : undefined),
+      rel: hasPlaces ? validatePlaceSelection(rel, places, req) : validateSelection(rel, req.candidates),
     }
   } catch (err) {
     return { rel: [], error: failureOf(err) }
@@ -309,11 +310,11 @@ function failureOf(err: unknown): string {
     : message
 }
 
-/** Deterministic control: evidence-ranked, capped — no model call. */
+/** Deterministic control for evals: evidence-ranked, the former two picks — no model call. */
 export function rankCandidates(candidates: RelCandidate[]): string[] {
   const classOf = (c: RelCandidate) => (c.inText && c.inPrior ? 0 : c.inText ? 1 : 2)
   return [...candidates]
     .sort((a, b) => classOf(a) - classOf(b) || b.uses - a.uses || (b.score ?? 0) - (a.score ?? 0))
-    .slice(0, MAX_SELECTED)
+    .slice(0, CONTROL_PICKS)
     .map((c) => c.ref)
 }

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-11-28
+updated: 2026-12-02
 ---
 
 # Places
@@ -65,10 +65,10 @@ geography and physical venues from institutions, products, dates, times and
 events; sharing a place's name does not make an entity geographic. Each place
 quotes its source; its name and any disambiguating geographic context must appear in that
 quote. Emphasis, whitespace and typographic quotes can differ, but words cannot be changed
-or omitted. Extraction and selection read the same bounded source window.
+or omitted. Extraction and selection read the whole text, so the quote can come from anywhere in it.
 Place candidates are discovered across substantive sections independently
-of the entry's main people, organizations and projects; selection applies the
-final link limit. Resolution uses exact normalized names, aliases or references. A
+of the entry's main people, organizations and projects; selection decides which
+become links, with no count limit. Resolution uses exact normalized names, aliases or references. A
 country, region or city explicitly named in the text can distinguish
 namesakes. A comma-qualified name uses its written suffixes as context only
 when no full name or alias matches; the longest exact named prefix wins, and

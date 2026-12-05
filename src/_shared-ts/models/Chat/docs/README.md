@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-02
+updated: 2026-12-05
 ---
 
 # Chat model — the pieces under every chat host
@@ -107,8 +107,8 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
 - **Entity suggestions read the whole conversation.** The rel chooser gets the
   full transcript with timestamps, not the classifier's 8k packing with its
   1,200-character clip per reply, and extraction runs over overlapping windows
-  whose subjects are unioned. The selector reads the passages naming each
-  subject rather than whichever characters came first.
+  whose subjects are unioned. Since 2026-12-02 the selector reads the whole
+  conversation too, not only the passages naming each subject.
 - **Explicit phrases are read without a model.** "today's memo", "this
   evening's Loom", "Jane's deck from yesterday" become dated mentions by rule;
   the matcher still decides what they refer to, and a dated mention also
@@ -117,6 +117,14 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
 - **The chat's own products are facts.** Notebook documents a writing tool
   created during the session arrive through the session's created-documents
   hook and join rel directly, without a chooser, even with auto-rel off.
+
+A chat, like every capture, links as many entities as it is really about, with no count limit (`autoRel.ts`,
+2026-12-02).
+Extraction lists every name the text discusses, projects of any status resolve, and the picker reads the whole text
+and links what its owner would later look it up under.
+A name that only comes up along the way is not linked.
+Asking which records a person would use to find the entry limits incidental links while allowing several main subjects.
+The alternatives are described in the [design note](2026-12-02-as-many-links-as-the-entry-is-about.md).
 
 A bare first name resolves among the people on the records the chat read
 before interaction scores decide. When exactly one namesake appears by full
@@ -307,6 +315,8 @@ item, as `slack:unread` does per conversation. Read the
 [2026-09-23 note](2026-09-23-stop-reaches-the-command.md).
 
 ## Notes
+
+- [2026-12-02 — as many links as the entry is about](2026-12-02-as-many-links-as-the-entry-is-about.md): every capture links each entity its owner would look it up under, with no limit of two; the wording, not a number, keeps the count down.
 
 - [2026-11-30 — nobody waits on filing](2026-11-30-nobody-waits-on-filing.md): a chat's tag pick and every capture's rel pick run on Opus 5.5, named by profile; a speed tier at low effort was the wrong trade for work that is read later.
 

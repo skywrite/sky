@@ -5,6 +5,7 @@ import type { PlaceJudgment, RelCandidate, SelectRequest, SelectServices } from 
 import {
   buildPlaceJudgmentsSchema,
   buildSelectInstructions,
+  buildSelectPrompt,
   rankCandidates,
   selectRel,
   validatePlaceSelection,
@@ -18,7 +19,7 @@ const CANDIDATES: RelCandidate[] = [
   { ref: 'Beacon Labs', inText: true, inPrior: false, uses: 0, score: 5 },
 ]
 
-test('validateSelection keeps only verbatim candidates, deduped and capped', () => {
+test('validateSelection keeps only verbatim candidates, deduped', () => {
   const picked = validateSelection(['projects/atlas rollout', 'Acme Corp', 'Acme Corp', 'Nonsense Inc'], CANDIDATES)
   assert({
     given: 'normalized duplicates and a non-candidate',
@@ -96,8 +97,8 @@ test('place selection requires a unique subject judgment grounded in the named p
     expected: invalid.map(() => ['Acme Corp']),
   })
   assert({
-    given: 'a substantive place with an exact named excerpt, or one beyond the selector’s reading budget',
-    should: 'keep only the judgment supported by the visible source and an extracted place name',
+    given: 'a substantive place with an exact named excerpt, early in the text or past 8k characters',
+    should: 'keep the judgment wherever the excerpt sits, and only when an extracted place name supports it',
     actual: [
       validatePlaceSelection(picked, [subject], req),
       validatePlaceSelection(picked, [subject], { ...req, placesOnly: true }),
@@ -115,7 +116,7 @@ test('place selection requires a unique subject judgment grounded in the named p
         }),
       ),
     ],
-    expected: [picked, [place.ref], [place.ref], picked, ['Acme Corp'], ['Acme Corp'], ['Acme Corp'], ['Acme Corp']],
+    expected: [picked, [place.ref], [place.ref], picked, picked, ['Acme Corp'], ['Acme Corp'], ['Acme Corp']],
   })
 })
 
@@ -152,7 +153,7 @@ test('place selection reuses original multiline evidence without another model q
   })
 })
 
-test('travel destinations qualify with grounded evidence and share the existing place limit', () => {
+test('travel destinations qualify with grounded evidence alongside place topics, with no count limit', () => {
   const body = 'France trip: met the team, then visited Canada. We discussed local housing in Spain.'
   const candidates = ['France', 'Canada', 'Spain'].map((name) => ({
     ref: `places/mock/${name}`,
@@ -169,9 +170,9 @@ test('travel destinations qualify with grounded evidence and share the existing 
   const req: SelectRequest = { body, candidates, exemplars: [], placesOnly: true }
   assert({
     given: 'two travel destinations and a place topic',
-    should: 'accept destinations under the existing two-place cap',
+    should: 'accept all three',
     actual: validatePlaceSelection([], judgments, req),
-    expected: candidates.slice(0, 2).map((c) => c.ref),
+    expected: candidates.map((c) => c.ref),
   })
   assert({
     given: 'a destination judgment with conflicting, missing or ungrounded support',
@@ -285,5 +286,42 @@ test('a deliberate empty selection stands without another ask', async () => {
     should: 'neither ask again nor log',
     actual: [asked(), reports.length],
     expected: [1, 0],
+  })
+})
+
+test('a selection asks for what the owner would look the entry up under, with no number', async () => {
+  const bars = [REQUEST, { ...REQUEST, comprehensive: true }].map((req) => {
+    const text = buildSelectInstructions(req)
+    return {
+      lookup: text.includes('as many as the entry is really about'),
+      noLimit: text.includes('There is no count limit.'),
+      number: text.includes('Choose 0-'),
+      everyEntity: text.includes('Include every substantively discussed entity'),
+    }
+  })
+  assert({
+    given: 'an ordinary request and a whole-day digest',
+    should: "ask for the owner's lookup without a number, and for every entity only in the digest",
+    actual: bars,
+    expected: [
+      { lookup: true, noLimit: true, number: false, everyEntity: false },
+      { lookup: false, noLimit: false, number: false, everyEntity: true },
+    ],
+  })
+  assert({
+    given: 'a text whose last line comes after 10k characters',
+    should: 'show the selector all of it',
+    actual: buildSelectPrompt({ ...REQUEST, body: `${'x '.repeat(5000)}Acme Corp closes.` }).includes(
+      'Acme Corp closes.',
+    ),
+    expected: true,
+  })
+  const picks = ['projects/Atlas-Rollout', 'Acme Corp', 'Jane Doe', 'Beacon Labs']
+  const { services } = scripted([{ rel: picks }])
+  assert({
+    given: 'four verbatim picks',
+    should: 'keep all four',
+    actual: await selectRel(REQUEST, 'balanced', services),
+    expected: { rel: picks },
   })
 })
