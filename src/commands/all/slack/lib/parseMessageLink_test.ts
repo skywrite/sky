@@ -39,6 +39,17 @@ test('parseMessageLink: slack:// deeplink', () => {
   })
 })
 
+test('parseMessageLink: workspace browser link to a reply', () => {
+  assert({
+    given: 'a Slack browser URL carrying the thread root',
+    should: 'keep the channel, exact reply, and root for Slack commands',
+    actual: parseMessageLink(
+      'https://atlas.enterprise.slack.com/messages/C12345678/p1739450000111222?thread_ts=1739447467.000123&skip_today=1',
+    ),
+    expected: { channelId: 'C12345678', messageTs: '1739450000.111222', rootTs: '1739447467.000123' },
+  })
+})
+
 test('parseMessageLink: slack:// deeplink with digit ts and thread_ts', () => {
   assert({
     given: 'a slack:// deeplink with undotted message digits and a thread_ts param',

@@ -43,7 +43,7 @@ function parseWorkspaceLink(url: URL, link: string): ParsedSlackLink {
   let channelId: string | undefined
   let messageTs: string | undefined
 
-  if (pathParts[0] === 'archives') {
+  if (pathParts[0] === 'archives' || pathParts[0] === 'messages') {
     channelId = normalizeId(pathParts[1])
     messageTs = normalizeSlackTs(pathParts[2])
   }

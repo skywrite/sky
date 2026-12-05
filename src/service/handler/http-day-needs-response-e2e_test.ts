@@ -8,7 +8,8 @@ import { composerDraft, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 const TODAY = new PlainDate('2031-03-17')
 const YESTERDAY = TODAY.addDays(-1)
 const CAPTURE = 'time/Atlas meeting (notes).md'
-const SLACK_REPLY = 'https://example.slack.com/archives/D1/p1931342400000200?thread_ts=1931342060.000100&cid=D1'
+const SLACK_WORKSPACE = 'https://atlas.enterprise.slack.com'
+const SLACK_REPLY = `${SLACK_WORKSPACE}/messages/D1/p1931342400000200?thread_ts=1931342060.000100&skip_today=1`
 
 function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
   host: NeedsResponseHost
@@ -74,7 +75,7 @@ test(
   async (t) => {
     const items: NeedsResponseItem[] = [
       {
-        id: 'Slack:dm:https://example.slack.com:D1',
+        id: `Slack:dm:${SLACK_WORKSPACE}:D1`,
         version: 'v1',
         source: 'Slack',
         kind: 'dm',
@@ -132,7 +133,7 @@ test(
         const card = page.locator('.sky-needs-response')
         await card.waitFor()
 
-        await page.context().route('https://example.slack.com/**', (route) => route.fulfill({ body: 'Slack message' }))
+        await page.context().route(`${SLACK_WORKSPACE}/**`, (route) => route.fulfill({ body: 'Slack message' }))
         const [slackTab] = await Promise.all([
           page.waitForEvent('popup'),
           card.getByRole('link', { name: /Jane Doe/ }).click(),

@@ -13,14 +13,14 @@ function toDottedTs(digits: string): string {
   return `${digits.slice(0, -6)}.${digits.slice(-6)}`
 }
 
-function parseArchiveLink(url: URL): ParsedMessageLink | undefined {
-  const archive = url.pathname.match(/\/archives\/([A-Z0-9]+)\/p(\d{10,})$/)
-  if (!archive) return undefined
-  const messageTs = toDottedTs(archive[2])
-  return { channelId: archive[1], messageTs, rootTs: url.searchParams.get('thread_ts') ?? messageTs }
+function parseMessagePath(url: URL): ParsedMessageLink | undefined {
+  const match = url.pathname.match(/\/(?:archives|messages)\/([A-Z0-9]+)\/p(\d{10,})$/)
+  if (!match) return undefined
+  const messageTs = toDottedTs(match[2])
+  return { channelId: match[1], messageTs, rootTs: url.searchParams.get('thread_ts') ?? messageTs }
 }
 
-/** An HTTPS Slack archive URL suitable for opening from a saved document. */
+/** An HTTPS Slack message URL suitable for opening from a saved document. */
 export function parseSlackPermalink(link: string | undefined): SlackPermalink | undefined {
   if (!link) return undefined
   let url: URL
@@ -38,13 +38,13 @@ export function parseSlackPermalink(link: string | undefined): SlackPermalink | 
   ) {
     return undefined
   }
-  const parsed = parseArchiveLink(url)
+  const parsed = parseMessagePath(url)
   return parsed && { ...parsed, origin: url.origin, link: url.href }
 }
 
 /**
  * Parse channel + message identity out of a Slack message link without asking
- * Slack — archive URLs (workspace or app.slack.com host) and slack://
+ * Slack — workspace and app message URLs and slack://
  * deeplinks. A reply link only names its thread root when it carries a
  * thread_ts param, so a bare reply p-link parses with rootTs equal to its own
  * ts. Links that don't name a message (client views, non-Slack URLs) return
@@ -53,8 +53,8 @@ export function parseSlackPermalink(link: string | undefined): SlackPermalink | 
 export default function parseMessageLink(link: string): ParsedMessageLink | undefined {
   try {
     const url = new URL(link.trim())
-    const archive = parseArchiveLink(url)
-    if (archive) return archive
+    const messagePath = parseMessagePath(url)
+    if (messagePath) return messagePath
 
     if (url.protocol === 'slack:') {
       const channelId = url.searchParams.get('id')

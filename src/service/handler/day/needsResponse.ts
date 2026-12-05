@@ -1,7 +1,8 @@
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { resolveGmailClient } from '#commands/all/google/email/lib/resolveGmailClient.ts'
-import { slackApiCall } from '#commands/all/slack/lib/slack-api.ts'
+import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
+import { requestSlackApi } from '#commands/all/slack/lib/slack-api.ts'
 import { getThread, hasGmailScope, listAccountEmails, listThreads, loadAccountTokens } from '#lib/google/mod.ts'
 import { type MacSenderLookup, openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import {
@@ -11,6 +12,7 @@ import {
   type GmailInboxClient,
   type NeedsResponseHost,
 } from '#lib/needsResponse/mod.ts'
+import { resolveNeedsResponseSlackPermalink } from '#lib/needsResponse/slackPermalink.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
@@ -114,8 +116,10 @@ export function createServiceNeedsResponseHost(options: {
     now: () => Instant.fromEpochMilliseconds(fetchNowSync().epochMilliseconds),
     gmail,
     resolveSlackPermalink: async (workspace, channel, ts) => {
-      const result = await slackApiCall(workspace, 'chat.getPermalink', { channel, message_ts: ts })
-      return typeof result?.permalink === 'string' ? result.permalink : undefined
+      const credentials = await slackConnection.credentials(workspace)
+      return resolveNeedsResponseSlackPermalink(workspace, channel, ts, (method, params) =>
+        requestSlackApi(credentials, method, params),
+      )
     },
     createScreen: async () => {
       const model = decisionModel('default', { secrets })

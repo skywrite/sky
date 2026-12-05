@@ -84,6 +84,13 @@ The usual case is a trailing "thanks", followed three days later by the owner st
   It is a separate file so that a version of Sky without the score leaves it alone.
 - Both live in the state directory, never in the notebook.
 
+## Slack links
+
+Saved message anchors identify the exact message on the card. Enterprise Grid restricts `chat.getPermalink`, so the scan
+reads the message's own `thread_ts` through `conversations.replies` and caches the resulting URL for that message.
+The Enterprise link uses Slack's own browser handoff at `/messages/` so it arrives in the signed-in workspace with
+both the parent and reply timestamps. Existing saved links can use the same browser handoff while the scan runs.
+
 ## Notes
 
 - 2026-11-25: the Gmail scan reads a thread once more when it leaves the inbox.

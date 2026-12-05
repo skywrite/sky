@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { resolveNeedsResponseSlackPermalink } from './slackPermalink.ts'
 import { createNeedsResponseHost } from './store.ts'
 
 test('NeedsResponseHost screens with Jev, ranks by age + person score, dismisses/undismisses, resurfaces on new reply, and expires at 7d', async () => {
@@ -11,6 +12,7 @@ test('NeedsResponseHost screens with Jev, ranks by age + person score, dismisses
   try {
     const today = new PlainDate('2025-03-15')
     const twoDaysAgo = today.addDays(-2)
+    const grid = 'https://atlas.enterprise.slack.com'
     let now = Instant.from('2025-03-15T16:00:00Z')
 
     const writeMsg = async (day: PlainDate, file: string, content: string) => {
@@ -44,7 +46,7 @@ Can you sign off on the budget?
       `---
 medium: Slack
 from: Alex Rivera
-link: https://example.slack.com/archives/D2/p1742047200000100
+link: ${grid}/archives/D2/p1742047200000100
 tz: UTC
 ---
 
@@ -110,8 +112,8 @@ Hello are you looking to sell your property?
     )
 
     const screenedSenders: string[] = []
-    const permalinkRequests: string[][] = []
-    let slackPermalink: string | undefined
+    const slackRequests: { method: string; params: Record<string, unknown> }[] = []
+    let slackMessages: { ts: string; thread_ts: string }[] = []
     const scores = new Map<string, number>([
       ['jane doe', 500],
       ['alex rivera', 40],
@@ -133,10 +135,11 @@ Hello are you looking to sell your property?
       getTimezone: () => 'UTC',
       now: () => now,
       today: () => today,
-      resolveSlackPermalink: async (...args) => {
-        permalinkRequests.push(args)
-        return slackPermalink
-      },
+      resolveSlackPermalink: (workspace, channel, ts) =>
+        resolveNeedsResponseSlackPermalink(workspace, channel, ts, async (method, params) => {
+          slackRequests.push({ method, params })
+          return { messages: slackMessages }
+        }),
       createScreen: async () => ({
         version: () => 'test-screen-v1',
         assess: async ({ candidate }) => {
@@ -194,7 +197,7 @@ Hello are you looking to sell your property?
       `---
 medium: Slack
 from: Alex Rivera
-link: https://example.slack.com/archives/D2/p1742047200000100
+link: ${grid}/archives/D2/p1742047200000100
 tz: UTC
 ---
 
@@ -213,29 +216,31 @@ Bumping this — need an answer before 5pm!
     )
     const report2 = await host.scan()
     const list2 = await host.list()
-    const replyLink = 'https://example.slack.com/archives/D2/p1742052600000200'
+    const replyLink = `${grid}/messages/D2/p1742052600000200`
 
     assert({
       given: 'a previously dismissed sender follows up with a new message',
-      should:
-        're-screen only the changed thread, resurface it, and link to the new message even when Slack is unavailable',
+      should: 're-screen only the changed thread, resurface it, and use the browser link while Slack has no record',
       actual: [report2.screened, list2.items.map((i) => i.sender), list2.items.find((i) => i.id === alex.id)?.href],
-      expected: [1, ['Jane Doe', 'Casey Arden', 'Alex Rivera'], replyLink],
+      expected: [1, ['Jane Doe', 'Casey Arden', 'Alex Rivera'], `${replyLink}?skip_today=1`],
     })
 
-    slackPermalink = `${replyLink}?thread_ts=1742047200.000100&cid=D2`
+    slackMessages = [{ ts: '1742052600.000200', thread_ts: '1742047200.000100' }]
     await host.scan()
     await host.scan()
     assert({
-      given: 'Slack returns the thread permalink after a retry',
-      should: 'expose the reply with its thread context and reuse the permalink on later scans',
+      given: 'Slack returns the exact Enterprise Grid reply and its parent after a retry',
+      should: 'expose the browser link with thread context and reuse it on later scans',
       actual: {
         href: (await host.list()).items.find((i) => i.id === alex.id)?.href,
-        requests: permalinkRequests,
+        requests: slackRequests,
       },
       expected: {
-        href: slackPermalink,
-        requests: Array.from({ length: 2 }, () => ['https://example.slack.com', 'D2', '1742052600.000200']),
+        href: `${replyLink}?thread_ts=1742047200.000100&skip_today=1`,
+        requests: Array.from({ length: 2 }, () => ({
+          method: 'conversations.replies',
+          params: { channel: 'D2', ts: '1742052600.000200', limit: 1 },
+        })),
       },
     })
 

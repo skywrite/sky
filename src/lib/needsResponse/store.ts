@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { browserMessageLink, isEnterpriseSlackWorkspace } from '#commands/all/slack/land/lib/links.ts'
 import { parseSlackPermalink } from '#commands/all/slack/lib/parseMessageLink.ts'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { hash } from '#lib/outbox/files.ts'
@@ -61,7 +62,7 @@ export interface NeedsResponseHostOptions {
   today?: () => PlainDate
   /** Optional live Gmail Inbox scanner (read-only across authorized accounts). */
   gmail?: GmailInboxClient | null
-  /** Resolve the exact permalink through the connected Slack workspace. */
+  /** Resolve the exact message link through the connected Slack workspace. */
   resolveSlackPermalink?: (workspace: string, channelId: string, messageTs: string) => Promise<string | undefined>
   /** Jev screening adapter; when absent, scans cannot classify uncached candidates. */
   createScreen?: () => Promise<NeedsResponseScreen | null>
@@ -142,6 +143,13 @@ function screenCacheKey(candidate: NeedsResponseCandidate, screenVersion: string
   return hash(JSON.stringify([candidate.id, candidate.version, screenVersion])).slice(0, 24)
 }
 
+function slackHref(link: string): string {
+  const message = parseSlackPermalink(link)
+  return message && isEnterpriseSlackWorkspace(message.origin)
+    ? browserMessageLink(message.origin, message.channelId, message.messageTs, message.rootTs)
+    : link
+}
+
 function toPublicItem(
   entry: StoredNeedsResponseEntry,
   nowMs: number,
@@ -160,7 +168,11 @@ function toPublicItem(
   })
   const target = entry.target
   const href =
-    target?.medium === 'Slack' ? (target.permalink ?? target.link) : target?.medium === 'Email' ? target.link : null
+    target?.medium === 'Slack'
+      ? slackHref(target.permalink ?? target.link)
+      : target?.medium === 'Email'
+        ? target.link
+        : null
   return {
     id: entry.id,
     version: entry.version,
