@@ -82,11 +82,12 @@ export async function connectExistingBrowser(
     // Extension 0.6+ converts its own connect page to a single owned
     // about:blank tab; older unpacked extensions keep connect.html.
     const initial = classifyExtensionInitialTab(context)
-    options.signal?.throwIfAborted()
     let activateTaskTab: (() => Promise<void>) | undefined
     let showTaskWindow: (() => Promise<void>) | undefined
+    // Record each owned tab before checking cancellation so the error path can close it.
     if (initial.kind === 'connect') {
       control = initial.control
+      options.signal?.throwIfAborted()
       if (options.background) {
         const task = await backgroundTaskPage(context, control)
         page = task.page
@@ -97,12 +98,13 @@ export async function connectExistingBrowser(
         page = await context.newPage()
       }
     } else {
-      let currentTab = initial.page
+      page = initial.page
+      options.signal?.throwIfAborted()
+      let currentTab = page
       context.on('page', (next) => {
         currentTab = next
         void keepRendering(next)
       })
-      page = currentTab
       closePages = async () => {
         const tabs = context.pages().filter((candidate) => !candidate.isClosed())
         if (!tabs.includes(currentTab) && !currentTab.isClosed()) tabs.push(currentTab)

@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium, type BrowserContext } from 'playwright'
+import { type Browser, type BrowserContext, chromium } from 'playwright'
 import { SensitiveValue } from '#lib/credentials/SensitiveValue.ts'
 import { runCommand } from '#lib/sys/mod.ts'
+import { exists } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { browserSessionForPage } from '../persistentContext.ts'
 import { SignInBroker } from '../signIn/broker.ts'
@@ -18,13 +19,16 @@ import { PrivateBrowserSession } from '../signIn/session.ts'
 import { signInWithStoredLogin } from '../storedLogin.ts'
 import { prepareBrowserUploads } from '../task/uploads.ts'
 import { connectExistingBrowser } from './connection.ts'
+import { EXTENSION_CONNECT_PAGE } from './settings.ts'
+import { isExtensionConnectUrl } from './taskWindow.ts'
 
 interface SyntheticChrome {
   tabs: {
     getCurrent(): Promise<{ id: number; windowId: number }>
     query(options: { windowId?: number; active?: boolean; url?: string }): Promise<{ id: number }[]>
+    create(options: { windowId: number; url: string; active: boolean }): Promise<{ id: number }>
     group(options: { tabIds: number[] }): Promise<number>
-    update(id: number, options: { active: boolean }): Promise<unknown>
+    remove(id: number): Promise<void>
   }
   tabGroups: {
     update(id: number, options: { title: string }): Promise<unknown>
@@ -32,7 +36,7 @@ interface SyntheticChrome {
   windows: {
     get(id: number): Promise<{ id: number; focused: boolean; state?: string }>
     getAll(): Promise<{ id: number; focused: boolean }[]>
-    update(id: number, options: { focused?: boolean; state?: 'minimized' | 'normal' }): Promise<unknown>
+    update(id: number, options: { focused?: boolean; state?: 'minimized' }): Promise<unknown>
   }
 }
 
@@ -99,9 +103,12 @@ test(
     timeout: 120000,
   },
   async () => {
+    const extension = process.env.SKY_TEST_PLAYWRIGHT_EXTENSION
+    if (!extension) throw new Error('Set SKY_TEST_PLAYWRIGHT_EXTENSION to the unpacked Playwright extension.')
+    const settingsPage = (await exists(path.join(extension, 'manage.html'))) ? 'manage.html' : 'status.html'
+    const settingsUrl = new URL(settingsPage, EXTENSION_CONNECT_PAGE).href
     const root = await mkdtemp(path.join(tmpdir(), 'sky-existing-browser-test-'))
     const profile = path.join(root, 'profile')
-    const extension = process.env.SKY_TEST_PLAYWRIGHT_EXTENSION!
     const autofillExtension = path.join(root, 'mock-autofill')
     const executablePath = process.env.SKY_TEST_BRAVE_EXECUTABLE ?? NATIVE_BROWSER.executablePath
     const args = [
@@ -111,6 +118,7 @@ test(
     ]
     let setup: BrowserContext | undefined
     let browser: ChildProcess | undefined
+    let inspection: Browser | undefined
     let task: PrivateBrowserSession | undefined
     const servers: Server[] = []
     try {
@@ -293,7 +301,7 @@ test(
         ignoreDefaultArgs: ['--disable-extensions', '--disable-component-extensions-with-background-pages'],
       })
       const settings = await setup.newPage()
-      await settings.goto('chrome-extension://mmlmfjhmonkocbjadbfplnigmagldckm/status.html')
+      await settings.goto(settingsUrl)
       await settings.waitForFunction(() => !!localStorage.getItem('auth-token'))
       const token = (await settings.evaluate(() => localStorage.getItem('auth-token')))!
       await setup.close()
@@ -310,7 +318,15 @@ test(
       await writeFile(preferencePath, JSON.stringify(preferences))
       browser = spawn(
         executablePath,
-        ['--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, ...args, `${origin}/seed`],
+        [
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--remote-debugging-address=127.0.0.1',
+          '--remote-debugging-port=0',
+          `--user-data-dir=${profile}`,
+          ...args,
+          `${origin}/seed`,
+        ],
         { stdio: 'ignore' },
       )
       await Promise.race([
@@ -319,13 +335,22 @@ test(
           throw new Error('The synthetic browser did not start')
         }),
       ])
+      // The relay exposes only task-owned tabs. Observe the synthetic profile through a test-only connection.
+      const [port] = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')
+      inspection = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true })
+      const inspectionContext = inspection.contexts()[0]
+      if (!inspectionContext) throw new Error('Missing synthetic browser context')
+      const originalControl = await inspectionContext.newPage()
+      await originalControl.goto(settingsUrl)
+      const otherTabs = inspectionContext.pages()
+      if (!otherTabs.some((page) => page.url() === `${origin}/seed`)) throw new Error('Missing synthetic original tab')
+      const beforeLogin = otherTabs.map((page) => page.url())
       const attached = await connectExistingBrowser(
         token,
         { browser: 'brave' },
         { executablePath, userDataDir: profile, homeDir: root },
       )
-      const otherTabs = attached.context.pages().filter((page) => page !== attached.page)
-      const beforeLogin = otherTabs.map((page) => page.url())
+      const hasLegacyControl = attached.context.pages().some((page) => isExtensionConnectUrl(page.url()))
       const batchSession = browserSessionForPage(attached.page, true)
       const storedLogin = await signInWithStoredLogin(
         { page: attached.page, protocol: attached.protocol },
@@ -349,10 +374,15 @@ test(
       assert({
         given: 'a stored integration login with other tabs and a password-manager extension that inserts a popup',
         should: 'sign in only on the owned tab, keep credentials on its origin, and read data with its session',
-        actual: [storedLogin.status, storedLogins, escaped, batchData.json, otherTabs.map((page) => page.url())],
+        actual: [
+          storedLogin.status,
+          storedLogins,
+          escaped,
+          batchData.json,
+          otherTabs.map((page) => (page.isClosed() ? null : page.url())),
+        ],
         expected: ['signed_in', 1, 0, { signedIn: true, customHeader: 'owned-tab' }, beforeLogin],
       })
-      const originalControl = attached.context.pages().find((page) => page.url().startsWith('chrome-extension:'))!
       await originalControl.evaluate(async (url) => {
         const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
         const original = await chrome.tabs.query({ url })
@@ -363,9 +393,9 @@ test(
       if (process.env.SKY_BROWSER_UI_TESTS === '1') {
         assert({
           given: 'the synthetic original group and the first Sky connection',
-          should: 'show saved-group shortcuts so the cleanup assertion can detect leftover groups',
+          should: 'show the original saved group and any group used by the legacy connection',
           actual: await savedGroupShortcuts(root, browser.pid!),
-          expected: { sky: 1, original: 1 },
+          expected: { sky: hasLegacyControl ? 1 : 0, original: 1 },
         })
       }
       const source = path.join(root, 'Upload.pdf')
@@ -680,29 +710,35 @@ test(
         attached: background,
         broker: broker(),
       })
-      const control = background.context.pages().find((page) => page.url().startsWith('chrome-extension:'))!
-      // This API is used only in the temporary synthetic extension profile.
+      const taskWindowId = await originalControl.evaluate(async () => {
+        const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
+        const original = await chrome.tabs.getCurrent()
+        const taskWindows = (await chrome.windows.getAll()).filter((window) => window.id !== original.windowId)
+        if (taskWindows.length !== 1) throw new Error('Expected one synthetic task window')
+        return taskWindows[0]!.id
+      })
       const windows = () =>
-        control.evaluate(async () => {
+        originalControl.evaluate(async (taskWindowId) => {
           const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-          const self = await chrome.tabs.getCurrent()
-          const current = await chrome.windows.get(self.windowId)
-          const all = await chrome.windows.getAll()
-          const other = all.find((window) => window.id !== self.windowId)!
-          const selected = await chrome.tabs.query({ windowId: other.id, active: true })
+          const original = await chrome.tabs.getCurrent()
+          const [current, other, selected] = await Promise.all([
+            chrome.windows.get(taskWindowId),
+            chrome.windows.get(original.windowId),
+            chrome.tabs.query({ windowId: original.windowId, active: true }),
+          ])
           return {
-            taskWindowId: self.windowId,
             focused: current.focused,
+            state: current.state,
             other: { id: other.id, focused: other.focused, tab: selected[0]!.id },
           }
+        }, taskWindowId)
+      const focusOriginalWindow = () =>
+        originalControl.evaluate(async () => {
+          const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
+          const original = await chrome.tabs.getCurrent()
+          await chrome.windows.update(original.windowId, { focused: true })
         })
-      await control.evaluate(async () => {
-        const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-        const self = await chrome.tabs.getCurrent()
-        const all = await chrome.windows.getAll()
-        const other = all.find((window) => window.id !== self.windowId)!
-        await chrome.windows.update(other.id, { focused: true })
-      })
+      await focusOriginalWindow()
       const before = await windows()
       const existingFiles = (await readdir(filesDir)).sort()
       await task.callTool('browser_navigate', { url: `${origin}/profile` })
@@ -731,36 +767,49 @@ test(
       const clickRef = controls.match(/button "Click" \[ref=([^\]]+)\]/)?.[1]
       const noteRef = controls.match(/textbox "Note" \[ref=([^\]]+)\]/)?.[1]
       if (!clickRef || !noteRef) throw new Error('Missing synthetic input controls')
-      await control.evaluate(async () => {
+      // Select another tab in the task window before testing background input.
+      const spareTab = await originalControl.evaluate(async (windowId) => {
         const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-        // Deactivate the task tab without focusing its window. Input must
-        // reactivate the task tab while the original window remains focused.
-        await chrome.tabs.update((await chrome.tabs.getCurrent()).id, { active: true })
-      })
-      const clicked = await task.callTool('browser_click', { target: clickRef })
-      const typed = await task.callTool('browser_type', { target: noteRef, text: 'Atlas' })
-      const backgroundScrolled = await task.callTool('browser_mouse_wheel', { deltaX: 0, deltaY: 500 })
-      await background.page.waitForFunction(() => scrollY > 0)
-      const after = await windows()
-      assert({
-        given: 'a task in its own existing-Brave window while the person uses another window',
-        should: 'retain login, click, type and scroll without changing the focused window or its selected tab',
-        actual: [
-          JSON.stringify(session).includes('Session retained'),
-          clicked.isError,
-          typed.isError,
-          backgroundScrolled.isError,
-          await background.page.getByRole('button').textContent(),
-          await background.page.getByRole('textbox').inputValue(),
-          after,
-        ],
-        expected: [true, false, false, false, 'Clicked', 'Atlas', { ...before, focused: false }],
-      })
+        return (await chrome.tabs.create({ windowId, url: 'about:blank', active: true })).id
+      }, taskWindowId)
+      try {
+        await focusOriginalWindow()
+        assert({
+          given: 'the fixture activates a spare tab in the task window',
+          should: 'return focus to the original window before testing input',
+          actual: await windows(),
+          expected: { ...before, focused: false, other: { ...before.other, focused: true } },
+        })
+        const clicked = await task.callTool('browser_click', { target: clickRef })
+        const typed = await task.callTool('browser_type', { target: noteRef, text: 'Atlas' })
+        const backgroundScrolled = await task.callTool('browser_mouse_wheel', { deltaX: 0, deltaY: 500 })
+        await background.page.waitForFunction(() => scrollY > 0)
+        const after = await windows()
+        assert({
+          given: 'a task in its own existing-Brave window while the person uses another window',
+          should: 'retain login, click, type and scroll without changing the focused window or its selected tab',
+          actual: [
+            JSON.stringify(session).includes('Session retained'),
+            clicked.isError,
+            typed.isError,
+            backgroundScrolled.isError,
+            await background.page.getByRole('button').textContent(),
+            await background.page.getByRole('textbox').inputValue(),
+            after,
+          ],
+          expected: [true, false, false, false, 'Clicked', 'Atlas', { ...before, focused: false }],
+        })
+      } finally {
+        await originalControl.evaluate(async (id) => {
+          const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
+          await chrome.tabs.remove(id)
+        }, spareTab)
+      }
       // A task window the person cannot see still takes input: Sky keeps its page rendering.
-      await control.evaluate(async () => {
+      await originalControl.evaluate(async (windowId) => {
         const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-        await chrome.windows.update((await chrome.tabs.getCurrent()).windowId, { state: 'minimized' })
-      })
+        await chrome.windows.update(windowId, { state: 'minimized' })
+      }, taskWindowId)
       await background.page.getByRole('button').evaluate((button) => {
         button.textContent = 'Click'
       })
@@ -769,33 +818,58 @@ test(
         given: 'the task window minimized while the person works in another window',
         should: 'keep the task page rendering, so a click still lands instead of timing out',
         actual: [
+          (await windows()).state,
           hiddenClick.isError,
           await background.page.evaluate(() => document.visibilityState),
           await background.page.getByRole('button').textContent(),
         ],
-        expected: [false, 'visible', 'Clicked'],
+        expected: ['minimized', false, 'visible', 'Clicked'],
       })
       const toolNames = (await task.listTools()).map((tool) => tool.name)
-      const shown = await task.callTool('sky_show_browser', {})
       assert({
-        given: 'a verification handoff while the task window is minimized',
-        should: 'restore the window rather than leave it in the Dock',
-        actual: await control.evaluate(async () => {
-          const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-          return (await chrome.windows.get((await chrome.tabs.getCurrent()).windowId)).state
-        }),
-        expected: 'normal',
+        given: 'the tools exposed to the model',
+        should: 'reserve the verification handoff for the host',
+        actual: toolNames.includes('sky_show_browser'),
+        expected: false,
       })
-      assert({
-        given: 'the import host requests a real verification handoff',
-        should: 'show its owned window while keeping window controls out of model tools',
-        actual: [shown.isError, (await windows()).focused, toolNames.includes('sky_show_browser')],
-        expected: [false, true, false],
-      })
+      // Playwright v2 ignores Page.bringToFront for background connections and its debugger lacks window bounds.
+      // The legacy extension control page can restore and focus the owned window.
+      if (hasLegacyControl) {
+        const shown = await task.callTool('sky_show_browser', {})
+        const taskWindow = await windows()
+        assert({
+          given: 'a legacy verification handoff while the task window is minimized',
+          should: 'restore and focus the owned window',
+          actual: [shown.isError, taskWindow.state, taskWindow.focused],
+          expected: [false, 'normal', true],
+        })
+      }
       await task.close()
       task = undefined
+      const windowIds = () =>
+        originalControl.evaluate(async () => {
+          const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
+          return (await chrome.windows.getAll()).map((window) => window.id)
+        })
+      const waitForOriginalWindow = async () => {
+        const deadline = performance.now() + 5000
+        let ids = await windowIds()
+        while ((ids.length !== 1 || ids[0] !== before.other.id) && performance.now() < deadline) {
+          await delay(50)
+          ids = await windowIds()
+        }
+        return ids
+      }
+      // The relay can finish disconnecting before Brave has removed the window.
+      assert({
+        given: 'the background task disconnects',
+        should: 'close its window and keep the original one',
+        actual: await waitForOriginalWindow(),
+        expected: [before.other.id],
+      })
       const connecting = new AbortController()
-      const cancelConnection = setTimeout(() => connecting.abort(), 1)
+      const cancelConnection = () => connecting.abort()
+      inspectionContext.once('page', cancelConnection)
       let connectionCancelled = false
       try {
         const interrupted = await connectExistingBrowser(
@@ -804,47 +878,18 @@ test(
           { executablePath, userDataDir: profile, homeDir: root, background: true, signal: connecting.signal },
         )
         await interrupted.close()
-      } catch {
+      } catch (error) {
+        if (!connecting.signal.aborted || error !== connecting.signal.reason) throw error
         connectionCancelled = true
       } finally {
-        clearTimeout(cancelConnection)
+        inspectionContext.off('page', cancelConnection)
       }
-      const probe = await connectExistingBrowser(
-        token,
-        { browser: 'brave' },
-        { executablePath, userDataDir: profile, homeDir: root },
-      )
-      try {
-        const inspector = probe.context.pages().find((page) => page.url().startsWith('chrome-extension:'))!
-        assert({
-          given: 'cancellation while opening a background connection',
-          should: 'remove its connection window as well as a completed task window',
-          actual: [
-            connectionCancelled,
-            await inspector.evaluate(async () => {
-              const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-              return (await chrome.windows.getAll()).length
-            }),
-          ],
-          expected: [true, 1],
-        })
-        const retainedWindows = await inspector.evaluate(
-          async ({ taskWindowId, otherWindowId }) => {
-            const chrome = (globalThis as unknown as { chrome: SyntheticChrome }).chrome
-            const all = await chrome.windows.getAll()
-            return [all.some((window) => window.id === taskWindowId), all.some((window) => window.id === otherWindowId)]
-          },
-          { taskWindowId: before.taskWindowId, otherWindowId: before.other.id },
-        )
-        assert({
-          given: 'the background task finished and disconnected',
-          should: 'close its task window and leave the original browser window running',
-          actual: [retainedWindows, browser.exitCode === null],
-          expected: [[false, true], true],
-        })
-      } finally {
-        await probe.close()
-      }
+      assert({
+        given: 'cancellation while opening a background connection',
+        should: 'abort the connection and leave only the original window running',
+        actual: [connectionCancelled, await waitForOriginalWindow(), browser.exitCode],
+        expected: [true, [before.other.id], null],
+      })
       // Closed saved groups are absent from chrome.tabGroups.query. Opt in to
       // inspect only this temporary profile's actual bookmarks bar on macOS.
       if (process.env.SKY_BROWSER_UI_TESTS === '1') {
@@ -858,6 +903,7 @@ test(
     } finally {
       await task?.close()
       await setup?.close()
+      await inspection?.close().catch(() => {})
       if (browser && browser.exitCode === null) {
         browser.kill('SIGTERM')
         await Promise.race([once(browser, 'exit'), delay(5000)])
