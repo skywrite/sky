@@ -54,6 +54,12 @@ test('markdownPdfHtml', async () => {
     expected: true,
   })
   assert({
+    given: 'any document',
+    should: 'keep headings on the same page as what follows them',
+    actual: html.includes('h1, h2, h3, h4, h5, h6 { break-after: avoid; }'),
+    expected: true,
+  })
+  assert({
     given: "the markdown file's folder",
     should: 'resolve relative image sources against it',
     actual: html.includes('<base href="file:///reports/atlas/">'),

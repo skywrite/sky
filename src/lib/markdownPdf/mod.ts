@@ -19,6 +19,11 @@ export type MarkdownPdfTheme = (typeof MARKDOWN_PDF_THEMES)[number]
 
 const THEMES_DIR = new URL('./themes', import.meta.url).pathname
 
+/** Page breaks: a heading stays with what follows it; rows, pictures, charts, code and quotes stay whole. */
+const PAGINATION_CSS = `h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+tr, img, svg, figure, pre, blockquote { break-inside: avoid; }
+p, li { orphans: 3; widows: 3; }`
+
 /** An image source starting `~/`, which browsers do not expand. */
 const HOME_IMAGE_SOURCE = /(<img\b[^>]*?\ssrc=["'])~\//gi
 
@@ -78,6 +83,9 @@ export async function markdownPdfHtml(
 <title>${escapeHtml(title)}</title>
 <style>
 ${css}
+</style>
+<style>
+${PAGINATION_CSS}
 </style>
 </head>
 <body>
