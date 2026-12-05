@@ -1,5 +1,5 @@
 /**
- * Markdown to a styled PDF: the one renderer behind `sky markdown:pdf` and the web app's Export PDF.
+ * Markdown to a styled PDF: the one renderer behind `sky markdown:pdf`, its chat tool, and the web app's Export PDF.
  * Pictures load from URLs, file paths, and paths relative to the markdown file. A PDF never replaces an existing file.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'

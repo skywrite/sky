@@ -1,3 +1,4 @@
+import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { resolveFilePath } from '#commands/lib/chat/fileTools.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
@@ -26,6 +27,8 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   }
 }
 
+// Creates a new file and never replaces one, so it runs without a go.
+@AIChatTool({ needsApproval: false })
 export default class MarkdownPdfTask extends Command {
   static override description: CommandDescription = {
     name: 'markdown:pdf',
