@@ -1,27 +1,24 @@
-import * as path from 'node:path'
-import { marked } from 'marked'
-import { chromium } from 'playwright'
+import { resolveFilePath } from '#commands/lib/chat/fileTools.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_OUTPUT } from '#config'
-import { readTextFile } from '#shared/fs/mod.ts'
-import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
-
-const THEMES_DIR = new URL('../../../../lib/markdownPdf/themes', import.meta.url).pathname
-const AVAILABLE_THEMES = ['github', 'gothic', 'newsprint', 'night', 'pixyll', 'whitey'] as const
-type Theme = (typeof AVAILABLE_THEMES)[number]
+import {
+  exportMarkdownPdf,
+  MARKDOWN_PDF_THEMES,
+  type MarkdownPdf,
+  type MarkdownPdfTheme,
+} from '#lib/markdownPdf/mod.ts'
 
 const params = {
-  file: Arg.string('Path to markdown file'),
+  file: Arg.string('Path to the markdown file (absolute, ~/, or relative to the current folder)'),
   output: Flag.string('Output PDF path (default: ~/Desktop/<filename>.pdf)', { short: 'o' }),
   title: Flag.string('PDF title (default: derived from filename)', { short: 't' }),
-  theme: Flag.string(`Editor theme: ${AVAILABLE_THEMES.join(', ')} (default: github)`, {
+  theme: Flag.string(`Theme: ${MARKDOWN_PDF_THEMES.join(', ')} (default: github)`, {
     default: () => 'github' as string,
   }),
 }
 
 type Params = InferParams<typeof params>
-type Result = { pdfPath: string }
+type Result = MarkdownPdf
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   interface CommandTypesRegistry {
@@ -32,13 +29,15 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 export default class MarkdownPdfTask extends Command {
   static override description: CommandDescription = {
     name: 'markdown:pdf',
-    description: 'Convert a markdown file to a styled PDF via Playwright',
+    description:
+      'Convert a markdown file into a styled PDF. Renders pipe tables, inline <svg> charts and diagrams, and images from URLs, absolute or ~/ paths, or paths relative to the markdown file. Saves to the Desktop (or output) without replacing an existing file; returns the PDF path and any images that could not be loaded.',
     descriptionLong: [
       'Reads a markdown file, strips YAML frontmatter and HTML comments,',
-      'converts to HTML with a Editor theme, and renders to PDF.',
-      'Uses Brave Browser via Playwright for rendering.',
+      'converts it to HTML with a theme, and prints it to PDF with a headless',
+      'Chromium (Playwright’s own, else an installed Chromium-family browser).',
+      'An existing PDF is never replaced: a taken name gets a -2, -3… suffix.',
       '',
-      `Available themes: ${AVAILABLE_THEMES.join(', ')}`,
+      `Available themes: ${MARKDOWN_PDF_THEMES.join(', ')}`,
     ],
     usage: [
       'sky markdown:pdf path/to/file.md                          # PDF with github theme',
@@ -51,82 +50,23 @@ export default class MarkdownPdfTask extends Command {
 
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<Result>> {
     const { output } = context
-    const { file, title: titleFlag, output: outputFlag, theme: themeInput } = args
-
-    // Validate theme
-    const theme = themeInput as Theme
-    if (!AVAILABLE_THEMES.includes(theme)) {
-      return CommandResult.fail(`Unknown theme "${theme}". Available: ${AVAILABLE_THEMES.join(', ')}`)
+    const theme = args.theme as MarkdownPdfTheme
+    if (!MARKDOWN_PDF_THEMES.includes(theme)) {
+      return CommandResult.fail(`Unknown theme "${theme}". Available: ${MARKDOWN_PDF_THEMES.join(', ')}`)
     }
 
-    // Derive defaults from filename
-    const basename = path.basename(file, path.extname(file))
-    const title = titleFlag ?? basename
-    const pdfPath = outputFlag ?? path.join(DIR_OUTPUT, `${basename}.pdf`)
-
-    // 1. Read markdown and theme CSS
-    const cssPath = path.join(THEMES_DIR, `${theme}.css`)
-    output.log(`Reading ${file} (theme: ${theme})...`)
-    const [raw, css] = await Promise.all([readTextFile(file), readTextFile(cssPath)])
-
-    // 2. Strip YAML frontmatter
-    const { markdown } = splitYamlMarkdown(raw)
-
-    // 3. Strip HTML comments (e.g. <!-- CONTEXT: ... --> blocks)
-    const cleaned = markdown.replace(/<!--[\s\S]*?-->/g, '').trim()
-
-    // 4. Convert markdown → HTML
-    const bodyHtml = await marked.parse(cleaned, { gfm: true, breaks: true })
-
-    // 5. Wrap in styled HTML document
-    const fullHtml = buildHtmlDocument(title, bodyHtml, css)
-
-    // 6. Ensure output directory exists
-    const dir = path.dirname(pdfPath)
-    await import('node:fs/promises').then((fs) => fs.mkdir(dir, { recursive: true }))
-
-    // 7. Render to PDF with Playwright
-    output.log(`Rendering PDF...`)
-    const browser = await chromium.launch({
-      headless: true,
-      executablePath: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    const cwd = context.env.SKY_USER_CWD ?? context.config.DIR_BASE
+    const file = resolveFilePath(args.file, cwd)
+    output.log(`Rendering ${file} to PDF (theme: ${theme})...`)
+    const result = await exportMarkdownPdf(file, {
+      output: args.output ? resolveFilePath(args.output, cwd) : undefined,
+      title: args.title,
+      theme,
     })
-    try {
-      const page = await browser.newPage()
-      await page.setContent(fullHtml, { waitUntil: 'networkidle' })
-      await page.pdf({
-        path: pdfPath,
-        format: 'A4',
-        margin: { top: '1in', right: '1in', bottom: '1in', left: '1in' },
-        printBackground: true,
-      })
-    } finally {
-      await browser.close()
+    output.log(`PDF exported to ${result.pdfPath}`)
+    if (result.missingImages.length > 0) {
+      output.log(`Could not load ${result.missingImages.length} image(s): ${result.missingImages.join(', ')}`)
     }
-
-    output.log(`PDF exported to ${pdfPath}`)
-    return CommandResult.success({ pdfPath })
+    return CommandResult.success(result)
   }
-}
-
-function buildHtmlDocument(title: string, bodyHtml: string, css: string): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>${escapeHtml(title)}</title>
-<style>
-${css}
-</style>
-</head>
-<body>
-<article class="markdown-body">
-${bodyHtml}
-</article>
-</body>
-</html>`
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }

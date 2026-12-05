@@ -120,7 +120,7 @@ export default class SummaryDayTask extends Command {
       if (result.status !== 'success') {
         return CommandResult.fail(result.message || 'PDF export failed')
       }
-      return CommandResult.success({ path: summaryPath, pdfPath })
+      return CommandResult.success({ path: summaryPath, pdfPath: result.data?.pdfPath ?? pdfPath })
     }
 
     // Check if summary already exists (skip if outputting to stdout or dry-run)

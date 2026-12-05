@@ -208,8 +208,9 @@ export default class DecisionsExportTask extends Command {
       return CommandResult.fail('PDF export failed')
     }
 
-    output.log(colors.green(`Exported to ${pdfPath}`))
+    const savedPath = pdfResult.data?.pdfPath ?? pdfPath
+    output.log(colors.green(`Exported to ${savedPath}`))
 
-    return CommandResult.success({ file: pdfPath, name: decision.name })
+    return CommandResult.success({ file: savedPath, name: decision.name })
   }
 }
