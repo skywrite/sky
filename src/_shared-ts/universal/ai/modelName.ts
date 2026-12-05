@@ -5,14 +5,16 @@ export const PROVIDER_LABEL: Record<string, string> = {
   ollama: 'Ollama',
   'lm-studio': 'LM Studio',
   cerebras: 'Cerebras',
+  subq: 'SubQ',
 }
 
-/** claude-opus-5-5 → Claude Opus 5.5 · claude-haiku-5-5 → Claude Haiku 5.5 · gpt-5.5 → GPT 5.5 */
+/** claude-opus-5-5 → Claude Opus 5.5 · gpt-5.5 → GPT 5.5 · subq-savant-1.4 → SubQ Savant 1.4 */
 export function prettyModel(id: string): string {
   const joined = id
     .split(/[-/]/)
     .map((part) => {
       if (/^gpt/i.test(part)) return part.toUpperCase()
+      if (/^subq$/i.test(part)) return 'SubQ'
       if (/^\d/.test(part)) return part
       return part.charAt(0).toUpperCase() + part.slice(1)
     })

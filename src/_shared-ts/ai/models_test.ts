@@ -16,6 +16,7 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
     defineProfile({ provider: 'anthropic', model: 'claude-haiku-5-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-fable-5-2' }),
     defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }),
+    defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }),
   ]
   assert({
     given: 'roles assigned to reasoning presets without a thinking option',
@@ -702,6 +703,30 @@ test('default-gemini-4-neon routes google thinkingConfig and applies supported e
       undefined,
       true,
     ],
+  })
+})
+
+test('default-subq-savant-1.4 routes openai reasoningEffort, drops sampling overrides, and validates supported efforts', () => {
+  const resolved = aiModelByProfile('default-subq-savant-1.4')
+  const max = aiModelByProfile('default-subq-savant-1.4', { effort: 'max', temperature: 0 })
+  let mediumRejected = false
+  try {
+    aiModelByProfile('default-subq-savant-1.4', { effort: 'medium' })
+  } catch {
+    mediumRejected = true
+  }
+  assert({
+    given: 'the default-subq-savant-1.4 profile at default high, overridden to max, and asked for unsupported medium',
+    should: 'resolve subq-savant-1.4 with a 4M window under providerOptions.openai, drop sampling, and reject medium',
+    actual: [
+      modelId(resolved.model),
+      resolved.contextWindow,
+      resolved.providerOptions?.['openai'],
+      max.providerOptions?.['openai'],
+      max.temperature,
+      mediumRejected,
+    ],
+    expected: ['subq-savant-1.4', 4_000_000, { reasoningEffort: 'high' }, { reasoningEffort: 'max' }, undefined, true],
   })
 })
 

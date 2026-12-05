@@ -1,3 +1,4 @@
+import { SUBQ_SAVANT_MODEL } from './llm/subqProvider.ts'
 import { defineProfile, type ModelProfile } from './models.ts'
 
 /**
@@ -151,6 +152,17 @@ export const PROFILES = {
     provider: 'cerebras',
     model: 'qwen-3.8-27b',
     contextWindow: 131_072,
+    options: { reasoningEffort: 'high' },
+  }),
+  // SubQ Savant 1.4: 4M-token context window (shared input + output) served via Chat
+  // Completions, where prompt caching and inline files/images are supported. Always
+  // reasons before answering (low, high, max; API default is high) and fixes temperature
+  // at 1, so thinkingEnabled() drops caller sampling overrides. Key lives in subq/main
+  // (or SUBQ_API_KEY in src/.env) — see llm/subqProvider.ts.
+  'default-subq-savant-1.4': defineProfile({
+    provider: 'subq',
+    model: SUBQ_SAVANT_MODEL,
+    contextWindow: 4_000_000,
     options: { reasoningEffort: 'high' },
   }),
 } satisfies Record<string, ModelProfile>

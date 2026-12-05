@@ -56,6 +56,8 @@ export function modelDefaultEffort(profile: EffortProfile): Effort | null {
     return /^claude-(?:opus|haiku)-5-5(?:$|-\d{8}$)/.test(profile.model) ? 'medium' : 'high'
   if (profile.provider === 'gemini' && /^gemini-4-(?:neon|carbon|hydrogen|argon)(?:$|-)/.test(profile.model))
     return 'high'
+  // https://docs.subq.ai/endpoints/chat-completions-api/#reasoning-effort
+  if (requiresSubQReasoning(profile)) return 'high'
   return null
 }
 
@@ -75,6 +77,11 @@ export function requiresGeminiReasoning(profile: EffortProfile): boolean {
   return profile.provider === 'gemini' && /^gemini-4-(?:neon|carbon|hydrogen|argon)(?:$|-)/.test(profile.model)
 }
 
+/** Known SubQ models that always reason and reject temperature values other than 1. */
+export function requiresSubQReasoning(profile: EffortProfile): boolean {
+  return profile.provider === 'subq' && /^subq-savant(?:$|-)/.test(profile.model)
+}
+
 /** Only advertise levels the model accepts; an unfamiliar model keeps its existing options. */
 export function effortLevels(profile: EffortProfile): readonly Effort[] {
   if (profile.provider === 'anthropic') {
@@ -92,6 +99,7 @@ export function effortLevels(profile: EffortProfile): readonly Effort[] {
     if (/^gemini-4-(?:neon|hydrogen)(?:$|-)/.test(profile.model)) return ['low', 'medium', 'high', 'xhigh']
     if (/^gemini-4-(?:carbon|argon)(?:$|-)/.test(profile.model)) return ['low', 'medium', 'high']
   }
+  if (requiresSubQReasoning(profile)) return ['low', 'high', 'max']
   if (requiresOpenAIReasoning(profile)) return EFFORTS
   const current = presetEffort(profile)
   return current ? [current] : []

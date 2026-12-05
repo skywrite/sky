@@ -78,13 +78,22 @@ export interface ConfigView {
   sections: Array<{ id: string; title: string; rows: ConfigRow[] }>
 }
 
+export interface DecisionChoice {
+  profile: string
+  provider: 'typesafe' | 'subq'
+  providerLabel: string
+  model: string
+  configured: boolean
+}
+
 export interface DecisionSettings {
   profile?: string
-  provider: 'typesafe'
+  provider: 'typesafe' | 'subq'
   providerLabel: string
   model: string
   locked: boolean
   configured: boolean
+  choices?: DecisionChoice[]
 }
 
 export interface SettingsData {

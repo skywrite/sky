@@ -17,7 +17,7 @@ export function PriorityStatus({
         <span>{status?.warning ?? 'Sky could not update priorities. Your existing order is still available.'}</span>
         {status?.connection ? (
           <Button component="a" href="/settings/connections" variant="secondary">
-            Connect TypeSafe
+            Open Connections
           </Button>
         ) : status?.retryable !== false ? (
           <Button variant="secondary" disabled={suggestions.loading} onClick={suggestions.retry}>

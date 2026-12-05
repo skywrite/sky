@@ -65,7 +65,7 @@ test(
           ...profile,
           options: profile.options as Record<string, unknown> | undefined,
         })),
-      providers: () => ['anthropic', 'openai', 'gemini', 'ollama', 'lm-studio', 'cerebras'],
+      providers: () => ['anthropic', 'openai', 'gemini', 'ollama', 'lm-studio', 'cerebras', 'subq'],
       writeProfile: async (name, profile) => {
         config.ai.profiles![name] = profile
       },
@@ -84,6 +84,7 @@ test(
       write: async (key, value, rolePreset) => {
         if (key.startsWith('ai.roles.'))
           config.ai.roles![key.slice('ai.roles.'.length) as keyof NonNullable<SkyConfig['ai']['roles']>] = value
+        if (key === 'ai.decisionRoles.default') config.ai.decisionRoles = { ...config.ai.decisionRoles, default: value }
         if (rolePreset) config.ai.profiles![value] = rolePreset
       },
       writeAccountCategory: async () => {},
@@ -289,6 +290,7 @@ test(
       for (const [model, defaultEffort] of [
         ['GPT 6.1 Sol', 'High'],
         ['Claude Sonnet 5.5', 'High'],
+        ['SubQ Savant 1.4', 'High'],
       ]) {
         await page.getByRole('combobox', { name: 'Model', exact: true }).click()
         await page.getByRole('option', { name: model, exact: true }).click()
@@ -329,6 +331,30 @@ test(
       )
       await page.goto(`${origin}/settings/ai/models`)
       await capture('settings-before-interaction')
+      await page.getByRole('link', { name: 'Set up TypeSafe', exact: true }).click()
+      const decisionDialog = page.getByRole('dialog', { name: 'Background decisions' })
+      await decisionDialog.getByRole('combobox', { name: 'Background decision preset', exact: true }).click()
+      await page.getByRole('option', { name: /SubQ Snap/ }).click()
+      await decisionDialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await page.getByRole('link', { name: 'Set up SubQ', exact: true }).waitFor()
+      assert({
+        given: 'switching Background decisions to SubQ Snap in Settings',
+        should: 'save ai.decisionRoles.default and show SubQ Snap on the Assignments card',
+        actual: [config.ai.decisionRoles?.default, await page.getByText('SubQ Snap', { exact: true }).isVisible()],
+        expected: ['default-subq-snap', true],
+      })
+      await page.getByRole('link', { name: 'Set up SubQ', exact: true }).click()
+      await decisionDialog.getByRole('link', { name: 'Open SubQ connection' }).waitFor()
+      assert({
+        given: 'opening Background decisions while SubQ Snap is active without a SubQ key',
+        should: 'link to /settings/connections/subq',
+        actual: await decisionDialog.getByRole('link', { name: 'Open SubQ connection' }).getAttribute('href'),
+        expected: '/settings/connections/subq',
+      })
+      await decisionDialog.getByRole('combobox', { name: 'Background decision preset', exact: true }).click()
+      await page.getByRole('option', { name: /TypeSafe Jev/ }).click()
+      await decisionDialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+      await page.getByRole('link', { name: 'Set up TypeSafe', exact: true }).waitFor()
       const openRole = (label: string) =>
         page.getByRole('link', { name: `Change preset for ${label}`, exact: true }).click()
       const openLibrary = () => page.getByRole('link', { name: 'Preset library', exact: true }).click()

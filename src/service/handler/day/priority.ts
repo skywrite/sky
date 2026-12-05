@@ -6,7 +6,12 @@ import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { priorityAddressKey, priorityOrderRows, type PriorityGroup } from '#lib/nbfs/priorityOrder.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
-import { decisionModel, isDecisionMissingKeyError, missingDecisionKeyError } from '#shared/ai/decisions.ts'
+import {
+  DECISION_PROVIDER_LABEL,
+  decisionModel,
+  isDecisionMissingKeyError,
+  missingDecisionKeyError,
+} from '#shared/ai/decisions.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -293,9 +298,10 @@ export function createDayPriority(options: DayPriorityOptions, group: PriorityGr
       job = update(ymd, view)
         .catch((error: unknown) => {
           const connection = isDecisionMissingKeyError(error)
+          const providerLabel = DECISION_PROVIDER_LABEL[activeModel().provider]
           warnings.set(ymd, {
             warning: connection
-              ? `Connect TypeSafe to let Sky prioritize ${label}. Your saved order is still available.`
+              ? `Connect ${providerLabel} to let Sky prioritize ${label}. Your saved order is still available.`
               : `Sky could not update ${label} priorities. Your existing order is still available.`,
             connection,
           })

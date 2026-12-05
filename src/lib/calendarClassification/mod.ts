@@ -7,6 +7,7 @@ import { readJson, writeJson } from '#lib/jobs/files.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import {
   choice,
+  DECISION_PROVIDER_LABEL,
   decisionModel,
   isDecisionAuthError,
   isDecisionTimeoutError,
@@ -182,7 +183,7 @@ export async function classifyCalendarEvents(
       warning = isDecisionTimeoutError(error)
         ? 'Calendar sorting timed out. Unsorted events remain in Meetings.'
         : isDecisionAuthError(error)
-          ? 'Connect TypeSafe in Settings to sort calendar events.'
+          ? `Connect ${DECISION_PROVIDER_LABEL[options.model.provider]} in Settings to sort calendar events.`
           : 'Calendar sorting is temporarily unavailable. Unsorted events remain in Meetings.'
       return result('uncertain', 'fallback')
     }

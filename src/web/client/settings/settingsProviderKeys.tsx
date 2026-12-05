@@ -54,6 +54,13 @@ export const PROVIDER_KEY_PAGES = {
     console: 'cloud.cerebras.ai',
     where: 'In Cerebras Cloud, open API Keys, create a key, and paste it here.',
   },
+  subq: {
+    name: 'SubQ',
+    row: 'SubQ Savant long-context LLM and SubQ Snap decision model. Configure its API key.',
+    gives: 'Connect SubQ Savant and SubQ Snap models to Sky. Your API key is saved in the OS credential store.',
+    console: 'console.subq.ai',
+    where: 'In the SubQ console, open API keys, create a key, and paste it here.',
+  },
 } as const
 
 export type ProviderKeyPage = keyof typeof PROVIDER_KEY_PAGES

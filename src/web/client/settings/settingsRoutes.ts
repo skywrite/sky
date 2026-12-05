@@ -172,6 +172,7 @@ export const CONNECTION_PAGES = [
   'openai',
   'gemini',
   'cerebras',
+  'subq',
 ] as const
 export type ConnectionPage = (typeof CONNECTION_PAGES)[number]
 
@@ -186,6 +187,7 @@ export const CONNECTION_PAGE_LABEL: Record<ConnectionPage, string> = {
   openai: 'OpenAI',
   gemini: 'Gemini',
   cerebras: 'Cerebras',
+  subq: 'SubQ',
 }
 
 export function connectionHref(page: ConnectionPage): string {

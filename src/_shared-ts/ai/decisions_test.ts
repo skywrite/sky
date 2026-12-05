@@ -1,5 +1,6 @@
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
 import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
@@ -60,7 +61,7 @@ test('custom decision profiles and role overrides win over built-ins and skip in
     should: 'expose built-ins plus valid custom profiles and resolve the overridden role',
     actual: [Object.keys(all).sort(), roles.default, resolved],
     expected: [
-      ['custom-jev', 'default-typesafe-jev'],
+      ['custom-jev', 'default-subq-snap', 'default-typesafe-jev'],
       'custom-jev',
       {
         provider: 'typesafe',
@@ -152,5 +153,70 @@ test('decisionModel and decisionModelByProfile resolve the default profile and r
       unknownMessage.includes('Unknown decision profile: "nonexistent"'),
     ],
     expected: ['typesafe', JEV_MODEL, DECISION_PROFILES['default-typesafe-jev'], true],
+  })
+})
+
+test('default-subq-snap resolves through SubQ Decisions API, checks subq/main, and meters usage under subq', async () => {
+  const secrets = new TestSecretsProvider()
+  const sent: Array<{ url: string; auth: string | null; model: string }> = []
+  const usage: AIUsageRecord[] = []
+  const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { model: string }
+    sent.push({ url: String(input), auth: new Headers(init?.headers).get('authorization'), model: body.model })
+    return Response.json({
+      model: body.model,
+      answers: { ok: { type: 'noul', noul: 0.88 } },
+      usage: { input_tokens: 64, output_tokens: 0 },
+    })
+  }) as typeof fetch
+
+  const model = decisionModelByProfile('default-subq-snap', { secrets, fetch: fetchFn })
+  const beforeKey = await model.hasKey()
+  let missingError: unknown
+  try {
+    await model.ask(
+      { state: { text: 'Atlas update' }, questions: { ok: noul('Is this an update?') } },
+      { sink: () => {} },
+    )
+  } catch (error) {
+    missingError = error
+  }
+
+  await secrets.set('subq', 'main', createSecret('sk-atlas-subq'))
+  const afterKey = await model.hasKey()
+  const answer = await model.ask(
+    { state: { text: 'Atlas update' }, questions: { ok: noul('Is this an update?') } },
+    { sink: (record) => void usage.push(record) },
+  )
+
+  assert({
+    given: 'the built-in default-subq-snap profile before and after storing subq/main',
+    should: 'surface missing-key auth errors, send subq-snap-1.2 to api.subq.ai/v1/systemone, and log usage under subq',
+    actual: [
+      model.provider,
+      model.model,
+      model.profile.contextWindow,
+      beforeKey,
+      isDecisionMissingKeyError(missingError),
+      isDecisionAuthError(missingError),
+      isDecisionMissingKeyError(missingDecisionKeyError('subq')),
+      afterKey,
+      sent,
+      answer.answers.ok.noul,
+      usage.map((r) => [r.provider, r.model, r.input, r.output]),
+    ],
+    expected: [
+      'subq',
+      SUBQ_SNAP_MODEL,
+      384_000,
+      false,
+      true,
+      true,
+      true,
+      true,
+      [{ url: 'https://api.subq.ai/v1/systemone', auth: 'Bearer sk-atlas-subq', model: SUBQ_SNAP_MODEL }],
+      0.88,
+      [['subq', SUBQ_SNAP_MODEL, 64, 0]],
+    ],
   })
 })

@@ -4,7 +4,7 @@ import { isEffortOverride, optionsWithoutEffort } from '#universal/ai/effort.ts'
 import type { ChatSettingsHost, ThreadPrefs, ThreadRestore } from './mod.ts'
 
 const modelConfigSchema = z.object({
-  provider: z.enum(['anthropic', 'openai', 'gemini', 'ollama', 'lm-studio', 'cerebras']),
+  provider: z.enum(['anthropic', 'openai', 'gemini', 'ollama', 'lm-studio', 'cerebras', 'subq']),
   model: z.string().min(1),
   label: z.string().optional(),
   baseUrl: z.string().optional(),

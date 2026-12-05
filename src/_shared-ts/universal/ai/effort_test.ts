@@ -219,3 +219,35 @@ test('Gemini 4 models map effort to thinkingConfig.thinkingLevel and preserve si
     ],
   })
 })
+
+test('SubQ Savant exposes low, high, and max effort with high as its API default', () => {
+  const savant = { provider: 'subq', model: 'subq-savant-1.4' }
+  const rejections = (['medium', 'xhigh'] as const).map((level) => {
+    try {
+      validateEffort(savant, level)
+      return false
+    } catch {
+      return true
+    }
+  })
+  assert({
+    given: 'SubQ Savant without explicit effort, overridden to max, and tested against unsupported levels',
+    should: 'offer low, high, and max, default to high, write reasoningEffort, and reject medium and xhigh',
+    actual: [
+      effortLevels(savant),
+      modelDefaultEffort(savant),
+      effectiveEffort(savant),
+      optionsWithEffort(savant, 'low'),
+      optionsWithEffort(savant, 'max'),
+      rejections,
+    ],
+    expected: [
+      ['low', 'high', 'max'],
+      'high',
+      'high',
+      { reasoningEffort: 'low' },
+      { reasoningEffort: 'max' },
+      [true, true],
+    ],
+  })
+})

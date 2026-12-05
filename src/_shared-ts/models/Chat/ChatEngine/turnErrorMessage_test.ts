@@ -63,6 +63,14 @@ test(
             url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent',
           }),
         ),
+        apiErrorMessage(
+          call({
+            statusCode: 429,
+            responseBody:
+              '{"error":{"message":"Requests per minute limit exceeded","type":"rate_limit_error","code":"rate_limit_exceeded"}}',
+            url: 'https://api.subq.ai/v1/chat/completions',
+          }),
+        ),
         apiErrorMessage(call({ statusCode: 400, responseBody: '<html><body>400 Bad Request</body></html>' })),
         apiErrorMessage(call({ statusCode: 500, responseBody: '{}', message: '' })),
       ],
@@ -72,6 +80,7 @@ test(
         'Cerebras API error (400): Please reduce the length of the messages or completion. Current length is 196699 while limit is 131072',
         'Cerebras API error (429): Rate limit reached for qwen-3.8-27b',
         'Gemini API error (402): Your prepayment credits are depleted.',
+        'SubQ API error (429): Requests per minute limit exceeded',
         'Anthropic API error (400): Bad Request',
         'Anthropic API error (500)',
       ],

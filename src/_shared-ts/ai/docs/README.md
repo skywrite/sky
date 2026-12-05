@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Model registry — roles, profiles, providers
@@ -17,7 +17,7 @@ updated: 2026-11-30
   in pickers and Settings (else the model's name). The shipped set is `defaultProfiles.ts`; a person's own come from
   `ai.profiles` in `~/.sky/config.jsonc` (config wins on a name clash).
 - **provider** — the AI-SDK provider the profile resolves through
-  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`).
+  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`, `subq`).
 
 The UI calls profiles **presets**. A preset owns its model, default effort,
 and provider options. Roles point to presets; they do not own another copy
@@ -131,13 +131,21 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   Cerebras serves chat completions only. Its model is wrapped in
   `llm/singleSystemMessage.ts`: the host takes one system message, first,
   and the cache helpers split instructions into several.
+- `subq` (`llm/subqProvider.ts`) reads its key from the OS keychain entry
+  `subq/main` (Settings → Connections → SubQ, or `sky secrets:set subq main`)
+  and falls back to `SUBQ_API_KEY` from `src/.env`. One key serves both
+  SubQ Savant (`default-subq-savant-1.4`, 4M-token context window, always-on
+  reasoning at `low`/`high`/`max`) and SubQ Snap (`default-subq-snap`).
+  Language calls use Chat Completions (`.chat()`) at `api.subq.ai/v1`, where
+  prompt caching and inline files/images are supported; key validation calls
+  `GET /v1/files?limit=1` because `/v1/models` answers 200 without auth.
 - `lm-studio` and `ollama` are local and need no key.
 
 The authenticated fetch observes cancellation while waiting for credentials and again before starting HTTP.
 It cancels only the caller's wait, leaving the secrets provider's shared read available to other callers.
 Late completion of a cancelled read cannot start that caller's request.
 
-All six language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
+All seven language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
 generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
 Anthropic disables Bun's timer and keeps its own SSE stall guard and retry policy because Claude sends heartbeat pings.
@@ -153,11 +161,13 @@ the scoped counting fetch; the contract and fallback behavior live in
 swap model as `models.ts` (`role -> profile -> provider`), kept separate from
 language models because decision models answer typed questions (`choice`,
 `score`, `noul`) about a state with calibrated probabilities and never write
-text. Call sites resolve through `decisionModel('default')` (built-in preset
-`default-typesafe-jev` in `DECISION_PROFILES`, backed by TypeSafe's pinned
-`JEV_MODEL` via `typesafe/client.ts` and `typesafe/systemOne.ts`). Config keys
-`ai.decisionProfiles` and `ai.decisionRoles` mirror `ai.profiles` and
-`ai.roles` and are read fresh per resolution.
+text. Call sites resolve through `decisionModel('default')`, shipping built-in
+presets `default-typesafe-jev` (TypeSafe's pinned `JEV_MODEL` via
+`typesafe/client.ts`) and `default-subq-snap` (SubQ's pinned `SUBQ_SNAP_MODEL`
+via `llm/subqProvider.ts`, reusing `TypeSafeClient` against `api.subq.ai` and
+metering usage under provider `subq`). Config keys `ai.decisionProfiles` and
+`ai.decisionRoles` mirror `ai.profiles` and `ai.roles` and are read fresh per
+resolution.
 
 TypeSafe's key lives in the keychain entry `typesafe/main`, stored from
 Settings → Connections once TypeSafe has accepted it, or blind with

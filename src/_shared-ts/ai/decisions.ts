@@ -14,8 +14,14 @@ import {
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
+import {
+  createSubQDecisionClient,
+  MISSING_SUBQ_KEY,
+  SUBQ_SECRET,
+  SUBQ_SNAP_MODEL,
+} from '#shared/ai/llm/subqProvider.ts'
 import { createTypeSafeClient, JEV_MODEL, MISSING_TYPESAFE_KEY, TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
-import { askTypeSafe } from '#shared/ai/typesafe/systemOne.ts'
+import { askSystemOne, askTypeSafe } from '#shared/ai/typesafe/systemOne.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
@@ -35,7 +41,7 @@ import type { SkyConfig } from '#shared/config/types.ts'
 
 export { choice, noul, score }
 
-export type DecisionProvider = 'typesafe'
+export type DecisionProvider = 'typesafe' | 'subq'
 export type DecisionRole = 'default'
 
 export type DecisionQuestions = Questions
@@ -66,6 +72,12 @@ export const DECISION_PROFILES = {
     label: 'TypeSafe Jev',
     contextWindow: 64_000,
   }),
+  'default-subq-snap': defineDecisionProfile({
+    provider: 'subq',
+    model: SUBQ_SNAP_MODEL,
+    label: 'SubQ Snap',
+    contextWindow: 384_000,
+  }),
 } satisfies Record<string, DecisionProfile>
 
 export type DecisionProfileName = keyof typeof DECISION_PROFILES
@@ -76,10 +88,11 @@ export const DECISION_ROLES = {
 } satisfies Record<DecisionRole, DecisionProfileName>
 
 /** Every decision provider the registry can build. */
-export const KNOWN_DECISION_PROVIDERS: readonly DecisionProvider[] = ['typesafe']
+export const KNOWN_DECISION_PROVIDERS: readonly DecisionProvider[] = ['typesafe', 'subq']
 
 export const DECISION_PROVIDER_LABEL: Record<DecisionProvider, string> = {
   typesafe: 'TypeSafe',
+  subq: 'SubQ',
 }
 
 const PROVIDERS = new Set<string>(KNOWN_DECISION_PROVIDERS)
@@ -181,6 +194,21 @@ export function resolveDecisionProfile(profile: DecisionProfile, options: Decisi
         ask: (request, callOptions) => askTypeSafe(client, request, callOptions),
       }
     }
+    case 'subq': {
+      const client = createSubQDecisionClient({
+        secrets,
+        model: profile.model,
+        baseURL: profile.baseUrl,
+        fetch: options.fetch,
+      })
+      return {
+        profile,
+        provider: profile.provider,
+        model: profile.model,
+        hasKey: () => hasKey(secrets, SUBQ_SECRET),
+        ask: (request, callOptions) => askSystemOne(client, 'subq', request, callOptions),
+      }
+    }
   }
 }
 
@@ -206,10 +234,14 @@ export function isDecisionTimeoutError(error: unknown): boolean {
   return error instanceof APITimeoutError
 }
 
+const MISSING_DECISION_KEY_MESSAGES = new Set<string>([MISSING_TYPESAFE_KEY, MISSING_SUBQ_KEY])
+
 export function isDecisionMissingKeyError(error: unknown): boolean {
-  if (error instanceof Error && error.message === MISSING_TYPESAFE_KEY) return true
+  if (error instanceof Error && MISSING_DECISION_KEY_MESSAGES.has(error.message)) return true
   return (
-    error instanceof APIConnectionError && error.cause instanceof Error && error.cause.message === MISSING_TYPESAFE_KEY
+    error instanceof APIConnectionError &&
+    error.cause instanceof Error &&
+    MISSING_DECISION_KEY_MESSAGES.has(error.cause.message)
   )
 }
 
@@ -223,5 +255,7 @@ export function missingDecisionKeyError(provider: DecisionProvider): Error {
   switch (provider) {
     case 'typesafe':
       return new Error(MISSING_TYPESAFE_KEY)
+    case 'subq':
+      return new Error(MISSING_SUBQ_KEY)
   }
 }

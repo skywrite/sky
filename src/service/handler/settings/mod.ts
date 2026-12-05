@@ -288,7 +288,16 @@ export interface ProfileInput {
   options?: Record<string, unknown>
 }
 
-/** Decision model settings — resolved from the active decision profile, currently locked to TypeSafe Jev. */
+/** One selectable decision preset as Settings presents it. */
+export interface DecisionChoice {
+  profile: string
+  provider: DecisionProvider
+  providerLabel: string
+  model: string
+  configured: boolean
+}
+
+/** Decision model settings — resolved from the active decision profile and selectable presets. */
 export interface DecisionSettings {
   profile?: string
   provider: DecisionProvider
@@ -296,6 +305,7 @@ export interface DecisionSettings {
   model: string
   locked: boolean
   configured: boolean
+  choices?: DecisionChoice[]
 }
 
 /** Everything the page shows, in one payload. */
@@ -408,6 +418,7 @@ export const SETTABLE_KEYS = {
   'ai.roles.fast': ['ai', 'roles', 'fast'],
   'ai.roles.balanced': ['ai', 'roles', 'balanced'],
   'ai.roles.vision': ['ai', 'roles', 'vision'],
+  'ai.decisionRoles.default': ['ai', 'decisionRoles', 'default'],
   editor: ['editor'],
   openSavedIn: ['openSavedIn'],
   'experimental.contextPreflight': ['experimental', 'contextPreflight'],
@@ -506,6 +517,10 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
       return writingVoiceSettings(host, host.load().config).choices.some((choice) => choice.value === value)
         ? null
         : 'Choose an available preset.'
+    case 'ai.decisionRoles.default':
+      return Object.hasOwn(getAllDecisionProfiles(host.load().config.ai), value)
+        ? null
+        : 'Choose an available decision preset.'
     case 'dayReview.autoRefreshSummaries':
     case 'dayReview.autoCloseDays':
     case 'dayReview.multiDayCatchUp':
@@ -527,9 +542,22 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
   const snapshot = host.load()
   const { config, home } = snapshot
   const [editors, memoryNotes, about] = await Promise.all([host.editors(), host.memoryNotes(), host.about()])
+  const decisionProfiles = getAllDecisionProfiles(config.ai)
   const decisionProfileName = decisionRoleProfile('default', config.ai)
-  const decisionProfile =
-    getAllDecisionProfiles(config.ai)[decisionProfileName] ?? DECISION_PROFILES['default-typesafe-jev']
+  const decisionProfile = decisionProfiles[decisionProfileName] ?? DECISION_PROFILES['default-typesafe-jev']
+  const decisionProviders = [...new Set(Object.values(decisionProfiles).map((profile) => profile.provider))]
+  const configuredDecisionProvider = new Map<DecisionProvider, boolean>(
+    await Promise.all(
+      decisionProviders.map(async (provider) => [provider, (await host.hasProviderKey?.(provider)) === true] as const),
+    ),
+  )
+  const decisionChoices: DecisionChoice[] = Object.entries(decisionProfiles).map(([profile, def]) => ({
+    profile,
+    provider: def.provider,
+    providerLabel: def.label ?? def.model,
+    model: def.model,
+    configured: configuredDecisionProvider.get(def.provider) === true,
+  }))
   return {
     theme: config.web.theme ?? 'system',
     dayReview: dayReviewConfig(config),
@@ -540,8 +568,9 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
       provider: decisionProfile.provider,
       providerLabel: decisionProfile.label ?? decisionProfile.model,
       model: decisionProfile.model,
-      locked: true,
-      configured: (await host.hasProviderKey?.(decisionProfile.provider)) === true,
+      locked: decisionChoices.length <= 1,
+      configured: configuredDecisionProvider.get(decisionProfile.provider) === true,
+      choices: decisionChoices,
     },
     transcription: {
       value: transcriptionModelValue(config.ai.models.transcription),

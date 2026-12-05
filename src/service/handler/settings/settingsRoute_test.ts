@@ -1,5 +1,6 @@
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
 import { taskProfile } from '#shared/ai/models.ts'
 import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
@@ -1153,38 +1154,111 @@ test('reminders settings validate autoRollover and expireDays and read live', as
   })
 })
 
-test('decisions settings stay locked to TypeSafe and report key presence only', async () => {
+test('decisions settings expose TypeSafe and SubQ choices, report key presence only, and allow switching presets', async () => {
   const config = structuredClone(CONFIG)
   const { host } = hostWith(config)
   let hasTypeSafeKey = false
-  host.hasProviderKey = async (provider) => provider === 'typesafe' && hasTypeSafeKey
+  let hasSubQKey = false
+  host.hasProviderKey = async (provider) =>
+    (provider === 'typesafe' && hasTypeSafeKey) || (provider === 'subq' && hasSubQKey)
+  host.write = async (key, value) => {
+    if (key === 'ai.decisionRoles.default') config.ai.decisionRoles = { ...config.ai.decisionRoles, default: value }
+  }
   const app = await appWith(host)
   const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).decisions
   const before = await read()
   hasTypeSafeKey = true
-  const after = await read()
-  const refused = await post(app, '/settings/_api/set', { key: 'ai.decisions.provider', value: 'openai' })
+  hasSubQKey = true
+  const afterKeys = await read()
+  const switched = await post(app, '/settings/_api/set', {
+    key: 'ai.decisionRoles.default',
+    value: 'default-subq-snap',
+  })
+  const afterSwitch = await read()
+  const refusedUnknown = await post(app, '/settings/_api/set', { key: 'ai.decisions.provider', value: 'openai' })
+  const refusedLanguagePreset = await post(app, '/settings/_api/set', {
+    key: 'ai.decisionRoles.default',
+    value: 'default-opus-5.5',
+  })
   assert({
-    given: 'the locked decisions section before and after a TypeSafe key is stored',
-    should: 'report TypeSafe with the pinned Jev model, reflect key presence, and refuse writes',
-    actual: [before, after, refused.status],
+    given: 'the decisions section before and after storing keys, switching to SubQ Snap, and sending invalid writes',
+    should: 'list both built-in decision presets, switch ai.decisionRoles.default, and refuse invalid keys or presets',
+    actual: [before, afterKeys, switched.status, afterSwitch, refusedUnknown.status, refusedLanguagePreset.status],
     expected: [
       {
         profile: 'default-typesafe-jev',
         provider: 'typesafe',
         providerLabel: 'TypeSafe Jev',
         model: JEV_MODEL,
-        locked: true,
+        locked: false,
         configured: false,
+        choices: [
+          {
+            profile: 'default-typesafe-jev',
+            provider: 'typesafe',
+            providerLabel: 'TypeSafe Jev',
+            model: JEV_MODEL,
+            configured: false,
+          },
+          {
+            profile: 'default-subq-snap',
+            provider: 'subq',
+            providerLabel: 'SubQ Snap',
+            model: SUBQ_SNAP_MODEL,
+            configured: false,
+          },
+        ],
       },
       {
         profile: 'default-typesafe-jev',
         provider: 'typesafe',
         providerLabel: 'TypeSafe Jev',
         model: JEV_MODEL,
-        locked: true,
+        locked: false,
         configured: true,
+        choices: [
+          {
+            profile: 'default-typesafe-jev',
+            provider: 'typesafe',
+            providerLabel: 'TypeSafe Jev',
+            model: JEV_MODEL,
+            configured: true,
+          },
+          {
+            profile: 'default-subq-snap',
+            provider: 'subq',
+            providerLabel: 'SubQ Snap',
+            model: SUBQ_SNAP_MODEL,
+            configured: true,
+          },
+        ],
       },
+      200,
+      {
+        profile: 'default-subq-snap',
+        provider: 'subq',
+        providerLabel: 'SubQ Snap',
+        model: SUBQ_SNAP_MODEL,
+        locked: false,
+        configured: true,
+        choices: [
+          {
+            profile: 'default-typesafe-jev',
+            provider: 'typesafe',
+            providerLabel: 'TypeSafe Jev',
+            model: JEV_MODEL,
+            configured: true,
+          },
+          {
+            profile: 'default-subq-snap',
+            provider: 'subq',
+            providerLabel: 'SubQ Snap',
+            model: SUBQ_SNAP_MODEL,
+            configured: true,
+          },
+        ],
+      },
+      400,
       400,
     ],
   })

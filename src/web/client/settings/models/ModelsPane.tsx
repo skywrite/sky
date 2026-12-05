@@ -127,7 +127,7 @@ export function ModelsPane({
             <Assignments data={data} profiles={profiles} />
           )}
           {detail?.kind === 'decisions' && (
-            <DecisionDialog decisions={data.decisions} onClose={close} reload={reload} />
+            <DecisionDialog decisions={data.decisions} onClose={close} onSaved={saved} reload={reload} />
           )}
           {role && (
             <AssignmentDialog

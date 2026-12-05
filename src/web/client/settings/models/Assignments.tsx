@@ -49,6 +49,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
   const chat = data.models.find((row) => row.role === 'chat')
   const preset = chat && profiles.get(chat.profile)
   const decisions = data.decisions
+  const decisionProviderName = decisions?.provider === 'subq' ? 'SubQ' : 'TypeSafe'
   const taskRow = (role: ModelRow) => {
     const p = profiles.get(role.profile)
     const info = roleInfo(role.role)
@@ -111,7 +112,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
               : 'Reload settings to check the release and API key.'
           }
           status={decisions && <KeyStatus configured={decisions.configured} />}
-          action={decisions && !decisions.configured ? 'Set up TypeSafe' : 'View details'}
+          action={decisions && !decisions.configured ? `Set up ${decisionProviderName}` : 'View details'}
           href={`${assignmentsHref}/decisions`}
         />
       </section>

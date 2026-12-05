@@ -3,6 +3,7 @@ import { ANTHROPIC_SECRET } from './anthropicProvider.ts'
 import { CEREBRAS_BASE_URL, CEREBRAS_SECRET } from './cerebrasProvider.ts'
 import { GEMINI_BASE_URL, GEMINI_SECRET } from './geminiProvider.ts'
 import { OPENAI_SECRET } from './openaiProvider.ts'
+import { SUBQ_BASE_URL, SUBQ_SECRET } from './subqProvider.ts'
 
 /**
  * The model providers whose keys Settings keeps, each with the cheapest
@@ -35,6 +36,14 @@ export const PROVIDER_KEYS = {
     secret: CEREBRAS_SECRET,
     console: 'cloud.cerebras.ai',
     models: `${CEREBRAS_BASE_URL}/models`,
+    headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
+  },
+  subq: {
+    label: 'SubQ',
+    secret: SUBQ_SECRET,
+    console: 'console.subq.ai',
+    // SubQ's /v1/models answers 200 without validating credentials; /v1/files enforces auth (401 on invalid keys).
+    models: `${SUBQ_BASE_URL}/files?limit=1`,
     headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
   },
 } as const satisfies Record<

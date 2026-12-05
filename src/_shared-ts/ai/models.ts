@@ -9,6 +9,7 @@ import { gemini } from '#shared/ai/llm/geminiProvider.ts'
 import { createModelFetch } from '#shared/ai/llm/modelFetch.ts'
 import { openai } from '#shared/ai/llm/openaiProvider.ts'
 import { singleSystemMessageMiddleware } from '#shared/ai/llm/singleSystemMessage.ts'
+import { subq } from '#shared/ai/llm/subqProvider.ts'
 import { settingStaleReasoningAside, staleReasoningRetry } from '#shared/ai/staleReasoning.ts'
 import { tokenRatioMeter } from '#shared/ai/tokenRatio.ts'
 import { usageMeter } from '#shared/ai/usageLog.ts'
@@ -20,6 +21,7 @@ import {
   optionsWithEffort,
   requiresGeminiReasoning,
   requiresOpenAIReasoning,
+  requiresSubQReasoning,
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
@@ -49,7 +51,7 @@ import { PROFILES } from './defaultProfiles.ts'
  * so it is intentionally absent from the roles below.
  */
 
-export type Provider = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'lm-studio' | 'cerebras'
+export type Provider = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'lm-studio' | 'cerebras' | 'subq'
 
 /** Provider-agnostic AI-SDK call settings. */
 export interface CommonOptions {
@@ -73,6 +75,7 @@ interface ProviderOptionsByProvider {
   ollama: Record<string, JSONValue>
   'lm-studio': Record<string, JSONValue>
   cerebras: OpenAILanguageModelChatOptions
+  subq: OpenAILanguageModelChatOptions
 }
 
 /** A named model configuration: identity (`provider` + `model`) plus a per-model `options` bag. */
@@ -150,6 +153,7 @@ const PROVIDER_OPTIONS_KEY: Record<Provider, string> = {
   ollama: 'ollama',
   'lm-studio': 'lm-studio',
   cerebras: 'openai',
+  subq: 'openai',
 }
 
 const modelFetch = createModelFetch()
@@ -195,6 +199,9 @@ function providerModelFor(profile: ModelProfile) {
       // Cerebras takes exactly one system message, first; the cache helpers
       // split instructions into several. Fold them before the request is built.
       return wrapLanguageModel({ model: cerebras().chat(profile.model), middleware: singleSystemMessageMiddleware })
+    case 'subq':
+      // SubQ Chat Completions supports prompt caching, inline images/PDFs, and stateless history.
+      return subq().chat(profile.model)
     case 'anthropic':
     default:
       return anthropic(profile.model)
@@ -208,7 +215,8 @@ const SAMPLING_KEYS = ['temperature', 'topP', 'topK'] as const
 function thinkingEnabled(profile: ModelProfile): boolean {
   // These models reason by default even when a custom preset omits thinking, and reject
   // sampling params even when a preset turns thinking off (Haiku 5.5's fast profile does).
-  if (requiresOpenAIReasoning(profile) || requiresGeminiReasoning(profile)) return true
+  if (requiresOpenAIReasoning(profile) || requiresGeminiReasoning(profile) || requiresSubQReasoning(profile))
+    return true
   if (
     profile.provider === 'anthropic' &&
     /^claude-(?:opus-5(?:-5)?|sonnet-5(?:-5)?|fable-5(?:-[12])?|haiku-5-5)(?:$|-\d{8}$)/.test(profile.model)
@@ -327,7 +335,15 @@ export function aiModelId(role: Role): string {
 export { generateText, streamText } from 'ai'
 
 /** Every provider the registry can build, as a list — the settings page offers these. */
-export const KNOWN_PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'ollama', 'lm-studio', 'cerebras']
+export const KNOWN_PROVIDERS: readonly Provider[] = [
+  'anthropic',
+  'openai',
+  'gemini',
+  'ollama',
+  'lm-studio',
+  'cerebras',
+  'subq',
+]
 
 const PROVIDERS = new Set<string>(KNOWN_PROVIDERS)
 
