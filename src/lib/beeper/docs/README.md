@@ -1,6 +1,6 @@
 ---
 created: 2026-09-16
-updated: 2026-12-04
+updated: 2026-12-06
 ---
 
 # Beeper — every chat on this Mac, saved as messages
@@ -28,7 +28,7 @@ Optional pitch screening sends conversation evidence to TypeSafe's Jev before ca
 - `text.ts` — Matrix HTML folded back into markdown. Plain text passes
   through untouched.
 - `capture.ts` — the sync, below.
-- `restart.ts` — quitting and reopening a Beeper that stopped answering, below.
+- `restart.ts` — opening a closed Beeper and restarting one that stopped answering, below.
 - `../macMessages/` — names for the senders Beeper shows by number alone,
   from this Mac's Contacts and Messages; the capture takes it as `names`.
 
@@ -199,24 +199,34 @@ Capture and settings mutations share a process lock, and state files are replace
 A settings change must not be overwritten by an older capture snapshot; previews never write their snapshot back.
 Account discovery reconciles against the latest state under the same lock.
 
-## When Beeper stops answering
+## When Beeper is closed or stops answering
 
-Beeper can stay open while one call never gets an answer, and that call used to stall every sync after it
+The sync needs Beeper Desktop running and answering, and `restart.ts` keeps it so.
+
+When the sync finds Beeper closed, Sky opens it with `open -g -j` (in the background, windows hidden), waits for
+`/v1/info` to answer, and runs again.
+It tries at most every 10 minutes (`state/beeper/open.json`), so a launch that fails is not repeated every minute.
+Beeper still makes itself the front app for a moment as it starts, despite `-g -j`, until the next click
+(the 2026-12-04 and 2026-12-06 notes).
+Disconnecting Beeper in Settings stops it: the sync then ends before it looks for the app.
+
+Beeper can also stay open while one call never gets an answer, and that call used to stall every sync after it
 (the 2026-12-04 note).
-Each call now gives up after 30 seconds, a download after two minutes, and fails as `unresponsive`.
-The sync then restarts Beeper Desktop once and runs again (`restart.ts`).
-The restart sends SIGTERM, then SIGKILL if Beeper still runs 20 seconds later.
-It reopens Beeper with `open -g` and waits for `/v1/info` to answer.
-Beeper brings itself to the front as it starts despite `-g`, so a restart takes the front from the app in use
-(the 2026-12-04 note).
+Each call gives up after 30 seconds of the Mac being awake, a download after two minutes, and fails as `unresponsive`.
+The sync then restarts Beeper Desktop once and runs again.
+The restart sends SIGTERM, then SIGKILL if Beeper still runs 20 seconds later, and opens it as above.
 Beeper installs a waiting update as it quits, so when the first launch comes to nothing, Sky launches it once more.
 
 Sky never restarts Beeper while it is the app in front, and at most once an hour.
 After a restart that did not help, meaning no sync finished since, Sky waits a day before the next one.
 `state/beeper/restart.json` keeps the last restart's instant; the sync state's `lastRun` says whether a sync
 finished after it.
-A dry run never restarts Beeper.
 A sync still stuck after a restart fails with the reason, and the heartbeat logs it as `beeper-sync-failed`.
+
+Neither opening nor restarting happens while the Mac sleeps (the 2026-12-06 note).
+With the lid closed the Mac wakes for a few seconds at a time and runs the heartbeat; `pmset -g systemstate` lists
+`Graphics` only in a full wake, and the limits above count awake time only.
+A dry run never opens or restarts Beeper.
 
 ## Outbox
 
@@ -246,6 +256,7 @@ Beeper brings the app forward on the chat.
 
 ## Notes
 
+- [2026-12-06 — Restarts while the Mac slept](2026-12-06-beeper-restarts-while-asleep.md).
 - [2026-12-04 — Beeper stopped answering](2026-12-04-beeper-stopped-answering.md).
 - [2026-10-20 — Beeper pages iMessage only forward](2026-10-20-beeper-pages-imessage-only-forward.md).
 - [2026-10-20 — iMessage names come from the Mac](2026-10-20-imessage-names-come-from-the-mac.md).

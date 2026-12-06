@@ -13,6 +13,7 @@ import {
   loadBeeperGrant,
   loadBeeperSyncState,
   notebookSenderNames,
+  openClosedBeeper,
   restartStuckBeeper,
   syncBeeper,
   syncRestartingBeeper,
@@ -75,9 +76,10 @@ export default class BeeperInboxSyncTask extends Command {
       'is filed under that record’s name on every network, whatever the phone calls them.',
       'A voice note is transcribed with the provider chosen under Settings → AI →',
       'Speech & audio → File transcription when Beeper offers no words, so the file carries them.',
-      'When Beeper Desktop is open but stops answering, Sky restarts it and tries again: never while',
-      'it is the app in front, at most once an hour, and after a restart that did not help, not for a day.',
-      'A dry run never restarts it.',
+      'When Beeper Desktop is closed, Sky opens it in the background (at most every 10 minutes) and tries again.',
+      'When it is open but stops answering, Sky restarts it and tries again: never while it is the app',
+      'in front, at most once an hour, and after a restart that did not help, not for a day.',
+      'Neither happens while the Mac sleeps, and a dry run does neither.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky beeper:inbox:sync', 'sky beeper:inbox:sync --days 7', 'sky beeper:inbox:sync --dry-run'],
@@ -131,11 +133,15 @@ export default class BeeperInboxSyncTask extends Command {
         syncBeeper({ ...options, now: Instant.fromEpochMilliseconds(new ZonedDateTime().epochMilliseconds).toString() })
       const result = args.dryRun
         ? await sync()
-        : await syncRestartingBeeper(sync, async () => {
-            output.log(`${BEEPER_UNRESPONSIVE} Restarting it…`)
-            const state = await loadBeeperSyncState(BEEPER_SYNC_STATE)
-            return restartStuckBeeper({ stateDir: DIR_STATE, lastFinished: state.lastRun?.at })
-          })
+        : await syncRestartingBeeper(
+            sync,
+            async () => {
+              output.log(`${BEEPER_UNRESPONSIVE} Restarting it…`)
+              const state = await loadBeeperSyncState(BEEPER_SYNC_STATE)
+              return restartStuckBeeper({ stateDir: DIR_STATE, lastFinished: state.lastRun?.at })
+            },
+            () => openClosedBeeper({ stateDir: DIR_STATE }),
+          )
       if (result.accountsSkipped.length) output.log(`Left to agent-slack: ${result.accountsSkipped.join(', ')}`)
       if (result.accountsOff.length) output.log(`Switched off in Settings: ${result.accountsOff.join(', ')}`)
       for (const held of result.held) output.log(`Held for a look: ${held.chat} (${held.network})`)

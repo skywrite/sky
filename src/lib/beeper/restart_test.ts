@@ -6,7 +6,9 @@ import { Instant } from '#universal/dates/nbdt/mod.ts'
 import { BEEPER_NOT_RUNNING, BEEPER_UNRESPONSIVE, BeeperError } from './client.ts'
 import {
   BEEPER_BUNDLE_ID,
+  BEEPER_OPENED,
   BEEPER_RESTARTED,
+  openClosedBeeper,
   restartRefusal,
   restartStuckBeeper,
   syncRestartingBeeper,
@@ -20,6 +22,8 @@ const at = (minutesAgo: number) => Instant.fromEpochMilliseconds(START - minutes
 function fakeMac(script: {
   running?: boolean
   front?: string
+  /** A maintenance wake with the lid closed */
+  asleep?: boolean
   /** How long Beeper takes to quit after SIGTERM; null ignores it */
   quitsAfterMs?: number | null
   /** Which launch brings it back */
@@ -36,6 +40,7 @@ function fakeMac(script: {
   const host: BeeperAppHost = {
     pid: async () => (running ? 42 : null),
     frontmost: async () => script.front ?? 'com.example.editor',
+    awake: async () => !script.asleep,
     stop(pid, signal) {
       calls.push(`stop ${pid} ${signal}`)
       stoppedAt ??= clock
@@ -73,6 +78,23 @@ async function inStateDir<T>(run: (stateDir: string) => Promise<T>): Promise<T> 
 }
 
 const restartFile = (stateDir: string) => path.join(stateDir, 'beeper', 'restart.json')
+const openFile = (stateDir: string) => path.join(stateDir, 'beeper', 'open.json')
+
+/** A sync that fails or succeeds in turn, one outcome per run. */
+function syncRuns(outcomes: (Error | 'ok')[]) {
+  let call = 0
+  return async () => {
+    const outcome = outcomes[call++]
+    if (outcome instanceof Error) throw outcome
+    return { notes: ['3 chats'] }
+  }
+}
+
+const failureOf = (run: Promise<unknown>) =>
+  run.then(
+    () => 'ok',
+    (error: unknown) => (error instanceof BeeperError ? `${error.kind}: ${error.message}` : 'other'),
+  )
 
 test('beeper restart - an hour apart, and a day after a restart that did not help', () => {
   assert({
@@ -202,6 +224,89 @@ test('beeper restart - the sync restarts a Beeper that stopped answering once, t
       `unresponsive: ${BEEPER_UNRESPONSIVE} Sky restarted it less than an hour ago.`,
       `unavailable: ${BEEPER_NOT_RUNNING}`,
       2,
+    ],
+  })
+})
+
+test('beeper restart - while the Mac sleeps, Sky neither restarts nor opens Beeper', async () => {
+  await inStateDir(async (stateDir) => {
+    const stuck = fakeMac({ asleep: true })
+    const restart = await restartStuckBeeper({ stateDir, host: stuck.host })
+    const closed = fakeMac({ running: false, asleep: true })
+    const open = await openClosedBeeper({ stateDir, host: closed.host })
+    assert({
+      given: 'a Mac in a maintenance wake with the lid closed, once with Beeper stuck and once with Beeper closed',
+      should: 'neither quit nor launch Beeper, and say Sky waits for the Mac to wake',
+      actual: [restart, open, [...stuck.calls, ...closed.calls]],
+      expected: [
+        { restarted: false, reason: 'The Mac is asleep, so Sky waits until it is awake.' },
+        { opened: false, reason: 'Beeper Desktop is closed. Sky opens it once the Mac is awake.' },
+        [],
+      ],
+    })
+  })
+})
+
+test('beeper open - opens a closed Beeper at most every 10 minutes and leaves a running one alone', async () => {
+  await inStateDir(async (stateDir) => {
+    const closed = fakeMac({ running: false })
+    const opened = await openClosedBeeper({ stateDir, host: closed.host })
+    const kept = JSON.parse(await readFile(openFile(stateDir), 'utf8'))
+    const again = fakeMac({ running: false })
+    const tooSoon = await openClosedBeeper({ stateDir, host: again.host })
+    const running = fakeMac({})
+    const leftAlone = await openClosedBeeper({ stateDir, host: running.host })
+    await rm(openFile(stateDir))
+    const broken = fakeMac({ running: false, launchWorksOn: 99 })
+    const neverStarts = await openClosedBeeper({ stateDir, host: broken.host })
+    assert({
+      given: 'a closed Beeper, a second try moments later, a running Beeper, and one that never starts',
+      should:
+        'open the first and keep when, wait out 10 minutes, leave a running one alone, and say when it does not start',
+      actual: [opened, closed.calls, kept, tooSoon, leftAlone, [...again.calls, ...running.calls], neverStarts],
+      expected: [
+        { opened: true },
+        ['launch'],
+        { at: at(0) },
+        {
+          opened: false,
+          reason: 'Beeper Desktop is closed. Sky tried to open it in the last 10 minutes and tries again after that.',
+        },
+        { opened: false, reason: 'Beeper Desktop is open but not answering yet. Sky tries again next run.' },
+        [],
+        {
+          opened: false,
+          reason: 'Beeper Desktop is closed, and it did not start when Sky opened it. Open it from Applications.',
+        },
+      ],
+    })
+  })
+})
+
+test('beeper open - the sync opens a closed Beeper once, then runs again', async () => {
+  const closed = () => new BeeperError(BEEPER_NOT_RUNNING, 'unavailable')
+  const restart = async () => ({ restarted: true as const })
+  let opens = 0
+  const open = async () => {
+    opens += 1
+    return { opened: true as const }
+  }
+  const notNow = async () => ({
+    opened: false as const,
+    reason: 'Beeper Desktop is closed. Sky opens it once the Mac is awake.',
+  })
+  const healed = await syncRestartingBeeper(syncRuns([closed(), 'ok']), restart, open)
+  const waiting = await failureOf(syncRestartingBeeper(syncRuns([closed()]), restart, notNow))
+  const withoutOpener = await failureOf(syncRestartingBeeper(syncRuns([closed()]), restart))
+  assert({
+    given: 'a sync that finds Beeper closed and opens it, one that may not open it now, and one with no opener',
+    should: 'open it, note it and run again; otherwise stay a quiet closed-app failure that says why',
+    actual: [healed, waiting, withoutOpener, opens],
+    expected: [
+      { notes: [BEEPER_OPENED, '3 chats'] },
+      'unavailable: Beeper Desktop is closed. Sky opens it once the Mac is awake.',
+      `unavailable: ${BEEPER_NOT_RUNNING}`,
+      1,
     ],
   })
 })
