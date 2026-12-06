@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { BEEPER_UNRESPONSIVE, BeeperClient, BeeperError, beeperInfo } from './client.ts'
+import { BEEPER_NOT_RUNNING, BEEPER_UNRESPONSIVE, BeeperClient, BeeperError, beeperInfo } from './client.ts'
 
 type Call = { url: string; method: string; body?: string; auth?: string }
 
@@ -105,7 +105,7 @@ test('beeper client - a closed app, a refused token, and a plain failure each re
   })
 })
 
-test('beeper client - a call the open app never answers reads as unresponsive, not closed', async () => {
+test('beeper client - only Sky’s own limit, counted while the Mac is awake, reads as unresponsive', async () => {
   const silent = new BeeperClient('t', {
     baseUrl: 'http://127.0.0.1:1',
     timeoutMs: 20,
@@ -115,14 +115,24 @@ test('beeper client - a call the open app never answers reads as unresponsive, n
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)),
       )) as unknown as typeof fetch,
   })
-  // Bun ends a silent call on its own after six minutes with this error.
+  // Bun ends a call on its own after six minutes counting the time the Mac slept, so its error says nothing about Beeper.
   const bunLimit = new BeeperClient('t', {
     baseUrl: 'http://127.0.0.1:1',
     fetchFn: (() =>
       Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'))) as unknown as typeof fetch,
   })
+  // The Mac asleep: no awake time passes, so a late answer still counts.
+  const asleep = new BeeperClient('t', {
+    baseUrl: 'http://127.0.0.1:1',
+    timeoutMs: 20,
+    clock: () => 0,
+    fetchFn: (() =>
+      new Promise((resolve) =>
+        setTimeout(() => resolve(json({ items: [], hasMore: false })), 60),
+      )) as unknown as typeof fetch,
+  })
   const failures = await Promise.all(
-    [silent, bunLimit].map((client) =>
+    [silent, bunLimit, asleep].map((client) =>
       client
         .messages('c1')
         .then(() => 'ok')
@@ -130,10 +140,11 @@ test('beeper client - a call the open app never answers reads as unresponsive, n
     ),
   )
   assert({
-    given: 'a messages call the app accepts but never answers, and one Bun gives up on',
-    should: 'name both unresponsive, apart from a closed app',
+    given:
+      'a call the app never answers, one Bun gave up on across a sleep, and one answered while no awake time passed',
+    should: 'name only the first unresponsive, treat Bun’s limit like a closed app, and take the late answer',
     actual: failures,
-    expected: [`unresponsive: ${BEEPER_UNRESPONSIVE}`, `unresponsive: ${BEEPER_UNRESPONSIVE}`],
+    expected: [`unresponsive: ${BEEPER_UNRESPONSIVE}`, `unavailable: ${BEEPER_NOT_RUNNING}`, 'ok'],
   })
 })
 

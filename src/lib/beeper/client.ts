@@ -22,6 +22,24 @@ const CALL_TIMEOUT_MS = 30_000
 const DOWNLOAD_TIMEOUT_MS = 120_000
 const INFO_TIMEOUT_MS = 5_000
 
+/**
+ * A signal that aborts once a call has taken `ms` of the Mac's awake time.
+ * `AbortSignal.timeout` counts the time the Mac sleeps, so a call caught by a
+ * sleep would read as unanswered the moment the Mac wakes; `performance.now()`
+ * stands still while it sleeps (docs/2026-12-06-beeper-restarts-while-asleep.md).
+ */
+function awakeDeadline(ms: number, clock: () => number = () => performance.now()) {
+  const controller = new AbortController()
+  const start = clock()
+  const timer = setInterval(
+    () => {
+      if (clock() - start >= ms) controller.abort(new DOMException('Beeper did not answer in time.', 'TimeoutError'))
+    },
+    Math.min(ms, 1000),
+  )
+  return { signal: controller.signal, clear: () => clearInterval(timer) }
+}
+
 /** `unavailable`: the app is closed. `unresponsive`: it is open but left a call unanswered. */
 export type BeeperFailure = 'unavailable' | 'unresponsive' | 'unauthorized' | 'request'
 
@@ -144,7 +162,8 @@ export const BeeperTokenInfoSchema = z.object({
 
 export type BeeperQuery = Record<string, string | number | boolean | string[] | undefined>
 
-export type BeeperClientOptions = { baseUrl?: string; fetchFn?: typeof fetch; timeoutMs?: number }
+/** `clock` is awake time in milliseconds, `performance.now()` unless a test stands in for it. */
+export type BeeperClientOptions = { baseUrl?: string; fetchFn?: typeof fetch; timeoutMs?: number; clock?: () => number }
 
 export type ChatSearch = {
   inbox?: 'primary' | 'low-priority' | 'archive'
@@ -161,15 +180,18 @@ export type ChatSearch = {
 
 /** Whether Beeper Desktop answers on this Mac, without a token. */
 export async function beeperInfo(options: BeeperClientOptions = {}): Promise<BeeperInfo | null> {
+  const deadline = awakeDeadline(options.timeoutMs ?? INFO_TIMEOUT_MS, options.clock)
   try {
     const response = await (options.fetchFn ?? fetch)(new URL('/v1/info', options.baseUrl ?? BEEPER_BASE_URL), {
-      signal: AbortSignal.timeout(options.timeoutMs ?? INFO_TIMEOUT_MS),
+      signal: deadline.signal,
     })
     if (!response.ok) return null
     const parsed = BeeperInfoSchema.safeParse(await response.json())
     return parsed.success ? parsed.data : null
   } catch {
     return null
+  } finally {
+    deadline.clear()
   }
 }
 
@@ -239,7 +261,7 @@ export class BeeperClient {
       if (value === undefined) continue
       for (const one of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(one))
     }
-    const signal = AbortSignal.timeout(options.timeoutMs ?? this.options.timeoutMs ?? CALL_TIMEOUT_MS)
+    const deadline = awakeDeadline(options.timeoutMs ?? this.options.timeoutMs ?? CALL_TIMEOUT_MS, this.options.clock)
     let response: Response
     let text: string
     try {
@@ -251,14 +273,16 @@ export class BeeperClient {
           ...(options.json === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(options.json === undefined ? {} : { body: JSON.stringify(options.json) }),
-        signal,
+        signal: deadline.signal,
       })
       text = await response.text()
-    } catch (error) {
-      // Bun's own limit ends a silent call with the same TimeoutError.
-      if (signal.aborted || (error as { name?: string } | null)?.name === 'TimeoutError')
-        throw new BeeperError(BEEPER_UNRESPONSIVE, 'unresponsive')
+    } catch {
+      // Only Sky's own limit, in awake time, says Beeper left the call unanswered. Bun's built-in
+      // limit counts the time the Mac slept, so its TimeoutError after a sleep says nothing about Beeper.
+      if (deadline.signal.aborted) throw new BeeperError(BEEPER_UNRESPONSIVE, 'unresponsive')
       throw new BeeperError(BEEPER_NOT_RUNNING, 'unavailable')
+    } finally {
+      deadline.clear()
     }
     let body: unknown
     try {
