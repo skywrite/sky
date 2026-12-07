@@ -13,7 +13,15 @@ import MessageDocument from '#shared/models/Message/document/mod.ts'
 import { computePreviousRef, dayAttachmentsDir, dayTimezone, readDay, writeDay } from '#shared/nbfs/mod.ts'
 import { toTimeRef } from '#shared/nbfs/timeRef.ts'
 import { calendarLocal, Instant, PlainDate, type PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import type { BeeperAccount, BeeperAttachment, BeeperChat, BeeperClient, BeeperMessage, BeeperUser } from './client.ts'
+import {
+  BeeperError,
+  type BeeperAccount,
+  type BeeperAttachment,
+  type BeeperChat,
+  type BeeperClient,
+  type BeeperMessage,
+  type BeeperUser,
+} from './client.ts'
 import {
   holdsFirstContactPitches,
   PitchScreenReceiptSchema,
@@ -26,10 +34,12 @@ import { beeperText } from './text.ts'
  * per chat per day, in the shape the Gmail capture already writes. Each run
  * asks Beeper which chats moved since the last run, pulls the messages after
  * what each chat has shown, and appends them to the day's file. Your own messages
- * are saved too, so Outbox can see when you answered.
+ * are saved too, so Outbox can see when you answered. A chat whose messages
+ * Beeper leaves unanswered is skipped so the rest still save, and asked for
+ * again every hour (docs/README.md, "When Beeper is closed or stops answering").
  */
 
-export type BeeperSource = Pick<BeeperClient, 'accounts' | 'searchChats' | 'messages' | 'downloadAsset'>
+export type BeeperSource = Pick<BeeperClient, 'accounts' | 'searchChats' | 'chat' | 'messages' | 'downloadAsset'>
 
 /**
  * What a source beside Beeper knows about a handle — a number or an address.
@@ -80,6 +90,8 @@ export type BeeperSyncOptions = {
   categorizeIMessage?: CategorizeMessageDay
   /** Jev screens initial outreach before any notebook files or attachments are saved. */
   screenFirstContactPitch?: FirstContactPitchScreen
+  /** Beeper was just restarted: every chat it left unanswered is asked for now, and that restart counts as theirs. */
+  afterRestart?: boolean
   dryRun?: boolean
   log?: (line: string) => void
 }
@@ -99,6 +111,10 @@ export type BeeperSyncResult = {
   notes: string[]
   /** False when the chat limit cut the run short; the next run continues. */
   complete: boolean
+  /** Chats Beeper left unanswered this run that no restart has been tried for: the caller restarts Beeper for them. */
+  unanswered: string[]
+  /** Every chat Beeper is leaving unanswered, and since when, for the sidebar's notice. */
+  stuck: { chat: string; since: string }[]
 }
 
 /**
@@ -167,6 +183,17 @@ const SyncScanSchema = z.object({
   cursor: z.string().min(1).optional(),
 })
 type SyncScan = z.infer<typeof SyncScanSchema>
+/** A chat whose messages Beeper did not answer: skipped while the rest save, and asked for again every hour. */
+const StuckChatSchema = z.object({
+  /** How the chat reads in notes and in the sidebar */
+  chat: z.string(),
+  /** When Beeper first left it unanswered */
+  since: z.string(),
+  /** When Sky last asked for it */
+  tried: z.string(),
+  /** Beeper was restarted after it went unanswered, so this chat asks for no further restart */
+  restarted: z.boolean().default(false),
+})
 
 export const BeeperSyncStateSchema = z.object({
   version: z.literal(1),
@@ -178,6 +205,8 @@ export const BeeperSyncStateSchema = z.object({
   accounts: z.record(z.string(), AccountRuleSchema).default({}),
   /** By chat id: chats from unknown senders, waiting for a look. */
   held: z.record(z.string(), HeldChatSchema).default({}),
+  /** By chat id: chats Beeper left unanswered. Absent until one is. */
+  stuck: z.record(z.string(), StuckChatSchema).optional(),
   lastRun: LastRunSchema.optional(),
 })
 export type BeeperSyncState = z.infer<typeof BeeperSyncStateSchema>
@@ -188,6 +217,8 @@ const SEEN_LIMIT = 400
 const SKIPPED_LIMIT = 60
 /** Chats are re-listed this far behind the last run: a message can arrive after its own timestamp. */
 const OVERLAP_MS = 6 * 3_600_000
+/** A chat Beeper left unanswered is asked for again after this long: each try can wait 30 seconds. */
+const RETRY_UNANSWERED_MS = 3_600_000
 const SUMMARY_CHARS = 80
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 /** Networks that give every message a type, so one without a type is a chat event. iMessage gives none. */
@@ -674,6 +705,8 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
     held: [],
     notes: [],
     complete: true,
+    unanswered: [],
+    stuck: [],
   }
   const nowMs = instantMs(options.now)
   if (nowMs === null) throw new Error('The sync needs the current instant as ISO text.')
@@ -717,10 +750,59 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
     if ((instantMs(entry.at) ?? 0) < boundaryMs) delete state.held[id]
   }
 
+  // Chats Beeper left unanswered: dropped once past the boundary; after a restart, every one is asked for now.
+  const stuck = (state.stuck ??= {})
+  for (const [id, entry] of Object.entries(stuck)) {
+    if ((instantMs(entry.since) ?? 0) < boundaryMs) delete stuck[id]
+    else if (options.afterRestart) entry.restarted = true
+  }
+  const waiting = (id: string) =>
+    Boolean(stuck[id]) && !options.afterRestart && nowMs - (instantMs(stuck[id].tried) ?? 0) < RETRY_UNANSWERED_MS
+  let newlyUnanswered = 0
+  /**
+   * A chat whose call Beeper did not answer: kept for a later try, and the run
+   * goes on without it. False sends the failure on: a dry run keeps nothing,
+   * and a second chat newly going unanswered says Beeper as a whole stopped.
+   */
+  const leaveUnanswered = async (id: string, label: string, error: unknown): Promise<boolean> => {
+    if (!(error instanceof BeeperError) || error.kind !== 'unresponsive' || options.dryRun) return false
+    const known = stuck[id]
+    if (!known) newlyUnanswered += 1
+    stuck[id] = {
+      chat: label,
+      since: known?.since ?? options.now,
+      tried: options.now,
+      restarted: known?.restarted ?? Boolean(options.afterRestart),
+    }
+    await saveState(options.stateFile, state)
+    if (newlyUnanswered > 1) return false
+    if (!stuck[id].restarted) result.unanswered.push(label)
+    result.notes.push(
+      known
+        ? `${label}: Beeper still does not answer for this chat. Sky skips it and tries again in an hour.`
+        : `${label}: Beeper did not answer for this chat, so Sky skipped it and saved the rest. Sky tries it again in an hour.`,
+    )
+    return true
+  }
+
   const chats = await activeChats(options.client, scan, chatLimit)
   result.complete = chats.complete
   if (chats.note) result.notes.push(chats.note)
-  for (const chat of chats.items) {
+  // An unanswered chat with nothing new is no longer listed; it is asked for by id so its unsaved messages are not lost.
+  const items = [...chats.items]
+  const listedIDs = new Set(items.map((chat) => chat.id))
+  for (const [id, entry] of Object.entries(stuck)) {
+    if (listedIDs.has(id) || waiting(id)) continue
+    try {
+      items.push(await options.client.chat(id))
+    } catch (error) {
+      if (await leaveUnanswered(id, entry.chat, error)) continue
+      if (!(error instanceof BeeperError) || error.kind !== 'request') throw error
+      // Beeper refused it outright, perhaps a chat since left: tried again later, and dropped at the boundary.
+      entry.tried = options.now
+    }
+  }
+  for (const chat of items) {
     const account = accounts.get(chat.accountID)
     const label = chatLabel(chat, account, options.names)
     const verdict = judgeChat(chat, account, state.accounts[chat.accountID])
@@ -728,6 +810,8 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
       if (!verdict.quiet) result.skipped.push({ chat: label, reason: verdict.reason })
       continue
     }
+    // Skipped without a call until its next try: each try can wait 30 seconds.
+    if (waiting(chat.id)) continue
     const chatState: ChatState = state.chats[chat.id] ?? { title: '', network: '', seen: [], files: {} }
     const network = chat.network.trim() || account?.network?.trim() || 'Beeper'
     const rule = state.accounts[chat.accountID]
@@ -740,7 +824,18 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
       !chatState.replied &&
       !contact?.known &&
       !contact?.name
-    const fetched = await newMessages(options.client, chat, chatState, boundaryMs, messageLimit, needsScreen)
+    let fetched: Awaited<ReturnType<typeof newMessages>>
+    try {
+      fetched = await newMessages(options.client, chat, chatState, boundaryMs, messageLimit, needsScreen)
+    } catch (error) {
+      if (await leaveUnanswered(chat.id, label, error)) continue
+      throw error
+    }
+    if (stuck[chat.id]) {
+      // Kept by the chat's own save below, or by the run's last one
+      delete stuck[chat.id]
+      result.notes.push(`${label}: Beeper answers for this chat again, so its messages are saved.`)
+    }
     const newest = newestInstant(fetched.messages, chatState.newest)
     if (fetched.unreached) {
       result.notes.push(`${label}: Beeper gave no older page; messages before the oldest shown were not reached.`)
@@ -1052,6 +1147,7 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
     }
     await saveState(options.stateFile, state)
   }
+  result.stuck = Object.values(stuck).map(({ chat, since }) => ({ chat, since }))
   return result
 }
 

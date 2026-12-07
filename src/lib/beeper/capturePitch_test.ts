@@ -75,6 +75,7 @@ async function fixture() {
         items: (chat.lastActivity ?? '') > (params?.lastActivityAfter ?? '') ? [chat] : [],
         hasMore: false,
       }),
+      chat: async () => chat,
       messages: async (_id, params) => {
         control.reads.push(params?.cursor)
         return control.pages[Number(params?.cursor ?? 0)] ?? { items: [], hasMore: false }

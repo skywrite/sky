@@ -226,31 +226,21 @@ export async function openClosedBeeper(options: { stateDir: string; host?: Beepe
 }
 
 /**
- * Run the sync. When Beeper is closed, open it; when it is open but stopped
- * answering, restart it; then run again, once. Any other failure passes
- * through untouched.
+ * Run the sync. When Beeper is closed, open it and run again. When it is open
+ * but stopped answering, restart it and run again, once: the run after a
+ * restart is told so, and asks again for the chats Beeper left unanswered.
+ * A chat left unanswered does not stop the run; the run names the ones no
+ * restart has been tried for, and Sky restarts Beeper for them. Any other
+ * failure passes through untouched.
  */
-export async function syncRestartingBeeper<T extends { notes: string[] }>(
-  sync: () => Promise<T>,
+export async function syncRestartingBeeper<T extends { notes: string[]; unanswered?: string[] }>(
+  sync: (afterRestart: boolean) => Promise<T>,
   restart: () => Promise<BeeperRestart>,
   open?: () => Promise<BeeperOpen>,
 ): Promise<T> {
-  try {
-    return await sync()
-  } catch (error) {
-    if (!(error instanceof BeeperError)) throw error
-    if (error.kind === 'unavailable' && open) {
-      const opened = await open()
-      if (!opened.opened) throw new BeeperError(opened.reason, 'unavailable')
-      const result = await sync()
-      result.notes.unshift(BEEPER_OPENED)
-      return result
-    }
-    if (error.kind !== 'unresponsive') throw error
-    const outcome = await restart()
-    if (!outcome.restarted) throw new BeeperError(`${error.message} ${outcome.reason}`, 'unresponsive')
+  const restarted = async (): Promise<T> => {
     try {
-      const result = await sync()
+      const result = await sync(true)
       result.notes.unshift(BEEPER_RESTARTED)
       return result
     } catch (retry) {
@@ -258,4 +248,27 @@ export async function syncRestartingBeeper<T extends { notes: string[] }>(
       throw new BeeperError(`${retry.message} It still did not answer after Sky restarted it.`, 'unresponsive')
     }
   }
+  let result: T
+  try {
+    result = await sync(false)
+  } catch (error) {
+    if (!(error instanceof BeeperError)) throw error
+    if (error.kind === 'unavailable' && open) {
+      const opened = await open()
+      if (!opened.opened) throw new BeeperError(opened.reason, 'unavailable')
+      result = await sync(false)
+      result.notes.unshift(BEEPER_OPENED)
+      return result
+    }
+    if (error.kind !== 'unresponsive') throw error
+    const outcome = await restart()
+    if (!outcome.restarted) throw new BeeperError(`${error.message} ${outcome.reason}`, 'unresponsive')
+    return restarted()
+  }
+  const unanswered = result.unanswered ?? []
+  if (!unanswered.length) return result
+  const outcome = await restart()
+  if (outcome.restarted) return restarted()
+  result.notes.push(`Beeper Desktop did not answer for ${unanswered.join(', ')}. ${outcome.reason}`)
+  return result
 }

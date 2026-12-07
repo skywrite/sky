@@ -18,7 +18,14 @@ import {
   updateAccountRule,
   updateBeeperSyncState,
 } from './capture.ts'
-import type { BeeperAccount, BeeperChat, BeeperMessage, ChatSearch } from './client.ts'
+import {
+  BEEPER_UNRESPONSIVE,
+  BeeperError,
+  type BeeperAccount,
+  type BeeperChat,
+  type BeeperMessage,
+  type ChatSearch,
+} from './client.ts'
 
 type World = {
   chats: BeeperChat[]
@@ -26,6 +33,8 @@ type World = {
   asset: string
   /** Accounts beside the WhatsApp and Slack ones every world has */
   accounts?: BeeperAccount[]
+  /** Chats whose messages Beeper never answers */
+  unanswered?: string[]
 }
 
 /** Beeper as the sync sees it: chats by last activity, messages by cursor, one downloadable file. */
@@ -59,8 +68,15 @@ function beeperWith(world: World): BeeperSource & { calls: string[] } {
         hasMore: false,
       }
     },
+    chat: async (chatID) => {
+      calls.push(`chat ${chatID}`)
+      const chat = world.chats.find((candidate) => candidate.id === chatID)
+      if (!chat) throw new BeeperError('Beeper has no such chat.', 'request', 404)
+      return chat
+    },
     messages: async (chatID, params: { cursor?: string; direction?: 'before' | 'after' } = {}) => {
       calls.push(`messages ${chatID} ${params.direction ?? 'first'} ${params.cursor ?? ''}`.trim())
+      if (world.unanswered?.includes(chatID)) throw new BeeperError(BEEPER_UNRESPONSIVE, 'unresponsive')
       const all = sorted(chatID)
       if (params.cursor && params.direction === 'after') {
         const after = all.filter((message) => message.sortKey > params.cursor!)
@@ -1732,6 +1748,9 @@ async function syncFixture(count: number, chatLimit = 3, pageSize = 2) {
         if (oldestCursor && last) cursors.set(oldestCursor, key(last))
         return { items, hasMore: eligible.length > items.length, oldestCursor }
       },
+      chat: async () => {
+        throw new Error('No synthetic chat lookups')
+      },
       messages: async (id) => ({ items: messages[id] ?? [], hasMore: false }),
       downloadAsset: async () => {
         throw new Error('No synthetic attachments')
@@ -2049,5 +2068,146 @@ test('overlapping Beeper checks save each message only once', async () => {
     })
   } finally {
     await f.cleanup()
+  }
+})
+
+/** A WhatsApp group the sync saves, last active at the given instant */
+const whatsappGroup = (id: string, title: string, lastActivity: string): BeeperChat => ({
+  id,
+  accountID: 'whatsapp',
+  network: 'WhatsApp',
+  title,
+  type: 'group',
+  lastActivity,
+})
+
+async function unansweredWorld(world: World) {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-beeper-unanswered-'))
+  const stateFile = path.join(root, 'sync.json')
+  await writeFile(
+    stateFile,
+    JSON.stringify({
+      version: 1,
+      chats: {},
+      accounts: { whatsapp: { network: 'WhatsApp', save: true, groups: true, holdUnknown: false, chosen: true } },
+    }),
+  )
+  const client = beeperWith(world)
+  const options = {
+    timeDir: path.join(root, 'time'),
+    attachmentsDir: path.join(root, 'attachments'),
+    stateFile,
+    client,
+    timezone: 'UTC',
+    dayTimezone: async () => 'UTC',
+  }
+  return { client, options, stateFile, cleanup: () => rm(root, { recursive: true, force: true }) }
+}
+
+test('beeper capture - a chat Beeper leaves unanswered is skipped while the rest save, then asked for hourly', async () => {
+  const world: World = {
+    asset: '',
+    chats: [
+      whatsappGroup('w1', 'Atlas team', '2026-03-11T09:00:00Z'),
+      whatsappGroup('w2', 'Book club', '2026-03-10T09:00:00Z'),
+    ],
+    messages: {
+      w1: [message('w1', '0001', '2026-03-11T09:00:00Z', 'Standup moved to ten.')],
+      w2: [message('w2', '0001', '2026-03-10T09:00:00Z', 'Chapter four for Thursday.')],
+    },
+    unanswered: ['w2'],
+  }
+  const { client, options, stateFile, cleanup } = await unansweredWorld(world)
+  const aboutW2 = () => client.calls.splice(0).filter((call) => call.includes('w2'))
+  try {
+    const first = await syncBeeper({ ...options, now: '2026-03-11T09:05:00Z' })
+    const afterFirst = await loadBeeperSyncState(stateFile)
+    aboutW2()
+    const minuteLater = await syncBeeper({ ...options, now: '2026-03-11T09:06:00Z' })
+    const minuteLaterCalls = aboutW2()
+    const restarted = await syncBeeper({ ...options, now: '2026-03-11T09:07:00Z', afterRestart: true })
+    const restartedCalls = aboutW2()
+    world.unanswered = []
+    const hourLater = await syncBeeper({ ...options, now: '2026-03-11T10:08:00Z' })
+    const hourLaterCalls = aboutW2()
+    const afterAll = await loadBeeperSyncState(stateFile)
+    assert({
+      given:
+        'one chat that never answers beside one that does, a run a minute later, one after a restart, and one an hour on when it answers',
+      should:
+        'save the other chat and finish, skip it without a call until its hour is up, count the restart as its own, and save it by id once it answers',
+      actual: [
+        [first.messages, first.complete, first.unanswered, first.stuck, afterFirst.stuck?.w2],
+        [minuteLater.unanswered, minuteLaterCalls],
+        [restarted.unanswered, restartedCalls, restarted.notes],
+        [hourLater.messages, hourLaterCalls, hourLater.notes, hourLater.stuck, afterAll.stuck],
+      ],
+      expected: [
+        [
+          1,
+          true,
+          ['Book club'],
+          [{ chat: 'Book club', since: '2026-03-11T09:05:00Z' }],
+          { chat: 'Book club', since: '2026-03-11T09:05:00Z', tried: '2026-03-11T09:05:00Z', restarted: false },
+        ],
+        [[], []],
+        [
+          [],
+          ['chat w2', 'messages w2 first'],
+          ['Book club: Beeper still does not answer for this chat. Sky skips it and tries again in an hour.'],
+        ],
+        [
+          1,
+          ['chat w2', 'messages w2 first'],
+          ['Book club: Beeper answers for this chat again, so its messages are saved.'],
+          [],
+          {},
+        ],
+      ],
+    })
+  } finally {
+    await cleanup()
+  }
+})
+
+test('beeper capture - a second chat newly going unanswered stops the run, and later runs skip both', async () => {
+  const world: World = {
+    asset: '',
+    chats: [
+      whatsappGroup('w1', 'Atlas team', '2026-03-11T09:00:00Z'),
+      whatsappGroup('w2', 'Book club', '2026-03-11T08:00:00Z'),
+    ],
+    messages: {
+      w1: [message('w1', '0001', '2026-03-11T09:00:00Z', 'Standup moved to ten.')],
+      w2: [message('w2', '0001', '2026-03-11T08:00:00Z', 'Chapter four for Thursday.')],
+    },
+    unanswered: ['w1', 'w2'],
+  }
+  const { client, options, stateFile, cleanup } = await unansweredWorld(world)
+  try {
+    const stopped = await syncBeeper({ ...options, now: '2026-03-11T09:05:00Z' }).then(
+      () => 'ok',
+      (error: unknown) => (error instanceof BeeperError ? `${error.kind}: ${error.message}` : 'other'),
+    )
+    const kept = Object.keys((await loadBeeperSyncState(stateFile)).stuck ?? {})
+    client.calls.length = 0
+    const next = await syncBeeper({ ...options, now: '2026-03-11T09:06:00Z' })
+    const dry = await syncBeeper({ ...options, now: '2026-03-11T09:07:00Z', dryRun: true })
+    assert({
+      given: 'two chats that never answer, then a run a minute later and a dry run',
+      should: 'end the first run as Beeper not answering with both kept, then skip both without asking Beeper again',
+      actual: [
+        stopped,
+        kept,
+        client.calls.filter((call) => call.startsWith('messages') || call.startsWith('chat ')),
+        next.complete,
+        next.unanswered,
+        next.stuck.map((entry) => entry.chat),
+        dry.stuck.length,
+      ],
+      expected: [`unresponsive: ${BEEPER_UNRESPONSIVE}`, ['w1', 'w2'], [], true, [], ['Atlas team', 'Book club'], 2],
+    })
+  } finally {
+    await cleanup()
   }
 })

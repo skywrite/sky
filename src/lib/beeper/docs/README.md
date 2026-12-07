@@ -188,6 +188,7 @@ why, which networks were off) for the page, and per chat the instant of the
 newest message it has shown (the next run looks from an hour before it), the
 ids of recent messages (so a re-run never writes a message twice), `known`
 once the person said Save, and the day → file map.
+Chats Beeper left unanswered wait in `stuck`, below.
 The first run reaches back seven days (2026-10-20: a month of old texts was too much; `--days` widens it).
 An incomplete `scan` persists its start time, search and capture boundaries, and opaque chat cursor.
 The next tick resumes that window instead of listing the first batch again or aging unsaved messages out of the backfill.
@@ -217,9 +218,19 @@ Disconnecting Beeper in Settings stops it: the sync then ends before it looks fo
 Beeper can also stay open while one call never gets an answer, and that call used to stall every sync after it
 (the 2026-12-04 note).
 Each call gives up after 30 seconds of the Mac being awake, a download after two minutes, and fails as `unresponsive`.
-The sync then restarts Beeper Desktop once and runs again.
+When the call that failed is the account list or the chat search, the sync restarts Beeper Desktop once and runs again.
 The restart sends SIGTERM, then SIGKILL if Beeper still runs 20 seconds later, and opens it as above.
 Beeper installs a waiting update as it quits, so when the first launch comes to nothing, Sky launches it once more.
+
+When one chat's messages go unanswered, the sync skips that chat and saves the rest.
+The chat goes into the sync state's `stuck` with when it first went unanswered, when Sky last asked, and whether
+Beeper was restarted since.
+Sky restarts Beeper for a chat once, and the run after a restart asks again for every unanswered chat.
+After that, a stuck chat is skipped without a call and asked for again every hour, since each try can wait 30 seconds.
+A stuck chat with nothing new drops out of the chat search, so Sky asks for it by id and its unsaved messages are
+not lost.
+It is dropped once it went unanswered before the backfill boundary.
+A second chat newly going unanswered in one run means Beeper as a whole stopped, and the run fails as above.
 
 Sky never restarts Beeper while it is the app in front, and at most once an hour.
 After a restart that did not help, meaning no sync finished since, Sky waits a day before the next one.

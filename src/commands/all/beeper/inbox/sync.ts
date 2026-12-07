@@ -80,6 +80,7 @@ export default class BeeperInboxSyncTask extends Command {
       'When it is open but stops answering, Sky restarts it and tries again: never while it is the app',
       'in front, at most once an hour, and after a restart that did not help, not for a day.',
       'Neither happens while the Mac sleeps or within a minute of typing or clicking, and a dry run does neither.',
+      'A chat Beeper leaves unanswered is skipped so the others still save, and asked for again every hour.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky beeper:inbox:sync', 'sky beeper:inbox:sync --days 7', 'sky beeper:inbox:sync --dry-run'],
@@ -129,10 +130,14 @@ export default class BeeperInboxSyncTask extends Command {
         dryRun: args.dryRun,
         log: (line: string) => output.log(line),
       }
-      const sync = () =>
-        syncBeeper({ ...options, now: Instant.fromEpochMilliseconds(new ZonedDateTime().epochMilliseconds).toString() })
+      const sync = (afterRestart: boolean) =>
+        syncBeeper({
+          ...options,
+          afterRestart,
+          now: Instant.fromEpochMilliseconds(new ZonedDateTime().epochMilliseconds).toString(),
+        })
       const result = args.dryRun
-        ? await sync()
+        ? await sync(false)
         : await syncRestartingBeeper(
             sync,
             async () => {

@@ -297,6 +297,44 @@ test('beeper restart - waits for a minute without typing or clicking before open
   })
 })
 
+test('beeper restart - a chat left unanswered gets one restart, then the rest of the run stands', async () => {
+  const runs: boolean[] = []
+  /** Each run reports the chats left unanswered that no restart was tried for */
+  const syncing = (unanswered: string[][]) => async (afterRestart: boolean) => {
+    runs.push(afterRestart)
+    return { notes: ['3 chats'], unanswered: unanswered[runs.length - 1] ?? [] }
+  }
+  const restart = async () => ({ restarted: true as const })
+  const refused = async () => ({
+    restarted: false as const,
+    reason: 'Sky restarts it after a minute without typing or clicking, so it does not take your keyboard.',
+  })
+  const healed = await syncRestartingBeeper(syncing([['Jane Doe'], []]), restart)
+  const healedRuns = runs.splice(0)
+  const notNow = await syncRestartingBeeper(syncing([['Jane Doe']]), refused)
+  const notNowRuns = runs.splice(0)
+  const nothingStuck = await syncRestartingBeeper(syncing([[]]), restart)
+  assert({
+    given: 'a run that left a chat unanswered and a restart that may happen, one that may not, and a clean run',
+    should: 'restart and run again told so; otherwise keep the saved run and say why; leave a clean run alone',
+    actual: [healed, healedRuns, notNow, notNowRuns, nothingStuck, runs],
+    expected: [
+      { notes: [BEEPER_RESTARTED, '3 chats'], unanswered: [] },
+      [false, true],
+      {
+        notes: [
+          '3 chats',
+          'Beeper Desktop did not answer for Jane Doe. Sky restarts it after a minute without typing or clicking, so it does not take your keyboard.',
+        ],
+        unanswered: ['Jane Doe'],
+      },
+      [false],
+      { notes: ['3 chats'], unanswered: [] },
+      [false],
+    ],
+  })
+})
+
 test('beeper open - opens a closed Beeper at most every 10 minutes and leaves a running one alone', async () => {
   await inStateDir(async (stateDir) => {
     const closed = fakeMac({ running: false })
