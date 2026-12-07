@@ -468,3 +468,16 @@
 .sky-sources-list a:hover {
   text-decoration: underline;
 }
+
+/* A run that made something points at its place in Sky Made. */
+.sky-tool-made {
+  display: inline-block;
+  margin: 4px 0 0 2px;
+  font-size: 14.5px;
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-tool-made:hover {
+  text-decoration: underline;
+}

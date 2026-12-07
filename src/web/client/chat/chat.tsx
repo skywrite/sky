@@ -36,6 +36,8 @@ import { threadsChanged } from '../day/day.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedBlocks, RenderedHtml } from '../lib/renderedHtml.tsx'
+import { madeCallHref } from '../made/items.ts'
+import { madeByRun } from '../made/runs.ts'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
 import { ChatActivity, type TurnQueries } from './chatActivity.tsx'
 import { agentModelDetails } from './chatAgentModel.ts'
@@ -1753,6 +1755,11 @@ function RunView({ run }: { run: Run }) {
         button
       )}
       {running && last && !open && <div className="sky-tool-last">{last}</div>}
+      {run.callId && madeByRun(run) && (
+        <a className="sky-tool-made" href={madeCallHref(run.callId)}>
+          In Sky Made →
+        </a>
+      )}
       {open && (
         <div className="sky-tool-details">
           {agentModel && (
