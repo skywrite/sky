@@ -47,6 +47,7 @@ import { createImportSourceFilesHost } from './import/sourceFiles.ts'
 import { createJournalRoutes, type JournalOptions } from './journal/mod.ts'
 import { createLinks } from './links/mod.ts'
 import { localRequestsOnly } from './localRequest.ts'
+import { createMadeRoutes, type MadeRoutesOptions } from './made/mod.ts'
 import {
   decodeRoutePath,
   exportMarkdownPreviewPdf,
@@ -139,6 +140,8 @@ export interface HttpHandlerOptions {
   remindersSettings?: () => import('#shared/config/types.ts').RemindersConfig
   tracking?: TrackingRoutesOptions
   streaks?: StreaksRoutesOptions
+  /** What Sky has made, for the Sky Made page; without it the page says it is unavailable */
+  made?: MadeRoutesOptions
   future?: FutureRoutesOptions
   /** The week page's command host; without it the page reads, but starts, ends and creates nothing */
   week?: WeekCommands
@@ -440,6 +443,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   }
   if (options.tracking) app.route('/tracking/_api', createTrackingRoutes(options.tracking))
   if (options.streaks) app.route('/streaks/_api', createStreaksRoutes(options.streaks))
+  if (options.made) app.route('/made/_api', createMadeRoutes(options.made))
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
 
   // A file dropped on the day: the upload, its read-back, the run, its questions.
@@ -909,6 +913,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     c.req.path === '/streaks/_api' || c.req.path.startsWith('/streaks/_api/')
       ? c.json({ message: 'Streaks is unavailable.' }, 404)
       : c.html(renderAppHtml('sky · Streaks')),
+  )
+  app.get('/made', (c) => c.html(renderAppHtml('sky · Sky Made')))
+  app.get('/made/*', (c) =>
+    c.req.path === '/made/_api' || c.req.path.startsWith('/made/_api/')
+      ? c.json({ message: 'Sky Made is unavailable.' }, 404)
+      : c.html(renderAppHtml('sky · Sky Made')),
   )
   app.get('/future', (c) => c.html(renderAppHtml('sky · Future')))
   app.get('/future/*', (c) =>

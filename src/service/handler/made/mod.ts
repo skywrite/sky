@@ -1,0 +1,101 @@
+import { readFile, stat } from 'node:fs/promises'
+import * as path from 'node:path'
+import { Hono } from 'hono'
+import type { MadeReportView } from '#lib/made/report.ts'
+
+export interface MadeRoutesOptions {
+  /** What Sky has made, newest first, with what it is making now and what stopped */
+  report: () => Promise<MadeReportView>
+  /** A made thing's file on this Mac, by its position among the thing's files; null when there is none to show */
+  file: (id: string, index: number) => Promise<string | null>
+  /** A picture of a made PDF's first page, as a PNG on disk; null when there is none */
+  preview: (id: string) => Promise<string | null>
+  /** Show a made thing's file in the Finder; false when the file is gone */
+  reveal: (id: string) => Promise<boolean>
+  /** Take a stopped make off the list; false when it was not there */
+  dismiss: (id: string) => boolean
+}
+
+/** What the page shows in place: pictures and PDFs. Anything else a tool saved is opened from the Finder. */
+const CONTENT_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+}
+
+export function madeContentType(file: string): string | undefined {
+  return CONTENT_TYPES[path.extname(file).toLowerCase()]
+}
+
+/**
+ * Sky Made's routes, mounted at `/made/_api`. The page reads the list, shows a made thing's file,
+ * and asks the Mac to reveal it; the files themselves are never moved or changed from here.
+ */
+export function createMadeRoutes(options: MadeRoutesOptions): Hono {
+  const app = new Hono()
+
+  app.use('*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    if (c.req.method !== 'POST') return next()
+    const origin = c.req.header('origin')
+    if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('sec-fetch-site') === 'cross-site')
+      return c.json({ message: 'Open Sky Made in Sky to do this.' }, 403)
+    return next()
+  })
+
+  app.onError((error, c) => c.json({ message: `Sky could not read what it has made: ${error.message}` }, 500))
+
+  app.get('/list', async (c) => c.json(await options.report()))
+
+  // The rows that lead to the page ask only how much it holds, and how much of that is new to this browser.
+  app.get('/count', async (c) => {
+    const since = c.req.query('since') ?? ''
+    const { items } = await options.report()
+    return c.json({ total: items.length, fresh: since ? items.filter((item) => item.created > since).length : 0 })
+  })
+
+  app.get('/file/:id', async (c) => {
+    const index = Number(c.req.query('n') ?? '0')
+    if (!Number.isInteger(index) || index < 0) return c.json({ message: 'That is not one of its files.' }, 400)
+    const file = await options.file(c.req.param('id'), index)
+    const type = file ? madeContentType(file) : undefined
+    if (!file || !type) return c.json({ message: 'Sky has no file to show for this.' }, 404)
+    try {
+      if (!(await stat(file)).isFile()) return c.json({ message: 'That file is no longer where Sky saved it.' }, 404)
+      return c.body(await readFile(file), 200, {
+        'content-type': type,
+        'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
+        // A drawing is shown as a picture: nothing inside it runs.
+        ...(type === 'image/svg+xml' ? { 'content-security-policy': 'sandbox' } : {}),
+      })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return c.json({ message: 'That file is no longer where Sky saved it.' }, 404)
+      throw error
+    }
+  })
+
+  // A PDF is looked at as a picture of its first page: every browser shows a picture the same way.
+  app.get('/preview/:id', async (c) => {
+    const picture = await options.preview(c.req.param('id'))
+    if (!picture) return c.json({ message: 'Sky has no picture of this.' }, 404)
+    return c.body(await readFile(picture), 200, { 'content-type': 'image/png' })
+  })
+
+  app.post('/reveal/:id', async (c) =>
+    (await options.reveal(c.req.param('id')))
+      ? c.json({ revealed: true })
+      : c.json(
+          { message: 'That file is no longer where Sky saved it, so there is nothing to show in the Finder.' },
+          404,
+        ),
+  )
+
+  app.post('/dismiss/:id', (c) => c.json({ dismissed: options.dismiss(c.req.param('id')) }))
+
+  return app
+}

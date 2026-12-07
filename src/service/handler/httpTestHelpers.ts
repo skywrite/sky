@@ -12,6 +12,7 @@ import type { ChatRoutesOptions } from './chat/mod.ts'
 import type { ClockRoutesOptions } from './clock/mod.ts'
 import { createHttpApp } from './http.ts'
 import type { ImportRoutesOptions } from './import/mod.ts'
+import type { MadeRoutesOptions } from './made/mod.ts'
 import type { OutboxRoutesOptions } from './outbox/mod.ts'
 import type { PeopleOptions } from './people/types.ts'
 import type { ProofreadRoutesOptions } from './proofread/mod.ts'
@@ -58,6 +59,7 @@ export function createTestHttpApp(
     workstreams?: WorkstreamsRoutesOptions
     tracking?: TrackingRoutesOptions
     streaks?: StreaksRoutesOptions
+    made?: MadeRoutesOptions
     future?: import('./future/mod.ts').FutureRoutesOptions
     outbox?: OutboxRoutesOptions
     people?: PeopleOptions
@@ -107,6 +109,7 @@ export function createTestHttpApp(
     workstreams: options.workstreams,
     tracking: options.tracking,
     streaks: options.streaks,
+    made: options.made,
     future: options.future,
     outbox: options.outbox,
     people: options.people,

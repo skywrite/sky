@@ -1,0 +1,196 @@
+import { assert, test } from '#test'
+import { MadeAttempts } from './attempts.ts'
+import { aboutOf, attemptView, dayLabel, type MadeFacts, placeOf, viewOf } from './report.ts'
+
+const facts = (present: string[] = []): MadeFacts => ({
+  today: '2026-12-06',
+  home: '/Users/jane',
+  attachmentsRoot: '/data/attachments',
+  present: (file) => present.includes(file),
+  showable: (file) => /\.(png|pdf)$/.test(file),
+  savedChat: (thread) =>
+    thread === 'filed' ? 'time/2026/W49/12-06/actions/ai-chats/08-40_chat_Board-one-pager.md' : null,
+  chatOfUrl: (url) =>
+    url.endsWith('/f1/edit') ? 'time/2026/W49/12-05/actions/ai-chats/16-10_chat_Launch-budget.md' : null,
+  aboutChat: (saved) => (saved.includes('Board-one-pager') ? ['Atlas', 'Jane Doe'] : []),
+})
+
+test('a day reads as Today, Yesterday, or its weekday and date', () => {
+  assert({
+    given: 'today, the day before, a day earlier this year, and a day last year',
+    should: 'say Today, Yesterday, the weekday with the date, and add the year only when it differs',
+    actual: ['2026-12-06', '2026-12-05', '2026-12-03', '2025-12-31'].map((day) => dayLabel(day, '2026-12-06')),
+    expected: ['Today', 'Yesterday', 'Thursday 3 Dec', 'Wednesday 31 Dec 2025'],
+  })
+})
+
+test('a folder is named the way a person would say it', () => {
+  const places = { home: '/Users/jane', attachmentsRoot: '/data/attachments' }
+  assert({
+    given: 'files on the Desktop, in Downloads, with a day, elsewhere under home, and outside it',
+    should: 'name each place plainly',
+    actual: [
+      placeOf('/Users/jane/Desktop/a.pdf', places),
+      placeOf('/Users/jane/Downloads/a.pdf', places),
+      placeOf('/data/attachments/2026/12/05/a.png', places),
+      placeOf('/Users/jane/Documents/Board/a.pdf', places),
+      placeOf('/Volumes/Shared/a.pdf', places),
+    ],
+    expected: ['the Desktop', 'Downloads', "the day's files", '~/Documents/Board', '/Volumes/Shared'],
+  })
+})
+
+test('a made thing is shown with its day, its file on disk, and the chat it came from', () => {
+  const view = viewOf(
+    {
+      id: 'a',
+      kind: 'image',
+      title: 'Beach house invitation',
+      action: 'created',
+      created: '2026-12-05 09:30',
+      ask: 'make an invitation for the beach house weekend',
+      thread: 'filed',
+      call: 'call-9',
+      paths: [
+        '/Users/jane/Desktop/gone.png',
+        '/data/attachments/2026/12/05/invite.png',
+        '/data/attachments/2026/12/05/invite.svg',
+      ],
+      from: [{ label: 'house.png' }],
+      detail: '3 images',
+    },
+    facts(['/data/attachments/2026/12/05/invite.png', '/data/attachments/2026/12/05/invite.svg']),
+  )
+  assert({
+    given: 'an image whose first file was tidied away while its copies with the day remain',
+    should: 'take the first file still on disk as the thing, and show only the files the page can show',
+    actual: [view.dayLabel, view.time, view.file, view.shown],
+    expected: ['Yesterday', '09:30', { name: 'invite.png', place: "the day's files", present: true }, [1]],
+  })
+  assert({
+    given: 'the same image, made by a chat that has since been filed',
+    should: 'carry the thread, the saved chat, who the chat is about, and the tool call that made it',
+    actual: [view.chat, view.about, view.from, view.calls],
+    expected: [
+      { thread: 'filed', saved: 'time/2026/W49/12-06/actions/ai-chats/08-40_chat_Board-one-pager.md' },
+      ['Atlas', 'Jane Doe'],
+      [{ label: 'house.png', href: null }],
+      ['call-9'],
+    ],
+  })
+
+  const gone = viewOf(
+    {
+      id: 'b',
+      kind: 'pdf',
+      title: 'Old report',
+      action: 'created',
+      created: '2026-11-02 10:00',
+      paths: ['/Users/jane/Desktop/old.pdf'],
+    },
+    facts(),
+  )
+  assert({
+    given: 'a PDF whose only file is gone, from no chat Sky knows',
+    should: 'say where it was, show nothing, and name no chat',
+    actual: [gone.file, gone.shown, gone.chat, gone.dayLabel],
+    expected: [{ name: 'old.pdf', place: 'the Desktop', present: false }, [], null, 'Monday 2 Nov'],
+  })
+
+  const sheet = viewOf(
+    {
+      id: 'c',
+      kind: 'spreadsheet',
+      title: 'Widget-V2 launch budget',
+      action: 'updated',
+      created: '2026-12-06 08:00',
+      url: 'https://docs.google.com/spreadsheets/d/f1/edit',
+      brief: 'Flag anything over 10k',
+      history: [
+        {
+          id: 'c0',
+          kind: 'spreadsheet',
+          title: 'Widget-V2 launch budget',
+          action: 'created',
+          created: '2026-12-03 10:00',
+          brief: 'Build a budget sheet',
+        },
+      ],
+    },
+    facts(),
+  )
+  assert({
+    given: 'a sheet from a day note, changed after it was created',
+    should: 'find the chat by the sheet address and tell its history in order',
+    actual: [sheet.chat, sheet.file, sheet.history],
+    expected: [
+      { thread: null, saved: 'time/2026/W49/12-05/actions/ai-chats/16-10_chat_Launch-budget.md' },
+      null,
+      [
+        {
+          created: '2026-12-03 10:00',
+          dayLabel: 'Thursday 3 Dec',
+          time: '10:00',
+          action: 'created',
+          ask: 'Build a budget sheet',
+        },
+      ],
+    ],
+  })
+})
+
+test("a chat's names are who it is for; its links are only what it touched", () => {
+  assert({
+    given: 'a rel with a person, a project, a file link, an address, a note path, a nested path and a repeat',
+    should: 'keep the person and the project, once each',
+    actual: aboutOf([
+      'Jane Doe',
+      'projects/Atlas',
+      '[Widget-V2 launch budget](https://docs.google.com/spreadsheets/d/f1/edit)',
+      'https://example.com/page',
+      'time/2026/W49/12-05/actions/notes/Plan.md',
+      'orgs/Northwind/Team',
+      'Jane Doe',
+    ]),
+    expected: ['Jane Doe', 'Atlas'],
+  })
+})
+
+test('a make in progress and a stopped one each say where they stand', () => {
+  const attempts = new MadeAttempts()
+  attempts.start({ id: 'call-1', kind: 'pdf', title: 'Atlas kickoff recap', thread: 't1', ask: 'make a recap', at: 1 })
+  attempts.start({ id: 'call-2', kind: 'image', title: 'Lighthouse', thread: 't2', at: 2 })
+  attempts.stop('call-2', 'The image service turned the request down.')
+  assert({
+    given: 'one make still running and one that stopped',
+    should: 'say the first is being made and why the second stopped',
+    actual: [...attempts.list('making'), ...attempts.list('stopped')].map(attemptView),
+    expected: [
+      {
+        id: 'call-1',
+        kind: 'pdf',
+        title: 'Atlas kickoff recap',
+        line: 'Being made now',
+        thread: 't1',
+        ask: 'make a recap',
+      },
+      {
+        id: 'call-2',
+        kind: 'image',
+        title: 'Lighthouse',
+        line: 'Stopped. The image service turned the request down.',
+        thread: 't2',
+        ask: null,
+      },
+    ],
+  })
+
+  attempts.start({ id: 'call-3', kind: 'image', title: 'A lighthouse at dusk', thread: 't2', at: 3 })
+  attempts.finish('call-3')
+  assert({
+    given: 'an image made in the same chat after that, this time to the end',
+    should: 'take the stopped try off the list, and refuse to dismiss what is not stopped',
+    actual: [attempts.list('stopped').length, attempts.dismiss('call-1'), attempts.list('making').length],
+    expected: [0, false, 1],
+  })
+})

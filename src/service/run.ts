@@ -32,6 +32,7 @@ import { createReviewRuntime } from './handler/day/review/createReviewHost.ts'
 import { createExtensionsHost } from './handler/extensions/createExtensionsHost.ts'
 import { createFutureHost } from './handler/future/createFutureHost.ts'
 import { createImportHost } from './handler/import/createImportHost.ts'
+import { createMadeHost } from './handler/made/createMadeHost.ts'
 import { createMeetingsHost } from './handler/meetings/createMeetingsHost.ts'
 import { createOutboxHost } from './handler/outbox/createOutboxHost.ts'
 import { createMapsHost } from './handler/places/google.ts'
@@ -230,6 +231,7 @@ const server = createServer({
   needsResponse,
   tracking,
   streaks: createStreaksHost(config),
+  made: createMadeHost(config, () => server.markdownStore),
   future: createFutureHost(config, env.toObject(), () => server.markdownStore, tracking.store),
   week: createWeekHost(config, env.toObject()),
   imports: createImportHost(config, env.toObject()),

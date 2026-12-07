@@ -48,6 +48,7 @@ import type { FutureRoutesOptions } from './handler/future/mod.ts'
 import { createHttpApp } from './handler/http.ts'
 import type { ImportRoutesOptions } from './handler/import/mod.ts'
 import { throughTailnet } from './handler/localRequest.ts'
+import type { MadeRoutesOptions } from './handler/made/mod.ts'
 import type { OutboxRoutesOptions } from './handler/outbox/mod.ts'
 import type { PeopleOptions } from './handler/people/types.ts'
 import { warmSearchIndex } from './handler/search/notebook.ts'
@@ -110,6 +111,7 @@ export interface ServerOptions {
   needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
   tracking?: TrackingRoutesOptions
   streaks?: StreaksRoutesOptions
+  made?: MadeRoutesOptions
   future?: FutureRoutesOptions
   /** The week page's command host; without it the page reads, but starts, ends and creates nothing */
   week?: WeekCommands
@@ -306,6 +308,7 @@ export function createServer(options: ServerOptions): Server {
       tracking: options.tracking,
       needsResponse: options.needsResponse,
       streaks: options.streaks,
+      made: options.made,
       future: options.future,
       week,
       imports: options.imports,
