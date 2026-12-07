@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # The web app's shell and client
@@ -213,6 +213,8 @@ On chat pages, open live chats expand beneath it in the same indented style as T
 under their live parent and surfacing active, waiting, failed, and temporary states.
 An unsent new chat highlights Chat itself; an active live chat highlights its row and shows a quiet `+` action on Chat
 for starting a new thread.
+Sky Made leads that group, above the live chats, and keeps it open while it is the page;
+see the [Sky Made design](../../service/handler/made/docs/README.md).
 
 The four primary rows pair their labels with 22px outline icons from
 `client/shell/sidebarIcon.tsx`: a sun, speech bubble, outgoing tray, and branching
@@ -261,6 +263,7 @@ The rest of the sidebar has a place on the page it belongs to:
   A wide screen still shows Appearance there, beside the sidebar's list.
   A section's back button returns to the list, which takes the place of the trail.
 - An empty chat lists the live chats above its message box.
+  Sky Made's row leads that list once Sky has made something.
   A chat opened from that list carries `returnTo=chat`, so its back button returns there.
   A chat opened from a day still returns to that day.
 - Each folder in an Explorer path is a link: the way up without the tree.

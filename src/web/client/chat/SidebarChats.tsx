@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ThreadSummary } from '../day/day.tsx'
 import { SidebarIcon } from '../shell/sidebarIcon.tsx'
 import { sidebarChatRows } from './sidebarRows.ts'
@@ -8,7 +9,9 @@ const MAX_BRANCH_DEPTH = 3
 /**
  * The Chat primary navigation row and, while in Chat, the open live chats
  * nested beneath it (mirroring Today's date group). Outside Chat it stays a
- * single quiet row with no badge.
+ * single quiet row with no badge. A page that lives in Chat's group, such as
+ * Sky Made, leads the group with its own row and keeps the group open while
+ * it is the page.
  */
 export function SidebarChats({
   threads,
@@ -16,14 +19,20 @@ export function SidebarChats({
   todayYmd,
   hrefOf,
   onNewChat,
+  lead,
+  leadActive = false,
 }: {
   threads: ThreadSummary[]
   activeThreadId: string | null
   todayYmd: string | null
   hrefOf: (id: string) => string
   onNewChat: () => void
+  /** A row at the head of the group, above the live chats */
+  lead?: ReactNode
+  /** The page that row opens is the one showing */
+  leadActive?: boolean
 }) {
-  if (activeThreadId === null) {
+  if (activeThreadId === null && !leadActive) {
     return (
       <button type="button" className="sky-thread sky-side-primary" data-active={false} onClick={onNewChat}>
         <SidebarIcon name="chat" />
@@ -34,7 +43,7 @@ export function SidebarChats({
 
   const rows = sidebarChatRows(threads, todayYmd)
   const activeIsLive = rows.some((row) => row.id === activeThreadId)
-  const onNewChatPage = !activeIsLive
+  const onNewChatPage = !leadActive && !activeIsLive
 
   return (
     <>
@@ -75,6 +84,7 @@ export function SidebarChats({
         )}
       </div>
       <div className="sky-side-chats" aria-label="Live chats">
+        {lead}
         <div className="sky-side-label">
           <span>Live chats</span>
           {rows.length > 0 && <span className="sky-side-chats-count">{rows.length}</span>}

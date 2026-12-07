@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import type { SidebarChatRow } from './sidebarRows.ts'
 import './LiveChats.css'
 
@@ -7,20 +7,24 @@ const MAX_BRANCH_DEPTH = 3
 /**
  * A phone's Chat page lists the live chats the sidebar nests under Chat, above the
  * message box that starts a new one. Branches sit under their live parent. A row turns
- * the page itself: links inside a chat otherwise open in a new tab.
+ * the page itself: links inside a chat otherwise open in a new tab. `lead` is a row that
+ * sits above them, as Sky Made's does in the sidebar; it shows with no live chat too.
  */
 export function LiveChats({
   rows,
   hrefOf,
   navigate,
+  lead,
 }: {
   rows: SidebarChatRow[]
   hrefOf: (id: string) => string
   navigate: (to: string) => void
+  lead?: ReactNode
 }) {
   return (
     <div className="sky-col sky-live-chats">
-      <section aria-label="Live chats">
+      {lead}
+      <section aria-label="Live chats" hidden={rows.length === 0}>
         <h2 className="sky-list-heading">Live chats</h2>
         <div className="sky-list">
           {rows.map((row) => (

@@ -1,0 +1,450 @@
+/* Sky Made: what Sky has made, each thing with the words that asked for it; its details ride beside the list. */
+
+/* A kind's tile borrows one of the shared work tints. */
+.sky-made [data-tint='blue'],
+.sky-made-sheet [data-tint='blue'] {
+  --made-fill: var(--sky-workstream-blue-fill);
+  --made-border: var(--sky-workstream-blue-border);
+  --made-ink: var(--sky-workstream-blue-ink);
+}
+
+.sky-made [data-tint='green'],
+.sky-made-sheet [data-tint='green'] {
+  --made-fill: var(--sky-workstream-green-fill);
+  --made-border: var(--sky-workstream-green-border);
+  --made-ink: var(--sky-workstream-green-ink);
+}
+
+.sky-made [data-tint='yellow'],
+.sky-made-sheet [data-tint='yellow'] {
+  --made-fill: var(--sky-workstream-yellow-fill);
+  --made-border: var(--sky-workstream-yellow-border);
+  --made-ink: var(--sky-workstream-yellow-ink);
+}
+
+.sky-made [data-tint='red'],
+.sky-made-sheet [data-tint='red'] {
+  --made-fill: var(--sky-workstream-red-fill);
+  --made-border: var(--sky-workstream-red-border);
+  --made-ink: var(--sky-workstream-red-ink);
+}
+
+.sky-made [data-tint='mint'],
+.sky-made-sheet [data-tint='mint'] {
+  --made-fill: var(--sky-workstream-mint-fill);
+  --made-border: var(--sky-workstream-mint-border);
+  --made-ink: var(--sky-workstream-mint-ink);
+}
+
+.sky-made [data-tint='quiet'],
+.sky-made-sheet [data-tint='quiet'] {
+  --made-fill: var(--sky-workstream-quiet-fill);
+  --made-border: var(--sky-workstream-quiet-border);
+  --made-ink: var(--sky-workstream-quiet-ink);
+}
+
+.sky-made-col {
+  padding-top: 20px;
+  gap: 26px;
+}
+
+.sky-made-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.sky-made-filter button {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 13px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 14.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sky-made-filter button[aria-pressed='true'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-made-filter button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-made-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A day's head, in the look every day section shares. */
+.sky-made-day {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 0 12px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--sky-text-2);
+}
+
+/* A row: the tile is the handle, then the title, and under it the words that asked for it. */
+.sky-made-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+@media (hover: hover) {
+  .sky-made-row:hover {
+    background: var(--sky-side);
+  }
+}
+
+.sky-made-row[data-picked='true'] {
+  background: var(--sky-accent-soft);
+}
+
+.sky-made-tile {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--made-border);
+  background: var(--made-fill);
+  color: var(--made-ink);
+}
+
+.sky-made-tile svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+/* Still being made: the breathing dot a working chat shows. */
+.sky-made-tile[data-state='working'] {
+  border-color: var(--sky-border-soft);
+  background: var(--sky-s2);
+}
+
+.sky-made-tile[data-state='working'] span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sky-accent);
+  animation: sky-side-chat-breathe 1.8s ease-in-out infinite;
+}
+
+.sky-made-tile[data-state='failed'] {
+  border-color: color-mix(in srgb, var(--sky-action-danger) 26%, transparent);
+  background: var(--sky-action-danger-soft);
+  color: var(--sky-action-danger);
+}
+
+/* The whole of a finished thing's row is one control: the tile, the title and the ask. */
+.sky-made-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sky-made-main:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+
+.sky-made-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sky-made-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sky-made-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--sky-text);
+}
+
+.sky-made-new {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sky-accent);
+}
+
+.sky-made-kind {
+  flex: none;
+  font-size: 14.5px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+}
+
+.sky-made-ask {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+.sky-made-status {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sky-made-status .sky-made-ask[data-state='working'] {
+  color: var(--sky-accent);
+}
+
+.sky-made-status .sky-made-ask[data-state='failed'] {
+  color: var(--sky-action-danger);
+}
+
+.sky-made-status .sky-showlink {
+  flex: none;
+}
+
+.sky-made-status a.sky-showlink {
+  text-decoration: none;
+}
+
+.sky-made-status a.sky-showlink:hover {
+  text-decoration: underline;
+}
+
+.sky-made-when {
+  flex: none;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sky-made-older {
+  align-self: flex-start;
+  margin: 2px 12px 0;
+}
+
+.sky-made-none {
+  margin: 0;
+  padding: 0 12px;
+  font-size: 16px;
+  color: var(--sky-dim);
+}
+
+/* The list could not be read: what went wrong, and the way to read it again. */
+.sky-made-trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 0 12px;
+  font-size: 16px;
+  color: var(--sky-action-danger);
+}
+
+.sky-made-trouble p {
+  margin: 0;
+}
+
+/* The way back to Chat, in the look of a path's earlier parts. */
+.sky-made button.sky-crumb {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--sky-dim);
+  cursor: pointer;
+}
+
+.sky-made button.sky-crumb:hover {
+  color: var(--sky-text);
+  text-decoration: underline;
+}
+
+.sky-made button.sky-crumb:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Nothing made yet: what lands here, and a first ask to try. */
+.sky-made-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 24px 60px;
+  text-align: center;
+}
+
+.sky-made-empty h2 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.sky-made-empty p {
+  margin: 0;
+  max-width: 31em;
+  font-size: 18px;
+  color: var(--sky-text-2);
+}
+
+.sky-made-empty-asks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 560px;
+  margin: 8px 0 6px;
+}
+
+.sky-made-empty-asks .sky-chip {
+  border: 0;
+  font: inherit;
+  font-size: 15.5px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .sky-made-empty-asks .sky-chip:hover {
+    background: var(--sky-hover);
+    color: var(--sky-text);
+  }
+}
+
+.sky-made-empty p.sky-made-empty-hint {
+  font-size: 14.5px;
+  color: var(--sky-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-made-tile[data-state='working'] span {
+    animation: none;
+  }
+}
+
+/* On a phone the kind moves under the title and the ask may take two lines. */
+@media (max-width: 900px) {
+  .sky-made-col {
+    padding-top: 10px;
+    gap: 22px;
+  }
+
+  .sky-made-filter {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -14px;
+    padding: 0 14px 2px;
+    scrollbar-width: none;
+  }
+
+  .sky-made-filter::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sky-made-day {
+    padding: 0 4px;
+  }
+
+  .sky-made-row {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 4px;
+  }
+
+  .sky-made-main {
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .sky-made-line {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .sky-made-title {
+    max-width: 100%;
+    font-size: 17.5px;
+  }
+
+  .sky-made-kind {
+    font-size: 14px;
+  }
+
+  .sky-made-ask {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    margin-top: 2px;
+  }
+
+  .sky-made-status {
+    flex-wrap: wrap;
+    gap: 2px 14px;
+  }
+
+  .sky-made-when {
+    display: none;
+  }
+
+  .sky-made-older,
+  .sky-made-none {
+    margin-left: 4px;
+    padding-left: 0;
+  }
+
+  .sky-made-trouble {
+    padding: 0 4px;
+  }
+}

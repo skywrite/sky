@@ -1,0 +1,179 @@
+/* One made thing's details: a look at it, the words that asked for it, what it drew on, and where it is kept. */
+
+.sky-made-rail {
+  padding: 18px 20px 28px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.sky-made-rail-empty {
+  margin: 12px 0 0;
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+
+/* The look: the images themselves, a PDF's first page, or the kind's mark for a thing that lives elsewhere. */
+.sky-made-preview {
+  display: grid;
+  place-items: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--made-border);
+  background: var(--made-fill);
+  color: var(--made-ink);
+}
+
+.sky-made-preview img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 8px 20px rgba(28, 35, 43, 0.12);
+}
+
+/* A PDF's first page stands a little taller than a picture. */
+.sky-made-preview img.sky-made-page {
+  max-height: 340px;
+}
+
+.sky-made-preview svg {
+  display: block;
+  width: 46px;
+  height: 46px;
+  margin: 18px 0 4px;
+}
+
+.sky-made-preview-note {
+  font-size: 13px;
+}
+
+.sky-made-rail-title {
+  margin: 16px 0 2px;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.sky-made-rail-kind {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sky-dim);
+}
+
+.sky-made-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 14px 0 6px -2px;
+}
+
+.sky-made-sec {
+  padding: 13px 0 14px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-made-acts + .sky-made-sec,
+.sky-made-rail-kind + .sky-made-sec {
+  margin-top: 10px;
+}
+
+.sky-made-sec h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sky-dim);
+}
+
+.sky-made-sec p {
+  margin: 0;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+
+.sky-made-sec p + p,
+.sky-made-sec p + .sky-showlink,
+.sky-made-sec .sky-showlink + p {
+  margin-top: 6px;
+}
+
+.sky-made-sec .sky-showlink {
+  font-size: 14.5px;
+}
+
+/* The words as they were written, line breaks kept. */
+.sky-made-sec p.sky-made-asked {
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-text);
+  white-space: pre-line;
+}
+
+.sky-made-sec p.sky-made-why {
+  color: var(--sky-text);
+}
+
+.sky-made-from {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+
+.sky-made-from a {
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-made-from a:hover {
+  text-decoration: underline;
+}
+
+/* A link in the look of the quiet text buttons beside it. */
+.sky-made-sec a.sky-showlink {
+  text-decoration: none;
+}
+
+.sky-made-sec a.sky-showlink:hover {
+  text-decoration: underline;
+}
+
+.sky-made-for {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sky-made-for .sky-chip {
+  text-decoration: none;
+}
+
+/* A phone opens the details as a sheet, a size up for the thumb. */
+.sky-made-sheet {
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.sky-made-sheet .sky-made-rail-title {
+  margin-top: 14px;
+}
+
+.sky-made-sheet .sky-made-preview img {
+  max-height: 240px;
+}
+
+.sky-made-sheet .sky-made-preview img.sky-made-page {
+  max-height: 260px;
+}

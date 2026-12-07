@@ -14,6 +14,7 @@ import {
   titleOf as automationTitle,
 } from './automations/automations.tsx'
 import { ChatMain, threadTitle, useChat } from './chat/chat.tsx'
+import { stageChatDraft } from './chat/chatDraft.ts'
 import { LiveChats } from './chat/LiveChats.tsx'
 import { SidebarChats } from './chat/SidebarChats.tsx'
 import { sidebarChatRows } from './chat/sidebarRows.ts'
@@ -35,6 +36,10 @@ import { ImportDialog, ImportMain, ImportsWaiting, useFileDrop, useImportQueue, 
 import { JournalMain } from './journal/journal.tsx'
 import { journalRouteOf } from './journal/journalRoutes.ts'
 import { useFileRemoval } from './lib/useFileRemoval.ts'
+import { ChatPageMade } from './made/ChatPageMade.tsx'
+import { MadeMain } from './made/MadeMain.tsx'
+import { SidebarMade } from './made/SidebarMade.tsx'
+import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
 import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
@@ -209,6 +214,8 @@ function Canvas() {
     if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
   }, [projectsPath, path, search, go])
   const isRecurring = path === '/recurring'
+  // /made is what Sky has made; it lives in Chat's part of the navigation.
+  const isMade = path === '/made'
   // /extensions/<author>/<slug> is an extension's own page.
   const extensionPage = extensionRouteOf(path)
   const isClock = path === '/clock'
@@ -321,6 +328,7 @@ function Canvas() {
     placesRoute === null &&
     !isProjects &&
     !isRecurring &&
+    !isMade &&
     extensionPage === null &&
     !isClock &&
     !isSchedule &&
@@ -358,6 +366,7 @@ function Canvas() {
       peopleRoute ||
       placesRoute !== null ||
       isRecurring ||
+      isMade ||
       isFuture ||
       isTracking ||
       isStreaks ||
@@ -458,7 +467,7 @@ function Canvas() {
   // The narrow layout's bar marks where the page belongs: Chat, Future, a page behind More, or Today's world.
   const moreActive = currentDestination?.href ?? null
   const barTab: BarTab | null =
-    threadId !== null || isAudition
+    threadId !== null || isAudition || isMade
       ? 'chat'
       : isFuture
         ? 'future'
@@ -475,6 +484,10 @@ function Canvas() {
           day?.today.ymd ?? null,
         )
       : []
+  // Sky Made leads that list, as it leads Chat's group in the sidebar, once Sky has made something.
+  const madeCount = useMadeCount(narrow && threadId !== null)
+  const madeOnChatPage =
+    madeCount && madeCount.total > 0 ? <ChatPageMade count={madeCount} navigate={navigate} /> : undefined
 
   const threadHref = (id: string) => {
     const destination = onDayPage ? (day?.day.ymd === day?.today.ymd ? '/' : path) : fromChatList ? 'chat' : returnTo
@@ -511,6 +524,12 @@ function Canvas() {
   }
   const dismissKept = useCallback(() => setKept([]), [])
   const newChat = () => openThread(crypto.randomUUID())
+  // A page can open a chat with words ready in the message box; sending stays the person's.
+  const askInNewChat = (ask: string) => {
+    const id = crypto.randomUUID()
+    stageChatDraft(id, ask)
+    navigate(`/thread/${encodeURIComponent(id)}?returnTo=chat`)
+  }
   const goChatHome = () => (chatHome.path === null ? newChat() : navigate(chatHome.path))
   // A saved chat opened to continue: the service makes (or finds) its thread, and the page turns to it —
   // or, given a tab opened for it, that tab does.
@@ -553,6 +572,7 @@ function Canvas() {
     if (
       !url.pathname.startsWith('/thread/') &&
       !url.pathname.startsWith('/explorer/') &&
+      url.pathname !== '/made' &&
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
       meetingRouteOf(url.pathname) === null &&
@@ -656,6 +676,8 @@ function Canvas() {
                 todayYmd={day?.today.ymd ?? null}
                 hrefOf={threadHref}
                 onNewChat={newChat}
+                lead={<SidebarMade active={isMade} navigate={navigate} />}
+                leadActive={isMade}
               />
               {sidebarExperiments.outbox && (
                 <button
@@ -777,6 +799,8 @@ function Canvas() {
             onOpen={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
             onNew={() => navigate('/automations/new')}
           />
+        ) : isMade ? (
+          <MadeMain search={search} threads={others} navigate={navigate} onChat={newChat} onAsk={askInNewChat} />
         ) : isRecurring ? (
           <RecurringMain search={search} navigate={navigate} />
         ) : peopleRoute ? (
@@ -817,8 +841,8 @@ function Canvas() {
               title={chatTitle}
               back={{ label: chatHome.label, onClick: goChatHome }}
               liveChats={
-                liveRows.length > 0 ? (
-                  <LiveChats rows={liveRows} hrefOf={chatListHref} navigate={navigate} />
+                liveRows.length > 0 || madeOnChatPage ? (
+                  <LiveChats rows={liveRows} hrefOf={chatListHref} navigate={navigate} lead={madeOnChatPage} />
                 ) : undefined
               }
               onEnd={endThread}

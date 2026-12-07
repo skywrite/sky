@@ -1,0 +1,191 @@
+import { Button } from '@mantine/core'
+import { useEffect, useState } from 'react'
+import { fileHref as explorerHref } from '../explorer/explorer.tsx'
+import { inPlace } from '../shell/inPlace.ts'
+import { madeApi } from './api.ts'
+import { type MadeItem, openHref } from './items.ts'
+import { kindFacts, kindLine } from './kinds.ts'
+import { MadePreview } from './MadePreview.tsx'
+import './MadeDetails.css'
+
+/** A mission's instructions can run long; past this they fold. */
+const BRIEF_FOLDS_AT = 420
+/** A file changed many times shows its latest changes; the rest are counted. */
+const HISTORY_SHOWN = 6
+
+/** "today at 9:14", "on Thursday 3 Dec at 14:12". */
+function whenPhrase(dayLabel: string, time: string): string {
+  if (dayLabel === 'Today' || dayLabel === 'Yesterday') return `${dayLabel.toLowerCase()} at ${time}`
+  return `on ${dayLabel} at ${time}`
+}
+
+/**
+ * One made thing in full: a look at it, the ways to open it, the words that asked for it, what it
+ * was made from, who it is for, its earlier makes, and where it is kept.
+ */
+export function MadeDetails({
+  item,
+  live,
+  finder,
+  navigate,
+}: {
+  item: MadeItem
+  /** The chat that made it is still open as a thread */
+  live: boolean
+  /** This screen can ask the Mac to show a file in the Finder */
+  finder: boolean
+  navigate: (to: string) => void
+}) {
+  const facts = kindFacts(item.kind)
+  const open = openHref(item)
+  const chat =
+    item.chat?.thread && live
+      ? `/thread/${encodeURIComponent(item.chat.thread)}?returnTo=chat`
+      : item.chat?.saved
+        ? explorerHref(item.chat.saved)
+        : null
+  const [whole, setWhole] = useState(false)
+  const [trouble, setTrouble] = useState('')
+  // Another thing's details start folded and without the last one's trouble.
+  useEffect(() => {
+    setWhole(false)
+    setTrouble('')
+  }, [item.id])
+
+  const reveal = () => {
+    setTrouble('')
+    madeApi(`/reveal/${encodeURIComponent(item.id)}`, {}).catch((problem: Error) => setTrouble(problem.message))
+  }
+  const brief = item.brief ?? ''
+  const folded = !whole && brief.length > BRIEF_FOLDS_AT
+
+  return (
+    <>
+      <MadePreview key={item.id} item={item} />
+      <h2 className="sky-made-rail-title">{item.title}</h2>
+      <p className="sky-made-rail-kind">
+        {kindLine(item.kind, item.detail)}. {item.history.length > 0 ? 'Last changed' : 'Made'}{' '}
+        {whenPhrase(item.dayLabel, item.time)}.
+      </p>
+      {(open || chat) && (
+        <div className="sky-made-acts">
+          {open && (
+            <Button component="a" href={open} target="_blank" rel="noreferrer" variant="primary" size="sm">
+              {item.url ? facts.open : 'Open'}
+            </Button>
+          )}
+          {chat && (
+            <Button component="a" href={chat} size="sm" onClick={(event) => inPlace(event, () => navigate(chat))}>
+              Open the chat
+            </Button>
+          )}
+        </div>
+      )}
+
+      {item.ask && (
+        <section className="sky-made-sec">
+          <h3>You asked</h3>
+          <p className="sky-made-asked">“{item.ask}”</p>
+          {item.chat && !chat && <p>The chat it came from was not kept.</p>}
+        </section>
+      )}
+      {!item.ask && brief && (
+        <section className="sky-made-sec">
+          <h3>What Sky was asked to make</h3>
+          <p className="sky-made-asked">{folded ? `${brief.slice(0, BRIEF_FOLDS_AT).trimEnd()}…` : brief}</p>
+          {brief.length > BRIEF_FOLDS_AT && (
+            <button type="button" className="sky-showlink" onClick={() => setWhole(!whole)}>
+              {whole ? 'Show less' : 'Show all of it'}
+            </button>
+          )}
+        </section>
+      )}
+
+      {item.from.length > 0 && (
+        <section className="sky-made-sec">
+          <h3>Made from</h3>
+          <ul className="sky-made-from">
+            {item.from.map((source) => (
+              <li key={`${source.label} ${source.href ?? ''}`}>
+                {source.href ? (
+                  <a href={source.href} target="_blank" rel="noreferrer">
+                    {source.label}
+                  </a>
+                ) : (
+                  source.label
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {item.about.length > 0 && (
+        <section className="sky-made-sec">
+          <h3>For</h3>
+          <div className="sky-made-for">
+            {item.about.map((name) => (
+              <span key={name} className="sky-chip sky-chip-sm">
+                {name}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {item.history.length > 0 && (
+        <section className="sky-made-sec">
+          <h3>Before this</h3>
+          <ul className="sky-made-from">
+            {item.history.slice(0, HISTORY_SHOWN).map((touch, index) => (
+              // Two changes can share a minute: their place in the list tells them apart.
+              // eslint-disable-next-line react/no-array-index-key -- the history is rebuilt whole and never reordered in place
+              <li key={`${touch.created} ${index}`}>
+                {touch.action === 'created' ? 'Made' : 'Changed'} {whenPhrase(touch.dayLabel, touch.time)}
+              </li>
+            ))}
+            {item.history.length > HISTORY_SHOWN && (
+              <li>and {item.history.length - HISTORY_SHOWN} times before that</li>
+            )}
+          </ul>
+        </section>
+      )}
+
+      <section className="sky-made-sec">
+        <h3>Kept</h3>
+        {item.url ? (
+          <p>In {facts.home ?? 'its own app'}.</p>
+        ) : item.file?.present ? (
+          <>
+            <p>Saved to {item.file.place}.</p>
+            {finder && (
+              <button type="button" className="sky-showlink" onClick={reveal}>
+                Show in Finder
+              </button>
+            )}
+            {trouble && (
+              <p className="sky-made-why" role="alert">
+                {trouble}
+              </p>
+            )}
+          </>
+        ) : item.file ? (
+          <p>Sky saved it to {item.file.place}. It is not there any more: it was moved or deleted.</p>
+        ) : (
+          <p>Sky has no address or file for it.</p>
+        )}
+        {item.note && (
+          <p>
+            <a
+              className="sky-showlink"
+              href={explorerHref(item.note)}
+              onClick={(event) => inPlace(event, () => navigate(explorerHref(item.note!)))}
+            >
+              Sky's note about it →
+            </a>
+          </p>
+        )}
+      </section>
+    </>
+  )
+}

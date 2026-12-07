@@ -1,0 +1,19 @@
+/* Sky Made leads Chat's group in the sidebar, the way Tomorrow leads Today's. */
+
+.sky-side-made {
+  padding-bottom: 7px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-side-made-row {
+  padding: 7px 8px;
+  font-size: 15px;
+  line-height: 1.38;
+}
+
+/* Something was made since this browser last looked. */
+.sky-side-made-row .sky-meta[data-new='true'] {
+  color: var(--sky-accent);
+  font-weight: 550;
+}
