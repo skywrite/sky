@@ -40,6 +40,17 @@
   font-size: var(--sky-content-font-size);
   line-height: 1.65;
 }
+/* A numbered list inside another list counts 1, a, i by depth, as Slack and Gmail show it. */
+.sky-writing-draft :is(ol, ul) ol {
+  list-style-type: lower-alpha;
+}
+.sky-writing-draft :is(ol, ul) :is(ol, ul) ol {
+  list-style-type: lower-roman;
+}
+.sky-writing-draft :is(ol, ul) :is(ol, ul) :is(ol, ul) ol {
+  list-style-type: decimal;
+}
+
 .sky-writing-draft-body > :first-child {
   margin-top: 0;
 }
