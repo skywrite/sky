@@ -386,6 +386,43 @@
   overflow-wrap: anywhere;
 }
 
+/* A wide table scrolls sideways on a phone instead of crushing its columns. */
+.sky-rendered table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 16px;
+  margin: 4px 0 14px;
+}
+
+/* Cells break only between words: the message's `overflow-wrap: anywhere` would let
+   the table shrink a column to a few letters ("Accounta / bility"). */
+.sky-rendered :is(th, td),
+.sky-rendered :is(th, td) a {
+  overflow-wrap: normal;
+}
+
+.sky-rendered :is(th, td) {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sky-rendered :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.sky-rendered th {
+  font-weight: 600;
+  color: var(--sky-text-2);
+}
+
+.sky-rendered tr:last-child td {
+  border-bottom: 0;
+}
+
 /* The way back names a day, not only Today; it keeps its width and the title yields. */
 .sky-chat-head .sky-chat-back {
   flex-shrink: 0;
