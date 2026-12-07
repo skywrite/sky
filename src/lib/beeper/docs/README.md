@@ -206,6 +206,8 @@ The sync needs Beeper Desktop running and answering, and `restart.ts` keeps it s
 When the sync finds Beeper closed, Sky opens it with `open -g -j` (in the background, windows hidden), waits for
 `/v1/info` to answer, and runs again.
 It tries at most every 10 minutes (`state/beeper/open.json`), so a launch that fails is not repeated every minute.
+macOS can go on listing Beeper for minutes after it quit, with no bundle and the old pid, so Beeper counts as running
+only while that pid is alive.
 Beeper still makes itself the front app for a moment as it starts, despite `-g -j`, until the next click
 (the 2026-12-04 and 2026-12-06 notes).
 Disconnecting Beeper in Settings stops it: the sync then ends before it looks for the app.

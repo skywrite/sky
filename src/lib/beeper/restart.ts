@@ -64,14 +64,16 @@ export function restartRefusal(lastRestart: string | undefined, lastFinished: st
   return null
 }
 
-function macHost(run: typeof runCommand = runCommand): BeeperAppHost {
+/** This Mac, as opening and restarting Beeper see it; `run` is replaceable for tests. */
+export function macHost(run: typeof runCommand = runCommand): BeeperAppHost {
   const lsappinfo = (args: string[]) => run('/usr/bin/lsappinfo', args, { timeout: 5000 })
   return {
     async pid() {
       const pid = Number(
         (await lsappinfo(['info', '-only', 'pid', '-app', BEEPER_BUNDLE_ID])).stdout.match(/pid\s*=\s*(\d+)/)?.[1],
       )
-      return Number.isSafeInteger(pid) && pid > 0 ? pid : null
+      // macOS can list Beeper for minutes after it quit, with no bundle and the old pid: only a live pid counts.
+      return Number.isSafeInteger(pid) && pid > 0 && isProcessAlive(pid) ? pid : null
     },
     async frontmost() {
       const front = (await lsappinfo(['front'])).stdout.trim()

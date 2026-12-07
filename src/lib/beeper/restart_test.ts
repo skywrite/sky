@@ -8,6 +8,7 @@ import {
   BEEPER_BUNDLE_ID,
   BEEPER_OPENED,
   BEEPER_RESTARTED,
+  macHost,
   openClosedBeeper,
   restartRefusal,
   restartStuckBeeper,
@@ -244,6 +245,22 @@ test('beeper restart - while the Mac sleeps, Sky neither restarts nor opens Beep
         [],
       ],
     })
+  })
+})
+
+test('beeper restart - a Beeper that macOS still lists after it quit counts as closed', async () => {
+  /** lsappinfo's answer for an app that quit minutes ago: no bundle, the old pid */
+  const listing = (pid: number) => async () => ({
+    success: true,
+    code: 0,
+    stdout: `[ NULL ]  [ NULL ]\n    bundleID=[ NULL ]\n    pid = ${pid} !cgsConnection !signalled type=[ NULL ]\n`,
+    stderr: '',
+  })
+  assert({
+    given: 'macOS listing a pid whose process has ended, and one whose process runs',
+    should: 'read the ended one as closed, so Sky opens Beeper again, and keep the running one',
+    actual: [await macHost(listing(4_000_000)).pid(), await macHost(listing(process.pid)).pid()],
+    expected: [null, process.pid],
   })
 })
 
