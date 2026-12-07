@@ -3152,3 +3152,53 @@ test('chat route - a reply and the thread say what the conversation holds', asyn
     await rm(host.tmp, { recursive: true, force: true })
   }
 })
+
+test('chat route - each tool run is reported for Sky Made with its thread and the words that asked for it', async () => {
+  let report!: (event: ChatSessionEvent | ToolOutputEvent) => void
+  const heard: Array<[string, string, string | null, string | undefined]> = []
+  const input = { file: '/tmp/atlas-board-one-pager.md' }
+  const host = await testHost({
+    capture: (sink) => {
+      report = sink
+    },
+    invokeModel: async (args) => {
+      report({
+        type: 'tool-execution-start',
+        phase: 'running',
+        toolCallId: 'pdf-one',
+        toolName: 'markdown_pdf',
+        input,
+        started: 1000,
+      })
+      report({
+        type: 'tool-execution-end',
+        toolCallId: 'pdf-one',
+        toolName: 'markdown_pdf',
+        output: { success: true, pdfPath: '/tmp/atlas-board-one-pager.pdf' },
+        finished: 2000,
+      })
+      args.sink.write('Done.')
+      return EMPTY
+    },
+  })
+  try {
+    const app = appWith({
+      ...host,
+      made: async (thread, run, turns) => {
+        heard.push([thread, run.tool, run.status, turns.findLast((turn) => turn.role === 'user')?.content])
+      },
+    })
+    await (await send(app, 'http://localhost/chat/made-hook/messages', { message: 'Make the Atlas one-pager.' })).text()
+    assert({
+      given: 'a turn whose tool starts and then finishes',
+      should: 'report both moments, each with the thread and the message the turn answers',
+      actual: heard,
+      expected: [
+        ['made-hook', 'markdown_pdf', null, 'Make the Atlas one-pager.'],
+        ['made-hook', 'markdown_pdf', 'success', 'Make the Atlas one-pager.'],
+      ],
+    })
+  } finally {
+    await rm(host.tmp, { recursive: true, force: true })
+  }
+})

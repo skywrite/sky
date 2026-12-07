@@ -38,6 +38,8 @@ import { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import { createDecisionChat } from '#lib/decisionWizard/chat.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { createLegalReviewer } from '#lib/legalReview/runtime.ts'
+import { observeMade } from '#lib/made/observe.ts'
+import { madeDir, MadeStore } from '#lib/made/store.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { WRITING_DRAFT_CHAT_INSTRUCTIONS, writingDraftList, writingDraftTools } from '#lib/writingVoice/draftChat.ts'
@@ -70,12 +72,12 @@ import {
 import { chatLogDirOf } from '#shared/models/Chat/ChatStore/logFile.ts'
 import type { ResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { buildChatTranscript, CHAT_ENRICH } from '#shared/models/Chat/enrich.ts'
-import { isAIChatPath, parseTimePath } from '#shared/nbfs/mod.ts'
+import { fetchNow, isAIChatPath, parseTimePath } from '#shared/nbfs/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import type { ChatPlan } from '#universal/ai/chatPlan.ts'
 import { effectiveEffort, effortLevels, isEffortOverride, optionsWithoutEffort } from '#universal/ai/effort.ts'
 import { readingCap } from '#universal/ai/readingBudget.ts'
-import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { profileLabel, PROVIDER_LABEL, ROLE_LABEL } from '../settings/mod.ts'
 import { approvalCard } from './approvalCard.ts'
 import { calendarApprovalPrompt, restoreAnsweredApprovals } from './calendarApproval.ts'
@@ -733,6 +735,21 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     onMessage: (id, message) => {
       for (const fileId of harvestFileRefs(message)) blessingsFor(id).blessMention(fileId)
     },
+    // Sky Made lists what a chat's tools make, with the chat and the words that asked for it.
+    made: observeMade({
+      store: new MadeStore(madeDir(config.DIR_STATE)),
+      notebookDir: config.DIR_BASE,
+      now: async () => {
+        try {
+          return (await fetchNow({ timeDir: config.DIR_TIME })).plainDateTime.toString()
+        } catch {
+          // A notebook with no started day still has a now.
+          return new PlainDateTime().toString()
+        }
+      },
+      clock: () => new ZonedDateTime().epochMilliseconds,
+      warn: (message) => logAIError({ source: 'chat', stage: 'made', message }),
+    }),
     snapshotPath,
     snapshots,
     openSaved,

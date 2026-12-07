@@ -20,6 +20,7 @@ import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
 import type { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
 import type { LegalReviewStore } from '#lib/legalReview/store.ts'
+import type { MadeObserver } from '#lib/made/observe.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import type { ModelProfile as ModelConfig, ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
@@ -330,6 +331,8 @@ export interface ChatRoutesOptions {
   settings?: ChatSettingsHost
   /** Hears each message before the turn runs — a pasted file reference is a go for that file */
   onMessage?: (id: string, message: string) => void
+  /** Hears each tool run as it starts and ends — Sky Made keeps what a run made, with the words that asked for it */
+  made?: MadeObserver
   /** How a thread files when the client ends it — the host's saving policy */
   endDefaults?: Omit<EndOptions, 'save'>
   /** Notebook time root — the day view lists the day's saved chats from it */
@@ -779,6 +782,7 @@ export function createChatRoutes(
             if (!thread || (owner !== undefined && thread.session !== owner)) return
             if (event.type === 'tool-execution-start' || event.type === 'tool-execution-end') {
               const run = recordToolExecution(thread.runs, voicePositions.get(id) ?? thread.session.turns.length, event)
+              void options.made?.(id, run, thread.session.turns)
               thread.updatedAt = ++tick
               thread.sink?.({ type: 'tool-updated', run })
               void thread.session.snapshot()
