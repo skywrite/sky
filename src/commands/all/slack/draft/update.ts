@@ -17,7 +17,7 @@ import { renderDraftRow, resolveDraftRows } from './lib/rows.ts'
 const params = {
   draftId: Arg.string('The draft id (from slack:draft:new, slack:draft:reply, or slack:draft:list)'),
   text: Arg.string(
-    'The full replacement text as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists)',
+    'The full replacement text as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists, and a line indented under another nests beneath it, bullets and numbers alike, to any depth)',
     { position: 1 },
   ),
 }

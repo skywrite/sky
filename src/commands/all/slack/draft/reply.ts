@@ -12,7 +12,7 @@ const params = {
     'Link to the message being replied to — a reply inside a thread targets that thread, a top-level message starts one',
   ),
   text: Arg.string(
-    'The reply as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists)',
+    'The reply as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists, and a line indented under another nests beneath it, bullets and numbers alike, to any depth)',
     { position: 1 },
   ),
   noOpen: Flag.bool('Do not open the thread in Slack', { default: false }),

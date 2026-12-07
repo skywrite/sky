@@ -18,7 +18,7 @@ const params = {
     "Where the draft goes: a link to the conversation or any message in it, a #channel, a conversation id (D…, C…, G…), or a user id for that person's DM",
   ),
   text: Arg.string(
-    'The message as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists)',
+    'The message as typed in Slack (mrkdwn: *bold*, _italic_, `code`; lines starting with - or 1. become lists, and a line indented under another nests beneath it, bullets and numbers alike, to any depth)',
     { position: 1 },
   ),
   noOpen: Flag.bool('Do not open the conversation in Slack', { default: false }),
