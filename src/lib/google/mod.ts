@@ -163,6 +163,9 @@ export type { ElementAnchor, PresentationOutline, SlideElementSummary, SlideSumm
 export { EMU_PER_PT, SLIDE_DESIGN, SLIDE_THEMES, hexToRgb01, slideDesignPromptSection } from './design.ts'
 export type { RgbColor, SlideTheme } from './design.ts'
 
+export { compileDeck, compileSlide, composeSlides, parseMarks, slideObjectId } from './slidesCompose.ts'
+export type { ComposedSlides, DeckSpec, ElementSpec, SlideSpec, StyleSpec } from './slidesCompose.ts'
+
 export {
   SHEETS_ALLOWED_REQUESTS,
   SHEETS_API_URL,

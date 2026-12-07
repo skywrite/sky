@@ -44,6 +44,8 @@ export function presentationUrl(presentationId: string): string {
 export interface SlidesPresentation {
   presentationId: string
   title?: string
+  /** The slides a new deck starts with: one blank slide. */
+  slides?: Array<{ objectId?: string }>
 }
 
 export async function createPresentation(client: GoogleClient, title: string): Promise<SlidesPresentation> {
