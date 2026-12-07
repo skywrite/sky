@@ -2,7 +2,7 @@
  * Pure Slack helpers that operate on sky's normalized shapes (not on any
  * particular client's wire format).
  *
- * `summarize.ts`, `copyToAttachments.ts`, `slack-api.ts`, and `mrkdwn-to-blocks.ts`
+ * `summarize.ts`, `copyToAttachments.ts`, and `slack-api.ts`
  * are deliberately excluded — they pull in AI, fs, and network dependencies, so
  * they stay direct imports.
  */
