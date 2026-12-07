@@ -210,6 +210,8 @@ macOS can go on listing Beeper for minutes after it quit, with no bundle and the
 only while that pid is alive.
 Beeper still makes itself the front app for a moment as it starts, despite `-g -j`, until the next click
 (the 2026-12-04 and 2026-12-06 notes).
+So Sky opens or restarts it only after a minute without a key press or click (`getDarwinIdleMs`, the HID idle time),
+and the moment Beeper takes the keyboard never lands on someone typing.
 Disconnecting Beeper in Settings stops it: the sync then ends before it looks for the app.
 
 Beeper can also stay open while one call never gets an answer, and that call used to stall every sync after it

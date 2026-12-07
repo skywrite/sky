@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import process from 'node:process'
 import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
-import { runCommand } from '#lib/sys/mod.ts'
+import { getDarwinIdleMs, runCommand } from '#lib/sys/mod.ts'
 import { calendarInstant, Instant, instantNow } from '#universal/dates/nbdt/mod.ts'
 import { BEEPER_NOT_RUNNING, BeeperError, beeperInfo } from './client.ts'
 
@@ -10,10 +10,11 @@ import { BEEPER_NOT_RUNNING, BeeperError, beeperInfo } from './client.ts'
  * and restarting it when it is open but stopped answering
  * (docs/2026-12-04-beeper-stopped-answering.md). Neither happens while the Mac
  * sleeps: with the lid closed it wakes for seconds at a time, too briefly to
- * start an app (docs/2026-12-06-beeper-restarts-while-asleep.md). Sky opens it
- * at most every 10 minutes. It restarts it only when it is not the app in
- * front, at most once an hour, and after a restart that did not help, not
- * again for a day.
+ * start an app (docs/2026-12-06-beeper-restarts-while-asleep.md). Neither
+ * happens until a minute passes without typing or clicking: Beeper takes the
+ * keyboard for a moment as it starts. Sky opens it at most every 10 minutes.
+ * It restarts it only when it is not the app in front, at most once an hour,
+ * and after a restart that did not help, not again for a day.
  */
 
 export const BEEPER_BUNDLE_ID = 'com.automattic.beeper.desktop'
@@ -27,6 +28,8 @@ const READY_WAIT_MS = 90_000
 /** Beeper installs a waiting update as it quits; a launch during the install can come to nothing. */
 const RELAUNCH_AFTER_MS = 15_000
 const POLL_MS = 500
+/** Opening or restarting waits this long after the last key press or click. */
+const IDLE_MS = 60_000
 
 export const BEEPER_RESTARTED = 'Beeper Desktop stopped answering, so Sky restarted it.'
 export const BEEPER_OPENED = 'Beeper Desktop was closed, so Sky opened it.'
@@ -39,6 +42,8 @@ export interface BeeperAppHost {
   frontmost(): Promise<string | null>
   /** Whether the Mac is fully awake, not in a maintenance wake with the lid closed */
   awake(): Promise<boolean>
+  /** Milliseconds since the last key press, click or pointer move, or null when macOS does not say */
+  idleMs(): Promise<number | null>
   stop(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void
   alive(pid: number): boolean
   launch(): Promise<void>
@@ -86,6 +91,7 @@ export function macHost(run: typeof runCommand = runCommand): BeeperAppHost {
       const capabilities = state.match(/Capabilities are:([^\n]*)/)?.[1]
       return capabilities === undefined || /\bGraphics\b/.test(capabilities)
     },
+    idleMs: getDarwinIdleMs,
     stop(pid, signal) {
       try {
         // Beeper is an Electron app: SIGTERM quits it the way Quit in its menu does.
@@ -104,6 +110,12 @@ export function macHost(run: typeof runCommand = runCommand): BeeperAppHost {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => calendarInstant(instantNow()),
   }
+}
+
+/** No key press or click for a minute; unknown counts as yes, so a Mac that will not say still gets Beeper back. */
+async function personIdle(host: BeeperAppHost): Promise<boolean> {
+  const idle = await host.idleMs()
+  return idle === null || idle >= IDLE_MS
 }
 
 async function waitUntil(host: BeeperAppHost, done: () => boolean, ms: number): Promise<boolean> {
@@ -152,6 +164,11 @@ export async function restartStuckBeeper(options: {
     const pid = await host.pid()
     if (pid === null) return { restarted: false, reason: 'Beeper Desktop is not running.' }
     if (!(await host.awake())) return { restarted: false, reason: 'The Mac is asleep, so Sky waits until it is awake.' }
+    if (!(await personIdle(host)))
+      return {
+        restarted: false,
+        reason: 'Sky restarts it after a minute without typing or clicking, so it does not take your keyboard.',
+      }
     if ((await host.frontmost()) === BEEPER_BUNDLE_ID)
       return { restarted: false, reason: 'Beeper is the app in front, so Sky restarts it after you switch away.' }
     // Kept before acting: a restart cut off halfway still counts toward the limits.
@@ -189,6 +206,12 @@ export async function openClosedBeeper(options: { stateDir: string; host?: Beepe
       }
     if (!(await host.awake()))
       return { opened: false, reason: 'Beeper Desktop is closed. Sky opens it once the Mac is awake.' }
+    if (!(await personIdle(host)))
+      return {
+        opened: false,
+        reason:
+          'Beeper Desktop is closed. Sky opens it after a minute without typing or clicking, so it does not take your keyboard.',
+      }
     await writeJson(file, { at: Instant.fromEpochMilliseconds(host.now()).toString() }, 2)
     const launched = await launchAndWait(host)
     if (launched === 'answering') return { opened: true }

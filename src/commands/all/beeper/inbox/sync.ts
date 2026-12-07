@@ -79,7 +79,7 @@ export default class BeeperInboxSyncTask extends Command {
       'When Beeper Desktop is closed, Sky opens it in the background (at most every 10 minutes) and tries again.',
       'When it is open but stops answering, Sky restarts it and tries again: never while it is the app',
       'in front, at most once an hour, and after a restart that did not help, not for a day.',
-      'Neither happens while the Mac sleeps, and a dry run does neither.',
+      'Neither happens while the Mac sleeps or within a minute of typing or clicking, and a dry run does neither.',
       'Designed to run on the heartbeat. Idempotent and non-interactive.',
     ],
     usage: ['sky beeper:inbox:sync', 'sky beeper:inbox:sync --days 7', 'sky beeper:inbox:sync --dry-run'],

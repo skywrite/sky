@@ -25,6 +25,8 @@ function fakeMac(script: {
   front?: string
   /** A maintenance wake with the lid closed */
   asleep?: boolean
+  /** The person typed or clicked moments ago */
+  typing?: boolean
   /** How long Beeper takes to quit after SIGTERM; null ignores it */
   quitsAfterMs?: number | null
   /** Which launch brings it back */
@@ -42,6 +44,7 @@ function fakeMac(script: {
     pid: async () => (running ? 42 : null),
     frontmost: async () => script.front ?? 'com.example.editor',
     awake: async () => !script.asleep,
+    idleMs: async () => (script.typing ? 5_000 : 300_000),
     stop(pid, signal) {
       calls.push(`stop ${pid} ${signal}`)
       stoppedAt ??= clock
@@ -261,6 +264,36 @@ test('beeper restart - a Beeper that macOS still lists after it quit counts as c
     should: 'read the ended one as closed, so Sky opens Beeper again, and keep the running one',
     actual: [await macHost(listing(4_000_000)).pid(), await macHost(listing(process.pid)).pid()],
     expected: [null, process.pid],
+  })
+})
+
+test('beeper restart - waits for a minute without typing or clicking before opening or restarting Beeper', async () => {
+  await inStateDir(async (stateDir) => {
+    const stuck = fakeMac({ typing: true })
+    const restart = await restartStuckBeeper({ stateDir, host: stuck.host })
+    const closed = fakeMac({ running: false, typing: true })
+    const open = await openClosedBeeper({ stateDir, host: closed.host })
+    const later = fakeMac({ running: false })
+    const openedLater = await openClosedBeeper({ stateDir, host: later.host })
+    assert({
+      given: 'someone typing while Beeper is stuck, then while it is closed, then a quiet minute later',
+      should: 'leave Beeper alone while they type, say why, and open it once they stop',
+      actual: [restart, open, [...stuck.calls, ...closed.calls], openedLater, later.calls],
+      expected: [
+        {
+          restarted: false,
+          reason: 'Sky restarts it after a minute without typing or clicking, so it does not take your keyboard.',
+        },
+        {
+          opened: false,
+          reason:
+            'Beeper Desktop is closed. Sky opens it after a minute without typing or clicking, so it does not take your keyboard.',
+        },
+        [],
+        { opened: true },
+        ['launch'],
+      ],
+    })
   })
 })
 
