@@ -54,14 +54,16 @@
 }
 
 .sky-side-chats > .sky-side-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.sky-side-chats .sky-live-chats-toggle {
   padding: 4px 8px 5px;
 }
 
 .sky-side-chats-count {
+  margin-inline-start: auto;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
@@ -76,6 +78,10 @@
   padding: 7px 8px;
   font-size: 14.5px;
   line-height: 1.38;
+}
+
+.sky-side-chat + .sky-side-chat {
+  margin-top: 1px;
 }
 
 .sky-side-chat-row {

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ThreadSummary } from '../day/day.tsx'
 import { SidebarIcon } from '../shell/sidebarIcon.tsx'
+import { LiveChatsDisclosure } from './LiveChatsDisclosure.tsx'
 import { sidebarChatRows } from './sidebarRows.ts'
 import './SidebarChats.css'
 
@@ -83,48 +84,46 @@ export function SidebarChats({
           </button>
         )}
       </div>
-      <div className="sky-side-chats" aria-label="Live chats">
+      <div className="sky-side-chats">
         {lead}
-        <div className="sky-side-label">
-          <span>Live chats</span>
-          {rows.length > 0 && <span className="sky-side-chats-count">{rows.length}</span>}
-        </div>
-        {rows.length === 0 ? (
-          <p className="sky-side-chat-empty">No live chats yet.</p>
-        ) : (
-          rows.map((row) => {
-            const active = row.id === activeThreadId
-            return (
-              <a
-                key={row.id}
-                href={hrefOf(row.id)}
-                className="sky-thread sky-side-chat"
-                data-active={active}
-                data-branch={row.depth > 0 || undefined}
-                aria-current={active ? 'page' : undefined}
-                title={row.tooltip}
-                style={
-                  row.depth > 0 ? { paddingInlineStart: 8 + Math.min(row.depth, MAX_BRANCH_DEPTH) * 14 } : undefined
-                }
-              >
-                <span className="sky-side-chat-row">
-                  <span
-                    className="sky-side-chat-dot"
-                    data-state={row.dotTone}
-                    data-temp={row.temporary || undefined}
-                    aria-hidden="true"
-                  />
-                  <span className="sky-side-chat-title">{row.title}</span>
-                </span>
-                {row.statusLabel && (
-                  <span className="sky-side-chat-sub" data-state={row.statusTone ?? undefined}>
-                    {row.statusLabel}
+        <LiveChatsDisclosure headingClassName="sky-side-label" count={rows.length}>
+          {rows.length === 0 ? (
+            <p className="sky-side-chat-empty">No live chats yet.</p>
+          ) : (
+            rows.map((row) => {
+              const active = row.id === activeThreadId
+              return (
+                <a
+                  key={row.id}
+                  href={hrefOf(row.id)}
+                  className="sky-thread sky-side-chat"
+                  data-active={active}
+                  data-branch={row.depth > 0 || undefined}
+                  aria-current={active ? 'page' : undefined}
+                  title={row.tooltip}
+                  style={
+                    row.depth > 0 ? { paddingInlineStart: 8 + Math.min(row.depth, MAX_BRANCH_DEPTH) * 14 } : undefined
+                  }
+                >
+                  <span className="sky-side-chat-row">
+                    <span
+                      className="sky-side-chat-dot"
+                      data-state={row.dotTone}
+                      data-temp={row.temporary || undefined}
+                      aria-hidden="true"
+                    />
+                    <span className="sky-side-chat-title">{row.title}</span>
                   </span>
-                )}
-              </a>
-            )
-          })
-        )}
+                  {row.statusLabel && (
+                    <span className="sky-side-chat-sub" data-state={row.statusTone ?? undefined}>
+                      {row.statusLabel}
+                    </span>
+                  )}
+                </a>
+              )
+            })
+          )}
+        </LiveChatsDisclosure>
       </div>
     </>
   )

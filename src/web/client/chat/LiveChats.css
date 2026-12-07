@@ -1,5 +1,10 @@
 /* A phone's Chat page: the live chats, in the shared .sky-list, with the sidebar's state colors. */
 
+.sky-live-chats .sky-live-chats-toggle {
+  min-height: 44px;
+  padding-inline: 8px;
+}
+
 .sky-live-chat {
   min-height: 60px;
   padding-top: 9px;

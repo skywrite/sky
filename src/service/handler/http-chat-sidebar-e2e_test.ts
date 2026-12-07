@@ -292,6 +292,25 @@ test(
       await page.getByRole('button', { name: 'Not now', exact: true }).click()
       await page.getByText('Board memo summary settled.', { exact: true }).waitFor()
 
+      const desktopDisclosure = side.getByRole('button', { name: 'Live chats', exact: true })
+      await desktopDisclosure.press('Space')
+      assert({
+        given: 'collapsing Live chats in the sidebar with the keyboard',
+        should: 'hide the entire list while keeping Sky Made and the current conversation open',
+        actual: {
+          expanded: await desktopDisclosure.getAttribute('aria-expanded'),
+          chatRows: await side.locator('.sky-side-chat').count(),
+          madeVisible: await side.getByRole('link', { name: 'Sky Made' }).isVisible(),
+          title: await page.title(),
+        },
+        expected: {
+          expanded: 'false',
+          chatRows: 0,
+          madeVisible: true,
+          title: 'sky:chat - Q4 board memo',
+        },
+      })
+
       // 8. Return to Today: live chats list collapses AND Chat row has NO badge/count.
       await side.getByRole('button', { name: 'Today', exact: true }).click()
       await side.locator('.sky-side-dates').waitFor()
@@ -307,6 +326,13 @@ test(
           liveListCount: 0,
         },
       })
+      await chatNavButton.click()
+      assert({
+        given: 'returning to Chat after collapsing Live chats',
+        should: 'keep the list collapsed',
+        actual: await desktopDisclosure.getAttribute('aria-expanded'),
+        expected: 'false',
+      })
 
       // 9. Phone: the Chat page lists the live chats, and tapping one switches threads in place.
       await page.setViewportSize({ width: 390, height: 844 })
@@ -316,6 +342,14 @@ test(
       const bar = page.getByRole('navigation', { name: 'Main' })
       await bar.getByRole('button', { name: 'Chat', exact: true }).click()
       const live = page.getByRole('region', { name: 'Live chats' })
+      const phoneDisclosure = live.getByRole('button', { name: 'Live chats', exact: true })
+      assert({
+        given: 'opening the phone layout after collapsing Live chats on desktop',
+        should: 'keep the list collapsed across a page load and layout change',
+        actual: [await phoneDisclosure.getAttribute('aria-expanded'), await live.getByRole('link').count()],
+        expected: ['false', 0],
+      })
+      await phoneDisclosure.click()
       await live.getByRole('link', { name: /Quick regex check/ }).click()
       await page.getByText('Regex pattern is ready.', { exact: true }).waitFor()
 
