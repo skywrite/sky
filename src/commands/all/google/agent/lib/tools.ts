@@ -12,6 +12,7 @@ import {
   batchUpdateDoc,
   batchUpdateSlides,
   batchUpdateSpreadsheet,
+  composeSlides,
   conversionTarget,
   copyFile,
   createComment,
@@ -53,7 +54,7 @@ import {
   validateSlidesRequests,
   workspaceKind,
 } from '#lib/google/mod.ts'
-import type { DriveFile, GoogleClient, RestyleSpec, WorkspaceKind } from '#lib/google/mod.ts'
+import type { DeckSpec, DriveFile, GoogleClient, RestyleSpec, StyleSpec, WorkspaceKind } from '#lib/google/mod.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { RepetitionGuard, guardTools } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import { readComments, type CommentReadOptions } from '../../lib/readComments.ts'
@@ -94,6 +95,8 @@ type ReadFileInput = WorkspaceReadRequest & { includeOutline?: boolean }
 type DocReadBack = 'content' | 'contentAndOutline'
 type DocBatchInput = { fileId: string; requests: Array<Record<string, unknown>>; readBack?: DocReadBack }
 type SlidesBatchInput = { presentationId: string; requests: Array<Record<string, unknown>>; inspect?: string[] }
+/** compose_slides input: the described slides plus the deck they go into — a new one by title, or an existing one. */
+type ComposeInput = DeckSpec & { title?: string; presentationId?: string }
 
 /** What the mission touched — drives the notebook artifact and the command result. */
 export interface MissionState {
@@ -200,6 +203,8 @@ export function createAgentTools(deps: {
 
   const snapshots = deps.snapshots ?? docSnapshots
   const docRevisions = new Map<string, { file: DriveFile; revisionId?: string }>()
+  // A deck's styles and images are written once; later compose_slides calls on it reuse them.
+  const deckLooks = new Map<string, { styles: Record<string, StyleSpec>; images: Record<string, string> }>()
 
   const readMissionFile = async ({ fileId, offset, tabId, version, includeOutline }: ReadFileInput) => {
     try {
@@ -547,7 +552,7 @@ export function createAgentTools(deps: {
 
     create_presentation: {
       description:
-        'Create a new empty Google Slides presentation. Returns its id and URL — then build slides with batch_update_slides.',
+        'Create a new EMPTY Google Slides presentation, for a deck built request by request with batch_update_slides. A deck built with compose_slides needs no separate creation: pass title there.',
       inputSchema: jsonSchema<{ title: string }>({
         type: 'object',
         properties: { title: { type: 'string' } },
@@ -565,6 +570,123 @@ export function createAgentTools(deps: {
           })
           log(`Created "${presentation.title ?? title}" — ${url}`)
           return { presentationId: presentation.presentationId, url }
+        } catch (err) {
+          return toolError(err)
+        }
+      },
+    },
+
+    compose_slides: {
+      description:
+        'Build or rebuild slides from a short description of each one: where every element sits (points on a 720 x 405 page), its style, its words. Writes the Google requests for you, adds speaker notes, then looks at every slide it built and returns each review. Pass title to start a new deck or presentationId to work in an existing one. A slide whose id is already in the deck replaces that slide where it sits; a new id is added at the end, or right after the slide named in after. styles and images given once are remembered for later calls on the same deck. See "The slide description" in your instructions for the format.',
+      inputSchema: jsonSchema<ComposeInput>({
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Start a NEW deck with this title' },
+          presentationId: { type: 'string', description: 'Work in this existing deck' },
+          styles: {
+            type: 'object',
+            description: 'Named styles, written once',
+            additionalProperties: { type: 'object' },
+          },
+          images: {
+            type: 'object',
+            description: 'Image names → URLs from render_svg / upload_image',
+            additionalProperties: { type: 'string' },
+          },
+          slides: {
+            type: 'array',
+            description: 'The slides, in deck order',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                bg: { type: 'string' },
+                notes: { type: 'string' },
+                after: { type: 'string' },
+                els: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['id', 'els'],
+            },
+          },
+        },
+        required: ['slides'],
+      }),
+      execute: async (input: ComposeInput) => {
+        if ((input.title === undefined) === (input.presentationId === undefined)) {
+          return 'Error: pass exactly one of title (a new deck) or presentationId (an existing deck)'
+        }
+        try {
+          let presentationId: string
+          let deckTitle: string | undefined
+          let existing: string[]
+          // The blank slide a new deck comes with goes once real slides exist.
+          let removeAfterwards: string[] = []
+          if (input.presentationId !== undefined) {
+            presentationId = input.presentationId
+            const outline = await getPresentationOutline(client, presentationId)
+            deckTitle = outline.title
+            existing = outline.slides.map((slide) => slide.objectId)
+          } else {
+            const presentation = await createPresentation(client, input.title!)
+            presentationId = presentation.presentationId
+            deckTitle = presentation.title ?? input.title
+            existing = (presentation.slides ?? []).flatMap((slide) => (slide.objectId ? [slide.objectId] : []))
+            removeAfterwards = existing
+            log(`Created "${deckTitle}" — ${presentationUrl(presentationId)}`)
+          }
+          const url = presentationUrl(presentationId)
+          track(state, input.presentationId === undefined ? 'created' : 'updated', {
+            id: presentationId,
+            name: deckTitle,
+            webViewLink: url,
+            mimeType: WORKSPACE_MIME.slides,
+          })
+          const look = deckLooks.get(presentationId) ?? { styles: {}, images: {} }
+          const spec: DeckSpec = {
+            styles: { ...look.styles, ...input.styles },
+            images: { ...look.images, ...input.images },
+            slides: input.slides,
+          }
+          const composed = await composeSlides(client, presentationId, spec, { existing, removeAfterwards })
+          if (composed.deckProblems.length) {
+            return {
+              presentationId,
+              url,
+              error: 'Nothing was built — fix these and send the call again',
+              problems: composed.deckProblems,
+            }
+          }
+          deckLooks.set(presentationId, { styles: spec.styles ?? {}, images: spec.images ?? {} })
+          log(
+            `Composed ${composed.built.length} slide(s) in "${deckTitle ?? presentationId}"${composed.failed.length ? `, ${composed.failed.length} not built` : ''}`,
+          )
+          const reviews = composed.built.length
+            ? await reviewSlides(
+                presentationId,
+                composed.built.map((slide) => slide.objectId),
+              )
+            : []
+          const result: Record<string, unknown> = {
+            presentationId,
+            url,
+            slides: composed.built.map((slide, index) => {
+              const review = reviews[index]!
+              return {
+                id: slide.id,
+                objectId: slide.objectId,
+                review: 'critique' in review ? review.critique : `not reviewed: ${review.notReviewed}`,
+              }
+            }),
+          }
+          if (composed.failed.length) {
+            result.notBuilt = composed.failed.map((slide) => ({
+              id: slide.id,
+              problems: slide.problems,
+              ...(slide.after ? { resend: `send this slide again with after: "${slide.after}"` } : {}),
+            }))
+          }
+          return result
         } catch (err) {
           return toolError(err)
         }

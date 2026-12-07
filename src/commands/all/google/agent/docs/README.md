@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -157,14 +157,32 @@ already-created file and an incomplete-style warning so recovery cannot
 mistake it for a failed creation and make a duplicate. The preset does not
 replace the final visual review or apply automatically to existing files.
 
+## A deck is described, then built by code
+
+A new deck is one `compose_slides` call.
+The agent describes every slide as a short list of elements: where each sits in points, which named style it
+wears, what it says.
+`#lib/google/slidesCompose.ts` expands that into the Slides requests and sends them in one write.
+The tool adds the speaker notes and returns each slide reviewed.
+A slide sent again under its id replaces the old one where it sits, so a fix is the corrected slide and nothing else.
+
+Every position, size, color and word is still the agent's choice; nothing is templated.
+What moved to code is the translation: units, field masks, object ids, the order of requests, the notes boxes.
+Tables and linked charts are outside the description and go through `batch_update_slides`,
+as does a change to a deck that already exists.
+
+A mistake in the description is reported by element before anything is sent.
+When Google refuses a write, each slide is sent alone, so the accepted ones land and each refused one names the
+element at fault ([2026-12-06](2026-12-06-a-deck-is-described-then-built-by-code.md)).
+
 ## Slides are looked at with the write
 
-A deck is written first and looked at afterwards.
+A slide is looked at by the call that wrote it.
 `batch_update_slides` takes an optional `inspect` list of slide ids.
 Once the write has landed, those slides are rendered and reviewed a few at a time (`lib/slideReview.ts`),
 and every review returns in the write's own result.
-The prompt builds every slide, names all of them on the batch that completes the deck,
-and names only the touched slides on each fix.
+A change to an existing deck names the slides its batch touched.
+`compose_slides` reviews every slide it builds the same way.
 
 The reviewer, its prompt and its fresh context per slide are unchanged; only when it runs changed.
 A slide that cannot be rendered, or is not reached within the review budget, says so beside the other reviews.

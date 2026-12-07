@@ -263,3 +263,215 @@ test('inspect_deck_visually keeps slides in deck order while rendering them toge
     thumbnails.mockRestore()
   }
 })
+
+/**
+ * A Google account where a new deck can be created and written to. Each
+ * slide renders to its own id, and the reviewer objects to slide two until
+ * it is sent again.
+ */
+async function composeTools() {
+  const writes: string[][] = []
+  const secrets = new TestSecretsProvider()
+  await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: 'rt', accessToken: 'at', scopes: [] })
+  const client = new GoogleClient({
+    secrets,
+    email: 'jane@example.com',
+    client: { clientId: 'id', clientSecret: 'sec' },
+    sleep: async () => {},
+    fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/v1/presentations' && init?.method === 'POST') {
+        return Response.json({ presentationId: 'deck9', title: 'Atlas pitch', slides: [{ objectId: 'p' }] })
+      }
+      if (url.pathname === '/v1/presentations/deck9:batchUpdate') {
+        const requests = (JSON.parse(String(init?.body)) as { requests: Array<Record<string, { objectId: string }>> })
+          .requests
+        writes.push(requests.map((request) => `${Object.keys(request)[0]} ${Object.values(request)[0]!.objectId}`))
+        return Response.json({ replies: requests.map(() => ({})) })
+      }
+      const thumbnail = /^\/v1\/presentations\/deck9\/pages\/([^/]+)\/thumbnail$/.exec(url.pathname)
+      if (thumbnail) return Response.json({ contentUrl: `${THUMBNAIL_HOST}${thumbnail[1]}.png` })
+      if (url.pathname === '/v1/presentations/deck9') {
+        return Response.json({
+          presentationId: 'deck9',
+          title: 'Atlas pitch',
+          slides: ['s1', 's2'].map((id) => ({
+            objectId: `slide-${id}`,
+            slideProperties: { notesPage: { notesProperties: { speakerNotesObjectId: `notes-${id}` } } },
+          })),
+        })
+      }
+      throw new Error(`Unexpected Google API request: ${init?.method ?? 'GET'} ${url.pathname}`)
+    }) as typeof fetch,
+  })
+  let looksAtSlideTwo = 0
+  const crowded = Buffer.from('slide-s2').toString('base64')
+  const provider = createOpenAI({
+    apiKey: 'mock-api-key',
+    fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const flawed = String(init?.body).includes(crowded) && ++looksAtSlideTwo === 1
+      return Response.json({
+        id: 'review-test',
+        model: 'gpt-6.1-sol',
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            id: 'review-message',
+            content: [
+              { type: 'output_text', text: flawed ? '- title at top: runs off the slide' : 'OK', annotations: [] },
+            ],
+          },
+        ],
+      })
+    }) as typeof fetch,
+  })
+  const log: string[] = []
+  const state = createMissionState()
+  const tools = createAgentTools({
+    client,
+    log: (line) => log.push(line),
+    state,
+    missionModel: {
+      ...resolveProfile(getProfile('default-gpt-6.1-sol-ultrafast'), { effort: 'medium' }),
+      model: provider('gpt-6.1-sol'),
+    },
+    critiquePrompt: 'Review this slide.',
+    deckCritiquePrompt: 'Review this deck.',
+    docCritiquePrompt: 'Review this document.',
+  })
+  const thumbnails = spyOn(globalThis, 'fetch').mockImplementation((async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (!url.startsWith(THUMBNAIL_HOST)) throw new Error('Unexpected external request')
+    return new Response(Buffer.from(url.slice(THUMBNAIL_HOST.length, -'.png'.length)))
+  }) as typeof fetch)
+  return { tools, log, state, writes, restore: () => thumbnails.mockRestore() }
+}
+
+const TITLE = { font: 'Inter', size: 30, color: '#FFFFFF' }
+
+test('compose_slides builds a described deck in one call and returns each slide reviewed', async () => {
+  const { tools, log, state, writes, restore } = await composeTools()
+  try {
+    const built = await tools.compose_slides.execute({
+      title: 'Atlas pitch',
+      styles: { title: TITLE },
+      slides: [
+        { id: 's1', notes: 'Open warmly.', els: [{ text: 'One workspace', s: 'title', at: [48, 60, 520, 44] }] },
+        { id: 's2', els: [{ text: 'A title far too long for its box', s: 'title', at: [48, 60, 200, 44] }] },
+      ],
+    })
+
+    assert({
+      given: 'a new deck described as two slides',
+      should: 'return the deck with one review per slide, in order',
+      actual: built,
+      expected: {
+        presentationId: 'deck9',
+        url: 'https://docs.google.com/presentation/d/deck9/edit',
+        slides: [
+          { id: 's1', objectId: 'slide-s1', review: 'OK' },
+          { id: 's2', objectId: 'slide-s2', review: '- title at top: runs off the slide' },
+        ],
+      },
+    })
+
+    assert({
+      given: 'the writes to Google',
+      should: 'build both slides in one write that ends by removing the blank slide, then write the notes',
+      actual: writes.map((write) => [write[0], write.at(-1), write.length]),
+      expected: [
+        ['createSlide slide-s1', 'deleteObject p', 11],
+        ['insertText notes-s1', 'insertText notes-s1', 1],
+      ],
+    })
+
+    assert({
+      given: 'the mission record and the progress feed',
+      should: 'count the deck as created and say how the build and the looks came out',
+      actual: {
+        files: state.files.map((file) => [file.id, file.title, file.kind, file.action]),
+        log: log.map((line) => line.replace(/ — https:\S+/, '')),
+      },
+      expected: {
+        files: [['deck9', 'Atlas pitch', 'slides', 'created']],
+        log: [
+          'Created "Atlas pitch"',
+          'Composed 2 slide(s) in "Atlas pitch"',
+          'Looked at 2 slide(s): 1 OK, 1 with issues',
+        ],
+      },
+    })
+
+    const fixed = await tools.compose_slides.execute({
+      presentationId: 'deck9',
+      slides: [{ id: 's2', els: [{ text: 'A shorter title', s: 'title', at: [48, 60, 520, 44] }] }],
+    })
+
+    assert({
+      given: 'the flawed slide sent again under its id, without repeating the styles',
+      should: 'replace it where it sits using the remembered style, and review only that slide',
+      actual: { fixed, write: writes.at(-1)!.slice(0, 2), files: state.files.length },
+      expected: {
+        fixed: {
+          presentationId: 'deck9',
+          url: 'https://docs.google.com/presentation/d/deck9/edit',
+          slides: [{ id: 's2', objectId: 'slide-s2', review: 'OK' }],
+        },
+        write: ['deleteObject slide-s2', 'createSlide slide-s2'],
+        files: 1,
+      },
+    })
+  } finally {
+    restore()
+  }
+})
+
+test('compose_slides reports a broken description without building it', async () => {
+  const { tools, writes, restore } = await composeTools()
+  try {
+    const both = await tools.compose_slides.execute({ title: 'Atlas pitch', presentationId: 'deck9', slides: [] })
+    const neither = await tools.compose_slides.execute({ slides: [] })
+    const partial = await tools.compose_slides.execute({
+      presentationId: 'deck9',
+      styles: { title: TITLE },
+      slides: [
+        { id: 's1', els: [{ text: 'Fine', s: 'title', at: [48, 60, 520, 44] }] },
+        { id: 's3', els: [{ text: 'Misspelled style', s: 'tittle', at: [48, 60, 520, 44] }] },
+      ],
+    })
+
+    assert({
+      given: 'a call naming both a title and a deck, and one naming neither',
+      should: 'refuse both before touching Google',
+      actual: [both, neither],
+      expected: [
+        'Error: pass exactly one of title (a new deck) or presentationId (an existing deck)',
+        'Error: pass exactly one of title (a new deck) or presentationId (an existing deck)',
+      ],
+    })
+
+    assert({
+      given: 'two slides for an existing deck, the second using a style that was never defined',
+      should: 'build and review the first, and say what is wrong with the second and where to send it again',
+      actual: { partial, writes: writes.length },
+      expected: {
+        partial: {
+          presentationId: 'deck9',
+          url: 'https://docs.google.com/presentation/d/deck9/edit',
+          slides: [{ id: 's1', objectId: 'slide-s1', review: 'OK' }],
+          notBuilt: [
+            {
+              id: 's3',
+              problems: ['element 1: unknown style "tittle" (styles: title)'],
+              resend: 'send this slide again with after: "s2"',
+            },
+          ],
+        },
+        writes: 1,
+      },
+    })
+  } finally {
+    restore()
+  }
+})

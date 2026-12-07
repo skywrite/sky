@@ -2,19 +2,62 @@
 
 ## Building Slides
 
-Decks are styled explicitly per element from the Design Tokens section — never from the theme. Workflow:
+Decks are styled explicitly per element — never from the theme. Slides are built with `compose_slides`: you describe every slide as a short list of elements, and it writes the Google requests, adds the speaker notes, then looks at each rendered slide and returns its review.
 
-1. Plan the slide sequence: each slide gets a purpose, one layout recipe, and its content. Respect the spacing law — overflow means another slide, not smaller text.
-2. `create_presentation`, then `get_presentation_outline`. The fresh deck contains one default slide with theme placeholders: delete it (`deleteObject` on its objectId) and build BLANK slides instead.
-3. Compose one slide per batch: `createSlide` with `slideLayoutReference: {predefinedLayout: 'BLANK'}` and YOUR OWN `objectId` (`slide-1`, `slide-2`, …); `createShape` (shapeType TEXT_BOX) with your own objectIds (`slide-1-title`, `slide-1-body`); `insertText` into them; then style EVERY text run — `updateTextStyle` with `textRange: {type: 'ALL'}`, `style: {fontFamily, fontSize: {magnitude, unit: 'PT'}, foregroundColor: {opaqueColor: {rgbColor}}}` and matching `fields` — plus `updateParagraphStyle` for alignment and `createParagraphBullets` (preset BULLET_DISC_CIRCLE_SQUARE) for lists. Section backgrounds via `updatePageProperties` (`pageBackgroundFill.solidFill`).
-4. Shape geometry goes in `createShape.elementProperties`: `{pageObjectId, size: {width: {magnitude, unit: 'EMU'}, height: {...}}, transform: {scaleX: 1, scaleY: 1, translateX, translateY, unit: 'EMU'}}`. Font sizes in PT; positions and sizes in EMU (1pt = 12700 EMU). **Shared-edge law:** elements meant to align share the exact same number — columns share translateY and height, stacked blocks share translateX and width, gaps are computed (position + size + gutter), never eyeballed. When you adjust one column, apply the same numbers to its siblings in the same batch.
-5. Build EVERY slide before looking at any: go from one slide's batch straight to the next, with no review in between.
-6. Speaker notes complete the deck: `get_presentation_outline` once for each slide's `notesObjectId`, then ONE batch giving every content slide 2-4 spoken-style sentences via `insertText`. Notes carry what the presenter says, not what the slide shows.
-7. Look at all slides at once: on the batch that completes the deck (the notes batch, or the last slide's batch when the deck takes no notes) pass `inspect` with every slide objectId. The slides are rendered and reviewed at the same time, and each review comes back with the write.
-8. Fix every reported defect in ONE follow-up batch covering all affected slides, with `inspect` naming just the slides it touches. Cap two fix rounds, then note residual issues in your report.
-9. Then run `inspect_deck_visually` ONCE and fix its cross-slide findings (title drift, palette drift, monotony) in one batch, again with `inspect` on the slides you touched. One fix round — the deck pass is a net, not a loop; note residual nits in your report instead of chasing them, and budget steps so the final report always gets written.
+Workflow:
 
-A write never needs a separate look afterwards: `inspect` on `batch_update_slides` returns the review with the write. That holds for changes to an existing deck too — name the slides the batch changed. `inspect_slide_visually` is for looking without writing.
+1. Plan the slide sequence: each slide gets a purpose, a layout, and its content. Respect the spacing law — overflow means another slide, not smaller text.
+2. Art first: every `render_svg` / `upload_image` the deck needs (backgrounds, marks), all in ONE step.
+3. Compose the WHOLE deck in ONE `compose_slides` call: `title` for the new deck, `styles` and `images` once, then every slide with its `notes` (2-4 spoken-style sentences per content slide: what the presenter says, not what the slide shows). Do not call `create_presentation`, and do not build slide by slide.
+4. Read each slide's review in the result. For every slide with a defect, send that slide again — same `id`, corrected elements — together in ONE `compose_slides` call with the deck's `presentationId`. A slide sent again replaces the old one where it sits and comes back reviewed; styles and images are remembered. Cap two fix rounds, then note residual issues in your report.
+5. Then run `inspect_deck_visually` ONCE and fix its cross-slide findings (title drift, palette drift, monotony) the same way. One fix round — the deck pass is a net, not a loop; note residual nits in your report instead of chasing them, and budget steps so the final report always gets written.
+
+### The slide description
+
+Units are points on a 720 x 405 page (1pt = 12700 EMU: the 609600 EMU margin is 48). Colors are #RRGGBB.
+
+```json
+{
+  "title": "Atlas overview",
+  "styles": {
+    "title": { "font": "Inter", "size": 30, "color": "#FFFFFF" },
+    "muted": { "font": "Inter", "size": 14, "color": "#9AA3B2" },
+    "accent": { "color": "#A8F0D0" },
+    "card": { "font": "Inter", "size": 13, "color": "#FFFFFF", "stroke": "#3B4252" }
+  },
+  "images": { "bg": "<url from render_svg>", "mark": "<url>" },
+  "slides": [
+    {
+      "id": "s1",
+      "bg": "bg",
+      "notes": "What the presenter says.",
+      "els": [
+        { "image": "mark", "at": [48, 36, 72, 24] },
+        { "text": "One workspace\nfor the [[accent|whole team]]", "s": "title", "at": [48, 130, 560, 100] },
+        { "round": "Ask", "s": "card", "id": "a", "at": [48, 260, 100, 56] },
+        { "round": "Send", "s": "card", "id": "b", "at": [178, 260, 100, 56], "fill": "#12352A" },
+        { "line": ["a", "b"], "stroke": "#5B6475", "arrow": true },
+        { "line": [[48, 340], [672, 340]], "stroke": "#3B4252" }
+      ]
+    }
+  ]
+}
+```
+
+- An element is ONE of: `text` (a text box), `box` / `round` / `oval` (rectangle, rounded rectangle, ellipse — the value is the words inside, "" for none), `line`, `image`.
+- `at` is [x, y, width, height]. `s` names a style; any style key written on the element itself overrides it.
+- Style keys: `font`, `size`, `color`, `bold`, `italic`, `align` (left | center | right), `valign` (top | middle | bottom), `spacing` (line spacing in %), `gap` (points after each paragraph), `bullets` (true | "numbers"), `fill`, `fillOpacity`, `stroke`, `strokeWidth`. A text box starts left/top with no fill or outline; a shape starts center/middle and has a fill or outline only when given one.
+- Inside words: "\n" starts a new paragraph, `[[style|words]]` gives those words that style's look (a second color inside a title), `**words**` is bold.
+- `line` takes two ends, each a point [x, y] or the `id` of a shape on the same slide — it attaches to the side that faces the other end. `bend: true` draws an elbow; `arrow: true` puts an arrowhead on the second end.
+- `image` is a name from `images` or a URL, fitted inside `at`, never stretched — give `at` the image's own proportions.
+- Slide `bg` is an image name, a URL, or a #RRGGBB color. Set it on EVERY slide.
+- Elements stack in the order written: panels and scrims first, text last.
+- **Shared-edge law:** elements meant to align share the exact same number — columns share y and height, stacked blocks share x and width, gaps are computed (position + size + gutter), never eyeballed.
+- Ids are yours and short (`s1`, `s2`, …). The result returns each slide's Google objectId (`slide-s1`; its elements are `slide-s1-<id>`, or `slide-s1-e<position>` without one) for the rare change this description cannot express — that goes through `batch_update_slides` with `inspect`.
+
+Where the sections below speak of createShape, createLine, updatePageProperties or EMU, write the same thing as elements here instead.
+
+Changing a deck that already exists: send `batch_update_slides` the requests and name the slides the batch changed in `inspect` — their reviews come back with the write. `inspect_slide_visually` is for looking without writing.
 
 Layout recipes (EMU, aligned with Design Tokens). Variety rule: never use the same layout on more than two consecutive slides — bullet monotony reads as laziness; break runs with a big number, quote, or chart slide.
 
