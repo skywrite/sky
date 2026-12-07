@@ -2,7 +2,8 @@
  * The service's own state, as the shell shows it: a restart waiting for
  * the machine to go quiet. A save under the service marks one pending; it
  * lands once nothing is running. The sidebar names what it waits for, and
- * Restart now lets the person cut the wait short.
+ * Restart now lets the person cut the wait short. Slack or Beeper syncing
+ * that stopped shows here too, with the reason and a link to its page.
  */
 
 import { Button } from '@mantine/core'
@@ -12,6 +13,8 @@ interface Status {
   pending: { since: number; reasons: string[]; files: string[] } | null
   holding: string[]
   slack?: { message: string; count: number; workspace?: string; reason?: string }
+  /** Beeper chats stopped saving: lib/beeper/notice.ts */
+  beeper?: { title: string; message: string }
 }
 
 const POLL_MS = 5000
@@ -71,7 +74,7 @@ export function RestartPending() {
     }
   }
 
-  if (!status?.pending && !status?.slack) return null
+  if (!status?.pending && !status?.slack && !status?.beeper) return null
   const waitingOn = [...new Set(status?.holding ?? [])].map((label) => ACTIVITY_LABELS[label] ?? label).join(', ')
   return (
     <>
@@ -87,6 +90,13 @@ export function RestartPending() {
           >
             {status.slack.reason === 'network' ? 'View Slack connection' : 'Manage Slack access'}
           </a>
+        </div>
+      )}
+      {status?.beeper && (
+        <div className="sky-restart" role="status">
+          <div className="sky-restart-label">{status.beeper.title}</div>
+          <div className="sky-restart-waiting">{status.beeper.message}</div>
+          <a href="/settings/connections/beeper">View Beeper connection</a>
         </div>
       )}
       {status?.pending && (

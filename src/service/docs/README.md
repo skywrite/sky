@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-10-27
+updated: 2026-12-06
 ---
 
 # The service process
@@ -45,6 +45,8 @@ leaves.
 /service/restart` leaves now. The shell shows "Restart pending" under the
 brand while one waits, with the current wait visible underneath and a separate
 "Restart now" action.
+The answer also carries `slack` and `beeper` when those syncs stopped, and the shell shows them in the same place.
+The Beeper notice is described in `lib/beeper/docs/README.md`.
 
 ## Work that survives restarts
 

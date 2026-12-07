@@ -76,6 +76,8 @@ export type {
   LastRun,
   SenderNames,
 } from './capture.ts'
+export { beeperNotice } from './notice.ts'
+export type { BeeperNotice } from './notice.ts'
 export { previewBeeper } from './preview.ts'
 export { notebookSenderNames } from './senders.ts'
 export { createFirstContactPitchScreen, holdsFirstContactPitches } from './firstContactPitch.ts'

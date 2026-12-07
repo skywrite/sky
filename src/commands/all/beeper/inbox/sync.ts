@@ -8,6 +8,7 @@ import {
   BEEPER_UNRESPONSIVE,
   BeeperClient,
   BeeperError,
+  beeperNotice,
   createFirstContactPitchScreen,
   grantExpired,
   loadBeeperGrant,
@@ -18,7 +19,7 @@ import {
   syncBeeper,
   syncRestartingBeeper,
 } from '#lib/beeper/mod.ts'
-import type { BeeperSyncOptions, BeeperSyncResult } from '#lib/beeper/mod.ts'
+import type { BeeperNotice, BeeperSyncOptions, BeeperSyncResult } from '#lib/beeper/mod.ts'
 import { openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import probeMedia from '#lib/media/ffmpeg/probeMedia.ts'
 import { notebookMessageDayCategorizer } from '#lib/messageDayCategory.ts'
@@ -37,8 +38,11 @@ const params = {
 
 type Params = InferParams<typeof params>
 
-/** The sync's outcome; `unavailable` names why nothing could run, which is not an error. */
-export type BeeperSyncOutcome = BeeperSyncResult | { unavailable: string }
+/**
+ * The sync's outcome; `unavailable` names why nothing could run, which is not an error.
+ * `connected` is false when Beeper was never connected, so nothing is expected to save.
+ */
+export type BeeperSyncOutcome = BeeperSyncResult | { unavailable: string; connected: boolean }
 
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   interface CommandTypesRegistry {
@@ -47,6 +51,23 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 }
 
 export const BEEPER_SYNC_STATE = path.join(DIR_STATE, 'beeper', 'sync.json')
+
+/**
+ * What the sidebar says about Beeper after a heartbeat run, or null: a sync
+ * that has not finished for two hours, with the latest reason, or a chat left
+ * unanswered that long. Nothing when Beeper was never connected.
+ */
+export async function beeperSyncNotice(
+  run: CommandResult<BeeperSyncOutcome>,
+  nowMs: number,
+): Promise<BeeperNotice | null> {
+  const outcome = run.status === 'success' ? run.data : undefined
+  if (outcome && !('unavailable' in outcome)) return beeperNotice({ nowMs, stuck: outcome.stuck })
+  if (outcome && !outcome.connected) return null
+  const failure = outcome?.unavailable ?? run.message ?? 'The Beeper sync failed.'
+  const state = await loadBeeperSyncState(BEEPER_SYNC_STATE).catch(() => null)
+  return beeperNotice({ nowMs, failure, ...(state?.lastRun ? { lastFinished: state.lastRun.at } : {}) })
+}
 
 /** The notebook owner's name, written for the owner on every network; nothing when about-me has none. */
 async function ownerName(): Promise<string | undefined> {
@@ -90,12 +111,13 @@ export default class BeeperInboxSyncTask extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult<BeeperSyncOutcome>> {
     const { output, secrets } = context
     const grant = await loadBeeperGrant(secrets)
-    const unavailable = (reason: string) => {
+    const unavailable = (reason: string, connected = true) => {
       output.log(reason)
-      return CommandResult.success<BeeperSyncOutcome>({ unavailable: reason })
+      return CommandResult.success<BeeperSyncOutcome>({ unavailable: reason, connected })
     }
-    if (!grant) return unavailable('Beeper is not connected. Run: sky beeper:auth')
-    if (grantExpired(grant)) return unavailable('The Beeper grant expired. Run: sky beeper:auth')
+    if (!grant) return unavailable('Beeper is not connected. Run: sky beeper:auth', false)
+    if (grantExpired(grant))
+      return unavailable('Sky’s connection to Beeper expired. Reconnect Beeper in Settings, or run: sky beeper:auth')
     try {
       const people = await PeopleStore.build([DIR_PEOPLE, DIR_PEOPLE_OLD]).catch(() => null)
       const options: Omit<BeeperSyncOptions, 'now'> = {

@@ -29,6 +29,7 @@ Optional pitch screening sends conversation evidence to TypeSafe's Jev before ca
   through untouched.
 - `capture.ts` — the sync, below.
 - `restart.ts` — opening a closed Beeper and restarting one that stopped answering, below.
+- `notice.ts` — what the sidebar says when Beeper chats stop saving, below.
 - `../macMessages/` — names for the senders Beeper shows by number alone,
   from this Mac's Contacts and Messages; the capture takes it as `names`.
 
@@ -242,6 +243,14 @@ Neither opening nor restarting happens while the Mac sleeps (the 2026-12-06 note
 With the lid closed the Mac wakes for a few seconds at a time and runs the heartbeat; `pmset -g systemstate` lists
 `Graphics` only in a full wake, and the limits above count awake time only.
 A dry run never opens or restarts Beeper.
+
+When saving stops anyway, the sidebar says so.
+After two hours with no finished sync, it shows "Beeper sync paused" with the latest reason;
+after two hours of a chat going unanswered, it names the chat (`notice.ts`).
+Both link to the Beeper page.
+The heartbeat keeps the latest notice in memory for `/service/status`, so after a service restart it is back
+within a minute.
+Before the first finished sync there is no gap to measure, and a Beeper never connected says nothing.
 
 ## Outbox
 

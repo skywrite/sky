@@ -1,11 +1,13 @@
 import * as path from 'node:path'
 import process from 'node:process'
+import { beeperSyncNotice } from '#commands/all/beeper/inbox/sync.ts'
 import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email/lib/heartbeatSync.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { slackIssueMessage } from '#commands/all/slack/lib/connection.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
+import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
@@ -146,8 +148,11 @@ customRoutes.set('/site-html', async (req: Request) => {
   }
 })
 
+/** The sidebar's word on Beeper: set by the heartbeat's Beeper step, read by /service/status. */
+let beeperNoticeNow: BeeperNotice | null = null
+
 // The service's own state for the shell: a restart waiting for idle and what
-// it waits on. A POST to restart is the person saying "now".
+// it waits on, and syncs that stopped saving. A POST to restart is the person saying "now".
 customRoutes.set('/service/status', async (req: Request) => {
   if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 })
   const issues = await slackConnection.issues().catch(() => [])
@@ -165,6 +170,7 @@ customRoutes.set('/service/status', async (req: Request) => {
             },
           }
         : {}),
+      ...(beeperNoticeNow ? { beeper: beeperNoticeNow } : {}),
     }),
   )
 })
@@ -495,6 +501,9 @@ export default async function run() {
               logHeartbeat.info('Beeper sync: {note}', { event: 'beeper-sync-note', note })
             }
           }
+          beeperNoticeNow = await beeperSyncNotice(synced, Instant.from(instantNow()).epochMilliseconds).catch(
+            () => null,
+          )
         }
 
         // Slack channel cache: every channel the owner is in, into the state
