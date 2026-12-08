@@ -54,7 +54,7 @@ phone: "+1-555-010-2020"
     assert({
       given:
         'known handles, a scored colleague, Mac Contacts matches without people profiles, and an unknown phone number',
-      should: 'resolve canonical names/scores, flag Mac Contacts elevation, and mark unknown numbers unregistered',
+      should: 'resolve canonical names and scores, flag Mac Contacts matches, and mark unknown numbers unregistered',
       actual: { byEmail, byPhone, byScoreOnly, byMacContactName, byMacContactEmail, unknown },
       expected: {
         byEmail: { displayName: 'Jane Doe', personScore: 420, registered: true, inMacContacts: true },

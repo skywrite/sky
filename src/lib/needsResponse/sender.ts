@@ -5,7 +5,7 @@ import type PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
 export interface SenderLookup {
   people?: Pick<PeopleStore, 'find' | 'findByHandle'> | null
   scoreLookup?: (name: string) => number
-  /** Optional read-only lookup over macOS Contacts for elevating known contacts. */
+  /** Optional read-only lookup over macOS Contacts for identifying known senders. */
   macContacts?: Pick<MacSenderLookup, 'resolve' | 'hasContactName'> | null
 }
 
@@ -14,7 +14,7 @@ export interface ResolvedSender {
   personScore: number
   /** True when the sender matches a profile in `people/`, Mac Contacts, or carries a positive interaction score. */
   registered: boolean
-  /** True when the sender matched a card in Mac Contacts (earns bonus elevation points). */
+  /** True when the sender matched a card in Mac Contacts. */
   inMacContacts: boolean
 }
 

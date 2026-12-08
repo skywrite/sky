@@ -113,8 +113,7 @@ export function createVoiceHost(
       hosts.needsResponse?.list().catch(() => undefined),
     ])
     signal.throwIfAborted()
-    // Messages still worth a reply come first, so the page always holds the one the heads-up names.
-    const items = [...(needing?.items ?? [])].sort((a, b) => Number(b.points > 0) - Number(a.points > 0))
+    const items = needing?.items ?? []
     const waiting: WaitingRecord[] = items.slice(0, 3).map((item) => ({
       sender: item.sender,
       source: item.source,

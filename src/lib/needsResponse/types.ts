@@ -88,7 +88,7 @@ export interface StoredNeedsResponseEntry {
   }
 }
 
-/** Public item returned to the Today Day view, ranked live by age + person score. */
+/** A conversation awaiting a reply, with current scores for the Today view. */
 export interface NeedsResponseItem {
   id: string
   version: string
@@ -106,8 +106,9 @@ export interface NeedsResponseItem {
   /** Minutes until the next drop in points, or null once the message is worth nothing. */
   dropsInMinutes: number | null
   personScore: number
-  /** True when the sender matched a card in Mac Contacts (elevated with bonus ranking points). */
+  /** True when the sender matched a card in Mac Contacts. */
   inMacContacts?: boolean
+  /** Alias for the primary sort value, `points`, for existing API clients. */
   priority: number
   /** Direct external URL for Slack / Gmail, or null when opened via native Beeper action or saved capture. */
   href: string | null

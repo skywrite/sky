@@ -1,4 +1,9 @@
-import type { NeedsResponseHost, NeedsResponseItem, NeedsResponseList } from '#lib/needsResponse/mod.ts'
+import {
+  type NeedsResponseHost,
+  type NeedsResponseItem,
+  type NeedsResponseList,
+  sortNeedsResponseItems,
+} from '#lib/needsResponse/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -22,7 +27,7 @@ function makeMockNeedsResponseHost(initial: NeedsResponseItem[]): {
   const visible = () => initial.filter((item) => !dismissed.has(item.id))
   const earned = () => initial.filter((item) => ticked.has(item.id)).reduce((sum, item) => sum + item.points, 0)
   const list = (): NeedsResponseList => ({
-    items: visible(),
+    items: sortNeedsResponseItems(visible()),
     lastScanAt: '2031-03-17T15:00:00Z',
     todayPoints: earned(),
     weekPoints: earned(),
@@ -88,7 +93,7 @@ test(
         points: 40,
         dropsInMinutes: 1260,
         personScore: 420,
-        priority: 16.4,
+        priority: 40,
         href: SLACK_REPLY,
       },
       {
@@ -104,7 +109,7 @@ test(
         points: 100,
         dropsInMinutes: 120,
         personScore: 180,
-        priority: 9.4,
+        priority: 100,
         href: null,
         openInApp: 'beeper',
         savedPath: CAPTURE,
@@ -309,10 +314,10 @@ test(
             errors,
           },
           expected: {
-            services: ['Slack', 'iMessage'],
+            services: ['iMessage', 'Slack'],
             opened: ['Beeper:imessage:!chat-1'],
             afterFirstCheck: ['Alex Rivera'],
-            afterUndo: ['Jane Doe', 'Alex Rivera'],
+            afterUndo: ['Alex Rivera', 'Jane Doe'],
             afterX: ['Alex Rivera'],
             pastCardCount: 0,
             errors: [],
@@ -320,13 +325,13 @@ test(
         })
 
         assert({
-          given: 'a message worth 40 and one worth 100, then a tick on the first',
-          should: 'show two and five dots, start the day at 0, and earn 40 for the tick',
+          given: 'messages worth 40 and 100 points, then a tick on the 40-point message',
+          should: 'show the five-dot message first, start the day at 0, and earn 40 for the tick',
           actual: { dots, scoreAtStart, scoreAfterTick },
           expected: {
             dots: [
-              ['2', 'Worth 40 points'],
               ['5', 'Worth 100 points'],
+              ['2', 'Worth 40 points'],
             ],
             scoreAtStart: 'Response score: 0 points today',
             scoreAfterTick: 'Response score: 40 points today',

@@ -21,13 +21,12 @@ import {
 import { type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
 import { calendarDayOf, type DayOf } from './notebookDay.ts'
 import {
-  computeNeedsResponsePriority,
   isNeedsResponseExpired,
   NEEDS_RESPONSE_EXPIRY_DAYS,
   passesNeedsResponseScreen,
   sortNeedsResponseItems,
 } from './score.ts'
-import { isSenderEligible, resolveSender, type SenderLookup } from './sender.ts'
+import { isSenderEligible, type ResolvedSender, resolveSender, type SenderLookup } from './sender.ts'
 import type {
   AnsweredExchange,
   NeedsResponseCandidate,
@@ -153,19 +152,13 @@ function slackHref(link: string): string {
 function toPublicItem(
   entry: StoredNeedsResponseEntry,
   nowMs: number,
-  lookup: SenderLookup,
+  resolved: ResolvedSender,
   timezone: string,
 ): NeedsResponseItem {
   const sinceMs = Instant.from(waitingSinceOf(entry)).epochMilliseconds
   const ageHours = Math.max(0, (nowMs - sinceMs) / 3_600_000)
+  const points = pointsAt(sinceMs, nowMs, timezone)
   const dropsAt = nextDropAt(sinceMs, nowMs, timezone)
-  const resolved = resolveSender({ name: entry.senderName, email: entry.senderEmail, phone: entry.senderPhone }, lookup)
-  const priority = computeNeedsResponsePriority({
-    personScore: resolved.personScore,
-    ageHours,
-    kind: entry.kind,
-    inMacContacts: resolved.inMacContacts,
-  })
   const target = entry.target
   const href =
     target?.medium === 'Slack'
@@ -184,11 +177,11 @@ function toPublicItem(
     receivedAt: entry.receivedAt,
     receivedLocal: entry.receivedLocal,
     ageHours: Math.round(ageHours * 10) / 10,
-    points: pointsAt(sinceMs, nowMs, timezone),
+    points,
     dropsInMinutes: dropsAt === null ? null : Math.max(0, Math.round((dropsAt - nowMs) / 60_000)),
-    personScore: Math.round(resolved.personScore * 10) / 10,
+    personScore: resolved.personScore,
     ...(resolved.inMacContacts ? { inMacContacts: true } : {}),
-    priority,
+    priority: points,
     href,
     ...(entry.target?.medium === 'Beeper' ? { openInApp: 'beeper' as const } : {}),
     ...(entry.savedPath ? { savedPath: entry.savedPath } : {}),
@@ -243,7 +236,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
         continue
       }
 
-      visible.push(toPublicItem(entry, nowMs, lookup, timezone))
+      visible.push(toPublicItem(entry, nowMs, resolved, timezone))
     }
 
     return sortNeedsResponseItems(visible)

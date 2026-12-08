@@ -11,11 +11,9 @@ export {
 export { QUIET_HOURS, RESPONSE_MARK_HOURS, RESPONSE_POINTS } from './marks.ts'
 export { calendarDayOf, createDayResolver, type DayOf } from './notebookDay.ts'
 export {
-  computeNeedsResponsePriority,
   isNeedsResponseExpired,
   NEEDS_RESPONSE_EXPIRY_DAYS,
   NEEDS_RESPONSE_EXPIRY_HOURS,
-  NEEDS_RESPONSE_RANK_WEIGHTS,
   NEEDS_RESPONSE_SCREEN_THRESHOLDS,
   passesNeedsResponseScreen,
   sortNeedsResponseItems,

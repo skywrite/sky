@@ -7,7 +7,7 @@ import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { resolveNeedsResponseSlackPermalink } from './slackPermalink.ts'
 import { createNeedsResponseHost } from './store.ts'
 
-test('NeedsResponseHost screens with Jev, ranks by age + person score, dismisses/undismisses, resurfaces on new reply, and expires at 7d', async () => {
+test('NeedsResponseHost screens, ranks by available points then sender score, restores dismissed items and expires old waits', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-nr-store-'))
   try {
     const today = new PlainDate('2025-03-15')
@@ -22,7 +22,7 @@ test('NeedsResponseHost screens with Jev, ranks by age + person score, dismisses
       return full
     }
 
-    // Close contact waiting 2 days (should rank #1)
+    // A high-scoring contact with 20 points left to earn.
     await writeMsg(
       twoDaysAgo,
       '10-00_Slack_Jane.md',
@@ -39,7 +39,7 @@ Can you sign off on the budget?
 `,
     )
 
-    // Lower-score contact waiting 2h (should rank #2)
+    // A lower-scoring contact with 80 points left to earn.
     const alexFile = await writeMsg(
       today,
       '14-00_Slack_Alex.md',
@@ -73,7 +73,7 @@ Sounds good, thanks!
 `,
     )
 
-    // Beeper iMessage resolved from Mac Contacts (no people/ profile, 0 score -> elevated by Mac Contacts!)
+    // An iMessage from an unscored Mac Contact also worth 80 points.
     await writeMsg(
       today,
       '14-30_iMessage_Casey.md',
@@ -157,20 +157,24 @@ Hello are you looking to sell your property?
 
     assert({
       given: 'five captured conversations (two scored, one Mac Contact iMessage, one FYI, one raw-number stranger)',
-      should:
-        'skip the raw-number stranger, filter out the FYI, elevate the Mac Contact above the lower-scored colleague, and keep Jane #1',
+      should: 'skip the stranger, filter out the FYI, and rank the two 80-point replies by sender score ahead of Jane',
       actual: {
         screenedCount: report1.screened,
         screenedSenders: screenedSenders.sort(),
-        listed: list1.items.map((item) => ({ sender: item.sender, inMacContacts: Boolean(item.inMacContacts) })),
+        listed: list1.items.map(({ sender, points, personScore, inMacContacts }) => [
+          sender,
+          points,
+          personScore,
+          Boolean(inMacContacts),
+        ]),
       },
       expected: {
         screenedCount: 4,
         screenedSenders: ['Alex Rivera', 'Casey Arden', 'Jane Doe', 'Maya Lin'],
         listed: [
-          { sender: 'Jane Doe', inMacContacts: false },
-          { sender: 'Casey Arden', inMacContacts: true },
-          { sender: 'Alex Rivera', inMacContacts: false },
+          ['Alex Rivera', 80, 40, false],
+          ['Casey Arden', 80, 0, true],
+          ['Jane Doe', 20, 500, false],
         ],
       },
     })
@@ -183,11 +187,11 @@ Hello are you looking to sell your property?
 
     assert({
       given: 'dismissing and undoing an item',
-      should: 'hide it immediately on dismiss and restore it on undismiss',
+      should: 'hide it immediately on dismiss and restore its rank on undo',
       actual: [afterDismiss.items.map((i) => i.sender), afterUndo.items.map((i) => i.sender)],
       expected: [
-        ['Jane Doe', 'Casey Arden'],
-        ['Jane Doe', 'Casey Arden', 'Alex Rivera'],
+        ['Casey Arden', 'Jane Doe'],
+        ['Alex Rivera', 'Casey Arden', 'Jane Doe'],
       ],
     })
 
@@ -222,7 +226,7 @@ Bumping this — need an answer before 5pm!
       given: 'a previously dismissed sender follows up with a new message',
       should: 're-screen only the changed thread, resurface it, and use the browser link while Slack has no record',
       actual: [report2.screened, list2.items.map((i) => i.sender), list2.items.find((i) => i.id === alex.id)?.href],
-      expected: [1, ['Jane Doe', 'Casey Arden', 'Alex Rivera'], `${replyLink}?skip_today=1`],
+      expected: [1, ['Alex Rivera', 'Casey Arden', 'Jane Doe'], `${replyLink}?skip_today=1`],
     })
 
     slackMessages = [{ ts: '1742052600.000200', thread_ts: '1742047200.000100' }]
@@ -252,7 +256,7 @@ Bumping this — need an answer before 5pm!
       given: 'clock moves past 7 days from Jane’s message while Casey and Alex are still within 7 days',
       should: 'expire Jane automatically while keeping Casey and Alex visible',
       actual: afterExpiry.items.map((i) => i.sender),
-      expected: ['Casey Arden', 'Alex Rivera'],
+      expected: ['Alex Rivera', 'Casey Arden'],
     })
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -318,6 +322,20 @@ test('NeedsResponseHost scores replies: a tick or a reply earns the message, a f
         todayPoints: first.todayPoints,
       },
       expected: { points: [100, 100, 100, 100, 100], fresh: true, todayPoints: 0 },
+    })
+
+    now = Instant.from('2025-03-15T10:05:00Z')
+    assert({
+      given: 'only the highest-scoring sender’s message has crossed the first point drop since the scan',
+      should: 'move it below every 100-point reply on the next list read',
+      actual: (await host.list()).items.map(({ sender, points }) => [sender, points]),
+      expected: [
+        ['Alex Rivera', 100],
+        ['Pat Kim', 100],
+        ['Lee Wong', 100],
+        ['Casey Arden', 100],
+        ['Jane Doe', 80],
+      ],
     })
 
     // Alex follows up in the afternoon: the message changes, the wait does not start over.

@@ -75,7 +75,7 @@ const SAMPLE: NeedsResponseItem = {
   points: 100,
   dropsInMinutes: 120,
   personScore: 400,
-  priority: 10.5,
+  priority: 100,
   href: null,
   openInApp: 'beeper',
 }

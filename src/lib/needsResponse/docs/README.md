@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-12-01
+updated: 2026-12-08
 ---
 
 # Needs response and the response score
@@ -35,6 +35,9 @@ A conversation is listed when both clear their bar (`NEEDS_RESPONSE_SCREEN_THRES
   It loses 20 at each mark: 1 hour, 4 hours, 12 hours, 1 day, 3 days.
   After 3 days it is worth nothing, and after 7 days with no reply it leaves the list.
   The numbers live in `marks.ts`, which imports nothing so the web client can share them.
+- Today lists the replies worth the most points first.
+  Within each point value, the sender with the higher interaction score comes first.
+  If both scores match, the newest message comes first.
 - Replying earns whatever the message is worth at that moment.
   A day's score is the sum of what was earned that day.
 - There is no daily maximum, on purpose.

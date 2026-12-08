@@ -162,7 +162,7 @@ function NeedsResponseRow({
   )
 }
 
-/** Today's cross-app queue of messages awaiting a reply, ordered by age waiting + person score. */
+/** Today's cross-app queue of messages awaiting a reply. */
 export function NeedsResponseCard({
   enabled,
   navigate,
