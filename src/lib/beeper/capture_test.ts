@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { MessageDayCategoryInput } from '#lib/messageDayCategory.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import DayDocument from '#shared/models/Day/mod.ts'
@@ -1383,6 +1384,133 @@ test('beeper capture - a voice note without words from Beeper is transcribed by 
       1,
       true,
     ],
+  })
+  await rm(root, { recursive: true, force: true })
+})
+
+test('beeper capture - a voice note with words is filed under what it says', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-beeper-voice-name-'))
+  const timeDir = path.join(root, 'time')
+  const attachmentsDir = path.join(root, 'attachments')
+  const stateFile = path.join(root, 'state', 'beeper', 'sync.json')
+  const asset = path.join(root, 'beeper-cache', 'site.png')
+  await mkdir(path.dirname(asset), { recursive: true })
+  await writeFile(asset, new Uint8Array([9, 9, 9, 9]))
+  // Every recording arrives under the one name the network gives them all, each with its own sound
+  const voice = async (sound: number, words: string) => {
+    const file = path.join(root, 'beeper-cache', `${sound}.m4a`)
+    await writeFile(file, new Uint8Array([sound, sound, sound, sound]))
+    return {
+      attachments: [
+        {
+          id: `mxc://atlas/${sound}`,
+          type: 'audio',
+          isVoiceNote: true,
+          fileName: 'Audio Message.m4a',
+          srcURL: pathToFileURL(file).href,
+          transcription: { transcription: words },
+        },
+      ],
+    }
+  }
+  const world: World = {
+    asset,
+    chats: [
+      {
+        id: 'c1',
+        accountID: 'whatsapp',
+        network: 'WhatsApp',
+        title: 'Maya Okafor',
+        type: 'single',
+        lastActivity: '2026-03-11T09:00:00Z',
+        participants: { items: [{ id: 'u1', fullName: 'Maya Okafor' }] },
+      },
+    ],
+    messages: {
+      c1: [
+        message('c1', '0001', '2026-03-11T08:05:07Z', '', await voice(1, 'Running late, start the kickoff without me')),
+        message('c1', '0002', '2026-03-11T08:06:00Z', '', await voice(2, 'Okay.')),
+        message('c1', '0003', '2026-03-11T08:07:00Z', 'and the photo', {
+          attachments: [{ id: 'mxc://atlas/4', type: 'img', fileName: 'site.png' }],
+        }),
+        message('c1', '0004', '2026-03-11T08:08:00Z', '', await voice(3, 'The namer is down for this one')),
+      ],
+    },
+  }
+  await writeDay(DayDocument.createPastDay(PlainDate.fromString('2026-03-11')), timeDir)
+  await mkdir(path.dirname(stateFile), { recursive: true })
+  await writeFile(
+    stateFile,
+    JSON.stringify({
+      version: 1,
+      chats: {},
+      accounts: { whatsapp: { network: 'WhatsApp', save: true, groups: true, holdUnknown: false, chosen: true } },
+    }),
+  )
+  const sync = (voiceNoteName: (transcript: string) => Promise<string | undefined>) =>
+    syncBeeper({
+      client: beeperWith(world),
+      timeDir,
+      attachmentsDir,
+      stateFile,
+      timezone: 'UTC',
+      dayTimezone: async () => 'UTC',
+      now: '2026-03-11T10:00:00Z',
+      duration: async () => 4,
+      voiceNoteName,
+    })
+  const keptFiles = async () =>
+    (await readdir(attachmentsDir, { recursive: true }))
+      .filter((entry) => /\.\w+$/.test(entry))
+      .map((entry) => path.basename(entry))
+      .sort()
+  const dir = path.join(timeDir, dayDir(PlainDate.fromString('2026-03-11')), 'actions', 'messages')
+  const messageText = async () => Bun.file(path.join(dir, (await readdir(dir)).sort()[0])).text()
+
+  const asked: string[] = []
+  await sync(async (transcript) => {
+    asked.push(transcript)
+    if (transcript.startsWith('The namer')) throw new Error('no connection')
+    return transcript.startsWith('Running late') ? 'Running late: start the kickoff!' : undefined
+  })
+  const kept = await keptFiles()
+  const text = await messageText()
+  assert({
+    given: 'three voice notes with words (one named, one the namer has no name for, one it fails on) and a photo',
+    should:
+      'ask for a name for the voice notes only, file the named one under the time it was sent and what it says, keep the arriving names for the rest, and list the files in the message in the order they came',
+    actual: [asked, kept, [...text.matchAll(/^ {2}- file: (.+)$/gm)].map((match) => match[1])],
+    expected: [
+      ['Running late, start the kickoff without me', 'Okay.', 'The namer is down for this one'],
+      [
+        '2026-03-11_080507_Running-late-start-the-kickoff.m4a',
+        '2026-03-11_WhatsApp_Audio-Message.m4a',
+        '2026-03-11_WhatsApp_Audio-Message_2.m4a',
+        '2026-03-11_WhatsApp_site.png',
+      ],
+      [
+        '2026-03-11_080507_Running-late-start-the-kickoff.m4a',
+        '2026-03-11_WhatsApp_Audio-Message.m4a',
+        '2026-03-11_WhatsApp_site.png',
+        '2026-03-11_WhatsApp_Audio-Message_2.m4a',
+      ],
+    ],
+  })
+
+  // The sync forgets which messages it saved, and reads the same ones again
+  const state = await Bun.file(stateFile).json()
+  state.chats.c1.seen = []
+  await writeFile(stateFile, JSON.stringify(state))
+  const askedAgain: string[] = []
+  await sync(async (transcript) => {
+    askedAgain.push(transcript)
+    return 'Other words entirely'
+  })
+  assert({
+    given: 'the same voice notes read a second time, and a namer that would now answer with other words',
+    should: 'keep every recording under the name it has, ask for no name, and leave the message as it was',
+    actual: [askedAgain, await keptFiles(), (await messageText()) === text],
+    expected: [[], kept, true],
   })
   await rm(root, { recursive: true, force: true })
 })

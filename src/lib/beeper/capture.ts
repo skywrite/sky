@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { writeFileDedup } from '#commands/all/email/lib/copyToAttachments.ts'
@@ -6,6 +6,7 @@ import { withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { isIMessage, type CategorizeMessageDay } from '#lib/messageDayCategory.ts'
 import { DayDirFileWriter, ensureDay, messageFileName } from '#lib/nbfs/mod.ts'
 import withDayWrite from '#lib/nbfs/withDayWrite.ts'
+import { voiceNoteFileName } from '#lib/notebook/voiceNoteName.ts'
 import slugify from '#lib/string/slugify.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -85,6 +86,12 @@ export type BeeperSyncOptions = {
   transcribe?: (audio: Uint8Array, fileName: string) => Promise<string>
   /** How long a saved voice note runs, in seconds, for its heading; null when unknown */
   duration?: (file: string) => Promise<number | null>
+  /**
+   * What a voice note says, as the words that name its file: the sync command
+   * passes a quick model. Without it, or without an answer, the recording
+   * keeps the name it arrived with.
+   */
+  voiceNoteName?: (transcript: string) => Promise<string | undefined>
   category?: string
   /** Chooses only the new day entry's section; existing entries and saved message metadata keep their values. */
   categorizeIMessage?: CategorizeMessageDay
@@ -941,14 +948,14 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
           (attachment.fileSize ?? 0) > MAX_ATTACHMENT_BYTES
         if (!skip) {
           let data: Buffer | undefined
-          try {
-            data = await loadAttachment(options, attachment)
-            if (data) saved = await saveAttachment(options, data, name, when.plainDate, network)
-            if (saved) savedAttachments += 1
-          } catch (error) {
+          const unsaved = (error: unknown) =>
             result.notes.push(
               `${label}: ${name} could not be saved (${error instanceof Error ? error.message : 'unknown error'}).`,
             )
+          try {
+            data = await loadAttachment(options, attachment)
+          } catch (error) {
+            unsaved(error)
           }
           // A voice note Beeper hands over without words: Sky's own provider listens
           if (data && voice && !transcript && options.transcribe) {
@@ -958,6 +965,18 @@ async function syncBeeperLocked(options: BeeperSyncOptions): Promise<BeeperSyncR
               result.notes.push(
                 `${label}: ${name} could not be transcribed (${error instanceof Error ? error.message : 'unknown error'}).`,
               )
+            }
+          }
+          if (data) {
+            try {
+              // A voice note with words is filed under what it says; anything else under the name it came with.
+              saved =
+                (voice && transcript
+                  ? await saveVoiceNote(options, data, transcript, path.extname(name), when, message.timestamp)
+                  : undefined) ?? (await saveAttachment(options, data, name, when.plainDate, network))
+              if (saved) savedAttachments += 1
+            } catch (error) {
+              unsaved(error)
             }
           }
         }
@@ -1180,4 +1199,55 @@ async function saveAttachment(
   await mkdir(attachDir, { recursive: true })
   const desired = `${day}_${slugify(network, { preserveCase: true }) || 'Beeper'}_${slugify(stem, { preserveCase: true, suggestedLength: 60 }) || 'file'}${ext}`
   return writeFileDedup(data, attachDir, desired)
+}
+
+/**
+ * A voice note with words, filed under what it says: the day and time it was sent, to the second, then a
+ * few words. Nothing when no name comes back; the recording is then filed under the name it arrived with.
+ * A recording the day already holds keeps the name it has, so saving a message again leaves no second
+ * copy under other words.
+ */
+async function saveVoiceNote(
+  options: BeeperSyncOptions,
+  data: Buffer,
+  transcript: string,
+  extension: string,
+  when: PlainDateTime,
+  timestamp: string,
+): Promise<string | undefined> {
+  if (!options.voiceNoteName) return undefined
+  const attachDir = path.join(options.attachmentsDir, dayAttachmentsDir(when.plainDate))
+  const held = await heldCopy(attachDir, data, extension)
+  if (held) return held
+  let told = ''
+  try {
+    // Whatever comes back is made safe to be a file name here
+    told = slugify((await options.voiceNoteName(transcript)) ?? '', { preserveCase: true, suggestedLength: 90 })
+  } catch {
+    // No name to file it under
+  }
+  if (!told) return undefined
+  await mkdir(attachDir, { recursive: true })
+  const seconds = /T\d{2}:\d{2}:(\d{2})/.exec(timestamp)?.[1] ?? '00'
+  return writeFileDedup(data, attachDir, voiceNoteFileName(when.date, `${when.time}:${seconds}`, told, extension))
+}
+
+/** The file in a folder that already holds exactly these bytes, by name. */
+async function heldCopy(dir: string, data: Buffer, extension: string): Promise<string | undefined> {
+  let entries: string[]
+  try {
+    entries = await readdir(dir)
+  } catch {
+    return undefined
+  }
+  for (const entry of entries.sort()) {
+    if (path.extname(entry) !== extension) continue
+    const file = path.join(dir, entry)
+    try {
+      if ((await stat(file)).size === data.byteLength && (await readFile(file)).equals(data)) return entry
+    } catch {
+      // Gone or unreadable: not a copy to reuse
+    }
+  }
+  return undefined
 }

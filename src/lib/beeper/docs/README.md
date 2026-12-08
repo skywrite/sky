@@ -1,6 +1,6 @@
 ---
 created: 2026-09-16
-updated: 2026-12-06
+updated: 2026-12-08
 ---
 
 # Beeper — every chat on this Mac, saved as messages
@@ -73,7 +73,13 @@ the notebook:
   provider chosen under Settings → AI → Speech & audio → File transcription listens to the
   copy during the sync, so nothing waits on the person; a voice note that
   could not be transcribed is listed by file name and the run says why. The
-  words also name a message that has no text of its own. Stickers and GIFs
+  words also name a message that has no text of its own.
+  A voice note with words is filed under what it says, not under the name Beeper gives every recording:
+  `2026-03-11_080507_Running-late-start-the-kickoff.m4a`, the time it was sent and a few words a quick model
+  picks from the transcript (`../../notebook/voiceNoteName.ts`).
+  With no answer from the model the opening words name it; with no words at all it keeps the name it arrived with.
+  A recording the day already holds keeps the name it has, so reading a message twice leaves no second copy.
+  Stickers and GIFs
   are named, not copied. For iMessage, Beeper points at the Mac's own
   Messages library for every photo and voice note, which the service can
   read only with the Full Disk Access grant that names the senders

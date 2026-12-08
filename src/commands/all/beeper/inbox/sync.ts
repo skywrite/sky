@@ -23,6 +23,7 @@ import type { BeeperNotice, BeeperSyncOptions, BeeperSyncResult } from '#lib/bee
 import { openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import probeMedia from '#lib/media/ffmpeg/probeMedia.ts'
 import { notebookMessageDayCategorizer } from '#lib/messageDayCategory.ts'
+import { voiceNoteSummary } from '#lib/notebook/voiceNoteName.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { AboutMeDocument } from '#shared/models/AboutMe/mod.ts'
@@ -149,6 +150,7 @@ export default class BeeperInboxSyncTask extends Command {
           return heard.text
         },
         duration: async (file) => (await probeMedia(file)).durationSeconds,
+        voiceNoteName: (transcript) => voiceNoteSummary(transcript, { signal: context.signal }),
         dryRun: args.dryRun,
         log: (line: string) => output.log(line),
       }
