@@ -958,6 +958,16 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         store: () => markdownStore,
         profiles: () => profiles,
       },
+      // A conversation's page reads the same, and the owner's names to tell their messages from the rest
+      conversation: {
+        timeDir: chat?.timeDir ?? path.join(markdownBaseDir, 'time'),
+        store: () => markdownStore,
+        profiles: () => profiles,
+        ownerNames: () => loadOwnerNames(chat?.aboutMePath),
+        ownerAddresses: options.ownerAddresses,
+        // A voice note plays from the day's attachments
+        sound: { userDataDir },
+      },
       // Delete from the ⋯ menu: the Trash, and the day whose line pointed at the file
       remove: {
         userDataDir,

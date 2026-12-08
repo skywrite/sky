@@ -18,6 +18,8 @@ import {
   resolveMarkdownPreviewRequest,
   toNotebookRelativePath,
 } from '../markdown-preview/request.ts'
+import { type ConversationViewOptions, readConversationView } from './conversation.ts'
+import { serveConversationSound } from './conversationSound.ts'
 import { type MeetingViewOptions, readMeetingView } from './meeting.ts'
 import { createRemoveRoutes, type ExplorerRemoveOptions } from './remove.ts'
 
@@ -30,6 +32,8 @@ export interface ExplorerRoutesOptions {
   remove?: ExplorerRemoveOptions
   /** The notebook index and the people pages, for a meeting's page; without them /meeting is not served */
   meeting?: MeetingViewOptions
+  /** The same, and the owner's names, for a conversation's page; without them /conversation is not served */
+  conversation?: ConversationViewOptions
 }
 
 export interface ExplorerEntry {
@@ -184,6 +188,20 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions): Hono {
       if (!result.ok) return c.json({ message: result.message }, result.status)
       return c.json(result.view)
     })
+  }
+
+  // GET /conversation?day=&slug= → a message file's page: its messages, and the other days of its thread
+  if (options.conversation) {
+    const conversation = options.conversation
+    app.get('/conversation', async (c) => {
+      const query = { path: c.req.query('path'), day: c.req.query('day'), slug: c.req.query('slug') }
+      const result = await readConversationView(query, { ...options, ...conversation })
+      if (!result.ok) return c.json({ message: result.message }, result.status)
+      return c.json(result.view)
+    })
+    // GET /conversation/sound?path=&file= → a voice note's recording, in a form a browser plays
+    const sound = conversation.sound
+    if (sound) app.get('/conversation/sound', (c) => serveConversationSound(c, { ...options, ...sound }))
   }
 
   // POST /remove, POST /undo → Delete from the ⋯ menu, and its Undo
