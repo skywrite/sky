@@ -1,9 +1,10 @@
 import * as path from 'node:path'
 import gatherWeekSummaries from '#commands/all/summary/lib/gatherWeekSummaries.ts'
-import { exists } from '#shared/fs/mod.ts'
+import { exists, readTextFile } from '#shared/fs/mod.ts'
 import { dayDir, weekDir } from '#shared/nbfs/mod.ts'
 import { PlainDate, type Week } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
+import { parseWeekReview, type WeekReview } from './review.ts'
 
 export type SummarizeWeek = (week: Week, options: { allowMissing: boolean }) => Promise<void>
 
@@ -12,6 +13,7 @@ export interface WeekSummaryView {
   complete: boolean
   enabled: boolean
   path: string | null
+  review: WeekReview | null
   availableDays: number
   missing: Array<{ day: string; weekday: string; reason: string; path: string | null }>
   running: boolean
@@ -62,17 +64,32 @@ export class WeekSummaries {
           reason === 'missing' ? null : path.relative(markdownBaseDir, path.join(timeDir, dayDir(day), 'summary.md')),
       })),
     )
-    const saved = await exists(this.file(week))
+    const file = this.file(week)
+    const relative = path.relative(markdownBaseDir, file).split(path.sep).join('/')
+    let saved = false
+    let review: WeekReview | null = null
+    let readError: string | null = null
+    try {
+      const content = await readTextFile(file)
+      saved = true
+      review = parseWeekReview(content, relative, week, days)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        saved = true
+        readError = `Could not read the saved summary for ${week}. Open the file to inspect it, then refresh.`
+      }
+    }
     const job = this.jobs.get(week.toString())
     return {
       week: week.toString(),
       complete: PlainDate.compare(week.end, today()) < 0,
       enabled: Boolean(summarize),
-      path: saved ? path.relative(markdownBaseDir, this.file(week)) : null,
+      path: saved ? relative : null,
+      review,
       availableDays: days.length,
       missing: missing.sort((a, b) => a.day.localeCompare(b.day)),
       running: job?.running ?? false,
-      error: saved ? null : (job?.error ?? null),
+      error: saved ? readError : (job?.error ?? null),
     }
   }
 

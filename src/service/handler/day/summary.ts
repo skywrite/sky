@@ -1,19 +1,12 @@
 import * as path from 'node:path'
-import { Marked, type Token } from 'marked'
-import { parse as parseHtml } from 'node-html-parser'
+import { Marked } from 'marked'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
-import { explorerHref } from '../explorer/mod.ts'
 import { readMarkdownContent } from '../markdown-preview/content.ts'
+import { passage, section, takeLabel, textOf, type SummaryPassage } from '../summaryMarkdown.ts'
 
-export interface SummarySource {
-  label: string
-  href: string
-}
+export { daySourceHref, type SummaryPassage, type SummarySource } from '../summaryMarkdown.ts'
 
-export interface SummaryPassage {
-  html: string
-  sources: SummarySource[]
-}
+const lexer = new Marked()
 
 export interface SummaryMoment extends SummaryPassage {
   title: string
@@ -34,94 +27,6 @@ export interface DaySummary {
   stale?: boolean
 }
 
-const escapeHtml = (value: string) =>
-  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
-
-const CITATION =
-  /^(?:slack|email|meeting|chat|recap|journal|day|tracking|github|gdoc|call|video|loom|audio|imessage|notes?|source)(?:\s+\d{1,2}:\d{2})?$/i
-
-/** A source link resolves against the notebook document that contains it. */
-export function daySourceHref(href: string, documentPath: string): string | null {
-  if (/[\u0000-\u0020\\]/.test(href.replaceAll(' ', ''))) return null
-  if (/^(?:https?:\/\/|mailto:)/i.test(href)) return href
-  if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith('//')) return null
-  if (href.startsWith('#')) return `${explorerHref(documentPath)}${href}`
-  if (href.startsWith('/explorer/') || href.startsWith('/docs/')) return href
-  const split = href.search(/[?#]/)
-  const pathname = split < 0 ? href : href.slice(0, split)
-  const suffix = split < 0 ? '' : href.slice(split)
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    return null
-  }
-  const resolved = path.posix.normalize(
-    decoded.startsWith('/') ? decoded.slice(1) : path.posix.join(path.posix.dirname(documentPath), decoded),
-  )
-  if (resolved === '..' || resolved.startsWith('../')) return null
-  return /\.md$/i.test(resolved)
-    ? `${explorerHref(resolved)}${suffix}`
-    : `/docs/_api/file/${resolved.split('/').map(encodeURIComponent).join('/')}?document=${encodeURIComponent(documentPath)}`
-}
-
-const lexer = new Marked()
-const textOf = (text: string) => parseHtml(lexer.parseInline(text, { async: false })).textContent.trim()
-
-function section(tokens: Token[], name: string): Token[] | null {
-  const start = tokens.findIndex(
-    (token) => token.type === 'heading' && token.depth === 2 && textOf(token.text).toLowerCase() === name,
-  )
-  if (start < 0) return null
-  let end = start + 1
-  while (end < tokens.length) {
-    const next = tokens[end]
-    if (next.type === 'heading' && next.depth <= 2) break
-    end++
-  }
-  return tokens.slice(start + 1, end).filter((token) => token.type !== 'hr')
-}
-
-/** Pull only the prompt's standalone metadata lines out of the prose. */
-function takeLabel(tokens: Token[], label: string): string | null {
-  const at = tokens.findIndex((token) => token.type === 'paragraph' && textOf(token.text).startsWith(`${label}:`))
-  if (at < 0) return null
-  const token = tokens[at]
-  const lines = token.raw.trim().split('\n')
-  const value = textOf(lines[0])
-    .slice(label.length + 1)
-    .trim()
-  tokens.splice(at, 1, ...lexer.lexer(lines.slice(1).join('\n')))
-  return value || null
-}
-
-function passage(tokens: Token[], summaryPath: string, collectSources = true): SummaryPassage {
-  const sources: SummarySource[] = []
-  const markdown = new Marked({
-    renderer: {
-      // Saved prose is Markdown, never executable HTML or embedded remote media.
-      html: ({ text }) => escapeHtml(text),
-      image: ({ text }) => escapeHtml(text),
-      link({ href, text, tokens: inline }) {
-        const label = textOf(text)
-        const resolved = daySourceHref(href, summaryPath)
-        const html = inline ? this.parser.parseInline(inline) : escapeHtml(text)
-        if (!resolved) return html
-        if (collectSources && CITATION.test(label)) {
-          if (!sources.some((source) => source.href === resolved)) sources.push({ label, href: resolved })
-          return ''
-        }
-        return `<a href="${escapeHtml(resolved)}" rel="noreferrer">${html}</a>`
-      },
-      paragraph({ tokens: inline }) {
-        const html = this.parser.parseInline(inline).trim()
-        return html ? `<p>${html}</p>\n` : ''
-      },
-    },
-  })
-  return { html: markdown.parser(tokens).trim(), sources }
-}
-
 /** Read the saved opening structurally; no new prose, inferred moments, or AI call. */
 export function parseDaySummary(content: string, summaryPath: string, version = 0): DaySummary {
   const { markdown } = splitYamlMarkdown(content.replaceAll('\r\n', '\n'))
@@ -139,7 +44,7 @@ export function parseDaySummary(content: string, summaryPath: string, version = 
       end++
     }
     const body = momentTokens.slice(i + 1, end)
-    const when = takeLabel(body, 'When')
+    const when = takeLabel(body, 'When', tokens.links)
     moments.push({ title: textOf(heading.text), when, ...passage(body, summaryPath) })
     i = end - 1
   }
@@ -152,7 +57,7 @@ export function parseDaySummary(content: string, summaryPath: string, version = 
       glance.splice(at, 1)
     }
   }
-  const location = glance ? takeLabel(glance, 'Location') : null
+  const location = glance ? takeLabel(glance, 'Location', tokens.links) : null
   return {
     path: summaryPath,
     version,
