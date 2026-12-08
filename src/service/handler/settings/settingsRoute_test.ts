@@ -1,3 +1,5 @@
+import type { PodcastSampleRequest } from '#lib/podcast/speak.ts'
+import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
@@ -6,6 +8,7 @@ import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
+import type { PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import {
   BOOLEAN_KEYS,
@@ -1289,5 +1292,80 @@ test('proofread switches are saved as true or false and read back live', async (
     should: 'start with both on, refuse the bad value, and show the saved switches',
     actual: [before, statuses, await read()],
     expected: [{ spelling: true, grammar: true }, [200, 400, 200, 200], { spelling: false, grammar: true }],
+  })
+})
+
+test('podcast host voices save valid female and male selections and serve WAV voice and pair samples', async () => {
+  const config = structuredClone(CONFIG)
+  const { host, writes } = hostWith(config)
+  host.hasProviderKey = async (provider) => provider === 'gemini'
+  host.write = async (key, value) => {
+    writes.push([key, value])
+    config.podcast = { voices: { ...config.podcast?.voices } }
+    if (key === 'podcast.voices.A') config.podcast.voices!.A = value as PodcastVoice
+    if (key === 'podcast.voices.B') config.podcast.voices!.B = value as PodcastVoice
+  }
+  const wav = writeWav({ bytes: new Uint8Array([0, 1, 2, 3]), rate: 24000 })
+  const sampled: PodcastSampleRequest[] = []
+  host.podcastSample = async (request) => {
+    sampled.push(request)
+    return wav
+  }
+  const app = await appWith(host)
+  const read = async () => ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).podcast
+  const before = await read()
+  const savedA = await post(app, '/settings/_api/set', { key: 'podcast.voices.A', value: 'Kore' })
+  const savedB = await post(app, '/settings/_api/set', { key: 'podcast.voices.B', value: 'Puck' })
+  const invalid = await post(app, '/settings/_api/set', { key: 'podcast.voices.A', value: 'NotAVoice' })
+  const after = await read()
+
+  const femaleSample = await post(app, '/settings/_api/podcast/sample', { voice: 'Kore' })
+  const maleSample = await post(app, '/settings/_api/podcast/sample', { voice: 'Puck' })
+  const pairSample = await post(app, '/settings/_api/podcast/sample', { hostA: 'Kore', hostB: 'Puck' })
+  const badVoice = await post(app, '/settings/_api/podcast/sample', { voice: 'NotAVoice' })
+  const badBody = await post(app, '/settings/_api/podcast/sample', {})
+
+  host.podcastSample = async () => {
+    throw new Error('No Gemini API key.')
+  }
+  const failedSample = await post(app, '/settings/_api/podcast/sample', { voice: 'Aoede' })
+
+  assert({
+    given: 'podcast voice defaults, valid and invalid updates, and single/pair WAV sample requests',
+    should:
+      'expose female and male voice groups, persist valid host choices, serve WAV bytes, and report errors cleanly',
+    actual: [
+      before?.configured,
+      before?.voices,
+      before?.groups.female.length,
+      before?.groups.male.length,
+      [savedA.status, savedB.status, invalid.status],
+      after?.voices,
+      writes,
+      [femaleSample.status, femaleSample.headers.get('content-type'), (await femaleSample.arrayBuffer()).byteLength],
+      [maleSample.status, pairSample.status, badVoice.status, badBody.status],
+      [failedSample.status, (await failedSample.json()).message],
+      sampled,
+    ],
+    expected: [
+      true,
+      { A: 'Aoede', B: 'Zubenelgenubi' },
+      14,
+      16,
+      [200, 200, 400],
+      { A: 'Kore', B: 'Puck' },
+      [
+        ['podcast.voices.A', 'Kore'],
+        ['podcast.voices.B', 'Puck'],
+      ],
+      [200, 'audio/wav', wav.byteLength],
+      [200, 200, 400, 400],
+      [503, 'No Gemini API key.'],
+      [
+        { kind: 'voice', voice: 'Kore' },
+        { kind: 'voice', voice: 'Puck' },
+        { kind: 'pair', voices: { A: 'Kore', B: 'Puck' } },
+      ],
+    ],
   })
 })

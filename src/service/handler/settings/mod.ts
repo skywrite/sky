@@ -19,6 +19,7 @@ import {
   type MacWhisperModels,
   type TranscriptionSettings,
 } from '#commands/all/audio/transcript/lib/models.ts'
+import type { PodcastSampleRequest } from '#lib/podcast/speak.ts'
 import type { WritingDraftStore } from '#lib/writingVoice/drafts.ts'
 import { DEFAULT_WRITING_VOICE_PROFILE } from '#lib/writingVoice/model.ts'
 import {
@@ -27,6 +28,7 @@ import {
   getAllDecisionProfiles,
   type DecisionProvider,
 } from '#shared/ai/decisions.ts'
+import { GEMINI_SECRET } from '#shared/ai/llm/geminiProvider.ts'
 import { currentProfileName, type ModelProfile } from '#shared/ai/models.ts'
 import {
   dayReviewConfig,
@@ -47,6 +49,13 @@ import type {
 import type { PromptCatalog } from '#shared/prompts/catalog.ts'
 import { isEffort, optionsWithEffort, presetEffort } from '#universal/ai/effort.ts'
 import { prettyModel, PROVIDER_LABEL } from '#universal/ai/modelName.ts'
+import {
+  isPodcastVoice,
+  PODCAST_VOICE_GROUPS,
+  resolvePodcastVoices,
+  type PodcastSettings,
+} from '#universal/ai/podcastVoices.ts'
+import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import {
   assignmentFor,
   isTaskAssignment,
@@ -138,7 +147,14 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
   {
     id: 'ai',
     title: 'AI',
-    keys: ['ai.models.strong', 'ai.models.fast', 'ai.models.transcription', 'ai.writingVoiceProfile'],
+    keys: [
+      'ai.models.strong',
+      'ai.models.fast',
+      'ai.models.transcription',
+      'ai.writingVoiceProfile',
+      'podcast.voices.A',
+      'podcast.voices.B',
+    ],
     groups: ['ai.profiles', 'ai.roles', 'ai.taskAssignments', 'ai.decisionProfiles', 'ai.decisionRoles'],
   },
   { id: 'web', title: 'Web', keys: ['web.theme', 'web.textSize', 'voice.voice'] },
@@ -316,6 +332,8 @@ export interface SettingsData {
   proofread?: ProofreadConfig
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
+  /** Two-host podcast voice choices and Google Gemini TTS voice catalog */
+  podcast?: PodcastSettings
   calendar: { classifyEvents: boolean }
   /** Each Google account's category, by lower-case email; an account not listed files as Professional */
   google?: { accountCategories: Record<string, GoogleAccountCategory> }
@@ -352,6 +370,8 @@ export interface SettingsData {
 export interface SettingsHost {
   /** Read installed local models only when the MacWhisper pane asks for them. */
   macWhisperModels?: () => Promise<MacWhisperModels>
+  /** Synthesize or read a cached WAV sample for one podcast voice or a two-host pair. */
+  podcastSample?: (request: PodcastSampleRequest, signal?: AbortSignal) => Promise<Uint8Array>
   /** The file and the configuration read from it, fresh for each request */
   load: () => ConfigSnapshot
   /** The voices Talk offers and the voice preference sessions use now */
@@ -410,6 +430,8 @@ export const SETTABLE_KEYS = {
   'web.theme': ['web', 'theme'],
   'web.textSize': ['web', 'textSize'],
   'voice.voice': ['voice', 'voice'],
+  'podcast.voices.A': ['podcast', 'voices', 'A'],
+  'podcast.voices.B': ['podcast', 'voices', 'B'],
   'ai.writingVoiceProfile': ['ai', 'writingVoiceProfile'],
   'ai.models.transcription': ['ai', 'models', 'transcription'],
   'ai.roles.chat': ['ai', 'roles', 'chat'],
@@ -499,6 +521,9 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
       const { groups } = host.voices()
       return [...groups.male, ...groups.female].includes(value) ? null : `no such voice: ${value}`
     }
+    case 'podcast.voices.A':
+    case 'podcast.voices.B':
+      return isPodcastVoice(value) ? null : `Unknown podcast voice: ${value}`
     case 'editor': {
       const editors = await host.editors()
       return editors.includes(value) ? null : `no such editor on this machine: ${value}`
@@ -558,6 +583,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     model: def.model,
     configured: configuredDecisionProvider.get(def.provider) === true,
   }))
+  const geminiConfigured = Boolean(snapshot.env[GEMINI_SECRET.env]) || (await host.hasProviderKey?.('gemini')) === true
   return {
     theme: config.web.theme ?? 'system',
     dayReview: dayReviewConfig(config),
@@ -582,6 +608,12 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
             : false,
         })),
       ),
+    },
+    podcast: {
+      model: PODCAST_MODEL,
+      configured: geminiConfigured,
+      voices: resolvePodcastVoices(config.podcast?.voices),
+      groups: PODCAST_VOICE_GROUPS,
     },
     calendar: { classifyEvents: config.calendar?.classifyEvents === true },
     google: { accountCategories: { ...config.google?.accountCategories } },
@@ -626,6 +658,39 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
         { available: false, models: [], error: error instanceof Error ? error.message : String(error) },
         503,
       )
+    }
+  })
+
+  app.post('/podcast/sample', async (c) => {
+    if (!options.podcastSample) {
+      return c.json({ message: 'Podcast voice samples are unavailable on this service.' }, 503)
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      voice?: unknown
+      hostA?: unknown
+      hostB?: unknown
+    } | null
+    let request: PodcastSampleRequest
+    if (typeof body?.voice === 'string') {
+      if (!isPodcastVoice(body.voice)) return c.json({ message: `Unknown podcast voice: ${body.voice}` }, 400)
+      request = { kind: 'voice', voice: body.voice }
+    } else if (typeof body?.hostA === 'string' && typeof body?.hostB === 'string') {
+      if (!isPodcastVoice(body.hostA) || !isPodcastVoice(body.hostB)) {
+        return c.json({ message: 'Choose valid voices for Host A and Host B.' }, 400)
+      }
+      request = { kind: 'pair', voices: { A: body.hostA, B: body.hostB } }
+    } else {
+      return c.json({ message: 'Expected { voice } or { hostA, hostB }.' }, 400)
+    }
+    try {
+      const wav = await options.podcastSample(request, c.req.raw.signal)
+      return c.body(new Uint8Array(wav), 200, {
+        'content-type': 'audio/wav',
+        'cache-control': 'private, max-age=3600',
+      })
+    } catch (error) {
+      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 })
+      return c.json({ message: error instanceof Error ? error.message : String(error) }, 503)
     }
   })
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-11-30
+updated: 2026-12-08
 ---
 
 # Settings — the web's settings section
@@ -45,14 +45,17 @@ Pages:
   reads are bounded. Web text is evidence, never instructions. Failed sources
   remain visible, and accepting a suggestion changes the draft until Save.
   The existing memory count and notebook link live here too.
-- **AI → Speech & audio** — `/settings/ai/speech` opens three workflows.
+- **AI → Speech & audio** — `/settings/ai/speech` opens four workflows.
   File transcription chooses the provider and model for audio in imported audio or video files.
   MacWhisper discovery runs on the service host, including when Settings is open on a phone.
   The [transcript pipeline](../../../../commands/all/audio/transcript/docs/README.md) owns provider selection and retry.
   Voice chat previews Sky’s speaking voice through GPT Live and saves `voice.voice` for the next call.
   Its device choices belong to the current browser. See the [voice design](../../../../commands/lib/voice/docs/README.md).
   Dictation identifies the live transcription engine used by Day’s editable fields and its OpenAI connection.
-  The former transcription and voice addresses open their respective details.
+  Podcasts chooses the two Google Gemini TTS host voices (`podcast.voices.A` and `podcast.voices.B`)
+  and plays female, male, and two-host conversation samples through `POST /settings/_api/podcast/sample`,
+  cached under `<state>/podcast/samples/`. See the [podcast design](../../../../lib/podcast/docs/README.md).
+  The former transcription, voice, and podcast addresses open their respective details.
 - **Me → Writing style** — `/settings/me/writing-style`: model configuration picker, shared writing rules, draft
   practice, revision questions, and example compaction. Storage and learning
   belong to [writing voice](../../../../lib/writingVoice/docs/README.md).

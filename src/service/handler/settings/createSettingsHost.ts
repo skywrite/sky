@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { readdir } from 'node:fs/promises'
 import * as os from 'node:os'
+import * as path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { getMacWhisperModels } from '#commands/all/audio/transcript/lib/macwhisper.ts'
@@ -8,9 +9,13 @@ import { preferredVoice, VOICE_GROUPS } from '#commands/lib/voice/sessionConfig.
 import { DIR_AI_MEMORY, DIR_CODE } from '#config'
 import * as notebookConfig from '#config'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
+import { podcastSampleWav } from '#lib/podcast/sample.ts'
+import { speakSample } from '#lib/podcast/speak.ts'
 import { isCommandAvailable } from '#lib/sys/mod.ts'
 import { createWritingLessons } from '#lib/writingVoice/runtime.ts'
+import { logAIError } from '#shared/ai/errorLog.ts'
 import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
+import { GEMINI_SECRET } from '#shared/ai/llm/geminiProvider.ts'
 import { PROVIDER_KEYS, type ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
 import { KNOWN_PROVIDERS, PROFILES, ROLES } from '#shared/ai/models.ts'
 import { TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
@@ -55,6 +60,26 @@ export function createSettingsHost(): SettingsRoutesOptions {
   const connections = createConnectionsHost()
   return {
     macWhisperModels: getMacWhisperModels,
+    podcastSample: (request, signal) =>
+      podcastSampleWav(
+        request,
+        path.join(notebookConfig.DIR_STATE, 'podcast', 'samples'),
+        async (req) => {
+          if (!(await hasKey(connections.secrets, GEMINI_SECRET))) {
+            throw new Error(
+              'No Gemini API key. Add one under Settings › Connections › Gemini, then play the sample again.',
+            )
+          }
+          try {
+            return await speakSample(req)
+          } catch (error) {
+            const message = (error instanceof Error ? error.message : String(error)).replace(/[.\s]+$/, '')
+            await logAIError({ source: 'settings:podcast-sample', stage: 'sample', message })
+            throw new Error(`${message}.`)
+          }
+        },
+        signal,
+      ),
     load: () => ({
       path: SKY_CONFIG_PATH,
       home: os.homedir(),
