@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
+import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import type { MadeReportView } from '#lib/made/report.ts'
 
@@ -8,6 +9,8 @@ export interface MadeRoutesOptions {
   report: () => Promise<MadeReportView>
   /** A made thing's file on this Mac, by its position among the thing's files; null when there is none to show */
   file: (id: string, index: number) => Promise<string | null>
+  /** The made thing a tool call recorded, by its id; null when Sky has no record of one */
+  ofCall: (call: string) => Promise<string | null>
   /** A picture of a made PDF's first page, as a PNG on disk; null when there is none */
   preview: (id: string) => Promise<string | null>
   /** Show a made thing's file in the Finder; false when the file is gone */
@@ -16,7 +19,7 @@ export interface MadeRoutesOptions {
   dismiss: (id: string) => boolean
 }
 
-/** What the page shows in place: pictures and PDFs. Anything else a tool saved is opened from the Finder. */
+/** What the page shows or plays in place: pictures, PDFs and sound. Anything else a tool saved is opened from the Finder. */
 const CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -25,6 +28,8 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
 }
 
 export function madeContentType(file: string): string | undefined {
@@ -66,6 +71,21 @@ export function createMadeRoutes(options: MadeRoutesOptions): Hono {
     if (!file || !type) return c.json({ message: 'Sky has no file to show for this.' }, 404)
     try {
       if (!(await stat(file)).isFile()) return c.json({ message: 'That file is no longer where Sky saved it.' }, 404)
+      if (type.startsWith('audio/')) {
+        // Sound goes out in the byte ranges a player asks for: that is how it jumps to a part, and
+        // Safari plays nothing it cannot ask for that way.
+        const ranged = await serveStatic({ path: file })(c, async () => {})
+        if (ranged) {
+          ranged.headers.set('Content-Type', type)
+          ranged.headers.set(
+            'Content-Disposition',
+            `inline; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
+          )
+          ranged.headers.set('Accept-Ranges', 'bytes')
+          ranged.headers.set('Cache-Control', 'no-cache')
+          return ranged
+        }
+      }
       return c.body(await readFile(file), 200, {
         'content-type': type,
         'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
@@ -77,6 +97,13 @@ export function createMadeRoutes(options: MadeRoutesOptions): Hono {
         return c.json({ message: 'That file is no longer where Sky saved it.' }, 404)
       throw error
     }
+  })
+
+  // A chat knows what it made only by the tool call that made it: this leads from the call to the thing's file.
+  app.get('/call/:call', async (c) => {
+    const id = await options.ofCall(c.req.param('call'))
+    if (!id) return c.json({ message: 'Sky has no record of what that made.' }, 404)
+    return c.redirect(`/made/_api/file/${encodeURIComponent(id)}`, 302)
   })
 
   // A PDF is looked at as a picture of its first page: every browser shows a picture the same way.

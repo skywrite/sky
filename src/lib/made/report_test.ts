@@ -1,6 +1,6 @@
 import { assert, test } from '#test'
 import { MadeAttempts } from './attempts.ts'
-import { aboutOf, attemptView, dayLabel, type MadeFacts, placeOf, viewOf } from './report.ts'
+import { aboutOf, attemptView, dayLabel, type MadeFacts, placeOf, playLength, viewOf } from './report.ts'
 
 const facts = (present: string[] = []): MadeFacts => ({
   today: '2026-12-06',
@@ -192,5 +192,55 @@ test('a make in progress and a stopped one each say where they stand', () => {
     should: 'take the stopped try off the list, and refuse to dismiss what is not stopped',
     actual: [attempts.list('stopped').length, attempts.dismiss('call-1'), attempts.list('making').length],
     expected: [0, false, 1],
+  })
+})
+
+test('a podcast says how long it plays and where its parts start', () => {
+  const episode = '/Users/jane/Desktop/2026-12-06_091400_Week-49-in-review.m4a'
+  const view = viewOf(
+    {
+      id: 'p',
+      kind: 'podcast',
+      title: 'Week 49 in review',
+      action: 'created',
+      created: '2026-12-06 09:14',
+      paths: [episode],
+      seconds: 542.3,
+      parts: [
+        { title: 'The week in one line', start: 0 },
+        { title: 'What slipped', start: 330.5 },
+      ],
+    },
+    { ...facts([episode]), showable: (file) => file.endsWith('.m4a') },
+  )
+  assert({
+    given: 'a nine-minute episode in two parts, still on the Desktop',
+    should: 'say its length at a glance, give the seconds and the parts to the player, and offer the file',
+    actual: [view.detail, view.seconds, view.parts, view.shown],
+    expected: [
+      '9 min',
+      542.3,
+      [
+        { title: 'The week in one line', start: 0 },
+        { title: 'What slipped', start: 330.5 },
+      ],
+      [0],
+    ],
+  })
+  const pdf = viewOf(
+    { id: 'q', kind: 'pdf', title: 'Old report', action: 'created', created: '2026-11-02 10:00' },
+    facts(),
+  )
+  assert({
+    given: 'a thing that does not play',
+    should: 'have no length and no parts',
+    actual: [pdf.detail, pdf.seconds, pdf.parts],
+    expected: [null, null, []],
+  })
+  assert({
+    given: 'lengths under a minute, just under, and of minutes',
+    should: 'say seconds for the short ones and whole minutes after',
+    actual: [playLength(0.4), playLength(47), playLength(59.6), playLength(90), playLength(542.3)],
+    expected: ['1 s', '47 s', '1 min', '2 min', '9 min'],
   })
 })

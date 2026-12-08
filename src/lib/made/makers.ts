@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import type { MadeDraft, MadeKind, MadeRun, MadeSource } from './types.ts'
+import type { MadeDraft, MadeKind, MadePart, MadeRun, MadeSource } from './types.ts'
 
 type Fields = Record<string, unknown>
 
@@ -56,7 +56,20 @@ export function attemptOf(run: Pick<MadeRun, 'tool' | 'input'>): { kind: MadeKin
     const title = text(input.title)
     return title ? { kind: 'page', title } : null
   }
+  if (run.tool === 'ai_podcast') {
+    const title = text(input.title)
+    return title ? { kind: 'podcast', title } : null
+  }
   return null
+}
+
+/** The parts a recording says it has: each with a name and the second it starts at. */
+function partsOf(value: unknown): MadePart[] {
+  if (!Array.isArray(value)) return []
+  return value.map(fields).flatMap((part) => {
+    const title = text(part.title)
+    return title && typeof part.start === 'number' && part.start >= 0 ? [{ title, start: part.start }] : []
+  })
 }
 
 /** What a finished run made, from its own result. A run that made nothing gives none. */
@@ -99,6 +112,24 @@ export function madeBy(run: Pick<MadeRun, 'tool' | 'input' | 'output'>): MadeDra
         ...(text(output.artifact) ? { note: text(output.artifact) } : {}),
         ...(refs.length > 0 ? { from: refs.map((label) => ({ label })) } : {}),
         ...(paths.length > 1 ? { detail: `${paths.length} images` } : {}),
+      },
+    ]
+  }
+
+  if (run.tool === 'ai_podcast') {
+    const file = text(output.path)
+    if (!file) return []
+    const seconds = typeof output.seconds === 'number' && output.seconds > 0 ? output.seconds : undefined
+    const parts = partsOf(output.parts)
+    return [
+      {
+        kind: 'podcast',
+        title: text(output.title) || text(input.title) || fileTitle(file),
+        action: 'created',
+        paths: [file],
+        ...(seconds ? { seconds } : {}),
+        // One part is the whole episode: there is nothing to jump between.
+        ...(parts.length > 1 ? { parts } : {}),
       },
     ]
   }

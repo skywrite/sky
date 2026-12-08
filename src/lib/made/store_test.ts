@@ -70,3 +70,40 @@ test('a store with no folder yet holds nothing, and a title of symbols still get
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a podcast record keeps its length and its parts', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-made-store-'))
+  try {
+    const store = new MadeStore(path.join(root, 'made'), () => '2026-12-06_091400')
+    await store.add({
+      kind: 'podcast',
+      title: 'Week 49 in review',
+      action: 'created',
+      created: '2026-12-06 09:14',
+      at: 1,
+      paths: ['/Users/jane/Desktop/2026-12-06_091400_Week-49-in-review.m4a'],
+      seconds: 542.3,
+      parts: [
+        { title: 'The week in one line', start: 0 },
+        { title: 'What slipped', start: 330.5 },
+      ],
+      tool: 'ai_podcast',
+    })
+    const [read] = await new MadeStore(path.join(root, 'made')).list()
+    assert({
+      given: 'a podcast record read back by another reader',
+      should: 'still be a podcast with its seconds and its parts',
+      actual: [read?.kind, read?.seconds, read?.parts],
+      expected: [
+        'podcast',
+        542.3,
+        [
+          { title: 'The week in one line', start: 0 },
+          { title: 'What slipped', start: 330.5 },
+        ],
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -205,6 +205,15 @@ export function createMadeHost(
       const file = (await entryOf(id))?.paths?.[index]
       return file && madeContentType(file) && (await isFile(file)) ? file : null
     },
+    async ofCall(call) {
+      const find = () =>
+        merged.find((entry) => [entry, ...(entry.history ?? [])].some((made) => made.call === call))?.id
+      if (find()) return find()!
+      // The thing may have been made since the last reading: read again, afresh.
+      kept = null
+      await report()
+      return find() ?? null
+    },
     async preview(id) {
       const pdf = (await entryOf(id))?.paths?.find((file) => path.extname(file).toLowerCase() === '.pdf')
       return pdf && (await isFile(pdf)) ? firstPage(pdf) : null

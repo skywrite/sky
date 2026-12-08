@@ -14,13 +14,14 @@ function newestFirst(a: MadeEntry, b: MadeEntry): number {
 
 /**
  * What makes two makes the same thing. A Google file or a Notion page is its address: every mission
- * that touched it is one line with a history. A PDF made again in the same chat under the same title
- * is a revision of the first, since the tool never replaces a file and numbers the next one.
+ * that touched it is one line with a history. A PDF or a podcast made again in the same chat under
+ * the same title is a revision of the first, since the tool never replaces a file and numbers the
+ * next one.
  */
 function sameThing(entry: MadeEntry): string | null {
   if (entry.url) return `url ${entry.url}`
-  if (entry.kind === 'pdf' && entry.thread)
-    return `pdf ${entry.thread} ${entry.title.replace(/[ -]\d+$/, '').toLowerCase()}`
+  if ((entry.kind === 'pdf' || entry.kind === 'podcast') && entry.thread)
+    return `${entry.kind} ${entry.thread} ${entry.title.replace(/[ -]\d+$/, '').toLowerCase()}`
   return null
 }
 

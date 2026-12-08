@@ -10,7 +10,7 @@ const Source = z.object({ label: z.string(), url: z.string().optional() })
 const StoredRecord = z.object({
   schema: z.literal(1),
   id: z.string(),
-  kind: z.enum(['document', 'spreadsheet', 'slides', 'pdf', 'image', 'page', 'file']),
+  kind: z.enum(['document', 'spreadsheet', 'slides', 'pdf', 'image', 'podcast', 'page', 'file']),
   title: z.string(),
   action: z.enum(['created', 'updated']),
   created: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/),
@@ -23,6 +23,8 @@ const StoredRecord = z.object({
   note: z.string().optional(),
   from: z.array(Source).optional(),
   detail: z.string().optional(),
+  seconds: z.number().optional(),
+  parts: z.array(z.object({ title: z.string(), start: z.number() })).optional(),
   tool: z.string(),
 })
 

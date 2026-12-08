@@ -191,13 +191,14 @@ test('a Notion page and table are made things at their address', () => {
 test('only a tool that always makes something shows while it runs', () => {
   assert({
     given: 'runs of each maker as they start',
-    should: 'name the PDF, the image and the page, and wait on a draft and on a Google mission',
+    should: 'name the PDF, the image, the page and the podcast, and wait on a draft and on a Google mission',
     actual: [
       attemptOf({ tool: 'markdown_pdf', input: { file: '/tmp/atlas-kickoff-recap.md' } }),
       attemptOf({ tool: 'markdown_pdf', input: { file: '/tmp/a.md', draft: true } }),
       attemptOf({ tool: 'ai_image', input: { prompt: 'A lighthouse at dawn' } }),
       attemptOf({ tool: 'notion_new', input: { title: 'Onboarding checklist' } }),
       attemptOf({ tool: 'google_agent', input: { mission: 'Build a deck' } }),
+      attemptOf({ tool: 'ai_podcast', input: { title: 'Week 49 in review', script: 'A: Hello.' } }),
     ],
     expected: [
       { kind: 'pdf', title: 'atlas kickoff recap' },
@@ -205,6 +206,7 @@ test('only a tool that always makes something shows while it runs', () => {
       { kind: 'image', title: 'A lighthouse at dawn' },
       { kind: 'page', title: 'Onboarding checklist' },
       null,
+      { kind: 'podcast', title: 'Week 49 in review' },
     ],
   })
 })
@@ -222,5 +224,70 @@ test('titles are cut at a word and kinds read from an address', () => {
       googleKind(undefined, 'https://drive.google.com/file/d/a/view'),
     ],
     expected: ['one two three four…', 'Atlas board one pager', 'document', 'spreadsheet', 'slides', 'file'],
+  })
+})
+
+test('a recorded podcast is a made thing with its length and the parts it can jump to', () => {
+  const output = {
+    success: true,
+    path: '/Users/jane/Desktop/2026-12-06_091400_Week-49-in-review.m4a',
+    title: 'Week 49 in review',
+    seconds: 542.3,
+    length: '9 min 2 s',
+    parts: [
+      { title: 'The week in one line', start: 0 },
+      { title: 'What slipped', start: 330.5 },
+      { title: '', start: 400 },
+      { title: 'No start' },
+    ],
+  }
+  assert({
+    given: 'a finished episode in parts, two of them not whole',
+    should: 'give one podcast with its file, its length and only the parts that have a name and a start',
+    actual: madeBy({ tool: 'ai_podcast', input: { title: 'Week 49 in review', script: 'A: Hello.' }, output }),
+    expected: [
+      {
+        kind: 'podcast',
+        title: 'Week 49 in review',
+        action: 'created',
+        paths: ['/Users/jane/Desktop/2026-12-06_091400_Week-49-in-review.m4a'],
+        seconds: 542.3,
+        parts: [
+          { title: 'The week in one line', start: 0 },
+          { title: 'What slipped', start: 330.5 },
+        ],
+      },
+    ],
+  })
+  assert({
+    given: 'an episode recorded as one piece, with its title only in what was asked',
+    should: 'take that title and list no parts',
+    actual: madeBy({
+      tool: 'ai_podcast',
+      input: { title: 'Atlas kickoff recap' },
+      output: { success: true, path: '/Users/jane/Desktop/atlas.wav', seconds: 47, parts: [] },
+    }),
+    expected: [
+      {
+        kind: 'podcast',
+        title: 'Atlas kickoff recap',
+        action: 'created',
+        paths: ['/Users/jane/Desktop/atlas.wav'],
+        seconds: 47,
+      },
+    ],
+  })
+  assert({
+    given: 'a recording that failed, and one that names no file',
+    should: 'make nothing of either',
+    actual: [
+      madeBy({
+        tool: 'ai_podcast',
+        input: { title: 'Atlas' },
+        output: { success: false, error: 'No Gemini API key.' },
+      }),
+      madeBy({ tool: 'ai_podcast', input: { title: 'Atlas' }, output: { success: true } }),
+    ],
+    expected: [[], []],
   })
 })

@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { MadeAttempt } from './attempts.ts'
-import type { MadeEntry } from './types.ts'
+import type { MadeEntry, MadePart } from './types.ts'
 
 /** An earlier time Sky made or changed the same thing. */
 export interface MadeTouchView {
@@ -36,6 +36,10 @@ export interface MadeItemView {
   from: Array<{ label: string; href: string | null }>
   about: string[]
   history: MadeTouchView[]
+  /** How long it plays, in seconds; null for a thing that does not play */
+  seconds: number | null
+  /** The parts of something that plays, each with the second it starts at */
+  parts: MadePart[]
 }
 
 export interface MadeAttemptView {
@@ -93,6 +97,11 @@ export function placeOf(file: string, places: { home: string; attachmentsRoot?: 
   return dir.startsWith(places.home + path.sep) ? `~${dir.slice(places.home.length)}` : dir
 }
 
+/** How long something plays, as a person says it at a glance: "45 s", "9 min". */
+export function playLength(seconds: number): string {
+  return seconds < 59.5 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`
+}
+
 const dayOf = (created: string) => created.slice(0, 10)
 const timeOf = (created: string) => created.slice(11, 16)
 
@@ -105,7 +114,7 @@ export function viewOf(entry: MadeEntry, facts: MadeFacts): MadeItemView {
     id: entry.id,
     kind: entry.kind,
     title: entry.title,
-    detail: entry.detail ?? null,
+    detail: entry.detail ?? (entry.seconds ? playLength(entry.seconds) : null),
     created: entry.created,
     day: dayOf(entry.created),
     dayLabel: dayLabel(dayOf(entry.created), facts.today),
@@ -127,6 +136,8 @@ export function viewOf(entry: MadeEntry, facts: MadeFacts): MadeItemView {
       action: touch.action,
       ask: touch.ask ?? touch.brief ?? null,
     })),
+    seconds: entry.seconds ?? null,
+    parts: entry.parts ?? [],
   }
 }
 

@@ -150,3 +150,44 @@ test('a PDF made again in the same chat is a revision; one from another chat is 
     ],
   })
 })
+
+test('a podcast made again in the same chat is a revision of the first', () => {
+  const merged = mergeMade(
+    [
+      record({
+        id: 'a',
+        kind: 'podcast',
+        title: 'Week 49 in review',
+        created: '2026-12-06 09:14',
+        at: 1,
+        thread: 't1',
+      }),
+      record({
+        id: 'b',
+        kind: 'podcast',
+        title: 'Week 49 in review',
+        created: '2026-12-06 09:40',
+        at: 2,
+        thread: 't1',
+      }),
+      record({
+        id: 'c',
+        kind: 'podcast',
+        title: 'Atlas kickoff recap',
+        created: '2026-12-06 09:50',
+        at: 3,
+        thread: 't1',
+      }),
+    ],
+    [],
+  )
+  assert({
+    given: 'one episode recorded twice in a chat, and another episode from the same chat',
+    should: 'fold the first recording under the second and list the other on its own',
+    actual: merged.map((entry) => [entry.id, (entry.history ?? []).map((touch) => touch.id)]),
+    expected: [
+      ['c', []],
+      ['b', ['a']],
+    ],
+  })
+})

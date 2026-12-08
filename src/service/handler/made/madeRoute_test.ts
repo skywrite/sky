@@ -222,3 +222,67 @@ test('Sky Made — a picture tidied off the Desktop is found with its day, where
     await f.dispose()
   }
 })
+
+test('Sky Made — a podcast is sent in the ranges a player asks for', async () => {
+  const f = await madeFixture(async ({ desktop, store }) => {
+    const episode = path.join(desktop, '2026-12-06_091400_Week-49-in-review.m4a')
+    await writeFile(episode, '0123456789')
+    await store.add({
+      kind: 'podcast',
+      title: 'Week 49 in review',
+      action: 'created',
+      created: '2026-12-06 09:14',
+      at: 2,
+      thread: 'thread-2',
+      call: 'call-2',
+      paths: [episode],
+      seconds: 542.3,
+      parts: [
+        { title: 'The week in one line', start: 0 },
+        { title: 'What slipped', start: 330.5 },
+      ],
+      tool: 'ai_podcast',
+    })
+  })
+  try {
+    const report = (await (await f.get('/list')).json()) as MadeReportView
+    const podcast = report.items.find((item) => item.kind === 'podcast')!
+    assert({
+      given: 'a recorded episode among what Sky has made',
+      should: 'list it with its length, its parts and a file the page can play',
+      actual: [podcast.title, podcast.detail, podcast.seconds, podcast.parts.length, podcast.shown],
+      expected: ['Week 49 in review', '9 min', 542.3, 2, [0]],
+    })
+
+    const url = `http://localhost/made/_api/file/${encodeURIComponent(podcast.id)}`
+    const whole = await f.app.request(url)
+    assert({
+      given: 'a request for the whole episode',
+      should: 'send it as sound and say ranges are welcome',
+      actual: [whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), await whole.text()],
+      expected: [200, 'audio/mp4', 'bytes', '0123456789'],
+    })
+    const byCall = await f.app.request('http://localhost/made/_api/call/call-2', { redirect: 'manual' })
+    const noCall = await f.get('/call/no-such-call')
+    assert({
+      given: 'a chat asking for what one of its tool calls made, and for a call that made nothing',
+      should: 'lead the first to the episode and answer the second with a plain 404',
+      actual: [byCall.status, byCall.headers.get('location') === new URL(url).pathname, noCall.status],
+      expected: [302, true, 404],
+    })
+    const middle = await f.app.request(url, { headers: { range: 'bytes=2-5' } })
+    assert({
+      given: 'a request for four bytes from the middle, as a player jumping to a part makes',
+      should: 'send only those bytes and say where they sit in the whole',
+      actual: [
+        middle.status,
+        middle.headers.get('content-range'),
+        middle.headers.get('content-type'),
+        await middle.text(),
+      ],
+      expected: [206, 'bytes 2-5/10', 'audio/mp4', '2345'],
+    })
+  } finally {
+    await f.dispose()
+  }
+})

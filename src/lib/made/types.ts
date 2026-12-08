@@ -1,10 +1,16 @@
 /** The kinds of thing Sky makes. `file` is a Google file whose kind is not known. */
-export type MadeKind = 'document' | 'spreadsheet' | 'slides' | 'pdf' | 'image' | 'page' | 'file'
+export type MadeKind = 'document' | 'spreadsheet' | 'slides' | 'pdf' | 'image' | 'podcast' | 'page' | 'file'
 
 /** Something a thing was made from: a file Sky read, a reference image. */
 export interface MadeSource {
   label: string
   url?: string
+}
+
+/** A named stretch of something that plays, and the second it starts at. */
+export interface MadePart {
+  title: string
+  start: number
 }
 
 /** What a finished tool run says it made, before Sky adds when, where and who asked. */
@@ -22,6 +28,10 @@ export interface MadeDraft {
   from?: MadeSource[]
   /** What else is known: "3 images", "table" */
   detail?: string
+  /** How long it plays, in seconds */
+  seconds?: number
+  /** The parts of something that plays, in order */
+  parts?: MadePart[]
 }
 
 /**
@@ -66,6 +76,8 @@ export interface MadeEntry {
   note?: string
   from?: MadeSource[]
   detail?: string
+  seconds?: number
+  parts?: MadePart[]
   /** Earlier makes of the same thing, newest first */
   history?: MadeEntry[]
 }
