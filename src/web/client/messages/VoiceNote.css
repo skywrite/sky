@@ -1,0 +1,63 @@
+/* A voice note in a conversation: one round button that plays it through the app's player. */
+.sky-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 2px 0 8px;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-voice-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sky-s2);
+  color: var(--sky-text);
+  cursor: pointer;
+}
+
+.sky-voice-play svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* On the owner's own message the button sits on a tint, so it takes the page's own colour. */
+.sky-conv-bubble .sky-voice-play {
+  background: var(--sky-bg);
+}
+
+.sky-voice-play:hover {
+  background: var(--sky-hover);
+}
+
+/* Playing, it wears the docked player's colour: the two are one control. */
+.sky-voice-play[data-on='true'] {
+  background: var(--sky-workstream-violet-accent);
+  color: #ffffff;
+}
+
+[data-mantine-color-scheme='dark'] .sky-voice-play[data-on='true'] {
+  color: #1d1530;
+}
+
+.sky-voice-play:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-voice-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-voice-trouble {
+  flex-basis: 100%;
+  color: var(--sky-action-danger);
+}

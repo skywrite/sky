@@ -21,6 +21,7 @@ import { type Dragged, DropOverlay, type ImportJob, type MeetingImport, useFileD
 import { journalHref } from '../journal/journalRoutes.ts'
 import { useJournal } from '../journal/useJournal.ts'
 import { meetingHref } from '../meetings/meetingPage.tsx'
+import { messageHref } from '../messages/messageRoute.ts'
 import { FormatIcon } from '../notes/FormatIcon.tsx'
 import { NEW_NOTE, noteHref, noteHrefOf } from '../notes/noteRoute.ts'
 import { useRail } from '../shell/rail.ts'
@@ -1357,7 +1358,7 @@ function MessageLine({
       {...drop.handlers}
     >
       <DocLine when={message.when} tag={mediumLabel(message.medium)}>
-        <a className="sky-message-title" href={fileHref(message.path)}>
+        <a className="sky-message-title" href={messageHref(message.path) ?? fileHref(message.path)}>
           {message.title}
         </a>
         {(message.from || message.to) && (

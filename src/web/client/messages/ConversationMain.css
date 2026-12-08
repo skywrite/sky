@@ -1,0 +1,403 @@
+/*
+ * A conversation's page. It sits on the app's own pieces: the header is the
+ * meeting page's, the column beside it is that page's Details column, and a
+ * message of the owner's is drawn the way the chat page draws theirs. What is
+ * its own is a section per day and the messages inside it.
+ */
+.sky-conv {
+  --conv-gutter: 62px;
+}
+
+.sky-conv a,
+.sky-conv-rail a {
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-conv a:hover,
+.sky-conv-rail a:hover {
+  text-decoration: underline;
+}
+
+/* --- the header: who, and on what ------------------------------------------------------- */
+
+.sky-doc > .sky-conv-header {
+  margin-bottom: 0;
+}
+
+.sky-conv-face {
+  position: relative;
+  flex: none;
+}
+
+.sky-conv-face .sky-people-avatar[data-kind='org'] {
+  border-radius: 22px;
+  font-size: 34px;
+  font-weight: 500;
+}
+
+/* The app it happened in, set into the corner of the face. */
+.sky-conv-badge {
+  position: absolute;
+  right: -7px;
+  bottom: -5px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--sky-bg);
+  display: grid;
+  place-items: center;
+}
+
+.sky-conv-badge .sky-nr-icon,
+.sky-conv-badge .sky-nr-icon > svg {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+}
+
+/* --- a day of the conversation ---------------------------------------------------------- */
+
+.sky-conv-day {
+  padding: 30px 0 14px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+/* The last day of several is given the column's height, so a page opened on it can start at its heading. */
+.sky-conv-scroll {
+  container-type: size;
+}
+
+.sky-conv[data-days='several'] > .sky-conv-day:last-child {
+  min-height: calc(100cqh - 96px);
+}
+
+/* The header's own rule is the only line before the first day. */
+.sky-conv-header + .sky-conv-day {
+  border-top: 0;
+}
+
+.sky-conv-day-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 8px;
+}
+
+.sky-conv-day-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.sky-conv-day-head h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.sky-conv .sky-conv-day-head h2 a {
+  color: var(--sky-text);
+}
+
+.sky-conv-day-head p {
+  margin: 3px 0 0;
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+
+.sky-conv a.sky-conv-day-file {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.sky-conv-thread {
+  font-size: calc(18px * var(--sky-doc-scale, 1));
+  line-height: 1.6;
+}
+
+/* What the file holds besides its messages: a note of its own, kept above them. */
+.sky-conv-lead {
+  margin: 18px 0 0 var(--conv-gutter);
+  max-width: 68ch;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* A message whose heading carries another date than the day it is filed under. */
+.sky-conv-date {
+  margin: 26px 0 0 var(--conv-gutter);
+  font-size: 14px;
+  color: var(--sky-dim);
+}
+
+.sky-conv-turn {
+  margin-top: 22px;
+}
+
+.sky-conv-who {
+  margin: 0 0 2px var(--conv-gutter);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-conv .sky-conv-who a {
+  color: var(--sky-text);
+}
+
+.sky-conv-msg {
+  display: grid;
+  grid-template-columns: var(--conv-gutter) minmax(0, 1fr);
+  align-items: start;
+}
+
+.sky-conv-msg + .sky-conv-msg {
+  margin-top: 9px;
+}
+
+/* The minute, down the left edge the way the day page sets a time beside each row. */
+.sky-conv-msg > time {
+  padding-top: 5px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-conv-said {
+  min-width: 0;
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+
+/* The owner's own messages: on the right, with the minute beside them. */
+.sky-conv-turn[data-side='mine'] .sky-conv-msg {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+.sky-conv-turn[data-side='mine'] .sky-conv-msg > time {
+  padding-top: 17px;
+}
+
+.sky-conv-bubble {
+  min-width: 0;
+  max-width: min(72%, 62ch);
+  padding: 12px 19px;
+  border-radius: 18px 18px 6px 18px;
+  background: var(--sky-accent-soft);
+  overflow-wrap: anywhere;
+}
+
+.sky-conv-words p,
+.sky-conv-words ul,
+.sky-conv-words ol,
+.sky-conv-words blockquote,
+.sky-conv-words pre {
+  margin: 0 0 0.62em;
+}
+
+.sky-conv-words ul,
+.sky-conv-words ol {
+  padding-left: 1.3em;
+}
+
+.sky-conv-words li {
+  margin: 2px 0;
+}
+
+.sky-conv-words blockquote {
+  padding-left: 14px;
+  border-left: 3px solid var(--sky-border-soft);
+  color: var(--sky-text-2);
+}
+
+.sky-conv-words pre {
+  padding: 12px 16px;
+  border-radius: 11px;
+  background: var(--sky-s2);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.82em;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.sky-conv-words code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--sky-s2);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.86em;
+}
+
+.sky-conv-words pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.sky-conv-bubble .sky-conv-words pre,
+.sky-conv-bubble .sky-conv-words code {
+  background: var(--sky-bg);
+}
+
+.sky-conv-words h1,
+.sky-conv-words h2,
+.sky-conv-words h3,
+.sky-conv-words h4 {
+  margin: 0.8em 0 0.4em;
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.sky-conv-words img {
+  display: block;
+  max-width: min(100%, 360px);
+  height: auto;
+  border-radius: 14px;
+}
+
+.sky-conv-words table {
+  display: block;
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.89em;
+  overflow-x: auto;
+}
+
+.sky-conv-words th,
+.sky-conv-words td {
+  padding: 6px 14px 6px 0;
+  border-bottom: 1px solid var(--sky-border-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sky-conv-words > :first-child {
+  margin-top: 0;
+}
+
+.sky-conv-words > :last-child {
+  margin-bottom: 0;
+}
+
+/* A long voice note opens on its first lines; the rest is one click away. */
+.sky-conv-clamp[data-clamped='true'] {
+  max-height: 8.6em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 58%, transparent);
+  mask-image: linear-gradient(#000 58%, transparent);
+}
+
+.sky-conv-more {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--sky-accent);
+  cursor: pointer;
+}
+
+.sky-conv-more:hover {
+  text-decoration: underline;
+}
+
+.sky-conv-more:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-conv-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px;
+  font-size: 14.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-conv-voice svg {
+  flex: none;
+  color: var(--sky-dim);
+}
+
+/* While a voice note plays, the column runs longer, so its last lines scroll clear of the docked player. */
+.sky-workspace:has(.sky-player) .sky-conv {
+  padding-bottom: 150px;
+}
+
+/* --- the Details column ----------------------------------------------------------------- */
+
+.sky-conv-rail .sky-conv-where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-conv-where .sky-nr-icon {
+  margin: 0;
+}
+
+.sky-conv-rail .sky-conv-days a {
+  color: var(--sky-text);
+}
+
+.sky-conv-rail .sky-conv-days a[data-current='true'] {
+  color: var(--sky-accent);
+}
+
+.sky-conv-rail .sky-conv-files li {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.sky-conv-rail .sky-conv-files a {
+  color: var(--sky-text);
+}
+
+.sky-conv-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.sky-conv-tags span {
+  font-size: 12px;
+  background: var(--sky-side);
+  padding: 3px 8px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+
+/* --- a phone ---------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .sky-conv {
+    --conv-gutter: 48px;
+  }
+
+  .sky-conv-header h1 {
+    font-size: 30px;
+  }
+
+  .sky-conv-day-head {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sky-conv-bubble {
+    max-width: 82%;
+  }
+}

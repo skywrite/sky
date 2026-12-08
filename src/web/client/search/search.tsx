@@ -24,6 +24,7 @@ import { type ExplorerDoc, fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { LinkIcon } from '../links/linkIcon.tsx'
 import { meetingHref } from '../meetings/meetingPage.tsx'
+import { messageHref } from '../messages/messageRoute.ts'
 
 const LABELS: Record<SearchKind, string> = {
   person: 'Person',
@@ -340,7 +341,11 @@ function Preview({
               <p>Related records could not load.</p>
             ) : (
               current.backlinks?.map((link) => (
-                <a key={link.path} href={meetingHref(link.path) ?? fileHref(link.path)} className="sky-search-related">
+                <a
+                  key={link.path}
+                  href={meetingHref(link.path) ?? messageHref(link.path) ?? fileHref(link.path)}
+                  className="sky-search-related"
+                >
                   <span>
                     {link.label}
                     <small>{link.date}</small>

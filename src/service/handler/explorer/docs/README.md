@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-10-31
+updated: 2026-12-08
 ---
 
 # Explorer — the notebook's files as pages
@@ -53,6 +53,17 @@ files it holds, one row per entry; `/explorer` itself lists the roots.
   and its Time/Date and Attendees sections not drawn twice. The explorer
   is not involved: `/explorer/<path>` shows the same file as written, and
   the page's Edit opens it there with the editor on (`?edit`).
+- `conversation.ts` — the view behind a conversation's page, `/<day>/messages/<slug>`.
+  `GET /explorer/_api/conversation?day=&slug=` (or `?path=`) answers a message file as
+  messages: who wrote each, at what minute, whether the owner did, and the body as safe HTML.
+  A Slack or email thread filed over several days comes back whole, oldest day first;
+  a messenger chat comes back as its one day, with the days around it as links.
+  `messageHref(path)` is the page's address, used by the day page and by search.
+  `conversationSound.ts` sends a voice note's recording in a form a browser plays. See
+  `2026-12-08-a-conversation-has-a-page.md`.
+- `web/client/messages/` — that page: the meeting page's header and Details column, a
+  section per day, the owner's messages set to the right. The explorer is not involved:
+  `/explorer/<path>` shows each day's file as written, and Edit opens it there.
 - `web/client/frontmatter/` — the identity line under the title and
   the rail beside the document: tags, links, what links here, files,
   the outline, the raw YAML behind a switch. The rail's Files section

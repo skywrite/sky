@@ -3,6 +3,7 @@ import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { messageHref } from '../explorer/conversation.ts'
 import { meetingHref } from '../explorer/meeting.ts'
 import { explorerHref } from '../explorer/mod.ts'
 import { docDate, docTitle } from '../home/docMeta.ts'
@@ -139,7 +140,9 @@ function buildEntry(doc: Document, absolute: string, base: string, fallback: Sea
     .replace(/\s+/g, ' ')
     .trim()
   built.day = kind === 'day' && date !== undefined
-  built.ownHref = built.day ? `/${date}` : (meetingHref(relativePath) ?? explorerHref(relativePath))
+  built.ownHref = built.day
+    ? `/${date}`
+    : (meetingHref(relativePath) ?? messageHref(relativePath) ?? explorerHref(relativePath))
   built.entry = {
     absolute,
     result: {

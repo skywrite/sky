@@ -18,7 +18,8 @@ export function PlayerBar() {
   const length = duration || track.seconds || 0
   const at = Math.min(time, length || time)
   const part = track.parts[partAt(track.parts, at)]
-  const where = track.id ? madeHref(track.id) : track.calls[0] ? madeCallHref(track.calls[0]) : madeHref()
+  const where =
+    track.href ?? (track.id ? madeHref(track.id) : track.calls[0] ? madeCallHref(track.calls[0]) : madeHref())
   const played = length > 0 ? `${Math.min(100, (at / length) * 100)}%` : '0%'
   return (
     <div className="sky-player" role="group" aria-label="Now playing">
@@ -30,14 +31,14 @@ export function PlayerBar() {
       >
         <PlayGlyph playing={player.playing} />
       </button>
-      <a className="sky-player-text" href={where} title="Show it in Sky Made">
+      <a className="sky-player-text" href={where} title={track.href ? 'Show where it is' : 'Show it in Sky Made'}>
         <span className="sky-player-title">{track.title}</span>
         <span
           className="sky-player-part"
           data-trouble={player.trouble !== ''}
           role={player.trouble ? 'alert' : undefined}
         >
-          {player.trouble || part?.title || 'Podcast'}
+          {player.trouble || part?.title || track.note || 'Podcast'}
         </span>
       </a>
       <input

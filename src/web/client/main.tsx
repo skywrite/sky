@@ -43,6 +43,8 @@ import { PlayerProvider } from './made/PlayerProvider.tsx'
 import { SidebarMade } from './made/SidebarMade.tsx'
 import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
+import { ConversationMain } from './messages/ConversationMain.tsx'
+import { messageRouteOf } from './messages/messageRoute.ts'
 import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
 import { OutboxMain } from './outbox/outbox.tsx'
@@ -195,6 +197,8 @@ function Canvas() {
   const journalRoute = journalRouteOf(path)
   // /<ymd>/meetings/<slug> is a meeting's page, under its day.
   const meetingRoute = meetingRouteOf(path)
+  // /<ymd>/messages/<slug> is a conversation's page, under its day.
+  const messageRoute = messageRouteOf(path)
   // /<ymd>/notes/<name> is a note written on the day, /<ymd>/notes/new a blank one.
   const noteRoute = noteRouteOf(path)
   const isAudition = path === '/voice/audition'
@@ -348,6 +352,7 @@ function Canvas() {
     !isWeek &&
     filesRoute === null &&
     meetingRoute === null &&
+    messageRoute === null &&
     noteRoute === null &&
     journalRoute === null &&
     explorerFile === null
@@ -363,6 +368,7 @@ function Canvas() {
       settingsSection === 'prompts' ||
       journalRoute ||
       meetingRoute ||
+      messageRoute ||
       noteRoute ||
       onDayPage ||
       isWeek ||
@@ -423,6 +429,8 @@ function Canvas() {
     journalRoute?.topic,
     meetingRoute?.ymd,
     meetingRoute?.slug,
+    messageRoute?.ymd,
+    messageRoute?.slug,
     noteRoute?.ymd,
     noteRoute?.slug,
     isWeek,
@@ -440,8 +448,10 @@ function Canvas() {
     isResponseScore ||
     filesRoute !== null ||
     meetingRoute !== null ||
+    messageRoute !== null ||
     noteRoute !== null
-  const activeDayYmd = journalRoute?.day ?? filesRoute?.ymd ?? meetingRoute?.ymd ?? noteRoute?.ymd ?? dayYmd
+  const activeDayYmd =
+    journalRoute?.day ?? filesRoute?.ymd ?? meetingRoute?.ymd ?? messageRoute?.ymd ?? noteRoute?.ymd ?? dayYmd
   // Another day keeps its own meeting imports too, so each meeting's row can show its import.
   const dayImports = importRows.filter((job) =>
     isAttachmentNote(job.readback.source, job.fields?.kind) || job.readback.source === 'imessage-audio'
@@ -578,6 +588,7 @@ function Canvas() {
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
       meetingRouteOf(url.pathname) === null &&
+      messageRouteOf(url.pathname) === null &&
       noteRouteOf(url.pathname) === null &&
       journalRouteOf(url.pathname) === null
     )
@@ -742,6 +753,8 @@ function Canvas() {
           <NoteMain ymd={noteRoute.ymd} slug={noteRoute.slug} go={navigate} />
         ) : meetingRoute ? (
           <MeetingMain ymd={meetingRoute.ymd} slug={meetingRoute.slug} go={navigate} removal={removal} />
+        ) : messageRoute ? (
+          <ConversationMain ymd={messageRoute.ymd} slug={messageRoute.slug} go={navigate} />
         ) : filesRoute ? (
           <DayFilesMain
             ymd={filesRoute.ymd}

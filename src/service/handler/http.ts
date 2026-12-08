@@ -1013,6 +1013,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/meetings/:slug', (c) => {
     return c.html(renderAppHtml('sky'))
   })
+  // A conversation's page — /2026-08-27/messages/<slug>. Its data comes from /explorer/_api/conversation?day=&slug=.
+  app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/messages/:slug', (c) => {
+    return c.html(renderAppHtml('sky'))
+  })
   // A note written on the day — /2026-08-27/notes/<name>, or /notes/new for a blank one. Its data
   // lives under /day/:ymd/notes and the document API.
   app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/notes/:slug', (c) => {

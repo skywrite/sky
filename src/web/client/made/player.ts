@@ -1,9 +1,13 @@
 import { createContext } from 'react'
 import { callFileHref, fileHref, type MadeItem, type MadePart } from './items.ts'
 
-/** Something the player plays: a podcast Sky made. */
+/** Something the player plays: a podcast Sky made, or a voice note in a saved conversation. */
 export interface PlayerTrack {
   title: string
+  /** A line under the title while no part is playing; a podcast is called one unless this says otherwise */
+  note?: string
+  /** The page it belongs to; a made thing is found in Sky Made without this */
+  href?: string
   /** Where its sound is served from */
   src: string
   /** Its length as Sky recorded it, shown until the sound itself says */
