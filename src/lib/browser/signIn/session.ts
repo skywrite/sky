@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { secureOrigin, type LoginValues } from '#lib/credentials/login.ts'
 import { readProfileEvidence } from '#lib/linkedin/evidence.ts'
 import { captureLinkedInSignIn } from '#lib/linkedin/login.ts'
+import { readSocialProfileEvidence, type DirectSocialNetwork } from '#lib/social/evidence.ts'
 import type { ExistingBrowserConnection } from '../existing/connection.ts'
 import { captureDownloadResponse, captureInlineDownloads } from '../existing/downloads.ts'
 import { NativeDownloads } from '../existing/nativeDownloads.ts'
@@ -119,6 +120,9 @@ const result = (text: string, isError = false): McpToolResult => ({ content: [{ 
 // Host-only capture: the import supplies its selected URL through a no-argument model tool.
 const profileDefinition = {
   schema: z.object({ url: z.url().max(8000) }).strict(),
+}
+const socialProfileDefinition = {
+  schema: z.object({ network: z.enum(['x', 'instagram']), url: z.url().max(8000) }).strict(),
 }
 
 export interface PrivateBrowserOptions {
@@ -729,11 +733,13 @@ export class PrivateBrowserSession {
     const definition =
       name === 'sky_read_linkedin_profile'
         ? profileDefinition
-        : name === 'sky_show_browser'
-          ? definitions.sign_in
-          : Object.hasOwn(definitions, name)
-            ? definitions[name as keyof typeof definitions]
-            : undefined
+        : name === 'sky_read_social_profile'
+          ? socialProfileDefinition
+          : name === 'sky_show_browser'
+            ? definitions.sign_in
+            : Object.hasOwn(definitions, name)
+              ? definitions[name as keyof typeof definitions]
+              : undefined
     if (!definition || !definition.schema.safeParse(args).success)
       return result('This operation is not available in the private browser.', true)
     if (this.closed || this.busy || options.signal?.aborted)
@@ -825,6 +831,21 @@ export class PrivateBrowserSession {
           } catch {
             return result(
               'The selected LinkedIn profile is not readable on this page. Open the requested profile, wait for its content, and try capture_profile again.',
+              true,
+            )
+          }
+        }
+        case 'sky_read_social_profile': {
+          try {
+            const profile = await readSocialProfileEvidence(
+              this.page,
+              args.network as DirectSocialNetwork,
+              String(args.url),
+            )
+            return result(this.redact(JSON.stringify(profile)))
+          } catch {
+            return result(
+              'The selected social profile is not readable on this page. Open the requested profile, wait for its header and bio to load, and try capture_profile again.',
               true,
             )
           }
