@@ -198,6 +198,21 @@ export function removeGoal(state: PlanFlowState, id: string): PlanFlowState {
   return { ...state, goals: state.goals.filter((g) => g.id !== id) }
 }
 
+/** A goal dragged, or stepped with the arrow keys, to the place `to` within its category. */
+export function moveGoal(state: PlanFlowState, id: string, to: number): PlanFlowState {
+  const goal = state.goals.find((g) => g.id === id)
+  if (!goal) return state
+  const group = state.goals.filter((g) => g.category === goal.category)
+  const from = group.findIndex((g) => g.id === id)
+  if (from < 0 || from === to || to < 0 || to >= group.length) return state
+  const reordered = moved(group, from, to)
+  let index = 0
+  return {
+    ...state,
+    goals: state.goals.map((g) => (g.category === goal.category ? reordered[index++] : g)),
+  }
+}
+
 /** What the plan is written from: the order as it stands, and only the goals that are ticked. */
 export function composeInput(state: PlanFlowState): ComposeInput {
   const direction = state.direction.trim()

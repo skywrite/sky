@@ -58,7 +58,7 @@ export function PlanDialog({
 }) {
   const mobile = useMediaQuery('(max-width: 900px)')
   const [opened, setOpened] = useState(false)
-  /** A priority is being dragged: Escape puts it back instead of closing the dialog. */
+  /** A row is being dragged: Escape puts it back instead of closing the dialog. */
   const [sorting, setSorting] = useState(false)
   const flow = usePlanFlow(week.id, (view) => {
     setOpened(false)
@@ -113,7 +113,9 @@ export function PlanDialog({
         {!working && state.ready && step === 'priorities' && (
           <PlanPriorities flow={flow} locked={locked} onSorting={setSorting} />
         )}
-        {!working && state.ready && step === 'goals' && <PlanGoals flow={flow} locked={locked} question={question} />}
+        {!working && state.ready && step === 'goals' && (
+          <PlanGoals flow={flow} locked={locked} question={question} onSorting={setSorting} />
+        )}
         {!working && state.ready && step === 'review' && <PlanReview flow={flow} locked={locked} editor={editor} />}
         {error && (
           <div role="alert" className="sky-mi-error">

@@ -77,7 +77,7 @@
 /* A row is a line of the plan: its mark in a column of its own, the words beside it, and under
    them where the line came from. Priorities and goals share it, and the week page draws the
    saved plan on the same columns. */
-.sky-wplan-priorities {
+.sky-wplan-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -105,8 +105,9 @@
   line-height: 1.45;
 }
 
-/* A priority is sorted by dragging it. Its number is the grip, with the dots under it; with a
-   mouse the row's words lift it too. */
+/* Priorities and goals are sorted by dragging them. On a priority, the number is the grip with
+   dots under it; on a goal, the dots sit under the checkbox. With a mouse, the row's words lift
+   it too. */
 .sky-wplan-priority {
   margin: 0 -12px;
   padding: 11px 12px;
@@ -142,9 +143,9 @@
   transition: opacity 120ms ease;
 }
 
-.sky-wplan-priority:hover .sky-wplan-grip svg,
+.sky-wplan-list:not([data-sorting]) .sky-wplan-row:hover .sky-wplan-grip svg,
 .sky-wplan-grip:focus-visible svg,
-.sky-wplan-priority[data-lifted] .sky-wplan-grip svg {
+.sky-wplan-row[data-lifted] .sky-wplan-grip svg {
   opacity: 0.85;
 }
 
@@ -153,17 +154,17 @@
   outline-offset: -2px;
 }
 
-.sky-wplan-priorities[data-sorting] {
+.sky-wplan-list[data-sorting] {
   cursor: grabbing;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.sky-wplan-priorities[data-sorting] .sky-wplan-row {
+.sky-wplan-list[data-sorting] .sky-wplan-row {
   transition: transform 170ms ease;
 }
 
-.sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted] {
+.sky-wplan-list[data-sorting] .sky-wplan-row[data-lifted] {
   z-index: 2;
   background: var(--sky-dialog-bg);
   box-shadow:
@@ -172,14 +173,16 @@
   transition: box-shadow 170ms ease;
 }
 
-.sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
+.sky-wplan-list[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
   transition:
     transform 170ms ease,
     box-shadow 170ms ease;
 }
 
-.sky-wplan-priorities[data-sorting] .sky-wplan-grip,
-.sky-wplan-priorities[data-sorting] .sky-wplan-text {
+.sky-wplan-list[data-sorting] .sky-wplan-row,
+.sky-wplan-list[data-sorting] .sky-wplan-grip,
+.sky-wplan-list[data-sorting] .sky-wplan-check,
+.sky-wplan-list[data-sorting] .sky-wplan-text {
   cursor: grabbing;
 }
 
@@ -257,7 +260,7 @@
   outline-offset: 1px;
 }
 
-/* A goal is picked with the whole row. */
+/* A goal is picked with the row, and sorted by its grip or by dragging the words up or down. */
 .sky-wplan-goal {
   margin: 0 -12px;
   padding: 11px 12px;
@@ -265,8 +268,47 @@
   cursor: pointer;
 }
 
-.sky-wplan-goal:hover {
+.sky-wplan-list:not([data-sorting]) .sky-wplan-goal:hover {
   background: var(--sky-action-quiet-hover);
+}
+
+.sky-wplan-goal-lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.sky-wplan-check {
+  display: inline-flex;
+  cursor: pointer;
+}
+
+.sky-wplan-goal .sky-wplan-text {
+  cursor: pointer;
+}
+
+.sky-wplan-goal-grip {
+  align-self: auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+}
+
+.sky-wplan-goal-grip svg {
+  margin-left: 0;
+}
+
+.sky-wplan-list:not([data-sorting]) .sky-wplan-goal-grip:hover {
+  background: var(--sky-hover);
+}
+
+.sky-wplan-list:not([data-sorting]) .sky-wplan-goal-grip:hover svg {
+  color: var(--sky-text);
+  opacity: 1;
 }
 
 .sky-wplan-goal input {
@@ -275,6 +317,10 @@
   height: 1px;
   opacity: 0;
   pointer-events: none;
+}
+
+.sky-wplan-goal input:disabled + .sky-wplan-box {
+  cursor: default;
 }
 
 .sky-wplan-box {
@@ -509,6 +555,12 @@
   .sky-wplan-grip svg {
     opacity: 0.7;
   }
+
+  .sky-wplan-goal-grip {
+    width: 28px;
+    height: 28px;
+    margin-left: -2px;
+  }
 }
 
 @media (max-width: 900px) {
@@ -536,8 +588,8 @@
     animation: none;
   }
 
-  .sky-wplan-priorities[data-sorting] .sky-wplan-row,
-  .sky-wplan-priorities[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
+  .sky-wplan-list[data-sorting] .sky-wplan-row,
+  .sky-wplan-list[data-sorting] .sky-wplan-row[data-lifted][data-landing] {
     transition: none;
   }
 

@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect } from 'react'
 import { Cross } from '../day/day.tsx'
+import { Grip } from './Grip.tsx'
 import { PlanAddRow } from './PlanAddRow.tsx'
 import {
   addPriority,
@@ -13,15 +14,6 @@ import {
 import { useDragSort } from './useDragSort.ts'
 import { useEntrance } from './useEntrance.ts'
 import type { PlanFlow } from './usePlanFlow.ts'
-
-/** The same six dots the day page's rows are dragged by. */
-function Grip() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      {[5, 12, 19].flatMap((y) => [9, 15].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.5" />))}
-    </svg>
-  )
-}
 
 /** Step one: the standing order. Each line is dragged into place, typed over, or removed. */
 export function PlanPriorities({
@@ -61,7 +53,7 @@ export function PlanPriorities({
         </p>
       </div>
       <ol
-        className="sky-wplan-priorities"
+        className="sky-wplan-list sky-wplan-priorities"
         aria-labelledby="sky-wplan-question"
         data-entering={entering || undefined}
         {...sort.list}

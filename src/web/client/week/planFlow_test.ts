@@ -9,6 +9,7 @@ import {
   choicesKey,
   composeInput,
   emptyFlow,
+  moveGoal,
   movePriority,
   originWords,
   removeGoal,
@@ -124,6 +125,52 @@ test('plan flow - only ticked goals reach the plan, and a typed goal is marked a
         { category: 'Professional', text: 'call the auditors', why: '', own: true },
       ],
       direction: 'Keep Friday light.',
+    },
+  })
+})
+
+test('plan flow - goals are sorted within their category, and the new order reaches the plan', () => {
+  let state = withProposal(emptyFlow(), PROPOSAL, false)
+  state = addGoal(state, 'Professional', 'call the auditors')
+  state = addGoal(state, 'Personal', 'stretch before bed')
+  const beforeKey = choicesKey(state)
+  const auditors = state.goals.find((g) => g.text === 'call the auditors')!
+  const stretch = state.goals.find((g) => g.text === 'stretch before bed')!
+
+  const sameOutLow = moveGoal(state, auditors.id, -1)
+  const sameOutHigh = moveGoal(state, auditors.id, 9)
+  const samePlace = moveGoal(state, auditors.id, 2)
+  const sameMissing = moveGoal(state, 'missing', 0)
+
+  state = moveGoal(state, auditors.id, 0)
+  const afterProfMove = state.goals.filter((g) => g.category === 'Personal').map((g) => g.text)
+  state = moveGoal(state, stretch.id, 0)
+
+  assert({
+    given: 'a typed professional goal and a typed personal goal each moved to the top of their category',
+    should: 'reorder each category independently, ignore invalid moves, and pass the new order into composeInput',
+    actual: {
+      noops: [sameOutLow === state, sameOutHigh === state, samePlace === state, sameMissing === state],
+      sameIdentity: [sameOutLow === sameOutHigh, sameOutHigh === samePlace, samePlace === sameMissing],
+      personalAfterProfMove: afterProfMove,
+      professional: state.goals.filter((g) => g.category === 'Professional').map((g) => g.text),
+      personal: state.goals.filter((g) => g.category === 'Personal').map((g) => g.text),
+      composed: composeInput(state).goals.map((g) => `${g.category}: ${g.text}${g.own ? ' (own)' : ''}`),
+      keyChanged: choicesKey(state) !== beforeKey,
+    },
+    expected: {
+      noops: [false, false, false, false],
+      sameIdentity: [true, true, true],
+      personalAfterProfMove: ['Walk on five mornings', 'stretch before bed'],
+      professional: ['call the auditors', 'Sign off the Atlas checklist', 'Decide whether to renew the lease'],
+      personal: ['stretch before bed', 'Walk on five mornings'],
+      composed: [
+        'Professional: call the auditors (own)',
+        'Professional: Sign off the Atlas checklist',
+        'Personal: stretch before bed (own)',
+        'Personal: Walk on five mornings',
+      ],
+      keyChanged: true,
     },
   })
 })

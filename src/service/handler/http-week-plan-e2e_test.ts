@@ -173,7 +173,7 @@ test(
         const stillOpen = await dialog.getByRole('heading', { name: 'What comes first right now?' }).isVisible()
         await button('Continue').click()
 
-        // Step two: Sky's picks arrive ticked; one is unticked, one ticked, one typed.
+        // Step two: Sky's picks arrive ticked; one is unticked, one ticked, one typed, then sorted.
         await dialog.getByRole('heading', { name: 'What do you want done by Sunday?' }).waitFor()
         await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Plan · Goals')
         const ticked = await dialog.getByRole('checkbox', { checked: true }).count()
@@ -182,6 +182,66 @@ test(
         await dialog.getByText('Ensure Jane Doe’s board update goes out').click()
         await dialog.getByRole('textbox', { name: 'Add your own professional goal' }).fill('call auditors re q1')
         await page.keyboard.press('Enter')
+        const professional = dialog.getByRole('region', { name: 'Professional goals' })
+        const goalOrder = () => professional.locator('.sky-wplan-text').allTextContents()
+        const lonePersonalGrip = await button('Reorder “Walk on five mornings”').count()
+        // Goals are sorted within their category by dragging the grip, without toggling their checkbox.
+        const goalGrip = button('Reorder “call auditors re q1”')
+        const firstGoal = (await professional.locator('li').first().boundingBox())!
+        await goalGrip.hover()
+        await page.mouse.down()
+        await page.mouse.move(firstGoal.x + 20, firstGoal.y + 6, { steps: 8 })
+        await shoot('3-goals-dragging')
+        await page.mouse.up()
+        await page.waitForFunction(
+          () =>
+            document.querySelectorAll('[aria-label="Professional goals"] .sky-wplan-text')[0]?.textContent ===
+            'call auditors re q1',
+        )
+        const goalsDragged = await goalOrder()
+        const draggedStillChecked = await dialog.getByRole('checkbox', { name: 'call auditors re q1' }).isChecked()
+        // Arrow keys on a goal grip step it up or down and keep focus on the grip.
+        const boardGrip = button('Reorder “Ensure Jane Doe’s board update goes out”')
+        await boardGrip.focus()
+        await page.keyboard.press('ArrowUp')
+        const goalsStepped = await goalOrder()
+        const gripKeptFocus = await boardGrip.evaluate((el) => el === document.activeElement)
+        // With a mouse, a goal's words lift it too; dropping reorders without toggling, and Escape puts it back.
+        const checklistTitle = professional.getByText('Sign off the Atlas checklist')
+        const checklistTitleBox = (await checklistTitle.boundingBox())!
+        const thirdGoalBox = (await professional.locator('li').nth(2).boundingBox())!
+        await page.mouse.move(checklistTitleBox.x + 30, checklistTitleBox.y + checklistTitleBox.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(checklistTitleBox.x + 30, thirdGoalBox.y + thirdGoalBox.height - 6, { steps: 8 })
+        await page.mouse.up()
+        await page.waitForFunction(
+          () =>
+            document.querySelectorAll('[aria-label="Professional goals"] .sky-wplan-text')[2]?.textContent ===
+            'Sign off the Atlas checklist',
+        )
+        const goalsBodyDragged = await goalOrder()
+        const bodyDraggedStillChecked = await dialog
+          .getByRole('checkbox', { name: 'Sign off the Atlas checklist' })
+          .isChecked()
+        const checklistWhy = professional.getByText('The launch depends on it.')
+        const checklistBox = (await checklistWhy.boundingBox())!
+        const topGoalBox = (await professional.locator('li').first().boundingBox())!
+        await page.mouse.move(checklistBox.x + 30, checklistBox.y + checklistBox.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(checklistBox.x + 30, topGoalBox.y + 4, { steps: 8 })
+        await professional.locator('.sky-wplan-goals[data-sorting]').waitFor()
+        await page.keyboard.press('Escape')
+        await page.mouse.up()
+        await professional.locator('.sky-wplan-goals:not([data-sorting])').waitFor()
+        const goalsStillOpen = await dialog
+          .getByRole('heading', { name: 'What do you want done by Sunday?' })
+          .isVisible()
+        const escapedStillChecked = await dialog
+          .getByRole('checkbox', { name: 'Sign off the Atlas checklist' })
+          .isChecked()
+        const goalsAfterEscape = await goalOrder()
+        await button('Reorder “Sign off the Atlas checklist”').focus()
+        await page.keyboard.press('ArrowUp')
         const tally = await dialog.locator('.sky-wplan-tally').textContent()
 
         // The draft is the browser's: it outlives the dialog and a reload.
@@ -190,6 +250,7 @@ test(
         await page.getByRole('button', { name: 'Continue planning', exact: true }).click()
         await dialog.getByRole('heading', { name: 'What do you want done by Sunday?' }).waitFor()
         const restored = await dialog.locator('.sky-wplan-tally').textContent()
+        const restoredGoals = await goalOrder()
         const fits = await dialog.evaluate((element) => {
           const bounds = element.getBoundingClientRect()
           return (
@@ -238,6 +299,19 @@ test(
           actual: {
             stamps,
             sorted: { dragged, stepped, afterEscape: await Promise.resolve(stillOpen) },
+            goalsSorted: {
+              lonePersonalGrip,
+              dragged: goalsDragged,
+              draggedStillChecked,
+              stepped: goalsStepped,
+              gripKeptFocus,
+              bodyDragged: goalsBodyDragged,
+              bodyDraggedStillChecked,
+              afterEscape: goalsAfterEscape,
+              stillOpen: goalsStillOpen,
+              escapedStillChecked,
+              restored: restoredGoals,
+            },
             ticked,
             tally,
             restored,
@@ -256,6 +330,44 @@ test(
               stepped: ['Atlas launch readiness', 'Close the Q4 books', 'Rest on Sunday'],
               afterEscape: true,
             },
+            goalsSorted: {
+              lonePersonalGrip: 0,
+              dragged: [
+                'call auditors re q1',
+                'Sign off the Atlas checklist',
+                'Decide whether to renew the vendor contract',
+                'Ensure Jane Doe’s board update goes out',
+              ],
+              draggedStillChecked: true,
+              stepped: [
+                'call auditors re q1',
+                'Sign off the Atlas checklist',
+                'Ensure Jane Doe’s board update goes out',
+                'Decide whether to renew the vendor contract',
+              ],
+              gripKeptFocus: true,
+              bodyDragged: [
+                'call auditors re q1',
+                'Ensure Jane Doe’s board update goes out',
+                'Sign off the Atlas checklist',
+                'Decide whether to renew the vendor contract',
+              ],
+              bodyDraggedStillChecked: true,
+              afterEscape: [
+                'call auditors re q1',
+                'Ensure Jane Doe’s board update goes out',
+                'Sign off the Atlas checklist',
+                'Decide whether to renew the vendor contract',
+              ],
+              stillOpen: true,
+              escapedStillChecked: true,
+              restored: [
+                'call auditors re q1',
+                'Sign off the Atlas checklist',
+                'Ensure Jane Doe’s board update goes out',
+                'Decide whether to renew the vendor contract',
+              ],
+            },
             ticked: 3,
             tally: '4 of 5 picked',
             restored: '4 of 5 picked',
@@ -268,6 +380,7 @@ test(
                 { text: 'Close the Q4 books', why: 'The quarter closed.' },
               ],
               goals: [
+                { category: 'Professional', text: 'call auditors re q1', why: '', own: true },
                 {
                   category: 'Professional',
                   text: 'Sign off the Atlas checklist',
@@ -276,17 +389,16 @@ test(
                 },
                 {
                   category: 'Professional',
-                  text: 'Decide whether to renew the vendor contract',
-                  why: 'It lapses Friday.',
-                  own: false,
-                },
-                {
-                  category: 'Professional',
                   text: 'Ensure Jane Doe’s board update goes out',
                   why: 'It could wait.',
                   own: false,
                 },
-                { category: 'Professional', text: 'call auditors re q1', why: '', own: true },
+                {
+                  category: 'Professional',
+                  text: 'Decide whether to renew the vendor contract',
+                  why: 'It lapses Friday.',
+                  own: false,
+                },
               ],
             },
             planning: 0,
@@ -316,13 +428,13 @@ test(
               '',
               '### Professional',
               '',
+              '- Call the auditors about Q1',
               '- Sign off the Atlas checklist',
               '  - WHY: The launch depends on it.',
-              '- Decide whether to renew the vendor contract',
-              '  - WHY: It lapses Friday.',
               '- Ensure Jane Doe’s board update goes out',
               '  - WHY: It could wait.',
-              '- Call the auditors about Q1',
+              '- Decide whether to renew the vendor contract',
+              '  - WHY: It lapses Friday.',
               '',
               '### Personal',
               '',
