@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { landingIndex, landingOffset, moved, placeAt, rowShifts } from './dragOrder.ts'
+import { clampTravel, landingIndex, landingOffset, moved, placeAt, rowShifts } from './dragOrder.ts'
 
 /** Four rows with a tall second one, stacked with no space between them. */
 const BOXES = [
@@ -75,5 +75,20 @@ test('drag order - a move puts one item in its new place and keeps the rest in o
       ['a', 'c', 'd', 'b'],
       ['a', 'b', 'c', 'd'],
     ],
+  })
+})
+
+test('drag order - visual travel stays within the list, with reach for tall rows', () => {
+  assert({
+    given:
+      'the last row dragged far above the list, the first far below, a tall row above a short first, and a small move',
+    should: 'clamp at the list edges without blocking the tall row from crossing the first row’s middle',
+    actual: [
+      clampTravel(BOXES, 3, -500),
+      clampTravel(BOXES, 0, 500),
+      clampTravel(BOXES, 1, -500),
+      clampTravel(BOXES, 2, -30),
+    ],
+    expected: [-221, 221, -81, -30],
   })
 })

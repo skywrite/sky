@@ -52,6 +52,14 @@ export function landingOffset(boxes: RowBox[], from: number, to: number): number
   return 0
 }
 
+/** Clamps a lifted row's visual travel to its list, with reach for a tall row to cross a short edge row. */
+export function clampTravel(boxes: RowBox[], from: number, travel: number): number {
+  const last = boxes.length - 1
+  const min = Math.min(landingOffset(boxes, from, 0), middle(boxes[0]) - middle(boxes[from]) - 1)
+  const max = Math.max(landingOffset(boxes, from, last), middle(boxes[last]) - middle(boxes[from]) + 1)
+  return Math.max(min, Math.min(max, travel))
+}
+
 /** The list with the item at `from` moved to `to`. */
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list]

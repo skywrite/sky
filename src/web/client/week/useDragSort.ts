@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { landingIndex, landingOffset, placeAt, type RowBox, rowShifts } from './dragOrder.ts'
+import { clampTravel, landingIndex, landingOffset, placeAt, type RowBox, rowShifts } from './dragOrder.ts'
 
 /** How long a released row takes to settle into its place. */
 const LANDING_MS = 170
@@ -76,6 +76,7 @@ export function useDragSort(
   const held = useRef<Held | null>(null)
   const frame = useRef(0)
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const clearSwallow = useRef<(() => void) | null>(null)
   /** The row that has landed, until the list is drawn in its new order. */
   const landed = useRef<HTMLElement | null>(null)
   const refocus = useRef<string | null>(null)
@@ -106,6 +107,7 @@ export function useDragSort(
       held.current?.stop()
       held.current = null
       clearTimeout(settle.current)
+      clearSwallow.current?.()
     },
     [],
   )
@@ -115,8 +117,9 @@ export function useDragSort(
   /** Keeps the row under the pointer and opens the place nearest to it. */
   const follow = (state: Held) => {
     const row = rows.current.get(state.id)
-    if (row) row.style.transform = `translateY(${travel(state)}px)`
-    const to = landingIndex(state.boxes, state.from, travel(state))
+    const delta = travel(state)
+    if (row) row.style.transform = `translateY(${clampTravel(state.boxes, state.from, delta)}px)`
+    const to = landingIndex(state.boxes, state.from, delta)
     if (to === state.to) return
     state.to = to
     setView({ id: state.id, from: state.from, to, shifts: rowShifts(state.boxes, state.from, to) })
@@ -159,7 +162,7 @@ export function useDragSort(
   }
 
   /** Lets go: the row settles where it was dropped, or back home, and then the move is reported. */
-  const release = (keep: boolean) => {
+  const release = (keep: boolean, stillHeld = false) => {
     const state = held.current
     held.current = null
     state?.stop()
@@ -172,13 +175,40 @@ export function useDragSort(
       row.dataset.landing = 'true'
       row.style.transform = `translateY(${landingOffset(state.boxes, state.from, to)}px)`
     }
-    // The press that ends a drag is not a click on whatever lies under it.
+    // The press that ends a drag is not a click on whatever lies under it. When Escape cancels
+    // while the button is still down, wait for the release before clearing the guard.
+    clearSwallow.current?.()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      clearTimeout(timer)
+      window.removeEventListener('click', swallow, true)
+      window.removeEventListener('pointerup', disarmSoon, true)
+      window.removeEventListener('pointercancel', disarmSoon, true)
+      window.removeEventListener('blur', disarmSoon)
+      window.removeEventListener('pointerdown', cleanup, true)
+      if (clearSwallow.current === cleanup) clearSwallow.current = null
+    }
     const swallow = (event: MouseEvent) => {
       event.stopPropagation()
       event.preventDefault()
+      cleanup()
     }
+    const disarmSoon = () => {
+      window.removeEventListener('pointerup', disarmSoon, true)
+      window.removeEventListener('pointercancel', disarmSoon, true)
+      window.removeEventListener('blur', disarmSoon)
+      timer = setTimeout(cleanup, 0)
+    }
+    clearSwallow.current = cleanup
     window.addEventListener('click', swallow, { capture: true, once: true })
-    setTimeout(() => window.removeEventListener('click', swallow, true), 0)
+    if (stillHeld) {
+      window.addEventListener('pointerup', disarmSoon, true)
+      window.addEventListener('pointercancel', disarmSoon, true)
+      window.addEventListener('blur', disarmSoon)
+      window.addEventListener('pointerdown', cleanup, true)
+    } else {
+      timer = setTimeout(cleanup, 0)
+    }
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches
     settle.current = setTimeout(
       () => {
@@ -226,7 +256,7 @@ export function useDragSort(
       if (key.key !== 'Escape' || !held.current?.active) return
       key.preventDefault()
       key.stopPropagation()
-      release(false)
+      release(false, true)
     }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
