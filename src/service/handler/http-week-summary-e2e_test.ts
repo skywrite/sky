@@ -8,7 +8,25 @@ import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const WEEK = Week.parse('2031-W11')
 const SUMMARY =
-  '---\ntitle: Weekly Summary\n---\n\n# Weekly Summary\n\nAtlas moved forward with a reviewed checklist.\n'
+  [
+    '---\ntitle: Weekly Summary\n---',
+    '# Weekly Summary',
+    '## Big Accomplishments',
+    '### The first team ran Atlas',
+    'Jane completed a pilot without a walkthrough.',
+    'The team can now run its own intake.',
+    '**Days:** 2031-03-10',
+    '## Against the Plan',
+    '| Goal | Result | Actual | Target | Revised target | Unit | Evidence | Days |\n|---|---|---|---|---|---|---|---|\n| Pilot intake | Met revised target | 3 | 5 | 3 | requests | Three requests landed. | 2031-03-10 |',
+    '## What Changed',
+    '| Change | Before | After | Reason | Days |\n|---|---|---|---|---|\n| Intake | Guided | Independent | The guide was ready. | 2031-03-10 |',
+    '## Daily Highlights',
+    '### 2031-03-10 — Testing independent intake',
+    '- **Intake.** Jane tried the new guide.',
+    '## Open Loops',
+    '**Owed by Jane**\n\n- Send the draft guide.',
+    '**Owed to Jane**\n\n- A response on pilot timing.',
+  ].join('\n\n') + '\n'
 const DAILY = '# Daily summary\n\nThe Atlas checklist was reviewed and the next steps were written down.\n'
 const NOW = new ZonedDateTime(new PlainDateTime('08:00', '2031-03-17'), 'America/Chicago')
 const summaryPath = path.join('time', weekDir(WEEK.startInYear), 'summary.md')
@@ -59,7 +77,7 @@ test(
 
           await page.getByRole('button', { name: '‹ This week', exact: true }).click()
           await page.waitForFunction(() => document.title === 'sky · Week 2031-W12')
-          await block.getByText('Generate this summary after the week ends.', { exact: false }).waitFor()
+          await page.getByText('Days', { exact: true }).first().waitFor()
           const currentHasNoTrigger = (await generate.count()) === 0
           await page.goBack()
           await page.waitForFunction(() => document.title === 'sky · Week 2031-W11')
@@ -70,7 +88,38 @@ test(
           await page.waitForFunction(() => document.title === 'sky · Week 2031-W11')
           finish()
 
-          const saved = block.getByRole('link', { name: 'Read weekly summary', exact: true })
+          const saved = block.getByRole('link', { name: 'Read full summary', exact: true })
+          await saved.waitFor()
+          await block.getByRole('heading', { name: 'The first team ran Atlas' }).waitFor()
+          await block.getByRole('progressbar', { name: 'Pilot intake' }).waitFor()
+          await block.getByRole('heading', { name: 'What changed', exact: true }).waitFor()
+          await block.getByRole('heading', { name: 'Testing independent intake' }).waitFor()
+          const visibleCommitmentLists = await block.getByText(/^Owed (by|to) Jane$/).count()
+          await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Summary')
+          const root = path.dirname(path.dirname(file))
+          const selected = await block.locator('.wr-lead .wr-prose').evaluate((prose) => {
+            const range = document.createRange()
+            range.selectNodeContents(prose)
+            const selection = document.getSelection()!
+            selection.removeAllRanges()
+            selection.addRange(range)
+            return selection.toString()
+          })
+          const edited = SUMMARY.replace('The guide was ready.', 'The guide reached the team.')
+          await writeFile(path.join(root, summaryPath), edited)
+          await block.getByText('The guide reached the team.', { exact: true }).waitFor()
+          const selectionSurvived =
+            selected.length > 0 && selected === (await page.evaluate(() => document.getSelection()?.toString()))
+          await page.getByText('Week record', { exact: true }).click()
+          await page.waitForURL((url) => url.searchParams.get('view') === 'record')
+          await page.reload()
+          await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Week record')
+          await block.getByRole('button', { name: 'Read weekly summary' }).waitFor()
+          await page.goBack()
+          await saved.waitFor()
+          await block.getByRole('link', { name: 'Testing independent intake' }).click()
+          await page.waitForURL('**/2031-03-10?view=summary')
+          await page.goBack()
           await saved.waitFor()
           const savedHref = await saved.getAttribute('href')
           await page.setViewportSize({ width: 390, height: 844 })
@@ -101,7 +150,6 @@ test(
             await saved.waitFor()
             await page.screenshot({ path: path.join(shots, 'weekly-summary-desktop.png'), fullPage: true })
           }
-          const root = path.dirname(path.dirname(file))
           assert({
             given: 'partial daily coverage and a summary running through reload and browser history',
             should:
@@ -110,6 +158,8 @@ test(
               needsChoice,
               currentHasNoTrigger,
               fits,
+              selectionSurvived,
+              visibleCommitmentLists,
               savedHref,
               calls,
               saved: await readFile(path.join(root, summaryPath), 'utf8'),
@@ -119,9 +169,11 @@ test(
               needsChoice: true,
               currentHasNoTrigger: true,
               fits: true,
+              selectionSurvived: true,
+              visibleCommitmentLists: 0,
               savedHref: `/explorer/${summaryPath}`,
               calls: [['2031-W11', { allowMissing: true }]],
-              saved: SUMMARY,
+              saved: edited,
               errors: [],
             },
           })
@@ -159,7 +211,7 @@ test({ name: 'weekly summary failure stays visible and retries from the page', t
       const message = await block.getByRole('alert').textContent()
       await page.reload()
       await block.getByRole('button', { name: 'Retry weekly summary', exact: true }).click()
-      await block.getByRole('link', { name: 'Read weekly summary', exact: true }).waitFor()
+      await block.getByRole('link', { name: 'Read full summary', exact: true }).waitFor()
       assert({
         given: 'a transient model failure and a reload before retrying',
         should: 'identify the affected week and keep a working retry action',

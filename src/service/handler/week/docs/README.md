@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-05
+updated: 2026-12-08
 ---
 
 # The week page
@@ -33,7 +33,14 @@ Sunday's End is one step back.
 
 ## The blocks
 
-- **Weekly summary.** A completed week can run `summary:week` from the page and open its saved file.
+- **Weekly summary.** A completed week with a saved summary opens in its reader.
+  The Summary / Week record switch keeps the selected view in the URL.
+  The reader shows accomplishments, progress against recorded goals, changes and highlights from each day.
+  Goal meters compare measured progress with the original target when a revision is known.
+  The saved input record identifies which days contributed, including after a missing daily is filled in.
+  Older weeklies use their existing sections and daily openings. Custom Markdown remains readable.
+  The complete weekly file and individual days open directly from the reader.
+  A completed week without a summary can run `summary:week` from its record.
   Coverage uses the generator's daily-summary reader, so stubs and invalid frontmatter appear as gaps with repair links.
   Partial coverage requires an explicit choice; an existing weekly summary is kept.
   Generation belongs to the service, with one run per week and a restart hold, so navigation and page reloads keep it running.
@@ -145,7 +152,7 @@ All under `/week/_api`, mounted when the service has a notebook.
 | --- | --- |
 | `GET /` | This week's view |
 | `GET /:id` | The week's view, `2026-W36` |
-| `GET /:id/summary` | Daily coverage, saved summary path, and generation status |
+| `GET /:id/summary` | Daily coverage, saved weekly reader and file path, and generation status |
 | `POST /:id/summary` | `{allowMissing?: boolean}` → start a background summary; 202 while running, 200 when already saved |
 | `POST /capture` | `{text, requestId}` → a goal in the current calendar week's plan; answers `{id, path}` |
 | `POST /:id/day/:ymd/start` | day:start for the day; answers the view |

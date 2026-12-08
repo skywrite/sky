@@ -351,7 +351,6 @@ function Canvas() {
     noteRoute === null &&
     journalRoute === null &&
     explorerFile === null
-  const weekTitle = weekId || thisWeek?.id
   const destinationTitle = isNewAutomation
     ? 'New automation'
     : automationName
@@ -366,6 +365,7 @@ function Canvas() {
       meetingRoute ||
       noteRoute ||
       onDayPage ||
+      isWeek ||
       isSchedule ||
       isOutbox ||
       peopleRoute ||
@@ -382,23 +382,21 @@ function Canvas() {
       explorerFile !== null
     )
       return
-    document.title = isWeek
-      ? `sky · ${weekTitle ? `Week ${weekTitle}` : 'This week'}`
-      : threadId
-        ? `sky:chat - ${chatTitle}`
-        : isAudition
-          ? 'sky · audition'
-          : settingsHome
-            ? 'sky · Settings'
-            : settingsSection === 'connections'
-              ? `sky · ${connectionPage ? CONNECTION_PAGE_LABEL[connectionPage] : 'Connections'}`
-              : settingsSection
-                ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
-                : isClock
-                  ? 'sky · Clock'
-                  : destinationTitle
-                    ? `sky · ${destinationTitle}`
-                    : 'sky'
+    document.title = threadId
+      ? `sky:chat - ${chatTitle}`
+      : isAudition
+        ? 'sky · audition'
+        : settingsHome
+          ? 'sky · Settings'
+          : settingsSection === 'connections'
+            ? `sky · ${connectionPage ? CONNECTION_PAGE_LABEL[connectionPage] : 'Connections'}`
+            : settingsSection
+              ? `sky · ${speechTitle ?? SETTINGS_PAGES[settingsSection].label}`
+              : isClock
+                ? 'sky · Clock'
+                : destinationTitle
+                  ? `sky · ${destinationTitle}`
+                  : 'sky'
   }, [
     destinationTitle,
     settingsHome,
@@ -428,7 +426,6 @@ function Canvas() {
     noteRoute?.ymd,
     noteRoute?.slug,
     isWeek,
-    weekTitle,
     settingsSection,
     speechTitle,
   ])
@@ -760,6 +757,8 @@ function Canvas() {
           <Fragment key={weekId}>
             <WeekMain
               id={weekId}
+              search={search}
+              navigate={navigate}
               onOpenDay={(ymd, today) => navigate(today ? '/' : `/${ymd}`)}
               onOpenWeek={(id) => navigate(weekHref(id))}
               onReview={(ymd) => navigate(`/${ymd}?review=${ymd}`)}

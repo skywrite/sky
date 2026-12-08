@@ -1,4 +1,4 @@
-import { Button } from '@mantine/core'
+import { Button, SegmentedControl } from '@mantine/core'
 import { Fragment, type KeyboardEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { Block, clock, Cross } from '../day/day.tsx'
@@ -6,7 +6,9 @@ import { SunIcon } from '../day/dayStart.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { monthDay, rangeLabel, shortDate } from './dates.ts'
 import { PlanDialog } from './PlanDialog.tsx'
+import { useWeekSummary } from './useWeekSummary.ts'
 import { WeekSummary } from './WeekSummary.tsx'
+import { WeekSummaryReader } from './WeekSummaryReader.tsx'
 
 /**
  * The week is a page. Its column is the seven days and what state each is
@@ -560,6 +562,8 @@ function NextBlock({ next, actions }: { next: NonNullable<WeekData['queue']>['ne
 
 export function WeekMain({
   id,
+  search,
+  navigate,
   onOpenDay,
   onOpenWeek,
   onReview,
@@ -567,6 +571,8 @@ export function WeekMain({
 }: {
   /** The week's id, or '' for this week */
   id: string
+  search: string
+  navigate: (to: string) => void
   /** A day row opened: today's page or a day's */
   onOpenDay: (ymd: string, today: boolean) => void
   onOpenWeek: (id: string) => void
@@ -575,6 +581,21 @@ export function WeekMain({
   onChanged?: () => void
 }) {
   const { view, setView } = useWeek(id)
+  const summary = useWeekSummary(view?.id ?? null)
+  const saved = summary.view?.review
+  const selected = new URLSearchParams(search).get('view')
+  const reading = Boolean(saved && selected !== 'record' && (selected === 'summary' || summary.view?.complete))
+  const mode = reading ? 'Summary' : saved || selected === 'record' ? 'Week record' : ''
+  const namedWeek = view?.id || id
+  useEffect(() => {
+    document.title = `sky · ${namedWeek ? `Week ${namedWeek}` : 'This week'}${mode ? ` · ${mode}` : ''}`
+  }, [namedWeek, mode])
+  const viewHref = (value: string) => {
+    const query = new URLSearchParams(search)
+    query.set('view', value)
+    return `${weekHref(id)}?${query}`
+  }
+  const select = (value: string) => navigate(viewHref(value))
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
@@ -634,12 +655,25 @@ export function WeekMain({
         )}
         <span className="sky-title">{title}</span>
         <nav className="sky-tabs">
-          {view?.plan && (
+          {saved && (
+            <SegmentedControl
+              aria-label="Week view"
+              size="xs"
+              radius="md"
+              value={reading ? 'summary' : 'record'}
+              onChange={select}
+              data={[
+                { value: 'summary', label: 'Summary' },
+                { value: 'record', label: 'Week record' },
+              ]}
+            />
+          )}
+          {!reading && view?.plan && (
             <Button size="sm" component="a" href={fileHref(view.plan.path)}>
               Plan
             </Button>
           )}
-          {view?.checkins && (
+          {!reading && view?.checkins && (
             <Button size="sm" component="a" href={fileHref(view.checkins.path)}>
               Check-ins
             </Button>
@@ -647,34 +681,42 @@ export function WeekMain({
         </nav>
       </header>
 
-      <div className="sky-scroll">
-        <div className="sky-col">
-          {note && <div className="sky-wnote">{note}</div>}
-          {view && (
-            <Fragment key={view.id}>
-              <WeekSummary week={view.id} onReview={onReview} />
-            </Fragment>
-          )}
-          {view && (
-            <DaysBlock
-              days={view.days}
-              busy={busy}
-              onOpenDay={(d) => onOpenDay(d.ymd, d.today)}
-              onStart={(d) => void send(`start:${d.ymd}`, `/day/${d.ymd}/start`)}
-              onReview={(d) => onReview(d.ymd)}
-            />
-          )}
-          {view?.queue && <QueueBlock queue={view.queue} days={view.days} actions={actions} />}
-          {view?.queue && <ScheduledBlock scheduled={view.queue.scheduled} actions={actions} />}
-          {view?.queue && <NextBlock next={view.queue.next} actions={actions} />}
-          {view?.plan && <PlanBlock plan={view.plan}>{planning}</PlanBlock>}
-          {view && !view.plan && planning && (
-            <Block head="Plan" mini="not written yet">
-              {planning}
-            </Block>
-          )}
-          {view?.checkins && <CheckinBlock checkins={view.checkins} />}
-        </div>
+      <div className="sky-scroll" key={reading ? 'summary' : 'record'}>
+        {reading && view && saved && summary.view?.path ? (
+          <WeekSummaryReader
+            week={view}
+            review={saved}
+            path={summary.view.path}
+            recordHref={viewHref('record')}
+            navigate={navigate}
+          />
+        ) : (
+          <div className="sky-col">
+            {note && <div className="sky-wnote">{note}</div>}
+            {view && ((!view.current && !view.future) || summary.view?.path) && (
+              <WeekSummary key={view.id} summary={summary} onRead={() => select('summary')} onReview={onReview} />
+            )}
+            {view && (
+              <DaysBlock
+                days={view.days}
+                busy={busy}
+                onOpenDay={(d) => onOpenDay(d.ymd, d.today)}
+                onStart={(d) => void send(`start:${d.ymd}`, `/day/${d.ymd}/start`)}
+                onReview={(d) => onReview(d.ymd)}
+              />
+            )}
+            {view?.queue && <QueueBlock queue={view.queue} days={view.days} actions={actions} />}
+            {view?.queue && <ScheduledBlock scheduled={view.queue.scheduled} actions={actions} />}
+            {view?.queue && <NextBlock next={view.queue.next} actions={actions} />}
+            {view?.plan && <PlanBlock plan={view.plan}>{planning}</PlanBlock>}
+            {view && !view.plan && planning && (
+              <Block head="Plan" mini="not written yet">
+                {planning}
+              </Block>
+            )}
+            {view?.checkins && <CheckinBlock checkins={view.checkins} />}
+          </div>
+        )}
       </div>
     </div>
   )

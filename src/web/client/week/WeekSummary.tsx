@@ -2,11 +2,19 @@ import { Button, Checkbox } from '@mantine/core'
 import { useState } from 'react'
 import { Block } from '../day/day.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
-import { useWeekSummary } from './useWeekSummary.ts'
+import type { useWeekSummary } from './useWeekSummary.ts'
 import './WeekSummary.css'
 
-export function WeekSummary({ week, onReview }: { week: string; onReview: (day: string) => void }) {
-  const { view, error, submitting, generate, refresh } = useWeekSummary(week)
+export function WeekSummary({
+  summary,
+  onRead,
+  onReview,
+}: {
+  summary: ReturnType<typeof useWeekSummary>
+  onRead: () => void
+  onReview: (day: string) => void
+}) {
+  const { view, error, submitting, generate, refresh } = summary
   const [allowMissing, setAllowMissing] = useState(false)
   const busy = submitting || view?.running
   const partial = Boolean(view?.missing.length)
@@ -29,11 +37,15 @@ export function WeekSummary({ week, onReview }: { week: string; onReview: (day: 
           {!view && !error && <p role="status">Checking the week’s summaries…</p>}
           {view?.path ? (
             <>
-              <p>The week’s summary is saved and ready to read.</p>
+              {view.error && <p role="alert">{view.error}</p>}
               <div>
-                <Button component="a" href={fileHref(view.path)} variant="primary">
-                  Read weekly summary
-                </Button>
+                {view.review ? (
+                  <Button onClick={onRead}>Read weekly summary</Button>
+                ) : (
+                  <Button component="a" href={fileHref(view.path)}>
+                    Open summary file
+                  </Button>
+                )}
               </div>
             </>
           ) : (

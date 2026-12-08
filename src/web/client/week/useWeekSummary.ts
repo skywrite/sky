@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { Week } from '#universal/dates/nbdt/mod.ts'
 import type { WeekSummaryView } from '../../../service/handler/week/summary.ts'
+import { subscribeNotebookChanges } from '../lib/notebookChanges.ts'
 
-export function useWeekSummary(week: string) {
+export function useWeekSummary(week: string | null) {
   const [view, setView] = useState<WeekSummaryView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
@@ -11,19 +13,24 @@ export function useWeekSummary(week: string) {
   const api = `/week/_api/${week}/summary`
 
   useEffect(() => {
+    if (!week) return
     const controller = new AbortController()
     requests.current = controller
     let timer: ReturnType<typeof setTimeout>
     let reading = false
+    let reread = false
+    const dates = new Set(Week.parse(week).days.map((day) => day.ymd))
     const read = async () => {
-      if (reading || controller.signal.aborted) return
-      clearTimeout(timer)
-      if (document.hidden) {
-        timer = setTimeout(() => void read(), 5000)
+      if (controller.signal.aborted) return
+      if (reading) {
+        reread = true
         return
       }
+      clearTimeout(timer)
+      if (document.hidden) return
       reading = true
-      let delay = 10_000
+      reread = false
+      let delay: number | null = 10_000
       try {
         const response = await fetch(api, { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error(`Could not check the summary for week ${week}. Try refreshing.`)
@@ -33,23 +40,31 @@ export function useWeekSummary(week: string) {
           setReadError(null)
           if (next.running || next.path) setError(null)
           if (next.running) delay = 1500
+          else if (next.path && !next.error) delay = null
         }
       } catch (error) {
         if (!controller.signal.aborted)
           setReadError(error instanceof Error ? error.message : 'The service did not answer. Try refreshing.')
       } finally {
         reading = false
-        if (!controller.signal.aborted) timer = setTimeout(() => void read(), delay)
+        if (reread) delay = 0
+        if (!controller.signal.aborted && delay !== null) timer = setTimeout(() => void read(), delay)
       }
     }
     void read()
-    window.addEventListener('focus', read)
-    document.addEventListener('visibilitychange', read)
+    const unsubscribe = subscribeNotebookChanges((notice) => {
+      if (
+        notice.type !== 'changed' ||
+        !notice.paths ||
+        (notice.paths.some((file) => file.endsWith('/summary.md')) &&
+          (!notice.days || notice.days.some((date) => dates.has(date))))
+      )
+        void read()
+    })
     return () => {
       controller.abort()
+      unsubscribe()
       clearTimeout(timer)
-      window.removeEventListener('focus', read)
-      document.removeEventListener('visibilitychange', read)
     }
   }, [api, week, tick])
 
