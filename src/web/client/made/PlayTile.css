@@ -1,0 +1,37 @@
+/* A podcast's tile is its play control: the square at the head of a row, and in the chat that made it. */
+.sky-play-tile {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--sky-workstream-violet-border);
+  background: var(--sky-workstream-violet-fill);
+  color: var(--sky-workstream-violet-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sky-play-tile svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.sky-play-tile[data-on='true'] {
+  border-color: var(--sky-workstream-violet-accent);
+}
+
+@media (hover: hover) {
+  .sky-play-tile:hover {
+    border-color: var(--sky-workstream-violet-accent);
+  }
+}
+
+.sky-play-tile:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}

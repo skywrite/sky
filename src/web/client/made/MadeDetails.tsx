@@ -6,6 +6,8 @@ import { madeApi } from './api.ts'
 import { type MadeItem, openHref } from './items.ts'
 import { kindFacts, kindLine } from './kinds.ts'
 import { MadePreview } from './MadePreview.tsx'
+import { PlayButton } from './PlayButton.tsx'
+import { trackOf } from './player.ts'
 import './MadeDetails.css'
 
 /** A mission's instructions can run long; past this they fold. */
@@ -37,7 +39,9 @@ export function MadeDetails({
   navigate: (to: string) => void
 }) {
   const facts = kindFacts(item.kind)
-  const open = openHref(item)
+  // A podcast is played here, not opened in a tab of its own.
+  const track = trackOf(item)
+  const open = track ? null : openHref(item)
   const chat =
     item.chat?.thread && live
       ? `/thread/${encodeURIComponent(item.chat.thread)}?returnTo=chat`
@@ -67,8 +71,9 @@ export function MadeDetails({
         {kindLine(item.kind, item.detail)}. {item.history.length > 0 ? 'Last changed' : 'Made'}{' '}
         {whenPhrase(item.dayLabel, item.time)}.
       </p>
-      {(open || chat) && (
+      {(track || open || chat) && (
         <div className="sky-made-acts">
+          {track && <PlayButton track={track} />}
           {open && (
             <Button component="a" href={open} target="_blank" rel="noreferrer" variant="primary" size="sm">
               {item.url ? facts.open : 'Open'}

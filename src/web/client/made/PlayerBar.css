@@ -1,0 +1,226 @@
+/* What is playing, docked low over the page: the phone bar's pill, with the sound's own controls. */
+.sky-player {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 30;
+  transform: translateX(-50%);
+  width: min(660px, calc(100% - 96px));
+  height: 62px;
+  padding: 0 10px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 999px;
+  background: var(--sky-side);
+  box-shadow: var(--sky-bar-shadow);
+  color: var(--sky-text);
+}
+
+/* A page with a message box at its foot: the player rides above it, where the day's undo notice sits. */
+.sky-workspace:has(.sky-composer-zone:not([hidden])) .sky-player {
+  bottom: 118px;
+}
+
+/* Beside an open rail the player centres under the column it plays over. */
+@media (min-width: 1181px) {
+  .sky-workspace:has(.sky-workspace-page .sky-rail) .sky-player {
+    left: calc((100% - var(--sky-rail-width)) / 2);
+    width: min(660px, calc(100% - var(--sky-rail-width) - 96px));
+  }
+}
+
+/* While the player is docked, a page's column runs a little longer, so its last line scrolls clear of it. */
+.sky-workspace:has(.sky-player) .sky-scroll > .sky-col::after {
+  content: '';
+  flex: none;
+  height: 28px;
+}
+
+.sky-player-play {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sky-workstream-violet-accent);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+[data-mantine-color-scheme='dark'] .sky-player-play {
+  color: #1d1530;
+}
+
+.sky-player-play svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.sky-player-text {
+  flex: none;
+  max-width: 42%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sky-player-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15.5px;
+  font-weight: 550;
+}
+
+.sky-player-part {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+.sky-player-part[data-trouble='true'] {
+  color: var(--sky-action-danger);
+}
+
+@media (hover: hover) {
+  .sky-player-text:hover .sky-player-title {
+    text-decoration: underline;
+  }
+}
+
+/* The line shows how far in; dragging it moves there. */
+.sky-player-track {
+  flex: 1;
+  min-width: 40px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+  --played: 0%;
+}
+
+.sky-player-track::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--sky-workstream-violet-accent) var(--played),
+    var(--sky-hover) var(--played)
+  );
+}
+
+.sky-player-track::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--sky-workstream-violet-accent) var(--played),
+    var(--sky-hover) var(--played)
+  );
+}
+
+.sky-player-track::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sky-workstream-violet-accent);
+}
+
+.sky-player-track::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sky-workstream-violet-accent);
+}
+
+.sky-player-time {
+  flex: none;
+  font-size: 13px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sky-player-speed,
+.sky-player-close {
+  flex: none;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--sky-text-2);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sky-player-close {
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+@media (hover: hover) {
+  .sky-player-speed:hover,
+  .sky-player-close:hover {
+    background: var(--sky-hover);
+    color: var(--sky-text);
+  }
+}
+
+.sky-player-play:focus-visible,
+.sky-player-text:focus-visible,
+.sky-player-track:focus-visible,
+.sky-player-speed:focus-visible,
+.sky-player-close:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+/* On a phone the pill sits just above the bar and keeps to the essentials. */
+@media (max-width: 900px) {
+  .sky-player {
+    position: fixed;
+    bottom: calc(var(--sky-bar-height) + var(--sky-bar-bottom) + 10px);
+    z-index: 39;
+    width: calc(100% - 24px);
+    height: 58px;
+    gap: 10px;
+  }
+
+  .sky-player-play {
+    width: 42px;
+    height: 42px;
+  }
+
+  .sky-player-text {
+    flex: 1;
+    max-width: none;
+  }
+
+  .sky-player-track,
+  .sky-player-time {
+    display: none;
+  }
+}

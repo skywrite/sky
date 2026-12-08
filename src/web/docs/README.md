@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-06
+updated: 2026-12-07
 ---
 
 # The web app's shell and client
@@ -215,6 +215,8 @@ An unsent new chat highlights Chat itself; an active live chat highlights its ro
 for starting a new thread.
 Sky Made leads that group, above the live chats, and keeps it open while it is the page;
 see the [Sky Made design](../../service/handler/made/docs/README.md).
+A podcast Sky made plays through the app's one player, which sits above the pages so the sound carries on across them;
+see [Podcasts and the player](../../service/handler/made/docs/README.md#podcasts-and-the-player).
 
 The four primary rows pair their labels with 22px outline icons from
 `client/shell/sidebarIcon.tsx`: a sun, speech bubble, outgoing tray, and branching

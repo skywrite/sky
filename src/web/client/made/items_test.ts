@@ -34,6 +34,8 @@ function item(overrides: Partial<MadeItem> = {}): MadeItem {
     from: [],
     about: [],
     history: [],
+    seconds: null,
+    parts: [],
     ...overrides,
   }
 }
@@ -60,6 +62,15 @@ test('the filters are the kinds the list holds, and one kind needs none', () => 
     should: 'offer All and each kind present in a fixed order, and no filter for one kind or none',
     actual: [filtersOf([item(), sheet, page]), filtersOf([item(), item({ id: 'b' })]), filtersOf([])],
     expected: [['all', 'documents', 'spreadsheets', 'pdfs'], [], []],
+  })
+  assert({
+    given: 'a PDF, a podcast and an image',
+    should: 'offer podcasts between PDFs and images, and keep only the podcast under its filter',
+    actual: [
+      filtersOf([item(), item({ id: 'p', kind: 'podcast' }), item({ id: 'i', kind: 'image' })]),
+      filterItems([item(), item({ id: 'p', kind: 'podcast' })], 'podcasts').map((each) => each.id),
+    ],
+    expected: [['all', 'pdfs', 'podcasts', 'images'], ['p']],
   })
   assert({
     given: 'the same three under each filter',

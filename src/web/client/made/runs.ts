@@ -12,8 +12,8 @@ const fields = (value: unknown): Record<string, unknown> =>
 
 /**
  * Whether a finished run made something Sky Made lists, so the chat can point there. It mirrors
- * what the service records: a PDF that is not a draft, an image run, a Notion page, and a Google
- * mission only when it created or changed a file.
+ * what the service records: a PDF that is not a draft, an image run, a recorded podcast, a Notion
+ * page, and a Google mission only when it created or changed a file.
  */
 export function madeByRun(run: MakerRun): boolean {
   if (run.status !== 'success' || !run.callId) return false
@@ -23,6 +23,7 @@ export function madeByRun(run: MakerRun): boolean {
   if (run.tool === 'markdown_pdf')
     return input.draft !== true && output.draft !== true && typeof output.pdfPath === 'string'
   if (run.tool === 'ai_image') return Array.isArray(output.images) || Array.isArray(output.imageArtifacts)
+  if (run.tool === 'ai_podcast') return typeof output.path === 'string'
   if (run.tool === 'notion_new' || run.tool === 'notion_table_new') return typeof output.url === 'string'
   if (run.tool === 'google_agent')
     return (

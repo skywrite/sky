@@ -14,6 +14,12 @@ export interface MadeSource {
   href: string | null
 }
 
+/** A named stretch of something that plays, and the second it starts at. */
+export interface MadePart {
+  title: string
+  start: number
+}
+
 /** A file kept on this Mac. */
 export interface MadeFile {
   name: string
@@ -66,6 +72,10 @@ export interface MadeItem {
   about: string[]
   /** Earlier touches of the same thing, newest first; empty for a thing made once */
   history: MadeTouch[]
+  /** How long it plays, in seconds; null for a thing that does not play */
+  seconds: number | null
+  /** The parts of a podcast, in order; empty when it was recorded as one piece */
+  parts: MadePart[]
 }
 
 /** A thing being made, or one that stopped before it was finished. */
@@ -93,7 +103,7 @@ export interface MadeGroup {
 
 /** The filters worth showing: All, then each kind the list holds, in a fixed order. One kind needs no filter. */
 export function filtersOf(items: MadeItem[]): MadeFilter[] {
-  const order: Exclude<MadeFilter, 'all'>[] = ['documents', 'spreadsheets', 'slides', 'pdfs', 'images']
+  const order: Exclude<MadeFilter, 'all'>[] = ['documents', 'spreadsheets', 'slides', 'pdfs', 'podcasts', 'images']
   const present = new Set(items.map((item) => kindFacts(item.kind).filter))
   const shown = order.filter((filter) => present.has(filter))
   return shown.length > 1 ? ['all', ...shown] : []
@@ -135,6 +145,11 @@ export function openHref(item: Pick<MadeItem, 'id' | 'url' | 'shown'>): string |
 export function fileHref(id: string, index = 0): string {
   const path = `/made/_api/file/${encodeURIComponent(id)}`
   return index > 0 ? `${path}?n=${index}` : path
+}
+
+/** The file one tool call made: a chat knows its call before the thing has a name. */
+export function callFileHref(call: string): string {
+  return `/made/_api/call/${encodeURIComponent(call)}`
 }
 
 /** A picture of a made PDF's first page. */

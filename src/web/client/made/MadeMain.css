@@ -36,6 +36,13 @@
   --made-ink: var(--sky-workstream-mint-ink);
 }
 
+.sky-made [data-tint='violet'],
+.sky-made-sheet [data-tint='violet'] {
+  --made-fill: var(--sky-workstream-violet-fill);
+  --made-border: var(--sky-workstream-violet-border);
+  --made-ink: var(--sky-workstream-violet-ink);
+}
+
 .sky-made [data-tint='quiet'],
 .sky-made-sheet [data-tint='quiet'] {
   --made-fill: var(--sky-workstream-quiet-fill);

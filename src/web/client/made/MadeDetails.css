@@ -53,6 +53,61 @@
   font-size: 13px;
 }
 
+/* A podcast shows what it covers; pressing a part plays from where it starts. */
+.sky-made-preview[data-shape='list'] {
+  display: block;
+  /* The centring the other looks use would also shrink the list to its words: a browser applies it to blocks too. */
+  place-items: normal;
+  padding: 6px;
+}
+
+.sky-made-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sky-made-parts button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .sky-made-parts button:hover {
+    background: color-mix(in srgb, var(--made-ink) 10%, transparent);
+  }
+}
+
+.sky-made-parts button[data-now='true'] {
+  background: color-mix(in srgb, var(--made-ink) 14%, transparent);
+  font-weight: 550;
+}
+
+.sky-made-parts button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 1px;
+}
+
+.sky-made-parts time {
+  flex: none;
+  min-width: 34px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
 .sky-made-rail-title {
   margin: 16px 0 2px;
   font-size: 19px;

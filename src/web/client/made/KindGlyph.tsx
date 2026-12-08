@@ -33,6 +33,12 @@ const glyphs: Record<string, ReactNode> = {
       <path d="m4 17 5-4.5 3.5 3L16 12l4.5 4.5" />
     </>
   ),
+  podcast: (
+    <>
+      <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5M8.5 20.5h7" />
+    </>
+  ),
   page: (
     <>
       <rect x="5" y="3.5" width="14" height="17" rx="2" />

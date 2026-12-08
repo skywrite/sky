@@ -38,6 +38,8 @@ import { journalRouteOf } from './journal/journalRoutes.ts'
 import { useFileRemoval } from './lib/useFileRemoval.ts'
 import { ChatPageMade } from './made/ChatPageMade.tsx'
 import { MadeMain } from './made/MadeMain.tsx'
+import { PlayerBar } from './made/PlayerBar.tsx'
+import { PlayerProvider } from './made/PlayerProvider.tsx'
 import { SidebarMade } from './made/SidebarMade.tsx'
 import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
@@ -93,7 +95,10 @@ import { WorkstreamsMain } from './workstreams/WorkstreamsMain.tsx'
 function App() {
   return (
     <MantineProvider theme={skyTheme} defaultColorScheme="light">
-      <Canvas />
+      {/* What is playing outlives the page it was started on. */}
+      <PlayerProvider>
+        <Canvas />
+      </PlayerProvider>
     </MantineProvider>
   )
 }
@@ -902,6 +907,7 @@ function Canvas() {
             <RemovedToast toast={removal.toast} onUndo={() => void removal.undo()} />
           </Fragment>
         )}
+        <PlayerBar />
       </SearchWorkspace>
       {/* Below 900px the sidebar gives way to these: the bar, More, and the days a day's date opens. */}
       <BottomBar

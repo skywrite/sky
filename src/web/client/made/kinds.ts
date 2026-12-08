@@ -1,17 +1,17 @@
 /** The kinds of thing Sky makes, as the service names them. `file` is a Google file whose kind is not known yet. */
-export type MadeKind = 'document' | 'spreadsheet' | 'slides' | 'pdf' | 'image' | 'page' | 'file'
+export type MadeKind = 'document' | 'spreadsheet' | 'slides' | 'pdf' | 'image' | 'podcast' | 'page' | 'file'
 
-export type MadeTint = 'blue' | 'green' | 'yellow' | 'red' | 'mint' | 'quiet'
+export type MadeTint = 'blue' | 'green' | 'yellow' | 'red' | 'mint' | 'violet' | 'quiet'
 
 /** The filters above the list. A Notion page reads as a document. */
-export type MadeFilter = 'all' | 'documents' | 'spreadsheets' | 'slides' | 'pdfs' | 'images'
+export type MadeFilter = 'all' | 'documents' | 'spreadsheets' | 'slides' | 'pdfs' | 'podcasts' | 'images'
 
 interface KindFacts {
   /** What a person calls one of these */
   word: string
   tint: MadeTint
   filter: Exclude<MadeFilter, 'all'>
-  /** The button that opens it where it lives; a thing kept on this Mac opens in the browser instead */
+  /** The button that opens it where it lives; a thing kept on this Mac opens in the browser instead, and a podcast plays */
   open: string
   /** Where a thing kept outside this Mac lives */
   home?: string
@@ -35,6 +35,7 @@ export const KINDS: Record<MadeKind, KindFacts> = {
   },
   pdf: { word: 'PDF', tint: 'red', filter: 'pdfs', open: 'Open' },
   image: { word: 'Image', tint: 'mint', filter: 'images', open: 'Open' },
+  podcast: { word: 'Podcast', tint: 'violet', filter: 'podcasts', open: 'Play' },
   page: { word: 'Notion page', tint: 'quiet', filter: 'documents', open: 'Open in Notion', home: 'Notion' },
   file: { word: 'Google file', tint: 'blue', filter: 'documents', open: 'Open in Google Drive', home: 'Google Drive' },
 }
@@ -45,6 +46,7 @@ export const FILTER_LABELS: Record<MadeFilter, string> = {
   spreadsheets: 'Spreadsheets',
   slides: 'Slides',
   pdfs: 'PDFs',
+  podcasts: 'Podcasts',
   images: 'Images',
 }
 
