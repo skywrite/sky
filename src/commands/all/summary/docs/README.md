@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-10-27
+updated: 2026-12-08
 ---
 
 # Summaries
@@ -23,6 +23,16 @@ The model writes this opening and the detailed record together from the original
 The detailed sections follow: Done (Strategic / Operational / Health / Personal, one fact per bullet, decisions led by `Decided:`), Not Done (what the day file left open, stated, never graded), Commitments Made and Waiting On (only promises and asks made that day), Time (meetings, rhythm, allocation, from stated times only), Health (recorded rows, mood in the journal's words), Signals, Insights (what the day taught, Sky's synthesis with sources), Archival (threads filed without taking part), Asset Prices.
 
 A closing **Where Things Stand** section is the day's index: one line per matter the day touched, with its state at day's end. Search lands on that line, and the weekly summary follows a matter across the days it appears in.
+
+## Reading a completed week
+
+The weekly generator writes the reader and detailed record in one pass.
+Big Accomplishments pairs outcome headlines with supporting dates.
+Against the Plan records results, evidence and any measured quantities, keeping the original and revised targets distinct.
+What Changed records the before and after and any documented reason.
+Daily Highlights gives each supplied day a dated heading, a theme and specific highlights.
+The existing weekly planning, decisions and accountability sections remain available in the file.
+The [week page](../../../../service/handler/week/docs/README.md) reads these sections without another model call.
 
 ## The Slack recap
 

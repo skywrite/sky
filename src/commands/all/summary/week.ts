@@ -60,8 +60,8 @@ export default class SummaryWeekTask extends Command {
     description: 'Generate AI-powered weekly summary - the week at altitude, from its daily summaries',
     descriptionLong: [
       'Creates a summary.md in the week directory by synthesizing the Daily Summaries.',
-      'The arc of the week: Against the Plan (when the week had a week.md), What Moved Forward,',
-      'Decisions, Open Loops, Time, Health Trends, Signals, Learned.',
+      'Shows the biggest accomplishments, progress against planned goals, what changed, and highlights from each day.',
+      'The full record also keeps decisions, open loops, time, health trends, signals, and insights.',
       "Reads as the week's canonical record and feeds weekly planning.",
       '',
       'By default, errors if any day of the week is missing its summary.md.',

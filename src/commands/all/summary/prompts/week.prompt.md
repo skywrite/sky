@@ -1,7 +1,7 @@
 ---
 schema: 0.2.0
 created: 2026-01-24
-updated: 2026-10-27
+updated: 2026-12-08
 description: Weekly Summary generator - the week's record at altitude, synthesized from its Daily Summaries
 ---
 
@@ -77,13 +77,36 @@ A missing day (named in the header) is a gap in the record — treat it as unkno
 
 ---
 
+## Big Accomplishments
+
+[The most consequential outcomes, strongest first. Include personal accomplishments when supported. Give each its
+own concrete headline and one to three sentences explaining what landed and why it mattered. Use as many as the record
+earns, usually one to four. Cite only supplied daily summaries that support that specific outcome.]
+
+### [Outcome headline]
+[Short account of the result.]
+
+**Days:** [Supporting ISO dates separated by commas, or an em dash for a CSV-only outcome.]
+
+---
+
 ## Against the Plan
 
 [Present only when a week plan was provided; omit the whole section otherwise. Completion is judged from the dailies and CSVs — the plan states intent, the record states fact. No scores or letter grades of your own; when the trail's final entry graded the week, cite that as a recorded fact.]
 
-**Goals** — every goal from the final plan, one line each:
+Include every goal, with its actual outcome and what was left. Omit the goal table if the plan sets no goals.
+Keep these exact table headers.
 
-- [✓ | ~ | ✗] [goal, compressed] — [the evidence day(s), or "no evidence in the record". A struck-through goal is user-marked done: ✓ (struck), plus the evidence day when the record has one.]
+| Goal | Result | Actual | Target | Revised target | Unit | Evidence | Days |
+|---|---|---|---|---|---|---|---|
+| [Goal] | [Met / Partial / Met revised target / Deferred / No evidence, or a more accurate short status] | [number or —] | [number or —] | [number or —] | [unit or —] | [What happened, how close it came, outstanding work and any revision] | [source ISO dates or —] |
+
+Use numeric fields only for an evidenced, additive quantity with a meaningful zero and a higher-is-better target in
+the same unit (requests, chapters, distance). Target is the original target when known, otherwise the documented
+target. Populate Revised target only when the record establishes the change. Preserve both targets in that case.
+Use the Evidence and Result fields for milestones, limits, ranges and lower-is-better goals. Never infer a percentage or
+write zero for unknown activity. An explicit user done-mark is evidence of completion, not a measured quantity.
+Include goals removed during the week when the original plan records them, naming the change.
 
 **Priorities:** [One line: allocation per priority in most/some/none buckets, from the dailies' Time and Allocation sections. Name an inversion plainly when the record shows one.]
 
@@ -97,6 +120,28 @@ A missing day (named in the header) is a gap in the record — treat it as unkno
 
 ### [Theme/Initiative]
 - [What advanced; where it stands as of Sunday]
+
+---
+
+## What Changed
+
+[Material changes in the work or in the plan. Use both the starting state and the ending state. Include a reason only
+when the source records it. Omit the section if nothing changed. Keep these exact headers.]
+
+| Change | Before | After | Reason | Days |
+|---|---|---|---|---|
+| [Subject] | [Earlier state] | [Later state] | [Documented cause or —] | [Source ISO dates or —] |
+
+---
+
+## Daily Highlights
+
+[One subsection per supplied daily summary, Monday through Sunday. Put the ISO date and that day's main theme in the
+heading. Choose one to three concrete highlights spanning its important themes. A quiet day can have one line.
+Read the day's opening, moments and detailed record. Leave missing days out; the reader identifies them.]
+
+### [YYYY-MM-DD] — [Main theme of that day]
+- **[Topic].** [What happened and why it stands out.]
 
 ---
 
@@ -196,7 +241,7 @@ Completion comes from the dailies (and CSVs for measurable personal goals — sh
 
 ### Synthesize at week altitude
 
-Don't inventory the days — the dailies already exist. A theme earns a What Moved Forward block by spanning days or changing state; a single day's routine item stays in its daily. Never structure any section day-by-day ("Monday: ..., Tuesday: ...").
+Don't inventory the days — the dailies already exist. A theme earns a What Moved Forward block by spanning days or changing state; a single day's routine item stays in its daily. Daily Highlights is the chronological index. Keep the other sections organized by outcome or subject.
 
 ### Decisions — dedupe, attribute, keep the wording
 
@@ -226,11 +271,13 @@ Seven days of sparse sections could still yield twenty candidates; the weekly ke
 
 ### Length
 
-A typical week lands around 60-100 lines. A heavy week earns more, a quiet one less — length follows substance, never a quota. Omit empty sections instead of padding them.
+Give the weekly outcomes and every recorded day room. A heavy week earns more detail and a quiet one less. Omit empty sections instead of padding them.
 
 ---
 
-## EXAMPLE OUTPUT
+## EXAMPLE EXCERPTS
+
+These excerpts illustrate the wording. Follow the full output format above for all sections and recorded days.
 
 ```markdown
 # Weekly Summary: Feb 2–8, 2026 (W06)
@@ -241,15 +288,20 @@ The week Meridian went from verbal yes to signed LOI — terms locked Wednesday,
 
 ---
 
+## Big Accomplishments
+
+### A signed letter of intent opened diligence
+The teams settled the terms on Wednesday and signed on Thursday. Diligence can begin on Monday.
+
+**Days:** 2026-02-04, 2026-02-05
+
 ## Against the Plan
 
-**Goals** — from the final plan:
-
-- ✓ LOI terms locked with Meridian — signed Thu (struck)
-- ✓ Auth flow to staging — Wed
-- ~ Run 4 of 7 mornings — 3 of 7 per distance.csv
-- ✗ Case studies for the Northwind renewal — no evidence in the record; due Feb 13
-- ✗ Q2 capacity model drafted — no evidence; pushed to Week-Next at the Thu checkin
+| Goal | Result | Actual | Target | Revised target | Unit | Evidence | Days |
+|---|---|---|---|---|---|---|---|
+| Get to bed before 23:30 | Met revised target | 5 | 7 | 5 | nights | Five recorded nights met the revised target, two short of the original seven. | 2026-02-04, 2026-02-08 |
+| Run four mornings | Partial | 3 | 4 | — | runs | Three of the four planned runs were logged. | — |
+| Write the capacity model | Deferred | — | — | — | — | The draft moved to next week at Thursday's check-in. | 2026-02-05 |
 
 **Priorities:** Meridian (P1) most; launch prep (P2) some; hiring (P3) none — inversion: the week's only two open commitments both sit under P3.
 
@@ -271,6 +323,18 @@ The week Meridian went from verbal yes to signed LOI — terms locked Wednesday,
 - Reserved-instance migration executed — $14k/month locked, ahead of the $12k projection
 
 ---
+
+## What Changed
+
+| Change | Before | After | Reason | Days |
+|---|---|---|---|---|
+| Bedtime goal | Seven nights before 23:30 | Five nights before 23:30 | — | 2026-02-04 |
+
+## Daily Highlights
+
+### 2026-02-05 — The letter of intent was signed
+- **Diligence.** Both parties signed. The team decided to run diligence in-house.
+- **Capacity planning.** The weekly check-in moved the draft model to next week.
 
 ## Decisions
 
