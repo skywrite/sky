@@ -41,6 +41,8 @@ export const SaveProfileSchema = z.object({
   location: text,
   emailPersonal: z.array(z.string().trim().email()).max(30),
   emailBusiness: z.array(z.string().trim().email()).max(30),
+  phonePersonal: texts.default([]),
+  phoneBusiness: texts.default([]),
   sites: z.array(url).max(50),
   met,
   current: z.array(org).max(30),
@@ -51,4 +53,8 @@ export const SaveProfileSchema = z.object({
   revision: z.string().length(64).optional(),
   notes: z.string().max(80_000).optional(),
   allowNamesake: z.boolean().optional(),
+  cardPhotos: z
+    .array(z.object({ id: z.string().uuid(), side: z.enum(['front', 'back']) }))
+    .max(2)
+    .optional(),
 })

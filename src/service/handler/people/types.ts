@@ -2,6 +2,8 @@ import type { OrganizationDraft, OrganizationRequest } from '#commands/all/org/l
 import { orgNameKey } from '#commands/all/org/lib/name.ts'
 import type { LinkedInImportHost } from '#lib/linkedin/types.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
+import type { BusinessCardScanner, CardPhotoSide } from '#lib/people/businessCard.ts'
+import type { SocialImportHost, SocialNetwork } from '#lib/social/types.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { Scores } from '../vocabulary/mod.ts'
 
@@ -25,6 +27,8 @@ export interface ProfileFields {
   location: string
   emailPersonal: string[]
   emailBusiness: string[]
+  phonePersonal: string[]
+  phoneBusiness: string[]
   sites: string[]
   met: string
   current: OrganizationChoice[]
@@ -53,12 +57,19 @@ export interface ProfileActivity {
   via: string
 }
 
+export interface ProfileCardAttachment {
+  file: string
+  label: string
+  url: string
+}
+
 export interface ProfileDetail extends ProfileSummary {
   revision: string
   html: string
   tags: string[]
   activity: ProfileActivity[]
   people: ProfileSummary[]
+  cards: ProfileCardAttachment[]
   /** Other spellings of the name that other files still use */
   spellings: SpellingUse[]
   /** Where the profile's file would go to carry its current name, when it does not yet */
@@ -104,6 +115,8 @@ export interface PeopleIndex {
   people: ProfileSummary[]
   orgs: ProfileSummary[]
   linkedInAvailable: boolean
+  socialNetworks: Record<SocialNetwork, boolean>
+  cardScanAvailable: boolean
 }
 
 export function companyLink(value: string): string | null {
@@ -134,14 +147,21 @@ export interface SaveProfile extends ProfileFields {
   /** Initial notes; existing prose is edited separately or appended with a revision. */
   notes?: string
   allowNamesake?: boolean
+  /** Staged business card photos to attach when creating this person. */
+  cardPhotos?: Array<{ id: string; side: CardPhotoSide }>
 }
 
 export interface PeopleOptions {
   peopleDir: string
   orgsDir: string
   stateDir: string
+  /** Entity files root (`DIR_FILES`, `<userDataDir>/files`) for saving and serving person attachments such as business cards. */
+  filesRoot?: string
   now?: () => ZonedDateTime
   linkedIn?: LinkedInImportHost
+  social?: SocialImportHost
+  /** Override vision extraction for business cards in tests. */
+  scanBusinessCard?: BusinessCardScanner
   scores?: () => Pick<Scores, 'people' | 'orgs'>
   /** Looks a new organization up as org:new does; org:new's own lookup when absent */
   draftOrganization?: (request: OrganizationRequest) => Promise<OrganizationDraft>
@@ -169,6 +189,8 @@ export const blankProfile = (type: ProfileType): ProfileFields => ({
   location: '',
   emailPersonal: [],
   emailBusiness: [],
+  phonePersonal: [],
+  phoneBusiness: [],
   sites: [],
   met: '',
   current: [],

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { link, lstat, mkdir, readFile, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isMap, isScalar, parseDocument, type Document as YamlDocument } from 'yaml'
@@ -19,10 +20,14 @@ import {
 import { withProcessLock } from '#lib/jobs/files.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import { createNumberedFile } from '#lib/nbfs/createNumberedFile.ts'
+import { copyFileDedup, safeAttachmentName } from '#lib/notebook/attachments.ts'
 import { atomicWrite, hash } from '#lib/outbox/files.ts'
+import { createCardStaging } from '#lib/people/businessCard.ts'
 import { describePlace } from '#lib/places/describe.ts'
 import { countryPlace, ensurePlaceRef } from '#lib/places/geography.ts'
 import { matchLocation } from '#lib/places/locations.ts'
+import { detectSocialNetwork, SOCIAL_NETWORK_LABEL, socialProfileUrl, type SocialNetwork } from '#lib/social/types.ts'
+import { parseAttachments, type Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import addDatedNote from '#shared/models/Markdown/util/addDatedNote.ts'
@@ -46,6 +51,7 @@ import {
   type OrganizationChoice,
   type PeopleIndex,
   type PeopleOptions,
+  type ProfileCardAttachment,
   type ProfileDetail,
   type ProfileFields,
   type ProfileSummary,
@@ -58,11 +64,46 @@ import {
 const plain = (value: string) => value.trim().toLocaleLowerCase()
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 const strings = (value: unknown): string[] =>
-  (Array.isArray(value) ? value : string(value).split(';'))
-    .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+  (Array.isArray(value) ? value : typeof value === 'number' ? [String(value)] : string(value).split(';'))
+    .map((item) => (typeof item === 'number' ? String(item) : typeof item === 'string' ? item : ''))
     .map((item) => item.trim())
+    .filter(Boolean)
 const unique = (values: string[]) => [...new Map(values.map((value) => [plain(value), value])).values()]
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const CARD_IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
+
+function safeAttachmentRelPath(value: string): string[] | null {
+  const parts = value.replaceAll('\\', '/').split('/')
+  if (
+    !parts.length ||
+    parts.some((part) => !part || part === '.' || part === '..' || safeAttachmentName(part) !== part)
+  )
+    return null
+  return parts
+}
+
+function socialProfileKey(site: string, type: ProfileType): { network: SocialNetwork; key: string } | null {
+  if (type === 'org') {
+    try {
+      return { network: 'linkedin', key: plain(linkedInUrl(site, 'org')) }
+    } catch {
+      return null
+    }
+  }
+  const network = detectSocialNetwork(site)
+  if (!network) return null
+  try {
+    return { network, key: plain(socialProfileUrl(network, site)) }
+  } catch {
+    return null
+  }
+}
+
+function cardLabel(file: string): string {
+  if (/-card-front\./i.test(file)) return 'Business card (front)'
+  if (/-card-back\./i.test(file)) return 'Business card (back)'
+  return 'Business card'
+}
 
 /** An organization's About text goes under the name heading; a person's notes are dated notes instead. */
 const withNotes = (body: string, notes?: string) =>
@@ -80,7 +121,13 @@ function fields(type: ProfileType, doc: Document): ProfileFields {
   const org = type === 'org' ? (doc as OrganizationDocument) : null
   const names = strings(yaml.name ?? yaml.who)
   const email =
-    yaml.email && typeof yaml.email === 'object' ? (yaml.email as Record<string, unknown>) : { personal: yaml.email }
+    yaml.email && typeof yaml.email === 'object' && !Array.isArray(yaml.email)
+      ? (yaml.email as Record<string, unknown>)
+      : { personal: yaml.email }
+  const phone =
+    yaml.phone && typeof yaml.phone === 'object' && !Array.isArray(yaml.phone)
+      ? (yaml.phone as Record<string, unknown>)
+      : { personal: yaml.phone }
   const current = unique([...(person?.orgs.current ?? []), ...(person?.org ? [person.org] : [])])
   // Organizations are linked by name, as every notebook reference is
   const choices = (values: string[]) => values.map((name) => ({ name }))
@@ -92,6 +139,8 @@ function fields(type: ProfileType, doc: Document): ProfileFields {
     location: string(yaml.location),
     emailPersonal: strings(email.personal),
     emailBusiness: strings(email.business),
+    phonePersonal: strings(phone.personal),
+    phoneBusiness: strings(phone.business),
     sites: unique([...strings(yaml.sites), ...strings(yaml.site), ...strings(yaml.linkedin)]),
     met: typeof yaml.met === 'number' ? String(yaml.met) : string(yaml.met),
     current: choices(current),
@@ -105,6 +154,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
   const base = path.resolve(baseDir)
   const stateDir = path.join(options.stateDir, 'people', hash(base).slice(0, 16))
   const lock = path.join(stateDir, 'write.lock')
+  const cardStaging = createCardStaging(options.stateDir)
   const relative = (file: string) => path.relative(base, file).split(path.sep).join('/')
   const entries = (type: ProfileType) =>
     type === 'person' ? store.people.getAll().toArray() : store.orgs.getAll().toArray()
@@ -224,7 +274,19 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       current: resolveChoices(person.current, orgs),
       past: resolveChoices(person.past, orgs),
     }))
-    return { people, orgs, linkedInAvailable: Boolean(options.linkedIn) }
+    const linkedInAvailable = Boolean(options.linkedIn || options.social?.networks?.linkedin)
+    const socialNetworks: Record<SocialNetwork, boolean> = {
+      linkedin: linkedInAvailable,
+      x: Boolean(options.social?.networks?.x),
+      instagram: Boolean(options.social?.networks?.instagram),
+    }
+    return {
+      people,
+      orgs,
+      linkedInAvailable,
+      socialNetworks,
+      cardScanAvailable: true,
+    }
   }
 
   async function index(): Promise<PeopleIndex> {
@@ -282,6 +344,26 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     return { file, raw, yaml, gap, body: split.markdown, doc, revision: hash(raw) }
   }
 
+  function cardAttachments(doc: Document): ProfileCardAttachment[] {
+    if (!options.filesRoot) return []
+    const results: ProfileCardAttachment[] = []
+    for (const attachment of parseAttachments(doc.yaml.attachments)) {
+      const ext = path.extname(attachment.file).toLowerCase()
+      if (!CARD_IMAGE_EXT.has(ext)) continue
+      const parts = safeAttachmentRelPath(attachment.file)
+      if (!parts) continue
+      const candidate = path.join(options.filesRoot, ...parts)
+      if (existsSync(candidate)) {
+        results.push({
+          file: attachment.file,
+          label: cardLabel(parts.at(-1)!),
+          url: `/people/_api/card-file/${parts.map(encodeURIComponent).join('/')}`,
+        })
+      }
+    }
+    return results
+  }
+
   async function detail(type: ProfileType, id: string): Promise<ProfileDetail> {
     const current = await snapshot(type, id)
     const all = await index()
@@ -297,6 +379,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       tags: [...current.doc.tags],
       activity,
       people: type === 'org' ? all.people.filter((person) => person.current.some((org) => org.id === id)) : [],
+      cards: type === 'person' ? cardAttachments(current.doc) : [],
       spellings: spellingUses(store, base, { type, id, name: summary.name, aliases: summary.aliases }),
       ...(renameFile ? { renameFile } : {}),
     }
@@ -385,8 +468,10 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     )
   }
 
+  /** Current moment in the notebook's timezone. */
+  const nowMoment = () => (options.now ?? fetchNowSync)()
   /** Today in the notebook's timezone, YYYY-MM-DD. */
-  const today = () => (options.now ?? fetchNowSync)().plainDateTime.toString().slice(0, 10)
+  const today = () => nowMoment().plainDateTime.toString().slice(0, 10)
 
   /** Write a new profile as `<stem>.md` in `dir`, numbering namesakes; never overwrites. */
   async function createFile(dir: string, stem: string, contents: string): Promise<string> {
@@ -405,7 +490,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
   ): Promise<string> {
     const names = (choices: OrganizationChoice[]) => choices.map((org) => org.name)
     const met = input.met || date
-    const contents = newPersonMarkdown({
+    const personRecord = {
       name: aliases.length ? [input.name, ...aliases] : input.name,
       met,
       created: date,
@@ -413,13 +498,48 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       title: input.title,
       orgs: { current: names(orgs.current), past: names(orgs.past) },
       email: { personal: input.emailPersonal, business: input.emailBusiness },
+      phone: { personal: input.phonePersonal, business: input.phoneBusiness },
       sites: input.sites,
       notes: input.notes,
-    })
+    }
     // Filed under the year they met; `Never` files under the year they were added
     const year = /^\d{4}/.test(met) ? met : date
     const dir = path.join(options.peopleDir, generatePersonHierarchyPath(input.name, Number(year.slice(0, 4))))
-    return createFile(dir, personFileStem(input.name), contents)
+    const createdId = await createFile(dir, personFileStem(input.name), newPersonMarkdown(personRecord))
+
+    if (input.cardPhotos?.length && options.filesRoot) {
+      const moment = nowMoment().plainDateTime.toString()
+      const stamp = `${moment.slice(0, 10)}_${moment.slice(11, 19).replaceAll(':', '').padEnd(6, '0')}`
+      const stem = personFileStem(input.name) || 'Person'
+      // Mirror the person's exact notebook path (`people/<year>/<xx>/<Person-Stem>`) under DIR_FILES
+      const personFilesRel = createdId.replace(/\.md$/i, '')
+      const cardDir = path.join(options.filesRoot, personFilesRel)
+      await mkdir(cardDir, { recursive: true })
+      const attachments: Attachment[] = []
+      const stagedToDiscard: string[] = []
+      for (const photo of input.cardPhotos) {
+        const record = await cardStaging.read(photo.id)
+        if (!record) continue
+        const sideLabel = photo.side === 'front' ? 'Front' : 'Back'
+        const savedName = await copyFileDedup(
+          record.filePath,
+          cardDir,
+          `${stamp}_${stem}-Card-${sideLabel}${record.ext}`,
+        )
+        if (savedName) {
+          attachments.push({ file: path.posix.join(personFilesRel, savedName) })
+          stagedToDiscard.push(photo.id)
+        }
+      }
+      if (attachments.length) {
+        const updated = newPersonMarkdown({ ...personRecord, attachments })
+        const fullPath = path.join(base, createdId)
+        await atomicWrite(fullPath, updated)
+        store.set(fullPath, updated)
+        for (const id of stagedToDiscard) await cardStaging.discard(id).catch(() => {})
+      }
+    }
+    return createdId
   }
 
   /** A new organization, looked up and filed as org:new does, holding what the form holds. */
@@ -473,27 +593,23 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         (item) =>
           item.id !== input.id && [item.name, ...item.aliases].some((name) => plain(name) === plain(input.name)),
       )
-      const linkedIn = input.sites.flatMap((site) => {
-        try {
-          return [plain(linkedInUrl(site, input.type))]
-        } catch {
-          return []
-        }
-      })
+      const incomingSocial = input.sites
+        .map((site) => socialProfileKey(site, input.type))
+        .filter((entry): entry is { network: SocialNetwork; key: string } => Boolean(entry))
+      let matchedNetwork: SocialNetwork | undefined
       const sameSource = candidates.find(
         (item) =>
           item.id !== input.id &&
           item.sites.some((site) => {
-            try {
-              return linkedIn.includes(plain(linkedInUrl(site, input.type)))
-            } catch {
-              return false
-            }
+            const existing = socialProfileKey(site, input.type)
+            const hit = existing && incomingSocial.find((entry) => entry.key === existing.key)
+            if (hit) matchedNetwork = hit.network
+            return Boolean(hit)
           }),
       )
-      if (sameSource)
+      if (sameSource && matchedNetwork)
         throw new ProfileError(
-          `This LinkedIn profile is already saved as ${sameSource.name}. Open that record to edit it.`,
+          `This ${SOCIAL_NETWORK_LABEL[matchedNetwork]} profile is already saved as ${sameSource.name}. Open that record to edit it.`,
           409,
         )
       // People may share a name. Two organizations never do: an organization is linked by its
@@ -624,6 +740,24 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         } else if (yaml.hasIn(['email', key])) yaml.deleteIn(['email', key])
       }
       dropEmpty(yaml, 'email')
+      for (const [key, values, old] of [
+        ['personal', input.phonePersonal, previous.phonePersonal],
+        ['business', input.phoneBusiness, previous.phoneBusiness],
+      ] as const) {
+        if (same(values, old)) continue
+        if (
+          typeof current.doc.yaml.phone === 'string' ||
+          typeof current.doc.yaml.phone === 'number' ||
+          Array.isArray(current.doc.yaml.phone)
+        ) {
+          yaml.set('phone', { personal: previous.phonePersonal })
+        }
+        if (values.length) {
+          mapAt('phone')
+          yaml.setIn(['phone', key], values)
+        } else if (yaml.hasIn(['phone', key])) yaml.deleteIn(['phone', key])
+      }
+      dropEmpty(yaml, 'phone')
       /** Set `key` where `other` stood when only that one exists; `other` goes either way. */
       const setInPlaceOf = (key: string, other: string, value: unknown) => {
         const map = yaml.contents

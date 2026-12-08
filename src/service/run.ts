@@ -13,6 +13,7 @@ import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import { createSocialHost } from '#lib/social/mod.ts'
 import { getDarwinIdleMs, openFdCount, readSystemTimezone } from '#lib/sys/mod.ts'
 import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
@@ -215,12 +216,18 @@ const server = createServer({
     stateDir: config.DIR_STATE,
     maps: createMapsHost(env.toObject(), new KeychainSecretsProvider()),
   },
-  people: {
-    peopleDir: config.DIR_PEOPLE,
-    orgsDir: config.DIR_ORGS,
-    stateDir: config.DIR_STATE,
-    linkedIn: createLinkedInHost(config, env.toObject()),
-  },
+  people: (() => {
+    const hostEnv = env.toObject()
+    const linkedIn = createLinkedInHost(config, hostEnv)
+    return {
+      peopleDir: config.DIR_PEOPLE,
+      orgsDir: config.DIR_ORGS,
+      stateDir: config.DIR_STATE,
+      filesRoot: config.DIR_FILES,
+      linkedIn,
+      social: createSocialHost(config, hostEnv, linkedIn),
+    }
+  })(),
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   automations: createAutomationsHost(config, env.toObject()),

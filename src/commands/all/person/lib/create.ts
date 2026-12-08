@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import latinize from '#lib/string/latinize.ts'
 import { slugify } from '#lib/string/mod.ts'
+import { attachmentsToYaml, type Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import addDatedNote from '#shared/models/Markdown/util/addDatedNote.ts'
 import PersonDocument from '#shared/models/Person/mod.ts'
 
@@ -55,20 +56,22 @@ export interface NewPerson {
   title?: string
   orgs?: OrgLists<string>
   email?: { personal?: string[]; business?: string[] }
+  phone?: { personal?: string[]; business?: string[] }
   sites?: string[]
+  attachments?: Attachment[]
   /** A first note, filed under `## Notes` with the created date */
   notes?: string
 }
 
 /** Only the lists that hold something; undefined when none do. */
-function lists<T>(value: OrgLists<T> | undefined): OrgLists<T> | undefined {
+function lists<T extends Record<string, readonly unknown[] | undefined>>(value: T | undefined): Partial<T> | undefined {
   const kept = Object.fromEntries(Object.entries(value ?? {}).filter(([, items]) => items?.length))
-  return Object.keys(kept).length ? kept : undefined
+  return Object.keys(kept).length ? (kept as Partial<T>) : undefined
 }
 
 /**
  * A new person file as person:new writes it: every field in this order, blank until known, then
- * the name heading and an empty Background section. A list with nothing in it is left blank or out.
+ * the preferred name and profile section headings. A list with nothing in it is left blank or out.
  * A first note goes under `## Notes`, dated the day the person was added.
  */
 export function newPersonMarkdown(person: NewPerson): string {
@@ -78,11 +81,14 @@ export function newPersonMarkdown(person: NewPerson): string {
   const orgs = lists(person.orgs)
   if (orgs) yaml.orgs = orgs
   yaml.email = { personal: list(person.email?.personal), business: list(person.email?.business) }
+  const phone = lists(person.phone)
+  if (phone) yaml.phone = phone
   yaml.sites = list(person.sites)
   yaml.created = person.created
   yaml.updated = person.created
   yaml.met = metValue(person.met)
   yaml.tags = null
+  if (person.attachments?.length) yaml.attachments = attachmentsToYaml(person.attachments)
   // The heading shows the preferred name, even when the name field lists several
   const template = PersonDocument.createTemplate({ name: Array.isArray(person.name) ? person.name[0] : person.name })
   return new PersonDocument(yaml, addDatedNote(template, person.created, person.notes ?? '')).toMarkdown()

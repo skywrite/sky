@@ -145,7 +145,7 @@ test('New profiles are written as person:new and org:new write them, and edits n
       actual: [person.id, await read(person.id), org.id, await read(org.id), f.drafted],
       expected: [
         'people/2026/ja/Jane-Doe.md',
-        '---\nname: Jane Doe\nlocation:\nemail:\n  personal:\n  business:\nsites:\ncreated: 2026-02-12\nupdated: 2026-02-12\nmet: 2026-02-12\ntags:\n---\n\n# Jane Doe\n\n## Background',
+        '---\nname: Jane Doe\nlocation:\nemail:\n  personal:\n  business:\nsites:\ncreated: 2026-02-12\nupdated: 2026-02-12\nmet: 2026-02-12\ntags:\n---\n\n# Jane Doe\n\n## Background\n\n## What This Person Cares About',
         'orgs/research/labs/Cedar-Foundation.md',
         '---\nname: Cedar Foundation\nslug: cedar-foundation\nsite: https://cedar.example/\nsector: research\nsubcategory: labs\nupdated: 2026-02-12\ncreated: 2026-02-12\ntags: Organization/Company\n---\n\n# Cedar Foundation\n\nFunds research.\n\n## Overview\n\nCedar Foundation is an example organization.\n\n\n## Misc',
         [{ name: 'Cedar Foundation', site: 'https://cedar.example/', sector: undefined }],
@@ -182,7 +182,7 @@ test('New profiles are written as person:new and org:new write them, and edits n
       expected: [
         true,
         true,
-        '---\nname: Sam Rivera\nlocation:\nemail:\n  personal:\nsites:\ncreated: 2026-02-12\nupdated: 2026-02-12\nmet: 2021\ntags:\n---\n\n# Sam Rivera\n\n## Background',
+        '---\nname: Sam Rivera\nlocation:\nemail:\n  personal:\nsites:\ncreated: 2026-02-12\nupdated: 2026-02-12\nmet: 2021\ntags:\n---\n\n# Sam Rivera\n\n## Background\n\n## What This Person Cares About',
         '---\nname: Cedar Foundation\nslug: cedar-foundation\nsites:\n  - https://cedar.example/\n  - https://www.linkedin.com/company/cedar-example/\nsector: research',
       ],
     })
@@ -437,7 +437,7 @@ test('Notes are filed under one Notes section, a heading per day, newest day fir
         "date each note under ## Notes with the newest day first, keep a day's notes in order, and leave the About text and other sections where they were",
       actual: [await body(jane.id), await body(sam.id), await body(atlas.id)],
       expected: [
-        '\n# Jane Doe\n\n## Background\n\n## Notes\n\n### 2026-02-12\n\nMet at the workshop.\n',
+        '\n# Jane Doe\n\n## Background\n\n## What This Person Cares About\n\n## Notes\n\n### 2026-02-12\n\nMet at the workshop.\n',
         '\n# Sam Rivera\n\n## Notes\n\n### 2026-02-12\n\nJoined Atlas.\n\nSent the deck.\n\n### 2026-01-05\n\nIntroduced by Jane.\n\n## Info\n\n- sam@example.com\n',
         '\n# Atlas\n\nA small research studio.\n\n## Overview\n\nAtlas is an example organization.\n\n\n## Misc\n\n## Notes\n\n### 2026-02-12\n\nRenewed the contract.\n',
       ],
@@ -1014,6 +1014,169 @@ test('A person saved with a location that is not a saved place gets the place sa
         [400, '“Harbor City” is not a saved place. Choose it from the Location list, or add it there as a new place.'],
         ['Jane Doe', 'Riley Voss'],
       ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+)
+
+test('People save and edit phone numbers, attach business card photos, and guard duplicate social links', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-people-card-test-'))
+  try {
+    const peopleDir = path.join(root, 'people')
+    const orgsDir = path.join(root, 'orgs')
+    const filesRoot = path.join(root, 'files')
+    await Promise.all([mkdir(peopleDir), mkdir(orgsDir), mkdir(filesRoot)])
+    const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
+    let failScan = false
+    const options: PeopleOptions = {
+      peopleDir,
+      orgsDir,
+      stateDir: path.join(root, '.state'),
+      filesRoot,
+      now: () => new ZonedDateTime('2026-02-12 09:34', 'America/Chicago'),
+      draftOrganization: async (request) => ({
+        name: request.name,
+        sector: 'finance',
+        subcategory: 'advisory',
+        kind: 'company',
+        site: request.site,
+      }),
+      scanBusinessCard: async (images) => {
+        if (failScan) throw new Error('Vision model unavailable')
+        return {
+          name: 'Marcus Vance',
+          aliases: ['Marc'],
+          title: 'Managing Director',
+          organizations: ['Harbor Advisory'],
+          emailBusiness: ['marcus@harbor.example'],
+          emailPersonal: [],
+          phoneBusiness: images.length === 2 ? ['+1 (555) 234-5678', '+1 (555) 889-4102'] : ['+1 (555) 234-5678'],
+          phonePersonal: [],
+          sites: ['https://harbor.example/', 'https://x.com/marcusvance'],
+          location: '',
+          notes: 'Met at Founders Summit.',
+        }
+      },
+    }
+    const app = createTestHttpApp([peopleDir, orgsDir], { markdownStore: store, people: options })
+
+    const form = new FormData()
+    form.append('front', new File([TINY_PNG], 'front.png', { type: 'image/png' }))
+    form.append('back', new File([TINY_PNG], 'back.png', { type: 'image/png' }))
+    const scanRes = await app.request('http://localhost/people/_api/card/scan', { method: 'POST', body: form })
+    const scan = (await scanRes.json()) as {
+      draft: { name: string; phoneBusiness: string[] }
+      photos: Array<{ id: string; side: 'front' | 'back'; url: string }>
+    }
+
+    const stagedRes = await app.request(`http://localhost${scan.photos[0]!.url}`)
+    const saveRes = await app.request('http://localhost/people/_api/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...blankProfile('person'),
+        name: scan.draft.name,
+        title: 'Managing Director',
+        emailBusiness: ['marcus@harbor.example'],
+        phoneBusiness: scan.draft.phoneBusiness,
+        sites: ['https://x.com/marcusvance'],
+        notes: 'Met at Founders Summit.',
+        cardPhotos: scan.photos.map(({ id, side }) => ({ id, side })),
+      }),
+    })
+    const saved = (await saveRes.json()) as ProfileDetail
+    const raw = await readFile(path.join(root, saved.id), 'utf8')
+    const savedOnDisk = await readFile(
+      path.join(filesRoot, 'people/2026/ma/Marcus-Vance/2026-02-12_093400_Marcus-Vance-Card-Front.png'),
+    )
+    const servedCard = await app.request(`http://localhost${saved.cards[0]!.url}`)
+    const stagedAfterSave = await app.request(`http://localhost${scan.photos[0]!.url}`)
+    const badPath = await app.request('http://localhost/people/_api/card-file/people/2026/..%2Fsecret.png')
+
+    // Editing phone updates YAML cleanly and preserves business card attachments
+    const editRes = await app.request('http://localhost/people/_api/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...saved,
+        phonePersonal: ['+1 (555) 901-2233'],
+      }),
+    })
+    const edited = (await editRes.json()) as ProfileDetail
+
+    // Duplicate X profile URL is rejected on a second person
+    const dupRes = await app.request('http://localhost/people/_api/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...blankProfile('person'),
+        name: 'Different Name',
+        sites: ['https://twitter.com/marcusvance'],
+      }),
+    })
+
+    // Scanner error still returns staged photo + warning so manual entry works
+    failScan = true
+    const fallbackForm = new FormData()
+    fallbackForm.append('front', new File([TINY_PNG], 'card.png', { type: 'image/png' }))
+    const fallbackRes = await app.request('http://localhost/people/_api/card/scan', {
+      method: 'POST',
+      body: fallbackForm,
+    })
+    const fallback = (await fallbackRes.json()) as {
+      draft: { name: string; warning?: string }
+      photos: Array<{ id: string }>
+    }
+
+    assert({
+      given: 'a scanned two-sided business card saved with phone numbers and social link',
+      should:
+        'persist phone and card attachments under DIR_FILES/people/<year>/<xx>/<Name>/, serve card images safely, clean staging, and block duplicate social URLs',
+      actual: {
+        scanStatus: scanRes.status,
+        stagedStatus: stagedRes.status,
+        saveStatus: saveRes.status,
+        phoneSaved: saved.phoneBusiness,
+        handleResolved: store.people.findByHandle('555-234-5678')?.value.name,
+        cards: saved.cards.map((card) => [card.label, card.file]),
+        savedOnDiskMatches: savedOnDisk.equals(TINY_PNG),
+        servedCard: [
+          servedCard.status,
+          servedCard.headers.get('content-type'),
+          servedCard.headers.get('x-content-type-options'),
+        ],
+        stagedRemoved: stagedAfterSave.status,
+        badPathStatus: badPath.status,
+        hasRelativePathYaml: raw.includes('people/2026/ma/Marcus-Vance/2026-02-12_093400_Marcus-Vance-Card-Front.png'),
+        editedPhones: [edited.phoneBusiness, edited.phonePersonal, edited.cards.length],
+        dupStatus: dupRes.status,
+        fallbackOk: [fallbackRes.status, fallback.photos.length, Boolean(fallback.draft.warning)],
+      },
+      expected: {
+        scanStatus: 200,
+        stagedStatus: 200,
+        saveStatus: 200,
+        phoneSaved: ['+1 (555) 234-5678', '+1 (555) 889-4102'],
+        handleResolved: 'Marcus Vance',
+        cards: [
+          ['Business card (front)', 'people/2026/ma/Marcus-Vance/2026-02-12_093400_Marcus-Vance-Card-Front.png'],
+          ['Business card (back)', 'people/2026/ma/Marcus-Vance/2026-02-12_093400_Marcus-Vance-Card-Back.png'],
+        ],
+        savedOnDiskMatches: true,
+        servedCard: [200, 'image/png', 'nosniff'],
+        stagedRemoved: 404,
+        badPathStatus: 400,
+        hasRelativePathYaml: true,
+        editedPhones: [['+1 (555) 234-5678', '+1 (555) 889-4102'], ['+1 (555) 901-2233'], 2],
+        dupStatus: 409,
+        fallbackOk: [200, 1, true],
+      },
     })
   } finally {
     await rm(root, { recursive: true, force: true })

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-23
-updated: 2026-11-29
+updated: 2026-12-08
 ---
 
 # People & Orgs
@@ -122,3 +122,17 @@ The profile reader uses `RenderedHtml`, with raw HTML and unsafe URL schemes
 removed at rendering. Unchanged HTML keeps its nodes through refreshes, preserving
 selection. Browser coverage uses an isolated notebook and scripted import host;
 an authenticated live LinkedIn session must be exercised separately.
+
+## Social profiles and business card scans
+
+Adding a person opens a three-step wizard (social profile, business card photo, or manual entry) before saving.
+LinkedIn imports continue to delegate untouched to `lib/linkedin`.
+X and Instagram imports share the same connected-browser runtime through `lib/social` and the host-only
+`sky_read_social_profile` operation, grounding extracted fields against the captured profile header and bio.
+
+Business card photos (front and optional back, including iPhone HEIC converted via `sips`) stage under
+`DIR_STATE/card-staging` while the configured `vision` model extracts an editable draft (including `phone:`
+fields).
+If the user keeps the card attached on save, the images are copied into `DIR_FILES` mirroring the created
+person's path (`files/people/<year>/<xx>/<Person-Stem>/`) and recorded in the person's `attachments:` frontmatter
+as explicit paths relative to `DIR_FILES`, so renaming the person later never breaks the link.

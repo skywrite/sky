@@ -197,14 +197,20 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     options.places && markdownStore
       ? createPlacesStore(markdownStore, markdownBaseDir, markdownDirs, options.places)
       : null
+  const peopleOptions = options.people
+    ? {
+        ...options.people,
+        filesRoot: options.people.filesRoot ?? path.join(userDataDir, 'files'),
+      }
+    : undefined
   const profiles =
-    options.people && markdownStore
+    peopleOptions && markdownStore
       ? createPeopleStore(markdownStore, markdownBaseDir, markdownDirs, {
-          ...options.people,
+          ...peopleOptions,
           // A person saved with a location that is not a saved place yet gets the place saved too
           addPlace: placesStore ? async (text) => (await placesStore.addLocationNamed(text))?.ref ?? null : undefined,
           scores:
-            options.people.scores ??
+            peopleOptions.scores ??
             (() => scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), [])),
         })
       : null
@@ -414,8 +420,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (settings) {
     app.route('/settings/_api', createSettingsRoutes(settings))
   }
-  if (options.people) {
-    app.route('/people/_api', createPeopleRoutes(profiles, options.people))
+  if (peopleOptions) {
+    app.route('/people/_api', createPeopleRoutes(profiles, peopleOptions))
   }
   if (options.places) {
     app.route('/places/_api', createPlacesRoutes(placesStore, options.places))
