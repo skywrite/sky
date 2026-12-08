@@ -121,6 +121,7 @@ test(
           .getByRole('button', { name: /Add (your first )?person/ })
           .first()
           .click()
+        await tab.getByRole('button', { name: /Enter details manually/ }).click()
         await tab.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
         await tab.getByRole('button', { name: 'More details', exact: true }).click()
       }

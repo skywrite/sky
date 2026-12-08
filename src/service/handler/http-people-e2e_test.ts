@@ -25,10 +25,12 @@ test(
     const root = await mkdtemp(path.join(tmpdir(), 'sky-people-browser-'))
     const peopleDir = path.join(root, 'people'),
       orgsDir = path.join(root, 'orgs'),
-      placesDir = path.join(root, 'places')
+      placesDir = path.join(root, 'places'),
+      filesRoot = path.join(root, 'files')
     await Promise.all([
       mkdir(peopleDir),
       mkdir(orgsDir),
+      mkdir(filesRoot),
       mkdir(path.join(placesDir, 'locations/US/OR'), { recursive: true }),
     ])
     // The imported draft's location names this saved city
@@ -124,8 +126,22 @@ test(
           peopleDir,
           orgsDir,
           stateDir: path.join(root, '.state'),
+          filesRoot,
           now: () => new ZonedDateTime('2026-02-12 09:34', 'America/Chicago'),
           linkedIn,
+          scanBusinessCard: async (images) => ({
+            name: 'Marcus Vance',
+            aliases: [],
+            title: 'Managing Director',
+            organizations: ['Atlas'],
+            emailBusiness: ['marcus@atlas.example'],
+            emailPersonal: [],
+            phoneBusiness: images.length === 2 ? ['+1 (555) 234-5678', '+1 (555) 889-4102'] : ['+1 (555) 234-5678'],
+            phonePersonal: [],
+            sites: ['https://atlas.example/'],
+            location: 'Portland',
+            notes: 'Met at the founder roundtable.',
+          }),
           // Stands in for org:new's website, Wikipedia and model lookup
           draftOrganization: async (request) => ({
             name: request.name,
@@ -188,8 +204,9 @@ test(
       const headings = await page.locator('.sky-people-profile-content h2').allTextContents()
       await openPeopleFromMore()
       await page.getByRole('button', { name: 'Add your first person' }).click()
+      await page.getByRole('button', { name: 'LinkedIn', exact: true }).click()
       await page
-        .getByRole('textbox', { name: 'Start with LinkedIn' })
+        .getByRole('textbox', { name: 'LinkedIn profile URL' })
         .fill('https://www.linkedin.com/in/jane-doe-example/')
       await page.getByRole('button', { name: 'Import profile', exact: true }).click()
       const progress = page.getByRole('region', { name: 'LinkedIn import progress' })
@@ -470,7 +487,7 @@ test(
       // Each new page is a new tab with its own browser storage, where a per-tab dismissal used to be forgotten.
       const openPeople = async (tab: Page) => {
         tab.on('pageerror', (error) => errors.push(error.message))
-        const checked = tab.waitForResponse((response) => response.url() === `${base}/people/_api/linkedin`)
+        const checked = tab.waitForResponse((response) => response.url() === `${base}/people/_api/social`)
         await tab.goto(`${base}/people`)
         await checked
         await tab.waitForTimeout(100)
@@ -484,11 +501,63 @@ test(
       await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
       await notice.waitFor({ state: 'hidden' })
       const afterDismiss = await (await openPeople(await browser.newPage())).count()
+
+      // Business card capture + phone + attached card gallery + mobile wizard flow
+      const tinyPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64',
+      )
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(`${base}/people`)
+      await page.getByRole('button', { name: /Add person/ }).click()
+      const mobileWizardTitle = await page.title()
+      // Verify social auto-detection switches network tab from X to Instagram
+      await page.getByRole('button', { name: 'X', exact: true }).click()
+      await page.getByRole('textbox', { name: 'X handle or URL' }).fill('https://instagram.com/marcus.studio')
+      await page.getByText('Detected Instagram', { exact: true }).waitFor()
+      await page.getByRole('button', { name: '‹ Back', exact: true }).click()
+      // Business card flow on mobile
+      await page.getByRole('button', { name: /Scan a business card/ }).click()
+      const fileInputs = page.locator('.sky-people-card-step input[type="file"]')
+      await fileInputs.nth(1).setInputFiles({ name: 'front.png', mimeType: 'image/png', buffer: tinyPng })
+      await fileInputs.nth(3).setInputFiles({ name: 'back.png', mimeType: 'image/png', buffer: tinyPng })
+      await page.getByRole('button', { name: 'Read business card', exact: true }).click()
+      await page.getByText('Business card attached (front & back)', { exact: true }).waitFor()
+      const mobileCardOverflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+      await page.getByRole('dialog').getByRole('button', { name: 'Add person', exact: true }).click()
+      await page.getByRole('heading', { name: 'Marcus Vance', exact: true }).waitFor()
+      const phoneHref = await page.getByRole('link', { name: '+1 (555) 234-5678', exact: true }).getAttribute('href')
+      const cardGalleryCount = await page.locator('.sky-people-card-item').count()
+      await page.locator('.sky-people-card-item').first().click()
+      await page.getByRole('dialog', { name: 'Business card (front)' }).waitFor()
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+
       assert({
-        given: 'an imported draft saved as a person, then a newer draft dismissed',
-        should: 'keep each import notice gone in a new tab',
-        actual: { savedImport, afterSave, dismissed: job?.dismissed, afterDismiss, errors },
-        expected: { savedImport: true, afterSave: 0, dismissed: true, afterDismiss: 0, errors: [] },
+        given: 'an imported draft saved/dismissed, social auto-detect, and mobile business card capture',
+        should:
+          'keep import notices dismissed, detect social networks, save phone and attached card photos without overflow',
+        actual: {
+          savedImport,
+          afterSave,
+          dismissed: job?.dismissed,
+          afterDismiss,
+          mobileWizardTitle,
+          mobileCardOverflow,
+          phoneHref,
+          cardGalleryCount,
+          errors,
+        },
+        expected: {
+          savedImport: true,
+          afterSave: 0,
+          dismissed: true,
+          afterDismiss: 0,
+          mobileWizardTitle: 'sky · Add person',
+          mobileCardOverflow: false,
+          phoneHref: 'tel:+15552345678',
+          cardGalleryCount: 2,
+          errors: [],
+        },
       })
     } finally {
       await browser?.close()

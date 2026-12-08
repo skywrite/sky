@@ -1,7 +1,7 @@
 import './people.css'
 import { ActionIcon, Button, Modal, Select, Textarea, TextInput } from '@mantine/core'
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
-import type { LinkedInImport } from '#lib/linkedin/types.ts'
+import { SOCIAL_NETWORK_LABEL, type SocialImport } from '#lib/social/types.ts'
 import {
   profileHref,
   type PeopleIndex,
@@ -13,6 +13,7 @@ import { placeHref } from '../../../service/handler/places/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ExtensionProfileCards } from '../extensions/extensions.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
@@ -111,6 +112,7 @@ function ProfilePage({
   unlinkActivity,
   unlinking,
   activityError,
+  onInspectCard,
 }: {
   profile: ProfileDetail
   navigate: (path: string) => void
@@ -120,10 +122,13 @@ function ProfilePage({
   unlinkActivity: (path: string) => void
   unlinking: string | null
   activityError: string
+  onInspectCard: (image: LightboxImage) => void
 }) {
   const emails = [...new Set([...profile.emailBusiness, ...profile.emailPersonal])]
+  const phones = [...new Set([...profile.phoneBusiness, ...profile.phonePersonal])]
   const hasDetails = Boolean(
     emails.length ||
+    phones.length ||
     profile.sites.length ||
     profile.location ||
     profile.met ||
@@ -177,6 +182,25 @@ function ProfilePage({
             <section>
               {!/^<h[1-6]\b/.test(profile.html) && <h2>{profile.type === 'person' ? 'About' : 'Overview'}</h2>}
               <RenderedHtml html={profile.html} className="sky-people-prose" />
+            </section>
+          )}
+          {profile.type === 'person' && profile.cards.length > 0 && (
+            <section className="sky-people-cards-section">
+              <h2>Business card</h2>
+              <p>Attached to this profile. Tap to inspect.</p>
+              <div className="sky-people-card-gallery">
+                {profile.cards.map((card) => (
+                  <button
+                    key={card.file}
+                    type="button"
+                    className="sky-people-card-item"
+                    onClick={() => onInspectCard({ src: card.url, label: card.label })}
+                  >
+                    <img src={card.url} alt={card.label} />
+                    <span>{card.label}</span>
+                  </button>
+                ))}
+              </div>
             </section>
           )}
           {profile.type === 'org' && profile.people.length > 0 && (
@@ -234,6 +258,18 @@ function ProfilePage({
                   {emails.map((email) => (
                     <a key={email} href={`mailto:${email}`}>
                       {email}
+                    </a>
+                  ))}
+                </dd>
+              </>
+            )}
+            {phones.length > 0 && (
+              <>
+                <dt>Phone</dt>
+                <dd>
+                  {phones.map((phone) => (
+                    <a key={phone} href={`tel:${phone.replace(/[^\d+]/g, '')}`}>
+                      {phone}
                     </a>
                   ))}
                 </dd>
@@ -323,8 +359,9 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   const [filter, setFilter] = useState<string | null>(null)
   const [sort, setSort] = useState<string | null>('name')
   const [editing, setEditing] = useState(false)
-  const [job, setJob] = useState<LinkedInImport | undefined>()
-  const [resume, setResume] = useState<LinkedInImport | undefined>()
+  const [job, setJob] = useState<SocialImport | undefined>()
+  const [resume, setResume] = useState<SocialImport | undefined>()
+  const [cardLightbox, setCardLightbox] = useState<LightboxImage | null>(null)
   const [dismissError, setDismissError] = useState<{ id: string; message: string }>()
   const [noteOpen, setNoteOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -366,11 +403,18 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   useEffect(() => {
     document.title = `sky · ${profile?.name || section}`
   }, [profile?.name, section])
+  const socialAvailable = Boolean(
+    index &&
+    (index.linkedInAvailable ||
+      index.socialNetworks?.linkedin ||
+      index.socialNetworks?.x ||
+      index.socialNetworks?.instagram),
+  )
   useEffect(() => {
-    if (!index?.linkedInAvailable || editing) return
+    if (!socialAvailable || editing) return
     const abort = new AbortController()
     const refreshImport = () => {
-      void peopleApi<LinkedInImport | null>('/linkedin', undefined, abort.signal)
+      void peopleApi<SocialImport | null>('/social', undefined, abort.signal)
         .then((value) => setJob(value && !value.dismissed && value.status !== 'failed' ? value : undefined))
         .catch(() => {})
     }
@@ -380,7 +424,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       abort.abort()
       clearInterval(timer)
     }
-  }, [index?.linkedInAvailable, editing, job?.status])
+  }, [socialAvailable, editing, job?.status])
   useEffect(() => {
     if (editing || noteOpen || referencesOpen || unlinking !== null) return
     const abort = new AbortController()
@@ -463,6 +507,8 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
             ...item.sites,
             ...item.emailBusiness,
             ...item.emailPersonal,
+            ...item.phoneBusiness,
+            ...item.phonePersonal,
             ...item.current.map((org) => org.name),
           ]
             .join(' ')
@@ -520,6 +566,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
               unlinkActivity={(path) => void unlinkActivity(path)}
               unlinking={unlinking}
               activityError={activityError}
+              onInspectCard={setCardLightbox}
             />
           )
         ) : (
@@ -544,7 +591,9 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
             {job && (
               <div className="sky-people-resume">
                 <span>
-                  {job.status === 'running' ? 'A LinkedIn import is in progress.' : 'Your LinkedIn draft is ready.'}
+                  {job.status === 'running'
+                    ? `A ${SOCIAL_NETWORK_LABEL[job.network]} import is in progress.`
+                    : `Your ${SOCIAL_NETWORK_LABEL[job.network]} draft is ready.`}
                 </span>
                 <Button
                   onClick={() => {
@@ -558,7 +607,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
                   size="compact-sm"
                   onClick={() => {
                     setDismissError(undefined)
-                    void peopleApi('/linkedin/dismiss', { id: job.id })
+                    void peopleApi('/social/dismiss', { id: job.id })
                       .then(() => setJob(undefined))
                       .catch((error) =>
                         setDismissError({
@@ -644,7 +693,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
                   {rows.length
                     ? 'Try another name or clear the filters.'
                     : route.type === 'person'
-                      ? 'Add a name or start with a LinkedIn profile. Keep their context and your shared history together.'
+                      ? 'Add someone from a social profile, business card, or by hand. Keep their context and your shared history together.'
                       : 'A name is enough to start. Add details and connect people as you go.'}
                 </p>
                 <Button
@@ -733,6 +782,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
           </Button>
         </div>
       </Modal>
+      <CardLightbox image={cardLightbox} onClose={() => setCardLightbox(null)} />
     </main>
   )
 }
