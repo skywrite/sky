@@ -86,6 +86,7 @@ export default class AiPodcastTask extends Command {
       'A delivery note can follow the letter in parentheses: "A (amused): That is honest."',
       'Saves to the Desktop (or --out) as .m4a, or .wav where no converter is at hand.',
       'An existing file is never replaced: a taken name gets a -2, -3… suffix.',
+      'Uses the host voices saved in Settings › AI › Speech & audio › Podcasts (Aoede and Zubenelgenubi initially).',
       'Needs a Gemini API key (Settings › Connections › Gemini).',
     ],
     usage: [

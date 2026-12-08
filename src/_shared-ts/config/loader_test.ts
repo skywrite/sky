@@ -315,3 +315,41 @@ test('proofread switches start on, and take only true or false', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('podcast host voices default cleanly, validate known names, and preserve JSONC comments on write', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-podcast-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const results: unknown[] = [loadSkyConfig(file).podcast]
+    for (const podcast of [
+      { voices: { A: 'Kore', B: 'Puck' } },
+      { voices: { A: 'Sulafat' } },
+      { voices: { A: 'UnknownVoice', B: 123 } },
+    ]) {
+      await writeFile(file, JSON.stringify({ podcast }))
+      results.push(loadSkyConfig(file).podcast)
+    }
+    await writeFile(file, '{\n  // Keep my theme.\n  "web": { "theme": "dark" }\n}\n')
+    setConfigValue(['podcast', 'voices', 'A'], 'Zephyr', file)
+    setConfigValue(['podcast', 'voices', 'B'], 'Charon', file)
+    const text = await readFile(file, 'utf8')
+    assert({
+      given: 'missing, valid, partial, and invalid podcast voice settings, then settings writes',
+      should: 'resolve valid host voices, fall back to defaults otherwise, and preserve comments',
+      actual: [results, loadSkyConfig(file).podcast, loadSkyConfig(file).web.theme, text.includes('// Keep my theme.')],
+      expected: [
+        [
+          { voices: { A: 'Aoede', B: 'Zubenelgenubi' } },
+          { voices: { A: 'Kore', B: 'Puck' } },
+          { voices: { A: 'Sulafat', B: 'Zubenelgenubi' } },
+          { voices: { A: 'Aoede', B: 'Zubenelgenubi' } },
+        ],
+        { voices: { A: 'Zephyr', B: 'Charon' } },
+        'dark',
+        true,
+      ],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

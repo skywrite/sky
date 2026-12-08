@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { runCommand } from '#lib/sys/mod.ts'
+import type { PodcastHost, PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import type { PodcastScript } from './script.ts'
-import { type SpeakPart, speakPart } from './speak.ts'
+import { preferredPodcastVoices, type SpeakPart, speakPart } from './speak.ts'
 import { joinPcm, type Pcm, secondsOf, writeWav } from './wav.ts'
 
 /** A named stretch of an episode, and the second it starts at. */
@@ -29,6 +30,8 @@ export interface MakePodcastOptions {
   dir: string
   /** The file's name without its extension */
   stem: string
+  /** Host voices for this episode; unset reads the saved preference once before recording */
+  voices?: Readonly<Record<PodcastHost, PodcastVoice>>
   speak?: SpeakPart
   compress?: Compress
   signal?: AbortSignal
@@ -73,7 +76,9 @@ async function claim(dir: string, stem: string, extension: string, content: Uint
 
 /** Record every part, a few at a time, in the script's order. The first failure stops the rest. */
 async function recordParts(script: PodcastScript, options: MakePodcastOptions): Promise<Pcm[]> {
-  const speak = options.speak ?? speakPart
+  // Resolve the host pair once for the whole episode so every part uses the same two voices.
+  const voices = options.voices ?? (options.speak ? undefined : preferredPodcastVoices())
+  const speak: SpeakPart = options.speak ?? ((turns, signal) => speakPart(turns, signal, voices))
   const stop = new AbortController()
   const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal
   const total = script.parts.length
@@ -86,7 +91,7 @@ async function recordParts(script: PodcastScript, options: MakePodcastOptions): 
       const index = next++
       const part = script.parts[index]!
       try {
-        recorded[index] = await speak(part.turns, signal)
+        recorded[index] = await speak(part.turns, signal, voices)
       } catch (error) {
         // The first part to fail is the one to report: the others in flight only stopped because
         // of it. A Stop from the person is no part's failure.

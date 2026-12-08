@@ -4,6 +4,12 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { parse } from 'jsonc-parser'
 import { DEFAULT_LAYOUT_PATTERN, LAYOUT_PATTERNS, layoutByPattern } from '../nbfs/layout/registry.ts'
+import {
+  DEFAULT_PODCAST_VOICES,
+  resolvePodcastVoices,
+  type PodcastHost,
+  type PodcastVoice,
+} from '../universal/ai/podcastVoices.ts'
 import type {
   DayReviewConfig,
   GoogleAccountCategory,
@@ -107,6 +113,7 @@ function defaults(): SkyConfig {
     calendar: { classifyEvents: false },
     web: {},
     voice: {},
+    podcast: { voices: { ...DEFAULT_PODCAST_VOICES } },
     dayReview: { ...DAY_REVIEW_DEFAULTS },
     reminders: { ...REMINDERS_DEFAULTS },
     proofread: { ...PROOFREAD_DEFAULTS },
@@ -137,6 +144,10 @@ export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireD
 
 /** Both checks are on until switched off. Grammar still needs its model's key, and is skipped without one. */
 export const PROOFREAD_DEFAULTS: ProofreadConfig = { spelling: true, grammar: true }
+
+export const PODCAST_DEFAULTS: { voices: Record<PodcastHost, PodcastVoice> } = {
+  voices: { ...DEFAULT_PODCAST_VOICES },
+}
 
 export const DAY_REVIEW_DEFAULTS: DayReviewConfig = {
   idleHours: 5,
@@ -169,6 +180,11 @@ export function remindersConfig(config?: Pick<SkyConfig, 'reminders'>): Reminder
 /** The spelling and grammar switches, with defaults filled in. */
 export function proofreadConfig(config?: Pick<SkyConfig, 'proofread'>): ProofreadConfig {
   return { ...PROOFREAD_DEFAULTS, ...config?.proofread }
+}
+
+/** Podcast host voices, with built-in defaults filled in for unset or invalid entries. */
+export function podcastConfig(config?: Pick<SkyConfig, 'podcast'>): { voices: Record<PodcastHost, PodcastVoice> } {
+  return { voices: resolvePodcastVoices(config?.podcast?.voices) }
 }
 
 /** Day review, refreshable summary, auto-close, meeting expiry, and multi-day catch-up settings. */
@@ -274,6 +290,7 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (typeof parsed.proofread?.grammar === 'boolean') proofread.grammar = parsed.proofread.grammar
     config.proofread = proofread
     if (parsed.voice?.voice) config.voice.voice = parsed.voice.voice
+    config.podcast = { voices: resolvePodcastVoices(parsed.podcast?.voices) }
     if (typeof parsed.experimental?.contextPreflight === 'boolean') {
       config.experimental.contextPreflight = parsed.experimental.contextPreflight
     }

@@ -14,6 +14,7 @@ export function prettyModel(id: string): string {
     .split(/[-/]/)
     .map((part) => {
       if (/^gpt/i.test(part)) return part.toUpperCase()
+      if (/^tts$/i.test(part)) return 'TTS'
       if (/^subq$/i.test(part)) return 'SubQ'
       if (/^\d/.test(part)) return part
       return part.charAt(0).toUpperCase() + part.slice(1)

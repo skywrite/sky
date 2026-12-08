@@ -10,8 +10,9 @@ test('prettyModel formats SubQ and GPT model ids cleanly and PROVIDER_LABEL name
       prettyModel('subq-snap-1.2'),
       prettyModel('gpt-6.1-sol'),
       prettyModel('claude-opus-5-5'),
+      prettyModel('gemini-3.8-flash-tts'),
       PROVIDER_LABEL['subq'],
     ],
-    expected: ['SubQ Savant 1.4', 'SubQ Snap 1.2', 'GPT 6.1 Sol', 'Claude Opus 5.5', 'SubQ'],
+    expected: ['SubQ Savant 1.4', 'SubQ Snap 1.2', 'GPT 6.1 Sol', 'Claude Opus 5.5', 'Gemini 3.8 Flash TTS', 'SubQ'],
   })
 })

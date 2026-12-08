@@ -1,3 +1,4 @@
+import type { PodcastHost, PodcastVoice } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 
 /** The side of the day file a Google account's saved mail is filed under. */
@@ -49,6 +50,11 @@ export interface DayReviewConfig {
   multiDayCatchUp: boolean
 }
 
+/** Two-host podcast voice preferences. */
+export interface PodcastConfig {
+  voices?: Partial<Record<PodcastHost, PodcastVoice>>
+}
+
 export interface SkyConfig {
   version: number
   dir: string
@@ -97,6 +103,8 @@ export interface SkyConfig {
     /** The voice Sky uses in browser calls; unset means the built-in default. */
     voice?: string
   }
+  /** Two-host podcast voice preferences; unset hosts fall back to the built-in defaults. */
+  podcast?: PodcastConfig
   /** Features still taking shape — the Experimental page's switches. */
   experimental: {
     /** Show Outbox in the app sidebar; hidden unless explicitly enabled. */

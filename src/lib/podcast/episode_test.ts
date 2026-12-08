@@ -244,3 +244,25 @@ test('podcast episode - a long script is recorded a few parts at a time', async 
     })
   })
 })
+
+test('podcast episode - chosen host voices are passed consistently to every part', async () => {
+  await inFolder(async (dir) => {
+    const seen: string[] = []
+    await makePodcast(THREE_PARTS, {
+      dir,
+      stem: 'Atlas',
+      compress: fakeM4a,
+      voices: { A: 'Kore', B: 'Puck' },
+      speak: async (turns, _signal, voices) => {
+        seen.push(`${voices?.A}+${voices?.B}`)
+        return speakTurns(turns)
+      },
+    })
+    assert({
+      given: 'three parts recorded with explicit host voices',
+      should: 'send the same Host A and Host B voices to every part',
+      actual: seen,
+      expected: ['Kore+Puck', 'Kore+Puck', 'Kore+Puck'],
+    })
+  })
+})
