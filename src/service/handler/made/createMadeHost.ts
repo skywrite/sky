@@ -21,7 +21,7 @@ export interface MadeHostConfig {
   DIR_TIME: string
   DIR_STATE: string
   DIR_STATE_AI_CHATS: string
-  DIR_ATTACHMENTS: string
+  DIR_DAY_ATTACHMENTS: string
 }
 
 export interface MadeHostOptions {
@@ -156,7 +156,7 @@ export function createMadeHost(
     await Promise.all(
       entries.map(async (entry) => {
         if (entry.kind !== 'image' || !entry.paths) return
-        const withDay = path.join(config.DIR_ATTACHMENTS, dayAttachmentsDir(new PlainDate(entry.created.slice(0, 10))))
+        const withDay = path.join(config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(new PlainDate(entry.created.slice(0, 10))))
         entry.paths = await Promise.all(
           entry.paths.map(async (file) => {
             if (await isFile(file)) return file
@@ -182,7 +182,7 @@ export function createMadeHost(
     const view = {
       today: await today(),
       home,
-      attachmentsRoot: config.DIR_ATTACHMENTS,
+      attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
       present: (file: string) => present.has(file),
       showable: (file: string) => madeContentType(file) !== undefined,
       savedChat: (thread: string) => saved.get(thread) ?? null,

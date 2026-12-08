@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { DIR_ATTACHMENTS } from '#config'
+import { DIR_DAY_ATTACHMENTS } from '#config'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseDateFromDayPath from '#shared/nbfs/parseDateFromDayPath.ts'
 import { isCursorInYamlFrontmatter } from '../util.ts'
@@ -37,7 +37,7 @@ export default class AttachmentsCompletionItemProvider implements vscode.Complet
     }
 
     // Construct the attachments directory path
-    const attachmentsDir = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(date))
+    const attachmentsDir = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(date))
 
     // Extract search term after "file:"
     // Handle: "file: ", "file: filename", "file: "filename", etc.

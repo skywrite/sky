@@ -173,7 +173,7 @@ test('video:new files a standalone TXT transcript without a source URL or record
       check.ok(doc.markdown.includes('## Summary\\n\\nThe recording demonstrates Atlas.'))
       check.ok(doc.markdown.includes('## Transcript\\n\\n' + words))
       check.equal(doc.attachments.length, 1)
-      const attachments = path.join(config.DIR_ATTACHMENTS, dayAttachmentsDir(when.plainDate))
+      const attachments = path.join(config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(when.plainDate))
       check.equal(await readFile(path.join(attachments, doc.attachments[0].file), 'utf8'), words)
       check.ok((await readFile(path.join(config.DIR_TIME, dayFile(when.plainDate)), 'utf8')).includes('Atlas demonstration'))
     `,

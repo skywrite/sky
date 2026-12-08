@@ -5,7 +5,7 @@ import colors from 'picocolors'
 import { createFileTools, READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_ATTACHMENTS, DIR_STATE } from '#config'
+import { DIR_DAY_ATTACHMENTS, DIR_STATE } from '#config'
 import { ExistingBrowserSettingsStore } from '#lib/browser/existing/settings.ts'
 import { askWith } from '#lib/browser/jev/decide.ts'
 import { runEpilogue } from '#lib/browser/jev/epilogue.ts'
@@ -250,7 +250,7 @@ export default class BrowserTaskCommand extends Command {
     const tools = {
       ...createFileTools({
         today: now.plainDateTime.plainDate,
-        attachmentsRoot: DIR_ATTACHMENTS,
+        attachmentsRoot: DIR_DAY_ATTACHMENTS,
         cwd: task.filesDir,
         allowedRoot: privateSignIn ? task.filesDir : undefined,
         onAttachments: (files) => attachments.push(...files),

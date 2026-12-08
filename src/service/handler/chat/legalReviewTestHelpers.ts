@@ -25,7 +25,7 @@ export function legalReviewTestHost(
     DIR_BASE: root,
     DIR_TIME: path.join(root, 'time'),
     DIR_STATE: path.join(root, 'state'),
-    DIR_ATTACHMENTS: path.join(root, 'attachments'),
+    DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
   }
   const store = createLegalReviewer(settings).store
   const reviewer = new LegalReviewer(store, async (input) => {
@@ -45,7 +45,7 @@ export function legalReviewTestHost(
     ...replyThreadTestHost(root, {
       systemPrompt: REVIEW_CONTEXT.instructions,
       tools: async (hooks) => {
-        const bridge = legalReviewContext(hooks, settings.DIR_ATTACHMENTS, 'chat:fixture')
+        const bridge = legalReviewContext(hooks, settings.DIR_DAY_ATTACHMENTS, 'chat:fixture')
         const latest = hooks.context.conversation.at(-1)?.content ?? ''
         const status = /draft|shorter/i.test(latest)
         const result = await runToolCommand(

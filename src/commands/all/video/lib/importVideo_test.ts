@@ -32,7 +32,7 @@ async function fixture(run: (options: VideoImportOptions, root: string) => Promi
           DIR_BASE: base,
           DIR_TIME: path.join(base, 'time'),
           DIR_USER_DATA: data,
-          DIR_ATTACHMENTS: path.join(data, 'attachments'),
+          DIR_DAY_ATTACHMENTS: path.join(data, 'attachments'),
           DIR_STATE: path.join(data, 'state'),
         },
         url: URL,
@@ -471,7 +471,7 @@ test('cancelled processing leaves the original sources and notebook unchanged', 
       actual: {
         cancelled,
         files: await readdir(options.config.DIR_BASE),
-        media: await readdir(options.config.DIR_ATTACHMENTS).catch(() => []),
+        media: await readdir(options.config.DIR_DAY_ATTACHMENTS).catch(() => []),
         source: await readFile(options.transcriptFile!, 'utf8'),
       },
       expected: { cancelled: true, files: [], media: [], source: WORDS },
@@ -523,7 +523,7 @@ test('an incomplete generation cannot publish a partial entry or media files', a
       actual: {
         refused,
         notebook: await readdir(options.config.DIR_BASE),
-        media: await readdir(options.config.DIR_ATTACHMENTS).catch(() => []),
+        media: await readdir(options.config.DIR_DAY_ATTACHMENTS).catch(() => []),
       },
       expected: { refused: true, notebook: [], media: [] },
     })
@@ -704,7 +704,7 @@ test('grouped video notes retain their index and each clip gets its own content 
     const secondUrl = `https://www.loom.com/share/${'1'.repeat(32)}`
     const group = path.join(options.config.DIR_TIME, dayDir(WHEN.plainDate), 'collection.md')
     await mkdir(path.dirname(group), { recursive: true })
-    const mediaDir = path.join(options.config.DIR_ATTACHMENTS, '2031', '04', '05')
+    const mediaDir = path.join(options.config.DIR_DAY_ATTACHMENTS, '2031', '04', '05')
     await mkdir(mediaDir, { recursive: true })
     const stored = path.join(mediaDir, 'second.mp4')
     await writeFile(stored, 'stored second recording')

@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import { DIR_ATTACHMENTS } from '#config'
+import { DIR_DAY_ATTACHMENTS } from '#config'
 import slugify from '#lib/string/slugify.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import MessageDocument from '#shared/models/Message/mod.ts'
@@ -88,7 +88,7 @@ export async function updateSlackCapture(input: {
           file.source.voiceTranscript ??
           (await (input.transcribe ?? transcribeSlackVoiceMemo)(
             file.source,
-            path.join(input.attachmentsRoot ?? DIR_ATTACHMENTS, dayAttachmentsDir(day), file.saved.file!),
+            path.join(input.attachmentsRoot ?? DIR_DAY_ATTACHMENTS, dayAttachmentsDir(day), file.saved.file!),
             { ...input.transcriptionOptions, signal: input.signal, runs: input.transcriptRuns },
           ))
         transcripts.push({ attachmentId: file.saved.id, text })

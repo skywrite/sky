@@ -57,7 +57,12 @@ async function fixture(answer: string[] | null = ['Health', 'Gratitude'], kind: 
     },
   }
   const context = CommandContext.test(
-    { ...config, DIR_BASE: base, DIR_TIME: path.join(base, 'time'), DIR_ATTACHMENTS: path.join(base, 'attachments') },
+    {
+      ...config,
+      DIR_BASE: base,
+      DIR_TIME: path.join(base, 'time'),
+      DIR_DAY_ATTACHMENTS: path.join(base, 'attachments'),
+    },
     { notebookNow: NOW, systemNow: NOW },
   ).fork({ prompt })
   const run = await TranscriptRun.forFile(source, {
@@ -153,7 +158,7 @@ test('audio and video journals review suggested types, reunite returning topics,
       const docs = await Promise.all(
         files.map(async (file) => JournalDocument.fromMarkdown(await readFile(file, 'utf8'))),
       )
-      const attachments = path.join(f.options.context.config.DIR_ATTACHMENTS, dayAttachmentsDir(WHEN.plainDate))
+      const attachments = path.join(f.options.context.config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(WHEN.plainDate))
       assert({
         given: 'two detected types with a return to Health later in the recording',
         should: 'review before naming and save each complete entry',
@@ -352,7 +357,7 @@ test('the type review shows when the entries are filed, and a corrected time mov
         [f.review()?.when, f.review()?.whenNote],
         files.map((file) => path.relative(f.options.context.config.DIR_TIME, path.dirname(file))),
         docs.map((doc) => doc.markdown.split('\n').find((line) => line.startsWith('# **'))),
-        await readdir(path.join(f.options.context.config.DIR_ATTACHMENTS, dayAttachmentsDir(moved.plainDate))),
+        await readdir(path.join(f.options.context.config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(moved.plainDate))),
       ],
       expected: [
         true,

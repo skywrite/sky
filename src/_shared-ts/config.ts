@@ -37,7 +37,13 @@ export const DIR_DESKTOP = path.join(DIR_HOME, 'Desktop')
 export const DIR_USER_SERVICES = path.join(DIR_HOME, 'Library', 'LaunchAgents')
 export const DIR_TMP_SYS = os.tmpdir()
 
-export const DIR_ATTACHMENTS = path.join(DIR_USER_DATA, 'attachments')
+// Date-keyed day captures (`attachments/YYYY/MM/DD/`): screenshots, voice memos, PDFs,
+// chat and meeting files. Kept at `attachments/` on disk to avoid moving synced history.
+export const DIR_DAY_ATTACHMENTS = path.join(DIR_USER_DATA, 'attachments')
+// Durable, synced binary files owned by non-day notebook entities (people, orgs, library,
+// projects, places), organized under `files/<domain>/` instead of calendar dates.
+export const DIR_FILES = path.join(DIR_USER_DATA, 'files')
+export const DIR_FILES_PEOPLE = path.join(DIR_FILES, 'people')
 export const DIR_STATE = path.join(DIR_USER_DATA, 'state')
 // Run-state for automations, deliberately outside the notebook: a five-minute
 // charter would otherwise rewrite its own frontmatter into notebook git and

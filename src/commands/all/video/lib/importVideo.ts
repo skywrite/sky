@@ -23,7 +23,7 @@ import { videoSource, videoSourceReferences } from './source.ts'
 export interface VideoImportConfig {
   DIR_BASE: string
   DIR_TIME: string
-  DIR_ATTACHMENTS: string
+  DIR_DAY_ATTACHMENTS: string
   DIR_STATE: string
   DIR_USER_DATA: string
 }
@@ -412,7 +412,7 @@ export async function importVideo(
             attachment = (
               await copyToDayAttachments({
                 sourcePath: source,
-                attachmentsRoot: options.config.DIR_ATTACHMENTS,
+                attachmentsRoot: options.config.DIR_DAY_ATTACHMENTS,
                 day: currentWhen.plainDate,
                 fileName: name,
               })

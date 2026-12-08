@@ -10,7 +10,7 @@
 
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { DIR_ATTACHMENTS } from '#config'
+import { DIR_DAY_ATTACHMENTS } from '#config'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseDateFromDayPath from '#shared/nbfs/parseDateFromDayPath.ts'
 
@@ -48,7 +48,7 @@ export default class AttachmentsFieldDocumentLinkProvider implements vscode.Docu
       const key = match[1]
       const range = new vscode.Range(i, 0, i, key.length)
 
-      const folderPath = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(date))
+      const folderPath = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(date))
       const commandArgs = encodeURIComponent(JSON.stringify([folderPath]))
       const commandUri = vscode.Uri.parse(`command:${COMMAND_OPEN_FOLDER}?${commandArgs}`)
 

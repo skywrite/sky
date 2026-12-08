@@ -26,7 +26,7 @@ test('message images use complete content summaries and preserve same-named file
       DIR_BASE: root,
       DIR_TIME: path.join(root, 'time'),
       DIR_STATE: path.join(root, 'state'),
-      DIR_ATTACHMENTS: path.join(root, 'attachments'),
+      DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
       FILE_ABOUT_ME: path.join(root, 'about-me.md'),
     },
     { notebookNow: now, systemNow: now },
@@ -34,7 +34,7 @@ test('message images use complete content summaries and preserve same-named file
   const saved: Document[] = []
   const summary = 'Atlas API review and delivery schedule'
   const filename = '2026-01-27_153000_Atlas-API-review-and-delivery-schedule.png'
-  const attachDir = path.join(context.config.DIR_ATTACHMENTS, dayAttachmentsDir(when.plainDate))
+  const attachDir = path.join(context.config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(when.plainDate))
   const mocks = [
     spyOn(imageNames, 'imageCreationStamp').mockReturnValue('2026-01-27_153000'),
     spyOn(extraction, 'extractMessageFromImage').mockResolvedValue({

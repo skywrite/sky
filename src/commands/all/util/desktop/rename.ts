@@ -33,10 +33,10 @@ export default class UtilDesktopRenameTask extends Command {
 
     const today = PlainDate.today()
     const ymd = today.toString()
-    const { DIR_DESKTOP, DIR_ATTACHMENTS } = config
+    const { DIR_DESKTOP, DIR_DAY_ATTACHMENTS } = config
 
     // Today's attachments folder
-    const todayAttachmentsDir = path.join(DIR_ATTACHMENTS as string, dayAttachmentsDir(today))
+    const todayAttachmentsDir = path.join(DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(today))
 
     for await (const entry of readDir(<string>DIR_DESKTOP)) {
       if (!entry.isFile) continue
@@ -100,7 +100,7 @@ export default class UtilDesktopRenameTask extends Command {
           // Move to the date's attachments folder (parsed from answer text)
           if (answerHasDate && answerDateMatch) {
             const fileDate = new PlainDate(answerDateMatch[0])
-            const fileDateAttachmentsDir = path.join(DIR_ATTACHMENTS as string, dayAttachmentsDir(fileDate))
+            const fileDateAttachmentsDir = path.join(DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(fileDate))
             await mkdir(fileDateAttachmentsDir, { recursive: true })
             const destPath = path.join(fileDateAttachmentsDir, response.answer)
             await rename(srcPath, destPath)

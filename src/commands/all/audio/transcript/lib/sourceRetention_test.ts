@@ -173,7 +173,7 @@ async function world(extension = 'm4a') {
       DIR_BASE: root,
       DIR_TIME: path.join(root, 'time'),
       DIR_STATE: path.join(root, 'state'),
-      DIR_ATTACHMENTS: path.join(root, 'attachments'),
+      DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
       FILE_ABOUT_ME: path.join(root, 'about-me.md'),
     },
     { notebookNow: now, systemNow: now },
@@ -443,7 +443,7 @@ for (const Task of [MeetingNewTask, NotesNewTask, MessageNewTask]) {
       }
       const result = await new Task().run({ args, context: w.context, tasks, rawArgs: { _: [] } } as CommandArgs<any>)
       const filed = writes.length === 1 ? await readFile(writes[0], 'utf8') : ''
-      const attachments = await readdir(w.context.config.DIR_ATTACHMENTS, { recursive: true }).catch(() => [])
+      const attachments = await readdir(w.context.config.DIR_DAY_ATTACHMENTS, { recursive: true }).catch(() => [])
       assert({
         given: 'a voice memo imported from the web',
         should: 'file its write-up without the transcript or a retained audio copy',

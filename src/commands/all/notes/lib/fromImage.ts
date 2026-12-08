@@ -216,7 +216,7 @@ export async function notesFromImage(options: NotesFromImageOptions): Promise<Co
         when,
         summary,
         extraction.body,
-        config.DIR_ATTACHMENTS as string,
+        config.DIR_DAY_ATTACHMENTS as string,
         output,
         context.signal,
       )

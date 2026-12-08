@@ -116,7 +116,7 @@ export async function copyFileDedup(
 
 export interface CopyToDayAttachmentsInput {
   sourcePath: string
-  /** The attachments root (DIR_ATTACHMENTS); the day's directory is created beneath it */
+  /** The attachments root (DIR_DAY_ATTACHMENTS); the day's directory is created beneath it */
   attachmentsRoot: string
   day: PlainDate
   /** The name the copy should carry, e.g. `2026-08-28_Chat_Atlas-MSA.pdf` */

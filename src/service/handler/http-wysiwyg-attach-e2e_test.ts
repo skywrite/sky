@@ -40,8 +40,8 @@ test(
         assert({
           given: 'an image file pasted into a new paragraph of a library document',
           should:
-            'link it by bare name, store the bytes in the mirror of the document directory, and show it — no errors',
-          actual: [await readMarkdownFromDisk(file), await readdir(path.join(userDataDir, 'notes')), errors],
+            'link it by bare name, store the bytes under files/ mirroring the document directory, and show it — no errors',
+          actual: [await readMarkdownFromDisk(file), await readdir(path.join(userDataDir, 'files', 'notes')), errors],
           expected: ['Hello\n\n![dot.png](dot.png)\n', ['dot.png'], []],
         })
       },

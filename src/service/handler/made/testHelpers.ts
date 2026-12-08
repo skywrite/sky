@@ -34,7 +34,7 @@ export async function madeFixture(
     DIR_TIME: path.join(root, 'notebook', 'time'),
     DIR_STATE: path.join(root, 'state'),
     DIR_STATE_AI_CHATS: path.join(root, 'state', 'ai', 'chats'),
-    DIR_ATTACHMENTS: path.join(root, 'attachments'),
+    DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
   }
   const home = path.join(root, 'home')
   const desktop = path.join(home, 'Desktop')
@@ -117,7 +117,7 @@ export async function madeFixture(
     'time/2026/W49/12-06/actions/ai-chats/08-40_chat_Board-one-pager.md',
   )
 
-  await more?.({ desktop, attachments: config.DIR_ATTACHMENTS, store, write })
+  await more?.({ desktop, attachments: config.DIR_DAY_ATTACHMENTS, store, write })
 
   const notebook = await MarkdownStore.build({ peopleDirs: [], orgDirs: [], timeDirs: [config.DIR_TIME] })
   const attempts = new MadeAttempts()

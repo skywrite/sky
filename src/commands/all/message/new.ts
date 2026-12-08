@@ -555,7 +555,7 @@ export default class MessageNewTask extends Command {
         const summarySlugPart = summary
           ? `_${slugify(summary as string, { preserveCase: true, suggestedLength: 40 })}`
           : ''
-        const attachDir = path.join(config.DIR_ATTACHMENTS as string, dayAttachmentsDir(messageDate))
+        const attachDir = path.join(config.DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(messageDate))
         await mkdir(attachDir, { recursive: true })
         const imageName = conversation ? null : await imageSummary(summary ?? '', body, { signal: context.signal })
         const imageStamp = imageCreationStamp()

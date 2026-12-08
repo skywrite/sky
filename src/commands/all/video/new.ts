@@ -339,7 +339,7 @@ export default class VideoNewTask extends Command {
     if (transcriptPath) {
       output.stage('file', 'Filing')
       const sourcePath = transcriptPath
-      const attachDir = path.join(config.DIR_ATTACHMENTS as string, dayAttachmentsDir(whenDate))
+      const attachDir = path.join(config.DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(whenDate))
       const attachmentFile = videoAttachmentName(whenDate.toString(), stem, path.extname(sourcePath))
       const destPath = path.join(attachDir, attachmentFile)
 

@@ -27,7 +27,7 @@ export default class DayAttachmentsOpenTask extends Command {
   async run({ args, context }: CommandArgs<Params>): Promise<CommandResult> {
     const { config, output } = context
     const { day } = args
-    const dir = path.join(config.DIR_ATTACHMENTS as string, dayAttachmentsDir(day))
+    const dir = path.join(config.DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(day))
 
     // create dir if doesn't exist
     await mkdir(dir, { recursive: true })

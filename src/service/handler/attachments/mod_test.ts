@@ -24,18 +24,18 @@ test({ name: 'attachments - a day document keeps its files in the day attachment
   })
 })
 
-test({ name: 'attachments - any other document keeps its files in the mirror of its directory' }, () => {
+test({ name: 'attachments - any other document keeps its files under DIR_FILES mirroring its directory' }, () => {
   assert({
     given: 'a document under library/',
-    should: 'point at the same directory under the user-data directory, with no day',
+    should: 'point under files/ mirroring the document directory, with no day',
     actual: attachmentDestination('library/guides/spreadsheets.md', '/media'),
-    expected: { dir: '/media/library/guides' },
+    expected: { dir: '/media/files/library/guides' },
   })
   assert({
     given: 'a file named beside it',
-    should: 'be looked for in the mirror only',
+    should: 'check files/ first, then legacy top-level userDataDir as fallback',
     actual: attachmentCandidates('library/guides/chart.png', '/media'),
-    expected: ['/media/library/guides/chart.png'],
+    expected: ['/media/files/library/guides/chart.png', '/media/library/guides/chart.png'],
   })
 })
 
@@ -109,7 +109,7 @@ test({ name: 'attachments - storing copies the bytes, deduplicating by content' 
       actual: [
         await readFile(path.join(dayDirPath, 'notes.txt'), 'utf8'),
         await readFile(path.join(dayDirPath, 'notes_2.txt'), 'utf8'),
-        await readFile(path.join(userDataDir, 'library', 'guides', 'notes.txt'), 'utf8'),
+        await readFile(path.join(userDataDir, 'files', 'library', 'guides', 'notes.txt'), 'utf8'),
       ],
       expected: ['one', 'two', 'three'],
     })

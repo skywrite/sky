@@ -293,7 +293,7 @@ export async function fileRecordedJournal(
             'Recorded-Journal'
           const kept = await copyToDayAttachments({
             sourcePath: options.source,
-            attachmentsRoot: config.DIR_ATTACHMENTS,
+            attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
             day: when.plainDate,
             fileName: `${capture.stamp}_${slug}${path.extname(options.source).toLowerCase()}`,
           })

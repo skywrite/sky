@@ -23,7 +23,7 @@ test('message imports choose existing day sections for iMessage and audio while 
     DIR_BASE: root,
     DIR_TIME: path.join(root, 'time'),
     DIR_STATE: path.join(root, 'state'),
-    DIR_ATTACHMENTS: path.join(root, 'attachments'),
+    DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
     DIR_PEOPLE: path.join(root, 'people'),
     DIR_PEOPLE_OLD: path.join(root, 'people-old'),
     FILE_ABOUT_ME: path.join(root, 'about-me.md'),

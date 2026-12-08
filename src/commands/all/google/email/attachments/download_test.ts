@@ -133,7 +133,7 @@ test('a missing or invalid destination cannot silently download into the noteboo
         return { messages: [message([part('1', 'Atlas.txt', 'text/plain', Buffer.from('Example'), true)])] }
       },
       async (context) => {
-        const scoped = context.fork({ config: { ...context.config, DIR_ATTACHMENTS: root } })
+        const scoped = context.fork({ config: { ...context.config, DIR_DAY_ATTACHMENTS: root } })
         const results = await Promise.all(
           [undefined, '', '  ', '\0'].map((directory) =>
             new Download().run(commandArgs(scoped, { ...args(root), directory: directory as string })),

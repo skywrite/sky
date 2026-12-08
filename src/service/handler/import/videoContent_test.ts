@@ -107,7 +107,7 @@ test(
       DIR_BASE: base,
       DIR_TIME: time,
       DIR_USER_DATA: data,
-      DIR_ATTACHMENTS: path.join(data, 'attachments'),
+      DIR_DAY_ATTACHMENTS: path.join(data, 'attachments'),
       DIR_STATE: path.join(data, 'state'),
     })
     const recording = path.join(root, 'Demo.mp4')

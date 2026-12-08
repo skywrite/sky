@@ -528,7 +528,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
           memoryDir: config.DIR_AI_MEMORY,
           secrets: context.secrets,
         })
-        const files = chatFileContext(restore?.state.conversation ?? [], config.DIR_ATTACHMENTS)
+        const files = chatFileContext(restore?.state.conversation ?? [], config.DIR_DAY_ATTACHMENTS)
         const parent = restore?.parent ?? restore?.resume?.parent
         const thread =
           parent?.kind === 'thread'
@@ -575,7 +575,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             // A browser has no shell directory, so a relative path resolves from home.
             ...createChatFileTools({
               today,
-              attachmentsRoot: config.DIR_ATTACHMENTS,
+              attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
               cwd: config.DIR_HOME,
               onAttachments,
               notebook: { dir: config.DIR_BASE, onRead: hooks.onReadDocuments },
@@ -595,10 +595,10 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               onCreatedDocuments: (_toolName, paths) => hooks.onCreatedDocuments(paths),
               calendarHistory: runs,
               researchContext: hooks.researchContext,
-              legalReviewContext: legalReviewContext(hooks, config.DIR_ATTACHMENTS, `chat:${id}`),
+              legalReviewContext: legalReviewContext(hooks, config.DIR_DAY_ATTACHMENTS, `chat:${id}`),
               prepareResult: prepareChatImageResult({
                 today,
-                attachmentsRoot: config.DIR_ATTACHMENTS,
+                attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
                 onAttachments,
                 onImages,
               }),
@@ -729,7 +729,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     selectionStarts: { dir: path.join(config.DIR_STATE_AI_CHATS, 'selection-starts') },
     writingDrafts,
     legalReviews: createLegalReviewer(config).store,
-    attachmentsRoot: config.DIR_ATTACHMENTS,
+    attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
     // A pasted Google file reference is permission to work on that file —
     // for this process; a paste is not a standing grant.
     onMessage: (id, message) => {

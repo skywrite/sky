@@ -64,7 +64,7 @@ test('image notes save every original before reading, and retry the retained pag
     const retried = await notesFromDocument(capture)
     const repeated = await notesFromDocument(capture)
     const note = Document.fromMarkdown(await readFile(notePath, 'utf8'))
-    const attachDir = path.join(options.config.DIR_ATTACHMENTS, dayAttachmentsDir(DAY))
+    const attachDir = path.join(options.config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(DAY))
     const day = await readFile(path.join(options.config.DIR_TIME, dayFile(DAY)), 'utf8')
     assert({
       given: 'retrying after the staged images are gone and the note has been edited',
@@ -110,7 +110,7 @@ test('image notes save every original before reading, and retry the retained pag
 test('an interrupted image rename keeps every reference valid and preserves an already shared original', async () => {
   const { root, options } = await fixture()
   try {
-    const attachDir = path.join(options.config.DIR_ATTACHMENTS, dayAttachmentsDir(DAY))
+    const attachDir = path.join(options.config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(DAY))
     await mkdir(attachDir, { recursive: true })
     const source = path.join(attachDir, 'Atlas.png')
     await writeFile(source, 'synthetic shared image')
@@ -176,7 +176,7 @@ async function fixture() {
   const config = {
     DIR_BASE: root,
     DIR_TIME: path.join(root, 'time'),
-    DIR_ATTACHMENTS: path.join(root, 'user-data/attachments'),
+    DIR_DAY_ATTACHMENTS: path.join(root, 'user-data/attachments'),
     DIR_USER_DATA: path.join(root, 'user-data'),
     DIR_STATE: path.join(root, 'state'),
   }

@@ -1,10 +1,11 @@
 /**
  * Where a file dropped or pasted into a document goes (CLP-16). A day
  * document's files join that day's attachments (`attachments/YYYY/MM/DD/`
- * under the user-data directory) and are recorded in its `attachments:`
- * frontmatter; any other document's files sit in the user-data mirror of its
- * directory — `library/guides/` for `library/guides/x.md`. The document links a
- * file by bare name, and the file route looks it up in the same two places.
+ * under `userDataDir`, i.e. `DIR_DAY_ATTACHMENTS`) and are recorded in its
+ * `attachments:` frontmatter; any other document's files sit under
+ * `files/<document-dir>` (`DIR_FILES`) — `files/library/guides/` for
+ * `library/guides/x.md`. On read, legacy top-level `<userDataDir>/<dir>`
+ * files still resolve as a fallback.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -43,12 +44,13 @@ export function attachmentDestination(relativePath: string, userDataDir: string)
   if (time?.kind === 'day') {
     return { dir: path.join(userDataDir, 'attachments', dayAttachmentsDir(time.date)), day: time.date.toString() }
   }
-  return { dir: path.join(userDataDir, path.dirname(relativePath)) }
+  return { dir: path.join(userDataDir, 'files', path.dirname(relativePath)) }
 }
 
 /**
- * Where a file named beside a document may be, in lookup order: the mirror of
- * the document's directory, then — for a day document — the day's attachments.
+ * Where a file named beside a document may be, in lookup order: for a day
+ * document, the mirror then the day's attachments; for any other document,
+ * `files/` (`DIR_FILES`) first, then legacy `<userDataDir>/` as fallback.
  */
 export function attachmentCandidates(
   fileRelativePath: string,
@@ -56,8 +58,11 @@ export function attachmentCandidates(
   documentRelativePath?: string,
 ): string[] {
   const destination = attachmentDestination(fileRelativePath, userDataDir)
+  if (!destination.day) {
+    return [path.join(userDataDir, 'files', fileRelativePath), path.join(userDataDir, fileRelativePath)]
+  }
   const candidates = [path.join(userDataDir, fileRelativePath)]
-  if (destination.day && documentRelativePath) {
+  if (documentRelativePath) {
     const document = attachmentDestination(documentRelativePath, userDataDir)
     const relative = path.relative(path.dirname(documentRelativePath), fileRelativePath)
     if (document.day === destination.day && relative && !relative.startsWith('../') && !path.isAbsolute(relative)) {
@@ -65,7 +70,7 @@ export function attachmentCandidates(
       return candidates
     }
   }
-  if (destination.day) candidates.push(path.join(destination.dir, path.basename(fileRelativePath)))
+  candidates.push(path.join(destination.dir, path.basename(fileRelativePath)))
   return candidates
 }
 

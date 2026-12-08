@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-11-21
+updated: 2026-12-08
 ---
 
 # Notebook time and the notebook filesystem
@@ -97,19 +97,33 @@ Tracking records live in annual `data/tracking/<year>/<slug>.csv` files, created
 on first capture. See the [tracking design notes](../src/commands/all/track/docs/README.md)
 for migrating legacy weekly CSVs.
 
-## Attachments are filed differently — on purpose
+## Attachments and entity files are split from the notebook
 
-Attachments do **not** follow the week structure. They live under `userDataDir` in a flat
-date path:
+Binary files do **not** live in the notebook git tree.
+The notebook stays a clean, diffable plaintext repository at human scale, while synced binaries live under
+`DIR_USER_DATA` (`~/Sky-Data` by default) in two distinct roots:
 
 ```
-~/Sky-Data/attachments/2026/03/31/
+~/Sky-Data/
+  attachments/2026/03/31/           # DIR_DAY_ATTACHMENTS — date-keyed day captures
+  files/                            # DIR_FILES — entity and non-day files
+    people/2026/ja/Jane-Doe/        # DIR_FILES_PEOPLE — business cards and person files
+    library/guides/                 # files dropped onto non-day documents
+  state/                            # DIR_STATE — program bookkeeping (also synced)
 ```
 
-The notebook is meant to be a clean, diffable git repository at human scale. Binaries in it
-would make every clone drag years of screenshots. The split is the reason the notebook
-stays cheap to version. `dayAttachmentsDir()` builds these paths; `sky day:attachments:check`
-finds attachments nothing references anymore.
+`DIR_DAY_ATTACHMENTS` (`attachments/YYYY/MM/DD/`) holds time-bound day captures such as screenshots, voice memos,
+PDFs, and chat or meeting attachments.
+It keeps its on-disk folder name `attachments/` so existing synced history never has to move.
+`dayAttachmentsDir()` builds these paths; `sky day:attachments:check` finds day attachments nothing references anymore.
+
+`DIR_FILES` (`files/`) holds durable binary files owned by non-day notebook entities such as people, organizations,
+projects, and library documents.
+Each document references its files in `attachments:` frontmatter by path relative to `DIR_FILES` (for example,
+`people/2026/ja/Jane-Doe/2026-03-31_101500_Jane-Doe-Card-Front.jpg`), so renaming or moving the markdown file later
+never breaks existing file links.
+Non-day document reads still fall back to legacy top-level `<userDataDir>/<dir>` paths so previously dropped files
+continue resolving without moving them.
 
 ## Frontmatter belongs to the person
 

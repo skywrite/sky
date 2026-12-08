@@ -3,7 +3,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { DIR_ATTACHMENTS, DIR_CODE } from '#config'
+import { DIR_DAY_ATTACHMENTS, DIR_CODE } from '#config'
 import SectionDocument from '#shared/models/Markdown/SectionDocument/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseDateFromDayPath from '#shared/nbfs/parseDateFromDayPath.ts'
@@ -151,7 +151,7 @@ export default async function summarizeAttachment(targetFile?: string): Promise<
     return
   }
 
-  const filePath = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(date), selectedFile)
+  const filePath = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(date), selectedFile)
   const tmpFile = path.join(os.tmpdir(), `sky-summary-${Date.now()}.md`)
 
   await vscode.window.withProgress(

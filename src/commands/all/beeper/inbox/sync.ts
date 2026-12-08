@@ -3,7 +3,7 @@ import { transcribeAudio } from '#commands/all/audio/transcript/lib/audio.ts'
 import { glossaryKeywords, loadGlossary } from '#commands/all/audio/transcript/lib/glossary.ts'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_ATTACHMENTS, DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_STATE, DIR_TIME, FILE_ABOUT_ME } from '#config'
+import { DIR_DAY_ATTACHMENTS, DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_STATE, DIR_TIME, FILE_ABOUT_ME } from '#config'
 import {
   BEEPER_UNRESPONSIVE,
   BeeperClient,
@@ -124,7 +124,7 @@ export default class BeeperInboxSyncTask extends Command {
       const options: Omit<BeeperSyncOptions, 'now'> = {
         client: new BeeperClient(grant.token),
         timeDir: DIR_TIME,
-        attachmentsDir: DIR_ATTACHMENTS,
+        attachmentsDir: DIR_DAY_ATTACHMENTS,
         stateFile: BEEPER_SYNC_STATE,
         stateDir: DIR_STATE,
         timezone: (await fetchNow()).timezone,

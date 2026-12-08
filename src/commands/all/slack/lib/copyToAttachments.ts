@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
-import { DIR_ATTACHMENTS } from '#config'
+import { DIR_DAY_ATTACHMENTS } from '#config'
 import { copyFileDedup, sha256File } from '#lib/notebook/attachments.ts'
 import { exists } from '#shared/fs/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -33,7 +33,7 @@ interface SlackStorage {
 function storageDirs(day: PlainDate, options: SlackStorage) {
   if (!isSlackAttachmentPath(options.folder) || options.folder.includes('/'))
     throw new Error('Invalid Slack follow folder.')
-  const dayDir = path.join(options.attachmentsRoot ?? DIR_ATTACHMENTS, dayAttachmentsDir(day))
+  const dayDir = path.join(options.attachmentsRoot ?? DIR_DAY_ATTACHMENTS, dayAttachmentsDir(day))
   return { dayDir, folderDir: path.join(dayDir, options.folder) }
 }
 

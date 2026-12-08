@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { DIR_ATTACHMENTS } from '#config'
+import { DIR_DAY_ATTACHMENTS } from '#config'
 import slugify from '#lib/string/slugify.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
@@ -71,7 +71,7 @@ export async function copyEmailFilesToAttachments(
 ): Promise<Attachment[]> {
   if (files.length === 0) return []
 
-  const attachDir = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(whenDate))
+  const attachDir = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(whenDate))
   await mkdir(attachDir, { recursive: true })
 
   const attachments: Attachment[] = []

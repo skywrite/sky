@@ -33,7 +33,7 @@ import { ratioFor } from '#shared/ai/tokenRatio.ts'
 import { usageLine } from '#shared/ai/usage.ts'
 import {
   DIR_AI_MEMORY,
-  DIR_ATTACHMENTS,
+  DIR_DAY_ATTACHMENTS,
   DIR_BASE,
   DIR_STATE_AI_CHATS,
   FILE_AI_FILE_GRANTS,
@@ -586,7 +586,7 @@ export default class AiChatTask extends Command {
         // Notebook records link to their originals; imported files keep a durable attachment copy.
         const fileTools = createChatFileTools({
           today,
-          attachmentsRoot: DIR_ATTACHMENTS,
+          attachmentsRoot: DIR_DAY_ATTACHMENTS,
           cwd: env.SKY_USER_CWD || process.cwd(),
           onAttachments,
           notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments },
@@ -595,7 +595,7 @@ export default class AiChatTask extends Command {
           notebookDir: DIR_BASE,
           onCreatedDocuments: (_toolName, paths) => hooks.onCreatedDocuments(paths),
           researchContext: hooks.researchContext,
-          legalReviewContext: legalReviewContext(hooks, DIR_ATTACHMENTS, `chat:terminal:${startTime.toString()}`),
+          legalReviewContext: legalReviewContext(hooks, DIR_DAY_ATTACHMENTS, `chat:terminal:${startTime.toString()}`),
           // Native question breakout: settle a tool's openQuestions in-place —
           // Enter accepts the proposed answer, typing overrides, ESC accepts
           // all remaining. No chat turns, no context pipeline.

@@ -110,13 +110,13 @@ test({ name: "attach routes - any other document's file moves into the mirror of
   const body = (await moved.json()) as { file: string; day?: string }
   assert({
     given: 'a move for a document under library/',
-    should: 'land the file in the user-data mirror of library/guides, with no day',
+    should: 'land the file under files/ mirroring library/guides, with no day',
     actual: [
       moved.status,
       body.file,
       body.day,
       await exists(original),
-      await readFile(path.join(w.userData, 'library', 'guides', 'chart.png'), 'utf8'),
+      await readFile(path.join(w.userData, 'files', 'library', 'guides', 'chart.png'), 'utf8'),
     ],
     expected: [200, 'chart.png', undefined, false, 'twelve bytes'],
   })

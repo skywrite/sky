@@ -2,7 +2,7 @@ import * as path from 'node:path'
 import colors from 'picocolors'
 import { Command, CommandResult, dayNoFutureArg } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_ATTACHMENTS, DIR_TIME } from '#config'
+import { DIR_DAY_ATTACHMENTS, DIR_TIME } from '#config'
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
@@ -31,7 +31,7 @@ export default class DayAttachmentsCheckTask extends Command {
     const { output } = context
     const { day } = args
 
-    const attachmentsPath = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(day))
+    const attachmentsPath = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(day))
     const dayPath = path.join(DIR_TIME, dayDir(day))
 
     // Collect attachment files on disk

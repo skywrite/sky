@@ -15,10 +15,10 @@ export default class UtilDesktopSweepTask extends Command {
     output.log('Desktop sweeper is starting...')
 
     const now = new Date()
-    const { DIR_DESKTOP, DIR_ATTACHMENTS } = config
+    const { DIR_DESKTOP, DIR_DAY_ATTACHMENTS } = config
 
     const [year, month, day] = YMD(now)
-    const attachmentsDir = path.join(DIR_ATTACHMENTS as string, year, month, day)
+    const attachmentsDir = path.join(DIR_DAY_ATTACHMENTS as string, year, month, day)
 
     for await (const entry of readDir(<string>DIR_DESKTOP)) {
       if (!entry.isFile) continue

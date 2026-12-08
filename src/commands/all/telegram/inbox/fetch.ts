@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
-import { DIR_ATTACHMENTS, DIR_STATE } from '#config'
+import { DIR_DAY_ATTACHMENTS, DIR_STATE } from '#config'
 import slugify from '#lib/string/slugify.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
@@ -124,7 +124,7 @@ export default class TelegramInboxFetchTask extends Command {
           ? `${msgDate}_${slugify(caption, { preserveCase: true, suggestedLength: 60 })}${ext}`
           : `${ts}${ext}`
 
-        const attachDir = path.join(DIR_ATTACHMENTS, dayAttachmentsDir(msgDate))
+        const attachDir = path.join(DIR_DAY_ATTACHMENTS, dayAttachmentsDir(msgDate))
         const destPath = path.join(attachDir, fileName)
 
         if (!dryRun) {

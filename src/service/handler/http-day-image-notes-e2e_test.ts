@@ -60,7 +60,7 @@ test(
               config: {
                 DIR_BASE: root,
                 DIR_TIME: path.join(root, 'time'),
-                DIR_ATTACHMENTS: path.join(userData, 'attachments'),
+                DIR_DAY_ATTACHMENTS: path.join(userData, 'attachments'),
                 DIR_USER_DATA: userData,
                 DIR_STATE: path.join(root, 'state'),
               },

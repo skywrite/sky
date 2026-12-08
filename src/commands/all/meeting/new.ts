@@ -333,7 +333,7 @@ export default class MeetingNewTask extends Command {
     // the AI pipeline just produced, so it degrades to a warning.
     let attachments: Attachment[] | undefined
     for (const sourcePath of importFiles) {
-      const attachDir = path.join(config.DIR_ATTACHMENTS as string, dayAttachmentsDir(whenDate))
+      const attachDir = path.join(config.DIR_DAY_ATTACHMENTS as string, dayAttachmentsDir(whenDate))
       const attachmentFile = `${whenDate}_${fileSlug}${path.extname(sourcePath)}`
       const destPath = path.join(attachDir, attachmentFile)
 

@@ -42,7 +42,7 @@ export const MAX_TEXT_CHARS = 200_000
 export interface FileToolsOptions {
   /** The chat's notebook day — the copy lands in this day's attachments */
   today: PlainDate
-  /** The attachments root (DIR_ATTACHMENTS) */
+  /** The attachments root (DIR_DAY_ATTACHMENTS) */
   attachmentsRoot: string
   /** Where a relative path resolves from — the user's shell directory */
   cwd: string

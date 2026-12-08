@@ -26,7 +26,7 @@ interface DocumentNoteOptions {
   category: string
   /** An import job's identity makes retries idempotent; it is not the content's filename. */
   run?: string
-  config: { DIR_BASE: string; DIR_TIME: string; DIR_ATTACHMENTS: string; DIR_USER_DATA: string; DIR_STATE: string }
+  config: { DIR_BASE: string; DIR_TIME: string; DIR_DAY_ATTACHMENTS: string; DIR_USER_DATA: string; DIR_STATE: string }
   signal?: AbortSignal
   stage: (id: string, label: string) => void
   summarize: (file: string) => Promise<string>
@@ -89,7 +89,7 @@ export async function notesFromDocument(options: DocumentNoteOptions): Promise<C
             sources.map(async (source) => {
               const attachment = await copyToDayAttachments({
                 sourcePath: source,
-                attachmentsRoot: options.config.DIR_ATTACHMENTS,
+                attachmentsRoot: options.config.DIR_DAY_ATTACHMENTS,
                 day: when.datetime.plainDate,
                 fileName: path.basename(source),
                 unique: images,
