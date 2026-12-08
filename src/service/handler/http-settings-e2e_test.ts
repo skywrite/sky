@@ -5,8 +5,11 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { chromium } from 'playwright'
 import { TRANSCRIPTION_MODELS, type MacWhisperModels } from '#commands/all/audio/transcript/lib/models.ts'
+import { writeWav } from '#lib/podcast/wav.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { PODCAST_VOICE_GROUPS } from '#universal/ai/podcastVoices.ts'
+import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { createAboutMeRoutes } from './settings/aboutMe.ts'
 import { createAboutMeHost } from './settings/createAboutMeHost.ts'
@@ -44,6 +47,12 @@ test(
         value: 'openai/gpt-transcribe',
         choices: TRANSCRIPTION_MODELS.map((model) => ({ ...model, configured: model.provider === 'openai' })),
       },
+      podcast: {
+        model: PODCAST_MODEL,
+        configured: true,
+        voices: { A: 'Aoede', B: 'Zubenelgenubi' },
+        groups: PODCAST_VOICE_GROUPS,
+      },
       calendar: { classifyEvents: false },
       theme: 'light',
       experimental: { contextPreflight: false, outbox: false },
@@ -68,10 +77,13 @@ test(
     }
     const app = new Hono()
     let refuseTranscriptionSave = false
+    let refusePodcastSample = false
     let refuseOutboxSave = false
     let persistBeforeRefusal = false
     let settingsReads = 0
     let modelRequests = 0
+    const podcastSamples: unknown[] = []
+    const sampleWav = writeWav({ bytes: new Uint8Array(2400), rate: 24000 })
     let localModels: MacWhisperModels = {
       available: true,
       models: [
@@ -83,6 +95,12 @@ test(
     app.get('/settings/_api/transcription/macwhisper', (c) => {
       modelRequests++
       return c.json(localModels)
+    })
+    app.post('/settings/_api/podcast/sample', async (c) => {
+      const body = await c.req.json()
+      podcastSamples.push(body)
+      if (refusePodcastSample) return c.json({ message: 'Gemini sample service unavailable.' }, 503)
+      return c.body(new Uint8Array(sampleWav), 200, { 'content-type': 'audio/wav' })
     })
     app.route('/settings/_api/about-me', createAboutMeRoutes(host))
     app.get('/settings/_api/settings', (c) => {
@@ -131,6 +149,8 @@ test(
       }
       if (input.key === 'web.theme') settings.theme = input.value
       if (input.key === 'voice.voice') settings.voice.current = input.value
+      if (input.key === 'podcast.voices.A' && settings.podcast) settings.podcast.voices.A = input.value
+      if (input.key === 'podcast.voices.B' && settings.podcast) settings.podcast.voices.B = input.value
       if (input.key === 'web.textSize') settings.textSize = input.value
       if (input.key === 'openSavedIn') settings.notebook.openSavedIn = input.value
       if (input.key === 'experimental.outbox') {
@@ -455,6 +475,7 @@ test(
         ['/settings/ai/decisions', 'Background decisions'],
         ['/settings/decisions', 'Background decisions'],
         ['/settings/voice', 'Voice chat'],
+        ['/settings/ai/podcasts', 'Podcasts'],
         ['/settings/ai/transcription', 'File transcription'],
         ['/settings/prompts', 'Prompts'],
         ['/settings/connections', 'Connections'],
@@ -600,6 +621,59 @@ test(
           await nav.getByRole('button', { name: 'Speech & audio', exact: true }).click()
           await page.getByRole('link', { name: 'Open Voice chat' }).click()
           await page.waitForFunction(() => document.title === 'sky · Voice chat')
+        }
+        if (route === '/settings/ai/podcasts') {
+          await page.waitForFunction(() => document.title === 'sky · Podcasts')
+          await fileHero.getByText('Aoede & Zubenelgenubi', { exact: true }).waitFor()
+          const femaleSample = page.waitForResponse('**/settings/_api/podcast/sample')
+          await page.getByRole('button', { name: 'Play Kore sample', exact: true }).click()
+          await femaleSample
+          const maleSample = page.waitForResponse('**/settings/_api/podcast/sample')
+          await page.getByRole('button', { name: 'Play Puck sample', exact: true }).click()
+          await maleSample
+          const pairSample = page.waitForResponse('**/settings/_api/podcast/sample')
+          await page.getByRole('button', { name: 'Play host conversation sample', exact: true }).click()
+          await pairSample
+          assert({
+            given: 'female, male, and two-host podcast voice samples played before saving',
+            should: 'request each sample from the service without changing the saved hosts',
+            actual: [podcastSamples, settings.podcast?.voices],
+            expected: [
+              [{ voice: 'Kore' }, { voice: 'Puck' }, { hostA: 'Aoede', hostB: 'Zubenelgenubi' }],
+              { A: 'Aoede', B: 'Zubenelgenubi' },
+            ],
+          })
+          const filter = page.locator('[aria-label="Filter voices by gender"]')
+          await filter.getByText('Female', { exact: true }).click()
+          const femaleCount = await page.locator('.sky-podcast-voice').count()
+          await filter.getByText('Male', { exact: true }).click()
+          const maleCount = await page.locator('.sky-podcast-voice').count()
+          await filter.getByText('All', { exact: true }).click()
+          assert({
+            given: 'filtering podcast voices by Female and Male',
+            should: 'show all 14 female voices and all 16 male voices',
+            actual: [femaleCount, maleCount],
+            expected: [14, 16],
+          })
+          refusePodcastSample = true
+          await page.getByRole('button', { name: 'Play Zephyr sample', exact: true }).click()
+          await page.getByRole('alert').filter({ hasText: 'Gemini sample service unavailable.' }).waitFor()
+          refusePodcastSample = false
+          await page.getByRole('button', { name: 'Use Kore for Host A', exact: true }).click()
+          await fileHero.getByText('Kore & Zubenelgenubi', { exact: true }).waitFor()
+          await page.getByRole('button', { name: 'Use Puck for Host B', exact: true }).click()
+          await fileHero.getByText('Kore & Puck', { exact: true }).waitFor()
+          await page.reload()
+          await fileHero.getByText('Kore & Puck', { exact: true }).waitFor()
+          await page.getByRole('button', { name: 'Swap Host A and Host B voices', exact: true }).click()
+          await fileHero.getByText('Puck & Kore', { exact: true }).waitFor()
+          await capture('podcasts-desktop')
+          assert({
+            given: 'selecting new Host A and Host B voices, reloading, and swapping hosts',
+            should: 'persist each host change and swap cleanly',
+            actual: settings.podcast?.voices,
+            expected: { A: 'Puck', B: 'Kore' },
+          })
         }
       }
       await returnToday()
@@ -778,6 +852,11 @@ test(
       await fileHero.getByText('Ash', { exact: true }).waitFor()
       await page.getByText('Devices on this browser', { exact: true }).click()
       await capture('voice-mobile')
+      await page.getByRole('button', { name: '‹ Speech & audio', exact: true }).click()
+      await page.getByRole('link', { name: 'Open Podcasts' }).click()
+      await page.getByRole('heading', { name: 'Podcasts', exact: true }).waitFor()
+      await page.waitForFunction(() => document.title === 'sky · Podcasts')
+      await capture('podcasts-mobile')
       assert({
         given: 'a phone-sized settings page',
         should: 'reach another section through the Settings list without overflow or browser errors',

@@ -27,6 +27,12 @@ const shapes = {
       <path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8" />
     </>
   ),
+  podcast: (
+    <>
+      <circle cx="12" cy="11" r="1.8" />
+      <path d="M8.5 14.5a5 5 0 0 1 0-7m7 0a5 5 0 0 1 0 7M5.5 17.2a9 9 0 0 1 0-12.4m13 0a9 9 0 0 1 0 12.4M12 13v7m-3 0h6" />
+    </>
+  ),
   cloud: <path d="M6 18h11a4.5 4.5 0 0 0 .4-9 6 6 0 0 0-11.5 1.4A3.8 3.8 0 0 0 6 18Z" />,
   laptop: (
     <>
@@ -35,6 +41,8 @@ const shapes = {
     </>
   ),
   play: <path d="m7 4 13 8-13 8V4Z" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  swap: <path d="m7 4-4 4 4 4M3 8h18m-4 4 4 4-4 4m4-4H3" />,
   chat: (
     <>
       <path d="M7 4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H9l-5 3v-5a4 4 0 0 1-1-2V8a4 4 0 0 1 4-4Z" />

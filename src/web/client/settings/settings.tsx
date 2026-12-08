@@ -14,6 +14,7 @@
 import { Button, SegmentedControl, Select, useMantineColorScheme } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
+import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import { ExtensionsPane } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
@@ -34,6 +35,7 @@ import { connectionPageOf, SETTINGS_PAGES, speechPageOf, type SettingsSection } 
 import { SlackMain } from './settingsSlack.tsx'
 import { TranscriptionPane } from './settingsTranscription.tsx'
 import { DictationPane } from './speech/DictationPane.tsx'
+import { PodcastPane } from './speech/PodcastPane.tsx'
 import { SpeechAudioPane } from './speech/SpeechAudioPane.tsx'
 import { VoiceChatPane } from './speech/VoiceChatPane.tsx'
 import './settings.css'
@@ -110,6 +112,7 @@ export interface SettingsData {
   proofread?: { spelling: boolean; grammar: boolean }
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
+  podcast?: PodcastSettings
   calendar: { classifyEvents: boolean }
   /** Each Google account's category, by lower-case email; an account not listed files as Professional */
   google?: { accountCategories: Record<string, 'Professional' | 'Personal'> }
@@ -594,6 +597,8 @@ export function SettingsMain({
               <VoiceChatPane data={data} reload={reload} />
             ) : speech?.id === 'dictation' ? (
               <DictationPane settings={data.transcription} navigate={navigate} />
+            ) : speech?.id === 'podcasts' ? (
+              <PodcastPane data={data} reload={reload} navigate={navigate} />
             ) : (
               <SpeechAudioPane data={data} navigate={navigate} />
             )

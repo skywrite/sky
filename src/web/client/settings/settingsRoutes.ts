@@ -116,6 +116,11 @@ export const SPEECH_PAGES = [
     label: 'Dictation',
     description: 'Tap the microphone beside a Day field to write with your voice. The words appear as you speak.',
   },
+  {
+    id: 'podcasts',
+    label: 'Podcasts',
+    description: 'Choose the two host voices Sky uses when recording a podcast episode.',
+  },
 ] as const
 export type SpeechPage = (typeof SPEECH_PAGES)[number]['id']
 export const speechHref = (id: SpeechPage) => `${SETTINGS_PAGES.speech.href}/${id}`
@@ -127,6 +132,7 @@ export function speechPageOf(path: string) {
   const clean = path.replace(/\/$/, '')
   if (clean === '/settings/ai/transcription' || fileProviderOf(clean)) return SPEECH_PAGES[0]
   if (clean === '/settings/ai/voice' || clean === '/settings/voice') return SPEECH_PAGES[1]
+  if (clean === '/settings/ai/podcasts' || clean === '/settings/podcasts') return SPEECH_PAGES[3]
   return SPEECH_PAGES.find((page) => speechHref(page.id) === clean)
 }
 

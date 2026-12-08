@@ -1,0 +1,177 @@
+.sky-podcast-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sky-podcast-hosts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sky-podcast-host-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+}
+
+.sky-podcast-host-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sky-podcast-host-tag {
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  color: var(--sky-text);
+}
+
+.sky-podcast-host-role {
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-podcast-host-voice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sky-podcast-host-voice strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.sky-podcast-host-voice small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-podcast-host-voice button svg,
+.sky-podcast-voice-actions button svg {
+  width: 15px;
+  margin-right: 6px;
+}
+
+.sky-podcast-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 6px;
+}
+
+.sky-podcast-compare-head h2 {
+  margin: 0;
+}
+
+.sky-podcast-compare-lead {
+  margin: 0 0 14px;
+  color: var(--sky-text-2);
+  font-size: 15px;
+}
+
+.sky-podcast-group {
+  margin-top: 18px;
+}
+
+.sky-podcast-group:first-of-type {
+  margin-top: 8px;
+}
+
+.sky-podcast-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-podcast-group-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  color: var(--sky-text);
+}
+
+.sky-podcast-group-head small {
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-podcast-voice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+
+.sky-podcast-voice-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.sky-podcast-voice-info strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 580;
+  line-height: 1.35;
+}
+
+.sky-podcast-voice-info small {
+  display: block;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+  line-height: 1.35;
+}
+
+.sky-podcast-voice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+@media (max-width: 720px) {
+  .sky-podcast-hosts {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 650px) {
+  .sky-podcast-voice {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px 0;
+  }
+
+  .sky-podcast-voice-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .sky-podcast-voice-actions .mantine-Button-root {
+    padding-inline: 10px;
+  }
+}

@@ -26,6 +26,11 @@
   --speech-fill: var(--sky-workstream-violet-fill);
   --speech-border: var(--sky-workstream-violet-border);
 }
+[data-tone='orange'] {
+  --speech-ink: var(--sky-workstream-orange-ink);
+  --speech-fill: var(--sky-workstream-orange-fill);
+  --speech-border: var(--sky-workstream-orange-border);
+}
 .sky-task-icon:is([data-tone], [data-task]) {
   color: var(--speech-ink);
   background: color-mix(in srgb, var(--speech-border) 38%, var(--sky-bg));

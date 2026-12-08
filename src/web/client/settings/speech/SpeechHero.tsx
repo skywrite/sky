@@ -9,7 +9,7 @@ export function SpeechHero({
   detail,
   children,
 }: {
-  tone: 'blue' | 'mint' | 'violet'
+  tone: 'blue' | 'mint' | 'violet' | 'orange'
   icon: ModelIconName
   label: string
   title: string
