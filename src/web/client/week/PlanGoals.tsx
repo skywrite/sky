@@ -1,15 +1,15 @@
 import { Button, Textarea } from '@mantine/core'
-import { type CSSProperties, useCallback, useEffect, useId, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useState } from 'react'
 import { PLAN_CATEGORIES, type PlanCategory } from '#lib/weekPlan/types.ts'
 import { Cross, Tick } from '../day/day.tsx'
 import { Grip } from './Grip.tsx'
 import { PlanAddRow } from './PlanAddRow.tsx'
-import { addGoal, type GoalLine, moveGoal, removeGoal, toggleGoal } from './planFlow.ts'
+import { addGoal, type GoalLine, moveGoal, removeGoal, renameGoal, toggleGoal } from './planFlow.ts'
 import { useDragSort } from './useDragSort.ts'
 import { useEntrance } from './useEntrance.ts'
 import type { PlanFlow } from './usePlanFlow.ts'
 
-/** One category's goals, sortable within that category by dragging or with the arrow keys. */
+/** One category's goals, sortable within that category and editable in place. */
 function GoalGroup({
   category,
   items,
@@ -19,6 +19,7 @@ function GoalGroup({
   locked,
   blocked,
   onSorting,
+  onEditing,
 }: {
   category: PlanCategory
   items: GoalLine[]
@@ -29,8 +30,8 @@ function GoalGroup({
   /** Another category is mid-drag */
   blocked: boolean
   onSorting: (category: PlanCategory, sorting: boolean) => void
+  onEditing: (editing: boolean) => void
 }) {
-  const prefix = useId()
   const sortable = items.length > 1
   const sort = useDragSort(
     items.map((goal) => goal.id),
@@ -50,7 +51,6 @@ function GoalGroup({
         <ul className="sky-wplan-list sky-wplan-goals" data-entering={entering || undefined} {...sort.list}>
           {items.map((goal, index) => {
             const row = sort.row(goal.id)
-            const checkId = `${prefix}-${goal.id}`
             return (
               <li
                 className="sky-wplan-row sky-wplan-goal"
@@ -58,19 +58,12 @@ function GoalGroup({
                 key={goal.id}
                 {...row}
                 style={{ ...row.style, '--sky-wplan-order': orderOffset + index } as CSSProperties}
-                onClick={(event) => {
-                  if (locked) return
-                  const target = event.target as HTMLElement
-                  if (target.closest('button, input, label, a, .sky-wplan-goal-lead')) return
-                  if (getSelection()?.toString()) return
-                  flow.change((state) => toggleGoal(state, goal.id))
-                }}
               >
                 <span className="sky-wplan-goal-lead">
                   <label className="sky-wplan-check">
                     <input
-                      id={checkId}
                       type="checkbox"
+                      aria-label={goal.text}
                       checked={goal.picked}
                       disabled={locked}
                       onChange={() => flow.change((state) => toggleGoal(state, goal.id))}
@@ -94,15 +87,38 @@ function GoalGroup({
                 </span>
                 <span className="sky-wplan-copy" {...sort.body(goal.id)}>
                   <span>
-                    <label
+                    <span
                       className="sky-wplan-text"
-                      htmlFor={checkId}
-                      onClick={(event) => {
-                        if (getSelection()?.toString()) event.preventDefault()
+                      role="textbox"
+                      aria-label={`${category} goal ${index + 1}`}
+                      contentEditable={!locked}
+                      suppressContentEditableWarning
+                      spellCheck
+                      onFocus={() => onEditing(true)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          event.currentTarget.blur()
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          event.currentTarget.textContent = goal.text
+                          event.currentTarget.blur()
+                        }
+                      }}
+                      onBlur={(event) => {
+                        onEditing(false)
+                        const next = (event.currentTarget.textContent ?? '').replace(/\s+/g, ' ').trim()
+                        if (next && next !== goal.text) {
+                          event.currentTarget.textContent = next
+                          flow.change((state) => renameGoal(state, goal.id, next))
+                        } else {
+                          event.currentTarget.textContent = goal.text
+                        }
                       }}
                     >
                       {goal.text}
-                    </label>
+                    </span>
                     {goal.own && (
                       <span className="sky-wplan-tools">
                         <button
@@ -144,12 +160,13 @@ function GoalGroup({
   )
 }
 
-/** Step two: what the week should hold. Sky's picks come ticked; the person unticks, ticks, reorders, and adds their own. */
+/** Step two: what the week should hold. Sky's picks come ticked; the person ticks, edits, reorders, and adds their own. */
 export function PlanGoals({
   flow,
   locked,
   question,
   onSorting,
+  onEditing,
 }: {
   flow: PlanFlow
   locked: boolean
@@ -157,6 +174,8 @@ export function PlanGoals({
   question: string
   /** A row is in hand, or no longer: while one is, Escape belongs to the drag */
   onSorting: (sorting: boolean) => void
+  /** A line is being typed over: while it is, Escape cancels the edit instead of closing the dialog */
+  onEditing: (editing: boolean) => void
 }) {
   const { goals, direction, rethought, read } = flow.state
   const proposed = goals.some((goal) => !goal.own)
@@ -169,6 +188,7 @@ export function PlanGoals({
     onSorting(sorting !== null)
     return () => onSorting(false)
   }, [sorting, onSorting])
+  useEffect(() => () => onEditing(false), [onEditing])
 
   let offset = 0
   const groups = PLAN_CATEGORIES.map((category) => {
@@ -184,8 +204,8 @@ export function PlanGoals({
         <h2>{question}</h2>
         <p>
           {proposed
-            ? 'Sky ticked what it would keep. Untick what does not belong, drag to reorder, and add what is missing.'
-            : 'Add what you want done, one line each, and drag to reorder. Sky tidies the wording when it writes the plan.'}
+            ? 'Sky ticked what it would keep. Click any line to edit it, drag to reorder, or add what is missing.'
+            : 'Add what you want done, one line each. Click any line to edit it, or drag to reorder.'}
         </p>
       </div>
       {rethought && <p className="sky-wplan-rethought">Sky reread the week with your direction: “{rethought}”</p>}
@@ -200,6 +220,7 @@ export function PlanGoals({
           locked={locked}
           blocked={sorting !== null && sorting !== category}
           onSorting={handleSorting}
+          onEditing={onEditing}
         />
       ))}
       <details className="sky-mi-direction">

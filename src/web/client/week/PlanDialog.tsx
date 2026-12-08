@@ -58,8 +58,9 @@ export function PlanDialog({
 }) {
   const mobile = useMediaQuery('(max-width: 900px)')
   const [opened, setOpened] = useState(false)
-  /** A row is being dragged: Escape puts it back instead of closing the dialog. */
+  /** A row is being dragged or edited: Escape belongs to it instead of closing the dialog. */
   const [sorting, setSorting] = useState(false)
+  const [editing, setEditing] = useState(false)
   const flow = usePlanFlow(week.id, (view) => {
     setOpened(false)
     onSaved(view)
@@ -111,10 +112,10 @@ export function PlanDialog({
         </div>
         {working && busy && <PlanActivity work={busy} />}
         {!working && state.ready && step === 'priorities' && (
-          <PlanPriorities flow={flow} locked={locked} onSorting={setSorting} />
+          <PlanPriorities flow={flow} locked={locked} onSorting={setSorting} onEditing={setEditing} />
         )}
         {!working && state.ready && step === 'goals' && (
-          <PlanGoals flow={flow} locked={locked} question={question} onSorting={setSorting} />
+          <PlanGoals flow={flow} locked={locked} question={question} onSorting={setSorting} onEditing={setEditing} />
         )}
         {!working && state.ready && step === 'review' && <PlanReview flow={flow} locked={locked} editor={editor} />}
         {error && (
@@ -225,7 +226,7 @@ export function PlanDialog({
           closeButtonProps={{ 'aria-label': 'Close' }}
           position="bottom"
           size="92%"
-          closeOnEscape={!sorting}
+          closeOnEscape={!sorting && !editing}
           className="sky-wplan-modal"
           padding={0}
           classNames={{ content: 'sky-mi-dialog', body: 'sky-mi-dialog-body' }}
@@ -240,7 +241,7 @@ export function PlanDialog({
           closeButtonProps={{ 'aria-label': 'Close' }}
           centered
           size={680}
-          closeOnEscape={!sorting}
+          closeOnEscape={!sorting && !editing}
           className="sky-mi-modal sky-wplan-modal"
           padding={0}
           classNames={{ content: 'sky-mi-dialog', body: 'sky-mi-dialog-body' }}

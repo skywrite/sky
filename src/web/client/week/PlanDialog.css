@@ -182,6 +182,7 @@
 .sky-wplan-list[data-sorting] .sky-wplan-row,
 .sky-wplan-list[data-sorting] .sky-wplan-grip,
 .sky-wplan-list[data-sorting] .sky-wplan-check,
+.sky-wplan-list[data-sorting] .sky-wplan-goal input,
 .sky-wplan-list[data-sorting] .sky-wplan-text {
   cursor: grabbing;
 }
@@ -211,14 +212,14 @@
   color: var(--sky-text-2);
 }
 
-/* A priority's words are typed over in place. */
+/* A line's words are typed over in place. */
 .sky-wplan-text[contenteditable] {
   border-radius: 5px;
   outline: none;
   cursor: text;
 }
 
-.sky-wplan-text[contenteditable]:hover {
+.sky-wplan-list:not([data-sorting]) .sky-wplan-text[contenteditable]:hover {
   background: var(--sky-action-quiet-hover);
   box-shadow: 0 0 0 4px var(--sky-action-quiet-hover);
 }
@@ -260,16 +261,11 @@
   outline-offset: 1px;
 }
 
-/* A goal is picked with the row, and sorted by its grip or by dragging the words up or down. */
+/* A goal is ticked with its box, edited in place, and sorted by its grip or by dragging vertically. */
 .sky-wplan-goal {
   margin: 0 -12px;
   padding: 11px 12px;
   border-radius: 12px;
-  cursor: pointer;
-}
-
-.sky-wplan-list:not([data-sorting]) .sky-wplan-goal:hover {
-  background: var(--sky-action-quiet-hover);
 }
 
 .sky-wplan-goal-lead {
@@ -280,11 +276,11 @@
 }
 
 .sky-wplan-check {
+  position: relative;
   display: inline-flex;
-  cursor: pointer;
-}
-
-.sky-wplan-goal .sky-wplan-text {
+  margin: -4px -4px -1px -4px;
+  padding: 4px 4px 1px 4px;
+  border-radius: 10px;
   cursor: pointer;
 }
 
@@ -313,12 +309,15 @@
 
 .sky-wplan-goal input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 
+.sky-wplan-goal input:disabled,
 .sky-wplan-goal input:disabled + .sky-wplan-box {
   cursor: default;
 }
@@ -348,9 +347,18 @@
   outline-offset: 3px;
 }
 
+.sky-wplan-list:not([data-sorting]) .sky-wplan-goal[data-picked='false'] .sky-wplan-check:hover .sky-wplan-box {
+  background: var(--sky-action-quiet-hover);
+  box-shadow: inset 0 0 0 1.6px var(--sky-text-2);
+}
+
 .sky-wplan-goal[data-picked='false'] .sky-wplan-text,
 .sky-wplan-goal[data-picked='false'] .sky-wplan-why b {
   color: var(--sky-dim);
+}
+
+.sky-wplan-goal[data-picked='false'] .sky-wplan-text:focus {
+  color: var(--sky-text);
 }
 
 .sky-wplan-group .sky-igroup {

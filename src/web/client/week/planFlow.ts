@@ -194,6 +194,17 @@ export function addGoal(state: PlanFlowState, category: PlanCategory, text: stri
   }
 }
 
+export function renameGoal(state: PlanFlowState, id: string, text: string): PlanFlowState {
+  const line = oneLine(text)
+  if (!line) return state
+  const current = state.goals.find((g) => g.id === id)
+  if (!current || current.text === line) return state
+  return {
+    ...state,
+    goals: state.goals.map((g) => (g.id === id ? { ...g, text: line, picked: true } : g)),
+  }
+}
+
 export function removeGoal(state: PlanFlowState, id: string): PlanFlowState {
   return { ...state, goals: state.goals.filter((g) => g.id !== id) }
 }

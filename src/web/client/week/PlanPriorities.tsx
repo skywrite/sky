@@ -20,11 +20,14 @@ export function PlanPriorities({
   flow,
   locked,
   onSorting,
+  onEditing,
 }: {
   flow: PlanFlow
   locked: boolean
   /** A row is in hand, or no longer: while one is, Escape belongs to the drag */
   onSorting: (sorting: boolean) => void
+  /** A line is being typed over: while it is, Escape cancels the edit instead of closing the dialog */
+  onEditing: (editing: boolean) => void
 }) {
   const { priorities, leftOut, stackFrom } = flow.state
   const last = weekWords(stackFrom)
@@ -39,6 +42,7 @@ export function PlanPriorities({
     onSorting(sorting)
     return () => onSorting(false)
   }, [sorting, onSorting])
+  useEffect(() => () => onEditing(false), [onEditing])
   return (
     <>
       <div className="sky-wplan-ask">
@@ -87,16 +91,27 @@ export function PlanPriorities({
                     contentEditable={!locked}
                     suppressContentEditableWarning
                     spellCheck
+                    onFocus={() => onEditing(true)}
                     onKeyDown={(event) => {
-                      if (event.key !== 'Enter') return
-                      event.preventDefault()
-                      event.currentTarget.blur()
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        event.currentTarget.blur()
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        event.currentTarget.textContent = priority.text
+                        event.currentTarget.blur()
+                      }
                     }}
                     onBlur={(event) => {
-                      const text = event.currentTarget.textContent ?? ''
-                      if (text.trim() && text.trim() !== priority.text)
-                        flow.change((state) => renamePriority(state, priority.id, text))
-                      else event.currentTarget.textContent = priority.text
+                      onEditing(false)
+                      const next = (event.currentTarget.textContent ?? '').replace(/\s+/g, ' ').trim()
+                      if (next && next !== priority.text) {
+                        event.currentTarget.textContent = next
+                        flow.change((state) => renamePriority(state, priority.id, next))
+                      } else {
+                        event.currentTarget.textContent = priority.text
+                      }
                     }}
                   >
                     {priority.text}

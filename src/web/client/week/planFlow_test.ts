@@ -14,6 +14,7 @@ import {
   originWords,
   removeGoal,
   removePriority,
+  renameGoal,
   renamePriority,
   restoreFlow,
   restorePriority,
@@ -171,6 +172,73 @@ test('plan flow - goals are sorted within their category, and the new order reac
         'Personal: Walk on five mornings',
       ],
       keyChanged: true,
+    },
+  })
+})
+
+test('plan flow - any goal can be edited in place, and editing an unpicked goal picks it', () => {
+  let state = withProposal(emptyFlow(), PROPOSAL, false)
+  state = addGoal(state, 'Professional', 'call the auditors')
+  const [checklist, lease, , auditors] = state.goals
+  const beforeKey = choicesKey(state)
+
+  // Blank, unchanged, or unknown edits leave the state and picked flag untouched.
+  const noops = [
+    renameGoal(state, lease.id, '   '),
+    renameGoal(state, lease.id, '  Decide whether   to renew the lease '),
+    renameGoal(state, 'missing', 'Something else'),
+  ]
+
+  state = renameGoal(state, checklist.id, 'Sign off the Atlas\nlaunch checklist ')
+  state = renameGoal(state, lease.id, 'Decide whether to renew the office lease')
+  state = renameGoal(state, auditors.id, 'call the Q1 auditors')
+
+  assert({
+    given: 'a picked proposed goal, an unpicked proposed goal, and a typed goal each renamed',
+    should: 'collapse whitespace, tick the edited unpicked goal, keep own/why metadata, and update composeInput',
+    actual: {
+      noopsSame: noops.every((next) => next === state) === false && noops[0] === noops[1] && noops[1] === noops[2],
+      unpickedUnchanged: noops[0].goals.find((g) => g.id === lease.id)?.picked,
+      goals: state.goals.map((g) => ({ text: g.text, picked: g.picked, own: g.own, why: g.why })),
+      keyChanged: choicesKey(state) !== beforeKey,
+      composed: composeInput(state).goals.map((g) => `${g.text} (own=${g.own})`),
+    },
+    expected: {
+      noopsSame: true,
+      unpickedUnchanged: false,
+      goals: [
+        {
+          text: 'Sign off the Atlas launch checklist',
+          picked: true,
+          own: false,
+          why: 'The launch depends on it.',
+        },
+        {
+          text: 'Decide whether to renew the office lease',
+          picked: true,
+          own: false,
+          why: '',
+        },
+        {
+          text: 'Walk on five mornings',
+          picked: true,
+          own: false,
+          why: 'Four so far.',
+        },
+        {
+          text: 'call the Q1 auditors',
+          picked: true,
+          own: true,
+          why: '',
+        },
+      ],
+      keyChanged: true,
+      composed: [
+        'Sign off the Atlas launch checklist (own=false)',
+        'Decide whether to renew the office lease (own=false)',
+        'Walk on five mornings (own=false)',
+        'call the Q1 auditors (own=true)',
+      ],
     },
   })
 })
