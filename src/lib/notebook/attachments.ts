@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, existsSync } from 'node:fs'
 import { copyFile, link, mkdir, open, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import { type Attachment, isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -29,17 +29,24 @@ function dateInName(name: string): PlainDate | undefined {
 }
 
 /**
- * Where a file may be filed when the path naming it does not exist, in lookup
- * order. A document's `attachments:` records a bare filename, so a path built
- * from one guesses the folder, usually beside the note. The file sits in the
- * attachments of the note's day, which the date in its name usually matches
- * but need not.
+ * Fallback when no source document is known. Check the day in the notebook
+ * path, then the date in the filename. Keep a relative reference's subfolders
+ * and also check the older flat layout.
  */
-export function dayAttachmentCandidates(filePath: string, attachmentsRoot: string): string[] {
+export function dayAttachmentCandidates(
+  filePath: string,
+  attachmentsRoot: string,
+  relativeReference?: string,
+): string[] {
   const name = path.basename(filePath)
   const time = parseTimePath(filePath)
   const days = [time?.kind === 'day' ? time.date : undefined, dateInName(name)]
-  return days.flatMap((day) => (day ? [path.join(attachmentsRoot, dayAttachmentsDir(day), name)] : []))
+  const names = relativeReference && isRelativeAttachmentPath(relativeReference) ? [relativeReference, name] : [name]
+  return [
+    ...new Set(
+      days.flatMap((day) => (day ? names.map((file) => path.join(attachmentsRoot, dayAttachmentsDir(day), file)) : [])),
+    ),
+  ]
 }
 
 /** Keep untrusted attachment names within their chosen folder. */

@@ -21,10 +21,12 @@ import { type AIErrorEntry, logAIError } from '#shared/ai/errorLog.ts'
 import { forgetWarmCache } from '#shared/ai/keepWarm.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import type { TokenUsage } from '#shared/ai/usage.ts'
+import { readTextFile } from '#shared/fs/mod.ts'
 import type { ContextTurnLog, PreflightVerdict, TurnSettings } from '#shared/models/Chat/document/ContextLog/mod.ts'
 import type { ResumeState } from '#shared/models/Chat/document/resume.ts'
 import type { ResearchContext } from '#shared/models/Chat/researchContext.ts'
-import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import { type Attachment, isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
+import { Document } from '#shared/models/Markdown/mod.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
 import { currentTimingSpan, thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
@@ -36,6 +38,7 @@ import { estimatedTokens, modelTokens } from '#universal/ai/readingBudget.ts'
 import { withSources } from '#universal/ai/sources.ts'
 import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { type ExternalFileRef, recordExternalFiles } from '../artifactRel.ts'
+import { type AttachmentRead, conversationAttachmentReads, documentAttachmentReads } from '../attachmentReads.ts'
 import ChatContext, {
   type ChatContextOptions,
   type ContextProducers,
@@ -148,6 +151,8 @@ export interface ToolHooks {
   /** The context actually supplied to this turn, with conversation roles preserved. */
   context: { instructions: string; conversation: readonly ConversationMessage[] }
   attachments: () => Attachment[]
+  /** Openable attachments in the supplied context, clips and explicitly read notebook records. */
+  attachmentReads: () => Promise<AttachmentRead[]>
   legalReview: { id: () => string | undefined; link: (id: string) => Promise<void> }
   writingDrafts?: {
     list: () => readonly { id: string; turn: number }[]
@@ -162,7 +167,7 @@ export interface ToolHooks {
   /** A tool created notebook documents — the chat's own products, recorded for the transcript's rel. */
   onCreatedDocuments: (paths: string[]) => void
   /** A tool read existing notebook records — their verified paths join the transcript's rel. */
-  onReadDocuments: (paths: string[]) => void
+  onReadDocuments: (paths: string[], attachments?: AttachmentRead[]) => void
   /** Renderable results are appended to the reply even when the model omits their links. */
   onImages: (images: ChatImage[]) => void
 }
@@ -342,6 +347,7 @@ export default class ChatSession {
   // Notebook documents the session's tools created — saved into rel as the chat's own products.
   private readonly createdDocuments = new Set<string>()
   private notebookReads: NotebookRead[] = []
+  private readAttachments = new Map<string, AttachmentRead[]>()
   private systemPrompt = ''
   private contextPrompt = ''
   /** Documents admitted between turns (a pin, a wider budget), delivered with the next message. */
@@ -599,13 +605,44 @@ export default class ChatSession {
     return this.newMessages
   }
 
+  private async attachmentsForRead(clips: AttachmentRead[]): Promise<AttachmentRead[]> {
+    // Recovery already retains the source paths. Older snapshots can rebuild their lookup on demand.
+    const reads = [...this.context.attachmentReads, ...clips]
+    if (this.resumeSession?.attachments.length) {
+      const source = path.relative(this.opts.baseDir, this.resumeSession.filePath)
+      reads.push(...documentAttachmentReads(source, new Document({ attachments: this.resumeSession.attachments })))
+    }
+    for (const { path: source } of this.notebookReads) {
+      if (!isRelativeAttachmentPath(source)) continue
+      if (!this.readAttachments.has(source)) {
+        const raw = await readTextFile(path.join(this.opts.baseDir, source)).catch(() => undefined)
+        if (raw === undefined) continue
+        this.readAttachments.set(source, documentAttachmentReads(source, Document.fromMarkdown(raw)))
+      }
+      reads.push(...this.readAttachments.get(source)!)
+    }
+    const linked = new Set(reads.map((read) => read.read_file.path))
+    for (const { file } of this.attachments.values()) {
+      if (!isRelativeAttachmentPath(file) || file.includes('/')) continue
+      const date = this.opts.today.ymd
+      const url = `/chat/files/${date}/${encodeURIComponent(file)}`
+      if (!linked.has(url)) {
+        reads.push({ name: file, date, source: 'Conversation attachments', read_file: { path: url } })
+        linked.add(url)
+      }
+    }
+    return reads
+  }
+
   /** Voice and text build from the same factory and record products on this session. */
   async conversationTools(conversation: readonly ConversationMessage[] = this.turns, images: ChatImage[] = []) {
     const instructions = this.systemPrompt || (await this.opts.systemPrompt())
+    let clips: AttachmentRead[] | undefined
     const built = await this.opts.tools({
       researchContext: { contextTokens: this.context.budget, instructions },
       context: { instructions: [instructions, this.contextPrompt].join('\n\n'), conversation },
       attachments: () => [...(this.resumeSession?.attachments ?? []), ...this.attachments.values()],
+      attachmentReads: () => this.attachmentsForRead((clips ??= conversationAttachmentReads(conversation))),
       writingDrafts: {
         list: () => this.writingDraftLinks,
         focus: () => this.writingDraftFocus,
@@ -627,8 +664,16 @@ export default class ChatSession {
       onCreatedDocuments: (paths) => {
         for (const p of paths) this.createdDocuments.add(p)
       },
-      onReadDocuments: (paths) => {
+      onReadDocuments: (paths, attachments) => {
         const turn = Math.max(1, Math.ceil(conversation.length / 2))
+        if (attachments) {
+          for (const source of paths) {
+            this.readAttachments.set(
+              source,
+              attachments.filter((a) => a.source === source),
+            )
+          }
+        }
         this.notebookReads = mergeNotebookReads(
           this.notebookReads,
           paths.map((p) => ({ path: p, turn })),

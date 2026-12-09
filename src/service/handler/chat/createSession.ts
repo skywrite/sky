@@ -579,7 +579,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               attachmentsRoot: config.DIR_DAY_ATTACHMENTS,
               cwd: config.DIR_HOME,
               onAttachments,
-              notebook: { dir: config.DIR_BASE, onRead: hooks.onReadDocuments },
+              notebook: { dir: config.DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
             }),
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
             ...createMemoryTools({

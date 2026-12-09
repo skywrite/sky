@@ -1,3 +1,12 @@
+/** A stored attachment path is relative and may include subfolders. */
+export function isRelativeAttachmentPath(file: string): boolean {
+  return (
+    !!file &&
+    !/[\\:\u0000-\u001f]/.test(file) &&
+    file.split('/').every((part) => !!part && part !== '.' && part !== '..')
+  )
+}
+
 export type Attachment = {
   file: string
   rel?: string[]

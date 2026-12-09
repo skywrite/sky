@@ -589,7 +589,7 @@ export default class AiChatTask extends Command {
           attachmentsRoot: DIR_DAY_ATTACHMENTS,
           cwd: env.SKY_USER_CWD || process.cwd(),
           onAttachments,
-          notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments },
+          notebook: { dir: DIR_BASE, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
         })
         const notebookTools = await createNotebookTools(tasks, {
           notebookDir: DIR_BASE,

@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { jsonSchema, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { readFile } from '#commands/lib/chat/fileTools.ts'
+import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
 import type { AIErrorEntry } from '#shared/ai/errorLog.ts'
 import { InputTokenLimitError } from '#shared/ai/inputTokenLimit.ts'
@@ -139,6 +140,112 @@ async function makeSession(over: Partial<ChatSessionOptions> = {}) {
 }
 
 const types = (events: ChatSessionEvent[]) => events.map((e) => e.type)
+
+test('chat opens the advertised Slack attachment in one tool call when the reply and thread have different dates', async () => {
+  const root = await makeTempDir({ prefix: 'sky-chat-attachment-' })
+  const notebook = path.join(root, 'notebook')
+  const attachmentsRoot = path.join(root, 'media', 'attachments')
+  const source = 'time/2026/W05/01-27/actions/messages/09-00_Atlas.md'
+  const message = path.join(notebook, source)
+  const file = '2026-01-20_slack_Atlas/2026-01-27_Slack_Order Form (2).pdf'
+  const original = path.join(attachmentsRoot, '2026/01/27', file)
+  const old = path.join(attachmentsRoot, '2026/01/20', file)
+  for (const location of [original, old, message]) await mkdir(path.dirname(location), { recursive: true })
+  await writeTextFile(original, '%PDF-1.4 revised Atlas terms')
+  await writeTextFile(old, '%PDF-1.4 earlier Atlas terms')
+  const name = 'Order Form (2).pdf'
+  const raw = `---\nattachments:\n  - file: ${file}\n---\n\n# Atlas reply\n\n## Attachments\n\n### ${name}\n\n[Original file](<${file.replaceAll(' ', '%20')}>)\n`
+  await writeTextFile(message, raw)
+  let received: unknown
+  let calls = 0
+  const model = new MockLanguageModelV3({
+    doStream: async ({ prompt }) => {
+      const first = calls++ % 2 === 0
+      if (calls === 1) {
+        const context = prompt.find((entry) => entry.role === 'system' && entry.content.includes(source))
+        if (context?.role !== 'system') throw new Error('Missing source note in the model prompt')
+        const start = context.content.indexOf('\n---\n', context.content.indexOf(source))
+        const doc = Document.fromMarkdown(context.content.slice(start + 1).split('<!-- END FILE -->')[0]!)
+        received = (doc.yaml.attachments as { read_file: unknown }[])[0]?.read_file
+        if (!received) throw new Error('The attachment has no read_file input')
+      }
+      return {
+        stream: simulateReadableStream<any>({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            ...(first
+              ? [
+                  {
+                    type: 'tool-call',
+                    toolCallId: `read-order-${calls}`,
+                    toolName: 'read_file',
+                    input: JSON.stringify(calls === 1 ? received : { path: name }),
+                  },
+                ]
+              : [
+                  { type: 'text-start', id: 't' },
+                  { type: 'text-delta', id: 't', delta: 'Read the order form.' },
+                  { type: 'text-end', id: 't' },
+                ]),
+            {
+              type: 'finish',
+              finishReason: { unified: first ? 'tool-calls' : 'stop', raw: undefined },
+              usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+            },
+          ],
+        }),
+      }
+    },
+  })
+  const { session, tmp, events } = await makeSession({
+    model: { model },
+    invokeModel: undefined,
+    baseDir: notebook,
+    fetchContext: fetchFake({ today: [message] }),
+    producers: {
+      produceInitialQuery: async () => ok({ paths: [message] }),
+      evolveQueries: async () => ok({ changed: false, queries: [] }),
+      executeQuery: async () => ok({ paths: [] }),
+    },
+    tools: async (hooks) => ({
+      tools: createChatFileTools({
+        today: TODAY,
+        cwd: root,
+        attachmentsRoot,
+        onAttachments: hooks.onAttachments,
+        notebook: { dir: notebook, onRead: hooks.onReadDocuments, attachmentReads: hooks.attachmentReads },
+      }),
+      toolApproval: {},
+    }),
+  })
+  try {
+    await session.start()
+    await session.send('Read the order form in the Atlas reply.')
+    const runs = events.filter((event) => event.type === 'tool-execution-end')
+    assert({
+      given: 'a reply with a grouped PDF and a different version under the thread start date',
+      should: 'advertise the exact input and open the reply’s original in one read, with zero directory listings',
+      actual: {
+        input: received,
+        tools: runs.map((run) => run.toolName),
+        file: (runs[0]?.output as { path?: string })?.path,
+        source: await readTextFile(message),
+      },
+      expected: { input: { document: source, path: file }, tools: ['read_file'], file: original, source: raw },
+    })
+    await session.send(`Reopen ${name}.`)
+    const followup = events.filter((event) => event.type === 'tool-execution-end').slice(runs.length)
+    assert({
+      given: 'a follow-up using only the display name from the Slack message',
+      should: 'resolve the admitted attachment in one read',
+      actual: followup.map((event) => [event.toolName, (event.output as { path?: string })?.path]),
+      expected: [['read_file', original]],
+    })
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('explicit notebook reads survive recovery and resume, with only prefix sources inherited by forks', async () => {
   const notebook = await makeTempDir({ prefix: 'sky-chat-notebook-reads-' })

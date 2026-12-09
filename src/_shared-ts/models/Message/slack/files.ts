@@ -1,4 +1,7 @@
 import { Lexer, Tokenizer, type Token, type Tokens } from 'marked'
+import { isRelativeAttachmentPath as isSlackAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
+
+export { isSlackAttachmentPath }
 
 /** Keep source links usable in Markdown without accepting non-web URL schemes. */
 export function slackSourceUrl(value: string | undefined): string | undefined {
@@ -10,15 +13,6 @@ export function slackSourceUrl(value: string | undefined): string | undefined {
   } catch {
     return undefined
   }
-}
-
-/** A path relative to the day's attachments, including an optional follow folder. */
-export function isSlackAttachmentPath(file: string): boolean {
-  return (
-    !!file &&
-    !/[\\:\u0000-\u001f]/.test(file) &&
-    file.split('/').every((part) => !!part && part !== '.' && part !== '..')
-  )
 }
 
 export function slackFileHref(file: string): string {

@@ -54,6 +54,7 @@ import type { TimingDetail } from '#shared/timing/summary.ts'
 import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { type AttachmentRead, documentAttachmentReads, withAttachmentInputs } from '../attachmentReads.ts'
 import { ancestorsOf } from '../ChatStore/mod.ts'
 import {
   type ContextDocRecord,
@@ -233,33 +234,6 @@ export interface ChatContextOptions {
 // -----------------------------------------------------------------------------
 
 /**
- * Read the given files from disk and merge them into the collection as the
- * context reads them (chatCard.ts): comments and transcript sections
- * stripped, a saved chat as its card unless `wholeChats`. Builds
- * DomainCollection without a local MarkdownStore.
- */
-async function mergePathsIntoCollection(
-  paths: string[],
-  existing: DomainCollection | null,
-  opts: { wholeChats?: boolean } = {},
-): Promise<DomainCollection | null> {
-  if (paths.length === 0) return existing
-  const docs: Array<{ doc: Document; path: string }> = []
-  for (const filePath of paths) {
-    try {
-      const content = await readTextFile(filePath)
-      docs.push({ doc: contextDocument(filePath, content, { wholeChat: opts.wholeChats }), path: filePath })
-    } catch (err) {
-      // Skip unreadable files
-      console.warn(`[ai:chat] skipping context file ${filePath}: ${(err as Error).message}`)
-    }
-  }
-  if (docs.length === 0) return existing
-  const newCollection = DomainCollection.fromDocuments(docs, null, { depth: 0 })
-  return existing ? existing.merge(newCollection) : newCollection
-}
-
-/**
  * Message-capture bodies stay out of the lean baseline's whole-day seeds:
  * at current capture volume (dozens a day) they are the bulk of today's
  * and yesterday's files and crowd the floor band with ambient chatter.
@@ -292,6 +266,9 @@ export default class ChatContext {
 
   private collection: DomainCollection | null = null
   private contextPaths: string[] = []
+  private readonly readsByDocument = new WeakMap<Document, AttachmentRead[]>()
+  /** Only attachments from records admitted to the current context. */
+  attachmentReads: readonly AttachmentRead[] = []
   private queries: string[] = []
   private provenance = new Map<string, DocProvenance>()
   private topicTerms: string[] = []
@@ -343,6 +320,47 @@ export default class ChatContext {
     this.fetchContext = opts.fetchContext ?? fetchContextFromServer
     this.logError = opts.logError ?? logAIError
     this.dayLabel = createDayLabeler(opts.today)
+  }
+
+  private contextCollection(docs: Array<{ path: string; doc: Document }>): DomainCollection {
+    const prepared = docs.map((entry) => {
+      const reads = documentAttachmentReads(
+        path.isAbsolute(entry.path) ? path.relative(this.baseDir, entry.path) : entry.path,
+        entry.doc,
+      )
+      if (reads.length === 0) return entry
+      const doc = withAttachmentInputs(entry.doc, reads)
+      this.readsByDocument.set(doc, reads)
+      return { path: entry.path, doc }
+    })
+    return DomainCollection.fromDocuments(prepared, null, { depth: 0 })
+  }
+
+  /**
+   * Read the given files from disk and merge them into the collection as the
+   * context reads them (chatCard.ts): comments and transcript sections
+   * stripped, a saved chat as its card unless `wholeChats`. Builds
+   * DomainCollection without a local MarkdownStore.
+   */
+  private async mergePathsIntoCollection(
+    paths: string[],
+    existing: DomainCollection | null,
+    opts: { wholeChats?: boolean } = {},
+  ): Promise<DomainCollection | null> {
+    if (paths.length === 0) return existing
+    const docs: Array<{ doc: Document; path: string }> = []
+    for (const filePath of paths) {
+      try {
+        const content = await readTextFile(filePath)
+        docs.push({ doc: contextDocument(filePath, content, { wholeChat: opts.wholeChats }), path: filePath })
+      } catch (err) {
+        // Skip unreadable files
+        console.warn(`[ai:chat] skipping context file ${filePath}: ${(err as Error).message}`)
+      }
+    }
+    if (docs.length === 0) return existing
+    const newCollection = this.contextCollection(docs)
+    return existing ? existing.merge(newCollection) : newCollection
   }
 
   /** Universe paths as of the last rebuild (what the model would see). */
@@ -503,7 +521,7 @@ export default class ChatContext {
     this.pinnedPaths = pinned
 
     t0 = performance.now()
-    this.collection = allDocs.length > 0 ? DomainCollection.fromDocuments(allDocs, null, { depth: 0 }) : null
+    this.collection = allDocs.length > 0 ? this.contextCollection(allDocs) : null
     const collectionMs = performance.now() - t0
     this.contextPaths = this.collection?.paths ?? []
 
@@ -550,7 +568,7 @@ export default class ChatContext {
     }
 
     const resolution = await resolveUniverse(state.universePaths, this.baseDir)
-    this.collection = await mergePathsIntoCollection(
+    this.collection = await this.mergePathsIntoCollection(
       this.excludeOwnChat(resolution.resolved.map((r) => path.join(this.baseDir, r))),
       null,
     )
@@ -636,7 +654,7 @@ export default class ChatContext {
         // doesn't change how targeted the query was.
         this.recordRetrieval(fetched, produced.value.paths.length)
         newPaths = fetched
-        this.collection = await mergePathsIntoCollection(fetched, this.collection)
+        this.collection = await this.mergePathsIntoCollection(fetched, this.collection)
       } else if (!produced.ok) {
         // The producer already logged the query + GraphQL errors; record the pipeline impact
         this.turnErrors.push(produced.message)
@@ -705,7 +723,7 @@ export default class ChatContext {
               const fetched = await this.withLineage(this.excludeOwnChat(executed.value.paths))
               this.recordRetrieval(fetched, executed.value.paths.length)
               allNewPaths.push(...fetched)
-              this.collection = await mergePathsIntoCollection(fetched, this.collection)
+              this.collection = await this.mergePathsIntoCollection(fetched, this.collection)
             } else if (!executed.ok) {
               // The producer already logged the query + GraphQL errors
               this.turnErrors.push(executed.message)
@@ -889,6 +907,7 @@ export default class ChatContext {
   clear(): void {
     this.collection = null
     this.contextPaths = []
+    this.attachmentReads = []
     this.shipped.clear()
     this.segment.clear()
     this.wholeChats.clear()
@@ -907,7 +926,7 @@ export default class ChatContext {
   async pin(relPath: string): Promise<void> {
     const abs = path.join(this.baseDir, relPath)
     if (isAIChatPath(abs) && !this.wholeChats.has(abs)) {
-      const whole = await mergePathsIntoCollection([abs], null, { wholeChats: true })
+      const whole = await this.mergePathsIntoCollection([abs], null, { wholeChats: true })
       if (!whole) throw new Error(`no such document: ${relPath}`)
       // Of two copies at one depth, a merge keeps the receiver's.
       this.collection = this.collection ? whole.merge(this.collection) : whole
@@ -916,7 +935,7 @@ export default class ChatContext {
       this.segment.delete(abs)
     } else if (!this.collection?.paths.includes(abs)) {
       // The merge skips what it cannot read; a pin on nothing is an error, not a silent no-op.
-      const merged = await mergePathsIntoCollection([abs], this.collection)
+      const merged = await this.mergePathsIntoCollection([abs], this.collection)
       if (!merged?.paths.includes(abs)) throw new Error(`no such document: ${relPath}`)
       this.collection = merged
     }
@@ -1170,6 +1189,7 @@ export default class ChatContext {
       })
       const render = (paths: ReadonlySet<string>) =>
         assembler.toMarkdown({ relativeTo: this.baseDir, delimited: true, label: this.dayLabel, only: paths })
+      this.attachmentReads = assembler.kept.flatMap(({ item }) => this.readsByDocument.get(item.doc) ?? [])
       const keptPaths = new Set(assembler.kept.map((s) => s.item.path))
       const joinedPaths = new Set([...keptPaths].filter((p) => !this.shipped.has(p)))
       if (this.segment.size === 0) {

@@ -11,6 +11,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { toolModelMessageSchema } from 'ai'
 import { exists, makeTempDir, readDir, readTextFile } from '#shared/fs/mod.ts'
+import { type AttachmentRead, conversationAttachmentReads } from '#shared/models/Chat/attachmentReads.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import notebookDayDir from '#shared/nbfs/dayDir.ts'
 import { assert, test } from '#test'
@@ -225,14 +226,163 @@ test('readFile - re-reading the same file keeps one copy; a missing path and a d
 /** File a document under a day's attachments, the way a capture does; a note then records only its name. */
 async function fileAttachment(attachmentsRoot: string, ymd: string, name: string, text: string): Promise<string> {
   const [year, month, day] = ymd.split('-')
-  const dir = path.join(attachmentsRoot, year, month, day)
-  await mkdir(dir, { recursive: true })
-  await writeFile(path.join(dir, name), text)
-  return path.join(dir, name)
+  const file = path.join(attachmentsRoot, year, month, day, name)
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, text)
+  return file
 }
 
 const besideNote = (cwd: string, ymd: string, name: string) =>
   path.join(cwd, 'time', notebookDayDir(new PlainDate(ymd)), 'actions', 'meetings', name)
+
+test('read_file resolves original and stored names, and returns source-specific inputs for competing versions', async () => {
+  const { cwd, attachmentsRoot, options } = await setup()
+  const reads: AttachmentRead[] = []
+  const scoped: FileToolsOptions = {
+    ...options,
+    notebook: {
+      dir: cwd,
+      attachmentReads: async () => reads,
+      onRead: (_paths, added = []) => reads.push(...added),
+    },
+  }
+  const name = 'Order Form (final).pdf'
+  const oldDay = '2026-01-20'
+  const newDay = '2026-01-26'
+  const file = '2026-01-15_Atlas/2026-01-15_Slack_Archived.pdf'
+  const capture = async (day: string) => {
+    const document = path.relative(cwd, besideNote(cwd, day, 'Atlas.md'))
+    const source = path.join(cwd, document)
+    const body = `---\nattachments:\n  - file: ${file}\n---\n\n# Atlas\n\n## Attachments\n\n### ${name}\n\n[Original file](<${file}>)\n`
+    await mkdir(path.dirname(source), { recursive: true })
+    await writeFile(source, body)
+    const inspected = await readFile({ path: source }, scoped)
+    if (!inspected.output.success || !inspected.document) throw new Error('Could not read fixture note')
+    const advertised = toModelContent(inspected.output, inspected.document)
+    assert({
+      given: 'a source note read during a chat',
+      should: 'include an executable reference in the model-facing tool result',
+      actual: JSON.stringify(advertised).includes('read_file') && reads.at(-1)?.source === document,
+      expected: true,
+    })
+    return { document, path: file }
+  }
+  const first = await capture(oldDay)
+  const older = await fileAttachment(attachmentsRoot, oldDay, file, '%PDF-1.4 earlier')
+  await writeFile(path.join(cwd, name), '%PDF-1.4 unrelated')
+  for (const given of [name, name.toLowerCase(), path.basename(file), file]) {
+    const read = await readFile({ path: given }, scoped)
+    assert({
+      given: `the unique contextual name ${given}`,
+      should: 'open its recorded original',
+      actual: read.output.success && read.output.path,
+      expected: older,
+    })
+  }
+  const second = await capture(newDay)
+  const newer = await fileAttachment(attachmentsRoot, newDay, file, '%PDF-1.4 revised')
+  const ambiguous = await readFile({ path: name }, scoped)
+  if (ambiguous.output.success) throw new Error('Selected an ambiguous attachment')
+  assert({
+    given: 'two source messages with different versions of the same original filename',
+    should: 'provide both capture dates, source messages and exact inputs without reading either PDF',
+    actual: [ambiguous.document, ambiguous.output.matches],
+    expected: [
+      undefined,
+      [first, second].map((input, i) => ({
+        name,
+        source: input.document,
+        date: [oldDay, newDay][i],
+        read_file: input,
+      })),
+    ],
+  })
+  const selected = await readFile(ambiguous.output.matches![1]!.read_file, scoped)
+  assert({
+    given: 'the selected source',
+    should: 'open its version',
+    actual: selected.output.success && selected.output.path,
+    expected: newer,
+  })
+})
+
+test('read_file reports the source note and all checked paths when its attachment is missing', async () => {
+  const { cwd, attachmentsRoot, options, recorded } = await setup()
+  const document = path.relative(cwd, besideNote(cwd, '2026-01-20', 'Atlas.md'))
+  const file = 'Atlas/Terms.pdf'
+  const input = { document, path: file }
+  const scoped = {
+    ...options,
+    notebook: {
+      dir: cwd,
+      onRead: () => {},
+      attachmentReads: async () => [{ name: 'Terms.pdf', source: document, read_file: input }],
+    },
+  }
+  await writeFile(path.join(cwd, 'Terms.pdf'), 'unrelated local file')
+  const read = await readFile({ path: 'Terms.pdf' }, scoped)
+  const beside = path.join(path.dirname(document), file)
+  assert({
+    given: 'a missing recorded original and a local namesake',
+    should: 'identify its source and the exact checked locations without substituting the namesake',
+    actual: !read.output.success && [read.output.error.includes(document), read.output.checkedPaths, recorded],
+    expected: [
+      true,
+      [
+        path.join(cwd, beside),
+        path.join(path.dirname(attachmentsRoot), beside),
+        path.join(attachmentsRoot, '2026/01/20', file),
+      ],
+      [],
+    ],
+  })
+})
+
+test('chat follows the viewer’s current and legacy media locations for an undated note', async () => {
+  const { cwd, options } = await setup()
+  const media = path.join(cwd, 'media')
+  const scoped = {
+    ...options,
+    attachmentsRoot: path.join(media, 'attachments'),
+    notebook: { dir: cwd, onRead: () => {} },
+  }
+  const input = { document: 'library/guides/Atlas.md', path: 'forms/Terms.pdf' }
+  await mkdir(path.join(cwd, path.dirname(input.document), input.path), { recursive: true })
+  const outputs: unknown[] = []
+  const locations = [
+    path.join(media, 'library/guides', input.path),
+    path.join(media, 'files/library/guides', input.path),
+  ]
+  for (const file of locations) {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, '%PDF-1.4 Atlas terms')
+    const { output } = await readFile(input, scoped)
+    outputs.push(output.success ? output.path : output)
+  }
+  assert({
+    given: 'a same-named folder beside the note and a nested attachment in legacy and then current media storage',
+    should: 'open the same version as the viewer',
+    actual: outputs,
+    expected: locations,
+  })
+})
+
+test('filename lookup follows an uploaded clip and keeps private browser reads scoped to downloads', async () => {
+  const { cwd, attachmentsRoot, options } = await setup()
+  const copy = await fileAttachment(attachmentsRoot, '2026-01-20', '2026-01-20_Chat_Atlas.pdf', '%PDF-1.4 clip')
+  const url = '/chat/files/2026-01-20/2026-01-20_Chat_Atlas.pdf'
+  const reads = conversationAttachmentReads([{ role: 'user', content: `Read this.\n\n[📎 Atlas.pdf](${url})` }])
+  const scoped = { ...options, notebook: { dir: cwd, attachmentReads: async () => reads, onRead: () => {} } }
+  const clip = await readFile({ path: 'Atlas.pdf' }, scoped)
+  const privateRead = await readFile({ path: 'Atlas.pdf' }, { ...scoped, allowedRoot: cwd })
+  const invalid = await readFile({ document: 'library/Atlas.md', path: '../outside.pdf' }, scoped)
+  assert({
+    given: 'an uploaded filename, a private browser session, and an invalid stored reference',
+    should: 'open only the clip in the full chat',
+    actual: [clip.output.success && clip.output.path, privateRead.output.success, invalid.output.success],
+    expected: [copy, false, false],
+  })
+})
 
 test('readFile - a file a note lists is found in the attachments of its day', async () => {
   const { cwd, attachmentsRoot, recorded, options, dayDir } = await setup()
@@ -288,8 +438,8 @@ test('readFile - a file filed on another day than its name is found from the not
   assert({
     given: 'the same file by bare name, with nothing to say which note holds it',
     should: 'report it missing rather than search other days',
-    actual: bare.output,
-    expected: { success: false, error: `No such file: ${path.join(cwd, name)}` },
+    actual: !bare.output.success && bare.output.checkedPaths,
+    expected: [path.join(cwd, name), path.join(attachmentsRoot, '2026/01/18', name)],
   })
 })
 
@@ -310,7 +460,7 @@ test('readFile - a file at the path given wins over an attachment of the same na
 })
 
 test('readFile - a name matching no attachment still fails, without recording anything', async () => {
-  const { cwd, recorded, options } = await setup()
+  const { cwd, recorded, options, attachmentsRoot } = await setup()
   const unfiled = '2026-01-20_Zoom_Atlas-Kickoff.txt'
   const impossible = '2026-13-45_Zoom_Atlas-Kickoff.txt'
 
@@ -319,9 +469,9 @@ test('readFile - a name matching no attachment still fails, without recording an
   assert({
     given: 'a dated name nothing was filed under, and a name whose date cannot exist',
     should: 'fail on the path as given and record nothing',
-    actual: { missing: missing.output, invalid: invalid.output, recorded },
+    actual: { missing: !missing.output.success && missing.output.checkedPaths, invalid: invalid.output, recorded },
     expected: {
-      missing: { success: false, error: `No such file: ${path.join(cwd, unfiled)}` },
+      missing: [path.join(cwd, unfiled), path.join(attachmentsRoot, '2026/01/20', unfiled)],
       invalid: { success: false, error: `No such file: ${path.join(cwd, impossible)}` },
       recorded: [],
     },

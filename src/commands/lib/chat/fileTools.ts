@@ -14,15 +14,24 @@
  */
 
 import { Buffer } from 'node:buffer'
-import { realpath, stat } from 'node:fs/promises'
-import * as os from 'node:os'
+import { realpath } from 'node:fs/promises'
 import * as path from 'node:path'
 import { jsonSchema, type Tool, tool, type UserContent } from 'ai'
 import { IMAGE_EXTENSIONS, loadDocument, type LoadedDocument, PDF_EXTENSIONS } from '#lib/documents/loadDocument.ts'
-import { copyToDayAttachments, dayAttachmentCandidates } from '#lib/notebook/attachments.ts'
+import { copyToDayAttachments } from '#lib/notebook/attachments.ts'
 import { slugify } from '#lib/string/mod.ts'
+import {
+  type AttachmentRead,
+  documentAttachmentReads,
+  type ReadFileInput,
+} from '#shared/models/Chat/attachmentReads.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import { Document } from '#shared/models/Markdown/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { type FileLookupFailure, pathInside, resolveReadFile } from './resolveReadFile.ts'
+
+export { resolveFilePath } from './resolveReadFile.ts'
+export type { ReadFileInput } from '#shared/models/Chat/attachmentReads.ts'
 
 /** What toModelOutput returns — the SDK exports the hook's type but not its result's. */
 type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>
@@ -51,11 +60,11 @@ export interface FileToolsOptions {
   /** Fires once per read with the copy's attachment ref — the host carries it into the transcript */
   onAttachments: (files: Attachment[]) => void
   /** Full chat hosts record reads of existing notebook Markdown without importing another copy. */
-  notebook?: { dir: string; onRead: (paths: string[]) => void }
-}
-
-export interface ReadFileInput {
-  path: string
+  notebook?: {
+    dir: string
+    attachmentReads?: () => Promise<AttachmentRead[]>
+    onRead: (paths: string[], attachments?: AttachmentRead[]) => void
+  }
 }
 
 export type ReadFileOutput =
@@ -70,8 +79,10 @@ export type ReadFileOutput =
       chars?: number
       /** Text documents: characters in the whole document, when it was cut */
       totalChars?: number
+      attachmentReads?: AttachmentRead[]
+      sourceDocument?: string
     } & ReadFileLocation)
-  | { success: false; error: string }
+  | FileLookupFailure
 
 type ReadFileLocation =
   | { source: 'attachment'; attachment: string; attachmentPath: string; notebookPath?: never }
@@ -97,13 +108,6 @@ function remember(toolCallId: string, document: LoadedDocument): void {
   }
 }
 
-export function resolveFilePath(given: string, cwd: string): string {
-  const trimmed = given.trim()
-  if (trimmed === '~') return os.homedir()
-  if (trimmed.startsWith('~/')) return path.join(os.homedir(), trimmed.slice(2))
-  return path.isAbsolute(trimmed) ? path.normalize(trimmed) : path.resolve(cwd, trimmed)
-}
-
 /** `<day>_Chat_<slugged stem><ext>` — the same shape Slack and email captures use. */
 export function attachmentFileName(day: PlainDate, filePath: string): string {
   const ext = path.extname(filePath).toLowerCase()
@@ -127,6 +131,7 @@ function fitText(document: LoadedDocument): { document: LoadedDocument; totalCha
 /** The lines above the content: where it came from, where the copy lives, what it is. */
 function describe(output: ReadFileSuccess): string {
   const lines = [`File: ${output.path}`]
+  if (output.sourceDocument) lines.push(`Source note: ${output.sourceDocument}`)
   if (output.source === 'notebook') {
     lines.push(`Notebook record: ${output.notebookPath} (recorded for this chat's rel)`)
   } else {
@@ -135,6 +140,8 @@ function describe(output: ReadFileSuccess): string {
       `Attachment: ${output.attachment} (copied into the day's notebook attachments and recorded on this chat)`,
     )
   }
+  for (const read of output.attachmentReads ?? [])
+    lines.push(`${read.name} — read_file ${JSON.stringify(read.read_file)}`)
   if (output.kind === 'text') {
     const size = `${(output.chars ?? 0).toLocaleString('en-US')} characters`
     lines.push(
@@ -188,26 +195,6 @@ export function toUserContent(output: ReadFileSuccess, document: LoadedDocument)
   ]
 }
 
-/** The first of these paths that exists. */
-async function firstExisting(files: string[]) {
-  for (const file of files) {
-    try {
-      return { file, info: await stat(file) }
-    } catch {
-      // Not here: try the next one.
-    }
-  }
-  return undefined
-}
-
-/** The relative path of a file beneath a root, excluding the root itself. */
-function pathInside(root: string, file: string): string | undefined {
-  const relative = path.relative(root, file)
-  return relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
-    ? relative
-    : undefined
-}
-
 async function notebookRecord(file: string, options: FileToolsOptions) {
   if (!options.notebook || options.allowedRoot) return undefined
   try {
@@ -230,22 +217,9 @@ export async function readFile(
   input: ReadFileInput,
   options: FileToolsOptions,
 ): Promise<{ output: ReadFileOutput; document?: LoadedDocument }> {
-  const requested = resolveFilePath(input.path, options.cwd)
   const fail = (error: string) => ({ output: { success: false, error } as ReadFileOutput })
-
-  if (options.allowedRoot) {
-    try {
-      const [root, file] = await Promise.all([realpath(options.allowedRoot), realpath(requested)])
-      if (!pathInside(root, file)) return fail('This browser task can read only its downloaded files.')
-    } catch {
-      return fail('This browser task can read only its downloaded files.')
-    }
-  }
-
-  // A note records its attachments by filename alone, so a path built from one guesses the folder.
-  const attachments = options.allowedRoot ? [] : dayAttachmentCandidates(requested, options.attachmentsRoot)
-  const found = await firstExisting([requested, ...attachments])
-  if (!found) return fail(`No such file: ${requested}`)
+  const found = await resolveReadFile(input, options)
+  if ('error' in found) return { output: found }
   const { file: resolved, info } = found
   if (info.isDirectory()) return fail(`${resolved} is a directory — name a file`)
 
@@ -263,8 +237,11 @@ export async function readFile(
   const { document, totalChars } = fitText(result.document)
 
   let location: ReadFileLocation
+  let attachmentReads: AttachmentRead[] = []
   if (notebook) {
-    notebook.onRead([notebook.relative])
+    if (document.kind === 'text')
+      attachmentReads = documentAttachmentReads(notebook.relative, Document.fromMarkdown(document.text))
+    notebook.onRead([notebook.relative], attachmentReads)
     location = { source: 'notebook', notebookPath: notebook.relative }
   } else {
     const copied = await copyToDayAttachments({
@@ -284,6 +261,8 @@ export async function readFile(
     ...location,
     kind: document.kind,
     bytes: info.size,
+    ...(found.sourceDocument ? { sourceDocument: found.sourceDocument } : {}),
+    ...(attachmentReads.length ? { attachmentReads } : {}),
   }
   if (document.kind === 'text') {
     output.chars = document.text.length
@@ -303,18 +282,33 @@ async function documentFor(toolCallId: string, output: ReadFileSuccess): Promise
 }
 
 export function createFileTools(options: FileToolsOptions): Record<string, unknown> {
+  const notebookReads = options.notebook && !options.allowedRoot
   return {
     [READ_FILE_TOOL]: tool({
       description: [
         'Read a local file into this conversation by path: PDF, image (png, jpg, gif, webp), Word/Pages, PowerPoint/Keynote, Excel/Numbers, CSV, markdown, or plain text. Returns the document itself (PDFs and images attached, the rest as text).',
-        options.notebook && !options.allowedRoot
+        notebookReads
           ? "Existing notebook Markdown records are read from their original paths and linked in this chat's rel; other files are copied into today's notebook attachments and recorded on this chat."
           : "Files are copied into today's notebook attachments and recorded on this chat.",
+        ...(notebookReads
+          ? [
+              'Use the read_file input on a notebook attachment to open it directly. A filename alone matches attachments in this chat. If several match, choose by source and date.',
+            ]
+          : []),
         'Record task-relevant findings before reading the next document. Earlier binary contents become file references; reopen the saved copy when details are needed. Inspect large files one at a time. Call it whenever the user points at a file on disk to read, summarize, review, or discuss.',
       ].join(' '),
       inputSchema: jsonSchema<ReadFileInput>({
         type: 'object',
         properties: {
+          ...(notebookReads
+            ? {
+                document: {
+                  type: 'string' as const,
+                  description:
+                    'Source document path from the attachment’s read_file input. Pass path exactly as recorded on that document.',
+                },
+              }
+            : {}),
           path: {
             type: 'string',
             description:

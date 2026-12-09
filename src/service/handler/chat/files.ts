@@ -6,26 +6,15 @@ import sharp from 'sharp'
 import { validateImageMarkup } from '#commands/all/ai/image/lib/markup.ts'
 import { prepareReferenceImage } from '#commands/all/ai/image/lib/references.ts'
 import { readFile, toUserContent } from '#commands/lib/chat/fileTools.ts'
+import { chatAttachmentPath, chatFileLinkPath } from '#lib/notebook/attachmentPaths.ts'
 import type { ChatMessageFiles } from '#shared/models/Chat/ChatSession/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
-import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import { type ChatFileRef, MAX_CHAT_FILE_BYTES, splitChatFiles, withChatFiles } from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import { imageMarkupSvg, isImageMarkup, type ImageMarkup } from '#universal/ai/imageMarkup.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { chatImageMediaType } from './images.ts'
-
-function attachmentPath(root: string, day: string, file: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || safeAttachmentName(file) !== file || /[/\\]/.test(file))
-    throw new Error('Invalid chat attachment.')
-  return path.join(root, dayAttachmentsDir(new PlainDate(day)), file)
-}
-
-function linkedPath(root: string, url: string): string {
-  const [, , , day, file] = url.split('/')
-  return attachmentPath(root, day!, decodeURIComponent(file!))
-}
 
 /** Bound JSON before parsing; each entry belongs to the upload at the same position. */
 export function readUploadMarkups(raw: FormDataEntryValue | null | undefined, count: number): (ImageMarkup | null)[] {
@@ -58,11 +47,11 @@ export function chatFileContext(turns: readonly ConversationMessage[], attachmen
     const refs = turn.role === 'user' ? splitChatFiles(turn.content).files : splitChatImages(turn.content).images
     for (const ref of refs) {
       try {
-        const source = linkedPath(attachmentsRoot, ref.url)
+        const source = chatFileLinkPath(attachmentsRoot, ref.url)
         paths.set(source, ref.name)
         if (ref.markup)
           paths.set(
-            linkedPath(attachmentsRoot, ref.markup.url),
+            chatFileLinkPath(attachmentsRoot, ref.markup.url),
             `Markup for ${ref.name}; pass as ai:image markup with ${source} as the first reference, Sunburst/max. See the numbered instructions in the original message.`,
           )
       } catch {
@@ -107,9 +96,9 @@ export async function readChatFiles(
   }
   // A resend after a restart already has durable links, so it needs no browser File objects.
   for (const ref of refs) {
-    const source = linkedPath(attachmentsRoot, ref.url)
+    const source = chatFileLinkPath(attachmentsRoot, ref.url)
     if (ref.markup) {
-      const overlay = linkedPath(attachmentsRoot, ref.markup.url)
+      const overlay = chatFileLinkPath(attachmentsRoot, ref.markup.url)
       await validateImageMarkup(
         await readBytes(overlay),
         await prepareReferenceImage(await readBytes(source), ref.name),
@@ -162,7 +151,7 @@ export function createChatFileRoutes(attachmentsRoot: string): Hono {
   app.get('/:day/:file', async (c) => {
     let target: string
     try {
-      target = attachmentPath(attachmentsRoot, c.req.param('day'), c.req.param('file'))
+      target = chatAttachmentPath(attachmentsRoot, c.req.param('day'), c.req.param('file'))
     } catch {
       return c.json({ message: 'Invalid chat attachment.' }, 400)
     }
