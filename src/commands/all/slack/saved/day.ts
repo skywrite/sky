@@ -115,7 +115,7 @@ export default class SlackSavedDayTask extends Command {
       'back to life is followed again. Summary, auto-tags, and auto-rel apply',
       'either way, the item is then marked complete in Slack — the Saved section',
       'stays the ledger of what remains — and captured files open according to',
-      'your Open saved items setting (Explorer in the browser by default).',
+      'your Open saved items setting (the browser by default, on the message page).',
       '--capture-all captures every available item matching the day and channel',
       'filters in this fetch; --limit controls the fetch size (default 600).',
       '',

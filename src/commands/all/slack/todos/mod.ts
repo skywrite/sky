@@ -75,7 +75,7 @@ export default class SlackTodosTask extends Command {
       'including when the conversation was already captured. Retries preserve',
       'an existing reminder for that message. Only after the reminder is saved',
       'is the to-do marked complete in Slack. Captured files open according to',
-      'your Open saved items setting (Explorer in the browser by default).',
+      'your Open saved items setting (the browser by default, on the message page).',
       '--capture-all captures every available matching to-do in this fetch,',
       'in the selected sort order. Use --limit to increase the fetch size.',
       '',

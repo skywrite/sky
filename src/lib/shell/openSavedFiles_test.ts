@@ -1,4 +1,9 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { computePreviousRef, dayDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { explorerFileUrl, openSavedFiles, toNotebookRelativePath } from './openSavedFiles.ts'
 
 const baseConfig = (
@@ -67,6 +72,95 @@ test('openSavedFiles opens each Explorer URL via openUrl on non-macOS platforms'
       ],
     ],
   })
+})
+
+/** A message file under a day, as a capture names it, relative to the notebook. */
+const messageFile = (ymd: string, name: string) =>
+  `time/${dayDir(PlainDate.fromString(ymd))}/actions/messages/${name}.md`
+
+test('openSavedFiles opens a saved message on its own page and any other file in the Explorer', async () => {
+  const message = messageFile('2031-03-16', '09-00_slack_Jane-Doe-to-atlas_Launch review')
+  const note = `time/${dayDir(PlainDate.fromString('2031-03-16'))}/actions/notes/Launch-notes.md`
+  const urls: string[] = []
+  const result = await openSavedFiles([message, note], {
+    platform: 'linux',
+    loadConfig: () => baseConfig({ port: 5555 }),
+    openUrl: async (url) => {
+      urls.push(url)
+    },
+  })
+
+  assert({
+    given: 'a saved message and a note from the same day',
+    should: 'open the message at /<day>/messages/<its name> and the note in the Explorer',
+    actual: [result, urls],
+    expected: [
+      { target: 'browser', opened: 2 },
+      [
+        'http://localhost:5555/2031-03-16/messages/09-00_slack_Jane-Doe-to-atlas_Launch%20review',
+        `http://localhost:5555/explorer/${note}`,
+      ],
+    ],
+  })
+})
+
+test('openSavedFiles opens a thread saved over several days once, at its newest day', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-open-saved-'))
+  const save = async (relative: string, yaml: string) => {
+    await mkdir(path.dirname(path.join(root, relative)), { recursive: true })
+    await writeFile(path.join(root, relative), `---\n${yaml}\n---\n\n## 2031-03-10 09:00 - **Jane Doe**\n\nHello.\n`)
+  }
+  // A Slack thread over two days, tied by its follow
+  const slack1 = messageFile('2031-03-10', '09-00_slack_Jane-Doe-to-atlas_Launch-review')
+  const slack2 = messageFile('2031-03-11', '08-15_slack_Sam-Rivera-to-atlas_Rollback-test-passed')
+  await save(slack1, 'medium: Slack\nfollow: 2031-03-10_atlas_launch-review')
+  await save(slack2, 'medium: Slack\nfollow: 2031-03-10_atlas_launch-review')
+  // An email thread over two days, tied only by the later day's `previous:`
+  const email1 = messageFile('2031-03-10', '10-30_email_Priya-Shah_Contract-draft')
+  const email2 = messageFile('2031-03-12', '07-45_email_Priya-Shah_Re-Contract-draft')
+  await save(email1, 'medium: Email')
+  await save(email2, `medium: Email\nprevious: ${computePreviousRef(email1, PlainDate.fromString('2031-03-12'))}`)
+  // A messenger chat keeps a page per day, though both days carry the same chat
+  const chat1 = messageFile('2031-03-10', '18-00_signal_Alex')
+  const chat2 = messageFile('2031-03-11', '19-30_signal_Alex')
+  await save(chat1, 'medium: Signal\nchat: signal-chat-1')
+  await save(chat2, 'medium: Signal\nchat: signal-chat-1')
+  const saved = [slack1, slack2, email1, email2, chat1, chat2]
+
+  const urls: string[] = []
+  const inBrowser = await openSavedFiles(saved, {
+    platform: 'linux',
+    loadConfig: () => baseConfig({ dir: root, port: 5555 }),
+    openUrl: async (url) => {
+      urls.push(url)
+    },
+  })
+  const edited: string[] = []
+  const inEditor = await openSavedFiles(saved, {
+    loadConfig: () => baseConfig({ dir: root, openSavedIn: 'code' }),
+    openInEditor: async (files) => {
+      edited.push(...files.map((item) => path.relative(root, item.file)))
+    },
+  })
+
+  assert({
+    given: 'a Slack thread and an email thread each saved as two days, and a messenger chat of two days',
+    should:
+      'open each thread once at its newest day and the chat a page per day, while the editor still gets every file',
+    actual: [inBrowser, urls, inEditor, edited],
+    expected: [
+      { target: 'browser', opened: 4 },
+      [
+        'http://localhost:5555/2031-03-11/messages/08-15_slack_Sam-Rivera-to-atlas_Rollback-test-passed',
+        'http://localhost:5555/2031-03-12/messages/07-45_email_Priya-Shah_Re-Contract-draft',
+        'http://localhost:5555/2031-03-10/messages/18-00_signal_Alex',
+        'http://localhost:5555/2031-03-11/messages/19-30_signal_Alex',
+      ],
+      { target: 'code', opened: 6 },
+      saved,
+    ],
+  })
+  await rm(root, { recursive: true, force: true })
 })
 
 test('openSavedFiles opens absolute file paths in the configured code editor when set to code', async () => {

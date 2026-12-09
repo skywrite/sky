@@ -59,6 +59,9 @@ files it holds, one row per entry; `/explorer` itself lists the roots.
   A Slack or email thread filed over several days comes back whole, oldest day first;
   a messenger chat comes back as its one day, with the days around it as links.
   `messageHref(path)` is the page's address, used by the day page and by search.
+  It lives in `lib/notebook/messagePage.ts` with the rule for which files are one thread, so
+  `lib/shell/openSavedFiles.ts` can use both: a followed email or a Slack saved item opens on
+  this page after capture, once per thread.
   `conversationSound.ts` sends a voice note's recording in a form a browser plays. See
   `2026-12-08-a-conversation-has-a-page.md`.
 - `web/client/messages/` — that page: the meeting page's header and Details column, a
