@@ -25,7 +25,13 @@ type WriteNote = (kind: 'image' | 'googleDoc' | 'chat', day: string, name: strin
  * `host` replaces any of the stand-ins the page's host is given. "Today" is 2026-12-06.
  */
 export async function madeFixture(
-  more?: (f: { desktop: string; attachments: string; store: MadeStore; write: WriteNote }) => Promise<void>,
+  more?: (f: {
+    desktop: string
+    attachments: string
+    notebook: string
+    store: MadeStore
+    write: WriteNote
+  }) => Promise<void>,
   host: MadeHostOptions = {},
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-made-route-'))
@@ -35,6 +41,7 @@ export async function madeFixture(
     DIR_STATE: path.join(root, 'state'),
     DIR_STATE_AI_CHATS: path.join(root, 'state', 'ai', 'chats'),
     DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
+    DIR_USER_DATA: path.join(root, 'data'),
   }
   const home = path.join(root, 'home')
   const desktop = path.join(home, 'Desktop')
@@ -117,7 +124,12 @@ export async function madeFixture(
     'time/2026/W49/12-06/actions/ai-chats/08-40_chat_Board-one-pager.md',
   )
 
-  await more?.({ desktop, attachments: config.DIR_DAY_ATTACHMENTS, store, write })
+  // The chat that made the PDF was saved, and its file is still in the notebook.
+  const filedChat = path.join(config.DIR_BASE, 'time/2026/W49/12-06/actions/ai-chats/08-40_chat_Board-one-pager.md')
+  await mkdir(path.dirname(filedChat), { recursive: true })
+  await writeFile(filedChat, '---\ncreated: 2026-12-06 08:40\n---\n\n# Board one-pager\n')
+
+  await more?.({ desktop, attachments: config.DIR_DAY_ATTACHMENTS, notebook: config.DIR_BASE, store, write })
 
   const notebook = await MarkdownStore.build({ peopleDirs: [], orgDirs: [], timeDirs: [config.DIR_TIME] })
   const attempts = new MadeAttempts()
@@ -127,6 +139,7 @@ export async function madeFixture(
     attempts,
     today: async () => '2026-12-06',
     home,
+    trashDir: path.join(root, 'trash'),
     reveal: async (file) => {
       revealed.push(file)
       return true
@@ -153,6 +166,9 @@ export async function madeFixture(
     chat,
     pdf,
     invite,
+    desktop,
+    trash: path.join(root, 'trash'),
+    filedChat,
     dispose: () => rm(root, { recursive: true, force: true }),
   }
 }

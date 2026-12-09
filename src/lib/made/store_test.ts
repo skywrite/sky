@@ -107,3 +107,80 @@ test('a podcast record keeps its length and its parts', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a record taken off the list is set aside, and can be put back', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-made-store-'))
+  try {
+    const dir = path.join(root, 'made')
+    const store = new MadeStore(dir, () => '2026-12-06_084233')
+    const kept = await store.add(pdf('Atlas board one-pager'))
+    const gone = await store.add(pdf('Northwind contract summary'))
+    const reader = new MadeStore(dir)
+    await reader.list()
+
+    const removed = await store.remove(gone.id)
+    assert({
+      given: 'one of two records removed',
+      should: 'leave the other listed, for this store and for another reader of the folder',
+      actual: [removed, (await store.list()).map((r) => r.id), (await reader.list()).map((r) => r.id)],
+      expected: [true, [kept.id], [kept.id]],
+    })
+    assert({
+      given: 'a record that is not there, a second removal, and names that reach outside the folder',
+      should: 'remove nothing and say so',
+      actual: [
+        await store.remove('2026-12-06_084233_No-such-thing'),
+        await store.remove(gone.id),
+        await store.remove('../made/' + kept.id),
+        await store.remove('..'),
+        (await store.list()).length,
+      ],
+      expected: [false, false, false, false, 1],
+    })
+
+    const restored = await store.restore(gone.id)
+    assert({
+      given: 'the removed record restored, then restored again',
+      should: 'list both records again, and refuse the second time',
+      actual: [restored, (await store.list()).map((r) => r.id).sort(), await store.restore(gone.id)],
+      expected: [true, [kept.id, gone.id].sort(), false],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('what the person hid is remembered beside the records, and is no record itself', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-made-store-'))
+  try {
+    const dir = path.join(root, 'made')
+    const store = new MadeStore(dir, () => '2026-12-06_084233')
+    assert({
+      given: 'a store with nothing hidden and no folder yet',
+      should: 'say nothing is hidden',
+      actual: [...(await store.hidden())],
+      expected: [],
+    })
+    const record = await store.add(pdf('Atlas board one-pager'))
+    await store.hide(['2026-12-05_09-30_image_Beach-house-invitation', 'note:time/2026/W49/12-03/actions/x.md'])
+    await store.hide(['2026-12-05_09-30_image_Beach-house-invitation'])
+    assert({
+      given: 'a thing known from a day note and a whole note hidden, one of them twice',
+      should: 'remember each once, for another reader too, and still list only the real record',
+      actual: [[...(await new MadeStore(dir).hidden())], (await store.list()).map((r) => r.id)],
+      expected: [
+        ['2026-12-05_09-30_image_Beach-house-invitation', 'note:time/2026/W49/12-03/actions/x.md'],
+        [record.id],
+      ],
+    })
+    await store.unhide(['note:time/2026/W49/12-03/actions/x.md', 'never-hidden'])
+    assert({
+      given: 'one of them shown again, with a name that was never hidden',
+      should: 'keep only the other hidden',
+      actual: [...(await store.hidden())],
+      expected: ['2026-12-05_09-30_image_Beach-house-invitation'],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { MadeAttempt } from './attempts.ts'
+import { dayPlaceOf } from './place.ts'
 import type { MadeEntry, MadePart } from './types.ts'
 
 /** An earlier time Sky made or changed the same thing. */
@@ -24,12 +25,19 @@ export interface MadeItemView {
   time: string
   ask: string | null
   brief: string | null
-  chat: { thread: string | null; saved: string | null } | null
+  /**
+   * The chat that made it: its thread, and the file it was saved as while that file is still in
+   * the notebook. `gone` says a saved chat was known and has since been deleted.
+   */
+  chat: { thread: string | null; saved: string | null; gone: boolean } | null
   /** The tool calls that made or changed it, so a chat's run can point at it */
   calls: string[]
   url: string | null
-  /** The thing itself: the first of its files still on disk, else where the first one was */
-  file: { name: string; place: string; present: boolean } | null
+  /**
+   * The thing itself: the first of its files still on disk, else where the first one was.
+   * `folder` is the page of the day's files it is kept in, when it is kept with a day.
+   */
+  file: { name: string; place: string; present: boolean; folder: string | null } | null
   /** The positions of its files the page can show in place */
   shown: number[]
   note: string | null
@@ -69,6 +77,8 @@ export interface MadeFacts {
   showable: (file: string) => boolean
   /** The saved chat a thread was filed as, relative to the notebook root */
   savedChat: (thread: string) => string | null
+  /** Whether a saved chat is still in the notebook: one deleted since is not linked to */
+  chatFiled: (saved: string) => boolean
   /** The saved chat that worked on a file outside this Mac, by the file's address */
   chatOfUrl: (url: string) => string | null
   /** The projects and people a saved chat is about */
@@ -88,13 +98,29 @@ export function dayLabel(day: string, today: string): string {
   return year === now.yearPadded ? label : `${label} ${year}`
 }
 
-/** The folder a file is in, as a person would say it. */
-export function placeOf(file: string, places: { home: string; attachmentsRoot?: string }): string {
+/**
+ * The folder a file is in, as a person would say it. A file kept with a day names the day when
+ * today is known: "today's files", "the files of Thursday 3 Dec".
+ */
+export function placeOf(file: string, places: { home: string; attachmentsRoot?: string; today?: string }): string {
   const dir = path.dirname(file)
   if (dir === path.join(places.home, 'Desktop')) return 'the Desktop'
   if (dir === path.join(places.home, 'Downloads')) return 'Downloads'
-  if (places.attachmentsRoot && (dir + path.sep).startsWith(places.attachmentsRoot + path.sep)) return "the day's files"
+  const kept = places.attachmentsRoot ? dayPlaceOf(file, places.attachmentsRoot) : null
+  if (kept) {
+    if (!places.today) return "the day's files"
+    const label = dayLabel(kept.day, places.today)
+    return label === 'Today' || label === 'Yesterday' ? `${label.toLowerCase()}'s files` : `the files of ${label}`
+  }
   return dir.startsWith(places.home + path.sep) ? `~${dir.slice(places.home.length)}` : dir
+}
+
+/** The page of the day's files a file is kept in, folder and all; null for a file kept anywhere else. */
+export function dayFilesHref(file: string, attachmentsRoot?: string): string | null {
+  const kept = attachmentsRoot ? dayPlaceOf(file, attachmentsRoot) : null
+  if (!kept) return null
+  const folder = kept.folder.split('/').filter(Boolean).map(encodeURIComponent).join('/')
+  return `/${kept.day}/files${folder ? `/${folder}` : ''}`
 }
 
 /** How long something plays, as a person says it at a glance: "45 s", "9 min". */
@@ -109,7 +135,9 @@ export function viewOf(entry: MadeEntry, facts: MadeFacts): MadeItemView {
   const paths = entry.paths ?? []
   // The first file still on disk is the thing; when none is, the first says where it was.
   const file = paths.find((candidate) => facts.present(candidate)) ?? paths[0]
-  const saved = entry.thread ? facts.savedChat(entry.thread) : entry.url ? facts.chatOfUrl(entry.url) : null
+  const filed = entry.thread ? facts.savedChat(entry.thread) : entry.url ? facts.chatOfUrl(entry.url) : null
+  // A saved chat deleted since is not offered: the link would lead nowhere.
+  const saved = filed && facts.chatFiled(filed) ? filed : null
   return {
     id: entry.id,
     kind: entry.kind,
@@ -121,10 +149,17 @@ export function viewOf(entry: MadeEntry, facts: MadeFacts): MadeItemView {
     time: timeOf(entry.created),
     ask: entry.ask ?? null,
     brief: entry.brief ?? null,
-    chat: entry.thread || saved ? { thread: entry.thread ?? null, saved } : null,
+    chat: entry.thread || filed ? { thread: entry.thread ?? null, saved, gone: Boolean(filed) && !saved } : null,
     calls: [entry, ...(entry.history ?? [])].flatMap((made) => made.call ?? []),
     url: entry.url ?? null,
-    file: file ? { name: path.basename(file), place: placeOf(file, facts), present: facts.present(file) } : null,
+    file: file
+      ? {
+          name: path.basename(file),
+          place: placeOf(file, facts),
+          present: facts.present(file),
+          folder: dayFilesHref(file, facts.attachmentsRoot),
+        }
+      : null,
     shown: paths.flatMap((candidate, index) => (facts.present(candidate) && facts.showable(candidate) ? [index] : [])),
     note: entry.note ?? null,
     from: (entry.from ?? []).map((source) => ({ label: source.label, href: source.url ?? null })),

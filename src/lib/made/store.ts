@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { imageCreationStamp } from '#lib/notebook/imageName.ts'
@@ -29,6 +29,16 @@ const StoredRecord = z.object({
 })
 
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+/** Where a record taken off the list waits, so it can be put back. */
+const REMOVED = 'removed'
+/** What the person took off the list that no record stands for. */
+const HIDDEN = 'hidden.json'
+
+const HiddenList = z.object({ hidden: z.array(z.string()) })
+
+/** An id is a file name and nothing more: it never reaches outside the records' folder. */
+const plainName = (id: string): boolean => id !== '' && id !== '.' && id !== '..' && path.basename(id) === id
 
 /** Where the records are kept under Sky's state: the chat writes them there and the page reads them. */
 export function madeDir(stateDir: string): string {
@@ -90,7 +100,7 @@ export class MadeStore {
       // service sees a record the chat just wrote.
       stamp = String((await stat(this.dir)).mtimeMs)
       if (this.cached?.stamp === stamp) return this.cached.records
-      names = (await readdir(this.dir)).filter((name) => name.endsWith('.json'))
+      names = (await readdir(this.dir)).filter((name) => name.endsWith('.json') && name !== HIDDEN)
     } catch (error) {
       if (missing(error)) return []
       throw error
@@ -106,5 +116,65 @@ export class MadeStore {
     }
     this.cached = { stamp, records }
     return records
+  }
+
+  /**
+   * Take a record off the list. Its file is set aside under `removed/`, not destroyed, so
+   * `restore` can put it back. False when there is no such record.
+   */
+  async remove(id: string): Promise<boolean> {
+    return this.shift(id, this.dir, path.join(this.dir, REMOVED))
+  }
+
+  /** Put a removed record back on the list. False when it was not set aside, or its name is taken again. */
+  async restore(id: string): Promise<boolean> {
+    return this.shift(id, path.join(this.dir, REMOVED), this.dir)
+  }
+
+  private async shift(id: string, from: string, to: string): Promise<boolean> {
+    if (!plainName(id)) return false
+    const name = `${id}.json`
+    try {
+      await mkdir(to, { recursive: true })
+      // A rename would replace a record of the same name without a word.
+      if ((await readdir(to)).some((taken) => taken.toLowerCase() === name.toLowerCase())) return false
+      await rename(path.join(from, name), path.join(to, name))
+    } catch (error) {
+      if (missing(error)) return false
+      throw error
+    }
+    this.cached = null
+    return true
+  }
+
+  /**
+   * What the person took off the list that no record stands for: a thing known only from a day
+   * note, by its id, or a whole note (`note:<path>`) whose record was removed. The notes stay in
+   * the notebook; the page stops listing what they tell of.
+   */
+  async hidden(): Promise<Set<string>> {
+    try {
+      const parsed = HiddenList.safeParse(JSON.parse(await readFile(path.join(this.dir, HIDDEN), 'utf8')))
+      return new Set(parsed.success ? parsed.data.hidden : [])
+    } catch {
+      return new Set()
+    }
+  }
+
+  async hide(keys: string[]): Promise<void> {
+    if (keys.length === 0) return
+    await this.writeHidden(new Set([...(await this.hidden()), ...keys]))
+  }
+
+  async unhide(keys: string[]): Promise<void> {
+    if (keys.length === 0) return
+    const hidden = await this.hidden()
+    for (const key of keys) hidden.delete(key)
+    await this.writeHidden(hidden)
+  }
+
+  private async writeHidden(hidden: Set<string>): Promise<void> {
+    await mkdir(this.dir, { recursive: true })
+    await writeFile(path.join(this.dir, HIDDEN), `${JSON.stringify({ hidden: [...hidden].sort() }, null, 2)}\n`)
   }
 }

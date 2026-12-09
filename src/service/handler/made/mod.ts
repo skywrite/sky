@@ -17,6 +17,15 @@ export interface MadeRoutesOptions {
   reveal: (id: string) => Promise<boolean>
   /** Take a stopped make off the list; false when it was not there */
   dismiss: (id: string) => boolean
+  /** Put a copy of a made thing's files on the Desktop; the names the copies carry, or null when no file is left */
+  copy: (id: string) => Promise<string[] | null>
+  /**
+   * Take a made thing off the list and move its files on this Mac to the Trash. `undo` puts it
+   * back for a while. Null when the list has no such thing.
+   */
+  remove: (id: string) => Promise<{ undo: string; trashed: number } | null>
+  /** Put back what a delete took: all of it, some of it, or nothing when it is too late */
+  undo: (token: string) => Promise<'ok' | 'partly' | 'nothing'>
 }
 
 /** What the page shows or plays in place: pictures, PDFs and sound. Anything else a tool saved is opened from the Finder. */
@@ -123,6 +132,32 @@ export function createMadeRoutes(options: MadeRoutesOptions): Hono {
   )
 
   app.post('/dismiss/:id', (c) => c.json({ dismissed: options.dismiss(c.req.param('id')) }))
+
+  app.post('/copy/:id', async (c) => {
+    const copied = await options.copy(c.req.param('id'))
+    return copied
+      ? c.json({ copied })
+      : c.json({ message: 'That file is no longer where Sky saved it, so there is nothing to copy.' }, 404)
+  })
+
+  // Deleting a made thing never destroys it: its files go to the Trash and the answer's `undo` puts it back.
+  app.post('/delete/:id', async (c) => {
+    try {
+      const removed = await options.remove(c.req.param('id'))
+      return removed
+        ? c.json(removed)
+        : c.json({ message: 'Sky Made no longer lists that, so there is nothing to delete.' }, 404)
+    } catch (error) {
+      return c.json({ message: (error as Error).message }, 500)
+    }
+  })
+
+  app.post('/undo/:token', async (c) => {
+    const undone = await options.undo(c.req.param('token'))
+    if (undone === 'nothing')
+      return c.json({ message: 'It is too late to undo that here. Anything Sky moved is still in the Trash.' }, 404)
+    return c.json({ restored: undone === 'ok' ? 'all' : 'some' })
+  })
 
   return app
 }

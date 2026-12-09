@@ -1,4 +1,5 @@
-import { stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants, copyFile, mkdir, readdir, stat } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { type MadeAttempts, madeAttempts } from '#lib/made/attempts.ts'
@@ -13,6 +14,7 @@ import { runCommand } from '#lib/sys/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { dayAttachmentsDir, fetchNow, isActionPath, parseTimePath } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { defaultTrashDir, moveFile, trashFile } from '../attachments/keep.ts'
 import { chatSourceLinks } from '../chat/sourceLinks.ts'
 import { madeContentType, type MadeRoutesOptions } from './mod.ts'
 
@@ -22,6 +24,7 @@ export interface MadeHostConfig {
   DIR_STATE: string
   DIR_STATE_AI_CHATS: string
   DIR_DAY_ATTACHMENTS: string
+  DIR_USER_DATA: string
 }
 
 export interface MadeHostOptions {
@@ -33,6 +36,60 @@ export interface MadeHostOptions {
   reveal?: (file: string) => Promise<boolean>
   /** A picture of a PDF's first page, as a PNG on disk */
   firstPage?: (pdf: string) => Promise<string | null>
+  /** Where a deleted thing's files go: the Mac's Trash by default */
+  trashDir?: string
+  /** Where "Copy to the Desktop" puts its copy */
+  desktopDir?: string
+}
+
+/** What one delete did, kept for a while so it can be undone. */
+interface Removal {
+  /** Records set aside */
+  records: string[]
+  /** Things and notes hidden from the list */
+  hidden: string[]
+  /** Files and folders moved to the Trash, in the order they went */
+  moves: Array<{ from: string; to: string }>
+  expires: number
+}
+
+/** How long a delete can be undone from the page. After that, what moved is still in the Trash. */
+const UNDO_KEPT_MS = 10 * 60_000
+
+async function exists(target: string): Promise<boolean> {
+  try {
+    await stat(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Copy a file into a folder under its own name, or under `-2`, `-3`… while that name is taken. Returns the copy's path. */
+async function copyInto(file: string, dir: string): Promise<string> {
+  const { name, ext } = path.parse(file)
+  for (let suffix = 1; ; suffix++) {
+    const target = path.join(dir, `${name}${suffix === 1 ? '' : `-${suffix}`}${ext}`)
+    try {
+      await copyFile(file, target, constants.COPYFILE_EXCL)
+      return target
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+}
+
+/** The folders an image run leaves beside an image, named after it: its working files. */
+async function workingFolders(image: string): Promise<string[]> {
+  const { dir, name } = path.parse(image)
+  try {
+    const entries = await readdir(dir, { withFileTypes: true })
+    return entries
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith(`${name}.edit-`))
+      .map((entry) => path.join(dir, entry.name))
+  } catch {
+    return []
+  }
 }
 
 /** What the notebook itself says, read once per change to it. */
@@ -110,6 +167,9 @@ export function createMadeHost(
 
   const firstPage =
     options.firstPage ?? ((pdf: string) => firstPagePng(pdf, path.join(madeDir(config.DIR_STATE), 'previews')))
+  const trashDir = options.trashDir ?? defaultTrashDir(config.DIR_USER_DATA)
+  const desktopDir = options.desktopDir ?? path.join(home, 'Desktop')
+  const removals = new Map<string, Removal>()
 
   let facts: NotebookFacts | null = null
   const notebookFacts = (): NotebookFacts => {
@@ -151,12 +211,20 @@ export function createMadeHost(
 
   const build = async (): Promise<MadeReportView> => {
     const fromNotebook = notebookFacts()
-    const entries = mergeMade(await store.list(), fromNotebook.entries)
+    // What the person took off the list stays off it, though its day note is still in the notebook.
+    const hidden = await store.hidden()
+    const fromNotes = fromNotebook.entries.filter(
+      (entry) => !hidden.has(entry.id) && !(entry.note && hidden.has(`note:${entry.note}`)),
+    )
+    const entries = mergeMade(await store.list(), fromNotes)
     // A picture tidied off the Desktop may still be with its day, where a chat keeps its own copy.
     await Promise.all(
       entries.map(async (entry) => {
         if (entry.kind !== 'image' || !entry.paths) return
-        const withDay = path.join(config.DIR_DAY_ATTACHMENTS, dayAttachmentsDir(new PlainDate(entry.created.slice(0, 10))))
+        const withDay = path.join(
+          config.DIR_DAY_ATTACHMENTS,
+          dayAttachmentsDir(new PlainDate(entry.created.slice(0, 10))),
+        )
         entry.paths = await Promise.all(
           entry.paths.map(async (file) => {
             if (await isFile(file)) return file
@@ -178,6 +246,18 @@ export function createMadeHost(
         threads.map(async (thread) => [thread, await sourceLinks.get(thread).catch(() => null)] as const),
       ),
     )
+    // A saved chat that has been deleted since is not linked to.
+    const chats = new Set([
+      ...[...saved.values()].flatMap((chat) => chat ?? []),
+      ...entries.flatMap((entry) => (!entry.thread && entry.url ? (fromNotebook.chatOfUrl.get(entry.url) ?? []) : [])),
+    ])
+    const filed = new Set(
+      (
+        await Promise.all(
+          [...chats].map(async (chat) => ((await isFile(path.join(config.DIR_BASE, chat))) ? chat : '')),
+        )
+      ).filter(Boolean),
+    )
     const current = notebook()
     const view = {
       today: await today(),
@@ -186,6 +266,7 @@ export function createMadeHost(
       present: (file: string) => present.has(file),
       showable: (file: string) => madeContentType(file) !== undefined,
       savedChat: (thread: string) => saved.get(thread) ?? null,
+      chatFiled: (chat: string) => filed.has(chat),
       chatOfUrl: (url: string) => fromNotebook.chatOfUrl.get(url) ?? null,
       aboutChat: (chat: string) => {
         const doc = current?.time.findByPath(path.join(config.DIR_BASE, chat))
@@ -226,5 +307,72 @@ export function createMadeHost(
       return false
     },
     dismiss: (id) => attempts.dismiss(id),
+    async copy(id) {
+      const files: string[] = []
+      for (const file of (await entryOf(id))?.paths ?? []) if (await isFile(file)) files.push(file)
+      if (files.length === 0) return null
+      await mkdir(desktopDir, { recursive: true })
+      const copied: string[] = []
+      for (const file of files) copied.push(path.basename(await copyInto(file, desktopDir)))
+      return copied
+    },
+    async remove(id) {
+      const entry = await entryOf(id)
+      if (!entry) return null
+      // A thing is every time it was made: the latest and what came before it go together.
+      const makes = [entry, ...(entry.history ?? [])]
+      const files = [...new Set(makes.flatMap((make) => make.paths ?? []))]
+      const moves: Removal['moves'] = []
+      try {
+        for (const file of files) {
+          if (!(await isFile(file))) continue
+          if (entry.kind === 'image') {
+            for (const folder of await workingFolders(file)) {
+              moves.push({ from: folder, to: await trashFile(folder, trashDir) })
+            }
+          }
+          moves.push({ from: file, to: await trashFile(file, trashDir) })
+        }
+      } catch (error) {
+        for (const move of moves.toReversed()) await moveFile(move.to, move.from).catch(() => {})
+        throw new Error(
+          `Sky could not move “${entry.title}” to the Trash: ${(error as Error).message}. Nothing was changed.`,
+          { cause: error },
+        )
+      }
+      const records: string[] = []
+      const hide: string[] = []
+      for (const make of makes) {
+        if (await store.remove(make.id)) {
+          records.push(make.id)
+          // The day note a record stood for would list the thing again.
+          if (make.note) hide.push(`note:${make.note}`)
+        } else {
+          hide.push(make.id)
+        }
+      }
+      await store.hide(hide)
+      kept = null
+      const now = performance.now()
+      for (const [token, removal] of removals) if (removal.expires < now) removals.delete(token)
+      const undo = randomUUID()
+      removals.set(undo, { records, hidden: hide, moves, expires: now + UNDO_KEPT_MS })
+      return { undo, trashed: moves.length }
+    },
+    async undo(token) {
+      const removal = removals.get(token)
+      if (!removal || removal.expires < performance.now()) return 'nothing'
+      removals.delete(token)
+      let whole = true
+      for (const move of removal.moves.toReversed()) {
+        // Something else in the file's old place is left alone: the file stays in the Trash.
+        if ((await exists(move.to)) && !(await exists(move.from))) await moveFile(move.to, move.from)
+        else whole = false
+      }
+      for (const record of removal.records) if (!(await store.restore(record))) whole = false
+      await store.unhide(removal.hidden)
+      kept = null
+      return whole ? 'ok' : 'partly'
+    },
   }
 }
