@@ -111,7 +111,7 @@ export function DayMostImportant({
   const ymd = day.day.ymd
   const mobile = useMediaQuery('(max-width: 900px)')
   const [opened, setOpened] = useState(false)
-  const readOnly = day.record.summarized
+  const readOnly = day.record.summarized || Boolean(day.saved)
   const dictation = useEntryDictation(ymd, opened && !readOnly)
   const [state, setState] = useState(() => restore(ymd))
   const [busy, setBusy] = useState<MIWorking | null>(null)

@@ -52,6 +52,7 @@ import { NextDayBlock, NightStartLine, StartButton, useStartDay } from './daySta
 import { DaySummaryView } from './daySummary.tsx'
 import { DayTracking } from './dayTracking.tsx'
 import { NeedsResponseCard } from './NeedsResponseCard.tsx'
+import { OutOfReachLine } from './OutOfReachLine.tsx'
 import { organizeGroup, priorityItems } from './priorityItems.ts'
 import { PriorityStatus } from './PriorityStatus.tsx'
 import { ReminderExpiryNotice } from './ReminderExpiryNotice.tsx'
@@ -116,6 +117,13 @@ export interface DayData {
   allowSummarizedEdits?: boolean
   canRefreshSummary?: boolean
   catchUp?: { days: string[] } | null
+  /** The notebook clock when the Mac gave this day, `YYYY-MM-DD HH:MM`; absent before any day was started */
+  asOf?: string
+  /**
+   * Set on this device while the Mac is out of reach: the day is as last saved, not as it is now.
+   * Such a day is shown read-only (web/docs, Opening without the Mac).
+   */
+  saved?: boolean
 }
 
 /** One bullet from the day file: a plan, a promise, or a thing done. */
@@ -1731,7 +1739,9 @@ export function DayView({
     document.title = `sky · ${dateTitle}${modeTitle ? ` · ${modeTitle}` : ''}`
   }, [dateTitle, modeTitle])
   const summarized = view?.record.summarized ?? false
-  const locked = summarized && !(view?.allowSummarizedEdits === true)
+  // A day shown from its saved copy changes nothing until the Mac answers again.
+  const outOfReach = Boolean(view?.saved)
+  const locked = outOfReach || (summarized && !(view?.allowSummarizedEdits === true))
   const [refreshingSummary, setRefreshingSummary] = useState(false)
   const [refreshSummaryError, setRefreshSummaryError] = useState<string | null>(null)
   useEffect(() => {
@@ -1961,6 +1971,7 @@ export function DayView({
           </ActionIcon>
         )}
       </span>
+      {view?.saved && <OutOfReachLine asOf={view.asOf} />}
       {!view?.summary && recordStatus}
       {waitingOnOpenDay && due?.night && (
         <NightStartLine today={todayWeekday} due={due} busy={starting.busy} error={starting.error} onStart={startDue} />
@@ -2057,7 +2068,7 @@ export function DayView({
                       )}
                     </DayMostImportant>
                     <NeedsResponseCard
-                      enabled={isToday && !summarized}
+                      enabled={isToday && !summarized && !outOfReach}
                       navigate={navigate}
                       onUndoActive={setResponseUndoActive}
                     />

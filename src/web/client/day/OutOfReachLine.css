@@ -1,0 +1,6 @@
+/* The Mac is out of reach and the day shown is its saved copy. The words that say so stand out from
+   the quiet status lines around them; the time it was saved stays as quiet as they are. */
+.sky-day-statusline[data-out-of-reach] > :first-child {
+  font-weight: 600;
+  color: var(--sky-amber);
+}

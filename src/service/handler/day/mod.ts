@@ -170,6 +170,11 @@ export interface DayView {
   canRefreshSummary?: boolean
   /** Present on Today when Multi-day Catch-Up is enabled and >=2 past days are open. */
   catchUp?: { days: string[] } | null
+  /**
+   * The notebook clock when this view was built, `YYYY-MM-DD HH:MM`. A device that shows its saved
+   * copy while this Mac is out of reach says how old the copy is. Absent before any day was started.
+   */
+  asOf?: string
 }
 
 const DAYS_BACK = 6
@@ -289,6 +294,7 @@ async function enrichReminderExpiries(
 /** The view of one day: today by default, or the day named by `ymd`. */
 export async function buildDayView(options: DayRoutesOptions, ymd?: string): Promise<DayView> {
   const version = nextViewVersion()
+  const clock = readClock(options)
   const today = notebookToday(options)
   const day = ymd ? new PlainDate(ymd) : today
   const days = await Promise.all(
@@ -383,6 +389,7 @@ export async function buildDayView(options: DayRoutesOptions, ymd?: string): Pro
       ? { canRefreshSummary: true }
       : {}),
     ...(catchUp ? { catchUp } : {}),
+    ...(clock ? { asOf: clock.plainDateTime.toString() } : {}),
   }
 }
 

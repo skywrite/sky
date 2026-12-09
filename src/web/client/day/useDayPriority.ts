@@ -24,7 +24,7 @@ export function useDayPriority(
   const live = useRef({ paused, applyView })
   live.current = { paused, applyView }
   const ymd = day?.day.ymd
-  const enabled = Boolean(day?.day.dayRelativePath && !day.record.summarized)
+  const enabled = Boolean(day?.day.dayRelativePath && !day.record.summarized && !day.saved)
   const priority = group === 'todos' ? day?.record.todoPriority : day?.record.reminderPriority
   const revision = priority?.inputRevision
   const rankedRevision = priority?.revision

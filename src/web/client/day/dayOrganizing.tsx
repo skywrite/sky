@@ -15,6 +15,7 @@ import { dayItemKey } from '../../../service/handler/day/organizingTypes.ts'
 import type { DayData, DayItem } from './day.tsx'
 import { DayCalendarIcon, DayDatePicker } from './dayDatePicker.tsx'
 import { useItemEditing } from './dayItemEditing.tsx'
+import { dayFrom } from './dayState.ts'
 import {
   isExpiringReminder,
   isTimedTodo,
@@ -67,7 +68,9 @@ export function useDayOrganizing(
   navigate: (path: string) => void,
 ) {
   const ymd = day?.day.ymd ?? ''
-  const enabled = Boolean(day?.day.dayRelativePath && (!day.record.summarized || day.allowSummarizedEdits))
+  const enabled = Boolean(
+    day?.day.dayRelativePath && !day.saved && (!day.record.summarized || day.allowSummarizedEdits),
+  )
   const scope = `${ymd}/${enabled}`
   const current = useRef(scope)
   current.current = scope
@@ -577,7 +580,7 @@ export function useDayOrganizing(
       if (busy) return
       const response = await fetch(`/day/${ymd}`)
       if (response.ok && current.current === scope) {
-        applyView((await response.json()) as DayData)
+        applyView(await dayFrom(response))
         setSelected(new Map())
         setError(null)
       }

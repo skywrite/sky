@@ -47,6 +47,7 @@ import { ConversationMain } from './messages/ConversationMain.tsx'
 import { messageRouteOf } from './messages/messageRoute.ts'
 import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
+import { keepAppInReach } from './offline/register.ts'
 import { OutboxMain } from './outbox/outbox.tsx'
 import { outboxItemOf, outboxLegacyItemPath } from './outbox/outboxRoutes.ts'
 import { PeopleMain, peopleRouteOf } from './people/people.tsx'
@@ -981,3 +982,4 @@ function Canvas() {
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
+keepAppInReach()

@@ -105,7 +105,9 @@ export function DayItemEditing({
   const ymd = day?.day.ymd ?? ''
   const currentDay = useRef(ymd)
   currentDay.current = ymd
-  const readOnly = Boolean((day?.record.summarized && !day.allowSummarizedEdits) || !day?.day.dayRelativePath)
+  const readOnly = Boolean(
+    day?.saved || (day?.record.summarized && !day.allowSummarizedEdits) || !day?.day.dayRelativePath,
+  )
   useEffect(() => {
     setDraft(null)
     setError(null)
@@ -129,11 +131,13 @@ export function DayItemEditing({
     if (readOnly || !items.some((item) => keyOf(item) === keyOf(draft.item))) {
       setDraft((value) => (value ? { ...value, mode: 'details' } : null))
       setError(
-        day.record.summarized
-          ? 'This day has a saved summary. Remove its summary to save your draft.'
-          : !day.day.dayRelativePath
-            ? 'This day file was removed. Your draft is kept here; restore the day file before saving.'
-            : 'This item changed elsewhere. Your draft is kept here; reload the day before trying again.',
+        day.saved
+          ? 'Sky can’t reach your Mac. Your draft is kept here; save it once the Mac answers again.'
+          : day.record.summarized
+            ? 'This day has a saved summary. Remove its summary to save your draft.'
+            : !day.day.dayRelativePath
+              ? 'This day file was removed. Your draft is kept here; restore the day file before saving.'
+              : 'This item changed elsewhere. Your draft is kept here; reload the day before trying again.',
       )
     }
   }, [day, readOnly])

@@ -20,7 +20,15 @@ import { createChatActivityReader } from '#shared/models/Chat/ChatStore/dayActiv
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import type { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { APP_ICONS, APP_ICONS_DIR, APP_MANIFEST, assetBody, getThemeAsset, renderAppHtml } from '../../web/bundle.ts'
+import {
+  APP_ICONS,
+  APP_ICONS_DIR,
+  APP_MANIFEST,
+  assetBody,
+  getThemeAsset,
+  OFFLINE_WORKER,
+  renderAppHtml,
+} from '../../web/bundle.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
 import { resolveContext } from '../context/mod.ts'
 import * as jsend from '../jsend.ts'
@@ -1045,9 +1053,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     )
   }
 
-  app.get('/_assets/:name', async (c) => {
+  // The worker that keeps the app for when the Mac is out of reach is one of the bundle's files, served
+  // from the root as well: a worker may answer only for pages at or below its own address.
+  app.on('GET', ['/_assets/:name', OFFLINE_WORKER.path], async (c) => {
     try {
-      const asset = await getThemeAsset(c.req.param('name'))
+      // The worker's root address carries no file name of its own.
+      const asset = await getThemeAsset(c.req.param('name') ?? OFFLINE_WORKER.asset)
       if (!asset) return c.json({ message: 'Not found.' }, 404)
       const { body, encoding } = assetBody(asset, c.req.header('Accept-Encoding'))
       return new Response(body, {

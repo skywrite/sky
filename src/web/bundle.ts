@@ -64,6 +64,13 @@ export const APP_MANIFEST = {
   }),
 }
 
+/**
+ * The worker that keeps the app for when the Mac is out of reach (client/offline/): built beside
+ * the page's script as a file of its own, and served from the root, because a worker may answer
+ * only for pages at or below its own address.
+ */
+export const OFFLINE_WORKER = { asset: 'worker.js', path: '/sw.js' }
+
 let built: { sourcesAt: number; assets: Promise<Map<string, ThemeAsset>> } | null = null
 let extensionBuildError: string | null = null
 
@@ -132,7 +139,7 @@ async function clientSourcesAt(): Promise<number> {
 async function buildAssets(): Promise<Map<string, ThemeAsset>> {
   const once = (entries: ScreenEntry[]) =>
     Bun.build({
-      entrypoints: [path.join(__dirname, 'client/main.tsx')],
+      entrypoints: [path.join(__dirname, 'client/main.tsx'), path.join(__dirname, 'client/offline/worker.ts')],
       target: 'browser',
       minify: true,
       // React's development build adds component timings to the tab's performance timeline on every refresh.

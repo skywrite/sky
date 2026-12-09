@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 
 # The web app's shell and client
@@ -273,6 +273,56 @@ The rest of the sidebar has a place on the page it belongs to:
 Search's header stays hidden until the bar's button opens it full screen; see the
 [notebook search contract](../../service/handler/search/docs/README.md).
 The note `2026-11-26-the-phone-gets-a-bar.md` tells why the drawer went.
+
+## Opening without the Mac
+
+A phone, or a second computer, opens Sky from the Mac that runs it.
+On a plane, or with the Mac asleep, nothing answers, and without a saved copy the app does not open at all.
+A service worker keeps the last shell, script, and stylesheet the Mac served, and each day as a page last read it,
+and hands them back then.
+`client/offline/worker.ts` is the worker; `savedApp.ts` beside it holds the rule.
+
+- **The app is kept.** The shell at `/` and the two files it loads.
+  Every page starts from the same shell, so that one copy stands in for any page's address, and the client routes as usual.
+  A test in `bundle_test.ts` fails when the shell loads a file the worker does not keep.
+- **The day is kept.** The Mac's last good answer to `/day` and to each `/day/<date>` a page has read.
+  The worker reads the open day once as it starts, because the page that starts it has already read its day.
+  A date this device never opened has nothing saved, and its page stays empty.
+- **The Mac's answer wins.** The script has one fixed address and is rebuilt when the client's source changes.
+  A copy handed out first would be an older app.
+  The copy stands in only when a request fails, or when the Mac stays silent.
+- **Slow is not gone.** A time limit on the request itself cannot tell a sleeping Mac from one that is rebuilding the
+  script or writing a long document.
+  The worker sends a small request beside the real one, for the manifest, and gives up only when that gets no answer
+  in three seconds.
+  An answer of any kind means the real one is worth waiting for.
+  That word is kept for five seconds, so the requests of one page load wait out a silent Mac once.
+  A request that fails outright is not remembered: the next one fails as fast, and a Mac that is back is heard at once.
+- **Only away from the Mac.** `client/offline/register.ts` starts the worker when the page's address is not one of the
+  Mac's own loopback names.
+  On the Mac the service is next door, and a saved copy there would only hide a restart behind an older app.
+- **Two places.** The app's own files stay in the browser's store for a site's pages and scripts.
+  What comes from the notebook is kept as files in the browser's private file system (OPFS), under `answers/`:
+  one file per address, `answers/day_2030-04-08.json`.
+  Writing there from a worker needs Safari 26 or later on an iPhone; on an older one no day is kept and the app
+  still opens.
+- **A saved day says so, and changes nothing.** The worker marks a day it hands back (`x-sky-saved`).
+  `client/day/dayState.ts` carries the mark as `saved`, and the day page shows "Can't reach your Mac · saved 14:40"
+  (`OutOfReachLine.tsx`) with every way to change the day turned off: ticking, adding, editing, organizing, ranking.
+  The time is the Mac's: each day answer carries `asOf`, the notebook clock when it was built, so the page does no
+  clock arithmetic of its own.
+  A day the Mac itself gave the page stays on screen when it is at least as new as the copy, and takes the mark.
+  The page hears the Mac again through the notebook-changes connection and reads the day afresh; the mark goes
+  with that answer.
+- **Nothing else yet.** The worker leaves every other request alone, so the rest of a page shows its own loading
+  or failure state until the Mac answers.
+  Changes are not held for later.
+
+The worker is a second entry of the same Bun build: a plain script with nothing exported, which is how a browser
+loads a worker by default.
+It is served at `/sw.js`, because a worker may answer only for pages at or below its own address.
+`service/handler/http-offline-open-e2e_test.ts` opens the app and Today through an address that passes, refuses,
+or swallows connections.
 
 ## Typography
 

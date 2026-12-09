@@ -182,3 +182,84 @@ test('a restart accepts its new sequence, rejects old replies, and a failed read
     state.stop()
   }
 })
+
+test('a saved day fills an empty page, marks a day already shown, and gives way once the Mac answers', async () => {
+  const reads: ReturnType<typeof Promise.withResolvers<DayData>>[] = []
+  const state = new DayState(
+    DAY,
+    () => {
+      const read = Promise.withResolvers<DayData>()
+      reads.push(read)
+      return read.promise
+    },
+    5,
+  )
+  const savedCopy = (sequence: number, asOf: string, instance = 'first-service'): DayData => ({
+    ...view(sequence, instance),
+    asOf,
+    saved: true,
+  })
+  const shown = () => {
+    const day = state.snapshot()
+    return { sequence: day?.version?.sequence, asOf: day?.asOf, saved: day?.saved ?? false }
+  }
+  state.start()
+  try {
+    await wait()
+    reads[0].resolve(savedCopy(7, '2030-04-08 09:00', 'an-earlier-service'))
+    await wait()
+    assert({
+      given: 'a page opened with the Mac out of reach',
+      should: 'show the day as last saved, marked as a copy',
+      actual: shown(),
+      expected: { sequence: 7, asOf: '2030-04-08 09:00', saved: true },
+    })
+
+    state.notice({ type: 'ready', instance: 'first-service' })
+    await wait()
+    reads[1].resolve({ ...view(1), asOf: '2030-04-08 10:00' })
+    await wait()
+    assert({
+      given: 'the Mac answering again, from a service started since',
+      should: 'show the day as the Mac has it, with no mark',
+      actual: shown(),
+      expected: { sequence: 1, asOf: '2030-04-08 10:00', saved: false },
+    })
+
+    state.applyView({ ...view(4), asOf: '2030-04-08 10:30' })
+    state.refresh()
+    await wait()
+    reads[2].resolve(savedCopy(1, '2030-04-08 10:00'))
+    await wait()
+    assert({
+      given: 'the Mac going out of reach while the page shows a newer day than the saved copy',
+      should: 'keep what the Mac last gave this page, and mark it',
+      actual: shown(),
+      expected: { sequence: 4, asOf: '2030-04-08 10:30', saved: true },
+    })
+
+    state.refresh()
+    await wait()
+    reads[3].resolve(savedCopy(1, '2030-04-08 10:00'))
+    await wait()
+    assert({
+      given: 'another read that brings the same saved copy',
+      should: 'leave the marked day as it is',
+      actual: shown(),
+      expected: { sequence: 4, asOf: '2030-04-08 10:30', saved: true },
+    })
+
+    state.notice({ type: 'resume' })
+    await wait()
+    reads[4].resolve({ ...view(5), asOf: '2030-04-08 11:00' })
+    await wait()
+    assert({
+      given: 'the Mac answering again',
+      should: 'drop the mark with the fresh day',
+      actual: shown(),
+      expected: { sequence: 5, asOf: '2030-04-08 11:00', saved: false },
+    })
+  } finally {
+    state.stop()
+  }
+})

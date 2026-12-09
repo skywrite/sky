@@ -1,7 +1,17 @@
 import type { NotebookNotice } from '../lib/notebookChanges.ts'
+import { SAVED_COPY } from '../offline/savedApp.ts'
 import type { DayData } from './day.tsx'
 
 type ReadDay = (signal: AbortSignal) => Promise<DayData>
+
+/**
+ * The day in an answer to a day read. With the Mac out of reach, the app's worker hands back the day
+ * as last saved, marked as a copy; the mark travels with the day so the page can say so.
+ */
+export async function dayFrom(response: Response): Promise<DayData> {
+  const view = (await response.json()) as DayData
+  return response.headers.has(SAVED_COPY) ? { ...view, saved: true } : view
+}
 
 /** The single saved snapshot for the shell and day page, independent of their local drafts. */
 export class DayState {
@@ -20,7 +30,7 @@ export class DayState {
     private read: ReadDay = async (signal) => {
       const response = await fetch(ymd ? `/day/${ymd}` : '/day', { signal, cache: 'no-store' })
       if (!response.ok) throw new Error(`Could not read the day (${response.status}).`)
-      return response.json() as Promise<DayData>
+      return dayFrom(response)
     },
     private delay = 150,
   ) {}
@@ -133,6 +143,16 @@ export class DayState {
 
   private accept(view: DayData): void {
     if (!this.active || (this.ymd && view.day.ymd !== this.ymd)) return
+    if (view.saved) {
+      // The Mac is out of reach. The saved day fills an empty page, or replaces an older one. A day
+      // at least as new stays on the page (a save's reply can be ahead of the copy) and takes the mark.
+      const shown = this.value
+      const newer = !shown || (view.asOf ?? '') > (shown.asOf ?? '')
+      if (!newer && shown.saved) return
+      this.value = newer ? view : { ...shown, saved: true }
+      for (const listener of this.listeners) listener()
+      return
+    }
     const previous = this.value?.version
     if (view.version) {
       if (this.instance && view.version.instance !== this.instance) return

@@ -4,6 +4,8 @@ import * as path from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { assert, test } from '#test'
 import { createTestHttpApp } from '../service/handler/httpTestHelpers.ts'
+import { WORKER_URL } from './client/offline/register.ts'
+import { SAVED, SHELL } from './client/offline/savedApp.ts'
 
 async function withApp<T>(run: (app: ReturnType<typeof createTestHttpApp>) => Promise<T>): Promise<T> {
   const testDir = await mkdtemp(path.join(os.tmpdir(), 'theme-route-'))
@@ -257,6 +259,45 @@ test('app install - the shell links a manifest that installs Sky as its own app,
       should: 'include 192 and 512 pixels',
       actual: manifest.icons.map((icon) => icon.sizes),
       expected: ['192x192', '512x512'],
+    })
+  })
+})
+
+test('offline worker - the service serves a plain script that keeps exactly what the shell loads', async () => {
+  await withApp(async (app) => {
+    const response = await app.request(`http://localhost${WORKER_URL}`)
+    const script = await response.text()
+
+    assert({
+      given: 'the address a page starts its worker from',
+      should: 'serve a script the browser checks afresh on every visit',
+      actual: {
+        status: response.status,
+        type: response.headers.get('content-type'),
+        cache: response.headers.get('cache-control'),
+      },
+      expected: { status: 200, type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+    })
+
+    assert({
+      given: 'the worker’s script',
+      should: 'be a small plain script of its own: no page code, nothing imported or exported',
+      actual: {
+        small: script.length < 20_000,
+        plain: !/(^|[;}\s])(import|export)[\s{*("']/.test(script),
+        listens: script.includes('respondWith'),
+      },
+      expected: { small: true, plain: true, listens: true },
+    })
+
+    const shell = await app.request(`http://localhost${SHELL}`)
+    const html = await shell.text()
+    const loaded = [...html.matchAll(/(?:src|href)="(\/_assets\/[^"]+)"/g)].map((match) => match[1]!)
+    assert({
+      given: 'the page the worker keeps as the shell, and the files that page loads',
+      should: 'be exactly what the worker keeps, so the saved app is whole',
+      actual: [shell.status, [SHELL, ...loaded].toSorted()],
+      expected: [200, [...SAVED].toSorted()],
     })
   })
 })
