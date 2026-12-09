@@ -47,6 +47,7 @@ import {
   type DocumentIO,
   type PersonFacts,
   type PersonOpOutcome,
+  type PersonPriorities,
   type PersonSubjectRef,
   type UnlistedPerson,
 } from '#shared/models/Person/write.ts'
@@ -63,7 +64,7 @@ import ChatDocument, {
 } from '../document/mod.ts'
 import { universeOf, verifyResumeCandidate } from '../document/resume.ts'
 import { chatStatistics } from '../document/statistics.ts'
-import { buildChatTranscript, buildPersonTranscript, CHAT_ENRICH } from '../enrich.ts'
+import { buildChatTranscript, buildPersonTranscript, CHAT_ENRICH, visibleTurnText } from '../enrich.ts'
 import { writeChatSummary } from '../summarySection.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, writeChatLog } from './logFile.ts'
@@ -116,6 +117,7 @@ export interface SaveEnricher {
     transcript: string,
     today: string,
     contextNames?: string[],
+    priorityEvidence?: string[],
   ): Promise<PersonSaveDistill | undefined>
   /**
    * Write the `## Summary` section above the conversation — not the title,
@@ -137,6 +139,7 @@ export interface SaveEnricher {
 export interface PersonSaveDistill {
   subjects: PersonSubjectRef[]
   facts: PersonFacts[]
+  priorities?: Promise<PersonPriorities[]>
   unlisted: UnlistedPerson[]
 }
 
@@ -150,9 +153,10 @@ export const corpusEnricher: SaveEnricher = {
   // Discovery + distill live in the lib (shared with meeting:new): subjects
   // resolve through the service's people index, so people/ vs people-old/
   // never reaches this side, and the user is never their own subject.
-  distillPersonFacts: (transcript, today, contextNames) =>
+  distillPersonFacts: (transcript, today, contextNames, priorityEvidence) =>
     distillPersonFactsFromText({
       text: transcript,
+      priorityEvidence,
       today,
       userLabel: userSpeakerLabel(),
       kind: CHAT_ENRICH.kind,
@@ -525,7 +529,14 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // discovery, so this catch is the whole safety net around it.
     wantPeople
       ? contextNames
-          .then((names) => enricher.distillPersonFacts!(personTranscript, endTime.plainDate.ymd, names))
+          .then((names) =>
+            enricher.distillPersonFacts!(
+              personTranscript,
+              endTime.plainDate.ymd,
+              names,
+              turns.filter((turn) => turn.role === 'user').map(visibleTurnText),
+            ),
+          )
           .catch(async (err) => {
             await logAIError({ source: 'ai:chat', stage: 'people', message: (err as Error).message })
             return undefined
@@ -606,9 +617,10 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     })
   }
   let personOutcomes: PersonOpOutcome[] | undefined
-  if (personDistill && (personDistill.facts.length > 0 || personDistill.unlisted.length > 0)) {
+  if (personDistill) {
     personOutcomes = await applyPersonFacts({
       facts: personDistill.facts,
+      priorities: personDistill.priorities,
       unlisted: personDistill.unlisted,
       subjects: personDistill.subjects,
       today: endTime.plainDate.ymd,

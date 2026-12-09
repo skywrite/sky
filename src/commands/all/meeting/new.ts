@@ -418,14 +418,16 @@ export default class MeetingNewTask extends Command {
             '',
             personTranscript,
           ].join('\n'),
+          priorityEvidence: [personTranscript],
           today: String(whenDate),
           userLabel: userSpeakerLabel(),
           kind: 'meeting transcript',
           anchors,
         })
-        if (distilled && (distilled.facts.length > 0 || distilled.unlisted.length > 0)) {
+        if (distilled) {
           const outcomes = await applyPersonFacts({
             facts: distilled.facts,
+            priorities: distilled.priorities,
             unlisted: distilled.unlisted,
             subjects: distilled.subjects,
             today: String(context.notebookNow.date),

@@ -11,6 +11,7 @@ import { createSchema, createYoga, type YogaServerInstance } from 'graphql-yoga'
 import { readTextFileSync } from '#shared/fs/mod.ts'
 import { createDomainResolvers } from '#shared/models/DomainCollection/query/resolvers/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import { recipientPriorities } from '#shared/models/Person/priorities.ts'
 import {
   MarkdownSaveConflictError,
   readMarkdownContent,
@@ -90,6 +91,7 @@ extend type Query {
 
   # Convenience single-item lookups
   person(name: String!): Person
+  recipientPriorities(recipient: String!): String
   org(name: String!): Org
   project(name: String!): Project
 
@@ -235,6 +237,8 @@ export function createResolvers(
         const results = liveDc()?.people({ where: { name } }) ?? []
         return results[0] ?? null
       },
+      recipientPriorities: (_: unknown, { recipient }: { recipient: string }) =>
+        markdownStore ? recipientPriorities(recipient, markdownStore.people.getAll()) : null,
       org: (_: unknown, { name }: { name: string }) => {
         const results = liveDc()?.orgs({ where: { name } }) ?? []
         return results[0] ?? null

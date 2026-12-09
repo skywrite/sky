@@ -51,13 +51,17 @@ export function buildPersonTranscript(
 ): string {
   return messages
     .flatMap((message) => {
-      const text = message.content.replace(/<!--[\s\S]*?-->/g, '').trim()
+      const text = visibleTurnText(message)
       if (!text) return []
       const role = message.role === 'user' ? labels.user : labels.assistant
       const when = message.when ? ` [${message.when}]` : ''
       return [`${role}${when}: ${text}`]
     })
     .join('\n\n')
+}
+
+export function visibleTurnText(message: ConversationMessage): string {
+  return message.content.replace(/<!--[\s\S]*?-->/g, '').trim()
 }
 
 /**
@@ -71,7 +75,7 @@ export function buildChatTranscript(messages: ConversationMessage[], opts: { max
   const parts: string[] = []
   for (const message of messages) {
     // HTML comments are markup plumbing (pasted content, legacy markers), not conversation.
-    const text = message.content.replace(/<!--[\s\S]*?-->/g, '').trim()
+    const text = visibleTurnText(message)
     if (!text) continue
     const cap = message.role === 'user' ? USER_TURN_CHARS : ASSISTANT_TURN_CHARS
     const label = message.role === 'user' ? 'User' : 'AI'

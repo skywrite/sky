@@ -1,6 +1,7 @@
 import { slugify } from '#lib/string/mod.ts'
 import ImmutableSet from '#shared/models/ImmutableSet/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
+import { PRIORITIES_SECTION } from '#shared/models/Person/format.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { stringify } from '#shared/yaml/mod.ts'
 import { REGEX_YM_EXACT, REGEX_YMD_EXACT } from '#universal/dates/mod.ts'
@@ -208,6 +209,8 @@ export default class PersonDocument extends Document {
 # ${name}
 
 ## Background
+
+## ${PRIORITIES_SECTION}
 `
     return markdown.trim()
   }

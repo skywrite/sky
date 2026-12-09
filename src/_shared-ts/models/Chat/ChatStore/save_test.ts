@@ -898,6 +898,7 @@ test('saveChat - person facts curate the profile, report outcomes, and land in t
   const personIO = memoryPersonIO({ [profilePath]: seededProfile })
 
   let sawTranscript: string | undefined
+  let priorityEvidence: string[] | undefined
   const report = await saveChat({
     turns: [
       msg('user', 'Earlier discussion. '.repeat(3000) + 'Alex Rivera moved to Lisbon.', '2026-01-27 09:30'),
@@ -915,8 +916,9 @@ test('saveChat - person facts curate the profile, report outcomes, and land in t
     resolveLocation: async (text) =>
       text === 'Lisbon' ? { ref: 'places/PT/Lisbon', label: 'Lisbon, Portugal' } : { reason: 'not saved' },
     enricher: stubEnricher({
-      distillPersonFacts: async (transcript) => {
+      distillPersonFacts: async (transcript, _today, _names, evidence) => {
         sawTranscript = transcript
+        priorityEvidence = evidence
         return {
           subjects: [{ name: 'Alex Rivera', path: profilePath }],
           facts: [
@@ -941,9 +943,18 @@ test('saveChat - person facts curate the profile, report outcomes, and land in t
       fact: sawTranscript?.includes('Alex Rivera moved to Lisbon.'),
       sourceTime: sawTranscript?.includes('User [2026-01-27 09:30]:'),
       assistantContext: sawTranscript?.includes('Alex Rivera confirmed the vendor timeline'),
+      humanEvidence: priorityEvidence?.some((text) => text.includes('Alex Rivera moved to Lisbon.')),
+      assistantEvidence: priorityEvidence?.some((text) => text.includes('confirmed the vendor timeline')),
       fullLength: (sawTranscript?.length ?? 0) > 48_000,
     },
-    expected: { fact: true, sourceTime: true, assistantContext: true, fullLength: true },
+    expected: {
+      fact: true,
+      sourceTime: true,
+      assistantContext: true,
+      humanEvidence: true,
+      assistantEvidence: false,
+      fullLength: true,
+    },
   })
 
   assert({

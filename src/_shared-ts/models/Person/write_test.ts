@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE } from './format.ts'
+import { MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE, PRIORITIES_SECTION } from './format.ts'
 import PersonDocument from './mod.ts'
 import {
   applyPersonFacts,
@@ -13,6 +13,7 @@ import {
   MAX_UNLISTED_PER_SAVE,
   type PersonFacts,
   type PersonOp,
+  type PersonPriorities,
   splitBodySections,
 } from './write.ts'
 
@@ -109,6 +110,59 @@ function sectionsOf(markdown: string) {
 function sectionBody(markdown: string, heading: string): string | undefined {
   return sectionsOf(markdown).sections.find((s) => s.heading === heading)?.body
 }
+
+test('Ordinary facts apply before priorities finish and retain their full operation allowance', async () => {
+  const io = memoryIO({ [PATH]: PROFILE })
+  const facts: PersonOp[] = Array.from({ length: MAX_OPS_PER_PERSON }, (_, i) => ({
+    op: 'note',
+    section: 'Info',
+    text: `Career milestone ${i + 1}.`,
+  }))
+  const { promise: firstWrite, resolve: wroteFacts } = Promise.withResolvers<void>()
+  const { promise: priorities, resolve: finishPriorities } = Promise.withResolvers<PersonPriorities[]>()
+  const write = applyPersonFacts({
+    facts: [{ name: SUBJECT.name, ops: facts }],
+    subjects: [SUBJECT],
+    priorities,
+    unlisted: [],
+    today: TODAY,
+    resolveLocation,
+    io: {
+      read: io.read.bind(io),
+      save: async (...args) => {
+        const saved = await io.save(...args)
+        wroteFacts()
+        return saved
+      },
+    },
+  })
+  await firstWrite
+  const before = io.content(PATH)
+  finishPriorities([
+    {
+      name: SUBJECT.name,
+      ops: [
+        {
+          op: 'note',
+          section: PRIORITIES_SECTION,
+          text: 'Inferred: Values predictable costs (“the renewal price matters”).',
+        },
+      ],
+    },
+  ])
+  const outcomes = await write
+  assert({
+    given: 'a full batch of ordinary updates and a separate pending priority',
+    should: 'save all ordinary facts immediately and still add the priority when it is ready',
+    actual: [
+      before.includes(`- Career milestone ${MAX_OPS_PER_PERSON}.`),
+      before.includes(PRIORITIES_SECTION),
+      outcomes.filter((outcome) => outcome.outcome === 'applied').length,
+      io.content(PATH).includes('Inferred: Values predictable costs'),
+    ],
+    expected: [true, false, MAX_OPS_PER_PERSON + 1, true],
+  })
+})
 
 const LONG_LINE = Array.from({ length: MAX_WORDS_PER_LINE + 1 }, (_, i) => `Word${i}`).join(' ')
 /** The applier quotes the first 39 characters of the offending line. */

@@ -4,13 +4,21 @@ import { fetchPeopleIndex, readServiceDocument } from '#lib/service/documents.ts
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE } from '#shared/models/Person/format.ts'
+import { withoutPriorities } from '#shared/models/Person/priorities.ts'
 import {
   findPersonSubjects,
   type PersonIndexEntry,
   type PersonSubject,
   screenUnlisted,
 } from '#shared/models/Person/subjects.ts'
-import { APPEND_SECTIONS, FILL_FIELDS, type PersonFacts, type UnlistedPerson } from '#shared/models/Person/write.ts'
+import {
+  APPEND_SECTIONS,
+  FILL_FIELDS,
+  type PersonFacts,
+  type PersonPriorities,
+  type UnlistedPerson,
+} from '#shared/models/Person/write.ts'
+import { distillPersonPriorities } from './distillPersonPriorities.ts'
 import { normalizeEntityName } from './resolve.ts'
 import { fetchEntityScores } from './scores.ts'
 
@@ -79,6 +87,7 @@ export interface PersonDistillResult {
 /** A distillation plus the subjects it saw — what an applier needs, whole. */
 export interface PersonFactsDistillation extends PersonDistillResult {
   subjects: PersonSubject[]
+  priorities: Promise<PersonPriorities[]>
 }
 
 /**
@@ -95,7 +104,15 @@ export interface PersonFactsDistillation extends PersonDistillResult {
  * user is never their own subject.
  */
 export async function distillPersonFactsFromText(
-  input: { text: string; today: string; userLabel: string; kind: string; anchors?: string[]; contextNames?: string[] },
+  input: {
+    text: string
+    priorityEvidence?: string[]
+    today: string
+    userLabel: string
+    kind: string
+    anchors?: string[]
+    contextNames?: string[]
+  },
   model: ModelChoice = OPUS,
 ): Promise<PersonFactsDistillation | undefined> {
   let index: PersonIndexEntry[] = []
@@ -115,18 +132,20 @@ export async function distillPersonFactsFromText(
   } catch {
     subjects = []
   }
-  const result = await distillPersonFacts(
-    { transcript: input.text, subjects, today: input.today, userLabel: input.userLabel, kind: input.kind },
-    model,
-  )
+  const source = { transcript: input.text, subjects, today: input.today, userLabel: input.userLabel, kind: input.kind }
+  // Start together, but let the hosts apply ordinary facts as soon as those are ready.
+  const facts = distillPersonFacts(source, model)
+  const priorities = distillPersonPriorities(source, input.priorityEvidence ?? [], model)
+  const result = await facts
   // Screen against the same index discovery ran over. Empty when the service
   // was unreachable — then nothing can be reported as existing and the lane
   // falls back to person:new hints, which is all it could ever say blind.
-  return result ? { subjects, facts: result.facts, unlisted: screenUnlisted(result.unlisted, index) } : undefined
+  if (!result && !subjects.length) return undefined
+  return { subjects, facts: result?.facts ?? [], unlisted: screenUnlisted(result?.unlisted ?? [], index), priorities }
 }
 
 function profileBlock(subject: PersonSubject): string {
-  return `<profile name="${subject.name}">\n${subject.markdown.trim()}\n</profile>`
+  return `<profile name="${subject.name}">\n${withoutPriorities(subject.markdown).trim()}\n</profile>`
 }
 
 /**

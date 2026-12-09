@@ -1,6 +1,7 @@
 import { DEFAULT_QUERY_LIMIT } from '#shared/models/DomainCollection/query/resolvers/shared.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
 import { assert, test } from '#test'
 import type { Store } from '../store.ts'
 import { createYogaInstance } from './schema.ts'
@@ -539,11 +540,11 @@ const CASES: SmokeCase[] = [
 // Test
 // =============================================================================
 
-async function runQuery(
+async function runQuery<T = Array<{ path: string }>>(
   yoga: ReturnType<typeof createYogaInstance>,
   query: string,
 ): Promise<{
-  data?: Record<string, Array<{ path: string }>>
+  data?: Record<string, T>
   errors?: Array<{ message: string }>
   extensions?: { truncations?: Array<Record<string, unknown>> }
 }> {
@@ -555,7 +556,7 @@ async function runQuery(
     }),
   )
   return (await response.json()) as {
-    data?: Record<string, Array<{ path: string }>>
+    data?: Record<string, T>
     errors?: Array<{ message: string }>
     extensions?: { truncations?: Array<Record<string, unknown>> }
   }
@@ -563,6 +564,33 @@ async function runQuery(
 
 /** A scoring store with no interactions logged yet */
 const NO_SCORES = { getPeopleWithScores: () => [] } as unknown as Store
+
+test('The writing voice can look up just the intended recipient’s priorities', async () => {
+  const profiles = await PeopleStore.build([])
+  profiles.set(
+    '/test/people/Jane-Doe.md',
+    '---\nname: [Jane Doe, JD]\nemail: jane@example.com\n---\n# Jane Doe\n\n## What This Person Cares About\n\n- Inferred: Values reliability (“show the rollback plan”).\n\n## Family\n\nA private detail.',
+  )
+  profiles.set('/test/people/Jane-Quinn.md', '---\nname: Jane Quinn\n---\n# Jane Quinn\n')
+  const yoga = createYogaInstance(NO_SCORES, { ...createMockMarkdownStore(), people: profiles } as MarkdownStore)
+  const result = await runQuery<string | null>(
+    yoga,
+    `{
+    named: recipientPriorities(recipient: "JD")
+    address: recipientPriorities(recipient: "Jane <jane@example.com>")
+    ambiguous: recipientPriorities(recipient: "Jane")
+    empty: recipientPriorities(recipient: "Jane Quinn")
+    group: recipientPriorities(recipient: "Jane Quinn, Jane <jane@example.com>")
+  }`,
+  )
+  const priority = '- Inferred: Values reliability (“show the rollback plan”).'
+  assert({
+    given: 'two people sharing a first name, one with a recorded priority and unrelated private notes',
+    should: 'return only the matched section by alias or address and abstain for an ambiguous or absent section',
+    actual: result.data,
+    expected: { named: priority, address: priority, ambiguous: null, empty: null, group: null },
+  })
+})
 
 test('service yoga executes every DomainCollection root field with the filter applied', async (t) => {
   const yoga = createYogaInstance(NO_SCORES, createMockMarkdownStore())

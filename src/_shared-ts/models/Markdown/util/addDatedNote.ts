@@ -1,30 +1,6 @@
-interface Heading {
-  line: number
-  level: number
-  text: string
-}
+import { markdownHeadings } from './headings.ts'
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/
 const DATED = /^\d{4}-\d{2}-\d{2}\b/
-
-/** ATX headings outside fenced code, by line. */
-function headings(lines: string[]): Heading[] {
-  const found: Heading[] = []
-  let fence = ''
-  lines.forEach((line, index) => {
-    const marker = line.match(FENCE)?.[1]
-    if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = ''
-    } else if (marker) {
-      fence = marker
-    } else {
-      const heading = line.match(HEADING)
-      if (heading) found.push({ line: index, level: heading[1].length, text: heading[2] ?? '' })
-    }
-  })
-  return found
-}
 
 /** The index just past the last non-blank line in `lines[from..to)`. */
 function afterContent(lines: string[], from: number, to: number): number {
@@ -52,7 +28,7 @@ export default function addDatedNote(markdown: string, date: string, text: strin
   const note = text.trim()
   if (!note) return markdown
   const lines = markdown.split('\n')
-  const all = headings(lines)
+  const all = markdownHeadings(lines)
   const notes = all.find((heading) => heading.level === 2 && /^notes:?$/i.test(heading.text))
   if (!notes) return insert(lines, afterContent(lines, 0, lines.length), ['## Notes', '', `### ${date}`, '', note])
 

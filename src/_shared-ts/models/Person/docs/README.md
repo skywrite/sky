@@ -1,14 +1,14 @@
 ---
 created: 2026-08-29
-updated: 2026-11-30
+updated: 2026-12-08
 ---
 
 # Person profiles — what the AI may write, and how it must read
 
 `people/<year>/<xx>/<Name>.md` is the notebook's CRM. Every profile is
-hand-authored space. After an `ai:chat` save and after `meeting:new`, a
-distiller reads the finished text against the profiles of the people it
-discussed and proposes ops. This module applies them. Nothing else writes
+hand-authored space. On an `ai:chat` save or a transcript-backed `meeting:new`,
+separate model calls read the finished text for ordinary facts and priorities.
+This module applies the proposed edits. Nothing else writes
 to a profile from the AI side.
 
 Pieces:
@@ -18,6 +18,7 @@ Pieces:
 - `subjects.ts` — which profiles ride the prompt (name matching, namesakes).
 - `lib/notebook/enrich/distillPersonFacts.ts` — the schema and the prompt.
   It asks; it never writes.
+- `lib/notebook/enrich/distillPersonPriorities.ts` extracts stated and inferred priorities and verifies their quotes.
 
 ## Model and source evidence
 
@@ -40,8 +41,7 @@ The prompt accepts new chat facts only from user statements, corrections,
 or explicit confirmations. Assistant replies are reading context, not
 evidence. Meeting opinions and secondhand reports keep their attribution;
 possibilities and proposed handoffs never become established facts. Source
-dates and qualifications survive. The model compares meaning across the
-whole profile before adding anything.
+dates and qualifications survive. The fact extractor checks the ordinary profile sections for an existing fact.
 
 These are extraction instructions, not semantic guarantees in the writer.
 The writer enforces structure, caps, quoted replacements, exact dedupe, and
@@ -58,6 +58,7 @@ Frontmatter, then `# Name`, then `##` sections.
 | `## Background` | hand + AI | Append a bullet. Replace one quoted line. |
 | `## Family` | hand + AI | Same. |
 | `## Info` | hand + AI | Same. |
+| `## What This Person Cares About` | hand + AI | Append or correct a stated or inferred priority, with a short quotation of its evidence. |
 | `## Notes` | hand | Nothing. The People page files notes here under a `### YYYY-MM-DD` heading per day, newest day first. |
 | Lead prose under `# Name`, `###` sub-sections, dated or one-off sections | hand | Nothing. Passes through verbatim. |
 | `location`, `title`, `org` | hand + AI | Fill when empty. Never overwrite. A location is written only as a saved place's reference; one that names no saved place is skipped. |
@@ -65,6 +66,16 @@ Frontmatter, then `# Name`, then `##` sections.
 | `email:`, `phone:` | hand | Nothing. A value, a list, or `personal:` and `business:` lines holding either. Captures match a sender's address or number against them, so a message from that number is filed under this record's name on every network (`lib/beeper/senders.ts`). |
 | `name:` list | hand + AI | Move a name to index 0 on explicit "goes by" evidence. Drop nothing. |
 | `updated:` | AI | Stamped with today when any op applies. |
+
+New person files include the priorities heading.
+An older file gains it when a meeting or saved chat first supplies evidence of a priority.
+For example, repeated questions about rolling back a launch can suggest that recoverability matters to someone.
+Sky marks that reading **Inferred**. A later explicit confirmation can replace it with a **Stated** entry.
+Both carry a short quotation checked against the user's chat turns or the corrected meeting transcript.
+
+Priorities use a separate model call and a separate allowance for edits.
+The ordinary fact extractor receives its usual profile sections with the priorities section omitted.
+It can still record a career change or a standing preference from the same passage and apply it before priorities finish.
 
 ## The format law
 
@@ -78,12 +89,13 @@ the prompt:
 - One fact per line, written as a bullet.
 - At most `MAX_WORDS_PER_LINE` (15) words per line. Counted on whitespace.
 - `## Overview` holds at most `MAX_OVERVIEW_LINES` (6) lines.
-- Model text is normalized before the cap check (`toFactLines`). Heading
+- Ordinary facts are normalized before the cap check (`toFactLines`). Heading
   lines drop. A line that is only a section name drops (a heading echo).
   List markers strip. Each line splits on `; ` and on sentence ends.
   Abbreviations do not split: `Dr.`, `St.`, `Jan.`, `U.S.`, `e.g.`, single
   initials. Splitting never rewords, with one exception: a cut piece that
   starts with two lowercase letters gets a capital (`iPhone` stays).
+- A priority keeps its label, interpretation and supporting quote together on one line under the same word cap.
 - A line over the cap is refused, never trimmed. For an Overview the whole
   op is refused and the current Overview stays. For a note or a replace,
   that op is refused.
@@ -151,8 +163,8 @@ every op skips writes nothing.
 
 ## Caps and conflicts
 
-- 8 people per save, 10 ops per person, 6 unlisted lines (the excess folds
-  into one line). Past a cap, ops skip visibly. The per-person cap sits
+- Each pass allows 8 people per save and 10 ops per person. The fact pass also allows
+  6 unlisted lines (the excess folds into one line). Past a cap, ops skip visibly. The per-person cap sits
   above a rich conversation's honest count: overview, three field fills,
   two replaces, a note, a rename is eight.
 - Writes go through the service (`DocumentIO`), version-checked. Discovery

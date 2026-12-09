@@ -30,8 +30,18 @@
  * renders (the 👤 lines) and the transcript's context log records.
  */
 
+import { markdownHeadings } from '#shared/models/Markdown/util/headings.ts'
 import { normalizeName } from '#shared/models/Store/normalize.ts'
-import { bullet, isBullet, lineKey, MAX_OVERVIEW_LINES, MAX_WORDS_PER_LINE, overCap, toFactLines } from './format.ts'
+import {
+  bullet,
+  isBullet,
+  lineKey,
+  MAX_OVERVIEW_LINES,
+  MAX_WORDS_PER_LINE,
+  overCap,
+  PRIORITIES_SECTION,
+  toFactLines,
+} from './format.ts'
 import PersonDocument from './mod.ts'
 
 // -----------------------------------------------------------------------------
@@ -68,7 +78,7 @@ export interface DocumentIO {
 
 /** Sections that accept appended and replaced lines. ## Overview is rewritten, never appended. */
 export const APPEND_SECTIONS = ['Background', 'Family', 'Info'] as const
-export type AppendSection = (typeof APPEND_SECTIONS)[number]
+export type AppendSection = (typeof APPEND_SECTIONS)[number] | typeof PRIORITIES_SECTION
 
 /** Frontmatter fields the distiller may fill — when empty, never over a value. */
 export const FILL_FIELDS = ['location', 'title', 'org'] as const
@@ -93,6 +103,10 @@ export interface PersonFacts {
   /** The profile's canonical name, exactly as the subject list gave it */
   name: string
   ops: PersonOp[]
+}
+
+export interface PersonPriorities extends PersonFacts {
+  ops: (Extract<PersonOp, { op: 'note' | 'replace' }> & { section: typeof PRIORITIES_SECTION })[]
 }
 
 /** A person materially discussed who has no profile — surfaced, never written. */
@@ -172,29 +186,23 @@ export interface SplitBody {
 }
 
 /** Exactly h2 — ### subsections stay inside their parent section's body. */
-const H2 = /^##(?!#)\s*(.*?)\s*$/
+const H2 = /^(##)(?!#)\s*(.*?)\s*$/
 /** h3 and deeper, inside a section body. */
 const SUBHEADING = /^\s*#{3,}\s/
 
 export function splitBodySections(body: string): SplitBody {
-  const preambleLines: string[] = []
-  const sections: BodySection[] = []
-  let current: { heading: string; lines: string[] } | null = null
-
-  for (const line of body.split('\n')) {
-    const match = line.match(H2)
-    if (match) {
-      if (current) sections.push({ heading: current.heading, body: current.lines.join('\n').trim() })
-      current = { heading: match[1], lines: [] }
-    } else if (current) {
-      current.lines.push(line)
-    } else {
-      preambleLines.push(line)
-    }
+  const lines = body.split('\n')
+  const headings = markdownHeadings(lines, H2)
+  return {
+    preamble: lines.slice(0, headings[0]?.line).join('\n').trimEnd(),
+    sections: headings.map((heading, i) => ({
+      heading: heading.text,
+      body: lines
+        .slice(heading.line + 1, headings[i + 1]?.line)
+        .join('\n')
+        .trim(),
+    })),
   }
-  if (current) sections.push({ heading: current.heading, body: current.lines.join('\n').trim() })
-
-  return { preamble: preambleLines.join('\n').trimEnd(), sections }
 }
 
 /** Blank-line spacing is normalized; content passes through verbatim. */
@@ -347,6 +355,8 @@ export type LocationResolution = { ref: string; label: string } | { reason: stri
 
 export interface ApplyPersonFactsInput {
   facts: PersonFacts[]
+  /** Independent updates to the priorities section, applied after the ordinary facts with their own allowance. */
+  priorities?: Promise<PersonPriorities[]>
   unlisted: UnlistedPerson[]
   /** The subjects the distiller saw — the only names that resolve to files */
   subjects: PersonSubjectRef[]
@@ -367,12 +377,12 @@ export interface ApplyPersonFactsInput {
  * failure, over a cap — returns a skipped outcome instead, so one bad op
  * never costs the rest or the save itself.
  */
-export async function applyPersonFacts(input: ApplyPersonFactsInput): Promise<PersonOpOutcome[]> {
+async function applyProfileBatch(input: ApplyPersonFactsInput, batch: PersonFacts[]): Promise<PersonOpOutcome[]> {
   const outcomes: PersonOpOutcome[] = []
   const subjectsByName = new Map(input.subjects.map((s) => [normalizeName(s.name), s]))
 
   let people = 0
-  for (const facts of input.facts) {
+  for (const facts of batch) {
     if (facts.ops.length === 0) continue
 
     // A name outside the subject list has no file to edit — surfaced as the
@@ -403,7 +413,11 @@ export async function applyPersonFacts(input: ApplyPersonFactsInput): Promise<Pe
 
     outcomes.push(...(await applyToPerson(subject, facts.ops, input.today, input.io, input.resolveLocation)))
   }
+  return outcomes
+}
 
+export async function applyPersonFacts(input: ApplyPersonFactsInput): Promise<PersonOpOutcome[]> {
+  const outcomes = await applyProfileBatch(input, input.facts)
   for (const u of input.unlisted.slice(0, MAX_UNLISTED_PER_SAVE)) {
     outcomes.push({
       op: 'unknown',
@@ -424,6 +438,8 @@ export async function applyPersonFacts(input: ApplyPersonFactsInput): Promise<Pe
     })
   }
 
+  const priorities = await input.priorities
+  if (priorities?.length) outcomes.push(...(await applyProfileBatch(input, priorities)))
   return outcomes
 }
 
@@ -561,12 +577,12 @@ function applyOp(
     case 'note': {
       // A note that chained two facts lands as two bullets; each dedupes
       // on its own against every line already in the section.
-      const lines = toFactLines(op.text)
+      const lines = sectionFactLines(op.section, op.text)
       if (lines.length === 0) return skipped(opGist(op), 'empty note')
       const long = overCap(lines)
       if (long) return skipped(opGist(op), overCapReason(long))
       const section = findSection(split, op.section)
-      const fresh = section ? lines.filter((line) => !sectionHasLine(section.body, line)) : lines
+      const fresh = section ? lines.filter((line) => !sectionHasLine(section, line)) : lines
       if (fresh.length === 0) return skipped(`${opGist(op)} (${op.section})`, 'already noted')
       if (section) section.body = appendLines(section.body, fresh)
       else split.sections.push({ heading: op.section, body: fresh.map(bullet).join('\n') })
@@ -577,7 +593,7 @@ function applyOp(
       // No match, no write: the quote must equal a whole existing line
       // (marker, case, and terminal period aside). Headings are never a
       // target — a sub-heading swapped for a bullet would delete structure.
-      const lines = toFactLines(op.text)
+      const lines = sectionFactLines(op.section, op.text)
       if (lines.length === 0) return skipped(opGist(op), 'empty replacement')
       const long = overCap(lines)
       if (long) return skipped(opGist(op), overCapReason(long))
@@ -630,6 +646,13 @@ function applyOp(
   }
 }
 
+function sectionFactLines(section: AppendSection, text: string): string[] {
+  if (section !== PRIORITIES_SECTION) return toFactLines(text)
+  // The label and its supporting quotation are one entry, including punctuation inside the quote.
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line ? [line] : []
+}
+
 function overCapReason(line: string): string {
   return `over ${MAX_WORDS_PER_LINE} words: "${truncate(line, 40)}"`
 }
@@ -653,9 +676,15 @@ function appendLines(body: string, lines: string[]): string {
   return [...head, ...tail].join('\n')
 }
 
-function sectionHasLine(body: string, text: string): boolean {
-  const key = lineKey(text)
-  return body.split('\n').some((line) => lineKey(line) === key)
+function sectionHasLine(section: BodySection, text: string): boolean {
+  // A different supporting quote can substantiate the same priority. A change in certainty uses a quoted replacement.
+  const priority = section.heading.toLowerCase() === PRIORITIES_SECTION.toLowerCase()
+  const key = (line: string) => {
+    const normalized = lineKey(line)
+    return priority ? (normalized.match(/^(?:inferred|stated): (.+?) \(“.+”\)$/)?.[1] ?? normalized) : normalized
+  }
+  const wanted = key(text)
+  return section.body.split('\n').some((line) => key(line) === wanted)
 }
 
 function hasValue(value: unknown): boolean {

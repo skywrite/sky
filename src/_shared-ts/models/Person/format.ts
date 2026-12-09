@@ -12,6 +12,8 @@ export const MAX_WORDS_PER_LINE = 15
 /** Lines an Overview may hold: the whole "who is this" at a glance. */
 export const MAX_OVERVIEW_LINES = 6
 
+export const PRIORITIES_SECTION = 'What This Person Cares About'
+
 /** A line that is only a section name is a heading echo, never a fact. */
 const SECTION_NAMES = new Set(['overview', 'background', 'family', 'info'])
 
