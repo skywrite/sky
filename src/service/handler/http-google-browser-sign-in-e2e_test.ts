@@ -1,5 +1,5 @@
 import { typeComment } from '#commands/all/google/agent/lib/browserComments.ts'
-import { insertSuggestedText } from '#commands/all/google/agent/lib/browserSuggestions.ts'
+import { insertSuggestedText, suggestedTextHtml } from '#commands/all/google/agent/lib/browserSuggestions.ts'
 import { calendarBrowserSignedIn, signInGoogleBrowserContext } from '#lib/google/browserSignIn.ts'
 import { assert, test } from '#test'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
@@ -78,7 +78,7 @@ test(
 
 test(
   {
-    name: 'Suggested Google Doc text insertion reaches nested editor iframes and fallback inputs without touching system clipboard',
+    name: 'Suggested Google Doc text reaches the nested editor iframe as one paste without touching system clipboard',
     timeout: 30000,
   },
   async (t) => {
@@ -91,19 +91,21 @@ test(
           <html>
             <body>
               <iframe id="docs-target" class="docs-texteventtarget-iframe"></iframe>
-              <textarea id="plain"></textarea>
               <div id="comment-box" class="docos-input-textarea" contenteditable="true" aria-label="Comment"></div>
               <script>
-                window.pastedIntoIframe = null;
+                window.pastes = [];
                 window.submittedComment = null;
                 const frame = document.getElementById('docs-target');
                 frame.contentDocument.open();
                 frame.contentDocument.write('<div id="ed" contenteditable="true"></div>');
                 frame.contentDocument.close();
                 const ed = frame.contentDocument.getElementById('ed');
+                // Docs can take a paste without preventDefault; the listener here does the same.
                 ed.addEventListener('paste', (event) => {
-                  event.preventDefault();
-                  window.pastedIntoIframe = event.clipboardData.getData('text/plain');
+                  window.pastes.push({
+                    plain: event.clipboardData.getData('text/plain'),
+                    html: event.clipboardData.getData('text/html'),
+                  });
                 });
                 const commentBox = document.getElementById('comment-box');
                 document.addEventListener('keydown', (event) => {
@@ -123,14 +125,21 @@ test(
           </html>
         `)
 
-        await insertSuggestedText(page, "consectetur tem'por -- elit")
-        const pastedIntoIframe = await page.evaluate(
-          () => (window as unknown as { pastedIntoIframe: string | null }).pastedIntoIframe,
-        )
+        const suggested = " consectetur tem'por -- <elit> "
+        await insertSuggestedText(page, suggested)
+        const editor = await page.evaluate(() => {
+          const pastes = (window as unknown as { pastes: { plain: string; html: string }[] }).pastes
+          const frame = document.getElementById('docs-target') as HTMLIFrameElement
+          const parsed = new DOMParser().parseFromString(pastes[0]?.html ?? '', 'text/html')
+          return {
+            pastes,
+            htmlReadsAs: (parsed.body.textContent ?? '').replaceAll('\u00a0', ' '),
+            typedAfterPaste: frame.contentDocument?.getElementById('ed')?.textContent ?? '',
+          }
+        })
 
-        await page.locator('#plain').focus()
-        await insertSuggestedText(page, "fallback 'verbatim' -- text")
-        const plainValue = await page.locator('#plain').inputValue()
+        // The mock's comment shortcut listens on the top document; leave the editor iframe first.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
         await typeComment(
           page,
@@ -142,12 +151,16 @@ test(
 
         assert({
           given:
-            'a focused Docs-style hidden iframe paste listener, a plain textarea, and a contenteditable comment box in Chromium',
-          should: 'deliver verbatim text and preserve blank-line comment spacing without touching navigator.clipboard',
-          actual: { pastedIntoIframe, plainValue, submittedComment },
+            'a focused Docs-style hidden iframe whose paste listener does not preventDefault, and a contenteditable comment box in Chromium',
+          should:
+            'paste the verbatim text once, type nothing on top of it, and preserve blank-line comment spacing without touching navigator.clipboard',
+          actual: { editor, submittedComment },
           expected: {
-            pastedIntoIframe: "consectetur tem'por -- elit",
-            plainValue: "fallback 'verbatim' -- text",
+            editor: {
+              pastes: [{ plain: suggested, html: suggestedTextHtml(suggested) }],
+              htmlReadsAs: suggested,
+              typedAfterPaste: '',
+            },
             submittedComment:
               '*Make the desired outcome clearer*\n\n- Seek a material reduction.\n- Keep thresholds internal.',
           },

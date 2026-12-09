@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-12-06
+updated: 2026-12-09
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -118,6 +118,20 @@ flows** across a mission (`retainGoogleBrowser` folds it when the mission ends,
 with a 60s idle bound as backup), avoiding per-comment connection churn.
 Editor URLs carry `authuser` for the mission's resolved Google account, and
 suggested edits insert text without touching the system clipboard.
+
+## A suggested edit is one paste, read back
+
+`suggest_doc_edit` selects the text it replaces and hands the editor the new text in a single paste event.
+The paste carries the text as plain text and as HTML; Docs takes the HTML, which keeps spacing, line breaks and
+the formatting around the caret.
+Nothing is typed after the paste: Docs applies a paste whether or not it calls `preventDefault`, and text entered
+on top of one corrupts the edit.
+
+The flow cannot see what it typed.
+The tool reads the new pending suggestion back from the API and compares the text it deletes and inserts with
+what was asked.
+A suggestion that landed differently is returned as an error that quotes both, never as `suggested: true`
+([2026-12-09](2026-12-09-a-suggested-edit-is-one-paste.md)).
 
 ## Reading long files
 

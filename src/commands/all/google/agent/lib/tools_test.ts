@@ -64,7 +64,11 @@ function uploadedWorkbookApi(twinExists: boolean): (url: URL) => Response {
   }
 }
 
-async function agentToolsOver(api: (url: URL) => Response, calls: DriveCall[]) {
+async function agentToolsOver(
+  api: (url: URL) => Response,
+  calls: DriveCall[],
+  browser: Pick<Parameters<typeof createAgentTools>[0], 'suggestEdit'> = {},
+) {
   const secrets = new TestSecretsProvider()
   await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: 'rt', accessToken: 'at', scopes: [] })
   const fetchFn = (async (url: unknown, init?: RequestInit) => {
@@ -94,6 +98,7 @@ async function agentToolsOver(api: (url: URL) => Response, calls: DriveCall[]) {
     critiquePrompt: '',
     deckCritiquePrompt: '',
     docCritiquePrompt: '',
+    ...browser,
   })
   return { tools, log, state }
 }
@@ -562,6 +567,99 @@ test('restyle_doc - a bad spec is refused before anything is read or written', a
       namesRole: result.includes('tableHeader'),
       calls: calls.length,
     },
+  })
+})
+
+// ── suggest_doc_edit answers with what landed ───────────────────────────
+
+interface LandedSuggestion {
+  deletes: string
+  inserts: string
+}
+
+/** A one-paragraph doc; once the editor flow has run, `landed` is the pending suggestion it left. */
+function suggestedDocApi(landed: () => LandedSuggestion | null): (url: URL) => Response {
+  return (url) => {
+    if (url.hostname !== 'docs.googleapis.com') {
+      return Response.json({ id: 'atlas', name: 'Atlas plan', mimeType: WORKSPACE_MIME.doc })
+    }
+    const suggestion = landed()
+    const elements = suggestion
+      ? [
+          { textRun: { content: 'The falcon rests beside the ' } },
+          { textRun: { content: suggestion.deletes, suggestedDeletionIds: ['suggest.new'] } },
+          { textRun: { content: suggestion.inserts, suggestedInsertionIds: ['suggest.new'] } },
+          { textRun: { content: ' harbor.\n' } },
+        ]
+      : [{ textRun: { content: 'The falcon rests beside the quiet harbor.\n' } }]
+    return Response.json({
+      tabs: [
+        {
+          tabProperties: { tabId: 't.0', title: 'Plan' },
+          documentTab: { body: { content: [{ paragraph: { elements } }] } },
+        },
+      ],
+    })
+  }
+}
+
+async function suggestOver(editorLeaves: LandedSuggestion) {
+  let landed: LandedSuggestion | null = null
+  const flows: unknown[] = []
+  const { tools, log, state } = await agentToolsOver(
+    suggestedDocApi(() => landed),
+    [],
+    {
+      suggestEdit: async (options) => {
+        flows.push(options)
+        landed = editorLeaves
+      },
+    },
+  )
+  const result = await tools.suggest_doc_edit.execute({
+    fileId: 'atlas',
+    searchText: 'the quiet harbor',
+    replacement: 'the calm harbor',
+  })
+  return { result, flows, lastLog: log.at(-1), touched: state.files.map((file) => `${file.action} ${file.title}`) }
+}
+
+test('suggest_doc_edit - a suggestion that landed as written is confirmed', async () => {
+  assert({
+    given: 'an editor that struck the old word and inserted the new one',
+    should: 'run one flow on the first occurrence as the mission account and confirm the suggestion',
+    expected: {
+      result: { suggested: true },
+      flows: [
+        {
+          documentId: 'atlas',
+          searchText: 'the quiet harbor',
+          replacement: 'the calm harbor',
+          occurrence: 1,
+          tabId: undefined,
+          account: 'jane@example.com',
+        },
+      ],
+      lastLog: 'Suggested an edit on "Atlas plan" (text "the quiet harbor")',
+      touched: ['updated Atlas plan'],
+    },
+    actual: await suggestOver({ deletes: 'quiet', inserts: 'calm' }),
+  })
+})
+
+test('suggest_doc_edit - a suggestion that landed wrong is an error, never "suggested"', async () => {
+  const { result, lastLog, touched } = await suggestOver({ deletes: 'quiet', inserts: ' ' })
+
+  assert({
+    given: 'an editor that struck the old word and inserted a lone space in its place',
+    should: 'say what is now pending and what was asked, stop further suggestions, and keep the file as touched',
+    expected: {
+      result:
+        'Error: the suggested edit did not land as written — the new pending suggestion deletes "quiet" and inserts " "; it should delete "quiet" and insert "calm". It is pending in the document as it landed. Do not re-issue it and make no further suggested edits in this document; name this suggestion in your report so the owner can reject it, and leave the remaining changes as anchored comments.',
+      lastLog: 'A suggested edit on "Atlas plan" landed wrong (text "the quiet harbor")',
+      touched: ['updated Atlas plan'],
+    },
+    actual: { result, lastLog, touched },
   })
 })
 

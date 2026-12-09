@@ -67,7 +67,7 @@ import {
   normalizeCommentText,
   plainCommentNeedle,
 } from './browserComments.ts'
-import { suggestDocsEdit } from './browserSuggestions.ts'
+import { suggestDocsEdit, suggestionAsListed, wrongSuggestion } from './browserSuggestions.ts'
 import { applyCreationStyle } from './createDocStyle.ts'
 import { DocumentCopies } from './documentCopies.ts'
 import {
@@ -198,10 +198,13 @@ export function createAgentTools(deps: {
   /** Vision reviewer instructions for inspect_doc_visually (PDF page review). */
   docCritiquePrompt: string
   snapshots?: DocSnapshotStore
+  /** The editor flow behind suggest_doc_edit; tests stand in for the browser. */
+  suggestEdit?: typeof suggestDocsEdit
 }) {
   const { client, log, state, missionModel, critiquePrompt, deckCritiquePrompt, docCritiquePrompt } = deps
 
   const snapshots = deps.snapshots ?? docSnapshots
+  const suggestEdit = deps.suggestEdit ?? suggestDocsEdit
   const docRevisions = new Map<string, { file: DriveFile; revisionId?: string }>()
   // A deck's styles and images are written once; later compose_slides calls on it reuse them.
   const deckLooks = new Map<string, { styles: Record<string, StyleSpec>; images: Record<string, string> }>()
@@ -1318,7 +1321,7 @@ export function createAgentTools(deps: {
           }
           const before = new Set(await listDocSuggestionIds(client, fileId))
           finishWrite = state.documentCopies.beginWrite(fileId)
-          await suggestDocsEdit({
+          await suggestEdit({
             documentId: fileId,
             searchText,
             replacement,
@@ -1327,17 +1330,23 @@ export function createAgentTools(deps: {
             account: client.email,
           })
           // The UI flow is blind; the API is the witness — a landed suggestion
-          // brings new pending-suggestion ids.
-          const found = (await listDocSuggestionIds(client, fileId)).some((id) => !before.has(id))
+          // is a new pending id that strikes and adds exactly what was asked.
+          const appeared = (await listDocSuggestions(client, fileId)).filter((s) => !before.has(s.id))
           track(state, 'updated', file)
+          const wrong = wrongSuggestion(suggestionAsListed(searchText, replacement), appeared)
+          if (wrong) {
+            log(`A suggested edit on "${file.name}" landed wrong (text "${searchText.slice(0, 40)}")`)
+            return `Error: the suggested edit did not land as written — ${wrong}. It is pending in the document as it landed. Do not re-issue it and make no further suggested edits in this document; name this suggestion in your report so the owner can reject it, and leave the remaining changes as anchored comments.`
+          }
           log(`Suggested an edit on "${file.name}" (text "${searchText.slice(0, 40)}")`)
-          const result: Record<string, unknown> = found
-            ? { suggested: true }
-            : {
-                suggested: true,
-                warning:
-                  'submitted, but no new pending suggestion is visible via the API yet — verify before relying on it',
-              }
+          const result: Record<string, unknown> =
+            appeared.length > 0
+              ? { suggested: true }
+              : {
+                  suggested: true,
+                  warning:
+                    'submitted, but no new pending suggestion is visible via the API yet — verify before relying on it',
+                }
           if (occurrences > 1) result.note = `searchText occurs ${occurrences} times — occurrence ${target} was edited`
           return result
         } catch (err) {

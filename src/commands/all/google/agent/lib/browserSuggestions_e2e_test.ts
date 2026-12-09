@@ -6,7 +6,7 @@ import { resolveGoogleClient } from '../../lib/resolveClient.ts'
 import { suggestDocsEdit } from './browserSuggestions.ts'
 
 // Live end-to-end proof of the suggest chain: creates a real throwaway Doc in
-// the account's Drive, types two suggestions through the automation browser
+// the account's Drive, types three suggestions through the automation browser
 // (concurrently, to exercise the profile queue), reads them back via the Docs
 // API, and deletes the doc — pass or fail. The e2e filename keeps it out of
 // CI and every dev:test:* script; opt in explicitly:
@@ -61,19 +61,26 @@ test(
           occurrence: 2,
           account: client.email,
         }),
+        suggestDocsEdit({
+          documentId: doc.id,
+          searchText: 'the quiet harbor',
+          // Text added after a word opens with a space — the one Docs drops from a paste that does not guard it.
+          replacement: 'the quiet harbor at dusk',
+          account: client.email,
+        }),
       ])
 
       // The Docs API can lag the editor by a moment — poll briefly.
       let suggestions = await listDocSuggestions(client, doc.id)
-      for (let i = 0; i < 3 && suggestions.length < 2; i++) {
+      for (let i = 0; i < 3 && suggestions.length < 3; i++) {
         await new Promise((resolve) => setTimeout(resolve, 2000))
         suggestions = await listDocSuggestions(client, doc.id)
       }
 
       assert({
-        given: 'two concurrent suggest flows on one doc',
-        should: 'land exactly two pending suggestions',
-        expected: 2,
+        given: 'three concurrent suggest flows on one doc',
+        should: 'land exactly three pending suggestions',
+        expected: 3,
         actual: suggestions.length,
       })
 
@@ -99,6 +106,14 @@ test(
           inserts: insertion.inserts,
           afterFirstSentence: insertion.context.includes('quiet'),
         },
+      })
+
+      const appended = suggestions.find((s) => s.inserts.includes('at dusk'))
+      assert({
+        given: 'text appended after a word',
+        should: 'insert it with its opening space and delete nothing',
+        expected: { deletes: '', inserts: ' at dusk' },
+        actual: appended && { deletes: appended.deletes, inserts: appended.inserts },
       })
     } finally {
       await deleteFile(client, doc.id)

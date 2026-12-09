@@ -6,8 +6,9 @@ import { selectDocMatch } from './findBar.ts'
 // Real suggested edits (tracked changes), which the Docs API cannot create —
 // batchUpdate always applies edits directly, and Suggesting mode exists only
 // in the editor UI: drive the actual editor instead, exactly like anchored
-// comments. Success is verified API-side by the caller (documents.get lists
-// pending suggestion ids — listDocSuggestionIds).
+// comments. The flow cannot see what it typed, so the caller reads the pending
+// suggestions back from the API (listDocSuggestions) and compares what landed
+// with suggestionAsListed.
 
 /**
  * A suggested edit as the keyboard makes it: from the start of the found
@@ -43,35 +44,99 @@ export function editWindow(searchText: string, replacement: string): EditWindow 
   }
 }
 
+/** A pending suggestion as the Docs API lists it: the text it strikes out and the text it adds. */
+export interface ListedSuggestion {
+  deletes: string
+  inserts: string
+}
+
+/** What a suggestion typed through its edit window reads as once it is pending. */
+export function suggestionAsListed(searchText: string, replacement: string): ListedSuggestion {
+  const window = editWindow(searchText, replacement)
+  return {
+    deletes: searchText.slice(window.caretAdvance, window.caretAdvance + window.selectCount),
+    inserts: window.typeText,
+  }
+}
+
+/** Text quoted for a tool message: whole when short, both ends when long. */
+function quoted(text: string): string {
+  if (text.length <= 160) return JSON.stringify(text)
+  return `${JSON.stringify(`${text.slice(0, 100)}…${text.slice(-40)}`)} (${text.length} characters)`
+}
+
+/** Docs turns a pasted non-breaking space into an ordinary one, so the two read the same in inserted text. */
+function plainSpaces(text: string): string {
+  return text.replaceAll(' ', ' ')
+}
+
 /**
- * Insert replacement text without touching the system clipboard (connected
- * Brave shares the person's macOS pasteboard, and the extension relay rejects
- * browser-level clipboard permission grants) and without per-character
- * keystrokes (which trigger smart-quote/dash autocorrect). Dispatch an
- * in-memory paste event to the active editor target (Docs listens on its
- * hidden text-event iframe and calls preventDefault); when the page does not
- * handle synthetic paste, commit the string directly via CDP insertText.
+ * Judge a suggest flow by the pending suggestions that appeared during it.
+ * Null when one of them is the one asked for, and when none appeared (the
+ * caller reports that separately). Otherwise the editor recorded something
+ * else, and this says what: that suggestion is now pending in a real
+ * document, where accepting it would corrupt the text.
+ */
+export function wrongSuggestion(asked: ListedSuggestion, appeared: ListedSuggestion[]): string | null {
+  if (appeared.length === 0) return null
+  const wanted = plainSpaces(asked.inserts)
+  if (appeared.some((s) => s.deletes === asked.deletes && plainSpaces(s.inserts) === wanted)) return null
+  const landed = appeared
+    .map((s) => `deletes ${quoted(s.deletes)} and inserts ${quoted(s.inserts)}`)
+    .join(', and another ')
+  return `the new pending suggestion ${landed}; it should delete ${quoted(asked.deletes)} and insert ${quoted(asked.inserts)}`
+}
+
+/**
+ * The HTML half of a pasted suggestion: the text alone, in a span whose only
+ * style is white-space: pre-wrap. Docs then keeps tabs, line breaks and runs
+ * of spaces, and gives the text the formatting around the caret. It still
+ * drops one ordinary space that opens a line or sits right before a line
+ * break; a non-breaking space there lands as an ordinary one — the same guard
+ * browsers put on an edge space they copy.
+ */
+export function suggestedTextHtml(text: string): string {
+  const lines = text.split('\n')
+  const html = lines.map((line, index) => {
+    let escaped = line.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)
+    if (escaped.startsWith(' ')) escaped = `&nbsp;${escaped.slice(1)}`
+    if (index < lines.length - 1 && escaped.endsWith(' ')) escaped = `${escaped.slice(0, -1)}&nbsp;`
+    return escaped
+  })
+  return `<meta charset="utf-8"><span style="white-space:pre-wrap;">${html.join('<br>')}</span>`
+}
+
+/**
+ * Enter replacement text as one paste event handed to the focused editor
+ * target (Docs listens on its hidden text-event iframe). No system clipboard:
+ * connected Brave shares the person's macOS pasteboard. No per-character
+ * keystrokes: they trigger smart-quote/dash autocorrect.
+ *
+ * The paste carries the text as plain text and as HTML. Docs takes the HTML,
+ * which lands exactly; a plain-only paste loses a space at either end.
+ *
+ * Nothing types after the paste, whatever the event reports. Docs applies a
+ * paste it did not preventDefault as well, and text entered on top of one
+ * turns the whole edit into a single space. Only the API read-back knows what
+ * landed (docs/2026-12-09-a-suggested-edit-is-one-paste.md).
  */
 export async function insertSuggestedText(page: Page, text: string): Promise<void> {
-  const pasted = await page
-    .evaluate((value) => {
+  await page.evaluate(
+    ({ plain, html }) => {
       let doc: Document = document
       while (doc.activeElement?.tagName === 'IFRAME') {
         const inner = (doc.activeElement as HTMLIFrameElement).contentDocument
         if (!inner) break
         doc = inner
       }
-      const target = doc.activeElement ?? doc.body
-      if (!target) return false
       const clipboardData = new DataTransfer()
-      clipboardData.setData('text/plain', value)
-      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData })
-      return !target.dispatchEvent(event)
-    }, text)
-    .catch(() => false)
-  if (!pasted) {
-    await page.keyboard.insertText(text)
-  }
+      clipboardData.setData('text/plain', plain)
+      clipboardData.setData('text/html', html)
+      const target = doc.activeElement ?? doc.body
+      target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+    },
+    { plain: text, html: suggestedTextHtml(text) },
+  )
 }
 
 /**
