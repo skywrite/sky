@@ -6,8 +6,8 @@ import { formatEntityContext, gatherEntityContext } from '#commands/all/ai/conte
  * Takes a self-contained question, explores the notebook with a closed set
  * of read-only tools (GraphQL queries, document reads, person lookup), and
  * returns a bounded findings report plus the source paths it actually
- * surfaced. Chat callers pass standing instructions and their reading
- * budget through a trusted envelope; conversation and retrieval stay out.
+ * surfaced. Chat callers supply the model, standing instructions and reading
+ * budget for the research through the tool host.
  *
  * The search runs as one agent per part of the notebook, all at once (see
  * lib/sources.ts and lib/fanOut.ts), and one tool-less call merges their
@@ -20,9 +20,10 @@ import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { getProfile, resolveProfile, type ProfileName } from '#shared/ai/models.ts'
 import { ratioFor } from '#shared/ai/tokenRatio.ts'
+import { inVoiceCall } from '#shared/ai/voiceCall.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
-import { researchContext } from '#shared/models/Chat/researchContext.ts'
+import { researchContext, type ResearchContext } from '#shared/models/Chat/researchContext.ts'
 import { loadMemories, renderVocabularyBlock } from '#shared/models/Memory/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
@@ -67,17 +68,28 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // Constants
 // -----------------------------------------------------------------------------
 
-/**
- * Research thinks on Sol's Ultrafast tier, as chat and voice do: a fixed profile, the owner's choice, never the
- * balanced role. The agents search at low effort, since their steps are queries and reads that must come back
- * fast; the merge writes the report at medium.
- */
-const RESEARCH_PROFILE = 'default-gpt-6.1-sol-ultrafast' satisfies ProfileName
+const SOL_ULTRAFAST = 'default-gpt-6.1-sol-ultrafast' satisfies ProfileName
 
 const PROMPT_FILE = new URL('./prompts/research.prompt.md', import.meta.url).pathname
 const MERGE_PROMPT_FILE = new URL('./prompts/merge.prompt.md', import.meta.url).pathname
 const SCHEMA_FILE = new URL('../../../../_shared-ts/models/DomainCollection/query/schema.graphql', import.meta.url)
   .pathname
+
+/** A voice call can use the tools of an existing text chat, so its execution context takes precedence. */
+export function researchModels(parent: ResearchContext | undefined) {
+  if (parent && !inVoiceCall()) {
+    const maxOutputTokens = Math.min(parent.model.maxOutputTokens ?? REPLY_TOKENS, REPLY_TOKENS)
+    const model = { ...parent.model, maxOutputTokens }
+    return { agents: model, merge: model, tokenRatio: parent.tokenRatio }
+  }
+
+  const profile = getProfile(SOL_ULTRAFAST)
+  return {
+    agents: resolveProfile(profile, { effort: 'low', maxOutputTokens: REPLY_TOKENS }),
+    merge: resolveProfile(profile, { effort: 'medium', maxOutputTokens: REPLY_TOKENS }),
+    tokenRatio: ratioFor(profile.model),
+  }
+}
 
 // -----------------------------------------------------------------------------
 // Command
@@ -106,9 +118,10 @@ export default class AiResearchTask extends Command {
     const { config, output } = context
     const { question, purpose } = args
     const parent = researchContext.getStore()
-    const profile = getProfile(RESEARCH_PROFILE)
-    const budget = researchBudget(parent?.contextTokens, profile.contextWindow, ratioFor(profile.model))
+    const { agents, merge, tokenRatio } = researchModels(parent)
+    const budget = researchBudget(parent?.contextTokens, agents.contextWindow, tokenRatio)
     if (budget.readingTokens === 0) return CommandResult.fail('Notebook research is disabled by the reading budget.')
+    if (typeof agents.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
 
     // The query rules the chat's writer follows — entity names, tags, the
     // learned vocabulary — render here too, so research searches the same way.
@@ -137,10 +150,6 @@ export default class AiResearchTask extends Command {
         notebookTimezone: context.notebookNow.timezone,
       },
     })
-
-    const agents = resolveProfile(profile, { effort: 'low', maxOutputTokens: REPLY_TOKENS })
-    const merge = resolveProfile(profile, { effort: 'medium', maxOutputTokens: REPLY_TOKENS })
-    if (typeof agents.model === 'string') return CommandResult.fail('Research requires a resolved model profile.')
 
     const parts = RESEARCH_SOURCES.map((source) => source.id)
     output.log(colors.dim(`  Searching ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)} at once`))

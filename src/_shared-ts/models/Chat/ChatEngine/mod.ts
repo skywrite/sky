@@ -399,6 +399,11 @@ export default class ChatEngine {
     return typeof model === 'object' && typeof model?.provider === 'string' ? model.provider : ''
   }
 
+  /** The selected model and its settings, before adding conversation-specific cache options. */
+  get resolvedModel(): ResolvedModel {
+    return this.model
+  }
+
   /** Think with another model from the next invocation on — a host's per-thread choice. */
   setModel(model: ResolvedModel): void {
     this.model = model

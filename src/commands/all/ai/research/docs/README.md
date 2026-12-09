@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-11-28
+updated: 2026-12-08
 ---
 
 # Research context limits
@@ -12,17 +12,16 @@ into its system prompt with the entity block and the learned vocabulary (see
 capped `notebook_query` result is ranked by the chat's scorer — the question's
 words and the query's selectivity — rather than by date alone.
 
-Research starts fresh missions on Sol's Ultrafast tier, the model chat and
-voice run on, one per part of the notebook
-([below](#one-agent-per-part-then-a-merge)). The profile is fixed in the
-command, not taken from a role: it ran on the balanced role (Sonnet) until
-2026-11-28, and the owner moved it to Sol. ChatSession supplies
-its standing system instructions and current reading budget through ToolHooks;
-both chat hosts pass that trusted envelope through the command boundary using
-AsyncLocalStorage. Retrieved documents and conversation history stay with the
-parent. Task-specific scope and user corrections belong in the question or
-purpose. A zero budget disables research before any notebook or model access.
-Standalone research defaults to a 300k reading budget.
+In web and terminal chats, each search and the final report use the thread's selected model and reasoning effort.
+ChatSession passes the resolved model through ToolHooks so resumed chats use their saved settings, including custom
+presets.
+Voice calls use GPT 6.1 Sol Ultrafast, including calls placed from a chat using another model.
+Standalone `sky ai:research` also defaults to Sol Ultrafast, with a 300k reading budget.
+
+Both chat hosts pass the standing instructions and reading budget through the command boundary using AsyncLocalStorage.
+Retrieved documents and conversation history stay with the parent.
+Task-specific scope and user corrections belong in the question or purpose.
+A zero budget disables research before any notebook reads or model calls.
 
 ## One agent per part, then a merge
 
@@ -56,9 +55,8 @@ of steps before reaching the rest; on a question about a week's decisions, its r
 biggest one.
 Meetings that fit, and every other document, still come back as pages.
 
-The agents search at low effort, since their steps are queries and reads.
-The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) runs on the same model at medium effort and keeps the single
-agent's report rules.
+For voice and standalone research, the agents search at low effort and the merge writes at medium effort.
+The merge (`lib/merge.ts`, `prompts/merge.prompt.md`) keeps the single agent's report rules.
 Its Coverage line names the parts that found nothing, were cut short, stopped or failed, and it cites only paths the
 reports cite.
 Voice speaks only the first paragraph of the report, so that paragraph has to be the answer: the prompt forbids

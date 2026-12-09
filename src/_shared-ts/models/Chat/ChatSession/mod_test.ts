@@ -789,7 +789,11 @@ test('ChatSession.send - later turns evolve rather than gather', async () => {
 test('ChatSession passes current research constraints without retrieved documents or conversation', async () => {
   const seen: ResearchContext[] = []
   const instructions = 'Distinguish observations from inferences.'
+  const initial: ResolvedModel = { model: 'test/first' }
+  const next: ResolvedModel = { model: 'test/second', maxOutputTokens: 4096 }
   const { session } = await makeSession({
+    model: initial,
+    profile: { model: 'first' },
     contextTokens: 25_000,
     systemPrompt: async () => instructions,
     tools: async (hooks) => {
@@ -800,15 +804,16 @@ test('ChatSession passes current research constraints without retrieved document
   })
   await session.start()
   await session.send('Find the Atlas demo decision.')
+  session.setModel(next, { model: 'second' }, 2)
   session.setContextTokens(0)
   await session.send('Now close the notebook.')
   assert({
-    given: 'an open chat followed by a turn with reading disabled',
-    should: 'pass the current budget and standing rules, keeping retrieved documents and conversation out',
+    given: 'a second turn with a changed model and reading disabled',
+    should: 'pass each turn’s resolved model, token ratio, budget, and standing rules',
     actual: seen,
     expected: [
-      { contextTokens: 25_000, instructions },
-      { contextTokens: 0, instructions },
+      { model: initial, tokenRatio: 1, contextTokens: 25_000, instructions },
+      { model: next, tokenRatio: 2, contextTokens: 0, instructions },
     ],
   })
 })

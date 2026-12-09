@@ -39,7 +39,7 @@ export interface ResearchRunOptions {
   purpose?: string
   /** The model every agent searches with. */
   model: ResolvedModel & { model: Exclude<ResolvedModel['model'], string> }
-  /** The model the merge writes the report with: research's profile at a higher effort than the agents'. */
+  /** Model settings for the final report. Voice and standalone runs use a higher effort for this step. */
   mergeModel: ResolvedModel
   /** The run's budget as researchBudget fitted it. */
   budget: { readingTokens: number; inputTokens: number }

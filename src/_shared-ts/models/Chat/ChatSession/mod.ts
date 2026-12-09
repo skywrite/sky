@@ -146,7 +146,7 @@ export type ChatSessionEvent =
 // -----------------------------------------------------------------------------
 
 export interface ToolHooks {
-  /** Standing instructions and the current reading budget, without the retrieved document context. */
+  /** The session's selected model, reading budget and standing instructions for notebook research. */
   researchContext?: ResearchContext
   /** The context actually supplied to this turn, with conversation roles preserved. */
   context: { instructions: string; conversation: readonly ConversationMessage[] }
@@ -639,7 +639,12 @@ export default class ChatSession {
     const instructions = this.systemPrompt || (await this.opts.systemPrompt())
     let clips: AttachmentRead[] | undefined
     const built = await this.opts.tools({
-      researchContext: { contextTokens: this.context.budget, instructions },
+      researchContext: {
+        model: this.engine.resolvedModel,
+        tokenRatio: this.tokenRatio,
+        contextTokens: this.context.budget,
+        instructions,
+      },
       context: { instructions: [instructions, this.contextPrompt].join('\n\n'), conversation },
       attachments: () => [...(this.resumeSession?.attachments ?? []), ...this.attachments.values()],
       attachmentReads: () => this.attachmentsForRead((clips ??= conversationAttachmentReads(conversation))),
