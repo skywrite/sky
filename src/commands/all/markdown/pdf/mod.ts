@@ -36,7 +36,7 @@ export default class MarkdownPdfTask extends Command {
   static override description: CommandDescription = {
     name: 'markdown:pdf',
     description:
-      "Convert a markdown file into a styled PDF. Renders pipe tables, inline <svg> charts and diagrams, and images from URLs, absolute or ~/ paths, or paths relative to the markdown file. With draft, saves in Sky's scratch folder and returns the pages for you to check; without it, saves to the Desktop (or output) without replacing an existing file. Returns the PDF path and any images that could not be loaded.",
+      "Convert a markdown file into a styled PDF. Renders pipe tables, inline <svg> charts and diagrams, and images from URLs, absolute or ~/ paths, or paths relative to the markdown file. With draft, saves in Sky's scratch folder and returns the pages for you to check; without it, saves the PDF without replacing an existing file: at output when given, else with the day's files in a chat and on the Desktop from a terminal. Returns the PDF path and any images that could not be loaded.",
     descriptionLong: [
       'Reads a markdown file, strips YAML frontmatter and HTML comments,',
       'converts it to HTML with a theme, and prints it to PDF with a headless',

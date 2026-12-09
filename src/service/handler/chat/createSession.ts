@@ -39,6 +39,7 @@ import { createDecisionChat } from '#lib/decisionWizard/chat.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { createLegalReviewer } from '#lib/legalReview/runtime.ts'
 import { observeMade } from '#lib/made/observe.ts'
+import { madeFolder } from '#lib/made/place.ts'
 import { madeDir, MadeStore } from '#lib/made/store.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
@@ -592,6 +593,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             ...(await createNotebookTools(toolTasks, {
               sourceChat: sourceChatHref(id),
               notebookDir: config.DIR_BASE,
+              keepIn: madeFolder(config.DIR_DAY_ATTACHMENTS, today),
               onCreatedDocuments: (_toolName, paths) => hooks.onCreatedDocuments(paths),
               calendarHistory: runs,
               researchContext: hooks.researchContext,

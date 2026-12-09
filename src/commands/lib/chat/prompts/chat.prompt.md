@@ -252,8 +252,9 @@ Wait for write_file to return before converting: tool calls made together run at
 not exist yet.
 When something looks wrong, write the corrected markdown as a new file in the same scratch folder, since write_file
 never replaces a file, and convert another draft.
-Then save the final with `draft` off, `output` set to a clean filename where the user wants the PDF (the Desktop
-unless they say otherwise) and `title` set to the document's title, and report the PDF path it returns.
+Then save the final with `draft` off and `title` set to the document's title, and report the PDF path it returns.
+Leave `output` out unless the user names a place for the PDF: it is then kept with the day's files, under the
+markdown file's name, so give that file the name the PDF should carry.
 Never move, rename or tidy files while making a PDF.
 Use pipe tables for tables, inline `<svg>` for charts and diagrams drawn from exact data, and `![caption](path)` for
 pictures, such as the absolute paths ai_image returns.

@@ -47,13 +47,16 @@ test('a finished PDF is a made thing; a draft and a failure are not', () => {
   })
 })
 
-test('an image run is one made thing, kept where the chat kept its copies', () => {
+test('an image run is one made thing: the files the tool saved', () => {
   const [image] = madeBy({
     tool: 'ai_image',
     input: { prompt: 'An invitation   for the beach house weekend', refs: '/tmp/house.png, /tmp/sea.jpg' },
     output: {
       success: true,
-      images: ['/Users/jane/Desktop/invite.png', '/Users/jane/Desktop/invite-2.png'],
+      images: [
+        '/data/attachments/2026/12/05/sky-made/invite.png',
+        '/data/attachments/2026/12/05/sky-made/invite-2.png',
+      ],
       imageArtifacts: [
         {
           name: 'invite.png',
@@ -71,14 +74,15 @@ test('an image run is one made thing, kept where the chat kept its copies', () =
     },
   })
   assert({
-    given: "a chat's image run with two images and two references",
-    should: "title it by the prompt and list the day's copies, the note and the references",
+    given: "a chat's image run with two images kept in the day's Sky Made folder, and two references",
+    should:
+      'title it by the prompt and list the images themselves, not the copies the chat shows, with the note and the references',
     actual: image,
     expected: {
       kind: 'image',
       title: 'An invitation for the beach house weekend',
       action: 'created',
-      paths: ['/data/attachments/2026/12/05/invite.png', '/data/attachments/2026/12/05/invite-2.png'],
+      paths: ['/data/attachments/2026/12/05/sky-made/invite.png', '/data/attachments/2026/12/05/sky-made/invite-2.png'],
       note: '/notebook/time/2026/W49/12-05/actions/images/09-30_image_Invitation.md',
       from: [{ label: 'house.png' }, { label: 'sea.jpg' }],
       detail: '2 images',
@@ -94,6 +98,20 @@ test('an image run is one made thing, kept where the chat kept its copies', () =
       output: { success: true, images: ['/Users/jane/Desktop/lighthouse.png'], svgs: [] },
     })[0]?.paths,
     expected: ['/Users/jane/Desktop/lighthouse.png'],
+  })
+
+  assert({
+    given: 'a result that names only the copies a chat shows',
+    should: 'take those as the images',
+    actual: madeBy({
+      tool: 'ai_image',
+      input: { prompt: 'A lighthouse at dawn' },
+      output: {
+        success: true,
+        imageArtifacts: [{ name: 'lighthouse.png', path: '/data/attachments/2026/12/05/lighthouse.png' }],
+      },
+    })[0]?.paths,
+    expected: ['/data/attachments/2026/12/05/lighthouse.png'],
   })
 })
 

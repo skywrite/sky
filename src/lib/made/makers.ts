@@ -86,15 +86,16 @@ export function madeBy(run: Pick<MadeRun, 'tool' | 'input' | 'output'>): MadeDra
   }
 
   if (run.tool === 'ai_image') {
-    // The chat keeps its own copies with the day; those outlast a tidied Desktop.
-    const kept = (value: unknown) =>
+    // The image's own file is the thing: a chat keeps it with the day, in the day's Sky Made folder.
+    // The copy a chat shows in its reply stands in only where the result names no file of its own.
+    const shown = (value: unknown) =>
       Array.isArray(value) ? value.map((entry) => text(fields(entry).path)).filter(Boolean) : []
-    const images = kept(output.imageArtifacts)
-    const drawings = kept(output.drawingArtifacts)
+    const images = texts(output.images)
+    const drawings = texts(output.svgs)
     const paths = [
       ...new Set([
-        ...(images.length > 0 ? images : texts(output.images)),
-        ...(drawings.length > 0 ? drawings : texts(output.svgs)),
+        ...(images.length > 0 ? images : shown(output.imageArtifacts)),
+        ...(drawings.length > 0 ? drawings : shown(output.drawingArtifacts)),
       ]),
     ]
     if (paths.length === 0) return []

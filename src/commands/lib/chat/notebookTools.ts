@@ -111,6 +111,25 @@ export interface CreateNotebookToolsOptions {
   notebookDir?: string
   /** The host's Stop for this one call: the command sees it as `context.signal`. */
   signal?: AbortSignal
+  /**
+   * Where the host keeps what this chat makes: the day's own folder for it. A maker saves there
+   * unless the call names a place, so nothing is left on the Desktop to be tidied away.
+   */
+  keepIn?: string
+}
+
+/**
+ * Point a maker at the folder the host keeps made things in. Each maker names its place its own
+ * way: a folder for images and podcasts, a whole path for a PDF. A draft PDF is the model checking
+ * its own pages and stays in scratch; a place the call names stands.
+ */
+function keepWithDay(command: string, args: Record<string, unknown>, dir: string): void {
+  if (command === 'ai:image' || command === 'ai:podcast') {
+    args.out ??= dir
+  } else if (command === 'markdown:pdf' && args.draft !== true && args.output === undefined) {
+    if (typeof args.file !== 'string') return
+    args.output = path.join(dir, `${path.basename(args.file, path.extname(args.file))}.pdf`)
+  }
 }
 
 /**
@@ -287,6 +306,7 @@ export async function runToolCommand(
       .filter(Boolean)
       .join('\n\n')
   }
+  if (options.keepIn) keepWithDay(entry.commandName, args, options.keepIn)
   // A Stop from the host reaches the command through its context signal.
   const scoped = options.signal ? tasks.withSignal(options.signal) : tasks
   const runCommand = () => scoped.run(entry.commandName, args)

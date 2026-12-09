@@ -70,6 +70,48 @@ test('chat task tools attach trusted provenance without replacing the model cont
   })
 })
 
+test('what a chat makes is kept with the day, unless the call names a place', async () => {
+  const calls: Array<[string, Record<string, unknown>]> = []
+  const tasks = {
+    run: (name: string, input: Record<string, unknown>) => {
+      calls.push([name, input])
+      return Promise.resolve(CommandResult.success())
+    },
+  } as unknown as CommandService
+  const keepIn = '/data/attachments/2031/03/16/sky-made'
+  const run = (commandName: string, input: Record<string, unknown>, options = { keepIn }) =>
+    runToolCommand(tasks, { toolName: commandName.replace(':', '_'), commandName }, input, options)
+  await run('ai:podcast', { title: 'Atlas in review', script: 'A: So?' })
+  await run('ai:image', { prompt: 'A lighthouse at dawn', out: '  ' })
+  await run('markdown:pdf', { file: '/tmp/atlas-board-one-pager.md', title: 'Atlas board one-pager' })
+  assert({
+    given:
+      'a podcast, an image whose place was left blank, and a final PDF, made by a chat that keeps things with the day',
+    should: 'save each in the day’s Sky Made folder, the PDF under its markdown file’s name',
+    actual: calls.map(([, input]) => input.out ?? input.output),
+    expected: [keepIn, keepIn, `${keepIn}/atlas-board-one-pager.pdf`],
+  })
+
+  calls.length = 0
+  await run('ai:image', { prompt: 'A lighthouse at dawn', out: '~/Pictures' })
+  await run('markdown:pdf', { file: '/tmp/atlas.md', output: '/Users/jane/Desktop/Atlas.pdf' })
+  await run('markdown:pdf', { file: '/tmp/atlas.md', draft: true })
+  await run('day:items:add', { task: 'Review the Atlas launch' })
+  await run('ai:podcast', { title: 'Atlas in review', script: 'A: So?' }, {} as { keepIn: string })
+  assert({
+    given: 'a call that names its own place, a draft PDF, a tool that makes no file, and a host that keeps nothing',
+    should: 'leave every one of them as it was asked',
+    actual: calls.map(([, input]) => [input.out, input.output]),
+    expected: [
+      ['~/Pictures', undefined],
+      [undefined, '/Users/jane/Desktop/Atlas.pdf'],
+      [undefined, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ],
+  })
+})
+
 test('runToolCommand failure shaping', async () => {
   const cause = new FakeApiError('prompt is too long: 111 tokens > 100 maximum', { body: 'x'.repeat(4096) })
   const labeled = await runToolCommand(stubTasks(CommandResult.error(cause, 'Drafting failed')), ENTRY, {})
