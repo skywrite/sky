@@ -28,6 +28,7 @@ export class WritingVoice {
   constructor(
     readonly store: WritingVoiceStore,
     readonly intelligence: VoiceIntelligence = createVoiceIntelligence(),
+    private readonly recipientPriorities?: (recipient: string, signal?: AbortSignal) => Promise<string | null>,
   ) {}
 
   /** Lessons the rules already hold, from a fold-in that did not finish marking its drafts, are not read twice. */
@@ -40,11 +41,17 @@ export class WritingVoice {
     signal?.throwIfAborted()
     const value = DraftInputSchema.parse(input)
     await this.store.initialize()
-    const [rules, learned] = await Promise.all([this.store.rules(), this.learned()])
+    const [rules, learned, priorities] = await Promise.all([
+      this.store.rules(),
+      this.learned(),
+      value.recipient && this.recipientPriorities?.(value.recipient, signal).catch(() => null),
+    ])
+    signal?.throwIfAborted()
     const relevant = learned.toSorted((a, b) => Number(b.medium === value.medium) - Number(a.medium === value.medium))
     const draft = await this.intelligence.draft(
       {
         ...value,
+        ...(priorities ? { recipientPriorities: priorities } : {}),
         rules: rules.text,
         lessons: learned.map((edit) => edit.lesson!),
         examples: relevant.slice(0, 4).map((edit) => ({

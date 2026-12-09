@@ -54,7 +54,10 @@ export const intelligence: VoiceIntelligence = {
   }),
 }
 
-export async function voiceFixture(overrides: Partial<VoiceIntelligence> = {}) {
+export async function voiceFixture(
+  overrides: Partial<VoiceIntelligence> = {},
+  priorities?: ConstructorParameters<typeof WritingVoice>[2],
+) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-writing-voice-'))
   let tick = 0
   const store = new WritingVoiceStore(
@@ -62,7 +65,7 @@ export async function voiceFixture(overrides: Partial<VoiceIntelligence> = {}) {
     path.join(root, 'state'),
     () => `2025-03-15 12:00:${String(tick++).padStart(2, '0')}`,
   )
-  const voice = new WritingVoice(store, { ...intelligence, ...overrides })
+  const voice = new WritingVoice(store, { ...intelligence, ...overrides }, priorities)
   const drafts = new WritingDraftStore(voice, undefined, async () => 'Sample Draft')
   return {
     root,

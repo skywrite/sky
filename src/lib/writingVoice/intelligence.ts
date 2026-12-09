@@ -19,7 +19,12 @@ import {
 
 export interface VoiceIntelligence {
   draft: (
-    input: VoiceDraftInput & { rules: string; lessons: VoiceLesson[]; examples: VoiceEdit[] },
+    input: VoiceDraftInput & {
+      recipientPriorities?: string
+      rules: string
+      lessons: VoiceLesson[]
+      examples: VoiceEdit[]
+    },
     signal?: AbortSignal,
   ) => Promise<string>
   question: (edit: VoiceEdit) => Promise<VoiceQuestion>

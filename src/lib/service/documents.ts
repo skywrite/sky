@@ -26,11 +26,13 @@ export function toNotebookRelative(path: string, base: string = DIR_BASE): strin
   return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path
 }
 
-async function gql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
-  const resp = await fetchWithConnectRetry(GRAPHQL_URL, {
+async function gql<T>(query: string, variables?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  const request = signal ? fetch : fetchWithConnectRetry
+  const resp = await request(GRAPHQL_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables }),
+    signal,
   })
   if (!resp.ok) throw new Error(`notebook service /graphql returned ${resp.status}`)
   const json = (await resp.json()) as { data?: T; errors?: Array<{ message: string }> }
@@ -43,6 +45,17 @@ async function gql<T>(query: string, variables?: Record<string, unknown>): Promi
 export async function fetchPeopleIndex(): Promise<PersonIndexEntry[]> {
   const data = await gql<{ allPeople: PersonIndexEntry[] }>('{ allPeople { name names path } }')
   return data.allPeople.map((p) => ({ ...p, path: toNotebookRelative(p.path) }))
+}
+
+/** Optional context for a draft. A service restart should not hold up writing a message. */
+export async function fetchRecipientPriorities(recipient: string, signal?: AbortSignal): Promise<string | null> {
+  const timeout = AbortSignal.timeout(2000)
+  const data = await gql<{ recipientPriorities: string | null }>(
+    'query($recipient: String!) { recipientPriorities(recipient: $recipient) }',
+    { recipient },
+    signal ? AbortSignal.any([signal, timeout]) : timeout,
+  )
+  return data.recipientPriorities
 }
 
 /** A document's current text, or null when no file exists at the path. */

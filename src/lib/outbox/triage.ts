@@ -1,7 +1,10 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
+import parseMessageLink from '#commands/all/slack/lib/parseMessageLink.ts'
 import type { VoiceWriter } from '#lib/writingVoice/types.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
+import AboutMe from '#shared/models/AboutMe/document/mod.ts'
+import { normalizeName } from '#shared/models/Store/normalize.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -57,6 +60,28 @@ function writingExamples(examples: Review[]) {
     .filter((example) => example.original.trim() && example.final.trim())
     .slice(0, 4)
     .map(({ original, final }) => ({ original: original.slice(0, 1500), final: final.slice(0, 1500) }))
+}
+
+/** Only a direct exchange with one identifiable counterpart supplies a recipient's profile to the writer. */
+function replyRecipient(conversation: Conversation, ownerContext: string): string | undefined {
+  const { target } = conversation
+  if (target?.medium === 'Beeper' && target.group) return undefined
+  if (target?.medium === 'Slack' && !parseMessageLink(target.link)?.channelId.startsWith('D')) return undefined
+  const owner = AboutMe.fromMarkdown(ownerContext)
+  const self = new Set(['me', 'self', owner.firstName, owner.fullName].filter(Boolean).map(normalizeName))
+  if (target?.medium === 'Email') self.add(normalizeName(target.account))
+  const others = new Map<string, string>()
+  for (const { from, to } of conversation.sources) {
+    const dm = conversation.medium === 'Slack' && to.match(/^DM with (.+)$/i)
+    let other = ''
+    if (dm) other = dm[1]
+    else if (self.has(normalizeName(from))) other = to
+    else if (self.has(normalizeName(to))) other = from
+    const name = other.trim()
+    if (!name || name.length > 300 || /[#;,]/.test(name) || self.has(normalizeName(name))) return undefined
+    others.set(normalizeName(name), name)
+  }
+  return others.size === 1 ? [...others.values()][0] : undefined
 }
 
 function requestSources(conversation: Conversation, request: RequestRecord): Conversation['sources'] {
@@ -170,6 +195,7 @@ async function planRequests(input: {
   // Each request keeps its own questions inside requestPlans.
   const proposal: DraftProposal = {
     action: decisions.length ? 'decision' : 'draft',
+    recipient: replyRecipient(input.conversation, input.ownerContext),
     ...brief,
     recommendation: decisions
       .map(({ proposal }) => proposal.recommendation)
@@ -192,6 +218,7 @@ async function planRequests(input: {
       await input.write({
         meaning: proposal.draft,
         medium: input.conversation.medium,
+        recipient: proposal.recipient,
         context: proposal.situation,
         instruction:
           'Combine these grounded answers into one coherent reply. Preserve every answer, qualification, and requested next step. Use one opening and closing at most.',
@@ -290,14 +317,17 @@ export function createTriage(
       abortSignal: AbortSignal.timeout(OUTBOX_MODEL_TIMEOUT_MS),
     })
     const proposal = checked(judgment.output)
-    if (proposal.action === 'draft' && write)
+    proposal.recipient = replyRecipient(conversation, ownerContext)
+    if (proposal.action === 'draft' && write) {
       proposal.draft = (
         await write({
           meaning: proposal.draft,
           medium: conversation.medium,
+          recipient: proposal.recipient,
           context: proposal.situation,
         })
       ).draft
+    }
     return proposal
   }
 }
@@ -334,12 +364,13 @@ export function createReplyComposer(
       abortSignal: AbortSignal.timeout(OUTBOX_MODEL_TIMEOUT_MS),
     })
     const proposal = checked(result.output)
+    proposal.recipient = item.recipient ?? replyRecipient(item.conversation, ownerContext)
     if (proposal.action === 'draft' && write)
       proposal.draft = (
         await write({
           meaning: proposal.draft,
           medium: item.conversation.medium,
-          recipient: item.recipient ?? '',
+          recipient: proposal.recipient,
           context: proposal.situation,
           instruction,
         })

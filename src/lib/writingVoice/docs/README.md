@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-11-21
+updated: 2026-12-08
 ---
 
 # Writing voice
@@ -12,6 +12,9 @@ documentation, sample dialogue, and other general writing stay in ordinary
 chat, outside personal draft storage and voice learning. This scope also
 applies when a previous turn mistakenly put that material in a draft frame.
 The caller supplies grounded meaning, recipient, medium, context, and direction.
+For a direct recipient who resolves to one notebook profile, each draft reads the current
+[person priorities](../../../_shared-ts/models/Person/docs/README.md#the-shape-of-a-profile) as private context for emphasis.
+The lookup runs again on revision. These priorities belong to the recipient and stay out of the owner's voice rules.
 The writer owns expression and preserves facts, uncertainty, links, and intended
 commitments. Its model has no tools or delivery authority. Chat exposes it as
 `me_voice`; Outbox triage, composition, follow-ups, and Sky-authored workstream

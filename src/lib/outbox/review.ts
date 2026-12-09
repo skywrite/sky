@@ -265,6 +265,7 @@ export class OutboxReview {
         ...saved,
         draft: proposal.action === 'draft' ? proposal.draft : saved.draft,
         originalDraft: saved.originalDraft || proposal.draft,
+        recipient: saved.recipient ?? proposal.recipient,
         questions: proposal.questions,
         recommendation: proposal.recommendation,
         replyOptions: proposal.replyOptions,

@@ -3,6 +3,7 @@ import { createOutboxDraftGuard } from '#lib/outbox/draftContext.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { SavedMessagesConfig } from '#lib/outbox/sources.ts'
 import { outboxStateDir } from '#lib/outbox/storage.ts'
+import { fetchRecipientPriorities } from '#lib/service/documents.ts'
 import { WritingVoice } from './agent.ts'
 import { WritingDraftStore } from './drafts.ts'
 import { WritingVoiceStore } from './store.ts'
@@ -15,6 +16,8 @@ const voiceOf = (config: { DIR_BASE: string; DIR_STATE: string }): WritingVoice 
       undefined,
       outboxStateDir(config),
     ),
+    undefined,
+    fetchRecipientPriorities,
   )
 
 /** The notebook's drafts without the Outbox guard, for places that learn from edits but never revise an Outbox reply. */

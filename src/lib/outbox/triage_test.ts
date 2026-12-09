@@ -193,7 +193,7 @@ test('Outbox uses the shared writer for new and revised replies while leaving un
     preferences: 'Keep it direct.',
     examples: [{ original: 'Old wording.', final: 'An unconfirmed edit.', at: TODAY, sourceVersion: 'old' }],
   }
-  const proposed = await createTriage('', () => ({ model }), write)(triageInput)
+  const proposed = await createTriage('---\nname: Alex Example\n---', () => ({ model }), write)(triageInput)
   const composed = await createReplyComposer(
     '',
     () => ({ model }),
@@ -224,7 +224,7 @@ test('Outbox uses the shared writer for new and revised replies while leaving un
       'The first-run instructions need work. Everything else looks good.',
       'The first-run instructions need work. Everything else looks good.',
       [
-        { meaning: reply.draft, medium: 'Slack', instruction: undefined, recipient: undefined },
+        { meaning: reply.draft, medium: 'Slack', instruction: undefined, recipient: 'Jane Doe' },
         { meaning: reply.draft, medium: 'Slack', instruction: 'Shorten the introduction.', recipient: 'Jane Doe' },
       ],
       [],

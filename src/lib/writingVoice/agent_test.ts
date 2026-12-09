@@ -5,6 +5,46 @@ import { parseEditId } from './draftEdits.ts'
 import { failure, intelligence, SAMPLE, voiceFixture } from './testHelpers.ts'
 import { createWritingVoiceTools, WRITING_VOICE_CHAT_INSTRUCTIONS } from './tools.ts'
 
+test('Drafts read current recipient priorities without learning them as owner rules', async () => {
+  const seen: Array<string | undefined> = []
+  const recipients: string[] = []
+  let priority = 'Inferred: Values recoverability (“what is our fallback?”)'
+  const f = await voiceFixture(
+    {
+      draft: async (input) => {
+        seen.push(input.recipientPriorities)
+        return input.meaning
+      },
+    },
+    async (recipient) => {
+      recipients.push(recipient)
+      if (recipient === 'Unknown') throw new Error('Notebook unavailable')
+      return priority
+    },
+  )
+  try {
+    const input = { recipient: 'Jane Doe', meaning: 'The release is ready.' }
+    await f.voice.draft(input)
+    priority = 'Stated: Values recoverability (“recoverability matters most”)'
+    await f.voice.draft({ ...input, instruction: 'Shorten it.' })
+    await f.voice.draft({ ...input, recipient: 'Unknown' })
+    await f.voice.draft({ meaning: 'A general announcement.' })
+    assert({
+      given: 'a known recipient, a profile correction, an unavailable notebook, and a general audience',
+      should:
+        'use fresh priorities on revision, keep drafting when no context is available, and keep recipient data out of the guide',
+      actual: [seen, recipients, (await f.store.rules()).text.includes('recoverability')],
+      expected: [
+        ['Inferred: Values recoverability (“what is our fallback?”)', priority, undefined, undefined],
+        ['Jane Doe', 'Jane Doe', 'Unknown'],
+        false,
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
 test('The writing agent asks one grounded question and learns only from the chosen answer', async () => {
   const seen: string[] = []
   const f = await voiceFixture({

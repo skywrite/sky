@@ -483,6 +483,7 @@ export async function scanOutbox(options: {
                       title: proposal.title,
                       situation: proposal.situation,
                       summary: proposal.summary,
+                      recipient: proposal.recipient,
                       reasoning: proposal.reasoning,
                       questions: proposal.questions,
                       recommendation: proposal.recommendation,

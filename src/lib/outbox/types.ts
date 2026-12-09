@@ -168,6 +168,7 @@ export type DraftProposal = {
   title: string
   situation: string
   summary?: string
+  recipient?: string
   reasoning: string
   questions: string[]
   draft: string
