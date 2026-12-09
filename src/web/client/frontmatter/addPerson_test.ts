@@ -51,6 +51,8 @@ test(
                 location: '',
                 emailPersonal: [],
                 emailBusiness: [],
+                phonePersonal: [],
+                phoneBusiness: [],
                 sites: [],
                 met: '',
                 current: [],

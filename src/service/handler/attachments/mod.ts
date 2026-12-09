@@ -43,8 +43,10 @@ export { safeAttachmentName }
  * content: the same file arriving twice keeps one copy and one name; a
  * different file wanting the same name gets `_2`.
  */
-export async function storeAttachment(input: StoreAttachmentInput): Promise<StoredAttachment> {
-  const destination = attachmentDestination(input.relativePath, input.userDataDir)
+export async function storeAttachment(
+  input: StoreAttachmentInput,
+  destination = attachmentDestination(input.relativePath, input.userDataDir),
+): Promise<StoredAttachment> {
   const stagingDir = path.join(input.userDataDir, 'tmp')
   await mkdir(destination.dir, { recursive: true })
   await mkdir(stagingDir, { recursive: true })

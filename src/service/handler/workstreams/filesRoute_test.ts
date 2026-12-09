@@ -142,8 +142,11 @@ test('new workstream attachments stay beside state content and older media links
   const f = await fixture()
   try {
     const folder = path.join(f.media, 'workstreams', 'atlas')
+    const splitFolder = path.join(f.content, 'files', 'workstreams', 'atlas')
     await mkdir(folder, { recursive: true })
+    await mkdir(splitFolder, { recursive: true })
     await writeFile(path.join(folder, 'older.txt'), 'Earlier attachment.')
+    await writeFile(path.join(splitFolder, 'split.txt'), 'Attachment from the storage split.')
     const saved = await f.app.request(`/docs/_api/attach/${f.work.path}?name=scope.txt`, {
       method: 'PUT',
       body: 'Attached pilot scope.',
@@ -152,21 +155,31 @@ test('new workstream attachments stay beside state content and older media links
     const listing = await (await f.app.request(`/docs/_api/attach/${f.work.path}`)).json()
     const current = await f.app.request(`/docs/_api/file/workstreams/atlas/${attachment.file}`)
     const older = await f.app.request('/docs/_api/file/workstreams/atlas/older.txt')
+    const split = await f.app.request('/docs/_api/file/workstreams/atlas/split.txt')
     assert({
-      given: 'an uploaded workstream attachment and an older file in the user-data mirror',
-      should: 'write new content in state while retaining existing links to older media',
+      given: 'a workstream upload and files saved in the previous attachment directories',
+      should: 'write new content beside the workstream and read the earlier uploads',
       actual: [
         saved.status,
         await current.text(),
         listing.files.some((file: { name: string }) => file.name === attachment.file),
         await older.text(),
+        await split.text(),
         await readFile(path.join(f.content, 'workstreams', 'atlas', attachment.file), 'utf8'),
         await stat(path.join(f.notebook, 'workstreams')).then(
           () => true,
           () => false,
         ),
       ],
-      expected: [200, 'Attached pilot scope.', true, 'Earlier attachment.', 'Attached pilot scope.', false],
+      expected: [
+        200,
+        'Attached pilot scope.',
+        true,
+        'Earlier attachment.',
+        'Attachment from the storage split.',
+        'Attached pilot scope.',
+        false,
+      ],
     })
   } finally {
     await f.clean()

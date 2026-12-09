@@ -30,6 +30,7 @@ export function createWorkstreamFileRoutes(
     markdownBaseDir: store.contentRoot,
     markdownDirs: [store.dir],
     userDataDir: store.contentRoot,
+    destinationFor: (relativePath) => ({ dir: path.join(store.contentRoot, path.dirname(relativePath)) }),
     keep,
   })
   const owns = (relative: string | undefined): relative is string =>
@@ -109,7 +110,14 @@ export function createWorkstreamFileRoutes(
     if (!owns(relative)) return next()
     const file = await resolve(relative)
     const data = await readFile(file).catch(async (error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !legacyAttachmentsRoot) throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      // The non-day attachment split briefly put workstream uploads under content/files.
+      const misplaced = await workstreamFile(store.contentRoot, path.join(store.contentRoot, 'files', relative))
+      try {
+        return await readFile(misplaced)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !legacyAttachmentsRoot) throw error
+      }
       // Older pasted files already lived outside the notebook in its user-data mirror.
       const legacy = await workstreamFile(legacyAttachmentsRoot, path.join(legacyAttachmentsRoot, relative))
       return readFile(legacy)

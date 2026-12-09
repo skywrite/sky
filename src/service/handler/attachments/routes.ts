@@ -2,14 +2,14 @@
  * A file kept beside a document (CLP-16): pasted or dropped into the editor,
  * or added from the rail. The bytes land as a copy through PUT; the rail
  * first asks where the original is and, when this Mac has it, moves it in —
- * nothing uploads. A day document's files join the day's attachments; any
- * other document's sit in the user-data mirror of its directory.
+ * nothing uploads. Notebook files use the day or non-day attachment root.
+ * A route for state-owned documents can provide its own destination.
  */
 
 import { Hono } from 'hono'
 import { decodeRoutePath, resolveMarkdownPreviewRequest } from '../markdown-preview/mod.ts'
 import { createKeeper, factsOf, type KeepOptions, listFiles, moveRequestOf } from './keep.ts'
-import { attachmentDestination, storeAttachment } from './mod.ts'
+import { attachmentDestination, type AttachmentDestination, storeAttachment } from './mod.ts'
 
 /** Where these routes live, mounted at the root; the document's path follows the route name. */
 export const ATTACHMENT_MOUNT = '/docs/_api'
@@ -18,11 +18,14 @@ export interface AttachmentRoutesOptions {
   markdownBaseDir: string
   markdownDirs: string[]
   userDataDir: string
+  destinationFor?: (relativePath: string) => AttachmentDestination
   keep?: KeepOptions
 }
 
 export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
   const { markdownBaseDir, markdownDirs, userDataDir } = options
+  const destinationFor =
+    options.destinationFor ?? ((relativePath: string) => attachmentDestination(relativePath, userDataDir))
   const keeper = createKeeper(options.keep)
   const app = new Hono()
 
@@ -39,7 +42,7 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
   app.get(`${ATTACHMENT_MOUNT}/attach/*`, async (c) => {
     const document = documentOf(c.req.url, 'attach')
     if (!document.ok) return c.json({ message: document.message }, document.status)
-    const { dir } = attachmentDestination(document.value.relativePath, userDataDir)
+    const { dir } = destinationFor(document.value.relativePath)
     return c.json({ files: await listFiles(dir) })
   })
 
@@ -52,7 +55,8 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     const data = new Uint8Array(await c.req.arrayBuffer())
     if (data.byteLength === 0) return c.json({ message: 'Empty file' }, 400)
     try {
-      return c.json(await storeAttachment({ userDataDir, relativePath: document.value.relativePath, name, data }))
+      const { relativePath } = document.value
+      return c.json(await storeAttachment({ userDataDir, relativePath, name, data }, destinationFor(relativePath)))
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
     }
@@ -64,7 +68,7 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const facts = factsOf(await c.req.json().catch(() => null))
     if (!facts) return c.json({ message: 'expected {name, size, lastModified}' }, 400)
-    const { dir } = attachmentDestination(document.value.relativePath, userDataDir)
+    const { dir } = destinationFor(document.value.relativePath)
     return c.json(await keeper.locate(dir, facts))
   })
 
@@ -74,7 +78,7 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const request = moveRequestOf(await c.req.json().catch(() => null))
     if (!request) return c.json({ message: 'a file name is required' }, 400)
-    const { dir, day } = attachmentDestination(document.value.relativePath, userDataDir)
+    const { dir, day } = destinationFor(document.value.relativePath)
     const moved = await keeper.move(dir, request)
     if ('refused' in moved) return c.json({ message: moved.refused }, 409)
     return c.json({ file: moved.name, ...(day ? { day } : {}), moveId: moved.moveId, from: moved.from })
