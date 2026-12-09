@@ -4,8 +4,10 @@ import { kindFacts, type MadeFilter } from './kinds.ts'
 export interface MadeChat {
   /** The thread that made it; it may have ended since */
   thread: string | null
-  /** The saved chat, relative to the notebook root, once the thread has a file */
+  /** The saved chat, relative to the notebook root, while that file is still in the notebook */
   saved: string | null
+  /** The chat was saved and has been deleted since: there is nothing left to open */
+  gone: boolean
 }
 
 /** A source a thing was made from; a link when Sky knows where it is. */
@@ -27,6 +29,8 @@ export interface MadeFile {
   place: string
   /** False once it has been moved or deleted */
   present: boolean
+  /** The page of the day's files it is kept in, folder and all; null when it is kept anywhere else */
+  folder: string | null
 }
 
 /** An earlier time Sky made or changed the same thing. */
@@ -134,6 +138,22 @@ export function askLine(item: Pick<MadeItem, 'ask' | 'brief' | 'title'>): string
   if (!item.brief) return null
   const title = item.title.replace(/…$/, '').trim()
   return title && item.brief.replace(/\s+/g, ' ').trim().startsWith(title) ? null : item.brief
+}
+
+/**
+ * What taking a thing off the list does to it. A file on this Mac goes to the Trash, so the control
+ * says Delete. A thing that lives in Google or Notion, or whose file is already gone, only leaves the list.
+ */
+export function removeLabel(item: Pick<MadeItem, 'url' | 'file'>): 'Delete' | 'Remove from Sky Made' {
+  return !item.url && item.file?.present ? 'Delete' : 'Remove from Sky Made'
+}
+
+/** The sentence shown once a thing is off the list: what moved, and what did not. */
+export function removedLine(item: Pick<MadeItem, 'title' | 'url'>, trashed: number, home?: string): string {
+  const title = item.title.length > 48 ? `${item.title.slice(0, 47).trimEnd()}…` : item.title
+  if (trashed > 0) return `Moved “${title}” to the Trash`
+  if (item.url) return `Removed “${title}” from Sky Made. It is still in ${home ?? 'its own app'}.`
+  return `Removed “${title}” from Sky Made`
 }
 
 /** Where a thing opens: its place outside this Mac, else the first of its files the service can show. */

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 
 # Sky Made — one place for what Sky makes
@@ -8,7 +8,8 @@ updated: 2026-12-07
 `/made` lists the things Sky has made: Google Docs, Sheets and Slides, PDFs, images, podcasts and Notion pages.
 Each thing shows with the words that asked for it, the chat it came from, what it was made from,
 and where it is kept.
-The page is a view. It moves and changes no file, and writes nothing to the notebook.
+The page is a view, and writes nothing to the notebook.
+It changes no file; it moves one only when the person deletes a thing, and then to the Trash.
 
 The routes are in `mod.ts`, mounted at `/made/_api`; `createMadeHost.ts` builds what they serve.
 The rules that decide what counts as made live in `src/lib/made/`.
@@ -65,8 +66,62 @@ which the chat service already remembers by thread id (`chat/sourceLinks.ts`).
 A thing known only from a day note finds its chat by the file's address in the chat's `rel`.
 A chat that was not kept has no link, and the page says so.
 
+A saved chat can be deleted later, from the Explorer.
+The page checks that the file is still in the notebook before it offers the link,
+and otherwise says the chat was deleted: a link that leads nowhere is worse than none.
+
 A chat's own tool run points the other way: `/made?call=<tool call id>` opens the page on what that call made.
 The call id is known when the run ends, before the record has a name.
+
+## Where made things are kept
+
+What a web chat makes is kept with its day, in the day's own folder for it:
+`<user data>/attachments/YYYY/MM/DD/sky-made/` (`lib/made/place.ts`).
+PDFs, images and podcasts land there instead of on the Desktop, so tidying the Desktop cannot lose them,
+and they sit apart from what came in that day.
+
+- **One rule, at the chat's tool boundary.**
+  The chat host passes the folder as `keepIn`, and `runToolCommand` points each maker at it:
+  a folder for `ai:image` and `ai:podcast`, a whole path for `markdown:pdf`.
+  A place the call names stands, and a draft PDF stays in scratch.
+  The commands themselves are unchanged: run from a terminal they still save to the Desktop.
+- **New things only.**
+  Nothing made before moves. A moved file is uploaded again by the sync the user data lives under,
+  and hundreds of gigabytes of day files sit there.
+  For the same reason the folder goes inside the existing day folder, not beside a renamed one.
+- **The day is the chat's day.**
+  The folder is the one the chat's other files go to, so a chat that runs past midnight keeps its things together.
+  The page names the day a file is with, and links to that folder of the day's Files page.
+- **An image has two files in its day.**
+  The image itself is in `sky-made`, with the working folder the image tool leaves beside it.
+  The copy a chat shows in its reply is still at the top of the day, as before.
+  A record lists the image's own file; a result that names only the chat's copy falls back to that.
+
+"Copy to the Desktop" puts a copy there for sending, under the next free name. The thing stays with its day.
+
+## Deleting a thing
+
+Delete asks nothing first and is undone from the notice it leaves, the way a day file's delete is.
+It is offered in two places: the × a hover shows after a row's title, so nothing has to be opened first,
+and a button at the foot of a thing's details, which is also the way on a phone.
+The row's title is its control, stretched over the whole row, so the × and a podcast's play tile can be pressed
+for themselves while a press anywhere else still opens the thing.
+
+- **Files go to the Trash**, through the same helper the day's Files page uses. Nothing is unlinked.
+  An image takes its working folder with it. The copy a chat shows in its reply stays with that chat.
+- **A thing is every time it was made.** A file changed by later missions, or a PDF revised in its chat,
+  goes as one: the latest make and its history.
+- **A record is set aside, not destroyed**: `<state>/made/removed/<id>.json`, so Undo can put it back.
+- **A thing known only from a day note is hidden.**
+  Its note stays in the notebook, since the page writes nothing there.
+  `<state>/made/hidden.json` lists the thing's id, or `note:<path>` for the note a removed record stood for,
+  which would otherwise list the thing again.
+- **A Google file or a Notion page only leaves the list.**
+  Sky does not delete from the person's accounts. The control says "Remove from Sky Made" and the notice says the
+  thing is still where it lives.
+- **Undo** puts the files back from the Trash, the records back on the list, and unhides what was hidden.
+  It is kept in the service's memory for ten minutes; after that, what moved is still in the Trash.
+  A place taken by something else since is left alone, and the page says only part came back.
 
 ## Files and pictures
 
@@ -80,7 +135,7 @@ A PDF in a frame shows differently in every browser, and not at all in some.
 A picture a day note lists that has left the Desktop is looked for with its day's files,
 where a chat keeps its own copy of every image it makes.
 A file that has been moved or deleted and has no such copy stays listed, and the page says it is gone.
-Where makers save files is theirs to decide, and unchanged by this page.
+Such a thing can be taken off the list with "Remove from Sky Made".
 
 ## Podcasts and the player
 

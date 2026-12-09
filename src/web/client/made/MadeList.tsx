@@ -18,6 +18,7 @@ export function MadeList({
   picked,
   seen,
   onPick,
+  onDelete,
   onDismiss,
   navigate,
 }: {
@@ -29,6 +30,8 @@ export function MadeList({
   /** The newest making time this browser had seen when the page opened */
   seen: string | null
   onPick: (id: string) => void
+  /** Take a made thing off the list, from its own row */
+  onDelete: (item: MadeItem) => void
   onDismiss: (id: string) => void
   navigate: (to: string) => void
 }) {
@@ -75,6 +78,7 @@ export function MadeList({
               picked={item.id === picked}
               fresh={isFresh(item.created, seen)}
               onPick={() => onPick(item.id)}
+              onDelete={() => onDelete(item)}
             />
           ))}
         </section>

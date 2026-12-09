@@ -6,17 +6,29 @@ import { useRail } from '../shell/rail.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { madeApi } from './api.ts'
-import { askedItem, filterItems, filtersOf, madeHref } from './items.ts'
-import { FILTER_LABELS, type MadeFilter } from './kinds.ts'
+import { askedItem, filterItems, filtersOf, madeHref, type MadeItem, removedLine } from './items.ts'
+import { FILTER_LABELS, kindFacts, type MadeFilter } from './kinds.ts'
 import { MadeDetails } from './MadeDetails.tsx'
 import { MadeEmpty } from './MadeEmpty.tsx'
 import { MadeList } from './MadeList.tsx'
+import { MadeRemoved } from './MadeRemoved.tsx'
 import { markSeen, readSeen } from './seen.ts'
 import { useMade } from './useMade.ts'
+import { usePlayer } from './usePlayer.ts'
 import './MadeMain.css'
 
 /** Below this the details ride over the list; the shared rail folds at the same width. */
 const RAIL_OVER_LIST = '(max-width: 1180px)'
+
+/** How long the notice after a delete stays, with its Undo: the same as a deleted day file's. */
+const NOTICE_MS = 8000
+
+/** The notice after a delete: its sentence, and the handle that undoes it while there is one. */
+interface Notice {
+  key: number
+  text: string
+  undo: string | null
+}
 
 /**
  * Sky Made: everything Sky has made, each thing with the words that asked for it. Picking a thing
@@ -86,6 +98,42 @@ export function MadeMain({
       .catch(() => {})
       .then(reload)
   }
+
+  const player = usePlayer()
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const notices = useRef(0)
+  const say = (text: string, undo: string | null) => setNotice({ key: ++notices.current, text, undo })
+  const noticeKey = notice?.key
+  useEffect(() => {
+    if (noticeKey === undefined) return
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [noticeKey])
+
+  // Delete asks nothing first: the file goes to the Trash and the notice holds Undo.
+  const remove = async (item: MadeItem) => {
+    try {
+      const answer = await madeApi<{ undo: string; trashed: number }>(`/delete/${encodeURIComponent(item.id)}`, {})
+      const playing = player.track
+      if (playing && (playing.id === item.id || playing.calls.some((call) => item.calls.includes(call)))) player.close()
+      // The address names a thing only while that thing is there to show.
+      if (pickedItem?.id === item.id) navigate('/made', true)
+      say(removedLine(item, answer.trashed, kindFacts(item.kind).home), answer.undo)
+    } catch (problem) {
+      say((problem as Error).message, null)
+    }
+    await reload()
+  }
+  const undo = async (token: string) => {
+    try {
+      const answer = await madeApi<{ restored: 'all' | 'some' }>(`/undo/${encodeURIComponent(token)}`, {})
+      if (answer.restored === 'all') setNotice(null)
+      else say('Put back what could be. The rest is still in the Trash.', null)
+    } catch (problem) {
+      say((problem as Error).message, null)
+    }
+    await reload()
+  }
   const liveThread = (thread: string | null | undefined) =>
     Boolean(thread && threads.some((each) => each.id === thread))
   const nothing = report && report.items.length === 0 && report.making.length === 0 && report.stopped.length === 0
@@ -142,6 +190,7 @@ export function MadeMain({
                   picked={selected?.id ?? null}
                   seen={seen}
                   onPick={pick}
+                  onDelete={(item) => void remove(item)}
                   onDismiss={dismiss}
                   navigate={navigate}
                 />
@@ -155,7 +204,13 @@ export function MadeMain({
           <div className="sky-rail-head">
             <RailToggle open onClick={rail.toggle} />
           </div>
-          <MadeDetails item={selected} live={liveThread(selected.chat?.thread)} finder navigate={navigate} />
+          <MadeDetails
+            item={selected}
+            live={liveThread(selected.chat?.thread)}
+            finder
+            navigate={navigate}
+            onDelete={() => void remove(selected)}
+          />
         </aside>
       )}
       {narrow && (
@@ -173,10 +228,18 @@ export function MadeMain({
                 live={liveThread(pickedItem.chat?.thread)}
                 finder={false}
                 navigate={navigate}
+                onDelete={() => void remove(pickedItem)}
               />
             </div>
           )}
         </Drawer>
+      )}
+      {notice && (
+        <MadeRemoved
+          key={notice.key}
+          text={notice.text}
+          onUndo={notice.undo ? () => void undo(notice.undo!) : undefined}
+        />
       )}
     </div>
   )

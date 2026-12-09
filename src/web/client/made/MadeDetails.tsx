@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { fileHref as explorerHref } from '../explorer/explorer.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { madeApi } from './api.ts'
-import { type MadeItem, openHref } from './items.ts'
+import { type MadeItem, openHref, removeLabel } from './items.ts'
 import { kindFacts, kindLine } from './kinds.ts'
 import { MadePreview } from './MadePreview.tsx'
 import { PlayButton } from './PlayButton.tsx'
@@ -23,20 +23,23 @@ function whenPhrase(dayLabel: string, time: string): string {
 
 /**
  * One made thing in full: a look at it, the ways to open it, the words that asked for it, what it
- * was made from, who it is for, its earlier makes, and where it is kept.
+ * was made from, who it is for, its earlier makes, where it is kept, and the way to delete it.
  */
 export function MadeDetails({
   item,
   live,
   finder,
   navigate,
+  onDelete,
 }: {
   item: MadeItem
   /** The chat that made it is still open as a thread */
   live: boolean
-  /** This screen can ask the Mac to show a file in the Finder */
+  /** This screen is on the Mac itself: it can show a file in the Finder and copy it to the Desktop */
   finder: boolean
   navigate: (to: string) => void
+  /** Take the thing off the list; a file on this Mac goes to the Trash */
+  onDelete: () => void
 }) {
   const facts = kindFacts(item.kind)
   // A podcast is played here, not opened in a tab of its own.
@@ -50,16 +53,26 @@ export function MadeDetails({
         : null
   const [whole, setWhole] = useState(false)
   const [trouble, setTrouble] = useState('')
+  const [copied, setCopied] = useState('')
   // Another thing's details start folded and without the last one's trouble.
   useEffect(() => {
     setWhole(false)
     setTrouble('')
+    setCopied('')
   }, [item.id])
 
   const reveal = () => {
     setTrouble('')
     madeApi(`/reveal/${encodeURIComponent(item.id)}`, {}).catch((problem: Error) => setTrouble(problem.message))
   }
+  const copy = () => {
+    setTrouble('')
+    setCopied('')
+    madeApi<{ copied: string[] }>(`/copy/${encodeURIComponent(item.id)}`, {})
+      .then((answer) => setCopied(`Copied to the Desktop as ${answer.copied.join(', ')}.`))
+      .catch((problem: Error) => setTrouble(problem.message))
+  }
+  const dayFiles = item.file?.folder ?? null
   const brief = item.brief ?? ''
   const folded = !whole && brief.length > BRIEF_FOLDS_AT
 
@@ -91,7 +104,9 @@ export function MadeDetails({
         <section className="sky-made-sec">
           <h3>You asked</h3>
           <p className="sky-made-asked">“{item.ask}”</p>
-          {item.chat && !chat && <p>The chat it came from was not kept.</p>}
+          {item.chat && !chat && (
+            <p>{item.chat.gone ? 'The chat it came from was deleted.' : 'The chat it came from was not kept.'}</p>
+          )}
         </section>
       )}
       {!item.ask && brief && (
@@ -163,11 +178,28 @@ export function MadeDetails({
         ) : item.file?.present ? (
           <>
             <p>Saved to {item.file.place}.</p>
-            {finder && (
-              <button type="button" className="sky-showlink" onClick={reveal}>
-                Show in Finder
-              </button>
-            )}
+            <div className="sky-made-kept">
+              {finder && (
+                <button type="button" className="sky-showlink" onClick={reveal}>
+                  Show in Finder
+                </button>
+              )}
+              {dayFiles && (
+                <a
+                  className="sky-showlink"
+                  href={dayFiles}
+                  onClick={(event) => inPlace(event, () => navigate(dayFiles))}
+                >
+                  Open the day's files
+                </a>
+              )}
+              {finder && item.file.place !== 'the Desktop' && (
+                <button type="button" className="sky-showlink" onClick={copy}>
+                  Copy to the Desktop
+                </button>
+              )}
+            </div>
+            {copied && <p role="status">{copied}</p>}
             {trouble && (
               <p className="sky-made-why" role="alert">
                 {trouble}
@@ -190,6 +222,9 @@ export function MadeDetails({
             </a>
           </p>
         )}
+        <button type="button" className="sky-showlink sky-made-delete" onClick={onDelete}>
+          {removeLabel(item)}
+        </button>
       </section>
     </>
   )

@@ -11,6 +11,8 @@ import {
   type MadeItem,
   openHref,
   previewHref,
+  removedLine,
+  removeLabel,
 } from './items.ts'
 
 function item(overrides: Partial<MadeItem> = {}): MadeItem {
@@ -25,10 +27,10 @@ function item(overrides: Partial<MadeItem> = {}): MadeItem {
     time: '08:42',
     ask: 'turn the Q4 numbers into a one-pager for the board',
     brief: null,
-    chat: { thread: 'thread-1', saved: null },
+    chat: { thread: 'thread-1', saved: null, gone: false },
     calls: ['call-1'],
     url: null,
-    file: { name: 'atlas-board-one-pager.pdf', place: 'the Desktop', present: true },
+    file: { name: 'atlas-board-one-pager.pdf', place: 'the Desktop', present: true, folder: null },
     shown: [0],
     note: null,
     from: [],
@@ -143,5 +145,31 @@ test('a thing opens where it lives, and is found by its own id or the tool call 
     should: 'give the addresses the page and the service share',
     actual: [madeHref(), madeHref('a thing'), previewHref('a thing')],
     expected: ['/made', '/made?item=a%20thing', '/made/_api/preview/a%20thing'],
+  })
+})
+
+test('taking a thing off the list says what it will do, and then what it did', () => {
+  const gone = item({ file: { name: 'atlas-board-one-pager.pdf', place: 'the Desktop', present: false, folder: null } })
+  assert({
+    given: 'a PDF on this Mac, a sheet that lives in Google, and a PDF whose file is already gone',
+    should: 'offer Delete only where a file would go to the Trash',
+    actual: [removeLabel(item()), removeLabel(sheet), removeLabel(gone)],
+    expected: ['Delete', 'Remove from Sky Made', 'Remove from Sky Made'],
+  })
+  assert({
+    given: 'the same three once they are off the list',
+    should: 'say what moved to the Trash, and for the sheet that it is still where it lives',
+    actual: [removedLine(item(), 1), removedLine(sheet, 0, 'Google Sheets'), removedLine(gone, 0)],
+    expected: [
+      'Moved “Atlas board one-pager” to the Trash',
+      'Removed “Widget-V2 launch budget” from Sky Made. It is still in Google Sheets.',
+      'Removed “Atlas board one-pager” from Sky Made',
+    ],
+  })
+  assert({
+    given: 'a thing with a very long title',
+    should: 'cut the title so the sentence still fits the notice',
+    actual: removedLine(item({ title: 'A very long title that goes on and on past what a notice can hold' }), 1),
+    expected: 'Moved “A very long title that goes on and on past what…” to the Trash',
   })
 })

@@ -53,6 +53,21 @@
   font-size: 13px;
 }
 
+/* The ways to the file sit on one line under where it is kept, and wrap on a narrow rail. */
+.sky-made-kept {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 4px;
+}
+
+/* Deleting is the last thing in the details, apart from the ways to the file. */
+.sky-made-sec .sky-made-delete {
+  display: block;
+  margin-top: 14px;
+  color: var(--sky-action-danger);
+}
+
 /* A podcast shows what it covers; pressing a part plays from where it starts. */
 .sky-made-preview[data-shape='list'] {
   display: block;

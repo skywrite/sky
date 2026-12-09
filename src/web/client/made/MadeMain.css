@@ -55,6 +55,27 @@
   gap: 26px;
 }
 
+/* The notice after a delete rides above the docked player when something is playing. */
+.sky-workspace:has(.sky-player) .sky-made > .sky-doc-undo {
+  bottom: 100px;
+}
+
+/* Beside the open details it centres under the list, where the player sits too. */
+@media (min-width: 1181px) {
+  .sky-made[data-rail='open'] > .sky-doc-undo {
+    left: calc((100% - var(--sky-rail-width)) / 2);
+    max-width: min(calc(100% - var(--sky-rail-width) - 48px), 960px);
+  }
+}
+
+/* The sentence says where the thing went, or that it is still in Google: on a phone it wraps, and is never cut short. */
+@media (max-width: 900px) {
+  .sky-made > .sky-doc-undo .sky-undo-text {
+    white-space: normal;
+    line-height: 1.35;
+  }
+}
+
 .sky-made-filter {
   display: flex;
   flex-wrap: wrap;
@@ -105,6 +126,7 @@
 
 /* A row: the tile is the handle, then the title, and under it the words that asked for it. */
 .sky-made-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -160,17 +182,15 @@
   color: var(--sky-action-danger);
 }
 
-/* The whole of a finished thing's row is one control: the tile, the title and the ask. */
+/* The title is the control, and it answers for the whole row: the tile, the ask and the time. */
 .sky-made-main {
-  flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: baseline;
+  gap: 10px;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: none;
   font: inherit;
   color: inherit;
@@ -178,9 +198,36 @@
   cursor: pointer;
 }
 
+.sky-made-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
 .sky-made-main:focus-visible {
+  outline: none;
+}
+
+.sky-made-main:focus-visible::after {
   outline: 2px solid var(--sky-action-focus);
-  outline-offset: 3px;
+  outline-offset: -2px;
+}
+
+/* What is pressed for itself sits above the row's own press: a podcast's play tile, and the × after the title. */
+.sky-made-row .sky-play-tile,
+.sky-made-row .sky-x {
+  position: relative;
+  z-index: 1;
+}
+
+.sky-made-row .sky-x {
+  flex: none;
+  align-self: center;
+}
+
+.sky-made-row:hover .sky-x {
+  opacity: 1;
 }
 
 .sky-made-text {
@@ -410,8 +457,9 @@
   }
 
   .sky-made-main {
+    flex-direction: column;
     align-items: flex-start;
-    gap: 12px;
+    gap: 0;
   }
 
   .sky-made-line {
