@@ -53,8 +53,11 @@ test(
         runs,
       }),
     )
-    const datedFile = path.join(root, 'time/2025/W11/03-15/notes/Atlas draft.md')
-    const projectDir = path.join(root, 'projects/Atlas')
+    const notebook = path.join(root, 'notebook')
+    const datedFile = path.join(notebook, 'time/2025/W11/03-15/notes/Atlas draft.md')
+    const projectDir = path.join(notebook, 'projects/Atlas')
+    const attachmentsRoot = path.join(root, 'media/attachments')
+    const threadFiles = path.join(attachmentsRoot, '2025/03/15/2025-03-10_Atlas')
     app.get('/chat/tool-inspector-other', (c) =>
       c.json({
         turns: [
@@ -67,6 +70,7 @@ test(
         runs: [
           ['read_file', datedFile],
           ['list_directory', projectDir],
+          ['list_directory', threadFiles],
         ].map(([tool, location]) => ({
           tool,
           input: { path: location },
@@ -75,7 +79,7 @@ test(
           finished: stamp,
           status: 'success',
           lines: [],
-          filePath: toolFilePath(tool!, { path: location }, undefined, root),
+          filePath: toolFilePath(tool!, { path: location }, undefined, notebook, attachmentsRoot),
         })),
       }),
     )
@@ -302,8 +306,10 @@ test(
       })
       await page.goto(`http://127.0.0.1:${address.port}/thread/tool-inspector-other`)
       await page.waitForFunction(() => document.title === 'sky:chat - Discuss Atlas follow-up.')
+      await page.getByRole('button', { name: /Tools · 3/ }).click()
       const read = page.getByRole('button', { name: /Read File details/ })
-      const dir = page.getByRole('button', { name: /List Directory details/ })
+      const dirs = page.getByRole('button', { name: /List Directory details/ })
+      const dir = dirs.first()
       await read.hover()
       await page.getByRole('tooltip', { name: datedFile }).waitFor()
       await page.mouse.move(0, 0)
@@ -320,6 +326,14 @@ test(
           await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
         ],
         expected: ['Atlas draft.md (2025-03-15)', 'projects/Atlas', true, false],
+      })
+      await page.keyboard.press('Tab')
+      await page.getByRole('tooltip', { name: threadFiles }).waitFor()
+      assert({
+        given: 'a media folder named for an earlier thread, listed from a later capture day',
+        should: 'display the folder and capture date with its exact path on focus',
+        actual: await dirs.nth(1).locator('.sky-tool-subject').innerText(),
+        expected: '2025-03-10_Atlas (2025-03-15)',
       })
       await page.goBack()
       await page.waitForFunction(() => document.title === 'sky:chat - Draft an update.')

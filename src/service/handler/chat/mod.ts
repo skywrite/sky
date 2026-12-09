@@ -649,8 +649,8 @@ async function savedBranchesOf(saved: string | null, baseDir: string): Promise<S
     .sort((a, b) => a.turn - b.turn || a.time.localeCompare(b.time))
 }
 
-function wireRun(run: ToolRun, baseDir: string) {
-  const filePath = toolFilePath(run.tool, run.input, run.output, baseDir)
+function wireRun(run: ToolRun, baseDir: string, attachmentsRoot?: string) {
+  const filePath = toolFilePath(run.tool, run.input, run.output, baseDir, attachmentsRoot)
   return filePath ? { ...run, filePath } : run
 }
 
@@ -661,11 +661,11 @@ function wireRun(run: ToolRun, baseDir: string) {
  * turn — the counts are what a client shows, so the counts are what
  * travel. The records join the wire when a client renders a changelog.
  */
-function wireEvent(event: WireEvent, baseDir: string): unknown {
+function wireEvent(event: WireEvent, baseDir: string, attachmentsRoot?: string): unknown {
   if (event.type === 'tool-updated' || event.type === 'tool-started')
-    return { ...event, run: wireRun(event.run, baseDir) }
+    return { ...event, run: wireRun(event.run, baseDir, attachmentsRoot) }
   if (event.type === 'tool-call')
-    return { ...event, filePath: toolFilePath(event.toolName, event.input, undefined, baseDir) }
+    return { ...event, filePath: toolFilePath(event.toolName, event.input, undefined, baseDir, attachmentsRoot) }
   if (event.type !== 'context-rebuilt') return event
   const { turn, recorded, collectionSize, stats } = event.report
   return { type: event.type, report: { turn, recorded, collectionSize, stats } }
@@ -1382,7 +1382,7 @@ export function createChatRoutes(
           const body = JSON.stringify(data)
           chain = chain.then(() => stream.writeSSE({ event, data: body }))
         }
-        thread.sink = (event) => frame(event.type, wireEvent(event, baseDir))
+        thread.sink = (event) => frame(event.type, wireEvent(event, baseDir, options.attachmentsRoot))
         // The model can think for a minute before its first token. A frame on
         // a timer keeps the page told the connection lives; silence past it
         // is a lost connection, however the socket looks from the browser.
@@ -1619,7 +1619,7 @@ export function createChatRoutes(
         revision,
       })),
       answered: thread.answered,
-      runs: thread.runs.map((run) => wireRun(run, baseDir)),
+      runs: thread.runs.map((run) => wireRun(run, baseDir, options.attachmentsRoot)),
       queries: [
         ...thread.session.contextLog
           .filter((entry) => entry.turn !== thread.liveQueries?.turn)
