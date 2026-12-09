@@ -11,6 +11,7 @@
 
 import * as path from 'node:path'
 import { Marked } from 'marked'
+import { conversationKeys, isMessagePath, joinsDays, messageHref, messageSlug } from '#lib/notebook/messagePage.ts'
 import { parseAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -130,26 +131,9 @@ export interface ConversationViewOptions {
 
 const NEIGHBORS_SHOWN = 5
 
-/** The file's name without its extension: its slug under its day. */
-export function messageSlug(relativePath: string): string {
-  return (relativePath.split('/').pop() ?? '').replace(/\.md$/, '')
-}
-
-/** A saved conversation: a markdown file in a day's `actions/messages/`. */
-export function isMessagePath(relativePath: string): boolean {
-  return /(^|\/)actions\/messages\/[^/]+\.md$/.test(relativePath)
-}
-
-/**
- * The conversation's page, `/<day>/messages/<slug>`; null for a file that is
- * not a message under a day. The explorer keeps showing the file as written.
- */
-export function messageHref(relativePath: string): string | null {
-  if (!isMessagePath(relativePath)) return null
-  const time = parseTimePath(relativePath)
-  if (time?.kind !== 'day') return null
-  return `/${time.date.toString()}/messages/${encodeURIComponent(messageSlug(relativePath))}`
-}
+// The page's address, and what joins files into one conversation, are kept where a command that has
+// just saved a message can reach them too.
+export { isMessagePath, joinsDays, messageHref, messageSlug }
 
 /** A day and a slug as the file's path, relative to the notebook. */
 export function messagePathOf(day: string, slug: string, timeDir: string, base: string): string | null {
@@ -182,14 +166,6 @@ export interface ConversationIndex {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
-/** The keys under which a file is filed with the rest of its conversation. */
-function keysOf(yaml: Record<string, unknown>): string[] {
-  return (['follow', 'threadId', 'chat'] as const)
-    .filter((key) => typeof yaml[key] === 'string' || typeof yaml[key] === 'number')
-    .map((key) => `${key}:${String(yaml[key]).trim()}`)
-    .filter((key) => !key.endsWith(':'))
-}
-
 const indexCache = new WeakMap<MarkdownStore, { version: number; index: ConversationIndex }>()
 
 /** Every message file and what links it to the others, built once per store version. */
@@ -206,7 +182,7 @@ export function conversationIndex(store: MarkdownStore, base: string): Conversat
     if (time?.kind !== 'day' || !doc) continue
     const filed: FiledMessage = { path: relative, absolute, day: time.date.toString(), yaml: doc.yaml }
     index.byPath.set(relative, filed)
-    for (const key of keysOf(doc.yaml)) {
+    for (const key of conversationKeys(doc.yaml)) {
       const list = index.byKey.get(key) ?? []
       index.byKey.set(key, list)
       list.push(filed)
@@ -229,12 +205,6 @@ export function conversationIndex(store: MarkdownStore, base: string): Conversat
   return index
 }
 
-/** Slack and email threads start and end, so their days read as one page; a messenger chat does not. */
-export function joinsDays(medium: unknown): boolean {
-  const name = text(medium).toLowerCase()
-  return name.startsWith('slack') || name === 'email' || name === 'gmail'
-}
-
 const startOf = (filed: FiledMessage) => `${filed.day} ${String(filed.yaml['when'] ?? '')} ${filed.path}`
 
 /**
@@ -250,7 +220,7 @@ export function linkedFiles(index: ConversationIndex, start: FiledMessage): File
   while (queue.length > 0) {
     const at = queue.pop()!
     const paths = [
-      ...keysOf(at.yaml).flatMap((key) => (index.byKey.get(key) ?? []).map((filed) => filed.path)),
+      ...conversationKeys(at.yaml).flatMap((key) => (index.byKey.get(key) ?? []).map((filed) => filed.path)),
       ...(index.after.get(at.path) ?? []),
       ...(index.before.has(at.path) ? [index.before.get(at.path)!] : []),
     ]
