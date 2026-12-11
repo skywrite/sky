@@ -75,13 +75,14 @@ const MERGE_PROMPT_FILE = new URL('./prompts/merge.prompt.md', import.meta.url).
 const SCHEMA_FILE = new URL('../../../../_shared-ts/models/DomainCollection/query/schema.graphql', import.meta.url)
   .pathname
 
-/** A voice call can use the tools of an existing text chat, so its execution context takes precedence. */
+/**
+ * A typed chat's research runs on the chat's model as the chat runs it, its output limit included: research sets
+ * none of its own there. An output limit counts the model's thinking as well as its words, and under a 16k limit a
+ * chat at a high effort spent all of it thinking in the merge and wrote no report.
+ * A voice call can use the tools of an existing text chat, so its execution context takes precedence.
+ */
 export function researchModels(parent: ResearchContext | undefined) {
-  if (parent && !inVoiceCall()) {
-    const maxOutputTokens = Math.min(parent.model.maxOutputTokens ?? REPLY_TOKENS, REPLY_TOKENS)
-    const model = { ...parent.model, maxOutputTokens }
-    return { agents: model, merge: model, tokenRatio: parent.tokenRatio }
-  }
+  if (parent && !inVoiceCall()) return { agents: parent.model, merge: parent.model, tokenRatio: parent.tokenRatio }
 
   const profile = getProfile(SOL_ULTRAFAST)
   return {

@@ -63,15 +63,26 @@ export function openWithAnswer(report: string): string {
   return rest === '' ? report.trim() : rest
 }
 
+/**
+ * Why a merge ended with nothing written. An output limit counts the model's
+ * thinking as well as its words, so at a high effort the limit can be reached
+ * before the first word of the report. Pure — exported for tests.
+ */
+export function noReportMessage(finishReason: string): string {
+  return finishReason === 'length'
+    ? 'The research report was not written: the model reached its output limit before writing any of it, and thinking counts toward that limit. Lower the reasoning effort or raise the model’s output limit, then run the research again.'
+    : 'The research merge wrote no report.'
+}
+
 /** Merge the reports into the findings report. Rejects when the call fails, is stopped, or writes nothing. */
 export async function mergeReports(opts: MergeOptions): Promise<string> {
-  const { text } = await generateText({
+  const { text, finishReason } = await generateText({
     ...opts.model,
     abortSignal: opts.signal,
     instructions: opts.instructions,
     prompt: renderReports(opts.question, opts.purpose, opts.reports),
   })
   const report = openWithAnswer(text)
-  if (report === '') throw new Error('The research merge wrote no report.')
+  if (report === '') throw new Error(noReportMessage(finishReason))
   return report
 }

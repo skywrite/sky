@@ -359,6 +359,32 @@ test('research fails at the merge when the merge call fails', async () => {
   })
 })
 
+test('research says why when the merge reaches its output limit before writing', async () => {
+  const model = researchModel({
+    // Thinking is not content: a merge that spends its whole limit on it returns none.
+    merge: async () => ({
+      content: [],
+      finishReason: { unified: 'length', raw: 'MAX_TOKENS' },
+      usage: USAGE,
+      warnings: [],
+    }),
+  })
+  const { options } = fixture(model)
+  const outcome = await runResearch(options)
+  assert({
+    given: 'five reports and a merge that reaches its output limit with nothing written',
+    should: 'fail at the merge, naming the limit and what gets past it',
+    actual: outcome,
+    expected: {
+      status: 'failed',
+      stage: 'merge',
+      message:
+        'The research report was not written: the model reached its output limit before writing any of it, and thinking counts toward that limit. Lower the reasoning effort or raise the model’s output limit, then run the research again.',
+      failures: [],
+    },
+  })
+})
+
 test('one stop ends every agent and the merge, and returns no report', async () => {
   const controller = new AbortController()
   const signals: AbortSignal[] = []

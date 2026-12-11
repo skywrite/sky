@@ -65,13 +65,19 @@ test('typed research uses the thread’s resolved model and effort for searches 
     actual: [agents, merge, agents.model === parent.model.model, merge.model === parent.model.model, tokenRatio],
     expected: [parent.model, parent.model, true, true, parent.tokenRatio],
   })
-  const large = { ...parent, model: { ...parent.model, maxOutputTokens: REPLY_TOKENS * 2 } }
-  const capped = researchModels(large)
+  const { maxOutputTokens: _limit, ...unlimited } = parent.model
+  const limits = [unlimited, { ...parent.model, maxOutputTokens: REPLY_TOKENS * 2 }].map((model) => {
+    const stages = researchModels({ ...parent, model })
+    return [stages.agents.maxOutputTokens, stages.merge.maxOutputTokens]
+  })
   assert({
-    given: 'a parent that allows longer answers than research reserves room for',
-    should: 'cap both stages at the research reply limit',
-    actual: [capped.agents.maxOutputTokens, capped.merge.maxOutputTokens],
-    expected: [REPLY_TOKENS, REPLY_TOKENS],
+    given: 'a chat whose model sets no output limit, and one that allows more than research’s reply reserve',
+    should: 'leave each limit as the chat has it in both stages, so thinking cannot use up a smaller one',
+    actual: limits,
+    expected: [
+      [undefined, undefined],
+      [REPLY_TOKENS * 2, REPLY_TOKENS * 2],
+    ],
   })
 })
 

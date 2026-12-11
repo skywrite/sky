@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 
 # Research context limits
@@ -17,6 +17,13 @@ ChatSession passes the resolved model through ToolHooks so resumed chats use the
 presets.
 Voice calls use GPT 6.1 Sol Ultrafast, including calls placed from a chat using another model.
 Standalone `sky ai:research` also defaults to Sol Ultrafast, with a 300k reading budget.
+
+A chat's research keeps the chat model's own output limit and sets none of its own.
+An output limit counts the model's thinking as well as its words.
+When research capped a chat's model at the 16k reply reserve, a chat at a high effort spent the whole limit thinking
+in the merge and wrote no report, so the run failed after every search had finished.
+Voice and standalone runs keep the 16k limit, which their low and medium effort stay far below.
+A merge that still reaches a limit with nothing written fails with a message that names the limit.
 
 Both chat hosts pass the standing instructions and reading budget through the command boundary using AsyncLocalStorage.
 Retrieved documents and conversation history stay with the parent.
@@ -68,7 +75,8 @@ When some fail, the others are merged and Coverage names the failed parts.
 Each failed agent is logged with the stage `turn:<part>`, and a failed merge with `merge`.
 
 The parent budget is fitted to the research model's declared context window
-using the shared reading-budget policy. The model reserves 16k output tokens.
+using the shared reading-budget policy. The fit keeps 16k tokens of the window
+for the reply; that is room in the window, not a limit on what a chat's model may write.
 Before every SDK request, a research-only model middleware measures the whole
 serialized prompt and tool definitions against the fitted input budget, and
 accumulated tool evidence against the agent's share of the reading budget. This
