@@ -1,11 +1,10 @@
 import { readFile } from 'node:fs/promises'
-import * as net from 'node:net'
 import type { Page } from 'playwright'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { WORKER_URL } from '../../web/client/offline/register.ts'
 import { SILENT_MS } from '../../web/client/offline/savedApp.ts'
+import { linkTo, startWorker } from './httpOfflineE2eTestHelpers.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2030-04-08')
@@ -18,59 +17,12 @@ const fixture = {
   now: new ZonedDateTime(`${DAY.ymd}T10:00:00`, 'UTC'),
 }
 
-/**
- * The network between a phone and the Mac, as one address in front of the app's own: connections
- * pass through, are refused (no connection at all), or are taken and never answered (a Mac asleep).
- */
-async function linkTo(appOrigin: string) {
-  const app = new URL(appOrigin)
-  let state: 'up' | 'down' | 'silent' = 'up'
-  const sockets = new Set<net.Socket>()
-  const server = net.createServer((socket) => {
-    sockets.add(socket)
-    socket.on('close', () => sockets.delete(socket))
-    socket.on('error', () => {})
-    if (state === 'down') return void socket.destroy()
-    if (state === 'silent') return
-    const upstream = net.connect(Number(app.port), app.hostname)
-    sockets.add(upstream)
-    upstream.on('close', () => sockets.delete(upstream))
-    upstream.on('error', () => socket.destroy())
-    socket.pipe(upstream).pipe(socket)
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const drop = () => sockets.forEach((socket) => socket.destroy())
-  return {
-    origin: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
-    /** Open connections end with each change, so nothing rides a connection made in the earlier state. */
-    set(next: typeof state) {
-      state = next
-      drop()
-    },
-    async close() {
-      drop()
-      await new Promise((resolve) => server.close(resolve))
-    },
-  }
-}
-
 /** The frame every page shares, drawn with the app's own stylesheet. */
 async function frameShown(page: Page): Promise<boolean> {
   await page.locator('.sky-app nav.sky-side').waitFor({ state: 'attached' })
   return page.evaluate(() =>
     [...document.styleSheets].some((sheet) => sheet.href?.endsWith('/_assets/main.css') && sheet.cssRules.length > 0),
   )
-}
-
-/**
- * The page starts its worker only when opened from another device. This browser is on the app's own
- * machine, so a test starts the same worker itself, and waits until the app and the open day are saved.
- */
-async function startWorker(page: Page): Promise<void> {
-  await page.evaluate(async (url) => {
-    await navigator.serviceWorker.register(url)
-    await navigator.serviceWorker.ready
-  }, WORKER_URL)
 }
 
 test({ name: 'the app opens from its saved copy while the Mac is out of reach', timeout: 60000 }, async (t) => {
