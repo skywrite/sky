@@ -5,154 +5,207 @@ updated: 2026-12-12
 
 # Sky
 
-**An open-source operating system for your life.**
+**An open-source personal AI assistant with a memory you own.**
 
-I'm building Sky to help me run my life.
+Get your to-dos, ideas, and half-finished thoughts out of your head and into a notebook on your Mac.
+Sky draws on your notes, conversations, and the data you track to help you decide what to do next.
 
-It's where I dump everything that's on my mind, keep track of my to-dos, and record the things I care about.
-It's also where I go to think through a decision or figure out how to respond to someone.
+[Get started](#getting-started) · [Today](#plan-your-day) · [Decisions](#think-through-a-hard-decision) ·
+[Projects](#hand-off-part-of-a-project) · [Tracking](#find-patterns-in-your-own-data) ·
+[Journal](#journal-with-a-little-help) · [Weekly review](#see-where-the-week-went) · [Privacy](PRIVACY.md)
 
-Sky runs on your Mac.
-The web app and CLI share a notebook of plain text files you own.
-The more I put into my notebook, the more useful the AI becomes.
-A note I wrote on Sunday can change the advice it gives me on Tuesday.
-
-Today, Sky is becoming my second brain.
-Eventually, I want it to be my Chief of Staff.
-And one day, maybe the co-CEO of my life.
-
-[Get started](#getting-started) · [How the notebook works](docs/overview.md) · [Privacy](PRIVACY.md)
-
-<picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/today-mobile.png">
-  <img src="docs/screenshots/today.png" alt="Today in Sky, with two priorities and a mix of work and personal to-dos">
-</picture>
-
-*The screenshots use a fictional notebook, including the people, conversations, and tracking data.*
-
-## How I use Sky
-
-### Run my day
-
-I start in **Today**.
-I pick the most important things to get done, see what's on my calendar, and keep work and personal tasks together.
-As the day goes on, I can jot down a thought, take meeting notes, or start a chat from a task.
-Sky brings the task, its notes, and its links into the conversation.
-
-### Get things out of my head
-
-I want to write something down once, forget about it, and still have it come back when it matters.
-
-Say I lead a photo walk on Saturday and have a great time.
-On Sunday I write in my journal that I spent six hours sorting photos and missed my long run.
-On Tuesday a friend asks if we can do it again.
-
-That's when I want to be able to ask Sky, **“What am I forgetting?”**
+**A note you wrote in March can change the answer you get in June.**
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/screenshots/decision-mobile.png">
   <img src="docs/screenshots/decision.png"
-       alt="Sky draws on Sunday’s journal and a 10K training plan to suggest a better date for the next photo walk">
+       alt="Sky connects a journal entry about chasing RSVPs with Jane’s offer to handle signups for the next workshop.">
 </picture>
 
-### Make a decision and draft a reply
+*Screenshots show Sky with a fictional notebook and sample AI responses.*
 
-In this case, the part worth doing again was the walk.
-What if everyone picked one photo to share and I got my Sunday back?
+## Draft replies that sound like you
 
-Once I've decided what to say, I give Sky the gist.
-I can edit the draft, ask for another take, or go back to an earlier version.
-Sky learns how I write from the changes I make.
+Tell Sky what you’ve decided and ask for a reply in the same conversation.
+Edit a line, ask for a warmer version, or return to an earlier draft.
+Sky learns from your edits.
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/screenshots/draft-mobile.png">
   <img src="docs/screenshots/draft.png"
-       alt="An editable email to Jane suggesting a July walk and a simpler way to share photos">
+       alt="A short follow-up prompt becomes an editable email accepting the workshop and Jane’s help with registration.">
 </picture>
 
-### Track what matters to me
+## Plan your day
 
-I can make a tracker for hours of sleep, miles run, or time spent on focused work.
-I log each entry in Today and look at the trend over time.
-If something catches my eye, I can bring those entries into Chat and ask what else was going on that week.
+See your meetings, personal errands, and work commitments together in **Today**.
+Pick your priorities or ask Sky to suggest them.
+Start a chat from any task and its notes and links come along.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/today-mobile.png">
+  <img src="docs/screenshots/today.png"
+       alt="Today puts two priorities above a day that includes a cover review, a workshop reply, and booking a campsite.">
+</picture>
+
+## Think through a hard decision
+
+Would you commute an hour each way to save $650 a month?
+What about the trip home from Wednesday dinners with friends?
+
+Choose what matters most and see how each option measures up.
+Save your reasons and put the first step on today’s list.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/choices-mobile.png">
+  <img src="docs/screenshots/choices.png"
+       alt="Sky compares housing options by commute, rent, and time with friends. The choice is a place near the park.">
+</picture>
+
+## Hand off part of a project
+
+While you work on your book, Sky can compare printing quotes, check delivery dates against your launch plans,
+and flag the tradeoff that needs your judgment.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/brief-mobile.png">
+  <img src="docs/screenshots/brief.png"
+       alt="Sky compares three print quotes and asks whether saving $320 is worth waiting an extra week.">
+</picture>
+
+<details>
+<summary>See how the print run fits into the full project</summary>
+
+Map out the work, switch to a timeline, and choose where to give Sky ongoing responsibility.
+You can lead the cover design yourself while Sky works on printing and helps with launch events.
+
+<img src="docs/screenshots/projects.png"
+     alt="A project map connects cover design, printing, and launch readings to publishing a collection of essays.">
+
+</details>
+
+## Find patterns in your own data
+
+Track sleep, running distance, time spent on focused work, or a metric you define yourself.
+Log it from **Today**.
+Choose a date range, select **Discuss with Sky**, and ask *“What was different about the weeks I slept best?”*
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/screenshots/tracking-mobile.png">
-  <img src="docs/screenshots/tracking.png" alt="A 90-day sleep chart with a daily average of 7 hours and 16 minutes">
+  <img src="docs/screenshots/tracking.png"
+       alt="A 90-day sleep chart shows an average of 7 hours and 16 minutes, with more eight-hour nights in June.">
 </picture>
 
-### Look back at the week
+<details>
+<summary>See the pace you need to reach a goal</summary>
 
-I use my journal to think through what happened.
-Sky can ask questions based on what I've been writing about and put together daily and weekly summaries.
+Connect a tracker to a goal.
+As you log progress, Sky shows how far you’ve come and what it would take to finish on time.
 
-The weekly review puts what happened next to the goals I set.
-It's easy to remember that the walk sold out and forget what I gave up to make it happen.
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/goal-mobile.png">
+  <img src="docs/screenshots/goal.png"
+       alt="A writer has finished 62 of 100 pages. The chart shows the pace needed to finish the remaining 38 by July 31.">
+</picture>
+
+</details>
+
+<details>
+<summary>Follow the habits behind those numbers</summary>
+
+Check off a habit each day and compare your current streak with your best.
+Open its history to see which days you tend to miss.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/streaks-mobile.png">
+  <img src="docs/screenshots/streaks.png"
+       alt="Daily check-ins for walking, writing, reading, and stretching, with current and best streaks.">
+</picture>
+
+</details>
+
+## Journal with a little help
+
+Sky suggests questions based on what you’ve been writing about lately.
+See what prompted a question, ask for a follow-up, or turn an answer into a to-do.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/journal-mobile.png">
+  <img src="docs/screenshots/journal.png"
+       alt="A journal prompt about writing before work uncovers a useful habit of leaving a sentence unfinished overnight.">
+</picture>
+
+## See where the week went
+
+Compare the week you planned with the one you actually had.
+Sky turns daily summaries into a weekly review, measures progress against your goals, and links back to each day.
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/screenshots/week-mobile.png">
   <img src="docs/screenshots/week.png"
-       alt="A weekly review pairs the sold-out walk and progress on a field guide with a missed running goal">
+       alt="A weekly review connects a finished chapter to quieter mornings and looks back at two runs and a day off.">
 </picture>
 
-## Where I want to take this
+## More ways to use Sky
 
-**Imagine having an AI assistant that's been with you for ten years.**
+- **People and meetings** — Link notes to people, import a meeting transcript, and ask “What did I promise Maya?”
+- **Voice** — Think out loud while Sky looks up details in your notebook.
+- **Scheduling** — Connect your calendar to find openings across time zones and prepare invitations.
+- **Automations** — Set up recurring reminders or have Sky prepare a weekly project report.
 
-It can look up what you promised someone last Tuesday.
-It can also find the note you wrote five years ago about what you wanted your life to look like.
+## Your notebook is yours to keep
 
-What would it notice about the way you spend your time now?
-What would it suggest you stop doing?
-What could you trust it to take off your plate?
+Sky saves your notes, journals, and day plans as Markdown and your tracking entries as CSV.
+Open them in your favorite editor, search them from the terminal, and keep them if you ever leave Sky.
 
-## Your life belongs to you
+You choose your AI providers and use your own API keys.
+When you use a cloud model, Sky sends it your request and relevant notebook content.
+Open **Context** in a chat to see which files Sky brought in.
 
-I want to use Sky for the rest of my life.
-That's a long time to depend on any one company, app, or AI model.
-
-Your journal, notes, and day plans are Markdown files.
-Tracking entries live in CSV files.
-You can open them in your own editor, search them, and keep them if you ever stop using Sky.
-By default, Sky keeps the notebook in `~/Sky` and attachments and app state in `~/Sky-Data`.
-
-You choose the AI providers and supply your own keys.
-When you use a cloud model, Sky sends it your request and the relevant notebook context.
-Read more about [privacy](PRIVACY.md).
+[How Sky handles your data](PRIVACY.md) · [How the files fit together](docs/overview.md)
 
 ## Getting started
 
-Sky runs from a Git clone on **macOS** with [Bun](https://bun.sh).
-Follow the [installation guide](docs/INSTALL.md) to create your notebook and open **Today** in your browser.
+Follow the [macOS installation guide](docs/INSTALL.md) to create your notebook and open **Today** in your browser.
+Sky runs from a Git clone with [Bun](https://bun.sh).
 
-If you use a coding agent, you can give it this prompt.
+If you use a coding agent, give it this prompt.
 
 ```text
 Install Sky for me using this guide.
 https://raw.githubusercontent.com/skywrite/sky/main/docs/INSTALL.md
 ```
 
-Once you've connected an AI provider, try adding one to-do you've been putting off.
-Hover over it and click the sparkle icon for **Get Sky’s help**.
-Add a sentence about what's holding you up and ask for a first step.
-You can do that before connecting a calendar or importing any history.
+**Start with one thing you’ve been putting off.**
+You can try this with an empty notebook.
 
-## Under the hood
+1. Connect an AI provider in **Settings → Connections**.
+2. Add the task to **Today**. Hover over it and choose **Get Sky’s help**.
+3. Add a sentence about what’s holding you up and ask “What could I do in the next ten minutes?”
 
-The web app and CLI work on the same notebook.
-For example, add a task from the terminal and it shows up in Today.
+### From the terminal
+
+The CLI shares the notebook with the web app.
+A task you add here appears in **Today**.
 
 ```bash
-sky day:todo:add "Send the field guide to the printer"
+sky day:todo:add "Call Maya"
+sky day:open
+sky ai:chat
 ```
 
-You can also tell Sky about yourself with `sky journal:me:update`, start a conversation with `sky ai:chat`,
-or explore the full command list with `sky cli:commands`.
+## Where Sky is headed
+
+What would an assistant notice after ten years of helping you make decisions?
+
+The goal is a personal chief of staff that knows which commitments tend to crowd out your priorities
+and can take more of the work off your plate.
+Longer term, Sky could become a co-CEO for your life, helping you decide what’s worth doing in the first place.
 
 ## Documentation
 
 - [Install](docs/INSTALL.md) · [Dependencies](docs/dependencies.md) · [Upgrade](docs/upgrade.md)
-- [Notebook overview](docs/overview.md) · [Notebook time and file layout](docs/nbfs.md) · [Commands](docs/commands.md)
+- [Notebook overview](docs/overview.md) · [File layout and dates](docs/nbfs.md) · [CLI commands](docs/commands.md)
 - [Architecture](docs/architecture.md) · [VS Code extension](extensions/vscode/README.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
