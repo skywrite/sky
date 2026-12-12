@@ -10,7 +10,8 @@
 import './ConversationMain.css'
 import '../meetings/meetingPage.css'
 import { ActionIcon, Button, Menu } from '@mantine/core'
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ConversationImage } from '../../../service/handler/explorer/conversation.ts'
 import { fileHref, useDocScale } from '../explorer/explorer.tsx'
 import { ExtensionFileActions } from '../extensions/extensions.tsx'
 import { inPlace } from '../shell/inPlace.ts'
@@ -20,6 +21,7 @@ import { ConversationDay } from './ConversationDay.tsx'
 import { ConversationHeader } from './ConversationHeader.tsx'
 import { ConversationRail } from './ConversationRail.tsx'
 import { monthDay } from './dayLabels.ts'
+import { ImageLightbox } from './ImageLightbox.tsx'
 import { useConversation } from './useConversation.ts'
 
 /** How far below the top of the column a day's heading counts as the day in view. */
@@ -34,10 +36,38 @@ export function ConversationMain({ ymd, slug, go }: { ymd: string; slug: string;
   const [scale] = useDocScale()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [current, setCurrent] = useState<string | null>(null)
+  const [lightbox, setLightbox] = useState<{ images: readonly ConversationImage[]; index: number } | null>(null)
   const title = view?.title ?? `Message · ${ymd}`
   useEffect(() => {
     document.title = `sky · ${title}`
   }, [title])
+  useEffect(() => {
+    setLightbox(null)
+  }, [ymd, slug])
+
+  // Ordered unique images on the page, so the lightbox can step across every photo in the conversation.
+  const gallery = useMemo(() => {
+    if (!view) return []
+    const items: ConversationImage[] = []
+    const seen = new Set<string>()
+    const push = (image: ConversationImage) => {
+      if (seen.has(image.href)) return
+      seen.add(image.href)
+      items.push(image)
+    }
+    for (const each of view.days) {
+      for (const message of each.messages) for (const image of message.images ?? []) push(image)
+      for (const image of each.images ?? []) push(image)
+      for (const eachFile of each.files)
+        if (eachFile.image) push({ name: eachFile.name, src: eachFile.image, href: eachFile.href })
+    }
+    return items
+  }, [view])
+
+  const openImage = (target: ConversationImage) => {
+    const at = gallery.findIndex((item) => item.href === target.href || item.src === target.src)
+    setLightbox(at >= 0 ? { images: gallery, index: at } : { images: [target], index: 0 })
+  }
 
   const sections = () => [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-day-path]') ?? [])]
 
@@ -55,17 +85,42 @@ export function ConversationMain({ ymd, slug, go }: { ymd: string; slug: string;
   }
 
   // Opened from a day's link, the page starts on that day; the earlier days are above it.
+  // Images in earlier days decode asynchronously, so keep that day pinned until the reader scrolls.
   const openedPath = opened?.path ?? null
   useLayoutEffect(() => {
     const scroller = scrollRef.current
     if (!scroller || !openedPath) return
-    const section = sections().find((day) => day.dataset.dayPath === openedPath)
-    const top =
-      section && section !== sections()[0]
-        ? section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
-        : 0
-    scroller.scrollTo(0, top)
-    mark()
+    const pin = () => {
+      const days = sections()
+      const section = days.find((each) => each.dataset.dayPath === openedPath)
+      const top =
+        section && section !== days[0]
+          ? section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
+          : 0
+      scroller.scrollTo(0, top)
+      mark()
+      return section && section !== days[0] ? section : null
+    }
+    const target = pin()
+    if (!target) return
+    let moved = false
+    const release = () => {
+      moved = true
+    }
+    const onLoad = (event: Event) => {
+      if (moved || !(event.target instanceof HTMLImageElement)) return
+      if (target.compareDocumentPosition(event.target) & Node.DOCUMENT_POSITION_PRECEDING) pin()
+    }
+    scroller.addEventListener('load', onLoad, true)
+    scroller.addEventListener('wheel', release, { passive: true })
+    scroller.addEventListener('touchstart', release, { passive: true })
+    scroller.addEventListener('pointerdown', release, { passive: true })
+    return () => {
+      scroller.removeEventListener('load', onLoad, true)
+      scroller.removeEventListener('wheel', release)
+      scroller.removeEventListener('touchstart', release)
+      scroller.removeEventListener('pointerdown', release)
+    }
     // Once per address, when its day is on the page: a later refresh must not move the reader.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [ymd, slug, openedPath])
@@ -135,6 +190,7 @@ export function ConversationMain({ ymd, slug, go }: { ymd: string; slug: string;
                   gist={telling && each.summary !== view.title ? each.summary : null}
                   pair={view.people.length === 1}
                   navigate={go}
+                  onOpenImage={openImage}
                 />
               ))}
             </article>
@@ -142,8 +198,21 @@ export function ConversationMain({ ymd, slug, go }: { ymd: string; slug: string;
         </div>
       </div>
       {ready && railOpen ? (
-        <ConversationRail view={view} current={current} telling={telling} navigate={go} onToggle={toggleRail} />
+        <ConversationRail
+          view={view}
+          current={current}
+          telling={telling}
+          navigate={go}
+          onToggle={toggleRail}
+          onOpenImage={openImage}
+        />
       ) : null}
+      <ImageLightbox
+        images={lightbox?.images ?? []}
+        index={lightbox?.index ?? null}
+        onChange={(next) => setLightbox((prev) => (prev ? { ...prev, index: next } : null))}
+        onClose={() => setLightbox(null)}
+      />
     </div>
   )
 }

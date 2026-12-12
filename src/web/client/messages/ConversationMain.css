@@ -260,11 +260,40 @@
   line-height: 1.35;
 }
 
+.sky-conv-inline-img {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+
+.sky-conv-inline-img:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
 .sky-conv-words img {
   display: block;
-  max-width: min(100%, 360px);
+  max-width: min(100%, 280px);
+  max-height: 220px;
+  width: auto;
   height: auto;
-  border-radius: 14px;
+  object-fit: contain;
+  border-radius: 12px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-s2);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-conv-inline-img:hover img {
+  border-color: var(--sky-dim);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+[data-mantine-color-scheme='dark'] .sky-conv-inline-img:hover img {
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.34);
 }
 
 .sky-conv-words table {

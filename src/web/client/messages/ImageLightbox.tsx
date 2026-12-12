@@ -1,0 +1,104 @@
+import './ImageLightbox.css'
+import { Button, Modal } from '@mantine/core'
+import { useEffect, useState } from 'react'
+import type { ConversationImage } from '../../../service/handler/explorer/conversation.ts'
+
+/** The full image inside the modal, keyed by `src` so switching images resets any load error. */
+function LightboxStage({ image }: { image: ConversationImage }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <div className="sky-conv-lightbox-stage">
+      {failed ? (
+        <p className="sky-conv-lightbox-error" role="status">
+          This image could not be displayed here. Open the original file to inspect it.
+        </p>
+      ) : (
+        <img src={image.src} alt={image.name} onError={() => setFailed(true)} />
+      )}
+    </div>
+  )
+}
+
+/**
+ * Full-size viewer for a conversation's images: opens from any thumbnail or
+ * inline picture, steps through multiple images with arrows or buttons, and
+ * links directly to the original saved file.
+ */
+export function ImageLightbox({
+  images,
+  index,
+  onChange,
+  onClose,
+}: {
+  images: readonly ConversationImage[]
+  index: number | null
+  onChange: (next: number) => void
+  onClose: () => void
+}) {
+  const image = index !== null ? (images[index] ?? null) : null
+  const multiple = images.length > 1
+  const hasPrev = index !== null && index > 0
+  const hasNext = index !== null && index < images.length - 1
+
+  useEffect(() => {
+    if (index === null || !multiple) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowLeft' && index > 0) {
+        event.preventDefault()
+        onChange(index - 1)
+      } else if (event.key === 'ArrowRight' && index < images.length - 1) {
+        event.preventDefault()
+        onChange(index + 1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [index, images.length, multiple, onChange])
+
+  return (
+    <Modal
+      opened={image !== null}
+      onClose={onClose}
+      title={image?.name ?? 'Image'}
+      size="auto"
+      centered
+      className="sky-conv-lightbox-modal"
+    >
+      {image && (
+        <div className="sky-conv-lightbox">
+          <LightboxStage key={image.src} image={image} />
+          <div className="sky-conv-lightbox-actions">
+            {multiple && index !== null && (
+              <div className="sky-conv-lightbox-nav">
+                <Button size="sm" disabled={!hasPrev} onClick={() => onChange(index - 1)}>
+                  Previous
+                </Button>
+                <span className="sky-conv-lightbox-count">
+                  {index + 1} of {images.length}
+                </span>
+                <Button size="sm" disabled={!hasNext} onClick={() => onChange(index + 1)}>
+                  Next
+                </Button>
+              </div>
+            )}
+            <div className="sky-conv-lightbox-buttons">
+              <Button
+                component="a"
+                variant="primary-quiet"
+                size="sm"
+                href={image.href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open original
+              </Button>
+              <Button size="sm" onClick={onClose}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}

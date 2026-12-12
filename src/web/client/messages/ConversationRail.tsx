@@ -1,4 +1,8 @@
-import type { ConversationNeighbor, ConversationView } from '../../../service/handler/explorer/conversation.ts'
+import type {
+  ConversationImage,
+  ConversationNeighbor,
+  ConversationView,
+} from '../../../service/handler/explorer/conversation.ts'
 import { ServiceLogo } from '../day/ServiceLogo.tsx'
 import { ExtensionFileCards } from '../extensions/extensions.tsx'
 import { inPlace } from '../shell/inPlace.ts'
@@ -14,6 +18,7 @@ export function ConversationRail({
   telling,
   navigate,
   onToggle,
+  onOpenImage,
 }: {
   view: ConversationView
   /** The day in view, by its file: marked in the list of days */
@@ -23,6 +28,8 @@ export function ConversationRail({
   navigate: (to: string) => void
   /** Folds the column away: the chevron in its corner */
   onToggle?: () => void
+  /** Opens an image file in the conversation's lightbox */
+  onOpenImage?: (image: ConversationImage) => void
 }) {
   const link = (href: string, label: string, marked = false) => (
     <a href={href} data-current={marked || undefined} onClick={(event) => inPlace(event, () => navigate(href))}>
@@ -140,7 +147,17 @@ export function ConversationRail({
           <ul className="sky-conv-files">
             {files.map((file) => (
               <li key={file.href}>
-                <a href={file.href} target="_blank" rel="noreferrer">
+                <a
+                  href={file.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={
+                    file.image && onOpenImage
+                      ? (event) =>
+                          inPlace(event, () => onOpenImage({ name: file.name, src: file.image!, href: file.href }))
+                      : undefined
+                  }
+                >
                   {file.name}
                 </a>
               </li>

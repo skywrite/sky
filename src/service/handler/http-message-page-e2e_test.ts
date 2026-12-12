@@ -1,6 +1,7 @@
 // Run with `bun test service/handler/http-message-page-e2e_test.ts` (a real browser).
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import sharp from 'sharp'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -18,6 +19,23 @@ const CHAT_2 = '16-16_signal_Jane_Can-the-launch-move'
 const CHAT_3 = '08-05_signal_Jane_We-are-live'
 
 const VOICE_NOTE = '2026-03-10_Signal_Jane-Doe.wav'
+const SLACK_IMG_1 = 'launch-checklist-review/architecture_diagram.png'
+const SLACK_PDF = 'launch-checklist-review/rollback-plan.pdf'
+const SLACK_IMG_2 = 'rollback-test-passed/status_chart.png'
+const SIGNAL_IMG = '2026-03-10_Signal_whiteboard.png'
+
+/** A crisp synthetic diagram PNG for visual thumbnail and lightbox checks. */
+function sampleDiagramPng(width: number, height: number, fill: string, accent: string, title: string): Promise<Buffer> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+    <rect width="100%" height="100%" fill="${fill}"/>
+    <rect x="64" y="64" width="${width - 128}" height="${height - 128}" rx="28" fill="#ffffff" stroke="${accent}" stroke-width="6"/>
+    <rect x="116" y="136" width="${Math.round(width * 0.36)}" height="96" rx="16" fill="${accent}" opacity="0.18"/>
+    <rect x="${Math.round(width * 0.54)}" y="136" width="${Math.round(width * 0.32)}" height="96" rx="16" fill="${accent}" opacity="0.32"/>
+    <rect x="116" y="292" width="${width - 232}" height="${height - 416}" rx="20" fill="${fill}"/>
+    <text x="${Math.round(width / 2)}" y="${Math.round(height / 2 + 80)}" text-anchor="middle" font-family="sans-serif" font-size="44" font-weight="600" fill="${accent}">${title}</text>
+  </svg>`
+  return sharp(Buffer.from(svg)).png().toBuffer()
+}
 
 /** A third of a second of silence, as a recording every browser plays. */
 function silentWav(): Buffer {
@@ -54,6 +72,9 @@ summary: Launch checklist review
 follow: 2026-03-09_slack_atlas-launch_Launch-checklist-review
 link: https://example.slack.com/archives/C0SAMPLE/p1700000000000100
 tags: Atlas/Launch
+attachments:
+  - file: ${SLACK_IMG_1}
+  - file: ${SLACK_PDF}
 ---
 
 # Launch checklist review
@@ -67,6 +88,10 @@ Checklist status for Thursday:
 - Rollback test: one run left
 - Customer note: drafted, needs a read
 
+[architecture\\_diagram.png](#attachment-slack-F0IMG1)
+
+[rollback-plan.pdf](#attachment-slack-F0PDF1)
+
 ### 2026-03-09 14:31 - **Priya Shah**
 
 Onboarding copy is on track.
@@ -74,6 +99,20 @@ Onboarding copy is on track.
 ### 2026-03-09 14:40 - **${OWNER}**
 
 I will read the customer note in the morning.
+
+## Attachments
+
+<a id="attachment-slack-F0IMG1"></a>
+
+### architecture\\_diagram.png
+
+[Original file](<${SLACK_IMG_1}>)
+
+<a id="attachment-slack-F0PDF1"></a>
+
+### rollback-plan.pdf
+
+[Original file](<${SLACK_PDF}>)
 `,
   [THREAD_DAY_2]: `---
 from: Sam Rivera
@@ -84,6 +123,8 @@ summary: Rollback test passed
 follow: 2026-03-09_slack_atlas-launch_Launch-checklist-review
 previous: 09/actions/messages/${THREAD}
 tags: Atlas/Launch
+attachments:
+  - file: ${SLACK_IMG_2}
 ---
 
 # Rollback test passed
@@ -94,9 +135,19 @@ tags: Atlas/Launch
 
 Rollback test passed on the second run.
 
+[status\\_chart.png](#attachment-slack-F0IMG2)
+
 ### 2026-03-10 08:08 - **${OWNER}**
 
 Customer note looks good. Two small edits, then send it.
+
+## Attachments
+
+<a id="attachment-slack-F0IMG2"></a>
+
+### status\\_chart.png
+
+[Original file](<${SLACK_IMG_2}>)
 `,
   [`${messages('2026-03-09')}/${CHAT_1}.md`]: `---
 from: Jane Doe
@@ -121,6 +172,7 @@ previous: 09/actions/messages/${CHAT_1}
 chat: "!sample-chat-1:local-signal.example"
 attachments:
   - file: ${VOICE_NOTE}
+  - file: ${SIGNAL_IMG}
 ---
 
 ## 2026-03-10 16:16 - **Jane Doe**
@@ -130,6 +182,8 @@ Can the launch move to Thursday?
 ## 2026-03-10 16:32 - **${OWNER}**
 
 Thursday is fine with me.
+
+📎 ${SIGNAL_IMG}
 
 ## 2026-03-10 16:42 - **Jane Doe** (voice note, 1:10)
 
@@ -174,9 +228,24 @@ test(
         }),
       },
       async ({ page, origin, errors, file }) => {
-        // The voice note's recording, kept where the message's document names it.
+        // The voice note and image attachments, kept where each message's document names them.
         const notebook = path.resolve(path.dirname(file), '..')
+        await mkdir(path.join(notebook, messages('2026-03-09'), 'launch-checklist-review'), { recursive: true })
+        await mkdir(path.join(notebook, messages('2026-03-10'), 'rollback-test-passed'), { recursive: true })
+        await writeFile(
+          path.join(notebook, messages('2026-03-09'), SLACK_IMG_1),
+          await sampleDiagramPng(1200, 800, '#eef4fb', '#355c8a', 'Atlas Architecture'),
+        )
+        await writeFile(path.join(notebook, messages('2026-03-09'), SLACK_PDF), 'Synthetic PDF bytes')
+        await writeFile(
+          path.join(notebook, messages('2026-03-10'), SLACK_IMG_2),
+          await sampleDiagramPng(900, 900, '#eef7f2', '#266d52', 'Rollback Status'),
+        )
         await writeFile(path.join(notebook, messages('2026-03-10'), VOICE_NOTE), silentWav())
+        await writeFile(
+          path.join(notebook, messages('2026-03-10'), SIGNAL_IMG),
+          await sampleDiagramPng(800, 600, '#f7f3eb', '#7a5926', 'Whiteboard Notes'),
+        )
         // The temporary notebook has no calendar; the day's schedule is scripted.
         await page.route('**/day/*/schedule', (route) =>
           route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
@@ -266,6 +335,117 @@ test(
         })
         await capture('thread-first-day')
 
+        // --- image thumbnails in messages: compact in the thread, larger in the lightbox on click
+        const firstThumb = conv.locator('.sky-conv-thumb').first()
+        await firstThumb.locator('img').waitFor()
+        await page.waitForFunction(() => {
+          const imgs = [...document.querySelectorAll<HTMLImageElement>('.sky-conv-thumb img')]
+          return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth > 0)
+        })
+        const thumbBox = await firstThumb.locator('img').boundingBox()
+        const buttonBox = await firstThumb.boundingBox()
+        assert({
+          given: 'a Slack thread with two image attachments and a PDF attachment',
+          should: 'render the images as compact decoded thumbnails and keep the PDF as a link',
+          actual: {
+            thumbs: await conv.locator('.sky-conv-thumb img').count(),
+            naturalWidths: await conv
+              .locator('.sky-conv-thumb img')
+              .evaluateAll((imgs) => imgs.map((img) => (img as HTMLImageElement).naturalWidth)),
+            thumbFitsBounds: Boolean(
+              thumbBox && thumbBox.width > 80 && thumbBox.width <= 285 && thumbBox.height <= 225,
+            ),
+            buttonWrapsImageTightly: Boolean(thumbBox && buttonBox && Math.abs(buttonBox.width - thumbBox.width) <= 4),
+            pdfLinkCount: await conv.locator('.sky-conv-words a', { hasText: 'rollback-plan.pdf' }).count(),
+            imageLinkInProseCount: await conv
+              .locator('.sky-conv-words a', { hasText: 'architecture_diagram.png' })
+              .count(),
+          },
+          expected: {
+            thumbs: 2,
+            naturalWidths: [1200, 900],
+            thumbFitsBounds: true,
+            buttonWrapsImageTightly: true,
+            pdfLinkCount: 1,
+            imageLinkInProseCount: 0,
+          },
+        })
+
+        // Clicking a thumbnail opens a larger view in the lightbox, with arrow navigation across images.
+        await firstThumb.click()
+        const lightbox = page.locator('.sky-conv-lightbox-modal')
+        await lightbox.locator('.sky-conv-lightbox-stage img').waitFor()
+        await page.waitForFunction(() => {
+          const content = document.querySelector<HTMLElement>('.sky-conv-lightbox-modal .sky-dialog-content')
+          const img = document.querySelector<HTMLImageElement>('.sky-conv-lightbox-stage img')
+          return Boolean(
+            content && Number(getComputedStyle(content).opacity) > 0.99 && img && img.complete && img.naturalWidth > 0,
+          )
+        })
+        const bigBox = await lightbox.locator('.sky-conv-lightbox-stage img').boundingBox()
+        const actionsBox = await lightbox.locator('.sky-conv-lightbox-actions').boundingBox()
+        const modalBox = await lightbox.locator('.sky-dialog-content').boundingBox()
+        const originalHref = await lightbox
+          .getByRole('link', { name: 'Open original', exact: true })
+          .getAttribute('href')
+        assert({
+          given: 'a thumbnail clicked in the conversation',
+          should:
+            'open the lightbox with a bigger decoded image, visible actions, the filename title, and an Open original link',
+          actual: {
+            title: await lightbox.locator('.sky-dialog-title').innerText(),
+            count: await lightbox.locator('.sky-conv-lightbox-count').innerText(),
+            biggerThanThumb: Boolean(bigBox && thumbBox && bigBox.width > thumbBox.width * 1.5),
+            actionsUnclipped: Boolean(
+              actionsBox && modalBox && actionsBox.y + actionsBox.height <= modalBox.y + modalBox.height,
+            ),
+            originalEndsWithPng: Boolean(originalHref && originalHref.includes('architecture_diagram.png')),
+            pageTitle: await page.title(),
+          },
+          expected: {
+            title: 'architecture_diagram.png',
+            count: '1 of 2',
+            biggerThanThumb: true,
+            actionsUnclipped: true,
+            originalEndsWithPng: true,
+            pageTitle: 'sky · Launch checklist review',
+          },
+        })
+        await capture('thread-lightbox')
+        await page.keyboard.press('ArrowRight')
+        await lightbox.locator('.sky-dialog-title', { hasText: 'status_chart.png' }).waitFor()
+        assert({
+          given: 'ArrowRight pressed in the multi-image lightbox',
+          should: 'advance to the second image in the conversation',
+          actual: [
+            await lightbox.locator('.sky-dialog-title').innerText(),
+            await lightbox.locator('.sky-conv-lightbox-count').innerText(),
+          ],
+          expected: ['status_chart.png', '2 of 2'],
+        })
+        await page.keyboard.press('Escape')
+        await lightbox.locator('.sky-conv-lightbox-stage').waitFor({ state: 'detached' })
+
+        // Text selection inside a message survives a background refresh (RenderedHtml keeps DOM nodes intact).
+        const selectedBefore = await page.evaluate(() => {
+          const p = document.querySelector('.sky-conv-words p')!
+          const range = document.createRange()
+          range.selectNodeContents(p)
+          const sel = window.getSelection()!
+          sel.removeAllRanges()
+          sel.addRange(range)
+          return sel.toString()
+        })
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await page.waitForTimeout(200)
+        const selectedAfter = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+        assert({
+          given: 'selected message text across a focus-triggered conversation refresh',
+          should: 'preserve the reader’s selection intact',
+          actual: selectedAfter,
+          expected: selectedBefore,
+        })
+
         // --- the file itself, as written
         await page.locator('.sky-conv-day-file').first().click()
         await page.waitForURL(`${origin}${explorer(THREAD_DAY_1)}`)
@@ -274,7 +454,13 @@ test(
           given: 'the day’s notebook file opened from its section',
           should: 'show the markdown as written in the explorer, headings and all',
           actual: await page.locator('.sky-doc-body h3').allInnerTexts(),
-          expected: ['2026-03-09 14:19 - Sam Rivera', '2026-03-09 14:31 - Priya Shah', `2026-03-09 14:40 - ${OWNER}`],
+          expected: [
+            '2026-03-09 14:19 - Sam Rivera',
+            '2026-03-09 14:31 - Priya Shah',
+            `2026-03-09 14:40 - ${OWNER}`,
+            'architecture_diagram.png',
+            'rollback-plan.pdf',
+          ],
         })
 
         // --- a messenger chat: one day a page
@@ -310,6 +496,37 @@ test(
           },
         })
         await capture('chat-day')
+
+        // --- the owner's Signal photo renders as a clickable thumbnail inside their bubble
+        const signalThumb = conv.locator('.sky-conv-bubble .sky-conv-thumb img')
+        await signalThumb.waitFor()
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('.sky-conv-bubble .sky-conv-thumb img')
+          return Boolean(img && img.complete && img.naturalWidth === 800)
+        })
+        assert({
+          given: 'a Signal message carrying a kept photo',
+          should: 'show a decoded thumbnail inside the bubble instead of a raw attachment filename line',
+          actual: [
+            await conv.locator('.sky-conv-bubble').innerText(),
+            await conv.locator('.sky-conv-bubble .sky-conv-thumb').count(),
+          ],
+          expected: ['Thursday is fine with me.', 1],
+        })
+        await conv.locator('.sky-conv-bubble .sky-conv-thumb').click()
+        const signalLightbox = page.locator('.sky-conv-lightbox-modal')
+        await signalLightbox.locator('.sky-conv-lightbox-stage img').waitFor()
+        assert({
+          given: 'the Signal thumbnail clicked in a single-image conversation',
+          should: 'open the lightbox without multi-image navigation buttons',
+          actual: [
+            await signalLightbox.locator('.sky-dialog-title').innerText(),
+            await signalLightbox.locator('.sky-conv-lightbox-nav').count(),
+          ],
+          expected: [SIGNAL_IMG, 0],
+        })
+        await signalLightbox.getByRole('button', { name: 'Close', exact: true }).click()
+        await signalLightbox.locator('.sky-conv-lightbox-stage').waitFor({ state: 'detached' })
 
         // --- the voice note plays, through the app's one player
         await conv.getByRole('button', { name: 'Play voice note', exact: true }).click()
@@ -366,6 +583,23 @@ test(
           expected: [true, 0, 1],
         })
         await capture('thread-phone')
+        // Opening a thumbnail on a phone keeps the lightbox inside the viewport too.
+        await conv.locator('.sky-conv-thumb').last().click()
+        const phoneLightbox = page.locator('.sky-conv-lightbox-modal')
+        await phoneLightbox.locator('.sky-conv-lightbox-stage img').waitFor()
+        await page.waitForFunction(() => {
+          const content = document.querySelector<HTMLElement>('.sky-conv-lightbox-modal .sky-dialog-content')
+          return Boolean(content && Number(getComputedStyle(content).opacity) > 0.99)
+        })
+        assert({
+          given: 'a thumbnail opened in the lightbox on a phone',
+          should: 'fit inside the phone viewport without horizontal overflow',
+          actual: await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+          expected: true,
+        })
+        await capture('thread-phone-lightbox')
+        await page.keyboard.press('Escape')
+        await phoneLightbox.locator('.sky-conv-lightbox-stage').waitFor({ state: 'detached' })
 
         // --- a message that is not there
         await page.goto(`${origin}/2026-03-10/messages/nothing-here`)

@@ -1,16 +1,31 @@
-import { Fragment, useState } from 'react'
-import type { ConversationDay as Day, ConversationMessage } from '../../../service/handler/explorer/conversation.ts'
+import { Fragment, type MouseEvent, useState } from 'react'
+import type {
+  ConversationDay as Day,
+  ConversationImage,
+  ConversationMessage,
+} from '../../../service/handler/explorer/conversation.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { longDay } from './dayLabels.ts'
+import { ImageStrip } from './ImageStrip.tsx'
 import { turnsOf } from './turns.ts'
 import { secondsOf, VoiceNote } from './VoiceNote.tsx'
 
 /** A transcript past this many characters opens on its first lines. */
 const LONG_VOICE_NOTE = 900
 
-function Message({ message, mine, page }: { message: ConversationMessage; mine: boolean; page: string }) {
+function Message({
+  message,
+  mine,
+  page,
+  onOpenImage,
+}: {
+  message: ConversationMessage
+  mine: boolean
+  page: string
+  onOpenImage: (image: ConversationImage) => void
+}) {
   const long = Boolean(message.voice) && message.html.length > LONG_VOICE_NOTE
   const [open, setOpen] = useState(false)
   return (
@@ -53,14 +68,17 @@ function Message({ message, mine, page }: { message: ConversationMessage; mine: 
             <span>Voice note{message.voice.length ? `, ${message.voice.length}` : ''}</span>
           </div>
         )}
-        <div data-clamped={long && !open ? 'true' : undefined} className="sky-conv-clamp">
-          <RenderedHtml html={message.html} className="sky-conv-words" />
-        </div>
+        {message.html && (
+          <div data-clamped={long && !open ? 'true' : undefined} className="sky-conv-clamp">
+            <RenderedHtml html={message.html} className="sky-conv-words" />
+          </div>
+        )}
         {long && (
           <button type="button" className="sky-conv-more" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
             {open ? 'Show less' : 'Show all of it'}
           </button>
         )}
+        {message.images && message.images.length > 0 && <ImageStrip images={message.images} onOpen={onOpenImage} />}
       </div>
     </div>
   )
@@ -75,6 +93,7 @@ export function ConversationDay({
   gist,
   pair,
   navigate,
+  onOpenImage,
 }: {
   day: Day
   /** What this day was about: the day file's own summary, when it says more than the page's title */
@@ -82,9 +101,29 @@ export function ConversationDay({
   /** Two people: the other side needs naming once a day, not at every turn */
   pair: boolean
   navigate: (to: string) => void
+  onOpenImage: (image: ConversationImage) => void
 }) {
   let named = false
   let date = day.day
+  // Inline markdown images inside RenderedHtml keep their DOM intact; clicks bubble here to open the lightbox.
+  const handleInlineImage = (event: MouseEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return
+    const link = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a.sky-conv-inline-img')
+    if (!link) return
+    const src = link.dataset.convImageSrc
+    const href = link.getAttribute('href')
+    if (!src || !href) return
+    event.preventDefault()
+    onOpenImage({ name: link.dataset.convImageName ?? 'Image', src, href })
+  }
   return (
     <section className="sky-conv-day" data-day-path={day.path}>
       <header className="sky-conv-day-head">
@@ -118,7 +157,7 @@ export function ConversationDay({
           </svg>
         </a>
       </header>
-      <div className="sky-conv-thread">
+      <div className="sky-conv-thread" onClick={handleInlineImage}>
         {day.lead && <RenderedHtml html={day.lead} className="sky-conv-lead sky-conv-words" />}
         {turnsOf(day.messages).map((turn) => {
           const start = turn.messages[0]!
@@ -145,13 +184,21 @@ export function ConversationDay({
                 )}
                 {turn.messages.map((message) => (
                   <Fragment key={message.id}>
-                    <Message message={message} mine={turn.mine} page={day.href} />
+                    <Message message={message} mine={turn.mine} page={day.href} onOpenImage={onOpenImage} />
                   </Fragment>
                 ))}
               </div>
             </Fragment>
           )
         })}
+        {day.images && day.images.length > 0 && (
+          <div className="sky-conv-day-images">
+            <p className="sky-conv-day-images-label">
+              {day.images.length === 1 ? 'Attached image' : 'Attached images'}
+            </p>
+            <ImageStrip images={day.images} onOpen={onOpenImage} />
+          </div>
+        )}
       </div>
     </section>
   )

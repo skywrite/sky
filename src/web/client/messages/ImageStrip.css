@@ -1,0 +1,107 @@
+/* Clickable image thumbnails in a conversation: compact in the thread, full view on click. */
+.sky-conv-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* When a message is only images, align the thumbnail cleanly with the minute beside it. */
+.sky-conv-images:first-child {
+  margin-top: 2px;
+}
+
+.sky-conv-thumb {
+  display: block;
+  max-width: min(100%, 280px);
+  padding: 0;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--sky-s2);
+  cursor: zoom-in;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-conv-images[data-count='many'] .sky-conv-thumb {
+  max-width: min(100%, 200px);
+}
+
+/* On the owner's own message the thumbnail sits on a tint, so transparent areas use the page colour. */
+.sky-conv-bubble .sky-conv-thumb {
+  background: var(--sky-bg);
+}
+
+.sky-conv-thumb:hover {
+  border-color: var(--sky-dim);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+[data-mantine-color-scheme='dark'] .sky-conv-thumb:hover {
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.34);
+}
+
+.sky-conv-thumb:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-conv-thumb img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+}
+
+.sky-conv-images[data-count='many'] .sky-conv-thumb img {
+  max-height: 160px;
+}
+
+.sky-conv-img-fallback {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 10px;
+  background: var(--sky-side);
+  font-size: 14.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sky-conv-bubble .sky-conv-img-fallback {
+  background: var(--sky-bg);
+}
+
+/* Unplaced image attachments on a day (e.g. email attachments or screenshot imports). */
+.sky-conv-day-images {
+  margin: 22px 0 0 var(--conv-gutter);
+}
+
+.sky-conv-day-images-label {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+@media (max-width: 900px) {
+  .sky-conv-thumb {
+    max-width: min(100%, 240px);
+  }
+
+  .sky-conv-thumb img {
+    max-height: 200px;
+  }
+
+  .sky-conv-images[data-count='many'] .sky-conv-thumb {
+    max-width: min(100%, 150px);
+  }
+
+  .sky-conv-images[data-count='many'] .sky-conv-thumb img {
+    max-height: 140px;
+  }
+}

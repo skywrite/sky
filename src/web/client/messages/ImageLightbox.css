@@ -1,0 +1,94 @@
+/* Full-size image modal for a conversation: generous stage, quiet filename header and actions. */
+.sky-conv-lightbox-modal .sky-dialog-content {
+  min-width: min(380px, 92vw);
+  max-width: min(92vw, 1280px);
+}
+
+.sky-conv-lightbox-modal .sky-dialog-header {
+  padding: 20px 24px 12px;
+}
+
+.sky-conv-lightbox-modal .sky-dialog-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sky-conv-lightbox-modal .sky-dialog-body {
+  padding: 4px 24px 20px;
+}
+
+.sky-conv-lightbox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.sky-conv-lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.sky-conv-lightbox-stage img {
+  display: block;
+  max-width: min(86vw, 1200px);
+  max-height: calc(100dvh - 230px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-s2);
+}
+
+.sky-conv-lightbox-error {
+  margin: 24px 0;
+  font-size: 15px;
+  color: var(--sky-text-2);
+  text-align: center;
+}
+
+.sky-conv-lightbox-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.sky-conv-lightbox-nav,
+.sky-conv-lightbox-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-conv-lightbox-buttons {
+  margin-left: auto;
+}
+
+.sky-conv-lightbox-count {
+  font-size: 14px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+@media (max-width: 900px) {
+  .sky-conv-lightbox-modal .sky-dialog-header {
+    padding: 16px 18px 10px;
+  }
+
+  .sky-conv-lightbox-modal .sky-dialog-body {
+    padding: 4px 18px 16px;
+  }
+
+  .sky-conv-lightbox-stage img {
+    max-width: 88vw;
+    max-height: calc(100dvh - 260px);
+  }
+}
