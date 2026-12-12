@@ -233,8 +233,6 @@ export interface ThreadState {
   compacted: ContextAdjustment | null
   /** Files in context after the last rebuild */
   documents: number | null
-  /** What the conversation holds after its last reply, in the model's tokens; null before any */
-  heldTokens: number | null
   /** The model the thread thinks with and its reading budget; null until read from the service */
   settings: ThreadSettings | null
   /** Moves whenever the context may have changed — a rebuild, a finished turn, a new budget; the panel re-reads on it */
@@ -266,7 +264,6 @@ type Action =
       id: string
       turns: Turn[]
       documents: number | null
-      heldTokens?: number | null
       busy?: boolean
       approvals?: Approval[]
       answered?: Answered[]
@@ -288,7 +285,6 @@ type Action =
       id: string
       turns: Turn[]
       documents: number | null
-      heldTokens?: number | null
       busy: boolean
       approvals: Approval[]
       answered: Answered[]
@@ -333,7 +329,6 @@ type Action =
       effort?: Effort
       timing?: string
       adjustment?: ContextAdjustment
-      heldTokens?: number | null
       branchPoint?: BranchPoint
     }
   | { type: 'failed'; id: string; message: string; timing?: string }
@@ -377,7 +372,6 @@ function initial(id: string): ThreadState {
     provenance: null,
     compacted: null,
     documents: null,
-    heldTokens: null,
     settings: null,
     contextVersion: 0,
     approvals: [],
@@ -418,7 +412,6 @@ function reduce(state: ThreadState, action: Action): ThreadState {
           ...state,
           loaded: true,
           documents: state.documents ?? action.documents,
-          heldTokens: state.heldTokens ?? action.heldTokens ?? null,
           day: action.day ?? state.day,
         }
       // A turn still running on the service — from another page, or one
@@ -429,7 +422,6 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         ...state,
         turns: action.turns,
         documents: action.documents,
-        heldTokens: action.heldTokens ?? null,
         loaded: true,
         inherited: action.inherited ?? 0,
         fixed: action.fixed ?? 0,
@@ -457,7 +449,6 @@ function reduce(state: ThreadState, action: Action): ThreadState {
             : state.settings,
         turns: action.turns,
         documents: action.documents,
-        heldTokens: action.heldTokens ?? state.heldTokens,
         approvals: action.approvals,
         answered: action.answered,
         runs: action.runs,
@@ -639,7 +630,6 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         phase: 'idle',
         gather: null,
         compacted: null,
-        heldTokens: action.heldTokens ?? state.heldTokens,
         approvals: [],
         contextVersion: state.contextVersion + 1,
         // A run of this turn still open when it ends never reported its end — the turn did. An earlier one
@@ -743,7 +733,6 @@ interface ThreadBody {
   branchPoints?: Array<BranchPoint | null>
   documents: number
   kept: number | null
-  heldTokens?: number | null
   busy?: boolean
   inherited?: number
   fixed?: number
@@ -825,7 +814,6 @@ export function useChat(id: string) {
       id,
       turns: turnsOf(body),
       documents: body.kept ?? body.documents,
-      heldTokens: body.heldTokens,
       busy: Boolean(body.busy),
       approvals: body.pending ?? [],
       answered: body.answered ?? [],
@@ -879,7 +867,6 @@ export function useChat(id: string) {
           id,
           turns: turnsOf(body),
           documents: body.kept ?? body.documents,
-          heldTokens: body.heldTokens,
           busy: body.busy,
           approvals: body.pending ?? [],
           answered: body.answered ?? [],
@@ -925,7 +912,6 @@ export function useChat(id: string) {
             id,
             turns: turnsOf(body),
             documents: body.kept ?? body.documents,
-            heldTokens: body.heldTokens,
             busy: Boolean(body.busy),
             approvals: body.pending ?? [],
             answered: body.answered ?? [],
@@ -1302,7 +1288,6 @@ export function useChat(id: string) {
                   usage: d.usage as TokenUsage | undefined,
                   timing: d.timingText as string | undefined,
                   adjustment: d.adjustment as ContextAdjustment | undefined,
-                  heldTokens: d.heldTokens as number | null | undefined,
                   model: d.model as string | undefined,
                   modelLabel: d.modelLabel as string | undefined,
                   effort: d.effort as Effort | undefined,
@@ -1591,7 +1576,6 @@ async function reattach(id: string, replyIndex: number, dispatch: (action: Actio
     type: 'refresh',
     turns: turnsOf(body),
     documents: body.kept ?? body.documents,
-    heldTokens: body.heldTokens,
     busy: Boolean(body.busy),
     approvals: body.pending ?? [],
     answered: body.answered ?? [],

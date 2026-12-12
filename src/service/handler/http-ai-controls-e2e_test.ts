@@ -197,18 +197,21 @@ test(
       await page.waitForFunction(() =>
         document.querySelector('[aria-label="Chat settings"]')?.textContent?.includes('Medium effort'),
       )
-      const meter = page.getByRole('meter', { name: 'Context in use', exact: true })
-      assert({
-        given: 'chat settings before the first message, on a model that holds a million tokens',
-        should: 'offer no context control, and show nothing held yet against all the model can hold',
-        actual: [
-          await page.getByRole('slider').count(),
-          await meter.getAttribute('aria-valuenow'),
-          await meter.getAttribute('aria-valuemax'),
-          (await toggle.textContent())?.includes('0 of 1M context'),
-        ],
-        expected: [0, '0', '1000000', true],
-      })
+      const checkChatControls = async (given: string) => {
+        const controls = page.locator('.sky-chat-controls')
+        assert({
+          given,
+          should: 'end the summary with effort and omit context usage from chat settings',
+          actual: [
+            (await toggle.textContent())?.endsWith('Medium effort'),
+            await controls.getByText(/context/i).count(),
+            await controls.getByRole('meter').count(),
+            await controls.getByRole('slider').count(),
+          ],
+          expected: [true, 0, 0, 0],
+        })
+      }
+      await checkChatControls('chat settings before the first message')
       const temporary = page.getByRole('switch', { name: 'Temporary chat' })
       await temporary.click()
       await page.waitForFunction(() => document.querySelector('.sky-main')?.getAttribute('data-temporary') === 'true')
@@ -241,20 +244,18 @@ test(
       await page.waitForFunction(() => document.querySelector('.sky-main')?.getAttribute('data-temporary') === 'true')
       await toggle.click()
       const checkLocked = async (given: string) => {
+        await checkChatControls(given)
         assert({
           given,
-          should: 'keep model and effort visible but fixed, with a clear explanation, and show what the chat holds',
+          should: 'keep model and effort visible but fixed, with a clear explanation',
           actual: [
             await page.getByRole('combobox', { name: 'Model', exact: true }).isDisabled(),
             await effort.getByRole('radio', { name: 'Medium', exact: true }).isDisabled(),
             await page
               .getByText('Model and effort are fixed for this chat and its branches. Start a new chat to change them.')
               .isVisible(),
-            (await toggle.textContent())?.includes('Medium effort'),
-            (await toggle.textContent())?.includes('212k of 1M context'),
-            await meter.getAttribute('aria-valuenow'),
           ],
-          expected: [true, true, true, true, true, '212400'],
+          expected: [true, true, true],
         })
       }
       await checkLocked('a chat after its first reply')
@@ -278,6 +279,12 @@ test(
         expected: true,
       })
       const source = await (await page.request.get(`${origin}/chat/tuning`)).json()
+      assert({
+        given: 'a completed reply with provider usage',
+        should: 'retain the token count in the thread data',
+        actual: source.heldTokens,
+        expected: 212_400,
+      })
       const branch = await (
         await page.request.post(`${origin}/chat/tuning/branch`, { data: source.branchPoints[1] })
       ).json()

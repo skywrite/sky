@@ -105,35 +105,6 @@
   background: var(--sky-s2);
   font-size: 16px;
 }
-/* What the chat holds now against all its model can hold: a read-only track where the slider was. */
-.sky-chat-context-field {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 16px;
-  align-items: center;
-  font-size: 15.5px;
-  color: var(--sky-text-2);
-}
-.sky-chat-context-field strong {
-  font-size: 15.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--mantine-color-text);
-}
-.sky-chat-context-meter {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--sky-s2);
-  overflow: hidden;
-}
-.sky-chat-context-meter > span {
-  display: block;
-  height: 100%;
-  min-width: 2px;
-  border-radius: 3px;
-  background: var(--mantine-primary-color-filled);
-}
 .sky-chat-controls-note {
   margin: -8px 0 16px;
   font-size: 13px;

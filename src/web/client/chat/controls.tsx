@@ -1,7 +1,6 @@
 import { Select } from '@mantine/core'
 import { useId } from 'react'
 import { effortLabel, type Effort, type EffortOverride } from '#universal/ai/effort.ts'
-import { formatTokens } from '#universal/ai/tokenUsage.ts'
 import { EffortControl } from '../lib/effortControl.tsx'
 import type { Chat } from './chat.tsx'
 import './chatControls.css'
@@ -11,7 +10,6 @@ export interface ModelChoice {
   label: string
   provider: string
   roles: string[]
-  contextWindow?: number
   effort?: { default: Effort | null; levels: readonly Effort[] }
   group?: string
   builtin?: boolean
@@ -60,10 +58,6 @@ export function ChatControls({
   const effort = settings.effort && settings.effort !== 'default' ? settings.effort : (current?.effort?.default ?? null)
   const locked = settings.modelSettingsLocked || chat.state.inherited > 0
   const disabled = locked || chat.state.phase !== 'idle' || !!chat.tuning
-  // What the chat holds now, against all its model can hold. A model that declares no window shows the count alone.
-  const held = chat.state.heldTokens ?? 0
-  const max = current?.contextWindow
-  const context = max ? `${formatTokens(held)} of ${formatTokens(max)}` : formatTokens(held)
   const choices = pickerChoices(settings)
   const providers = [...new Set(choices.map((choice) => choice.provider))]
   return (
@@ -94,10 +88,6 @@ export function ChatControls({
             ·
           </span>
           <span>{effort ? `${effortLabel(effort)} effort` : 'Default effort'}</span>
-          <span className="sky-chat-controls-dot" aria-hidden="true">
-            ·
-          </span>
-          <span>{context} context</span>
           <svg
             className="sky-chat-controls-caret"
             viewBox="0 0 12 12"
@@ -111,25 +101,6 @@ export function ChatControls({
         </button>
         <section id={panelId} className="sky-chat-controls-panel" aria-label="Chat settings" hidden={!open}>
           <div className="sky-chat-controls-fields">
-            <div className="sky-chat-context-field">
-              <span>Context</span>
-              {max ? (
-                <div
-                  className="sky-chat-context-meter"
-                  role="meter"
-                  aria-label="Context in use"
-                  aria-valuemin={0}
-                  aria-valuemax={max}
-                  aria-valuenow={Math.min(held, max)}
-                  aria-valuetext={`${context} tokens`}
-                >
-                  <span style={{ width: `${Math.min(100, (held / max) * 100)}%` }} />
-                </div>
-              ) : (
-                <span />
-              )}
-              <strong>{context}</strong>
-            </div>
             <div className="sky-chat-model-field">
               <span>Model</span>
               <Select

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-11-26
+updated: 2026-12-12
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -403,9 +403,8 @@ a person can see and touch:
   A chat reads what its model holds: the reading budget is all the model's
   window leaves once the prompt, the tools and the reply have room, and nobody
   chooses it ([2026-11-22](2026-11-22-a-chat-reads-what-its-model-holds.md)).
-  The panel and the summary show what the chat holds now against the model's
-  window, `212k of 1M context`: the last model request as the provider counted
-  it, plus its reply (`heldTokens` with each reply and on `GET /chat/:id`).
+  The service reports the last model request plus its reply as `heldTokens` with each reply and on `GET /chat/:id`.
+  The composer shows only the model and effort.
   A new chat opens on the Chat
   role's preset (shipped: GPT 6.1 Sol on the Ultrafast tier); the Thinking role
   still writes the chat summary when the chat is saved. Built-in presets differing
