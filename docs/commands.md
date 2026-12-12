@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-11-26
+updated: 2026-12-12
 ---
 
 # Commands
@@ -21,9 +21,7 @@ Command names map directly to file paths in the repo: `sky day:start` is
 ## Running your day
 
 ```bash
-sky day:start                    # open the day: create the file, pull recurring/scheduled
-                                 #   items, stamp streaks, fetch weather and location
-sky day:end                      # close the day: record duration, sweep incomplete work
+sky day:start                    # run startup commands, set the start time, and add streaks
 sky day:open                     # open today's day file in your editor
 sky day:todo:add "Ship Atlas v1" # add a todo
 sky day:todo:pull                # pull the next item off your Next list
@@ -31,17 +29,15 @@ sky day:todo:move-next           # push unfinished todos to tomorrow
 sky day:commitments:move-next    # push unfinished commitments to tomorrow
 sky day:reminders:add "Renew passport"
 sky day:location                 # set location from the device, or a phone via QR code
-sky day:not-ended                # find days you forgot to close
+sky day:unsummarized             # list earlier days without a summary
 ```
 
-`day:start` and `day:end` are composites — they run a configurable list of other commands.
-Defaults are `day:sr:update`, `prices:all:fetch`, `util:weather` on start and
-`day:todo:incomplete` on end; change them under `commands.day` in your config. Anything in
-that list that doesn't resolve is warned about and skipped, not fatal — which is why a
-fresh install mentions `prices:all:fetch` once and moves on.
+`day:start` runs the commands in `commands.day.start`.
+If one fails, Sky stops before marking the day as started.
+For a fresh clone, follow [Start your first day](INSTALL.md#8-start-your-first-day).
 
-`day:commitments:incomplete` is the same sweep for the Commitments lists. Add it next to
-`day:todo:incomplete` in that list to close out both at day's end.
+To review a previous day, open it in the web app and choose **Review**.
+You can carry unfinished work forward and save a daily summary.
 
 `day:sr:update` is itself a composite of `day:recurring:update`, `day:schedule:update` and
 `day:reminders:update` — the three that populate today from your recurring patterns,
@@ -190,8 +186,8 @@ sky summary:doc                  # summarize a PDF, image, Office or Apple docum
 
 ```bash
 sky init                         # initialize a notebook
-sky services                     # list, start, stop background services
-sky service:start                # run the GraphQL server + file watcher in the foreground
+sky services                     # show which services are running
+sky services sky-service --start # start the installed, loaded service for the web app
 sky cli:commands --rebuild       # rebuild the command manifest after adding commands
 sky secrets:set / :get / :list   # secrets in the OS keychain
 sky nbfs:migrate                 # migrate an older notebook layout (dry-run by default)

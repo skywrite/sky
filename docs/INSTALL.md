@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-10-24
+updated: 2026-12-12
 ---
 
 # Installing Sky
@@ -37,7 +37,7 @@ never had them, which is the one slow part.
 | macOS | The only tested platform — see above | `uname` → `Darwin` |
 | [Bun](https://bun.sh) 1.4.4 (pinned) | Runtime, package manager, test runner | `bun --version` → `1.4.4` |
 | git | Cloning and updating the repo | step 2 — on a fresh Mac, do not run `git` blind |
-| An AI provider API key | Journaling questions, `ai:chat`, summaries | see step 6 |
+| API keys for AI features | Chat, drafting, journal questions, and summaries | see steps 6 and 9 |
 
 Individual features need extra tools — ffmpeg for audio conversion, `agent-slack` for
 Slack, `device-location` for location, and a handful of others. None are needed to
@@ -210,27 +210,26 @@ sky test:hello
 **Must print** `Hello from the task runner!`. If you get `bun could not be found`, revisit
 step 1. If you get `command not found: sky`, your `PATH` change did not take effect.
 
-## 6. Add API keys
+## 6. Prepare the AI connections
 
-Keys live in `src/.env` — never in `~/.sky/config.jsonc`, which is meant to be shareable.
-
-```bash
-cp ~/sky-app/src/.env.example ~/sky-app/src/.env
-```
-
-Then edit `~/sky-app/src/.env` and fill in at least one provider:
+Both launchers load `src/.env`.
+Create it from the template if it doesn't already exist.
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...
+cp -n ~/sky-app/src/.env.example ~/sky-app/src/.env
 ```
 
-Sky's defaults use **Anthropic** for the strong reasoning model and **OpenAI** for the fast
-and transcription models, so both keys is the frictionless setup. To run on one provider,
-set `ai.models` in your config after step 7 — see
-[Overview → Configuration](overview.md#configuration). The remaining keys in `.env.example`
-(Gemini, Mistral, Groq, xAI, Perplexity) are optional and only used if you point a model
-role at them.
+**Verify** that the file exists without printing its contents.
+
+```bash
+test -f ~/sky-app/src/.env && echo "Ready"
+```
+
+**Must print** `Ready`.
+You can add your keys in **Settings → Connections** after opening the app in step 9.
+Sky stores those keys in the macOS Keychain.
+If you prefer to configure them here, fill in `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in `src/.env`.
+Sky uses those values when it has no Keychain entry for that provider.
 
 > **Agents:** never write a real key you were not explicitly given, and never echo the
 > contents of `.env` back into a transcript or commit it. `src/.env` is gitignored — keep
@@ -268,31 +267,43 @@ ls ~/Sky
 
 ## 8. Start your first day
 
-```bash
-sky day:start
+For a fresh public clone, set `commands.day.start` in `~/.sky/config.jsonc` to the following list.
+The default also tries to run `prices:all:fetch`, which isn't included in this repo, and `util:weather`,
+which needs location and weather setup.
+Either can prevent the day from starting.
+
+```jsonc
+"commands": {
+  "day": { "start": ["day:sr:update"] }
+}
 ```
 
-**Verify:**
+Add this property inside the top-level object, with a comma between properties.
+If `commands` already exists, add `day` inside it and preserve the other settings.
+Keep any existing custom startup list.
+
+Start the day with recurring tasks, scheduled items, and reminders.
+Skip the optional location lookup on this first run.
 
 ```bash
-sky day:open
+sky day:start --skip-location
 ```
 
-**Must open** today's `day.md` in your editor. If the file exists but nothing opens, your
-`editor` setting is wrong — fix `editor` in `~/.sky/config.jsonc`.
+**Verify** that Sky recorded a start time in the new notebook.
+Substitute your notebook directory if you changed it in step 7.
 
-Installation is done. Go to [Getting started](../README.md#getting-started).
+```bash
+find ~/Sky/time -name day.md -exec grep -H -E '^started: +[0-9]' {} + | sort | tail -1
+```
 
----
+**Must show** today's `day.md` and its `started` time.
+You can also open it in your editor with `sky day:open`.
 
-## Optional: the background service
+## 9. Open Sky in your browser
 
-Sky's service is a GraphQL server plus a file watcher. It keeps an in-memory index of the
-notebook so semantic search, `ai:chat` context gathering, and the VS Code extension's
-completions are instant instead of re-scanning thousands of files per call. Everything
-works without it; several things are much faster with it.
-
-`sky init` already rendered and installed the plist. Load and start it:
+The local service runs the web app, watches your notebook for changes, and indexes it for search and chat.
+`sky init` installed the launchd configuration.
+Load and start the service.
 
 ```bash
 sky services sky-service --load
@@ -305,8 +316,25 @@ sky services sky-service --start
 sky services
 ```
 
-**Must show** `sky-service` as loaded and running. Logs land in `/tmp/sky-service/` with a
-timestamped file per session:
+**Must show** `sky-service` as loaded and running.
+Open [Today](http://127.0.0.1:9999/) on this Mac.
+If you set a custom `server.port` in your config, use that port instead.
+The first request builds the web app and may take a few seconds.
+
+```bash
+open http://127.0.0.1:9999/
+```
+
+**Verify** that Today shows the date and an **Add a to-do** action.
+For AI features, open **More → Settings → Connections** and add any keys you skipped in step 6.
+The default chat model uses OpenAI and the default writing and reasoning models use Anthropic.
+Review the assignments in **Settings → AI → Models** if you use a different provider.
+
+Try [your first task in Sky](../README.md#getting-started).
+
+### Managing the service
+
+Logs land in `/tmp/sky-service/` with a timestamped file per session.
 
 ```bash
 tail -f "/tmp/sky-service/$(ls -t /tmp/sky-service/*.stdout.log | head -1 | xargs basename)"
@@ -348,7 +376,7 @@ scanner only reads the folder at startup. Details and troubleshooting in
 | A command isn't found but the file exists | Stale command manifest | `sky cli:commands --rebuild` |
 | `sky` runs but writes to the wrong folder | `SKY_DIR` env var overriding config | `echo $SKY_DIR` — unset it, or fix `dir` in the config |
 | Service shows `loaded: false`, no logs | An un-rendered plist got installed | `sky init` again, or re-render; never symlink the template |
-| AI commands fail with an auth error | Key missing or in the wrong file | Keys go in `src/.env`, not `~/.sky/config.jsonc` |
+| AI commands fail with an auth error | Missing or rejected provider key | Check Settings → Connections or the fallback key in `src/.env` |
 
 ## Updating
 

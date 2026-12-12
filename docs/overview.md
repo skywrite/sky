@@ -1,11 +1,12 @@
 ---
 created: 2026-07-28
-updated: 2026-10-20
+updated: 2026-12-12
 ---
 
 # Overview
 
-How Sky is put together. Ten minutes here and nothing the CLI does will surprise you again.
+The web app, CLI, and your editor all work with the same notebook.
+Here's how the files fit together.
 
 ## The core loop
 
@@ -19,13 +20,14 @@ Self-reflection → Learning → Action → Accountability
 3. **Action** — turn reflections into concrete tasks and commitments that land in a file.
 4. **Accountability** — track what you said you'd do against what you actually did.
 
-Everything below exists to serve that loop. The file conventions are not bureaucracy; they
-are what makes the loop legible to `grep`, to your editor, and to an AI reading the whole
-notebook at once.
+Sky uses dates and links between files to find the material relevant to a question.
+In Chat, open **Context** to see which files Sky used.
 
-## Everything is a markdown file
+## Markdown and CSV
 
-Every document Sky creates is plaintext markdown with YAML frontmatter. Here's a meeting:
+Tracking entries live in CSV files.
+Notes, journal entries, and meeting records use Markdown with YAML frontmatter.
+A meeting might look like this.
 
 ```markdown
 ---
@@ -108,7 +110,7 @@ Frontmatter fields, always in this order:
 | Field | Meaning |
 |---|---|
 | `started` | Time you began the day (`sky day:start`) |
-| `ended` | Length of the day as a duration, e.g. `12h` — empty until `sky day:end` |
+| `ended` | Optional duration in older day files, e.g. `12h` |
 | `location` | Path into `places/`, e.g. `places/US/NY/New-York/Manhattan` |
 | `tz` | IANA timezone the day was lived in |
 
@@ -125,11 +127,9 @@ Two conventions worth knowing:
 
 ## Days follow sleep, not midnight
 
-A day starts with `sky day:start`, ends with `sky day:end`, and is allowed to run past
-midnight. Work at 1:30 AM belongs to the day you're still living, so Sky writes it as
-`25:30` rather than orphaning it into a mostly-empty tomorrow. Same reasoning behind `ended`
-being a duration: a seventeen-hour day is a real thing that happened, and "ended at 01:30"
-throws that away.
+The active day lasts until the next day starts.
+If Monday is still open at 1:30 AM on Tuesday, Sky records the time as Monday at `25:30`.
+Once Tuesday starts, you can review Monday, choose which unfinished tasks to carry forward, and save a summary.
 
 How notebook "now" is actually computed — plus extended and negative hours, per-day
 timezones, and the date types — is [its own document](nbfs.md).
@@ -213,41 +213,26 @@ Binary attachments and machine state don't belong in your life's history.
   // Slack workspace used by slack:* commands
   "slack": { "workspace": "https://yourteam.slack.com" },
 
-  // AI model roles — these are the defaults
-  "ai": {
-    "models": {
-      "strong": "anthropic/claude-sonnet-5",
-      "fast": "openai/gpt-4o-mini",
-      "transcription": "openai/gpt-4o-transcribe"
-    }
-  },
-
   // Port for the Sky service
   "server": { "port": 9999 }
 }
 ```
 
-**Model roles, not model names.** Commands ask for `strong` or `fast`; the config decides
-what those mean. Repoint `strong` at a different provider and every reasoning-heavy command
-follows, no code changes.
+**Model roles.** In **Settings → AI → Models**, assign presets to roles such as `chat`, `reasoning`, and `fast`.
+Sky saves these choices in `ai.roles`.
 
 **`commands.dirs` makes Sky extensible without forking.** Point it at your own directory of
 commands and they get discovered, named, and tab-completed exactly like the built-ins.
 
-**API keys never go here.** They live in `src/.env`. This file is meant to be readable and
-shareable; a config full of secrets isn't.
+**API keys never go here.** Add them in **Settings → Connections** or use the environment variables described in the
+[install guide](INSTALL.md#6-prepare-the-ai-connections).
 
 **`categories` is fixed at `Professional` / `Personal`.** The day skeleton, goals files, and
 recurring and scheduled items all assume that pair, so editing the array doesn't change the
 sections Sky writes. The key is in the config to reserve the shape, not to be tuned.
 
-Two more keys the generated config doesn't show, both optional:
-`commands.day.start` and `commands.day.end` list the commands that `sky day:start` and
-`sky day:end` run for you. The defaults are `day:sr:update`, `prices:all:fetch`,
-`util:weather` on start and `day:todo:incomplete` on end. A configured command that doesn't
-exist is a warning, not a failure — `prices:all:fetch` isn't in this repo, so a fresh
-install prints one line about it on the first `day:start` and carries on. Drop it from
-`commands.day.start` to silence that.
+**Day startup.** `commands.day.start` lists the commands Sky runs before recording the day's start time.
+See [Start your first day](INSTALL.md#8-start-your-first-day) for the setup that uses only the public repo.
 
 ### Environment overrides
 

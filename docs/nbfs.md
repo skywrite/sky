@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-08
+updated: 2026-12-12
 ---
 
 # Notebook time and the notebook filesystem
@@ -14,8 +14,7 @@ Two claims to hold onto, because everything below follows from them:
 
 - **The day is the unit.** Not the file, not the project. Everything a day produced lives
   in that day's directory, next to the day file.
-- **A day is a stretch of your waking life, not a calendar square.** It starts when you say
-  it starts and ends when you say it ends, and it can run past midnight.
+- **A day can run past midnight.** It stays active until the next day starts.
 
 ## Path anatomy
 
@@ -147,9 +146,8 @@ path ([the chat log leaves the notebook](../src/_shared-ts/models/Chat/docs/2026
 day was never started, it walks backwards until it finds one that was. The most recent
 **started** day is the active day, and that's what "now" means.
 
-If you started Monday and never ran `day:end`, then at 1:30 AM Tuesday, notebook now is
-**Monday at 25:30** — not Tuesday at 01:30. Your late-night work files under the day you
-were actually living.
+If Monday is still the active day at 1:30 AM on Tuesday, notebook time is **Monday at 25:30**.
+Your late-night work stays with Monday.
 
 The hour is computed as `daysBack * 24 + clockHour`, so a day left open across two nights
 reports `49:30` rather than silently rolling over. There's a 365-day safety limit on the
@@ -186,16 +184,15 @@ Conversions that cross a day boundary deliberately **keep** the extended form ra
 normalizing. Normalizing would refile the entry into the next day, which is precisely what
 notebook time exists to prevent.
 
-### `ended` is a duration, not a clock time
+### Durations in older day files
 
 ```yaml
 started: 08:30
 ended: 12h
 ```
 
-`day:end` records how long the day was, not when it stopped. A seventeen-hour day is a real
-thing that happened; "ended at 01:30" throws that information away and implies a date the
-day didn't belong to.
+Older files may record the length of the day in `ended`.
+Sky now uses a saved `summary.md` beside `day.md` to mark a reviewed day.
 
 ### Timezones are per day
 

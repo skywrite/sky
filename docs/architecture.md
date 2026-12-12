@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-07-28
+updated: 2026-12-12
 ---
 
 # Architecture
@@ -33,7 +33,8 @@ sky/
       all/                 # every command — path is the name
       lib/                 # the command runner itself
     lib/                   # application libraries (streaks, nbfs writers, services, tui)
-    service/               # GraphQL server + file watcher + document stores
+    service/               # HTTP routes, GraphQL, file watcher, and document stores
+    web/                   # React client and Bun bundler
     test/                  # test infrastructure
     tmpl/                  # document templates
 ```
@@ -112,8 +113,8 @@ inside `src/`.
 
 ## The service
 
-`src/service/` is a GraphQL server (graphql-yoga) plus a chokidar file watcher, run as a
-launchd agent on port 9999 by default.
+`src/service/` runs as a launchd agent and serves the web app at `http://127.0.0.1:9999/` by default.
+The browser loads the [React client](../src/web/docs/README.md) and talks to routes in `src/service/handler/`.
 
 It keeps document stores in memory so that queries over the notebook are instant instead of
 re-walking thousands of markdown files per call. The watcher keeps those stores current as
@@ -125,7 +126,8 @@ The GraphQL schema is generated from the document models: `bun run dev:schema:ge
 Nothing works if the schema drifts from the models, so `bun run dev:schema:validate` guards
 that.
 
-Everything in Sky works without the service running. It's a cache, not a dependency.
+The web app and notebook context for chat require the service.
+File-based commands such as `sky day:todo:add` can run independently.
 
 ## Dates — never use JS `Date`
 
