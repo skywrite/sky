@@ -144,6 +144,10 @@ export interface DayItem {
   revision?: string
   workstream?: { id: string; activityId: string; kind: string; error?: string }
   expiry?: ReminderExpiry
+  /** Set on this device: the change, still waiting for the Mac, that this row shows (offline/waiting.ts) */
+  waiting?: string
+  /** Set on this device: the row itself is waiting, and is not on the Mac yet */
+  added?: boolean
 }
 
 export interface DayDocRow {
