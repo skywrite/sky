@@ -109,6 +109,7 @@ export function createSettingsHost(): SettingsRoutesOptions {
         name,
         provider: profile.provider,
         model: profile.model,
+        ...(profile.label ? { label: profile.label } : {}),
         ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
         ...(profile.contextWindow ? { contextWindow: profile.contextWindow } : {}),
         ...(profile.options ? { options: profile.options as Record<string, unknown> } : {}),

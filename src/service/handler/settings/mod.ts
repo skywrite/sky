@@ -29,7 +29,7 @@ import {
   type DecisionProvider,
 } from '#shared/ai/decisions.ts'
 import { GEMINI_SECRET } from '#shared/ai/llm/geminiProvider.ts'
-import { currentProfileName, type ModelProfile } from '#shared/ai/models.ts'
+import { currentProfileName, getTaskAssignments, type ModelProfile } from '#shared/ai/models.ts'
 import {
   dayReviewConfig,
   ENV_OVERRIDES,
@@ -279,6 +279,7 @@ export interface ModelRow {
 /** One model configuration as the AI pane lists it. */
 export interface ProfileRow {
   name: string
+  label?: string
   /** Ships with Sky; editing creates a config override. */
   builtin: boolean
   provider: string
@@ -380,7 +381,7 @@ export interface SettingsHost {
   models: () => ModelRow[]
   /** The built-in configurations as shipped */
   builtinProfiles: () => Array<
-    Pick<ProfileRow, 'name' | 'provider' | 'model' | 'baseUrl' | 'contextWindow' | 'options'>
+    Pick<ProfileRow, 'name' | 'label' | 'provider' | 'model' | 'baseUrl' | 'contextWindow' | 'options'>
   >
   /** The providers a configuration may name */
   providers: () => string[]
@@ -620,7 +621,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     textSize: config.web.textSize ?? 'default',
     voice: host.voices(),
     models: modelRows(host, config),
-    taskAssignments: config.ai.taskAssignments ?? {},
+    taskAssignments: getTaskAssignments(config.ai),
     profiles: profileRows(host, config),
     writingVoice: writingVoiceSettings(host, config),
     providers: host.providers(),
@@ -928,12 +929,27 @@ export const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** An account's email as the keychain names it: one @, no spaces, short enough to be an address. */
 const ACCOUNT_EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/
 
+/** Editing effort creates an override. Keep the preset label while its model and service tier match. */
+function settingsProfiles(host: SettingsHost, config: SkyConfig): Record<string, ModelProfile> {
+  const builtins = Object.fromEntries(host.builtinProfiles().map((profile) => [profile.name, profile]))
+  const all = { ...builtins, ...config.ai.profiles }
+  for (const [name, profile] of Object.entries(config.ai.profiles ?? {})) {
+    const builtin = builtins[name]
+    if (
+      builtin?.label &&
+      profile?.provider === builtin.provider &&
+      profile.model === builtin.model &&
+      profile.baseUrl === builtin.baseUrl &&
+      profile.options?.serviceTier === builtin.options?.serviceTier
+    ) {
+      all[name] = { ...profile, label: builtin.label }
+    }
+  }
+  return all as Record<string, ModelProfile>
+}
+
 function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsData['writingVoice'] {
-  // User definitions override built-ins with the same name, as they do in the writer.
-  const candidates = Object.fromEntries([
-    ...host.builtinProfiles().map((profile) => [profile.name, profile] as const),
-    ...Object.entries(config.ai.profiles ?? {}),
-  ]) as Record<string, ModelProfile>
+  const candidates = settingsProfiles(host, config)
   const providers = host.providers()
   const all = Object.fromEntries(
     Object.entries(candidates).filter(
@@ -952,8 +968,9 @@ function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsDa
 }
 
 function pinnedTasks(config: SkyConfig, name: string): string[] {
+  const assignments = getTaskAssignments(config.ai)
   return SUMMARY_TASKS.filter((task) => {
-    const choice = assignmentFor(task, config.ai.taskAssignments)
+    const choice = assignmentFor(task, assignments)
     return choice.kind === 'preset' && choice.value === name
   }).map((task) => task.label)
 }
@@ -990,12 +1007,10 @@ function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
 
 /** Roles are preset assignments; their labels follow edits to that preset. */
 function modelRows(host: SettingsHost, config: SkyConfig): ModelRow[] {
-  const all = Object.fromEntries([
-    ...host.builtinProfiles().map((profile) => [profile.name, profile] as const),
-    ...Object.entries(config.ai.profiles ?? {}),
-  ]) as Record<string, ModelProfile>
+  const all = settingsProfiles(host, config)
   return host.models().map((row) => {
-    const name = config.ai.roles?.[row.role as keyof NonNullable<SkyConfig['ai']['roles']>] ?? row.profile
+    const saved = config.ai.roles?.[row.role as keyof NonNullable<SkyConfig['ai']['roles']>] ?? row.profile
+    const name = currentProfileName(saved, all)
     const profile = all[name]
     return {
       ...row,

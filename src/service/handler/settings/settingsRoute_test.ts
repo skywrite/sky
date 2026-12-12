@@ -3,7 +3,7 @@ import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
-import { taskProfile } from '#shared/ai/models.ts'
+import { PROFILES, taskProfile } from '#shared/ai/models.ts'
 import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
@@ -84,6 +84,52 @@ test('summary assignments follow roles, pin a preset, and reset to the shipped r
       (await app.request('/settings/_api/profile/quick-notes', { method: 'DELETE' })).status,
     ],
     expected: [{ 'daily-summary': { kind: 'role', value: 'balanced' } }, 'default-opus-5.5', 200],
+  })
+})
+
+test('Settings shows the replacement Astra presets for saved roles, tasks and Writing Voice', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { reasoning: 'default-gpt-6-astra-xhigh' }
+  config.ai.taskAssignments = { 'daily-summary': { kind: 'preset', value: 'default-gpt-6.2-astra-fast' } }
+  config.ai.writingVoiceProfile = 'default-gpt-6-astra-low'
+  const { host } = hostWith(config)
+  const name = 'default-gpt-6.3-astra'
+  const fast = 'default-gpt-6.3-astra-fast'
+  host.builtinProfiles = () =>
+    ([name, fast] as const).map((key) => ({ name: key, ...PROFILES[key], options: { ...PROFILES[key].options } }))
+  const app = await appWith(host)
+  const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  assert({
+    given: 'different retired Astra presets in the saved settings',
+    should: 'distinguish Fast and preserve the selected tier without rewriting the saved pin',
+    actual: [
+      data.models[0]?.profile,
+      data.taskAssignments?.['daily-summary']?.value,
+      data.writingVoice.profile,
+      data.writingVoice.choices.map((choice) => choice.label),
+      data.profiles[0]?.roles,
+      data.profiles[1]?.tasks,
+      config.ai.taskAssignments['daily-summary']?.value,
+    ],
+    expected: [
+      name,
+      fast,
+      name,
+      ['GPT 6.3 Astra · OpenAI', 'GPT 6.3 Astra (Fast) · OpenAI'],
+      ['Reasoning'],
+      ['Daily summary'],
+      'default-gpt-6.2-astra-fast',
+    ],
+  })
+  config.ai.profiles = {
+    [fast]: { provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'low', serviceTier: 'fast' } },
+  }
+  const edited = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  assert({
+    given: 'a change to the Fast preset’s shared effort',
+    should: 'keep the Fast label in the writing model picker',
+    actual: edited.writingVoice.choices.find((choice) => choice.value === fast)?.label,
+    expected: 'GPT 6.3 Astra (Fast) · OpenAI',
   })
 })
 
