@@ -10,8 +10,10 @@ updated: 2026-12-12
 Get your to-dos, ideas, and half-finished thoughts out of your head and into a notebook on your Mac.
 Sky draws on your notes, conversations, and the data you track to help you decide what to do next.
 
-[Get started](#getting-started) · [Today](#plan-your-day) · [Decisions](#think-through-a-hard-decision) ·
-[Projects](#hand-off-part-of-a-project) · [Tracking](#find-patterns-in-your-own-data) ·
+[Get started](#getting-started) · [Needs response](#see-who-needs-a-reply) · [Scheduling](#schedule-across-time-zones) ·
+[Today](#plan-your-day) · [Decisions](#think-through-a-hard-decision) · [Projects](#hand-off-part-of-a-project)<br>
+[Sky Made](#find-what-sky-made-for-you) · [Podcasts](#turn-your-week-into-a-podcast) ·
+[Tracking](#find-patterns-in-your-own-data) ·
 [Journal](#journal-with-a-little-help) · [Weekly review](#see-where-the-week-went) · [Privacy](PRIVACY.md)
 
 **A note you wrote in March can change the answer you get in June.**
@@ -22,19 +24,65 @@ Sky draws on your notes, conversations, and the data you track to help you decid
        alt="Sky connects a journal entry about chasing RSVPs with Jane’s offer to handle signups for the next workshop.">
 </picture>
 
-*Screenshots show Sky with a fictional notebook and sample AI responses.*
+*Screenshots show the Sky app with fictional data and sample AI responses.*
+
+## See who needs a reply
+
+Sky looks for questions and requests addressed to you, even in busy group chats.
+The **Needs response** list in **Today** shows who’s waiting, what they asked, and how long it’s been.
+
+Connect **Gmail** and **Slack** directly.
+Add **iMessage**, **WhatsApp**, **Signal**, and more through **Beeper Desktop**.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/messages-mobile.png">
+  <img src="docs/screenshots/messages.png"
+       alt="Four questions about a book cover, a tent, a group run, and the July workshop appear together in Today.">
+</picture>
 
 ## Draft replies that sound like you
 
-Tell Sky what you’ve decided and ask for a reply in the same conversation.
+Ask Sky to catch you up on a Slack thread or find the promise you made in an old email.
+Choose **Get Sky’s help** on a message to draft a reply using the original conversation.
+If you’re already talking it through with Sky, ask for a draft right there.
+
 Edit a line, ask for a warmer version, or return to an earlier draft.
 Sky learns from your edits.
+For email, Sky can save the draft in Gmail for you to review and send.
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/screenshots/draft-mobile.png">
   <img src="docs/screenshots/draft.png"
        alt="A short follow-up prompt becomes an editable email accepting the workshop and Jane’s help with registration.">
 </picture>
+
+## Schedule across time zones
+
+*“Find half an hour on Wednesday or Thursday afternoon. Leave 15 minutes between meetings.”*
+
+Sky checks your Google calendars.
+Pick the openings you want to offer and choose Jane’s time zone.
+Sky writes a message you can copy into your reply.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/scheduling-mobile.png">
+  <img src="docs/screenshots/scheduling.png"
+       alt="A calendar shows three openings. The message to Jane lists just the two selected times in Pacific time.">
+</picture>
+
+Once you agree on a time, ask Sky in chat or by voice to book the meeting.
+Sky checks for conflicts and asks for your approval before sending invitations or rescheduling with guests.
+
+<details>
+<summary>See the Zoom invitation Sky prepares when Jane picks Thursday</summary>
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/invite-mobile.png">
+  <img src="docs/screenshots/invite.png"
+       alt="A Thursday meeting draft shows Jane as the guest, the workshop agenda, and a calendar conflict check.">
+</picture>
+
+</details>
 
 ## Plan your day
 
@@ -83,6 +131,26 @@ You can lead the cover design yourself while Sky works on printing and helps wit
      alt="A project map connects cover design, printing, and launch readings to publishing a collection of essays.">
 
 </details>
+
+## Find what Sky made for you
+
+Ask Sky to compare printing quotes in a spreadsheet, turn workshop notes into slides, or make a one-page packing list.
+
+Weeks later, you can find the file in **Sky Made** even if you’ve forgotten which chat it came from.
+See what you asked for, check the sources, or jump back into the chat to request a change.
+
+### Turn your week into a podcast
+
+*“Make me a five-minute podcast for my walk. What helped me finish that chapter, and what should I try again?”*
+
+Sky writes a script and uses Google’s Gemini voices to record two hosts talking through your week.
+Play the episode in **Sky Made**, jump to a chapter, or keep listening while you plan your day.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/made-mobile.png">
+  <img src="docs/screenshots/made.png"
+       alt="Sky Made plays a podcast about three endings for a book alongside print quotes and workshop slides.">
+</picture>
 
 ## Find patterns in your own data
 
@@ -150,7 +218,6 @@ Sky turns daily summaries into a weekly review, measures progress against your g
 
 - **People and meetings** — Link notes to people, import a meeting transcript, and ask “What did I promise Maya?”
 - **Voice** — Think out loud while Sky looks up details in your notebook.
-- **Scheduling** — Connect your calendar to find openings across time zones and prepare invitations.
 - **Automations** — Set up recurring reminders or have Sky prepare a weekly project report.
 
 ## Your notebook is yours to keep
