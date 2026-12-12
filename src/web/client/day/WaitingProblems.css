@@ -1,0 +1,44 @@
+/* The notice has a column of its own above the day's; it ends where the notice ends. */
+.sky-day .sky-col.sky-waiting-problems-col {
+  padding-bottom: 0;
+}
+
+/* Changes kept while the Mac was out of reach that it then refused: which, why, and what to do. */
+.sky-waiting-problems {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--sky-amber) 28%, var(--sky-bg));
+  background: color-mix(in srgb, var(--sky-amber) 7%, var(--sky-bg));
+  color: var(--sky-text);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.sky-waiting-problems-head {
+  font-weight: 600;
+}
+
+.sky-waiting-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+}
+
+.sky-waiting-problem-words {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sky-waiting-problem-why {
+  display: block;
+  color: var(--sky-text-2);
+}
+
+.sky-waiting-problem-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}

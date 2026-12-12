@@ -78,50 +78,50 @@ test({ name: 'the app opens from its saved copy while the Mac is out of reach', 
   })
 })
 
-test(
-  { name: 'Today shows the day as last saved, read-only, until the Mac answers again', timeout: 60000 },
-  async (t) => {
-    await runWysiwygE2e(t, fixture, async ({ page, origin, file }) => {
-      const link = await linkTo(origin)
-      try {
-        await page.goto(`${link.origin}/`)
-        const tick = page
-          .locator('.sky-prow')
-          .filter({ hasText: TODO })
-          .getByRole('button', { name: 'Mark done', exact: true })
-        const add = page.getByText('Add a to-do', { exact: true })
-        await tick.waitFor()
-        await add.waitFor()
-        await startWorker(page)
+test({ name: 'Today shows the day as last saved until the Mac answers again', timeout: 60000 }, async (t) => {
+  await runWysiwygE2e(t, fixture, async ({ page, origin, file }) => {
+    const link = await linkTo(origin)
+    try {
+      await page.goto(`${link.origin}/`)
+      const tick = page
+        .locator('.sky-prow')
+        .filter({ hasText: TODO })
+        .getByRole('button', { name: 'Mark done', exact: true })
+      const organize = page.getByRole('button', { name: 'Organize', exact: true })
+      const fromNext = page.getByRole('button', { name: 'From next lists', exact: true })
+      await tick.waitFor()
+      await organize.waitFor()
+      await fromNext.waitFor()
+      await startWorker(page)
 
-        link.set('down')
-        await page.reload()
-        await page.getByText(TODO, { exact: true }).waitFor()
-        const line = page.locator('.sky-day-statusline[data-out-of-reach]')
-        assert({
-          given: 'no connection to the Mac, on Today',
-          should: 'show the day as last saved, say so with the time the Mac gave it, and offer no way to change it',
-          actual: [(await line.innerText()).replace(/\s+/g, ' '), await tick.count(), await add.count()],
-          expected: ['Can’t reach your Mac · saved 2030-04-08 10:00', 0, 0],
-        })
+      link.set('down')
+      await page.reload()
+      await page.getByText(TODO, { exact: true }).waitFor()
+      const line = page.locator('.sky-day-statusline[data-out-of-reach]')
+      assert({
+        given: 'no connection to the Mac, on Today',
+        should:
+          'show the day as last saved, say so with the time the Mac gave it, and offer nothing that needs the Mac',
+        actual: [(await line.innerText()).replace(/\s+/g, ' '), await organize.count(), await fromNext.count()],
+        expected: ['Can’t reach your Mac · saved 2030-04-08 10:00', 0, 0],
+      })
 
-        // No reload: the page hears the Mac again by itself.
-        link.set('up')
-        await line.waitFor({ state: 'detached', timeout: 30000 })
-        const saved = page.waitForResponse(
-          (response) => response.url() === `${link.origin}/day/${DAY.ymd}/item` && response.ok(),
-        )
-        await tick.click()
-        await saved
-        assert({
-          given: 'the Mac in reach again, on the same page',
-          should: 'drop the line and take a tick that lands in the day file',
-          actual: (await readFile(file, 'utf8')).includes(`~~${TODO}~~`),
-          expected: true,
-        })
-      } finally {
-        await link.close()
-      }
-    })
-  },
-)
+      // No reload: the page hears the Mac again by itself.
+      link.set('up')
+      await line.waitFor({ state: 'detached', timeout: 30000 })
+      const saved = page.waitForResponse(
+        (response) => response.url() === `${link.origin}/day/${DAY.ymd}/item` && response.ok(),
+      )
+      await tick.click()
+      await saved
+      assert({
+        given: 'the Mac in reach again, on the same page',
+        should: 'drop the line and take a tick that lands in the day file',
+        actual: (await readFile(file, 'utf8')).includes(`~~${TODO}~~`),
+        expected: true,
+      })
+    } finally {
+      await link.close()
+    }
+  })
+})

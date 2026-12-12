@@ -22,6 +22,7 @@ import { EntryMicrophone } from './EntryMicrophone.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { ENTRY_TEXT_LIMIT, useEntryDictation } from './useEntryDictation.ts'
 import { useItemCategory } from './useItemCategory.ts'
+import type { AwayActions, TakeBack } from './waitingDay.ts'
 
 function DeleteCross() {
   return (
@@ -641,13 +642,15 @@ export function useDayPlanning(
   applyView: (view: DayData) => void,
   dismissItemUndo: () => void,
   itemUndo: unknown,
+  /** With the Mac out of reach: how a new row is kept on this device for it. Null leaves a saved day read-only. */
+  away: AwayActions | null,
 ) {
   const ymd = day?.day.ymd ?? ''
-  const enabled = Boolean(day && !day.saved && (!day.record.summarized || day.allowSummarizedEdits))
+  const enabled = Boolean(day && (!day.saved || away) && (!day.record.summarized || day.allowSummarizedEdits))
   const [active, setActive] = useState<DayAddKind | 'next' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [undo, setUndo] = useState<{ id: string; message: string; next?: boolean } | null>(null)
+  const [undo, setUndo] = useState<{ id: string; message: string; next?: boolean; back?: TakeBack } | null>(null)
   const scope = `${ymd}/${enabled}`
   const current = useRef(scope)
   current.current = scope
@@ -684,6 +687,23 @@ export function useDayPlanning(
     if (busy || !enabled) return
     setBusy(true)
     setError(null)
+    if (away) {
+      // Out of reach, a new row is kept on this device and shown at once; the Mac gets it when it answers.
+      const { requestId, ...input } = body as DayPlanInput & { requestId: string }
+      const back = route === 'add' ? await away.add(input, requestId) : null
+      if (current.current !== scope) return
+      setBusy(false)
+      if (!back) {
+        setError('Could not keep this on this device. Try again.')
+        return
+      }
+      // The words the Mac answers an add with; the row and the day's header say that it waits.
+      const what = input.kind === 'complete' ? 'Entry' : input.kind === 'reminders' ? 'Reminder' : 'To-do'
+      dismissItemUndo()
+      setUndo({ id: requestId, message: input.time ? `${what} added at ${input.time}` : `${what} added`, back })
+      setActive(null)
+      return
+    }
     try {
       const result = await request<DayPlanResult>(route, body)
       applyView(result.view)
@@ -715,6 +735,11 @@ export function useDayPlanning(
   }
   const revert = async (): Promise<boolean> => {
     if (!undo || busy || !enabled) return false
+    if (undo.back) {
+      await undo.back().catch(() => {})
+      setUndo(null)
+      return true
+    }
     setBusy(true)
     setError(null)
     try {
@@ -776,7 +801,7 @@ export function useDayPlanning(
       ) : null,
     // Sits beside "＋ Add a to-do" and looks like it; hidden while the to-do form is open.
     nextButton:
-      enabled && active !== 'todos' ? (
+      enabled && !away && active !== 'todos' ? (
         <Button
           variant="secondary"
           className="sky-plan-add sky-plan-next"
@@ -787,32 +812,33 @@ export function useDayPlanning(
           From next lists
         </Button>
       ) : null,
-    picker: enabled ? (
-      <NextPicker
-        key={ymd}
-        opened={active === 'next'}
-        busy={busy}
-        error={error}
-        undo={undo?.next ? undo : null}
-        onClose={() => {
-          if (!busy) {
-            setActive(null)
+    picker:
+      enabled && !away ? (
+        <NextPicker
+          key={ymd}
+          opened={active === 'next'}
+          busy={busy}
+          error={error}
+          undo={undo?.next ? undo : null}
+          onClose={() => {
+            if (!busy) {
+              setActive(null)
+              setError(null)
+            }
+          }}
+          onLoad={() => {
             setError(null)
-          }
-        }}
-        onLoad={() => {
-          setError(null)
-          return request<{ items: NextDayItem[] }>('next')
-        }}
-        onMove={(kind, ids, requestId) => save('pull', { kind, ids, requestId })}
-        onDelete={deleteNext}
-        onUndo={revert}
-        onDismissUndo={() => {
-          setUndo(null)
-          setError(null)
-        }}
-      />
-    ) : null,
+            return request<{ items: NextDayItem[] }>('next')
+          }}
+          onMove={(kind, ids, requestId) => save('pull', { kind, ids, requestId })}
+          onDelete={deleteNext}
+          onUndo={revert}
+          onDismissUndo={() => {
+            setUndo(null)
+            setError(null)
+          }}
+        />
+      ) : null,
     toast:
       enabled && undo && active !== 'next' ? (
         <div className="sky-undo sky-plan-undo" role="status" key={undo.id}>

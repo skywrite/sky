@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Checkbox, Popover, SegmentedControl, Tooltip, UnstyledButton } from '@mantine/core'
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { documentWorkWhen, workDurationLabel } from '#commands/all/notes/lib/documentInput.ts'
 import {
   EXPIRING_SOON_MS,
@@ -24,6 +24,7 @@ import { meetingHref } from '../meetings/meetingPage.tsx'
 import { messageHref } from '../messages/messageRoute.ts'
 import { FormatIcon } from '../notes/FormatIcon.tsx'
 import { NEW_NOTE, noteHref, noteHrefOf } from '../notes/noteRoute.ts'
+import { canKeepChanges, waiting, type WaitingChange } from '../offline/waiting.ts'
 import { useRail } from '../shell/rail.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
 import { DayStreaks } from '../streaks/streaks.tsx'
@@ -59,6 +60,8 @@ import { ReminderExpiryNotice } from './ReminderExpiryNotice.tsx'
 import { revealOpacity, useSwipeToDelete } from './swipe.ts'
 import { useDayPriority } from './useDayPriority.ts'
 import { type ReminderExpiryActions, useReminderExpiryActions } from './useReminderExpiryActions.ts'
+import { type AwayActions, awayActions, type TakeBack } from './waitingDay.ts'
+import { WaitingProblems } from './WaitingProblems.tsx'
 
 /**
  * The day is the page. Its column is what needs to get done — with
@@ -317,10 +320,14 @@ interface UndoState {
   /** Where a deleted item stood in its list — the address Undo puts it back at */
   at: number | null
   id?: string
+  /** Takes back a change kept on this device while the Mac is out of reach */
+  back?: TakeBack
 }
 
 interface CheckOff {
   readOnly: boolean
+  /** A box can be ticked: on a day that can be edited, and on a saved one whose ticks are kept for the Mac */
+  tickable: boolean
   phases: Record<string, ItemPhase>
   undo: UndoState | null
   check: (item: DayItem) => void
@@ -334,8 +341,16 @@ interface CheckOff {
  * Task checkboxes strike locally, stay in their lists, and can be unchecked
  * there or through Undo. Completing a reminder uses deletion: the row
  * collapses, the line leaves the file, and Undo puts it back where it was.
+ *
+ * With the Mac out of reach (`away`) the rows stay read-only, but a tick is kept on this device,
+ * shown at once, and sent when the Mac answers. Undo takes the kept change back.
  */
-function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: boolean): CheckOff {
+function useCheckOff(
+  ymd: string,
+  applyView: (view: DayData) => void,
+  readOnly: boolean,
+  away: AwayActions | null,
+): CheckOff {
   const [phases, setPhases] = useState<Record<string, ItemPhase>>({})
   const [undo, setUndo] = useState<UndoState | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -347,7 +362,7 @@ function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: 
     return () => {
       if (undoTimer.current) clearTimeout(undoTimer.current)
     }
-  }, [ymd, readOnly])
+  }, [ymd, readOnly, away])
 
   const dropPhase = (key: string) =>
     setPhases((p) => {
@@ -391,10 +406,34 @@ function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: 
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS)
   }
 
+  /** With the Mac out of reach a tick is kept on this device, and the row shows it at once. */
+  const keep = (item: DayItem) => {
+    const key = itemKey(item)
+    if (!away || phases[key]) return
+    const done = !item.done
+    setPhases((p) => ({ ...p, [key]: done ? 'struck' : 'reopened' }))
+    // Unticking the row whose Undo is showing is that undo.
+    setUndo((held) => {
+      if (held && held.key === key) {
+        if (undoTimer.current) clearTimeout(undoTimer.current)
+        return null
+      }
+      return held
+    })
+    void away.tick(item).then((back) => {
+      dropPhase(key)
+      if (back && done) hold({ key, list: item.list, raw: item.raw, text: item.text, how: 'done', at: null, back })
+    })
+  }
+
   const check = (item: DayItem) => {
-    if (readOnly) return
+    if (readOnly && !away) return
     if (/^reminders$/i.test(item.list.trim())) {
       remove(item, 'cleared')
+      return
+    }
+    if (away) {
+      keep(item)
       return
     }
     if (item.done) {
@@ -421,12 +460,20 @@ function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: 
   }
 
   const remove = (item: DayItem, how: 'cleared' | 'deleted' = 'deleted') => {
-    if (readOnly) return
+    // Out of reach only a reminder's tick is kept; taking a row off the day waits for the Mac.
+    if (readOnly && !(away && how === 'cleared')) return
     const key = itemKey(item)
     if (phases[key]) return
     setPhases((p) => ({ ...p, [key]: 'removed' }))
     // The row finishes collapsing before the view without it lands, so it never blinks out.
     const collapsed = new Promise<void>((done) => window.setTimeout(done, 380))
+    if (away) {
+      void Promise.all([away.clear(item), collapsed]).then(([back]) => {
+        dropPhase(key)
+        if (back) hold({ key, list: item.list, raw: item.raw, text: item.text, how, at: null, back })
+      })
+      return
+    }
     const written = send<{ at: number; view: DayData; undo?: string }>('/delete', {
       list: item.list,
       raw: item.raw,
@@ -446,11 +493,18 @@ function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: 
   }
 
   const revert = () => {
-    if (readOnly) return
+    if (readOnly && !away) return
     const held = undo
     if (!held) return
     if (undoTimer.current) clearTimeout(undoTimer.current)
     setUndo(null)
+    if (held.back) {
+      void held
+        .back()
+        .catch(() => {})
+        .then(() => dropPhase(held.key))
+      return
+    }
     const back = held.id
       ? send<DayData>('/row/undo', { id: held.id })
       : held.at !== null
@@ -483,8 +537,9 @@ function useCheckOff(ymd: string, applyView: (view: DayData) => void, readOnly: 
 
   return {
     readOnly,
+    tickable: !readOnly || Boolean(away),
     phases,
-    undo: readOnly ? null : undo,
+    undo: readOnly && !away ? null : undo,
     check,
     remove,
     revert,
@@ -613,6 +668,7 @@ interface PlanRowExpiryInfo {
 function PlanRow({
   item,
   readOnly,
+  tickable,
   phase,
   timed,
   trailingTime = false,
@@ -626,6 +682,8 @@ function PlanRow({
 }: {
   item: DayItem
   readOnly: boolean
+  /** The box works though the row is read-only: a tick made with the Mac out of reach is kept for it */
+  tickable: boolean
   phase: ItemPhase | undefined
   /** Render the time gutter (the card has timed items) */
   timed: boolean
@@ -742,7 +800,7 @@ function PlanRow({
               {organize.selected.has(dayItemKey(item)) && <Tick />}
             </span>
           </button>
-        ) : readOnly ? (
+        ) : readOnly && !(tickable && !item.workstream) ? (
           <StaticCheck done={struck} />
         ) : (
           <button
@@ -905,10 +963,15 @@ function PlanRow({
               Move to top
             </Button>
           )}
-          {(late || category) && (
+          {(late || category || item.waiting) && (
             <span className="sky-item-meta">
               {late && <span className="sky-late">overdue</span>}
               {category && <span className="sky-pchip">{category}</span>}
+              {item.waiting && (
+                <span className="sky-pchip" data-waiting title="Waiting for your Mac">
+                  waiting
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -999,6 +1062,7 @@ function PlanCard({
             <PlanRow
               item={item}
               readOnly={checkOff.readOnly}
+              tickable={checkOff.tickable}
               phase={checkOff.phases[key]}
               timed={timed}
               tone={tone}
@@ -1075,6 +1139,7 @@ function TodoCard({
         key={key}
         item={item}
         readOnly={checkOff.readOnly}
+        tickable={checkOff.tickable}
         phase={checkOff.phases[key]}
         timed={false}
         trailingTime
@@ -1236,6 +1301,7 @@ function ReminderCard({
         <PlanRow
           item={item}
           readOnly={checkOff.readOnly}
+          tickable={checkOff.tickable}
           phase={checkOff.phases[key]}
           timed={false}
           tone={undefined}
@@ -1743,9 +1809,20 @@ export function DayView({
     document.title = `sky · ${dateTitle}${modeTitle ? ` · ${modeTitle}` : ''}`
   }, [dateTitle, modeTitle])
   const summarized = view?.record.summarized ?? false
-  // A day shown from its saved copy changes nothing until the Mac answers again.
+  const closed = summarized && !(view?.allowSummarizedEdits === true)
+  // A day shown from its saved copy is the day as the Mac last had it. A tick or a new row made on
+  // it is kept on this device until the Mac answers; everything else that changes the day waits.
   const outOfReach = Boolean(view?.saved)
-  const locked = outOfReach || (summarized && !(view?.allowSummarizedEdits === true))
+  const locked = outOfReach || closed
+  const changes = useSyncExternalStore(waiting.subscribe, waiting.snapshot)
+  const awayDay = outOfReach && !closed && canKeepChanges() ? (view?.day.ymd ?? null) : null
+  const away = useMemo(() => (awayDay ? awayActions(waiting, awayDay) : null), [awayDay])
+  const refused = changes.filter((change) => change.problem)
+  const addToToday = async (change: WaitingChange) => {
+    if (change.op !== 'add' || !view) return
+    await waiting.put({ id: crypto.randomUUID(), ymd: view.today.ymd, op: 'add', input: change.input })
+    await waiting.drop(change.id)
+  }
   const [refreshingSummary, setRefreshingSummary] = useState(false)
   const [refreshSummaryError, setRefreshSummaryError] = useState<string | null>(null)
   useEffect(() => {
@@ -1777,9 +1854,9 @@ export function DayView({
   const startDue = () => {
     if (due) void starting.run(due.ymd)
   }
-  const checkOff = useCheckOff(view?.day.ymd ?? '', setView, locked)
+  const checkOff = useCheckOff(view?.day.ymd ?? '', setView, locked, away)
   const [responseUndoActive, setResponseUndoActive] = useState(false)
-  const planning = useDayPlanning(view, setView, checkOff.dismissUndo, checkOff.undo)
+  const planning = useDayPlanning(view, setView, checkOff.dismissUndo, checkOff.undo, away)
   const organize = useDayOrganizing(
     view,
     setView,
@@ -1975,7 +2052,7 @@ export function DayView({
           </ActionIcon>
         )}
       </span>
-      {view?.saved && <OutOfReachLine asOf={view.asOf} />}
+      {view?.saved && <OutOfReachLine asOf={view.asOf} waiting={changes.filter((change) => !change.problem).length} />}
       {!view?.summary && recordStatus}
       {waitingOnOpenDay && due?.night && (
         <NightStartLine today={todayWeekday} due={due} busy={starting.busy} error={starting.error} onStart={startDue} />
@@ -2032,6 +2109,16 @@ export function DayView({
           {!showingSummary && <DayOrganizingHint />}
 
           <div className="sky-scroll">
+            {view && refused.length > 0 && (
+              <div className="sky-col sky-waiting-problems-col">
+                <WaitingProblems
+                  refused={refused}
+                  today={view.today.ymd}
+                  onDismiss={(change) => void waiting.drop(change.id).catch(() => {})}
+                  onAddToToday={(change) => void addToToday(change).catch(() => {})}
+                />
+              </div>
+            )}
             {waitingOnOpenDay && due && !due.night && (
               <div className="sky-col">
                 <NextDayBlock

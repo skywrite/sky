@@ -4,3 +4,14 @@
   font-weight: 600;
   color: var(--sky-amber);
 }
+
+/* How many changes wait takes a row of its own: on a phone the line would wrap and leave its dot hanging. */
+.sky-day-waiting-count {
+  flex-basis: 100%;
+}
+
+/* A row whose tick, or which itself, still waits for the Mac. */
+.sky-pchip[data-waiting] {
+  color: var(--sky-amber);
+  background: color-mix(in srgb, var(--sky-amber) 10%, var(--sky-bg));
+}

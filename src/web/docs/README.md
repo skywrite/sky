@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-08
+updated: 2026-12-11
 ---
 
 # The web app's shell and client
@@ -306,9 +306,10 @@ and hands them back then.
   one file per address, `answers/day_2030-04-08.json`.
   Writing there from a worker needs Safari 26 or later on an iPhone; on an older one no day is kept and the app
   still opens.
-- **A saved day says so, and changes nothing.** The worker marks a day it hands back (`x-sky-saved`).
+- **A saved day says so.** The worker marks a day it hands back (`x-sky-saved`).
   `client/day/dayState.ts` carries the mark as `saved`, and the day page shows "Can't reach your Mac · saved 14:40"
-  (`OutOfReachLine.tsx`) with every way to change the day turned off: ticking, adding, editing, organizing, ranking.
+  (`OutOfReachLine.tsx`) with everything that needs the Mac turned off: editing or deleting a row, organizing,
+  ranking, Most important, Needs response, the Next lists.
   The time is the Mac's: each day answer carries `asOf`, the notebook clock when it was built, so the page does no
   clock arithmetic of its own.
   A day the Mac itself gave the page stays on screen when it is at least as new as the copy, and takes the mark.
@@ -316,13 +317,41 @@ and hands them back then.
   with that answer.
 - **Nothing else yet.** The worker leaves every other request alone, so the rest of a page shows its own loading
   or failure state until the Mac answers.
-  Changes are not held for later.
 
 The worker is a second entry of the same Bun build: a plain script with nothing exported, which is how a browser
 loads a worker by default.
 It is served at `/sw.js`, because a worker may answer only for pages at or below its own address.
 `service/handler/http-offline-open-e2e_test.ts` opens the app and Today through an address that passes, refuses,
-or swallows connections.
+or swallows connections; `http-offline-changes-e2e_test.ts` ticks and adds through it.
+
+### A tick or a new row made out of reach
+
+On a saved day a box can still be ticked, a reminder cleared, and a to-do, a reminder or a done entry added.
+The Mac stays the only writer of the notebook: the change is kept on the device as what the person did, shown at
+once, and sent through the day's own routes when the Mac answers.
+There is no copy of the notebook to merge, and no second place that knows how a day file is written.
+
+- **Kept.** `client/offline/waiting.ts` holds the list as one file in OPFS, `changes/waiting.json`.
+  A change is written before the page shows it as kept, and the list is read again under a lock before each write,
+  so two tabs do not lose each other's.
+  Writing a file from a page needs Safari 26 or later on an iPhone; without it a saved day stays read-only.
+- **Shown.** `client/day/waitingDay.ts` lays the waiting changes over the day each time one is drawn.
+  The Mac's answer, or its saved copy, is never edited, so a change that is sent, taken back or refused simply stops
+  being laid over.
+  A row that waits says so, the header line counts them, and Undo takes a change back by dropping it from the list.
+- **Sent.** `client/day/sendWaiting.ts` runs when the Mac itself answers with a day, one sender at a time across tabs.
+  Changes go in the order they were made, each as the request the page makes when connected.
+  The Mac finds a row by its words and a fingerprint of that one row, so a tick lands though the rest of the day
+  changed, and is refused only when that row changed or the day has its summary.
+  A new row's id is its request id, by which the Mac answers a repeat without adding twice while it remembers the
+  request; past that, a repeated row is preferred to a lost one.
+  A row ticked before it could be sent is added, then ticked by the address the Mac gave it.
+- **Stopped, not dropped.** No answer, or a server in trouble, stops the send and everything left keeps waiting.
+  An iPhone web app cannot send while it is closed, so the send happens the next time Sky is open and in reach.
+- **Refused.** A change the Mac refuses is kept, marked with why, and `WaitingProblems.tsx` names it on the day
+  until the person dismisses it; a new row for a day that got its summary can go to today instead.
+  The one change dropped without a word is one the day already shows: it landed with its answer lost, or the same
+  thing was done on the Mac.
 
 ## Typography
 
