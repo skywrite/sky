@@ -10,7 +10,7 @@
  */
 
 import * as path from 'node:path'
-import { Marked } from 'marked'
+import { Marked, type Token } from 'marked'
 import { conversationKeys, isMessagePath, joinsDays, messageHref, messageSlug } from '#lib/notebook/messagePage.ts'
 import { parseAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -21,6 +21,7 @@ import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import { readMarkdownContent } from '../markdown-preview/content.ts'
 import { resolveMarkdownPreviewRequest, toNotebookRelativePath } from '../markdown-preview/request.ts'
 import { type PeopleIndex, profileHref, type ProfileSummary } from '../people/types.ts'
+import { type ConversationImageOptions, decodeFilePath, imageSrc, isImage } from './conversationImage.ts'
 import { type ConversationSoundOptions, isRecording, soundHref } from './conversationSound.ts'
 import { explorerHref } from './mod.ts'
 
@@ -37,9 +38,20 @@ export interface ConversationRef {
   href?: string
 }
 
+export interface ConversationImage {
+  /** Filename or alt label shown in the lightbox and as image alt text */
+  name: string
+  /** Image URL a browser displays (the file route, or the converted preview route for HEIC/TIFF) */
+  src: string
+  /** The file as saved (`/docs/_api/file/...`) */
+  href: string
+}
+
 export interface ConversationFile {
   name: string
   href: string
+  /** Displayable image URL when this file is a local image */
+  image?: string
 }
 
 export interface ConversationSound {
@@ -65,6 +77,8 @@ export interface ConversationMessage {
   voice?: { length: string | null }
   /** The recordings the message is, in the order they were sent, when the file says which they are */
   sounds?: ConversationSound[]
+  /** Local images carried by this message, in the order they appear */
+  images?: ConversationImage[]
   html: string
 }
 
@@ -81,6 +95,8 @@ export interface ConversationDay {
   lead: string
   messages: ConversationMessage[]
   files: ConversationFile[]
+  /** Local image attachments on this day that no individual message already showed */
+  images?: ConversationImage[]
 }
 
 export interface ConversationNeighbor {
@@ -127,6 +143,8 @@ export interface ConversationViewOptions {
   ownerAddresses?: () => Promise<string[]>
   /** Where the recordings are kept; without it a voice note is named but cannot be played */
   sound?: ConversationSoundOptions
+  /** Where images needing conversion (e.g. HEIC) are kept; falls back to `sound.userDataDir` when omitted */
+  image?: ConversationImageOptions
 }
 
 const NEIGHBORS_SHOWN = 5
@@ -277,12 +295,97 @@ function linkTarget(href: string, relativePath: string, files: ReadonlyMap<strin
   return fileHrefBeside(relativePath, href)
 }
 
+interface SlackAttachmentEntry extends ConversationFile {
+  id?: string
+  local?: string
+}
+
+/** Plain unescaped text of a link's inline tokens, for a clean filename/caption label. */
+function plainText(tokens: readonly Token[] | undefined): string {
+  if (!tokens) return ''
+  let out = ''
+  for (const token of tokens) {
+    if (token.type === 'escape') out += token.raw.slice(1)
+    else if ('tokens' in token && Array.isArray(token.tokens)) out += plainText(token.tokens)
+    else if ('text' in token && typeof token.text === 'string') out += token.text
+  }
+  return out.trim()
+}
+
+/** Split inline paragraph tokens into lines separated by soft `<br>` breaks. */
+function splitLines(tokens: readonly Token[]): Token[][] {
+  const lines: Token[][] = [[]]
+  for (const token of tokens) {
+    if (token.type === 'br') lines.push([])
+    else lines.at(-1)!.push(token)
+  }
+  return lines
+}
+
 /**
- * A file's messages as HTML. What other people wrote is text: saved HTML is
- * shown, never run, a link leads only to the web, the notebook or a file, and
- * a picture is drawn only when it is a file kept with the notebook.
+ * A file's messages as HTML, plus the local images each message carries.
+ * What other people wrote is text: saved HTML is shown, never run, a link leads
+ * only to the web, the notebook or a file, and a picture is drawn only when it
+ * is a file kept with the notebook.
  */
-function proseOf(relativePath: string, files: ReadonlyMap<string, string>): (markdown: string) => string {
+function proseOf(
+  relativePath: string,
+  attached: readonly SlackAttachmentEntry[],
+  kept: readonly string[],
+  canConvert: boolean,
+): {
+  renderMessage: (markdown: string) => { html: string; images: ConversationImage[]; placed: string[] }
+  renderLead: (markdown: string) => { html: string; placed: string[] }
+} {
+  const filesById = new Map<string, string>()
+  const slackLocalById = new Map<string, { name: string; local: string; href: string }>()
+  for (const file of attached) {
+    if (!file.id) continue
+    filesById.set(file.id, file.href)
+    if (file.local) {
+      const local = decodeFilePath(file.local)
+      slackLocalById.set(file.id, { name: path.posix.basename(local), local, href: file.href })
+    }
+  }
+  const keptSet = new Set(kept)
+
+  const localImage = (token: Token): ConversationImage | null => {
+    if (token.type === 'link') {
+      const href = token.href
+      if (href.startsWith('#')) {
+        const entry = slackLocalById.get(decodeSegment(href.slice(1)))
+        if (!entry || !isImage(entry.local)) return null
+        return {
+          name: plainText(token.tokens) || entry.name,
+          src: imageSrc(relativePath, entry.local, entry.href, canConvert),
+          href: entry.href,
+        }
+      }
+      if (SCHEME.test(href) || href.startsWith('/')) return null
+      const local = decodeFilePath(href)
+      if (!isImage(local)) return null
+      const target = fileHrefBeside(relativePath, href)
+      return {
+        name: plainText(token.tokens) || path.posix.basename(local),
+        src: imageSrc(relativePath, local, target, canConvert),
+        href: target,
+      }
+    }
+    if (token.type === 'image') {
+      const href = token.href
+      if (SCHEME.test(href) || href.startsWith('/')) return null
+      const local = decodeFilePath(href)
+      if (!isImage(local)) return null
+      const target = fileHrefBeside(relativePath, href)
+      return {
+        name: token.text.trim() || path.posix.basename(local),
+        src: imageSrc(relativePath, local, target, canConvert),
+        href: target,
+      }
+    }
+    return null
+  }
+
   const prose = new Marked({
     gfm: true,
     breaks: true,
@@ -290,7 +393,7 @@ function proseOf(relativePath: string, files: ReadonlyMap<string, string>): (mar
       html: ({ text: raw }) => escapeHtml(raw),
       link({ href, text: label, tokens }) {
         const inner = tokens ? this.parser.parseInline(tokens) : escapeHtml(label)
-        const target = linkTarget(href, relativePath, files)
+        const target = linkTarget(href, relativePath, filesById)
         if (!target) return inner
         // The web and a file open beside the page; the notebook's own pages turn it.
         const outside =
@@ -299,11 +402,97 @@ function proseOf(relativePath: string, files: ReadonlyMap<string, string>): (mar
       },
       image({ href, text: alt }) {
         if (SCHEME.test(href) || href.startsWith('/')) return escapeHtml(alt || href)
-        return `<img src="${escapeHtml(fileHrefBeside(relativePath, href))}" alt="${escapeHtml(alt)}" loading="lazy">`
+        const local = decodeFilePath(href)
+        const target = fileHrefBeside(relativePath, href)
+        const src = imageSrc(relativePath, local, target, canConvert)
+        const label = alt.trim() || path.posix.basename(local)
+        return `<a class="sky-conv-inline-img" href="${escapeHtml(target)}" data-conv-image-src="${escapeHtml(src)}" data-conv-image-name="${escapeHtml(label)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(label)}" loading="lazy"></a>`
       },
     },
   })
-  return (markdown) => (prose.parse(markdown.replace(COMMENT, '').trim(), { async: false }) as string).trim()
+
+  const renderMessage = (markdown: string): { html: string; images: ConversationImage[]; placed: string[] } => {
+    const images: ConversationImage[] = []
+    const seen = new Set<string>()
+    const placed = new Set<string>()
+    const addImage = (img: ConversationImage) => {
+      placed.add(img.href)
+      if (seen.has(img.href)) return
+      seen.add(img.href)
+      images.push(img)
+    }
+
+    // Messenger captures list kept photos on their own `📎 <file>` line; pull them out before
+    // Markdown lexing so underscores or brackets in filenames are never misread as emphasis.
+    const cleaned = markdown.replace(COMMENT, '').replace(KEPT_FILE, (line, rawName: string) => {
+      const name = rawName.trim()
+      if (!keptSet.has(name) || !isImage(name)) return line
+      const href = fileHrefBeside(relativePath, name)
+      addImage({ name: path.posix.basename(name), src: imageSrc(relativePath, name, href, canConvert), href })
+      return ''
+    })
+
+    const tokens = prose.lexer(cleaned.trim())
+    const keptTokens: Token[] = []
+    for (const block of tokens) {
+      if (block.type === 'paragraph' && Array.isArray(block.tokens)) {
+        const keptLines: Token[][] = []
+        for (const line of splitLines(block.tokens)) {
+          const meaningful = line.filter((token) => !(token.type === 'text' && token.text.trim() === ''))
+          const resolved = meaningful.map(localImage)
+          if (meaningful.length > 0 && resolved.every((item): item is ConversationImage => item !== null)) {
+            for (const item of resolved) addImage(item)
+            continue
+          }
+          prose.walkTokens(line, (token) => {
+            if (token.type === 'link') {
+              const img = localImage(token)
+              if (img) addImage(img)
+            } else if (token.type === 'image') {
+              const img = localImage(token)
+              if (img) placed.add(img.href)
+            }
+          })
+          keptLines.push(line)
+        }
+        if (keptLines.length === 0) continue
+        const rebuilt: Token[] = []
+        keptLines.forEach((line, index) => {
+          if (index > 0) rebuilt.push({ type: 'br', raw: '\n' })
+          rebuilt.push(...line)
+        })
+        keptTokens.push({ ...block, tokens: rebuilt })
+      } else {
+        prose.walkTokens([block], (token) => {
+          if (token.type === 'link') {
+            const img = localImage(token)
+            if (img) addImage(img)
+          } else if (token.type === 'image') {
+            const img = localImage(token)
+            if (img) placed.add(img.href)
+          }
+        })
+        keptTokens.push(block)
+      }
+    }
+    const html = keptTokens.length > 0 ? prose.parser(keptTokens).trim() : ''
+    return { html, images, placed: [...placed] }
+  }
+
+  const renderLead = (markdown: string): { html: string; placed: string[] } => {
+    const placed = new Set<string>()
+    const tokens = prose.lexer(markdown.replace(COMMENT, '').trim())
+    prose.walkTokens(tokens, (token) => {
+      if (token.type === 'image') {
+        const img = localImage(token)
+        if (img) placed.add(img.href)
+      }
+    })
+    const html = tokens.length > 0 ? prose.parser(tokens).trim() : ''
+    return { html, placed: [...placed] }
+  }
+
+  return { renderMessage, renderLead }
 }
 
 /** `**Jane Doe** (voice note, 1:10)` as the name and the note. */
@@ -345,11 +534,8 @@ function leadOf(body: string, parsed: SlackConversation): string {
 }
 
 /** A Slack file's attachment entries: each one's anchor and where its original is. */
-function slackFiles(
-  parsed: SlackConversation,
-  relativePath: string,
-): Array<{ id?: string; local?: string } & ConversationFile> {
-  const out: Array<{ id?: string; local?: string } & ConversationFile> = []
+function slackFiles(parsed: SlackConversation, relativePath: string): SlackAttachmentEntry[] {
+  const out: SlackAttachmentEntry[] = []
   for (const attachment of parsed.attachments) {
     const original = /\[Original file\]\((?:<([^>]+)>|([^)\s]+))\)/.exec(attachment.body)
     const src = original?.[1] ?? original?.[2]
@@ -410,16 +596,20 @@ export function readDay(
     profileOf: (name: string) => string | undefined
     /** Whether recordings can be played from here */
     sounds: boolean
+    /** Whether images needing conversion (e.g. HEIC) can be served from here */
+    images?: boolean
   },
 ): ConversationDay & { yaml: Record<string, unknown> } {
   const { owner, profileOf } = reader
+  const canConvertImages = reader.images ?? reader.sounds
   const doc = Document.fromMarkdown(content)
   const body = doc.markdown
   const parsed = readMessages(body)
   const attached = slackFiles(parsed, filed.path)
-  // A message names a Slack file by its anchor under Attachments; the page links the file itself.
-  const render = proseOf(filed.path, new Map(attached.filter((file) => file.id).map((file) => [file.id!, file.href])))
   const kept = parseAttachments(doc.yaml['attachments']).map((attachment) => attachment.file)
+  // A message names a Slack file by its anchor under Attachments; the page links the file itself
+  // and turns local images into thumbnails.
+  const { renderMessage, renderLead } = proseOf(filed.path, attached, kept, canConvertImages)
   const recordings = reader.sounds
     ? recordingsOf(
         parsed.messages.map((message) => message.body),
@@ -429,11 +619,14 @@ export function readDay(
     : []
   const soundsOf = (files: string[]): ConversationSound[] =>
     files.map((file) => ({ src: soundHref(filed.path, file), href: fileHrefBeside(filed.path, file) }))
+  const placedImages = new Set<string>()
   const messages: ConversationMessage[] = parsed.messages.map((message, at) => {
     const { author, voice } = readAuthor(message.heading.replace(/^\S+\s+\S+\s+[-–—]\s+/, ''))
     const [date, time] = message.timestamp.split(' ')
     const href = profileOf(author)
     const played = recordings[at] ?? []
+    const rendered = renderMessage(withoutRecordingMarks(message.body, played))
+    for (const placed of rendered.placed) placedImages.add(placed)
     return {
       id: `m-${filed.day}-${at}`,
       date: date ?? filed.day,
@@ -444,15 +637,30 @@ export function readDay(
       // A recording someone sent as a file plays like a voice note, though its heading does not call it one.
       ...(voice || played.length > 0 ? { voice: voice ?? { length: null } } : {}),
       ...(played.length > 0 ? { sounds: soundsOf(played) } : {}),
-      html: render(withoutRecordingMarks(message.body, played)),
+      ...(rendered.images.length > 0 ? { images: rendered.images } : {}),
+      html: rendered.html,
     }
   })
   const files = new Map<string, ConversationFile>()
   for (const attachment of parseAttachments(doc.yaml['attachments'])) {
     const href = fileHrefBeside(filed.path, attachment.file)
-    files.set(href, { name: attachment.file.split('/').pop() ?? attachment.file, href })
+    const image = isImage(attachment.file) ? imageSrc(filed.path, attachment.file, href, canConvertImages) : undefined
+    files.set(href, {
+      name: attachment.file.split('/').pop() ?? attachment.file,
+      href,
+      ...(image ? { image } : {}),
+    })
   }
-  for (const file of attached) if (!files.has(file.href)) files.set(file.href, { name: file.name, href: file.href })
+  for (const file of attached) {
+    if (files.has(file.href)) continue
+    const local = file.local ? decodeFilePath(file.local) : undefined
+    const image = local && isImage(local) ? imageSrc(filed.path, local, file.href, canConvertImages) : undefined
+    files.set(file.href, {
+      name: local ? path.posix.basename(local) : file.name,
+      href: file.href,
+      ...(image ? { image } : {}),
+    })
+  }
   let lead = leadOf(body, parsed)
   // A capture with no dated headings is one message: what `from:` wrote at the time in `when:`.
   const from = namesIn(doc.yaml['from'])[0]
@@ -461,6 +669,8 @@ export function readDay(
     const href = profileOf(from)
     // An audio message filed as one clip: the one recording it kept is the message.
     const clips = reader.sounds ? kept.filter(isRecording) : []
+    const rendered = renderMessage(lead)
+    for (const placed of rendered.placed) placedImages.add(placed)
     messages.push({
       id: `m-${filed.day}-0`,
       date: when?.[1] ?? filed.day,
@@ -469,18 +679,25 @@ export function readDay(
       mine: owner.is(from),
       ...(href ? { href } : {}),
       ...(clips.length === 1 ? { voice: { length: null }, sounds: soundsOf(clips) } : {}),
-      html: render(lead),
+      ...(rendered.images.length > 0 ? { images: rendered.images } : {}),
+      html: rendered.html,
     })
     lead = ''
   }
+  const renderedLead = lead ? renderLead(lead) : { html: '', placed: [] }
+  for (const placed of renderedLead.placed) placedImages.add(placed)
+  const dayImages: ConversationImage[] = [...files.values()]
+    .filter((file): file is ConversationFile & { image: string } => Boolean(file.image) && !placedImages.has(file.href))
+    .map((file) => ({ name: file.name, src: file.image, href: file.href }))
   return {
     day: filed.day,
     path: filed.path,
     href: messageHref(filed.path) ?? explorerHref(filed.path),
     summary: text(doc.yaml['summary']) || null,
-    lead: lead ? render(lead) : '',
+    lead: renderedLead.html,
     messages,
     files: [...files.values()],
+    ...(dayImages.length > 0 ? { images: dayImages } : {}),
     yaml: doc.yaml,
   }
 }
@@ -593,6 +810,7 @@ export async function readConversationView(
           owner,
           profileOf: (name) => personOf(name).href,
           sounds: options.sound !== undefined,
+          images: (options.image ?? options.sound) !== undefined,
         }),
       )
   }

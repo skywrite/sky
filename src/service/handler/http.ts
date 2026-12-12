@@ -979,8 +979,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         profiles: () => profiles,
         ownerNames: () => loadOwnerNames(chat?.aboutMePath),
         ownerAddresses: options.ownerAddresses,
-        // A voice note plays from the day's attachments
+        // Voice notes and HEIC/TIFF photos read from the day's attachments
         sound: { userDataDir },
+        image: { userDataDir },
       },
       // Delete from the ⋯ menu: the Trash, and the day whose line pointed at the file
       remove: {
@@ -1091,6 +1092,11 @@ const CONTENT_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
   '.pdf': 'application/pdf',
   '.md': 'text/markdown; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',

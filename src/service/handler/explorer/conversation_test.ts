@@ -138,6 +138,7 @@ chat: "!sample-chat-1:local-signal.example"
 attachments:
   - file: 2026-03-10_Signal_Jane-Doe.m4a
   - file: 2026-03-10_Signal_Jane-Doe.jpg
+  - file: 2026-03-10_Signal_notes.pdf
   - file: 2026-03-10_Signal_Jane-Doe_2.caf
 ---
 
@@ -150,6 +151,10 @@ Can the launch move to Thursday?
 Thursday is fine with me.
 
 📎 2026-03-10_Signal_Jane-Doe.jpg
+
+📎 2026-03-10_Signal_notes.pdf
+
+📎 2026-03-10_Signal_unsaved.jpg
 
 ## 2026-03-10 25:10 - **Jane Doe** (voice note, 1:10)
 
@@ -436,20 +441,26 @@ test({ name: 'conversation - a messenger chat is one day a page, with the days a
     src: `/explorer/_api/conversation/sound?path=${encodeURIComponent(CHAT_DAY_2)}&file=${encodeURIComponent(file)}`,
     href: `/docs/_api/file/${messages('2026-03-10')}/${file}`,
   })
+  const photoHref = `/docs/_api/file/${messages('2026-03-10')}/2026-03-10_Signal_Jane-Doe.jpg`
   assert({
-    given: 'a day that kept a photo named in its message and two recordings named nowhere',
-    should: 'give each voice note its recording in the order they were sent, and leave the photo a file',
-    actual: chat.days[0]!.messages.map((message) => message.sounds ?? null),
-    expected: [null, null, [sound('2026-03-10_Signal_Jane-Doe.m4a')], [sound('2026-03-10_Signal_Jane-Doe_2.caf')]],
-  })
-  assert({
-    given: 'the words of a voice note that plays, and a message that names a photo it kept',
-    should: 'drop the mark that only said a recording was there, and keep the photo’s line',
-    actual: [chat.days[0]!.messages[2]!.html, chat.days[0]!.messages[1]!.html],
-    expected: [
-      '<p>Thank you. One more thing while I have you.</p>',
-      '<p>Thursday is fine with me.</p>\n<p>📎 2026-03-10_Signal_Jane-Doe.jpg</p>',
-    ],
+    given: 'a day that kept a photo, a PDF, and two recordings, plus an unsaved photo line',
+    should:
+      'turn the kept photo into a message image, play each voice note, and leave the PDF and unsaved photo as text',
+    actual: {
+      sounds: chat.days[0]!.messages.map((message) => message.sounds ?? null),
+      images: chat.days[0]!.messages.map((message) => message.images ?? null),
+      dayImages: chat.days[0]!.images ?? null,
+      voiceHtml: chat.days[0]!.messages[2]!.html,
+      photoHtml: chat.days[0]!.messages[1]!.html,
+    },
+    expected: {
+      sounds: [null, null, [sound('2026-03-10_Signal_Jane-Doe.m4a')], [sound('2026-03-10_Signal_Jane-Doe_2.caf')]],
+      images: [null, [{ name: '2026-03-10_Signal_Jane-Doe.jpg', src: photoHref, href: photoHref }], null, null],
+      dayImages: null,
+      voiceHtml: '<p>Thank you. One more thing while I have you.</p>',
+      photoHtml:
+        '<p>Thursday is fine with me.</p>\n<p>📎 2026-03-10_Signal_notes.pdf</p>\n<p>📎 2026-03-10_Signal_unsaved.jpg</p>',
+    },
   })
 })
 
@@ -503,6 +514,200 @@ test({ name: 'conversation - a capture with no dated headings is one message' },
     ],
   })
 })
+
+test(
+  { name: 'conversation - local image attachments become message or day images while remote images never load' },
+  async () => {
+    const base = await makeTempDir({ prefix: 'sky-conversation-images-' })
+    const slackFile = `${messages('2026-03-11')}/07-40_slack_Sam-Rivera-to-atlas-design_Architecture-sketch.md`
+    const mailFile = `${messages('2026-03-11')}/11-00_email_Dana-Whitfield-to-Alex-Morgan_Floorplan.md`
+    const docs: Record<string, string> = {
+      [slackFile]: `---
+from: Sam Rivera
+to: "#atlas-design"
+when: 2026-03-11 07:40
+medium: Slack
+summary: Architecture sketch
+attachments:
+  - file: architecture-sketch/stack_diagram [v2].png
+  - file: architecture-sketch/board_photo.heic
+  - file: architecture-sketch/spec.pdf
+---
+
+# Architecture sketch
+
+## Conversation
+
+### 2026-03-11 07:40 - **Sam Rivera**
+
+Nice diagram from Priya.
+
+[stack\\_diagram \\[v2\\].png](#attachment-slack-F0IMG1)
+
+### 2026-03-11 07:42 - **Priya Shah**
+
+[board\\_photo.heic](#attachment-slack-F0IMG2)
+
+### 2026-03-11 07:45 - **Sam Rivera**
+
+Compare [stack\\_diagram \\[v2\\].png](#attachment-slack-F0IMG1) with [spec.pdf](#attachment-slack-F0PDF1) and [remote.png](#attachment-slack-F0REMOTE).
+
+### 2026-03-11 07:48 - **Priya Shah**
+
+![Inline diagram](inline.png)
+
+Look at ![tiny badge](badge.png) and ![remote tracker](https://example.com/tracker.png).
+
+## Attachments
+
+<a id="attachment-slack-F0IMG1"></a>
+
+### stack\\_diagram \\[v2\\].png
+
+[Original file](<architecture-sketch/stack_diagram%20%5Bv2%5D.png>)
+
+<a id="attachment-slack-F0IMG2"></a>
+
+### board\\_photo.heic
+
+[Original file](<architecture-sketch/board_photo.heic>)
+
+<a id="attachment-slack-F0PDF1"></a>
+
+### spec.pdf
+
+[Original file](<architecture-sketch/spec.pdf>)
+
+<a id="attachment-slack-F0REMOTE"></a>
+
+### remote.png
+
+[Original file](<https://example.com/remote.png>)
+`,
+      [mailFile]: `---
+from: Dana Whitfield
+to: ${OWNER}
+when: 2026-03-11 11:00
+medium: Email
+subject: Updated floorplan
+summary: Dana sends the updated floorplan
+attachments:
+  - file: floorplan.png
+  - file: lease.pdf
+---
+
+## 2026-03-11 11:00 - **Dana Whitfield**
+
+Attached is the updated floorplan for next quarter.
+`,
+    }
+    for (const [file, content] of Object.entries(docs)) {
+      await mkdir(path.dirname(path.join(base, file)), { recursive: true })
+      await writeFile(path.join(base, file), content)
+    }
+    await mkdir(path.join(base, 'people'), { recursive: true })
+    await mkdir(path.join(base, 'orgs'), { recursive: true })
+    const dirs = ['people', 'orgs', 'time'].map((name) => path.join(base, name))
+    const store = await MarkdownStore.build({ peopleDirs: [dirs[0]!], orgDirs: [dirs[1]!], timeDirs: [dirs[2]!] })
+    const app = createExplorerRoutes({
+      markdownBaseDir: base,
+      markdownDirs: dirs,
+      conversation: {
+        timeDir: dirs[2]!,
+        store: () => store,
+        profiles: () => null,
+        ownerNames: async () => [OWNER],
+        sound: { userDataDir: path.join(base, 'user-data') },
+      },
+    })
+    const read = async (file: string) => {
+      const response = await app.request(`/conversation?path=${encodeURIComponent(file)}`)
+      return (await response.json()) as ConversationView
+    }
+
+    const slack = await read(slackFile)
+    const [m0, m1, m2, m3] = slack.days[0]!.messages
+    const diagramHref = `/docs/_api/file/${messages('2026-03-11')}/architecture-sketch/stack_diagram%20%5Bv2%5D.png?document=${encodeURIComponent(slackFile)}`
+    const heicHref = `/docs/_api/file/${messages('2026-03-11')}/architecture-sketch/board_photo.heic?document=${encodeURIComponent(slackFile)}`
+    const heicSrc = `/explorer/_api/conversation/image?path=${encodeURIComponent(slackFile)}&file=${encodeURIComponent('architecture-sketch/board_photo.heic')}`
+    const inlineHref = `/docs/_api/file/${messages('2026-03-11')}/inline.png`
+    const badgeHref = `/docs/_api/file/${messages('2026-03-11')}/badge.png`
+
+    assert({
+      given: 'a Slack message with text and a standalone image link carrying escaped punctuation',
+      should: 'strip the standalone link from prose and attach the image with its clean unescaped name',
+      actual: { html: m0!.html, images: m0!.images },
+      expected: {
+        html: '<p>Nice diagram from Priya.</p>',
+        images: [{ name: 'stack_diagram [v2].png', src: diagramHref, href: diagramHref }],
+      },
+    })
+    assert({
+      given: 'an image-only Slack message holding a HEIC photo',
+      should:
+        'produce empty prose and route the HEIC preview through the conversion endpoint while keeping the original href',
+      actual: { html: m1!.html, images: m1!.images },
+      expected: {
+        html: '',
+        images: [{ name: 'board_photo.heic', src: heicSrc, href: heicHref }],
+      },
+    })
+    assert({
+      given: 'a sentence mentioning a local image, a PDF, and a remote image URL',
+      should:
+        'keep the sentence intact, attach only the local image, and never turn the PDF or remote URL into an image',
+      actual: {
+        hasSentence:
+          m2!.html.includes('Compare ') &&
+          m2!.html.includes('spec.pdf') &&
+          m2!.html.includes('https://example.com/remote.png'),
+        images: m2!.images,
+      },
+      expected: {
+        hasSentence: true,
+        images: [{ name: 'stack_diagram [v2].png', src: diagramHref, href: diagramHref }],
+      },
+    })
+    assert({
+      given: 'a standalone local markdown image, an inline local image, and a remote markdown image',
+      should:
+        'promote the standalone image, wrap the inline image for lightbox clicks, and render the remote image as alt text',
+      actual: {
+        images: m3!.images,
+        hasInlineLightboxLink: m3!.html.includes(`class="sky-conv-inline-img" href="${badgeHref}"`),
+        blocksRemoteImg: !m3!.html.includes('https://example.com/tracker.png') && m3!.html.includes('remote tracker'),
+        dayImages: slack.days[0]!.images ?? null,
+      },
+      expected: {
+        images: [{ name: 'Inline diagram', src: inlineHref, href: inlineHref }],
+        hasInlineLightboxLink: true,
+        blocksRemoteImg: true,
+        dayImages: null,
+      },
+    })
+
+    const mail = await read(mailFile)
+    const floorplanHref = `/docs/_api/file/${messages('2026-03-11')}/floorplan.png`
+    const leaseHref = `/docs/_api/file/${messages('2026-03-11')}/lease.pdf`
+    assert({
+      given: 'an email day whose frontmatter attaches an image and a PDF not named in the body',
+      should: 'expose the unplaced image on the day and mark only the image in files',
+      actual: {
+        messageImages: mail.days[0]!.messages[0]!.images ?? null,
+        dayImages: mail.days[0]!.images,
+        files: mail.days[0]!.files,
+      },
+      expected: {
+        messageImages: null,
+        dayImages: [{ name: 'floorplan.png', src: floorplanHref, href: floorplanHref }],
+        files: [
+          { name: 'floorplan.png', href: floorplanHref, image: floorplanHref },
+          { name: 'lease.pdf', href: leaseHref },
+        ],
+      },
+    })
+  },
+)
 
 test({ name: 'conversation - what is not a message under a day is refused' }, async () => {
   const { app, view } = await notebook()

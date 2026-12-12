@@ -19,6 +19,7 @@ import {
   toNotebookRelativePath,
 } from '../markdown-preview/request.ts'
 import { type ConversationViewOptions, readConversationView } from './conversation.ts'
+import { serveConversationImage } from './conversationImage.ts'
 import { serveConversationSound } from './conversationSound.ts'
 import { type MeetingViewOptions, readMeetingView } from './meeting.ts'
 import { createRemoveRoutes, type ExplorerRemoveOptions } from './remove.ts'
@@ -202,6 +203,9 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions): Hono {
     // GET /conversation/sound?path=&file= → a voice note's recording, in a form a browser plays
     const sound = conversation.sound
     if (sound) app.get('/conversation/sound', (c) => serveConversationSound(c, { ...options, ...sound }))
+    // GET /conversation/image?path=&file= → an image attachment, converted when a browser will not draw it as saved
+    const image = conversation.image ?? (sound ? { userDataDir: sound.userDataDir } : undefined)
+    if (image) app.get('/conversation/image', (c) => serveConversationImage(c, { ...options, ...image }))
   }
 
   // POST /remove, POST /undo → Delete from the ⋯ menu, and its Undo
