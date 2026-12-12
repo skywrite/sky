@@ -100,8 +100,8 @@ test('Fable 5.2 supports all effort levels with high as its API default', () => 
   }
 })
 
-test('effort levels for GPT-6.1 Sol and GPT-6.2', () => {
-  for (const model of ['gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.2-sol']) {
+test('effort levels for GPT-6 Sol and Astra models', () => {
+  for (const model of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']) {
     assert({
       given: `${model} with no preset effort`,
       should: 'advertise effort levels from low through max',

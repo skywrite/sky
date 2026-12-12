@@ -1,9 +1,9 @@
 import { generateText, Output } from 'ai'
 import sharp from 'sharp'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { parsePromptFile } from '#shared/prompts/parse.ts'
+import { imagePlanningModel } from './planningModel.ts'
 import type { ImageReference } from './references.ts'
 import { imageReviewSchema } from './review.ts'
 import type { ImageEditAssessment } from './review.ts'
@@ -45,8 +45,7 @@ export async function assessImage(
   const finalImageFacts = await imageVisualFacts(request.data)
   const instructions = options.instructions ?? parsePromptFile(await readPromptFile(PROMPT_FILE), PROMPT_FILE).body
   const { output } = await generateText({
-    ...(options.model ??
-      aiModelByProfile(request.complexity === 'simple' ? 'default-gpt-6-astra-low' : 'default-gpt-6-astra-high')),
+    ...(options.model ?? imagePlanningModel(request.complexity)),
     instructions,
     output: Output.object({ schema: imageReviewSchema }),
     messages: [

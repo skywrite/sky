@@ -1,6 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
+import { imagePlanningModel } from './planningModel.ts'
 import { preflightImage, selectImageSettings } from './preflight.ts'
 import type { ImageDecision, ImageSelectionRequest } from './preflight.ts'
 
@@ -169,7 +169,7 @@ test('Selection failure and cancellation stop before rendering can begin', async
 function response(decision: unknown): Response {
   return Response.json({
     id: 'response-test',
-    model: 'gpt-6-astra',
+    model: 'gpt-6.3-astra',
     output: [
       {
         type: 'message',
@@ -204,7 +204,7 @@ test('Astra preflight sends constraints and reference images through the Respons
       background: 'opaque',
     },
     {
-      model: { ...aiModelByProfile('default-gpt-6-astra-low'), model: provider('gpt-6-astra') },
+      model: { ...imagePlanningModel('simple'), model: provider('gpt-6.3-astra') },
       instructions: 'Select the image model and quality.',
     },
   )
@@ -233,7 +233,7 @@ test('Astra preflight sends constraints and reference images through the Respons
     ],
     expected: [
       true,
-      'gpt-6-astra',
+      'gpt-6.3-astra',
       'low',
       'json_schema',
       undefined,
@@ -260,7 +260,7 @@ test('An invalid structured preflight decision fails instead of selecting an uns
   })
   let failed = false
   try {
-    await preflightImage(request, { model: { model: provider('gpt-6-astra') }, instructions: 'Choose.' })
+    await preflightImage(request, { model: { model: provider('gpt-6.3-astra') }, instructions: 'Choose.' })
   } catch {
     failed = true
   }

@@ -1,11 +1,11 @@
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { parsePromptFile } from '#shared/prompts/parse.ts'
 import { IMAGE_MODELS, RENDER_QUALITIES } from './options.ts'
 import type { ImageModelName, ImageQuality } from './options.ts'
+import { imagePlanningModel } from './planningModel.ts'
 
 const PROMPT_FILE = new URL('../prompts/preflight.prompt.md', import.meta.url).pathname
 const PREFLIGHT_TIMEOUT_MS = 45_000
@@ -64,7 +64,7 @@ export async function preflightImage(
   signal.throwIfAborted()
   const instructions = options.instructions ?? parsePromptFile(await readPromptFile(PROMPT_FILE), PROMPT_FILE).body
   const { output } = await generateText({
-    ...(options.model ?? aiModelByProfile('default-gpt-6-astra-low')),
+    ...(options.model ?? imagePlanningModel('simple')),
     output: Output.object({ schema: decisionSchema }),
     instructions,
     messages: [

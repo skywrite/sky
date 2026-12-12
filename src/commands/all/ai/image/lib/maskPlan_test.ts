@@ -1,9 +1,9 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import sharp from 'sharp'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { testMaskPlan } from './imageEditTestHelpers.ts'
 import { planImageMask } from './maskPlan.ts'
+import { imagePlanningModel } from './planningModel.ts'
 
 test('Mask planning uses a detailed view, normalized structured contours and cancellation', async () => {
   let body: Record<string, unknown> = {}
@@ -42,7 +42,7 @@ test('Mask planning uses a detailed view, normalized structured contours and can
       signal = init?.signal
       return Response.json({
         id: 'response-mask-test',
-        model: 'gpt-6-astra',
+        model: 'gpt-6.3-astra',
         output: [
           {
             type: 'message',
@@ -64,7 +64,7 @@ test('Mask planning uses a detailed view, normalized structured contours and can
       reference: { name: 'tile.png', mediaType: 'image/png', data },
       complexity: 'complex',
     },
-    { model: { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') } },
+    { model: { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') } },
   )
   const input = body.input as Array<{ role: string; content: Array<Record<string, unknown>> }>
   const content = input.find((message) => message.role === 'user')!.content
@@ -83,6 +83,6 @@ test('Mask planning uses a detailed view, normalized structured contours and can
       !!signal,
       plan,
     ],
-    expected: ['gpt-6-astra', 'high', 'high', 1536, 1152, 'json_schema', true, decision],
+    expected: ['gpt-6.3-astra', 'high', 'high', 1536, 1152, 'json_schema', true, decision],
   })
 })

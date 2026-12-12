@@ -66,8 +66,8 @@ function completion(
 test('ongoing review, reporting and independent verification share the configured Astra profile', async () => {
   const profile = models.defineProfile({
     provider: 'openai',
-    model: 'gpt-6-astra',
-    options: { reasoningEffort: 'high', serviceTier: 'priority' },
+    model: 'gpt-6.3-astra',
+    options: { reasoningEffort: 'high' },
   })
   const report = { title: 'Pilot update', body: 'Scope needs an owner decision.', missingInputs: [] }
   const assessment = {
@@ -103,7 +103,7 @@ test('ongoing review, reporting and independent verification share the configure
         results,
       ],
       expected: [
-        Array.from({ length: 3 }, () => ['default-gpt-6-astra-high']),
+        Array.from({ length: 3 }, () => ['default-gpt-6.3-astra']),
         Array.from({ length: 3 }, () => [profile, { maxRetries: 0, maxOutputTokens: 16_000 }]),
         ['json', 'json', 'json'],
         [review, report, assessment],
@@ -138,7 +138,7 @@ test('the ongoing named profile can be overridden with Fable without changing it
 })
 
 test('malformed, truncated and locally invalid review outputs get one fresh generation before any proposal returns', async () => {
-  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6-astra' })
+  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6.3-astra' })
   const resolved = spyOn(models, 'resolveProfile')
   try {
     for (const invalid of [
@@ -171,7 +171,7 @@ test('malformed, truncated and locally invalid review outputs get one fresh gene
 })
 
 test('repeated invalid output stops after two calls with a useful error instead of raw JSON or model content', async () => {
-  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6-astra' })
+  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6.3-astra' })
   const resolved = spyOn(models, 'resolveProfile')
   try {
     for (const reason of ['stop', 'length'] as const) {
@@ -202,7 +202,7 @@ test('repeated invalid output stops after two calls with a useful error instead 
 })
 
 test('provider errors, refusal and cancellation are not retried as malformed output', async () => {
-  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6-astra' })
+  const selected = spyOn(models, 'getProfile').mockReturnValue({ provider: 'openai', model: 'gpt-6.3-astra' })
   const resolved = spyOn(models, 'resolveProfile')
   try {
     const providerError = new Error('Provider unavailable')

@@ -69,7 +69,9 @@ export function effectiveEffort(profile: EffortProfile): Effort | null {
 
 /** Known OpenAI models that always reason and reject sampling parameters. */
 export function requiresOpenAIReasoning(profile: EffortProfile): boolean {
-  return profile.provider === 'openai' && /^gpt-6(?:-astra|\.1-sol|\.2-(?:astra|sol))(?:$|-)/.test(profile.model)
+  return (
+    profile.provider === 'openai' && /^gpt-6(?:-astra|\.1-sol|\.2-(?:astra|sol)|\.3-astra)(?:$|-)/.test(profile.model)
+  )
 }
 
 /** Known Gemini models that reason by default and expect default sampling parameters. */

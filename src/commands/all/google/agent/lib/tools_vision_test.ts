@@ -12,7 +12,8 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 for (const selection of [
   { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'medium', model: 'gpt-6.1-sol', tier: 'ultrafast' },
   { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'high', model: 'gpt-6.1-sol', tier: 'ultrafast' },
-  { profile: 'default-gpt-6-astra-high', effort: 'high', model: 'gpt-6-astra', tier: 'priority' },
+  { profile: 'default-gpt-6.3-astra', effort: 'high', model: 'gpt-6.3-astra', tier: undefined },
+  { profile: 'default-gpt-6.3-astra-fast', effort: 'low', model: 'gpt-6.3-astra', tier: 'fast' },
 ] as const) {
   test(`visual reviews inherit ${selection.profile} at ${selection.effort} effort`, async () => {
     const requests: Array<Record<string, unknown>> = []

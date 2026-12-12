@@ -1,6 +1,8 @@
 import { SUBQ_SAVANT_MODEL } from './llm/subqProvider.ts'
 import { defineProfile, type ModelProfile } from './models.ts'
 
+export const ASTRA_PROFILE = 'default-gpt-6.3-astra'
+
 /**
  * Built-in ("default-") model profiles — the shipped catalog of named configs.
  *
@@ -9,10 +11,10 @@ import { defineProfile, type ModelProfile } from './models.ts'
  * only makes it *available* — it goes live when a role points at it (see ROLES in
  * models.ts) or you address it directly via aiModelByProfile(name).
  *
- * Model ids stay in their canonical API form (claude-opus-5-5, gpt-6-astra); the profile
+ * Model ids stay in their canonical API form (claude-opus-5-5, gpt-6.3-astra); the profile
  * key is just a label. Sampling params (temperature/topP) belong only on profiles
  * whose model accepts them — thinking/reasoning models (Fable 5.2, Opus 5.5,
- * Sonnet 5.5, Haiku 5.5, GPT-6 Astra) 400 on them, so those carry effort/thinking instead.
+ * Sonnet 5.5, Haiku 5.5, GPT-6.3 Astra) 400 on them, so those carry effort/thinking instead.
  */
 export const PROFILES = {
   // Fable 5.2 thinks unconditionally (no `disabled`, no budget) and rejects forced tool
@@ -66,22 +68,7 @@ export const PROFILES = {
     contextWindow: 1_000_000,
     options: { effort: 'low', thinking: { type: 'disabled' } },
   }),
-  'default-gpt-6-astra-xhigh': defineProfile({
-    provider: 'openai',
-    model: 'gpt-6-astra',
-    options: { reasoningEffort: 'xhigh', serviceTier: 'priority' },
-  }),
-  'default-gpt-6-astra-high': defineProfile({
-    provider: 'openai',
-    model: 'gpt-6-astra',
-    options: { reasoningEffort: 'high', serviceTier: 'priority' },
-  }),
-  'default-gpt-6-astra-low': defineProfile({
-    provider: 'openai',
-    model: 'gpt-6-astra',
-    options: { reasoningEffort: 'low', serviceTier: 'priority' },
-  }),
-  // GPT-6.1 Sol reasons by default (it has no `none` effort). Standard processing, unlike Astra's priority.
+  // GPT-6.1 Sol reasons by default (it has no `none` effort).
   'default-gpt-6.1-sol': defineProfile({
     provider: 'openai',
     model: 'gpt-6.1-sol',
@@ -97,16 +84,16 @@ export const PROFILES = {
     contextWindow: 1_050_000,
     options: { reasoningEffort: 'high', serviceTier: 'ultrafast' },
   }),
-  'default-gpt-6.2-astra': defineProfile({
+  [ASTRA_PROFILE]: defineProfile({
     provider: 'openai',
-    model: 'gpt-6.2-astra',
+    model: 'gpt-6.3-astra',
     contextWindow: 1_050_000,
     options: { reasoningEffort: 'high' },
   }),
-  'default-gpt-6.2-astra-fast': defineProfile({
+  'default-gpt-6.3-astra-fast': defineProfile({
     provider: 'openai',
-    model: 'gpt-6.2-astra',
-    label: 'GPT 6.2 Astra (Fast)',
+    model: 'gpt-6.3-astra',
+    label: 'GPT 6.3 Astra (Fast)',
     contextWindow: 1_050_000,
     options: { reasoningEffort: 'high', serviceTier: 'fast' },
   }),
@@ -177,6 +164,11 @@ export const PROFILES = {
  * preset that still ships, so removing one later forces its entries to be repointed.
  */
 export const RETIRED_PROFILES = {
+  'default-gpt-6-astra-low': ASTRA_PROFILE,
+  'default-gpt-6-astra-high': ASTRA_PROFILE,
+  'default-gpt-6-astra-xhigh': ASTRA_PROFILE,
+  'default-gpt-6.2-astra': ASTRA_PROFILE,
+  'default-gpt-6.2-astra-fast': 'default-gpt-6.3-astra-fast',
   'default-fable-5.1': 'default-fable-5.2',
   'default-fable-5.1-high': 'default-fable-5.2-high',
 } satisfies Record<string, keyof typeof PROFILES>

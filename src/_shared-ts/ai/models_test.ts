@@ -11,6 +11,7 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
     defineProfile({ provider: 'openai', model: 'gpt-6.1-sol' }),
     defineProfile({ provider: 'openai', model: 'gpt-6.2-astra' }),
     defineProfile({ provider: 'openai', model: 'gpt-6.2-sol' }),
+    defineProfile({ provider: 'openai', model: 'gpt-6.3-astra' }),
     defineProfile({ provider: 'anthropic', model: 'claude-sonnet-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-sonnet-5-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-haiku-5-5' }),
@@ -43,6 +44,7 @@ import {
   KNOWN_PROVIDERS,
   resolveProfile,
   roleProfile,
+  taskProfile,
   type ResolvedModel,
 } from './models.ts'
 
@@ -564,23 +566,42 @@ test('default-opus-5.5-medium profile resolves to opus 5.5 at effort medium', ()
   })
 })
 
-for (const effort of ['low', 'high', 'xhigh'] as const) {
-  test(`default-gpt-6-astra-${effort} routes openai options under providerOptions.openai`, () => {
-    const resolved = aiModelByProfile(`default-gpt-6-astra-${effort}`)
-    assert({
-      given: `the default-gpt-6-astra-${effort} profile`,
-      should: 'resolve to gpt-6-astra',
-      actual: modelId(resolved.model),
-      expected: 'gpt-6-astra',
-    })
-    assert({
-      given: 'its reasoningEffort + serviceTier options',
-      should: 'land under providerOptions.openai',
-      actual: resolved.providerOptions?.['openai'],
-      expected: { reasoningEffort: effort, serviceTier: 'priority' },
-    })
+test('Astra offers standard and Fast presets and saved assignments follow their replacements', () => {
+  const config: SkyConfig['ai'] = { models: { strong: '', fast: '', transcription: '' } }
+  const current = 'default-gpt-6.3-astra'
+  const fast = 'default-gpt-6.3-astra-fast'
+  const retired = [
+    'default-gpt-6-astra-low',
+    'default-gpt-6-astra-high',
+    'default-gpt-6-astra-xhigh',
+    'default-gpt-6.2-astra',
+  ]
+  assert({
+    given: 'the shipped catalog',
+    should: 'offer standard and Fast for Astra 6.3 only',
+    actual: Object.keys(getAllProfiles(config)).filter((name) => name.includes('astra')),
+    expected: [current, fast],
   })
-}
+  const assignments = (name: string) => {
+    config.roles = { reasoning: name }
+    config.taskAssignments = { 'meeting-summary': { kind: 'preset', value: name } }
+    return [roleProfile('reasoning', config), taskProfile('meeting-summary', config)]
+  }
+  assert({
+    given: 'roles and tasks saved with earlier Astra presets',
+    should: 'use Fast only for a saved Fast selection',
+    actual: [...retired, 'default-gpt-6.2-astra-fast'].map(assignments),
+    expected: [...retired.map(() => [current, current]), [fast, fast]],
+  })
+  const custom = 'default-gpt-6.2-astra'
+  config.profiles = { [custom]: { provider: 'ollama', model: 'sample-model' } }
+  assert({
+    given: 'a custom preset with a retired name',
+    should: 'keep the explicit assignment',
+    actual: assignments(custom),
+    expected: [custom, custom],
+  })
+})
 
 test('default-gpt-6.1-sol runs at high effort and takes an effort override', () => {
   const resolved = aiModelByProfile('default-gpt-6.1-sol')
@@ -646,8 +667,8 @@ test('default-gpt-6.1-sol-ultrafast runs Sol on the Ultrafast tier and keeps it 
 })
 
 for (const [name, model, tier] of [
-  ['default-gpt-6.2-astra', 'gpt-6.2-astra', undefined],
-  ['default-gpt-6.2-astra-fast', 'gpt-6.2-astra', 'fast'],
+  ['default-gpt-6.3-astra', 'gpt-6.3-astra', undefined],
+  ['default-gpt-6.3-astra-fast', 'gpt-6.3-astra', 'fast'],
   ['default-gpt-6.2-sol', 'gpt-6.2-sol', undefined],
   ['default-gpt-6.2-sol-ultrafast', 'gpt-6.2-sol', 'ultrafast'],
 ] as const) {

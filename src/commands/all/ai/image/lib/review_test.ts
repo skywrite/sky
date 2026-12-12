@@ -1,9 +1,9 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import sharp from 'sharp'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { passedReview, testMaskPlan } from './imageEditTestHelpers.ts'
 import { maskFromPlan } from './mask.ts'
+import { imagePlanningModel } from './planningModel.ts'
 import { reviewImageEdit } from './review.ts'
 
 test('Visual review sees the source, raw generation, final composite and permitted workspace in a declared order', async () => {
@@ -16,7 +16,7 @@ test('Visual review sees the source, raw generation, final composite and permitt
       signal = init?.signal
       return Response.json({
         id: 'review-test',
-        model: 'gpt-6-astra',
+        model: 'gpt-6.3-astra',
         output: [
           {
             type: 'message',
@@ -43,7 +43,7 @@ test('Visual review sees the source, raw generation, final composite and permitt
       edit: { canvas, mask, generationMask: mask, plan, complexity: 'complex', description: plan.changes },
       allowMaskRevision: true,
     },
-    { model: { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') } },
+    { model: { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') } },
   )
   const input = body.input as Array<{ role: string; content: Array<Record<string, unknown>> }>
   const content = input.find((message) => message.role === 'user')!.content
@@ -82,7 +82,7 @@ test('Mixed review labels and transmits actual raw artwork separately from compo
       body = JSON.parse(String(init?.body))
       return Response.json({
         id: 'mixed-review-test',
-        model: 'gpt-6-astra',
+        model: 'gpt-6.3-astra',
         output: [
           {
             type: 'message',
@@ -117,7 +117,7 @@ test('Mixed review labels and transmits actual raw artwork separately from compo
       allowMaskRevision: false,
       previous: { data: previousBest!, assessment: previousAssessment },
     },
-    { model: { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') } },
+    { model: { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') } },
   )
   const input = body.input as Array<{ role: string; content: Array<Record<string, unknown>> }>
   const content = input.find((message) => message.role === 'user')!.content

@@ -1,13 +1,13 @@
 import { generateText, Output } from 'ai'
 import sharp from 'sharp'
 import { z } from 'zod'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { parsePromptFile } from '#shared/prompts/parse.ts'
 import { limitEditMask, maskFromPlan, validateEditMask } from './mask.ts'
 import type { MaskedImageEdit } from './mask.ts'
 import { imageRegionSchema } from './maskPlan.ts'
+import { imagePlanningModel } from './planningModel.ts'
 import type { ImageReference } from './references.ts'
 
 const PROMPT_FILE = new URL('../prompts/refine.prompt.md', import.meta.url).pathname
@@ -123,10 +123,7 @@ export async function refineImageMask(
     signal.throwIfAborted()
     const instructions = options.instructions ?? parsePromptFile(await readPromptFile(PROMPT_FILE), PROMPT_FILE).body
     const { output } = await generateText({
-      ...(options.model ??
-        aiModelByProfile(
-          request.edit.complexity === 'simple' ? 'default-gpt-6-astra-low' : 'default-gpt-6-astra-high',
-        )),
+      ...(options.model ?? imagePlanningModel(request.edit.complexity)),
       instructions,
       output: Output.object({ schema: imageRefinementSchema }),
       messages: [

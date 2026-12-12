@@ -25,8 +25,8 @@ import {
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
-import { assignmentFor, SUMMARY_TASKS, type TaskId } from '#universal/ai/tasks.ts'
-import { PROFILES } from './defaultProfiles.ts'
+import { assignmentFor, SUMMARY_TASKS, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
+import { currentProfileName, PROFILES } from './defaultProfiles.ts'
 
 /**
  * Central registry for AI model selection.
@@ -115,8 +115,8 @@ export function defineProfile<P extends Provider>(profile: ModelProfile<P>): Mod
 }
 
 /** Built-in model profiles live in ./defaultProfiles.ts; re-exported here as part of the registry's public surface. */
-export { PROFILES }
-export { currentProfileName, RETIRED_PROFILES } from './defaultProfiles.ts'
+export { currentProfileName, PROFILES }
+export { ASTRA_PROFILE, RETIRED_PROFILES } from './defaultProfiles.ts'
 
 export type ProfileName = keyof typeof PROFILES
 
@@ -374,7 +374,10 @@ function configProfiles(config: SkyConfig['ai'] | undefined): Record<string, Mod
 /** Read fresh so Settings and commands agree without restarting the service. */
 export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, string> {
   return Object.fromEntries(
-    Object.entries(ROLES).map(([role, fallback]) => [role, config?.roles?.[role as Role] ?? fallback]),
+    Object.entries(ROLES).map(([role, fallback]) => [
+      role,
+      currentProfileName(config?.roles?.[role as Role] ?? fallback, config?.profiles ?? {}),
+    ]),
   ) as Record<Role, string>
 }
 
@@ -382,11 +385,23 @@ export function roleProfile(role: Role, config = readSkyConfigFile()?.parsed.ai)
   return getRoles(config)[role]
 }
 
+/** Resolve saved pins for both Settings and commands without rewriting the user's config. */
+export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAssignments {
+  const assignments = { ...config?.taskAssignments }
+  for (const { id } of SUMMARY_TASKS) {
+    const choice = assignments[id]
+    if (choice?.kind === 'preset') {
+      assignments[id] = { kind: 'preset', value: currentProfileName(choice.value, config?.profiles ?? {}) }
+    }
+  }
+  return assignments
+}
+
 /** Resolve at run time, so a task following a role also follows later edits to that role. */
 export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai): string {
   const choice = assignmentFor(
     SUMMARY_TASKS.find((task) => task.id === id)!,
-    config?.taskAssignments,
+    getTaskAssignments(config),
   )
   return choice.kind === 'preset' ? choice.value : roleProfile(choice.value, config)
 }

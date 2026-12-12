@@ -1,9 +1,9 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import sharp from 'sharp'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { testMaskPlan, testRegion } from './imageEditTestHelpers.ts'
 import { compositeImageEdit, maskFromPlan } from './mask.ts'
+import { imagePlanningModel } from './planningModel.ts'
 import { refineImageMask, refineMaskFromContours } from './refine.ts'
 import type { ImageMaskRefinement } from './refine.ts'
 
@@ -104,7 +104,7 @@ test('Vision contour refinement sees original and aligned generation with the im
       body = JSON.parse(String(init?.body))
       return Response.json({
         id: 'refinement-test',
-        model: 'gpt-6-astra',
+        model: 'gpt-6.3-astra',
         output: [
           {
             type: 'message',
@@ -118,7 +118,7 @@ test('Vision contour refinement sees original and aligned generation with the im
   })
   const request = await fixture()
   const result = await refineImageMask(request, {
-    model: { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') },
+    model: { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') },
   })
   const input = body.input as Array<{ role: string; content: Array<Record<string, unknown>> }>
   const content = input.find((message) => message.role === 'user')!.content
@@ -157,7 +157,7 @@ test('Refinement inference failures keep the original mask while user cancellati
     }) as typeof fetch,
   })
   const request = await fixture()
-  const options = { model: { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') } }
+  const options = { model: { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') } }
   const result = await refineImageMask(request, options)
   abort = true
   let cancelled = false

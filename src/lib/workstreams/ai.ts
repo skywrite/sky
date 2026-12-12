@@ -1,6 +1,6 @@
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai'
 import { z } from 'zod'
-import { getProfile, resolveProfile } from '#shared/ai/models.ts'
+import { ASTRA_PROFILE, getProfile, resolveProfile } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { ActionAssessmentSchema, type ActionAssessment } from './actionOutcome.ts'
@@ -136,7 +136,7 @@ async function generateOngoingWork<T extends z.ZodType>(
   signal = AbortSignal.timeout(60_000),
 ): Promise<z.output<T>> {
   signal.throwIfAborted()
-  const profile = getProfile('default-gpt-6-astra-high')
+  const profile = getProfile(ASTRA_PROFILE)
   // Leave room for reasoning as well as the visible result; preserve the user's named profile override.
   const model = resolveProfile(profile, { maxRetries: 0, maxOutputTokens: 16_000 })
   const guidance = await instructions(purpose)

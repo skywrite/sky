@@ -1,8 +1,8 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import sharp from 'sharp'
-import { aiModelByProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
 import { MAX_REF_IMAGES } from '../options.ts'
+import { imagePlanningModel } from '../planningModel.ts'
 import { planDrawing } from './planner.ts'
 import type { DrawingScene } from './schema.ts'
 import { drawingScene, drawingStar } from './testHelpers.ts'
@@ -17,7 +17,7 @@ function mockPlanner(
       onRequest?.(JSON.parse(String(init?.body)), init?.signal)
       return Response.json({
         id: 'drawing-test',
-        model: 'gpt-6-astra',
+        model: 'gpt-6.3-astra',
         output: [
           {
             type: 'message',
@@ -29,7 +29,7 @@ function mockPlanner(
       })
     }) as typeof fetch,
   })
-  return { ...aiModelByProfile('default-gpt-6-astra-high'), model: provider('gpt-6-astra') }
+  return { ...imagePlanningModel('complex'), model: provider('gpt-6.3-astra') }
 }
 
 test('Drawing planning receives reference context, constraints and corrections with true pixel coordinates', async () => {
