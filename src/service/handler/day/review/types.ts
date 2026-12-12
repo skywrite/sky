@@ -76,6 +76,7 @@ export interface ReviewState {
 }
 
 export interface ReviewView extends ReviewState {
+  decisionsToConfirm?: number
   step: ReviewStep
   steps: ReviewStep[]
   today: string

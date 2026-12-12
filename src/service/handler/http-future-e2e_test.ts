@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { type Browser, chromium, type Page } from 'playwright'
 import { TRACKING_TODAY } from '#lib/tracking/testHelpers.ts'
+import { dayActionDir, dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -13,7 +14,7 @@ import { createTestHttpApp } from './httpTestHelpers.ts'
 type Fixture = Awaited<ReturnType<typeof futureFixture>>
 
 /** Serve a test notebook's app and open a browser on it. */
-async function open(f: Fixture) {
+async function open(f: Fixture, withReview = false) {
   const unavailable = async () => {
     throw new Error('This fixture never starts a chat.')
   }
@@ -21,7 +22,17 @@ async function open(f: Fixture) {
     [path.join(f.root, 'time'), path.join(f.root, 'goals'), path.join(f.root, 'decisions')],
     {
       now: () => new ZonedDateTime(new PlainDateTime('08:15', TRACKING_TODAY), 'America/Chicago'),
-      future: { store: f.store, wizard: f.wizard },
+      userDataDir: path.join(f.root, '.state'),
+      dayReview: withReview
+        ? {
+            status: async () => ({ pending: null, supported: true }),
+            acknowledge: async () => {},
+            recaps: async () => [],
+            recap: unavailable,
+            summarize: unavailable,
+          }
+        : undefined,
+      future: { store: f.store, wizard: f.wizard, review: f.review },
       tracking: { store: f.tracking.store },
       chat: { timeDir: path.join(f.root, 'time'), createSession: unavailable },
     },
@@ -74,6 +85,173 @@ function wizardControls(page: Page) {
   }
 }
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+test(
+  {
+    name: 'Day Review links to a proposed call and removes the link after confirmation in the other tab',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const day = '2030-06-17'
+    const quote = 'I registered for the park race.'
+    const f = await futureFixture({
+      assess: async () => ({
+        calls: [
+          { name: 'Which-Race', decision: 'Run the park race.', when: day, why: '', sources: [{ source: 0, quote }] },
+        ],
+      }),
+    })
+    await f.tracking.put(
+      path.join('time', dayFile(day)),
+      '---\nstarted: 08:00\ntz: America/Chicago\n---\n\n## Professional Todos\n\n- Order snacks\n',
+    )
+    await f.tracking.put(path.join('time', dayActionDir('message', day), 'Sign-Up.md'), quote)
+    const { page, origin, errors, shot, close } = await open(f, true)
+    try {
+      await page.goto(`${origin}/${day}?review=${day}`)
+      const dialog = page.getByRole('dialog', { name: `Review ${day}` })
+      const link = dialog.getByRole('link', { name: /Review 1 decision/ })
+      await link.waitFor()
+      await shot('34-review')
+      const [other] = await Promise.all([page.context().waitForEvent('page'), link.click()])
+      await other.getByRole('button', { name: 'Confirm decision' }).click()
+      await other.locator('.sky-record-notice').waitFor()
+      await other.close()
+      await link.waitFor({ state: 'detached' })
+      const detail = (await f.store.decision('Which-Race')).decision
+      assert({
+        given: 'a suggestion during Day Review, confirmed in Decisions',
+        should: 'record the call on its date and leave the review open in the original tab',
+        actual: [detail.state, detail.since, await dialog.isVisible(), errors],
+        expected: ['decided', day, true, []],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Decisions lets the person review evidence or record a call directly without the wizard',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const quote = 'I signed up for the city race.'
+    const f = await futureFixture({
+      assess: async () => ({
+        calls: [
+          {
+            name: 'Which-Race',
+            decision: 'Enter the city race.',
+            when: '2030-06-17',
+            why: 'The course is flat.',
+            sources: [{ source: 0, quote }],
+          },
+        ],
+      }),
+    })
+    await f.tracking.put(path.join('time', dayActionDir('meeting', '2030-06-17'), 'Running.md'), quote)
+    await f.tracking.put(
+      path.join('time', dayFile('2030-03-02')),
+      '# 2030-03-02\n\n## Personal Complete\n\n- 09:00 > decisions/Which-Race -> Identified | Choose a race\n',
+    )
+    const { page, origin, errors, shot, waitForTitle, close } = await open(f)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    try {
+      await page.goto(`${origin}/future/decisions`)
+      await waitForTitle('sky · Decisions')
+      await button('Check recent notes').click()
+      const proposal = page.locator('.sky-record-proposal')
+      await proposal.waitFor()
+      await shot('30-proposal')
+      await proposal.getByRole('button', { name: 'Edit' }).click()
+      await waitForTitle('sky · Mark as decided · Which race to enter')
+      const dialog = page.getByRole('dialog', { name: 'Mark as decided' })
+      const what = dialog.getByLabel('What did you decide?')
+      const when = dialog.getByLabel('When did you decide?')
+      await shot('31-edit-proposal')
+      assert({
+        given: 'recent meeting notes with a possible call',
+        should: 'show an editable suggestion with a link to the quoted source, and leave the choice open',
+        actual: [
+          await what.inputValue(),
+          await when.inputValue(),
+          await dialog.getByLabel('Why? (optional)').inputValue(),
+          (await dialog.locator('a').getAttribute('href'))?.includes('Running.md'),
+          (await dialog.innerText()).includes(quote),
+          (await f.store.decision('Which-Race')).decision.state,
+        ],
+        expected: ['Enter the city race.', '2030-06-17', 'The course is flat.', true, true, 'open'],
+      })
+      await button('Cancel').click()
+      await waitForTitle('sky · Decisions')
+      await button('Still deciding').click()
+      await proposal.waitFor({ state: 'detached' })
+      await button('Mark as decided').click()
+      await dialog.waitFor()
+      assert({
+        given: 'the person dismissed the proposed call and opened the form from the list',
+        should: 'start blank and require the person’s decision',
+        actual: [await what.inputValue(), await when.inputValue(), await button('Save decision').isDisabled()],
+        expected: ['', TRACKING_TODAY, true],
+      })
+      await button('Cancel').click()
+      await page.getByRole('link', { name: 'Which race to enter' }).click()
+      await waitForTitle('sky · Which race to enter')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await button('Mark as decided').click()
+      await waitForTitle('sky · Mark as decided · Which race to enter')
+      await what.fill('Enter the trail race.')
+      await when.fill('2030-06-16')
+      assert({
+        given: 'an open decision already logged on its original day',
+        should: 'let the person record the call without choosing a category again',
+        actual: await dialog.getByText(/Part of life|Personal|Professional/).count(),
+        expected: 0,
+      })
+      await dialog.getByLabel('Add a first step to today’s list').check()
+      await dialog.getByLabel('What’s the first step?').fill('Find the trail map')
+      await shot('32-record-mobile')
+      await button('Save decision').click()
+      await waitForTitle('sky · Which race to enter')
+      await page.locator('.sky-decision-title [data-state="decided"]').waitFor()
+      const loggedIn = async (day: string, words: string) =>
+        (await readDay(day, f.store.dirs.timeDir)).lists.find((list) => list.items.some((item) => item.includes(words)))
+          ?.title
+      assert({
+        given: 'a personal decision saved with a past date and a first step today',
+        should: 'use the original category for both entries',
+        actual: [
+          await loggedIn('2030-06-16', 'decisions/Which-Race -> Decided'),
+          await loggedIn(TRACKING_TODAY, 'Find the trail map'),
+        ],
+        expected: ['Personal Complete', 'Personal Todos'],
+      })
+      await shot('33-recorded-mobile')
+      await page.reload()
+      await waitForTitle('sky · Which race to enter')
+      await page.getByText('Enter the trail race.', { exact: true }).waitFor()
+      await page.goBack()
+      await waitForTitle('sky · Decisions')
+      await button('Show 2 decided').click()
+      await page.getByRole('link', { name: 'Which race to enter' }).waitFor()
+      await page.goForward()
+      await waitForTitle('sky · Which race to enter')
+      const detail = (await f.store.decision('Which-Race')).decision
+      assert({
+        given: 'a manual call saved on the detail page, with a first step',
+        should: 'show the chosen date, leave the first step open and keep the same address on reload and navigation',
+        actual: [detail.since, detail.firstStep, detail.actioned, await button('Mark as decided').count(), errors],
+        expected: ['2030-06-16', 'Find the trail map', null, 0, []],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
 
 /** The decision file whose text holds `words`, as its path under decisions/ and its text. */
 async function decisionFile(root: string, words: string): Promise<{ file: string; text: string } | undefined> {
@@ -452,7 +630,7 @@ test(
         ],
         expected: [
           '/future/decisions',
-          ['Which race to enter Weighs on Run a marathon Open since Mar 2'],
+          ['Which race to enter Weighs on Run a marathon Open since Mar 2 Mark as decided'],
           ['No late nights before a long run Weighs on Learn Spanish and Run a marathon Since Mar 2'],
           'Decisions2',
           0,
@@ -729,7 +907,7 @@ test(
             .allInnerTexts()
         ).map(flat),
       }
-      await page.getByRole('button', { name: 'Pick up where you stopped' }).click()
+      await page.getByRole('button', { name: 'Continue deciding' }).click()
       await step('Your call').waitFor()
       const back = await page.locator('.sky-wizard-read h3').first().innerText()
       const columns = await page.locator('.sky-wizard-grid thead th').allInnerTexts()
@@ -774,7 +952,7 @@ test(
           'start at the call with the options against what is wanted, hold Sky’s pick until the person chooses, and start how sure they are from the odds they gave',
         actual: [parkedRow, stillWorking, openPage, back, columns, odds, first, panels, rules, startsFrom],
         expected: [
-          'Who leads sales through the October launch Pick up where you stopped Weighs on Learn Spanish and Run a marathon Decide by Jul 1',
+          'Who leads sales through the October launch Weighs on Learn Spanish and Run a marathon Decide by Jul 1 Continue deciding Mark as decided',
           0,
           // Its own page: the options across with their tallies, what is wanted down, Sky's reason in a cell,
           // the person's odds beside Sky's, and nothing leaned toward yet.
@@ -886,9 +1064,10 @@ test(
       const madePage = [
         await page.locator('.sky-decision-title .sky-future-state').innerText(),
         flat(await page.locator('.sky-decision-grid thead th[data-picked]').innerText()),
-        await page.getByRole('button', { name: 'Pick up where you stopped' }).count(),
+        await page.getByRole('button', { name: 'Continue deciding' }).count(),
         flat(await page.locator('.sky-decision-sky p').innerText()).endsWith('Sky would choose “Part-time lead”.'),
-        flat(await page.locator('.sky-decision-settled').innerText()),
+        flat(await page.locator('.sky-decision-settled h2').innerText()),
+        (await page.locator('.sky-decision-settled').innerText()).includes('Promote Jane'),
         (await page.locator('.sky-decision-record h3').allInnerTexts()).includes('Rules set ahead of time'),
       ]
       await page.setViewportSize({ width: 390, height: 844 })
@@ -919,7 +1098,8 @@ test(
             'Your call Promote Jane Promote Jane Doe to lead sales Helps 4',
             0,
             true,
-            'Nothing to check off. Sky keeps this in view in every chat and says so when a plan cuts against it.',
+            'What you decided',
+            true,
             true,
           ],
           true,

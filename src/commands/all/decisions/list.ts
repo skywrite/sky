@@ -34,7 +34,7 @@ const params = {
 
 type Params = InferParams<typeof params>
 
-type DecisionStatus = 'pending' | 'decided' | 'archived'
+type DecisionStatus = 'pending' | 'decided' | 'in-force' | 'archived'
 
 interface DecisionInfo {
   name: string
@@ -62,12 +62,10 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 // Helpers
 // -----------------------------------------------------------------------------
 
-function getStatusFromPath(filePath: string): DecisionStatus {
-  if (filePath.includes('/pending/')) return 'pending'
+function decisionStatus(filePath: string, decision: DecisionDocument): DecisionStatus {
   if (filePath.includes('/archived/')) return 'archived'
-  if (filePath.includes('/decided/')) return 'decided'
-  // Legacy paths without status directory - check the document
-  return 'pending'
+  if (decision.inForce) return 'in-force'
+  return decision.isPending ? 'pending' : 'decided'
 }
 
 // -----------------------------------------------------------------------------
@@ -112,12 +110,11 @@ export default class DecisionsListTask extends Command {
           const content = await readTextFile(entry.path)
           const decision = DecisionDocument.fromMarkdown(content)
 
-          // Determine status from path
-          const status = getStatusFromPath(entry.path)
+          const status = decisionStatus(entry.path, decision)
 
           // Apply status filters
           if (pending && status !== 'pending') continue
-          if (decided && status !== 'decided') continue
+          if (decided && status !== 'decided' && status !== 'in-force') continue
           if (archived && status !== 'archived') continue
 
           // Apply tag filter

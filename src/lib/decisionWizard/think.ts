@@ -25,6 +25,7 @@ import truncate from '#shared/strings/truncate.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { withCategory } from './category.ts'
+import type { Evidence, OpenQuestion } from './evidence.ts'
 import type { DecidingPlan, Find, WizardPlan } from './plan.ts'
 import type { ReadCounts, ThinkStage } from './session.ts'
 import {
@@ -68,6 +69,35 @@ export interface DecisionThinking {
   addOption(input: { plan: DecidingPlan; title: string; text: string; related: string }): Promise<DecidingPlan>
   /** A want the person typed in, with its effect on every option. */
   addWant(input: { plan: DecidingPlan; title: string; text: string }): Promise<DecidingPlan>
+}
+
+export const ReviewAnswer = z.object({
+  calls: z.array(
+    z.object({
+      name: z.string(),
+      decision: z.string().trim().min(1).max(1000),
+      when: z.string(),
+      why: z.string().trim().max(1000),
+      sources: z
+        .array(z.object({ source: z.number().int().nonnegative(), quote: z.string().trim().min(8).max(500) }))
+        .min(1)
+        .max(3),
+    }),
+  ),
+})
+
+export function reviewPrompt(today: string, questions: OpenQuestion[], evidence: Evidence[]) {
+  return render('decisions-review', {
+    context: { notebookDate: today },
+    notebook: {
+      known: JSON.stringify(questions.map(({ name, title, context, since }) => ({ name, title, context, since }))),
+      days: JSON.stringify(evidence.map(({ kind, day, text }, source) => ({ source, kind, day, text }))),
+    },
+  })
+}
+
+export async function reviewCalls(today: string, questions: OpenQuestion[], evidence: Evidence[]) {
+  return think('future:decision-review', ReviewAnswer, await reviewPrompt(today, questions, evidence), { full: false })
 }
 
 /** How far back Sky reads the person's days, and how much of that text it may carry. */

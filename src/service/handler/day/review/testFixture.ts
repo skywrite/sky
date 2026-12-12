@@ -19,7 +19,12 @@ const TIMEZONE = 'America/Chicago'
 const HOUR = 3_600_000
 const MIDNIGHT = calendarDayStart(REVIEW_TODAY, TIMEZONE)
 
-export async function reviewFixture(options: { reminderRollover?: boolean } = {}) {
+export async function reviewFixture(
+  options: {
+    reminderRollover?: boolean
+    decisions?: Parameters<typeof createReviewRoutes>[0]['decisions']
+  } = {},
+) {
   const reminderRollover = options.reminderRollover ?? true
   const root = await makeTempDir({ prefix: 'sky-review-test-' })
   const timeDir = path.join(root, 'time')
@@ -157,6 +162,7 @@ tz: America/Chicago
   const dayRoutes = createDayRoutes(dayOptions)
   const makeRoutes = () =>
     createReviewRoutes({
+      decisions: options.decisions,
       day: dayOptions,
       dayRoutes,
       stateDir,

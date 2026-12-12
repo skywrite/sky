@@ -1,10 +1,12 @@
 import { Button } from '@mantine/core'
 import { useState } from 'react'
 import type { WizardSummary } from '#lib/decisionWizard/session.ts'
-import type { FutureDecision } from '../../../service/handler/future/types.ts'
+import type { DecisionReviewView, FutureDecision } from '../../../service/handler/future/types.ts'
 import { niceDate } from './dates.ts'
 import { FutureLink } from './FutureLink.tsx'
+import type { DecisionActions } from './FutureMain.tsx'
 import { Mark } from './Mark.tsx'
+import { futureRequest } from './request.ts'
 import { wizardHref } from './routes.ts'
 import { TieLink } from './TieLink.tsx'
 import { listed } from './words.ts'
@@ -23,6 +25,9 @@ const STANDS: Record<WizardSummary['status'], string> = {
  */
 export function DecisionsList({
   decisions,
+  actions,
+  review,
+  onRefresh,
   wizards,
   today,
   navigate,
@@ -30,6 +35,9 @@ export function DecisionsList({
   onDiscard,
 }: {
   decisions: FutureDecision[]
+  actions: DecisionActions
+  review?: DecisionReviewView
+  onRefresh: () => Promise<void>
   /** Wizard runs that were started and not finished */
   wizards: WizardSummary[]
   today: string
@@ -38,6 +46,20 @@ export function DecisionsList({
   onDiscard: (id: string) => Promise<void>
 }) {
   const [showDecided, setShowDecided] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const check = async () => {
+    setChecking(true)
+    setCheckError('')
+    try {
+      await futureRequest('/decisions/check', {})
+      await onRefresh()
+    } catch (failure) {
+      setCheckError((failure as Error).message)
+    } finally {
+      setChecking(false)
+    }
+  }
   const [discarding, setDiscarding] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
@@ -83,12 +105,28 @@ export function DecisionsList({
           {TITLE[state]}
           <small>{rows.length}</small>
         </h2>
+        {state === 'open' && review && (
+          <div className="sky-record-check">
+            <span role="status">
+              {review.checking || checking
+                ? 'Checking the last 14 days…'
+                : checkError ||
+                  review.error ||
+                  (review.checked === today && !review.suggestions.length
+                    ? 'No decisions to confirm from today’s check.'
+                    : 'Sky checks recent notes during day review. You confirm each decision.')}
+            </span>
+            <Button size="compact-sm" disabled={checking || review.checking} onClick={() => void check()}>
+              Check recent notes
+            </Button>
+          </div>
+        )}
         <div className="sky-future-rows">
           {rows.map((decision) => {
             const run = wizards.find((wizard) => wizard.open === decision.name)
             return (
-              <div className="sky-future-row" key={decision.file}>
-                <span>
+              <div className="sky-future-row sky-record-row" key={decision.file}>
+                <div>
                   <TieLink
                     kind="decision"
                     name={decision.name}
@@ -96,22 +134,28 @@ export function DecisionsList({
                     file={decision.file}
                     navigate={navigate}
                   />
-                  {run && (
-                    <FutureLink
-                      to={wizardHref(run.id)}
-                      navigate={navigate}
-                      className="sky-future-text-link sky-future-row-action"
-                    >
-                      Pick up where you stopped
-                    </FutureLink>
-                  )}
                   <span className="sky-future-under">
                     {decision.goals.length
                       ? `Weighs on ${listed(decision.goals.map((goal) => goal.title))}`
                       : 'Not tied to a goal'}
                   </span>
-                </span>
-                {when(decision) && <span className="sky-future-meta">{when(decision)}</span>}
+                  {when(decision) && <span className="sky-future-meta">{when(decision)}</span>}
+                </div>
+                {state === 'open' && (
+                  <>
+                    <div className="sky-record-actions">
+                      {run && (
+                        <FutureLink to={wizardHref(run.id)} navigate={navigate} className="sky-future-text-link">
+                          Continue deciding
+                        </FutureLink>
+                      )}
+                      <Button size="sm" variant="default" onClick={() => actions.mark(decision)}>
+                        Mark as decided
+                      </Button>
+                    </div>
+                    {actions.proposal(decision)}
+                  </>
+                )}
               </div>
             )
           })}

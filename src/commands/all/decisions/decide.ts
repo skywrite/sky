@@ -1,4 +1,3 @@
-import { unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import * as p from '@clack/prompts'
@@ -7,11 +6,12 @@ import colors from 'picocolors'
 import { Arg, categoryComplete, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { DIR_DECISIONS } from '#config'
-import { writeDayItems } from '#lib/nbfs/mod.ts'
-import { exists, outputFile, readTextFile, walk, writeTextFile } from '#shared/fs/mod.ts'
+import { exists, readTextFile, walk } from '#shared/fs/mod.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
 import { fetchNow, readDay } from '#shared/nbfs/mod.ts'
 import ZonedDateTime from '#universal/dates/nbdt/ZonedDateTime/mod.ts'
+import { decidedText, fileDecision } from './lib/settle.ts'
+import { logDecision } from './lib/write.ts'
 
 const params = {
   name: Arg.string('Name/slug of the decision to decide', { optional: true }),
@@ -38,7 +38,6 @@ interface PendingDecision {
   name: string
   title: string
   path: string
-  year: number
 }
 
 /**
@@ -61,13 +60,10 @@ async function findPendingDecisions(): Promise<PendingDecision[]> {
       const decision = DecisionDocument.fromMarkdown(content)
 
       if (decision.isPending) {
-        const yearMatch = entry.path.match(/decisions\/(\d{4})\//)
-        const year = yearMatch ? parseInt(yearMatch[1]) : new Date().getFullYear()
-
         const titleMatch = content.match(/^#\s+(.+)$/m)
         const title = titleMatch ? titleMatch[1] : decision.name
 
-        pending.push({ name: decision.name, title, path: entry.path, year })
+        pending.push({ name: decision.name, title, path: entry.path })
       }
     } catch {
       // Skip files that can't be parsed
@@ -94,13 +90,10 @@ async function findPendingDecision(name: string): Promise<PendingDecision | null
       const decision = DecisionDocument.fromMarkdown(content)
 
       if (decision.name === name) {
-        const yearMatch = entry.path.match(/decisions\/(\d{4})\//)
-        const year = yearMatch ? parseInt(yearMatch[1]) : new Date().getFullYear()
-
         const titleMatch = content.match(/^#\s+(.+)$/m)
         const title = titleMatch ? titleMatch[1] : decision.name
 
-        return { name: decision.name, title, path: entry.path, year }
+        return { name: decision.name, title, path: entry.path }
       }
     } catch {
       // Skip files that can't be parsed
@@ -108,28 +101,6 @@ async function findPendingDecision(name: string): Promise<PendingDecision | null
   }
 
   return null
-}
-
-/**
- * Update the ## Decision section content in the markdown
- */
-function updateDecisionSection(markdown: string, decisionText: string): string {
-  // Match ## Decision section and replace its content up to the next ## heading
-  const pattern = /(## Decision\s*\n)([\s\S]*?)((?=\n## )|$)/
-  const match = markdown.match(pattern)
-
-  if (match) {
-    return markdown.replace(pattern, `$1\n${decisionText}\n\n$3`)
-  }
-
-  // If no Decision section exists, add it before ## Outcome
-  const outcomePattern = /(## Outcome)/
-  if (markdown.match(outcomePattern)) {
-    return markdown.replace(outcomePattern, `## Decision\n\n${decisionText}\n\n$1`)
-  }
-
-  // Fallback: append at the end
-  return markdown + `\n\n## Decision\n\n${decisionText}\n`
 }
 
 export default class DecisionsDecideTask extends Command {
@@ -195,12 +166,13 @@ export default class DecisionsDecideTask extends Command {
     const content = await readTextFile(decision.path)
     const decisionDoc = DecisionDocument.fromMarkdown(content)
 
-    if (!decisionDoc.isPending) {
-      output.error(`Decision "${name}" has already been decided.`)
-      return CommandResult.fail('Decision already decided')
+    if (decisionDoc.yamlError || !decisionDoc.isPending || decisionDoc.yaml.decided) {
+      output.error(`Check "${name}" in ${decision.path}. It is already decided or its YAML is invalid.`)
+      return CommandResult.fail('The decision could not be saved.')
     }
 
     // Build the decided ZonedDateTime: from --when + day's TZ, or fetchNow()
+    const now = await fetchNow().catch(() => new ZonedDateTime())
     let decidedAt: ZonedDateTime
     if (when) {
       const dayDate = when.plainDate
@@ -209,11 +181,10 @@ export default class DecisionsDecideTask extends Command {
         decidedAt = new ZonedDateTime(when, dayDoc.timezone)
       } catch {
         // Day file may not exist for that date; fall back to default TZ
-        decidedAt = new ZonedDateTime(when, 'America/Chicago')
+        decidedAt = new ZonedDateTime(when, now.timezone)
       }
     } else {
-      const now = await fetchNow()
-      decidedAt = new ZonedDateTime(now.plainDateTime, now.timezone)
+      decidedAt = now
     }
 
     // Prompt for what was decided
@@ -231,46 +202,29 @@ export default class DecisionsDecideTask extends Command {
       return CommandResult.fail('User cancelled')
     }
 
-    // Update the Decision section in the full content (frontmatter + body)
-    const updatedContent = updateDecisionSection(content, decisionText as string)
-
-    // Mark the decision decided (sets the decided timestamp)
-    const decidedDoc = DecisionDocument.fromMarkdown(updatedContent).decide(decidedAt)
-
-    // Determine the new path: year/decided/month/name.md
-    const decidedDate = decidedAt.plainDateTime.plainDate
-    const year = decidedDate.year
-    const month = String(decidedDate.month).padStart(2, '0')
-    const newPath = path.join(DIR_DECISIONS, String(year), 'decided', month, `${decision.name}.md`)
-
-    // Ensure the decided directory exists
-    const newDir = path.dirname(newPath)
-    if (!(await exists(newDir))) {
-      await outputFile(path.join(newDir, '.gitkeep'), '')
+    const day = decidedAt.plainDateTime.plainDate
+    const newPath = path.join(
+      DIR_DECISIONS,
+      String(day.year),
+      'decided',
+      day.ymd.slice(5, 7),
+      path.basename(decision.path),
+    )
+    try {
+      const text = decidedText(content, { decision: decisionText.trim() }, decidedAt, now.plainDateTime.plainDate.ymd)
+      await fileDecision(decision.path, content, newPath, text)
+    } catch (error) {
+      return CommandResult.fail(`Could not save “${decision.title}”. ${(error as Error).message}`)
     }
-
-    // Write to the new location
-    await writeTextFile(newPath, decidedDoc.toMarkdown())
     output.log(colors.green(`Decided: ${newPath}`))
-
-    // Remove the old file from pending/
-    try {
-      await unlink(decision.path)
-      output.log(colors.gray(`Removed from pending/`))
-    } catch (err) {
-      output.log(colors.yellow(`Warning: Could not remove old file: ${(err as Error).message}`))
-    }
-
-    // Add day item
-    const entryTime = decidedAt.plainDateTime.time
-    const dayItem = `${entryTime} > decisions/${decision.name} -> Decided | ${decision.title}`
-
-    try {
-      await writeDayItems(decidedAt.plainDateTime.plainDate, category, dayItem)
-      output.log(colors.gray(`Added to ${category}: ${dayItem}`))
-    } catch (err) {
-      output.log(colors.yellow(`Warning: Could not add day item: ${(err as Error).message}`))
-    }
+    const { dayItem, dayItemWarning } = await logDecision({
+      name: decision.name,
+      title: decision.title,
+      decision: decisionText,
+      category,
+      now: decidedAt,
+    })
+    output.log(dayItemWarning ? colors.yellow(dayItemWarning) : colors.gray(`Added to ${category}: ${dayItem}`))
 
     // Open in editor
     try {

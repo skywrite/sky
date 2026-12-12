@@ -711,6 +711,19 @@ test('decision wizard: the decision is in the notebook as open once past the fir
       ],
       expected: [true, true, true],
     })
+    await step(FULL, 'record')
+    const attempted = await f.post(`/decisions/wizard/${run.id}/save`, {})
+    assert({
+      given: 'a completed wizard whose file contains a handwritten note',
+      should: 'leave the file and answers intact and point to the save that preserves the note',
+      actual: [
+        attempted.status,
+        (await attempted.json()).message?.includes('Mark as decided'),
+        (await text()) === mine,
+        (await f.wizard.get(run.id)).answers,
+      ],
+      expected: [409, true, true, FULL],
+    })
   } finally {
     await f.dispose()
   }

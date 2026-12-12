@@ -1,16 +1,23 @@
 import { Button } from '@mantine/core'
-import { useCallback, useEffect, useState } from 'react'
-import type { FutureReport } from '../../../service/handler/future/types.ts'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import type {
+  DecisionSuggestion,
+  FutureDecision,
+  FutureReport,
+  RecordDecisionResult,
+} from '../../../service/handler/future/types.ts'
 import { AddGoalDialog } from './AddGoalDialog.tsx'
 import { niceDate } from './dates.ts'
 import { DecisionPage } from './DecisionPage.tsx'
+import { DecisionProposal } from './DecisionProposal.tsx'
 import { DecisionsList } from './DecisionsList.tsx'
 import { FutureLink } from './FutureLink.tsx'
 import { GoalBlock } from './GoalBlock.tsx'
 import { GoalPage } from './GoalPage.tsx'
 import { PastGoals } from './PastGoals.tsx'
+import { RecordDecisionDialog } from './RecordDecisionDialog.tsx'
 import { futureRequest } from './request.ts'
-import { type FutureRoute, goalHref, wizardHref } from './routes.ts'
+import { decisionHref, type FutureRoute, goalHref, wizardHref } from './routes.ts'
 import { TieLink } from './TieLink.tsx'
 import { useFutureReport } from './useFutureReport.ts'
 import { useGoal } from './useGoal.ts'
@@ -18,6 +25,11 @@ import { Wizard } from './wizard/Wizard.tsx'
 import { WizardStart } from './wizard/WizardStart.tsx'
 import { listed } from './words.ts'
 import './FutureMain.css'
+
+export interface DecisionActions {
+  mark: (item: FutureDecision) => void
+  proposal: (item: FutureDecision) => ReactNode
+}
 
 /** The decisions that still bind what the person does, once, above the goals they serve. */
 function InForce({ report, navigate }: { report: FutureReport; navigate: (to: string) => void }) {
@@ -51,6 +63,39 @@ function InForce({ report, navigate }: { report: FutureReport; navigate: (to: st
 export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: (to: string) => void }) {
   const { report, error, refresh } = useFutureReport()
   const [adding, setAdding] = useState(false)
+  const [recording, setRecording] = useState<{ item: FutureDecision; suggestion?: DecisionSuggestion } | null>(null)
+  const [notice, setNotice] = useState<{ title: string; result: RecordDecisionResult } | null>(null)
+  useEffect(() => {
+    setRecording(null)
+    setNotice(null)
+  }, [route.decision, route.tab, route.adding, route.goal])
+  const suggestionFor = (item: FutureDecision) =>
+    report?.review?.suggestions.find((s) => s.name === item.name && s.revision === item.revision)
+  const saved = async (item: FutureDecision, result: RecordDecisionResult) => {
+    await refresh()
+    setRecording(null)
+    setNotice({ title: item.title, result })
+  }
+  const actions: DecisionActions = {
+    mark: (item) => setRecording({ item, suggestion: suggestionFor(item) }),
+    proposal: (item) => {
+      const suggestion = suggestionFor(item)
+      return (
+        suggestion &&
+        report && (
+          <DecisionProposal
+            key={suggestion.id}
+            suggestion={suggestion}
+            checking={!!report.review?.checking}
+            today={report.today}
+            edit={() => setRecording({ item, suggestion })}
+            refresh={refresh}
+            saved={(result) => saved(item, result)}
+          />
+        )
+      )
+    },
+  }
   const wanted = route.goal?.toLowerCase()
   const active = wanted === undefined ? undefined : report?.goals.find((item) => item.name.toLowerCase() === wanted)
   // A goal that is not among the active ones may have ended: its page is read on its own.
@@ -79,6 +124,25 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
     <div className="sky-main sky-future">
       <div className="sky-scroll">
         <div className="sky-future-col">
+          {notice && (
+            <div className="sky-record-notice" role="status">
+              <span>
+                Saved{' '}
+                <FutureLink className="sky-future-text-link" navigate={navigate} to={decisionHref(notice.result.name)}>
+                  {notice.title}
+                </FutureLink>
+                .
+              </span>
+              <Button size="compact-sm" onClick={() => setNotice(null)}>
+                Dismiss
+              </Button>
+              {notice.result.warnings.map((warning) => (
+                <p key={warning} role="alert">
+                  {warning}
+                </p>
+              ))}
+            </div>
+          )}
           {error && (
             <div className="sky-future-error" role="alert">
               {error}{' '}
@@ -90,7 +154,7 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
           {!report ? (
             !error && (
               <p className="sky-future-hint" role="status">
-                Loading your goals…
+                {route.tab === 'decisions' ? 'Loading your decisions…' : 'Loading your goals…'}
               </p>
             )
           ) : route.goal !== null ? (
@@ -110,7 +174,14 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
               </div>
             )
           ) : route.decision !== null ? (
-            <DecisionPage key={route.decision} name={route.decision} navigate={navigate} onTitle={named} />
+            <DecisionPage
+              key={route.decision}
+              name={route.decision}
+              navigate={navigate}
+              onTitle={named}
+              actions={actions}
+              latest={report.decisions.find((item) => item.name.toLowerCase() === route.decision?.toLowerCase())}
+            />
           ) : route.adding ? (
             route.run ? (
               <Wizard
@@ -159,6 +230,9 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
               </nav>
               {route.tab === 'decisions' ? (
                 <DecisionsList
+                  actions={actions}
+                  review={report.review}
+                  onRefresh={refresh}
                   decisions={report.decisions}
                   wizards={report.wizards}
                   onDiscard={async (id) => {
@@ -197,6 +271,15 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
           )}
         </div>
       </div>
+      {recording && report && (
+        <RecordDecisionDialog
+          item={recording.item}
+          suggestion={recording.suggestion}
+          today={report.today}
+          close={() => setRecording(null)}
+          saved={(result) => saved(recording.item, result)}
+        />
+      )}
       {adding && (
         <AddGoalDialog
           onClose={() => setAdding(false)}

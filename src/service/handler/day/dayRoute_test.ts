@@ -296,6 +296,32 @@ test(
       },
       expected: { statuses: [200, 200], actioned: true, logged: true, reopened: false, unlogged: false },
     })
+    const item = undone.view!.record.todos.find((row) => row.raw === step)!
+    const checked = await toggleRequest(app, {
+      list: 'Professional Todos',
+      raw: step,
+      done: true,
+      occurrence: item.occurrence,
+      revision: item.revision,
+    })
+    const afterToggle = await readFile(decision, 'utf8')
+    const undo = await app.request('/2026-01-27/item/row/undo', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: (checked.view as DayView & { itemUndo: string }).itemUndo }),
+    })
+    assert({
+      given: 'the web checkbox addresses a specific row and the user clicks Undo',
+      should: 'mark the decision actioned and then restore its status and remove the day line',
+      actual: [
+        checked.status,
+        afterToggle.includes('actioned:'),
+        undo.status,
+        (await readFile(decision, 'utf8')).includes('actioned:'),
+        (await readFile(file, 'utf8')).includes('-> Actioned'),
+      ],
+      expected: [200, true, 200, false, false],
+    })
   },
 )
 

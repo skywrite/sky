@@ -4,16 +4,17 @@
  * files, day items, and collision behavior.
  */
 
-import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_DECISIONS } from '#config'
-import { writeDayItems } from '#lib/nbfs/mod.ts'
+import { withDayWrite, writeDayItems } from '#lib/nbfs/mod.ts'
 import { mergeRel } from '#lib/notebook/enrich/autoRel.ts'
+import type { WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
 import { exists, outputFile, readTextFile } from '#shared/fs/mod.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
 import type TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate, PlainDateTime, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { firstStepTodo } from './firstStep.ts'
+import { fileDecision } from './settle.ts'
 
 export class SlugCollisionError extends Error {}
 
@@ -84,7 +85,7 @@ export interface WriteDecisionInput {
    * The open decision this call settles. Its file is replaced by the new one,
    * and the decision keeps the day it first came up: `now` is when it was made.
    */
-  settles?: { file: string; identified: ZonedDateTime }
+  settles?: { file: string; identified: ZonedDateTime; expected: string }
   tags?: TagSet
   /** Entity references (rel: vocabulary), pre-validated by the caller */
   rel?: string[]
@@ -120,7 +121,7 @@ export interface WriteDecisionResult {
  */
 export async function writeDecision(
   input: WriteDecisionInput,
-  dirs: { decisionsDir?: string; timeDir?: string } = {},
+  dirs: { decisionsDir?: string; timeDir?: string; trashDir?: string } = {},
 ): Promise<WriteDecisionResult> {
   const decisionsDir = dirs.decisionsDir ?? DIR_DECISIONS
   const { now } = input
@@ -160,23 +161,31 @@ export async function writeDecision(
   if (input.settles) doc = doc.updateYaml({ updated: now.plainDateTime.plainDate.ymd })
 
   const markdown = doc.toMarkdown()
-  await outputFile(file, markdown)
-  // The open decision's file goes only once the made one is safely written.
-  if (input.settles && input.settles.file !== file) await rm(input.settles.file, { force: true })
+  if (input.settles) await fileDecision(input.settles.file, input.settles.expected, file, markdown, dirs.trashDir)
+  else await outputFile(file, markdown)
 
-  // Every call is logged as Decided, whether it settles an open decision or was written down already made.
+  return { file, markdown, ...(await logDecision(input, dirs.timeDir)) }
+}
+
+/** The call belongs to its own day. A first step still to take belongs to the day it is recorded. */
+export async function logDecision(
+  input: Pick<WriteDecisionInput, 'now' | 'recorded' | 'decision' | 'name' | 'title' | 'category' | 'firstStep'>,
+  timeDir?: string,
+  locks?: WorkstreamStorageConfig,
+): Promise<{ dayItem: string; dayItemWarning?: string }> {
+  const { now } = input
+  const add = (day: PlainDate, list: string, text: string) => {
+    const write = () => writeDayItems(day, list, text, { timeDir })
+    return locks ? withDayWrite(locks, day.ymd, write) : write()
+  }
+  const madeCall = input.decision?.trim()
   const verb = madeCall ? 'Decided' : 'Identified'
   const dayItem = `${now.plainDateTime.time} > decisions/${input.name} -> ${verb} | ${input.title}`
   let dayItemWarning: string | undefined
   try {
-    await writeDayItems(
-      now.plainDateTime.plainDate,
-      input.category,
-      dayItem,
-      dirs.timeDir ? { timeDir: dirs.timeDir } : {},
-    )
+    await add(now.plainDateTime.plainDate, input.category, dayItem)
   } catch (err) {
-    dayItemWarning = (err as Error).message
+    dayItemWarning = `Could not log “${input.title}” on ${now.plainDateTime.plainDate.ymd}: ${(err as Error).message}`
   }
   // The first step goes on the day the decision is written, as a link back to it.
   const step = madeCall ? input.firstStep?.trim() : undefined
@@ -185,20 +194,15 @@ export async function writeDecision(
       ? input.category.replace(/ Complete$/, ' Todos')
       : `${input.category} Todos`
     try {
-      await writeDayItems(
-        input.recorded ?? now.plainDateTime.plainDate,
-        todos,
-        firstStepTodo(step, input.name),
-        dirs.timeDir ? { timeDir: dirs.timeDir } : {},
-      )
+      await add(input.recorded ?? now.plainDateTime.plainDate, todos, firstStepTodo(step, input.name))
     } catch (err) {
-      dayItemWarning = [dayItemWarning, `The first step was not put on the day: ${(err as Error).message}`]
+      dayItemWarning = [dayItemWarning, `Could not add “${step}” to today’s to-dos: ${(err as Error).message}`]
         .filter(Boolean)
         .join(' ')
     }
   }
 
-  return { file, markdown, dayItem, dayItemWarning }
+  return { dayItem, dayItemWarning }
 }
 
 export interface UpdateOpenDecisionInput {

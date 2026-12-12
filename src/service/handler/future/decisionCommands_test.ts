@@ -46,6 +46,14 @@ test('Future saves a decision by running decisions:create itself, with the field
       check.ok(open.file.includes(path.join('decisions', String(today.year), 'pending')), open.file)
       check.ok((await readFile(open.file, 'utf8')).includes('target: ' + today.addDays(10).ymd), 'target')
 
+      const { default: CommandContext } = await import('#commands/lib/core/CommandContext.ts')
+      const { default: CommandService } = await import('#commands/lib/core/CommandService.ts')
+      const tasks = new CommandService(CommandContext.server(config, {}))
+      const pending = await tasks.run('decisions:list', {})
+      const decided = await tasks.run('decisions:list', { decided: true })
+      check.deepEqual(pending.data.decisions.map(d => d.name), [open.name])
+      check.deepEqual(decided.data.decisions.map(d => [d.name, d.status]), [[kept.name, 'in-force']])
+
       await check.rejects(commands.create({ ...fields, title: 'A rule with nothing decided', inForce: true }), /only be in force once it is made/)
     `,
       ],

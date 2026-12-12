@@ -1,6 +1,9 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { DecisionConflict } from '#commands/all/decisions/lib/settle.ts'
 import { hold } from '../../activity.ts'
+import type { DecisionReview } from './decisionReview.ts'
+import { recordDecision } from './recordDecision.ts'
 import type { FutureStore } from './store.ts'
 import { FutureError } from './types.ts'
 import type { DecisionWizard } from './wizard.ts'
@@ -9,9 +12,10 @@ export interface FutureRoutesOptions {
   store: FutureStore
   /** The decision wizard; without it decisions are listed but not added */
   wizard?: DecisionWizard
+  review?: DecisionReview
 }
 
-export function createFutureRoutes({ store, wizard }: FutureRoutesOptions): Hono {
+export function createFutureRoutes({ store, wizard, review }: FutureRoutesOptions): Hono {
   const app = new Hono()
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -33,12 +37,30 @@ export function createFutureRoutes({ store, wizard }: FutureRoutesOptions): Hono
       { message: error instanceof z.ZodError ? error.issues.map((issue) => issue.message).join('; ') : error.message },
       error instanceof FutureError
         ? error.status
-        : error instanceof z.ZodError || error instanceof SyntaxError
-          ? 400
-          : 500,
+        : error instanceof DecisionConflict
+          ? 409
+          : error instanceof z.ZodError || error instanceof SyntaxError
+            ? 400
+            : 500,
     ),
   )
-  app.get('/report', async (c) => c.json(await store.report()))
+  app.get('/report', async (c) => c.json({ ...(await store.report()), review: await review?.view() }))
+  if (review) {
+    const choice = z.object({ id: z.string().length(64) })
+    app.post('/decisions/check', async (c) => {
+      await review.check(true)
+      return c.json(await review.view())
+    })
+    app.post('/decision/:name/dismiss', async (c) => {
+      await review.dismiss(c.req.param('name'), choice.parse(await c.req.json()).id)
+      return c.json({ dismissed: true })
+    })
+    app.post('/decision/:name/confirm', async (c) => {
+      const name = c.req.param('name')
+      const suggestion = await review.confirm(name, choice.parse(await c.req.json()).id)
+      return c.json(await recordDecision(store, wizard, name, suggestion))
+    })
+  }
   app.post('/goals', async (c) => c.json(await store.createGoal(await c.req.json()), 201))
   app.get('/goals/:name', async (c) => c.json(await store.goal(c.req.param('name'))))
   app.post('/goals/:name/date', async (c) => c.json(await store.setDate(c.req.param('name'), await c.req.json())))
@@ -57,6 +79,9 @@ export function createFutureRoutes({ store, wizard }: FutureRoutesOptions): Hono
     const name = c.req.param('name')
     return c.json({ ...(await store.decision(name)), weighing: (await wizard?.weighing(name)) ?? null })
   })
+  app.post('/decision/:name/decide', async (c) =>
+    c.json(await recordDecision(store, wizard, c.req.param('name'), await c.req.json())),
+  )
 
   // The decision wizard: a run thinks in the background, and the page reads it to see where it stands.
   const runs = (): DecisionWizard => {
@@ -69,6 +94,9 @@ export function createFutureRoutes({ store, wizard }: FutureRoutesOptions): Hono
     c.json(await runs().finds(await store.decisionTitles(), again.parse(await c.req.json()).again)),
   )
   app.post('/decisions/wizard', async (c) => c.json(await runs().start(await c.req.json()), 201))
+  app.use('/decisions/wizard/:id/*', (c, next) =>
+    c.req.method === 'POST' ? runs().withRun(c.req.param('id'), next) : next(),
+  )
   app.get('/decisions/wizard/:id', async (c) => c.json(await runs().get(c.req.param('id'))))
   app.get('/decisions/wizard/:id/chat', async (c) => c.json(await runs().chat(c.req.param('id'))))
   app.post('/decisions/wizard/:id/progress', async (c) =>

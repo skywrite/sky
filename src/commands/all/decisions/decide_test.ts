@@ -24,6 +24,9 @@ test('decisions:decide creates the day file when the decision lands on a day tha
       import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
       mock.module('@clack/prompts', () => ({ intro() {}, outro() {}, cancel() {}, isCancel: () => false, text: async () => 'Go with the Atlas vendor.' }))
       mock.module('open-editor', () => ({ default() {} }))
+      const trash = path.join(DIR_TIME, '..', '.trash')
+      const { trashFile } = await import('#service/handler/attachments/keep.ts')
+      mock.module('#service/handler/attachments/keep.ts', () => ({ trashFile, defaultTrashDir: () => trash }))
       const { default: Task } = await import('#commands/all/decisions/decide.ts')
       const pending = path.join(DIR_DECISIONS, '2026', 'pending', '04', 'atlas-vendor.md')
       await mkdir(path.dirname(pending), { recursive: true })
@@ -34,6 +37,8 @@ test('decisions:decide creates the day file when the decision lands on a day tha
         context: { output: { log() {}, error() {} } },
       })
       check.equal(decided.ok, true, decided.message)
+      check.ok((await readFile(path.join(trash, 'atlas-vendor.md'), 'utf8')).includes('Pick the Atlas vendor'))
+      check.ok((await readFile(decided.data.file, 'utf8')).includes('Go with the Atlas vendor.'))
       check.equal((await readDay(when.plainDate)).started, undefined)
       const daily = await readFile(path.join(DIR_TIME, dayFile(when.plainDate)), 'utf8')
       check.equal(daily.split('decisions/atlas-vendor -> Decided').length - 1, 1)

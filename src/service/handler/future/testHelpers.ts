@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { updateOpenDecision, writeDecision } from '#commands/all/decisions/lib/write.ts'
 import { sampleDecidedPlan, sampleDecidingPlan } from '#lib/decisionWizard/testHelpers.ts'
-import type { DecisionThinking } from '#lib/decisionWizard/think.ts'
+import type { DecisionThinking, reviewCalls } from '#lib/decisionWizard/think.ts'
 import slugify from '#lib/string/slugify.ts'
 import { sleepInput, TRACKING_TODAY, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
@@ -12,6 +12,7 @@ import IdeaStore from '#shared/models/Store/IdeaStore/mod.ts'
 import StreakStore from '#shared/models/Store/StreakStore/mod.ts'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { DecisionCommands, DecisionCreate, DecisionSettle } from './decisionCommands.ts'
+import { DecisionReview } from './decisionReview.ts'
 import { createFutureRoutes } from './mod.ts'
 import { type FutureNotebook, FutureStore } from './store.ts'
 import { DecisionWizard } from './wizard.ts'
@@ -43,7 +44,8 @@ export async function futureFixture({
   goals = true,
   /** How Sky words an option the person typed in. The real one rewords it; by default the stand-in does not. */
   reword = (text: string) => text,
-} = {}) {
+  assess = async () => ({ calls: [] }),
+}: { ready?: boolean; goals?: boolean; reword?: (text: string) => string; assess?: typeof reviewCalls } = {}) {
   const tracking = await trackingFixture()
   const { root, put } = tracking
   await tracking.store.create(crypto.randomUUID(), {
@@ -128,11 +130,15 @@ export async function futureFixture({
   // commands use, into this notebook, and each to-do asked for is kept to look at.
   const created: DecisionCreate[] = []
   /** Each open decision settled as made, as the wizard asked for it */
-  const made: Array<Omit<DecisionSettle, 'file'>> = []
+  const made: Array<Omit<DecisionSettle, 'file' | 'expected'>> = []
   /** Each rewrite of an open decision's file, by the title it was written with */
   const updated: string[] = []
   const items: Array<{ task: string; when: string; category: string }> = []
-  const dirs = { decisionsDir: path.join(root, 'decisions'), timeDir: path.join(root, 'time') }
+  const dirs = {
+    decisionsDir: path.join(root, 'decisions'),
+    timeDir: path.join(root, 'time'),
+    trashDir: path.join(root, '.trash'),
+  }
   const at = (day: string) => new ZonedDateTime(new PlainDateTime('08:15', day), 'America/Chicago')
   const commands: DecisionCommands = {
     async create(input) {
@@ -150,9 +156,9 @@ export async function futureFixture({
       const written = await updateOpenDecision({ ...input, today: new PlainDate(TRACKING_TODAY) })
       return { text: written.markdown, edited: written.edited }
     },
-    async settle({ file, rel, category, ...fields }) {
+    async settle({ file, expected, rel, category, ...fields }) {
       made.push({ ...fields, rel, category })
-      const open = DecisionDocument.fromMarkdown(await readFile(file, 'utf8'))
+      const open = DecisionDocument.fromMarkdown(expected)
       const written = await writeDecision(
         {
           ...fields,
@@ -160,7 +166,7 @@ export async function futureFixture({
           rel,
           now: at(TRACKING_TODAY),
           category: `${category} Complete`,
-          settles: { file, identified: open.identified ?? at(TRACKING_TODAY) },
+          settles: { file, expected, identified: open.identified ?? at(TRACKING_TODAY) },
         },
         dirs,
       )
@@ -233,13 +239,20 @@ export async function futureFixture({
     chatFiledAt: async (run) => filedChats.get(run) ?? null,
   })
   const store = new FutureStore(
-    { root, goalsDir: path.join(root, 'goals') },
+    {
+      root,
+      goalsDir: path.join(root, 'goals'),
+      timeDir: dirs.timeDir,
+      stateDir: path.join(root, '.state'),
+      trashDir: dirs.trashDir,
+    },
     () => (ready ? notebook : null),
     tracking.store,
     today,
     () => wizard.list(),
   )
-  const app = createFutureRoutes({ store, wizard })
+  const review = new DecisionReview(store, assess)
+  const app = createFutureRoutes({ store, wizard, review })
   const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request(url, {
       method: 'POST',
@@ -260,6 +273,7 @@ export async function futureFixture({
     root,
     store,
     wizard,
+    review,
     app,
     post,
     goalFile,

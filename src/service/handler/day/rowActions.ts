@@ -28,7 +28,10 @@ interface RowOperation {
 }
 
 /** Web row actions keep complete blocks and distinguish repeated text without adding IDs to Markdown. */
-export function createRowActions(options: ItemRoutesOptions) {
+export function createRowActions(
+  options: ItemRoutesOptions,
+  firstStep: (raw: string, list: string, day: string, done: boolean) => Promise<void>,
+) {
   const routes = new Hono()
   const operations = new Map<string, RowOperation>()
   const write = async (file: string, before: string, after: string) => {
@@ -82,6 +85,7 @@ export function createRowActions(options: ItemRoutesOptions) {
       await rollback?.()
       throw error
     }
+    if (done !== undefined) await firstStep(row.raw, body.list, day.ymd, done)
     if (isDeletedReminder && options.reminderState) {
       const stillPresent = (planSection(content, body.list)?.rows ?? []).some(
         (candidate) => candidate.raw && normalizeReminderKey(candidate.block) === normalizeReminderKey(row.block),
@@ -203,6 +207,8 @@ export function createRowActions(options: ItemRoutesOptions) {
         await rollback?.()
         throw error
       }
+      if (operation.changed)
+        await firstStep(operation.item.raw, operation.item.list, day.ymd, DayDocument.isItemDone(operation.item.raw))
       if (!operation.changed && options.reminderState && operation.priorReminderMeta !== undefined) {
         await restoreReminderMetadata(
           options.reminderState.stateDir,

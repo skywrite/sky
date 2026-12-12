@@ -252,9 +252,9 @@ test('writeDecision - a made call settles an open decision and carries the rest 
       record: '## Options weighed\n\n- Atlas\n- Nimbus\n\n## What I expect\n\nA contract by May.',
       decision: 'Atlas.',
       now: later,
-      settles: { file: open.file, identified: NOW },
+      settles: { file: open.file, identified: NOW, expected: open.markdown },
     },
-    { decisionsDir, timeDir },
+    { decisionsDir, timeDir, trashDir: path.join(decisionsDir, '.trash') },
   )
   const content = await readTextFile(made.file)
   const at = (heading: string) => content.indexOf(heading)
@@ -262,11 +262,17 @@ test('writeDecision - a made call settles an open decision and carries the rest 
   assert({
     given: 'an open decision with what was being weighed, then the call made four weeks later',
     should: 'file the made decision by the day it was made, take the open file away, and log it as decided',
-    actual: [made.file, await exists(open.file), made.dayItem],
+    actual: [
+      made.file,
+      await exists(open.file),
+      made.dayItem,
+      await readTextFile(path.join(decisionsDir, '.trash', path.basename(open.file))),
+    ],
     expected: [
       path.join(decisionsDir, '2026', 'decided', '04', 'Choose-Vendor.md'),
       false,
       '10:00 > decisions/Choose-Vendor -> Decided | Choose Vendor',
+      open.markdown,
     ],
   })
   assert({

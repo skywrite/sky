@@ -51,6 +51,7 @@ export async function markFirstStep(input: {
   const file = await findDecision(input.name, input.decisionsDir ?? DIR_DECISIONS)
   if (!file) return 'missing'
   const doc = DecisionDocument.fromMarkdown(await readTextFile(file))
+  if (doc.isPending || !doc.firstStep) return 'unchanged'
   const timeDir = input.timeDir ?? DIR_TIME
   if (input.done) {
     if (doc.actioned) return 'unchanged'

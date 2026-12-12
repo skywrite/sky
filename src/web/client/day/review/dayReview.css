@@ -218,6 +218,17 @@
 .sky-review-link:hover {
   text-decoration: underline;
 }
+.sky-review-decisions {
+  display: block;
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-text);
+  font-size: 16px;
+  font-weight: 550;
+  text-decoration: none;
+}
 .sky-review-empty {
   display: flex;
   gap: 16px;

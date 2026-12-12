@@ -357,6 +357,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         createReviewRoutes({
           day: dayOptions,
           dayRoutes,
+          decisions: options.future?.review,
           stateDir: path.join(userDataDir, 'state/day-review'),
           runtime: options.dayReview,
           reminderRollover: () => remindersConfig(loadSkyConfig()).autoRollover,

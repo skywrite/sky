@@ -22,6 +22,7 @@ import { isReminder, REVIEW_STEPS, reviewSteps, type ReviewItem, type ReviewRunt
 
 interface Options {
   day: DayRoutesOptions
+  decisions?: Pick<import('../../future/decisionReview.ts').DecisionReview, 'check' | 'view'>
   dayRoutes: Hono
   stateDir: string
   runtime: ReviewRuntime
@@ -212,6 +213,7 @@ export function createReviewRoutes(options: Options) {
       steps: reviewSteps(!autoRollover, view.record.mostImportant.length > 0),
       completedMostImportant,
       hasDay,
+      decisionsToConfirm: (await options.decisions?.view().catch(() => null))?.suggestions.length,
       summarized,
       expiredMeetingsCount,
       today: todayYmd,
@@ -329,7 +331,10 @@ export function createReviewRoutes(options: Options) {
   app.get('/:day', async (c) => c.json(await store.refresh(reviewDay(c))))
   app.post('/:day/open', async (c) => {
     const body = z.object({ prompted: z.boolean().optional() }).parse(await c.req.json())
-    return c.json(await store.open(reviewDay(c), body))
+    const view = await store.open(reviewDay(c), body)
+    // A background check never delays or blocks the rest of the morning review.
+    if (view.hasDay) void options.decisions?.check().catch(() => {})
+    return c.json(view)
   })
   app.post('/:day/close', async (c) => {
     await store.close(reviewDay(c))

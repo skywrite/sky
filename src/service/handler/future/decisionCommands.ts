@@ -4,7 +4,6 @@ import { updateOpenDecision, writeDecision } from '#commands/all/decisions/lib/w
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import type * as ConfigModule from '#shared/config.ts'
-import { readTextFile } from '#shared/fs/mod.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -48,6 +47,7 @@ export interface DecisionUpdate {
 /** A call that settles an open decision: the fields of the made decision, and the open decision's file */
 export interface DecisionSettle extends Omit<DecisionCreate, 'when' | 'target'> {
   file: string
+  expected: string
   decision: string
 }
 
@@ -95,8 +95,8 @@ export function createDecisionCommands(
       const written = await updateOpenDecision({ ...input, today })
       return { text: written.markdown, edited: written.edited }
     },
-    async settle({ file, rel, category, ...fields }) {
-      const open = DecisionDocument.fromMarkdown(await readTextFile(file))
+    async settle({ file, expected, rel, category, ...fields }) {
+      const open = DecisionDocument.fromMarkdown(expected)
       const now = await fetchNow()
       const name = open.name || path.basename(file, '.md')
       // What the open decision was already tied to and tagged with stays; the finished record can add to it,
@@ -110,7 +110,7 @@ export function createDecisionCommands(
         tags: enriched.tags,
         now,
         category: `${category} Complete`,
-        settles: { file, identified: open.identified ?? now },
+        settles: { file, expected, identified: open.identified ?? now },
       })
       return { name, file: written.file }
     },

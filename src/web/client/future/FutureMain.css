@@ -466,6 +466,95 @@
 .sky-future-row:last-child {
   border-bottom: 1px solid var(--sky-border-soft);
 }
+.sky-record-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+}
+.sky-record-row .sky-future-meta {
+  display: block;
+  padding-left: 21px;
+  margin-top: 3px;
+}
+.sky-record-actions,
+.sky-record-check,
+.sky-record-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.sky-record-check {
+  margin-top: 6px;
+  color: var(--sky-dim);
+  justify-content: space-between;
+}
+.sky-record-notice {
+  margin-bottom: 22px;
+  justify-content: space-between;
+  background: var(--sky-accent-soft);
+  padding: 12px 18px;
+  border-radius: 12px;
+}
+.sky-record-notice [role='alert'] {
+  width: 100%;
+  color: var(--sky-action-danger);
+}
+.sky-record-title {
+  font-size: 21px;
+  line-height: 1.4;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sky-record-proposal {
+  grid-column: 1 / -1;
+  margin: 4px 0 6px 21px;
+  border-left: 3px solid var(--sky-future-decision);
+  padding: 2px 0 2px 20px;
+  font-size: 18px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sky-decision > .sky-record-proposal {
+  margin: 24px 0;
+}
+.sky-record-label {
+  font-weight: 600;
+  color: var(--sky-workstream-violet-ink);
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.sky-record-why {
+  color: var(--sky-text-2);
+}
+.sky-record-evidence {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--sky-dim);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sky-record-evidence a {
+  color: var(--sky-accent);
+  margin-right: 10px;
+  text-underline-offset: 3px;
+}
+.sky-record-evidence a:hover {
+  text-decoration: underline;
+}
+.sky-record-proposal .sky-record-actions {
+  margin-top: 16px;
+  gap: 4px;
+}
+.sky-decision .sky-future-head-actions {
+  flex-shrink: 1;
+  justify-content: flex-end;
+}
 .sky-future-row-end {
   display: flex;
   align-items: center;
@@ -690,6 +779,28 @@
   .sky-future-row {
     flex-direction: column;
     gap: 2px;
+  }
+  .sky-record-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .sky-record-form {
+    gap: 14px;
+  }
+  .sky-record-form .sky-dialog-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: var(--sky-dialog-bg);
+    padding-block: 10px;
+  }
+  .sky-record-proposal {
+    margin-left: 0;
+    padding-left: 14px;
+  }
+  .sky-decision .sky-future-head-actions {
+    justify-content: flex-start;
+    max-width: 100%;
   }
   .sky-future-checkpoint-form,
   .sky-future-form-dates {

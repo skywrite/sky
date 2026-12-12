@@ -16,11 +16,13 @@ export function Weighing({
   plan,
   answers,
   made,
+  recordedSeparately,
 }: {
   plan: DecidingPlan
   answers: DecidingAnswers
   /** The call is saved: the picked option is the call, not a leaning */
   made: boolean
+  recordedSeparately?: boolean
 }) {
   const { options, wants } = weighed(plan, answers)
   const call = finalCall(plan, answers)
@@ -40,7 +42,9 @@ export function Weighing({
               return (
                 <th key={option} scope="col" data-picked={picked(option)}>
                   {call === option && (
-                    <span className="sky-decision-call">{made ? 'Your call' : 'Leaning toward'}</span>
+                    <span className="sky-decision-call">
+                      {recordedSeparately ? 'Earlier leaning' : made ? 'Your call' : 'Leaning toward'}
+                    </span>
                   )}
                   {/* The short name heads the column; the option in full sits under it. */}
                   <span className="sky-decision-option">{item.short}</span>

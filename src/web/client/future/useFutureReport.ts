@@ -19,11 +19,15 @@ export function useFutureReport() {
       if (at === sequence.current) setError((problem as Error).message)
     }
   }, [])
+  const checking = report?.review?.checking
   useEffect(() => {
     void refresh()
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh()
-    }, 15_000)
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) void refresh()
+      },
+      checking ? 2000 : 15_000,
+    )
     const focus = () => void refresh()
     window.addEventListener('focus', focus)
     return () => {
@@ -31,6 +35,6 @@ export function useFutureReport() {
       clearInterval(timer)
       window.removeEventListener('focus', focus)
     }
-  }, [refresh])
+  }, [refresh, checking])
   return { report, error, refresh }
 }

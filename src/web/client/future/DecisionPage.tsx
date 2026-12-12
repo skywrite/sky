@@ -1,10 +1,11 @@
 import { Button } from '@mantine/core'
 import { useEffect } from 'react'
-import type { FutureDecisionDetail } from '../../../service/handler/future/types.ts'
+import type { FutureDecision, FutureDecisionDetail } from '../../../service/handler/future/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { niceDate } from './dates.ts'
 import { FutureLink } from './FutureLink.tsx'
+import type { DecisionActions } from './FutureMain.tsx'
 import { decisionHref, wizardHref } from './routes.ts'
 import { weighingSummary } from './tally.ts'
 import { TieLink } from './TieLink.tsx'
@@ -22,15 +23,19 @@ const STATE: Record<FutureDecisionDetail['state'], string> = { open: 'Open', inF
  */
 export function DecisionPage({
   name,
+  actions,
+  latest,
   navigate,
   onTitle,
 }: {
   name: string
+  actions: DecisionActions
+  latest?: FutureDecision
   navigate: (to: string) => void
   /** The tab names the decision that is open */
   onTitle: (title: string) => void
 }) {
-  const { view, missing } = useDecision(name)
+  const { view, missing } = useDecision(name, latest?.revision ?? latest?.state)
   const title = view?.decision.title
   useEffect(() => {
     onTitle(title ?? 'Decision')
@@ -68,6 +73,11 @@ export function DecisionPage({
     )
 
   const { decision, weighing, today } = view
+  const call =
+    decision.state === 'open'
+      ? undefined
+      : decision.sections.find((section) => section.heading.toLowerCase() === 'decision')
+  const rest = decision.sections.filter((section) => section !== call)
   const since = decision.since ? niceDate(decision.since, today) : null
   const stands =
     decision.state === 'open'
@@ -84,7 +94,12 @@ export function DecisionPage({
   const frames = weighing?.plan.frames ?? []
   const kept = weighing ? (weighing.answers.frame ?? frames.findIndex((frame) => frame.title === decision.title)) : -1
   const wider = frames.filter((frame, at) => at > kept && frame.title !== decision.title)
-  const summary = weighing ? weighingSummary(weighing.plan, weighing.answers) : []
+  const summary = weighing
+    ? weighingSummary(
+        weighing.plan,
+        weighing.recordedSeparately ? { ...weighing.answers, final: undefined } : weighing.answers,
+      )
+    : []
 
   return (
     <div className="sky-decision">
@@ -112,16 +127,33 @@ export function DecisionPage({
           )}
         </div>
         <div className="sky-future-head-actions">
-          {run && decision.state === 'open' && (
-            <Button variant="primary" onClick={() => navigate(wizardHref(run))}>
-              Pick up where you stopped
+          {decision.state === 'open' && (
+            <Button variant="primary" onClick={() => actions.mark(decision)}>
+              Mark as decided
             </Button>
+          )}
+          {run && decision.state === 'open' && (
+            <Button onClick={() => navigate(wizardHref(run))}>Continue deciding</Button>
           )}
           <Button component="a" href={fileHref(decision.file)} variant="secondary">
             Open the file
           </Button>
         </div>
       </header>
+      {decision.state === 'open' && actions.proposal(decision)}
+      {decision.state !== 'open' && (
+        <section className="sky-decision-settled" aria-labelledby="sky-decision-settled">
+          <h2 id="sky-decision-settled">
+            {call ? 'What you decided' : decision.state === 'inForce' ? 'Still in force' : 'This one is settled.'}
+          </h2>
+          {call && <RenderedHtml className="sky-future-document" html={call.html} />}
+          {decision.state === 'inForce' ? (
+            <p>Sky keeps this in view in every chat and says so when a plan cuts against it.</p>
+          ) : (
+            !call && <p>It stays in your notebook as the record of what you chose and why.</p>
+          )}
+        </section>
+      )}
       {decision.contextHtml.trim() && <RenderedHtml className="sky-decision-context" html={decision.contextHtml} />}
       {wider.length > 0 && (
         <div className="sky-decision-under">
@@ -137,7 +169,12 @@ export function DecisionPage({
 
       {weighing && (
         <>
-          <Weighing plan={weighing.plan} answers={weighing.answers} made={decision.state !== 'open'} />
+          <Weighing
+            plan={weighing.plan}
+            answers={weighing.answers}
+            made={decision.state !== 'open'}
+            recordedSeparately={weighing.recordedSeparately}
+          />
           {(summary.length > 0 || run) && (
             <section className="sky-decision-sky" aria-labelledby="sky-decision-sky">
               <h2 id="sky-decision-sky">Sky</h2>
@@ -154,25 +191,12 @@ export function DecisionPage({
         </>
       )}
 
-      {decision.state !== 'open' && (
-        <section className="sky-decision-settled" aria-labelledby="sky-decision-settled">
-          <h2 id="sky-decision-settled">
-            {decision.state === 'inForce' ? 'Nothing to check off.' : 'This one is settled.'}
-          </h2>
-          <p>
-            {decision.state === 'inForce'
-              ? 'Sky keeps this in view in every chat and says so when a plan cuts against it.'
-              : 'It stays in your notebook as the record of what you chose and why.'}
-          </p>
-        </section>
-      )}
-
-      {decision.sections.length > 0 && (
+      {rest.length > 0 && (
         <section className="sky-future-section" aria-labelledby="sky-decision-record">
           <h2 id="sky-decision-record">The record</h2>
           <p className="sky-decision-note">As it is written in the decision’s file.</p>
           <div className="sky-decision-record">
-            {decision.sections.map((section) => (
+            {rest.map((section) => (
               <div key={section.heading}>
                 <h3>{section.heading}</h3>
                 <RenderedHtml className="sky-future-document" html={section.html} />

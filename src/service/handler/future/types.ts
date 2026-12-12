@@ -26,6 +26,8 @@ export interface FutureDecisionTie {
 /** A decision as the Decisions list shows it */
 export interface FutureDecision extends FutureDecisionTie {
   state: 'open' | 'inForce' | 'decided'
+  /** A direct save must still be for the open record the person saw. */
+  revision?: string
   /** The day an open decision should be made by, when it has one */
   target: string | null
   /** The active goals it weighs on */
@@ -59,6 +61,8 @@ export interface FutureDecisionDetail extends FutureDecision {
  */
 export interface FutureWeighing {
   run: string | null
+  /** The call was recorded separately. The wizard's last pick is only a historical leaning. */
+  recordedSeparately?: boolean
   plan: DecidingPlan
   answers: DecidingAnswers
 }
@@ -168,6 +172,7 @@ export interface FuturePastGoal {
 
 export interface FutureReport {
   today: string
+  review?: DecisionReviewView
   /** The goals being pursued */
   goals: FutureGoal[]
   /** The goals that ended, the latest first */
@@ -178,6 +183,28 @@ export interface FutureReport {
   wizards: WizardSummary[]
   /** Decisions in force, each with the goals it serves */
   inForce: Array<FutureDecisionTie & { goals: FutureGoalTie[] }>
+}
+
+export interface DecisionSuggestion {
+  id: string
+  name: string
+  revision: string
+  decision: string
+  when: string
+  why: string
+  sources: Array<{ file: string; day: string; kind: 'Journal' | 'Message' | 'Meeting' | 'Chat'; quote: string }>
+}
+
+export interface DecisionReviewView {
+  checking: boolean
+  checked: string | null
+  error: string | null
+  suggestions: DecisionSuggestion[]
+}
+
+export interface RecordDecisionResult {
+  name: string
+  warnings: string[]
 }
 
 /** One goal's page, for a goal that is not among the active ones */

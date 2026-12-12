@@ -17,6 +17,7 @@ import {
 } from './types.ts'
 
 export interface ReviewInventory {
+  decisionsToConfirm?: number
   today: string
   items: ReviewItem[]
   completedMostImportant?: ReviewItem[]

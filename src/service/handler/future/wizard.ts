@@ -15,6 +15,8 @@ import type { FindsView, WizardSaved, WizardSession, WizardSummary } from '#lib/
 import type { DecisionThinking } from '#lib/decisionWizard/think.ts'
 import { decisionThreadId } from '#lib/decisionWizard/thread.ts'
 import { inOwnWords } from '#lib/decisionWizard/wire.ts'
+import { withProcessLock } from '#lib/jobs/files.ts'
+import { atomicWrite } from '#lib/outbox/files.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
@@ -116,7 +118,7 @@ export class DecisionWizard {
         const session = await this.load(id)
         const changed = edit(session) ?? session
         await mkdir(path.dirname(this.file(id)), { recursive: true })
-        await writeFile(this.file(id), JSON.stringify(changed, null, 2))
+        await atomicWrite(this.file(id), JSON.stringify(changed, null, 2))
         return changed
       })
     this.queues.set(id, next)
@@ -268,11 +270,46 @@ export class DecisionWizard {
     const file = this.weighedFile(name)
     if (!file) return null
     try {
-      const kept = JSON.parse(await readFile(file, 'utf8')) as Pick<FutureWeighing, 'plan' | 'answers'>
-      return kept.plan?.kind === 'deciding' ? { run: null, plan: kept.plan, answers: kept.answers ?? {} } : null
+      const kept = JSON.parse(await readFile(file, 'utf8')) as Omit<FutureWeighing, 'run'>
+      return kept.plan?.kind === 'deciding' ? { ...kept, run: null, answers: kept.answers ?? {} } : null
     } catch {
       return null
     }
+  }
+
+  /** Keep a direct save and a wizard in another tab from filing the same record twice. */
+  async withRun<T>(id: string, work: () => Promise<T>): Promise<T> {
+    return withProcessLock(`${this.file(id)}.lock`, work)
+  }
+
+  /** The notebook call can differ from the wizard's last leaning. Keep the original answers intact. */
+  async recordSeparately(
+    name: string,
+    record: (category?: 'Personal' | 'Professional') => Promise<string[]>,
+  ): Promise<string[]> {
+    const runs = (await this.sessions()).filter((session) => session.open === name)
+    if (!runs.length) return record()
+    if (runs.length > 1)
+      throw new FutureError(`More than one wizard is open for “${name}”. Review them before saving.`, 409)
+    const id = runs[0]!.id
+    return this.withRun(id, async () => {
+      const session = await this.get(id)
+      if (session.open !== name || this.running.has(id) || this.running.has(`${id}:add`))
+        throw new FutureError(`Sky is still working on “${name}”. Wait for it to finish and try again.`, 409)
+      const { plan, answers } = session
+      const weighed = this.weighedFile(name)
+      const warnings = await record(answers.category ?? plan?.category)
+      await this.filed(id, name, warnings)
+      // An unsuccessful save leaves the wizard untouched. Never discard its only copy of the answers.
+      try {
+        if (!weighed || plan?.kind !== 'deciding') throw new Error('The wizard’s plan is unavailable.')
+        await atomicWrite(weighed, JSON.stringify({ plan, answers, recordedSeparately: true }))
+        await this.discard(id)
+      } catch (error) {
+        warnings.push(`“${name}” was saved, but Sky could not close its wizard. ${said(error)}`)
+      }
+      return warnings
+    })
   }
 
   /** Keep the person's answers and the step they are on, so a reload or a later visit picks up there. */
@@ -294,8 +331,7 @@ export class DecisionWizard {
    * rewritten each time they move on, so it is a real record from the start:
    * listed under To decide, pinned in every chat, and there to point to.
    *
-   * A file the person changed by hand is left alone from then on; saving the
-   * decision at the end still settles it.
+   * If the person edits the file by hand, only Mark as decided can settle it without rebuilding their record.
    */
   private keepFiled(id: string, force = false): Promise<void> {
     const next = (this.filing.get(id) ?? Promise.resolve())
@@ -530,6 +566,7 @@ export class DecisionWizard {
     const record = decidingRecord(plan, answers, true, session.statement)
     const warnings: string[] = []
     let name = session.open
+    if (name && !this.openFile(session)) throw new FutureError(`“${name}” is no longer open. Reload Decisions.`, 409)
     if (!this.openFile(session)) {
       // A run that never left its first step has no file yet.
       const { desiredOutcomes, record: sections } = recordMarkdown(record)
@@ -615,9 +652,15 @@ export class DecisionWizard {
       category: record.category,
     }
     const open = this.openFile(session)
+    if (session.open && !open) throw new FutureError(`“${session.open}” is no longer open. Reload Decisions.`, 409)
+    if (open && (session.openText == null || session.openText !== (await readTextFile(open))))
+      throw new FutureError(
+        `“${record.title}” was edited outside the wizard. Use Mark as decided on its page to keep those edits.`,
+        409,
+      )
     const today = (await this.options.today()).ymd
     const written = open
-      ? await this.options.commands.settle({ ...fields, file: open })
+      ? await this.options.commands.settle({ ...fields, file: open, expected: session.openText! })
       : await this.options.commands.create({
           ...fields,
           when: record.when && record.when !== today ? record.when : undefined,

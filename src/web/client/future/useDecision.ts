@@ -3,7 +3,7 @@ import type { FutureDecisionView } from '../../../service/handler/future/types.t
 import { futureRequest } from './request.ts'
 
 /** One decision's page, read when it opens and again whenever the tab comes back into view. */
-export function useDecision(name: string) {
+export function useDecision(name: string, revision?: string) {
   const [view, setView] = useState<FutureDecisionView | null>(null)
   const [missing, setMissing] = useState('')
   const sequence = useRef(0)
@@ -22,7 +22,6 @@ export function useDecision(name: string) {
     }
   }, [name])
   useEffect(() => {
-    setView(null)
     setMissing('')
     void refresh()
     const focus = () => void refresh()
@@ -31,6 +30,6 @@ export function useDecision(name: string) {
       sequence.current++
       window.removeEventListener('focus', focus)
     }
-  }, [refresh])
+  }, [refresh, revision])
   return { view, missing, refresh }
 }

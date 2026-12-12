@@ -38,7 +38,24 @@ function isItemAddress(body: Record<string, unknown> | null): body is ItemAddres
 
 export function createItemRoutes(options: ItemRoutesOptions): Hono {
   const app = new Hono()
-  const rows = createRowActions(options)
+  const firstStep = async (raw: string, list: string, day: string, done: boolean) => {
+    const name = decisionOfStep(raw)
+    if (!name) return
+    await markFirstStep({
+      name,
+      done,
+      day,
+      list,
+      decisionsDir: path.join(options.markdownBaseDir, 'decisions'),
+      timeDir: options.timeDir,
+    }).catch((error) =>
+      logFirstStep.warn('Could not update the decision behind a first step {name}: {error}', {
+        name,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    )
+  }
+  const rows = createRowActions(options, firstStep)
   app.onError((error, c) => c.json({ error: error.message }, error instanceof ItemEditError ? error.status : 500))
   const guard: MiddlewareHandler = async (c, next) => {
     if (
@@ -92,21 +109,7 @@ export function createItemRoutes(options: ItemRoutesOptions): Hono {
       throw error
     }
     // A decision's first step: checking it off marks the decision actioned, and opening it again takes that back.
-    const decision = decisionOfStep(body.raw)
-    if (decision)
-      await markFirstStep({
-        name: decision,
-        done: body.done,
-        day: day.ymd,
-        list: body.list,
-        decisionsDir: path.join(options.markdownBaseDir, 'decisions'),
-        timeDir: options.timeDir,
-      }).catch((error) =>
-        logFirstStep.warn('Could not update the decision behind a first step {name}: {error}', {
-          name: decision,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      )
+    await firstStep(body.raw, body.list, day.ymd, body.done)
     return c.json(await options.view(day.ymd))
   })
 

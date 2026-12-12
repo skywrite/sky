@@ -393,6 +393,18 @@ export function DayReviewDialog({
       />
       {view?.hasDay && <ReviewSteps view={view} busy={Boolean(busy)} goTo={goTo} />}
       <div className="sky-review-body">
+        {!!view?.decisionsToConfirm && (
+          <a
+            className="sky-review-link sky-review-decisions"
+            href="/future/decisions"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Review {view.decisionsToConfirm} {view.decisionsToConfirm === 1 ? 'decision' : 'decisions'} from your recent
+            notes
+            <span aria-hidden="true"> ↗</span>
+          </a>
+        )}
         {view?.start && (
           <StartLine
             start={view.start}

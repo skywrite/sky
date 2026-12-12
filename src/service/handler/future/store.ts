@@ -3,10 +3,12 @@ import * as path from 'node:path'
 import { Marked } from 'marked'
 import { z } from 'zod'
 import type { WizardSummary } from '#lib/decisionWizard/session.ts'
+import { hash } from '#lib/outbox/files.ts'
 import slugify from '#lib/string/slugify.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
 import { formatTrackingValue, primaryTrackingColumn, trackingSeries } from '#lib/tracking/values.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
+import type DecisionDocument from '#shared/models/Decision/mod.ts'
 import GoalDocument, {
   activeGoalsDir,
   endedGoalsDir,
@@ -39,7 +41,12 @@ export interface FutureDirs {
   /** The notebook's root; file links are written relative to it */
   root: string
   goalsDir: string
+  timeDir: string
+  stateDir: string
+  trashDir: string
 }
+
+export const decisionRevision = (doc: DecisionDocument) => hash(JSON.stringify([doc.yaml, doc.markdown]))
 
 /** The live notebook, as far as this screen reads it */
 export type FutureNotebook = Pick<MarkdownStore, 'goals' | 'decisions' | 'ideas' | 'streaks'>
@@ -65,7 +72,7 @@ const markdown = new Marked({
   },
 })
 
-const YmdSchema = z
+export const YmdSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Write the date as YYYY-MM-DD.')
   .refine((value) => {
@@ -143,6 +150,7 @@ interface Tied {
   decisions: Array<{
     rel: Set<string>
     state: 'inForce' | 'pending' | 'decided'
+    revision?: string
     target: string | null
     tie: FutureDecisionTie
   }>
@@ -195,6 +203,7 @@ export class FutureStore {
         .map(({ doc, path: file }) => ({
           rel: tiedTo(doc.rel),
           state: doc.inForce ? ('inForce' as const) : doc.isPending ? ('pending' as const) : ('decided' as const),
+          revision: doc.isPending ? decisionRevision(doc) : undefined,
           target: !doc.target ? null : 'plainDate' in doc.target ? doc.target.plainDate.ymd : doc.target.ymd,
           tie: {
             name: baseName(file),
@@ -274,6 +283,7 @@ export class FutureStore {
         .map(
           (decision): FutureDecision => ({
             ...decision.tie,
+            revision: decision.revision,
             state: decision.state === 'pending' ? 'open' : decision.state,
             target: decision.target,
             goals: active
@@ -332,6 +342,7 @@ export class FutureStore {
       today: today.ymd,
       decision: {
         ...mine.tie,
+        revision: mine.revision,
         state: mine.state === 'pending' ? 'open' : mine.state,
         target: mine.target,
         goals: active

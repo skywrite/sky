@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-12-01
+updated: 2026-12-12
 ---
 
 # The decision wizard
@@ -174,8 +174,17 @@ When the call is saved the run ends, so the plan and the answers are kept beside
 - The page holds back what the wizard holds back.
   Sky's odds show only beside the person's own, and Sky's pick is said only once the wizard has shown it.
 - The wordings Sky gave that are wider than the one kept show as the bigger questions the decision sits under.
-- The call is not made on this page. The wizard has the person answer before it shows Sky's answer, and a
-  "choose this" button here would skip that, so the page sends them back into the wizard.
+- Continue deciding resumes the wizard, which asks for the person's answer before showing Sky's pick.
+  Mark as decided records a choice already made elsewhere.
+  It edits the current Markdown, preserving handwritten changes and the wizard's analysis.
+  A saved wizard answer can differ from that call, so `recordedSeparately` labels it as an earlier leaning.
+
+Day Review can suggest calls for open decisions from the last 14 days of journal entries, meetings, messages
+and saved chats.
+Only the person's turns count as chat evidence.
+Suggestions live in local state until the person confirms or edits one.
+Confirmation checks the quote against the source again and the decision against the version reviewed.
+Still deciding suppresses suggestions based on the same or earlier days.
 
 ## Notes
 

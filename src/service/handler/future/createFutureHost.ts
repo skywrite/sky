@@ -8,8 +8,10 @@ import type * as ConfigModule from '#shared/config.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { defaultTrashDir } from '../attachments/keep.ts'
 import { chatSourceLinks } from '../chat/sourceLinks.ts'
 import { createDecisionCommands } from './decisionCommands.ts'
+import { DecisionReview } from './decisionReview.ts'
 import type { FutureRoutesOptions } from './mod.ts'
 import { FutureStore } from './store.ts'
 import { DecisionWizard } from './wizard.ts'
@@ -56,10 +58,18 @@ export function createFutureHost(
       if (chat) await addRel(path.join(config.DIR_BASE, chat), `decisions/${name}`)
     },
   })
-  return {
-    store: new FutureStore({ root: config.DIR_BASE, goalsDir: config.DIR_GOALS }, notebook, tracking, today, () =>
-      wizard.list(),
-    ),
-    wizard,
-  }
+  const store = new FutureStore(
+    {
+      root: config.DIR_BASE,
+      goalsDir: config.DIR_GOALS,
+      timeDir,
+      stateDir: config.DIR_STATE,
+      trashDir: defaultTrashDir(config.DIR_USER_DATA),
+    },
+    notebook,
+    tracking,
+    today,
+    () => wizard.list(),
+  )
+  return { store, wizard, review: new DecisionReview(store) }
 }
