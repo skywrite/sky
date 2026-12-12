@@ -7,11 +7,12 @@ updated: 2026-12-12
 
 **An open-source personal AI assistant with a memory you own.**
 
-Get your to-dos, ideas, and half-finished thoughts out of your head and into a notebook on your Mac.
+Get your to-dos, ideas, and half-finished thoughts out of your head and into a Markdown notebook on your Mac.
 Sky draws on your notes, conversations, and the data you track to help you decide what to do next.
 
 [Get started](#getting-started) · [Needs response](#see-who-needs-a-reply) · [Scheduling](#schedule-across-time-zones) ·
-[Today](#plan-your-day) · [Decisions](#think-through-a-hard-decision) · [Projects](#hand-off-part-of-a-project)<br>
+[Today](#plan-your-day) · [Personal CRM](#a-personal-crm-in-markdown) · [Places](#remember-where-you-met)<br>
+[Decisions](#think-through-a-hard-decision) · [Projects](#hand-off-part-of-a-project) ·
 [Sky Made](#find-what-sky-made-for-you) · [Podcasts](#turn-your-week-into-a-podcast) ·
 [Tracking](#find-patterns-in-your-own-data) ·
 [Journal](#journal-with-a-little-help) · [Weekly review](#see-where-the-week-went) · [Privacy](PRIVACY.md)
@@ -94,6 +95,72 @@ Start a chat from any task and its notes and links come along.
   <source media="(max-width: 640px)" srcset="docs/screenshots/today-mobile.png">
   <img src="docs/screenshots/today.png"
        alt="Today puts two priorities above a day that includes a cover review, a workshop reply, and booking a campsite.">
+</picture>
+
+## A personal CRM in Markdown
+
+Open Jane’s profile before your next call.
+See where you met, why she caps workshops at twelve, and the email where she offered to handle signups.
+
+Scan a **business card** or paste a **LinkedIn** profile URL.
+Review the details, add a note, and link the person to their organization.
+Sky saves each profile as a Markdown file you can open in any editor.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/people-mobile.png">
+  <img src="docs/screenshots/people.png"
+       alt="Jane’s profile connects her business card and role at Juniper Library with past meetings and email.">
+</picture>
+
+<details>
+<summary>See how to add someone from a business card or LinkedIn</summary>
+
+Take a photo of one or both sides of the card.
+Sky reads the contact details and lets you keep the photo with the profile.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/card-mobile.png">
+  <img src="docs/screenshots/card.png" width="660"
+       alt="Jane’s business card is ready to scan. The option to attach the photo to her profile is checked.">
+</picture>
+
+Met online?
+Sky can read a LinkedIn profile using your browser sign-in.
+You can also start from X or Instagram, or just save the link.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/linkedin-mobile.png">
+  <img src="docs/screenshots/linkedin.png" width="660"
+       alt="The LinkedIn import screen offers to read a profile for review or save the link alone.">
+</picture>
+
+</details>
+
+<details>
+<summary>See who you know at an organization</summary>
+
+Open **Juniper Library** to see who handles registration, who can unlock the room, and what each person confirmed.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/organization-mobile.png">
+  <img src="docs/screenshots/organization.png"
+       alt="Juniper Library’s profile shows Jane and Sam, their roles, and recent messages about the workshop.">
+</picture>
+
+</details>
+
+## Remember where you met
+
+*“What was that quiet Italian restaurant where we took Jane after the workshop?”*
+
+In **Places**, save the table to ask for and the dish you’d order again.
+Each place has its own Markdown file.
+Link a meeting to the restaurant and Sky shows the people and organizations connected to that visit.
+
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/screenshots/places-mobile.png">
+  <img src="docs/screenshots/places.png"
+       alt="Paper Finch has a quiet table for six by the lemon tree. Its page links to Jane, the library, and two visits.">
 </picture>
 
 ## Think through a hard decision
@@ -216,7 +283,7 @@ Sky turns daily summaries into a weekly review, measures progress against your g
 
 ## More ways to use Sky
 
-- **People and meetings** — Link notes to people, import a meeting transcript, and ask “What did I promise Maya?”
+- **Meetings** — Import a transcript and ask “What did I promise Maya?”
 - **Voice** — Think out loud while Sky looks up details in your notebook.
 - **Automations** — Set up recurring reminders or have Sky prepare a weekly project report.
 
