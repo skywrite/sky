@@ -14,11 +14,13 @@
 import { Button, SegmentedControl, Select, useMantineColorScheme } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
+import type { NotebookAgent } from '#lib/agents/types.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
 import type { ToolAssignments } from '#universal/ai/toolAssignments.ts'
 import type { AboutBuild } from '../../../service/handler/settings/build.ts'
+import { portrait } from '../agents/pictures.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
@@ -511,17 +513,20 @@ function AdvancedPane({ data }: { data: SettingsData }) {
 // ── The page ────────────────────────────────────────────────────────
 
 export function SettingsMain({
+  agent,
   section,
   path,
   navigate,
   back,
 }: {
+  agent?: NotebookAgent
   section: SettingsSection
   path: string
   navigate: (to: string, replace?: boolean) => void
   back: { label: string; onClick: () => void }
 }) {
   const { data, note, change, reload } = useSettings(section)
+  const photo = section === 'about-me' && portrait(agent)
   useEffect(() => {
     if (section !== 'speech') return
     const refresh = () => void reload()
@@ -576,6 +581,11 @@ export function SettingsMain({
           <div className="sky-set-heading">
             <h1>{extension ?? heading.label}</h1>
             {!extension && heading.description && <p>{heading.description}</p>}
+            {photo && (
+              <Button component="a" href={photo.src} download={photo.download}>
+                Download photo
+              </Button>
+            )}
           </div>
           {note && section !== 'about' && <div className="sky-condensed">— {note} —</div>}
           {section === 'speech' ? (

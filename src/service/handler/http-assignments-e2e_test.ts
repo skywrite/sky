@@ -20,7 +20,7 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
+import { launchSharedBrowser, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
 
 const today = '2026-01-12'
 const now = today + ' 09:00'
@@ -834,6 +834,66 @@ test('agent chat, private drafting and the independent check can cite a shared t
   }
 })
 
+test(
+  {
+    name: 'A later chat reply leaves the latest private image available to open and download',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, store, close } = await fixture()
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      await store.initialize()
+      const title = 'Paper Boat'
+      const id = await assets.reserveImage(store.contentRoot, title, now)
+      await writeFile(await assets.imagePath(store.contentRoot, id), Buffer.from(PNG_1X1_BASE64, 'base64'))
+      const requestId = randomUUID()
+      await mkdir(store.stateDir, { recursive: true })
+      await writeFile(
+        path.join(store.stateDir, 'agent-chat.json'),
+        JSON.stringify([
+          {
+            digest: 'first',
+            turn: { requestId, at: now, text: 'Draw a boat', reply: 'Here it is.', image: { title, status: 'ready' } },
+            image: { id, prompt: 'A paper boat.' },
+          },
+          { digest: 'second', turn: { requestId: randomUUID(), at: now, text: 'Thanks', reply: 'You’re welcome.' } },
+        ]),
+      )
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas')
+      const main = page.locator('.sky-agents')
+      const inline = await main.getByRole('link', { name: 'Download PNG' }).getAttribute('href')
+      await main.getByRole('button', { name: 'Latest image' }).click()
+      const dialog = page.getByRole('dialog', { name: title })
+      const downloading = page.waitForEvent('download')
+      await dialog.getByRole('link', { name: 'Download PNG' }).click()
+      const download = await downloading
+      assert({
+        given: 'a conversation reopened after another message',
+        should: 'offer the original PNG from the guest without overflowing the phone layout',
+        actual: [
+          inline,
+          download.suggestedFilename(),
+          (await readFile(await download.path())).toString('base64'),
+          await main.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ],
+        expected: [chat + '/' + requestId + '/image', 'Paper-Boat.png', PNG_1X1_BASE64, true],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
+
 test('a request for an image renders once and returns only the agent’s private PNG', async () => {
   const { say, history, store, owner, guest, close } = await fixture()
   const png = Buffer.from(
@@ -848,7 +908,11 @@ test('a request for an image renders once and returns only the agent’s private
     sources: [],
     due: '',
   }
-  const { select } = simulatedModel(shot, { ...shot, intent: 'edit-image', imagePrompt: 'Make it red' })
+  const { select } = simulatedModel(
+    shot,
+    { ...shot, intent: 'edit-image', imagePrompt: 'Make it red' },
+    ...Array(20).fill(conversation[0]),
+  )
   const tasks: assets.ImageTask[] = []
   const base = assets.imageJob(randomUUID())
   const job = spyOn(assets, 'imageJob').mockImplementation(() => ({
@@ -889,6 +953,15 @@ test('a request for an image renders once and returns only the agent’s private
         other.status,
       ],
       expected: [200, 200, 200, 2, true, true, ['ready', 'ready'], 0, false, 200, 'image/png', true, 404, 404],
+    })
+    for (let i = 0; i < 20; i++) await say(message('Another idea ' + i + '?'))
+    const next = await history()
+    const legacy = await guest.request('http://localhost/agents/_api/_self/chat')
+    assert({
+      given: 'another full page of messages after an edit',
+      should: 'offer the latest render without extra turns, new jobs or changing older clients’ strict reports',
+      actual: [next.turns.length, next.latestImage, tasks.length, 'latestImage' in (await legacy.json())],
+      expected: [20, { requestId: report.turns[1].requestId, title: shot.title }, 2, false],
     })
     await writeFile(await assets.imagePath(store.contentRoot, tasks[0].id), '<script>alert(1)</script>')
     assert({

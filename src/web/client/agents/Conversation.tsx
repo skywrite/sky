@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'rea
 import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
 import { ComposerEditor, type ComposerEditorHandle } from '../chat/composerEditor.tsx'
 import { useComposerRoom } from '../chat/useComposerRoom.ts'
+import { chatPicture } from './pictures.ts'
 import './Conversation.css'
 
 interface Props {
@@ -33,7 +34,7 @@ function ChatPicture({ agent, turn, onLoad }: { agent: string; turn: AgentChat['
         image.
       </p>
     )
-  const url = '/agents/_api/' + encodeURIComponent(agent) + '/chat/' + encodeURIComponent(turn.requestId) + '/image'
+  const { src, download } = chatPicture(agent, turn.requestId, image.title)
   if (failed)
     return (
       <p role="alert">
@@ -43,12 +44,12 @@ function ChatPicture({ agent, turn, onLoad }: { agent: string; turn: AgentChat['
     )
   return (
     <figure className="sky-agent-picture">
-      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + image.title}>
-        <img src={url} alt={image.title} onError={() => setFailed(true)} onLoad={onLoad} />
+      <a href={src} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + image.title}>
+        <img src={src} alt={image.title} onError={() => setFailed(true)} onLoad={onLoad} />
       </a>
       <figcaption>
         <span>{image.title}</span>
-        <a href={url} download={image.title.replace(/[^a-zA-Z0-9-]+/g, '-') + '.png'}>
+        <a href={src} download={download}>
           Download PNG
         </a>
       </figcaption>

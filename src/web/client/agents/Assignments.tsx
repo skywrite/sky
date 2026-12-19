@@ -10,6 +10,8 @@ import type {
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { Conversation } from './Conversation.tsx'
+import { ImagePreview } from './ImagePreview.tsx'
+import { chatPicture } from './pictures.ts'
 import { request } from './request.ts'
 import './Assignments.css'
 
@@ -276,7 +278,14 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     }
   }
   const disabled = busy || !ready || !!loadError
-  return (
+  const attention = (view === 'Chat' ? chat : report)?.items.filter((item) =>
+    ['review', 'waiting', 'failed'].includes(item.status),
+  ).length
+  const lastPicture = chat?.turns.findLast((turn) => turn.image?.status === 'ready')
+  const image = lastPicture?.image
+    ? { requestId: lastPicture.requestId, title: lastPicture.image.title }
+    : chat?.latestImage
+  const content = (
     <section
       className="sky-assignments"
       aria-label={view + ' with ' + agent.name}
@@ -340,5 +349,31 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
         ))}
       {error && <div role="alert">{error}</div>}
     </section>
+  )
+  return (
+    <>
+      <nav className="sky-agent-tabs" aria-label={agent.name}>
+        {(['Chat', 'Work', 'Profile'] as const).map((tab) => (
+          <button
+            key={tab}
+            aria-label={tab}
+            aria-pressed={tab === view}
+            onClick={() => navigate(route + (tab === 'Chat' ? '' : '?tab=' + tab.toLowerCase()))}
+          >
+            {tab}
+            {tab === 'Work' && attention ? <span title="Need your attention"> · {attention}</span> : null}
+          </button>
+        ))}
+        {ready && view === 'Chat' && image && (
+          <ImagePreview
+            className="sky-agent-latest-image"
+            picture={chatPicture(agent.key, image.requestId, image.title)}
+          >
+            Latest image
+          </ImagePreview>
+        )}
+      </nav>
+      {content}
+    </>
   )
 }

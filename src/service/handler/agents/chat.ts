@@ -51,13 +51,19 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     return data ? z.array(Entry).parse(JSON.parse(data)) : []
   }
 
-  async function report(agent: string, before?: string): Promise<AgentChat> {
+  async function report(agent: string, before?: string, includeLatestImage = false): Promise<AgentChat> {
     const entries = await load()
     const turns = completed(entries)
     const latest = turns.findLast((turn) => turn.workId)?.workId
     const current = page(turns, before)
+    // A picture can be older than the newest 20 turns. Check at most one additional file,
+    // without bringing its conversation or private render prompt into the report.
+    const olderImage =
+      includeLatestImage && !before && current.before && !current.turns.some((turn) => turn.image)
+        ? turns.findLast((turn) => turn.image)
+        : undefined
     await Promise.all(
-      current.turns.map(async (turn) => {
+      (olderImage ? [...current.turns, olderImage] : current.turns).map(async (turn) => {
         if (!turn.image) return
         const id = entries.find((entry) => entry.turn === turn)?.image?.id
         turn.image.status = id
@@ -66,7 +72,13 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       }),
     )
     // Removing an old project must not make the conversation inaccessible.
-    return { ...(await work.report(agent, latest, true)), ...current }
+    return {
+      ...(await work.report(agent, latest, true)),
+      ...current,
+      ...(olderImage?.image?.status === 'ready' && {
+        latestImage: { requestId: olderImage.requestId, title: olderImage.image.title },
+      }),
+    }
   }
 
   async function prepare(input: AgentMessage, entries: Entry[], digest: string): Promise<Entry> {

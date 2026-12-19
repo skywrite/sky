@@ -71,5 +71,6 @@ export type AgentTurn = z.infer<typeof AgentTurn>
 export const AgentChat = AssignmentReport.extend({
   turns: z.array(AgentTurn).max(20),
   before: z.uuid().optional(),
+  latestImage: z.strictObject({ requestId: z.uuid(), title: AgentTurn.shape.image.unwrap().shape.title }).optional(),
 })
 export type AgentChat = z.infer<typeof AgentChat>

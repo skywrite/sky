@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
@@ -193,6 +193,19 @@ test(
         })
       }
       const mobileProfile = await checkPortrait()
+      await main.getByRole('button', { name: 'View and download Atlas’s photo' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Atlas’s photo' })
+      const downloading = page.waitForEvent('download')
+      await dialog.getByRole('link', { name: 'Download PNG' }).click()
+      const photo = await downloading
+      assert({
+        given: 'a portrait opened from a phone-sized agent header',
+        should: 'download the original registered PNG with a readable name',
+        actual: [photo.suggestedFilename(), (await readFile(await photo.path())).toString('base64')],
+        expected: ['Atlas-portrait.png', PNG_1X1_BASE64],
+      })
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
       assert({
         given: 'back, forward and a narrow direct reload',
         should: 'retain the profile and the correct browser title',
@@ -300,6 +313,12 @@ test(
       })
       await profile.click()
       await page.waitForFunction(() => document.title === 'sky · About me')
+      assert({
+        given: 'an agent viewing its own profile',
+        should: 'offer the local photo without accessing a host registration',
+        actual: await page.getByRole('link', { name: 'Download photo' }).getAttribute('href'),
+        expected: '/agents/_api/_self/portrait?v=' + agents.identity()?.portraitVersion,
+      })
       await side.locator('.sky-agent-clock').click()
       await page.waitForFunction(() => document.title === 'sky · Clock')
       await page.goBack()

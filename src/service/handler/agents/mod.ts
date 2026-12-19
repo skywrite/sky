@@ -62,7 +62,9 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     const agent = agentKey(identity.name)
     if (!input && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [], turns: [] })
     const chat = guestChat(projects)
-    const report = input ? await chat.send(agent, input) : await chat.report(agent, cursor.data)
+    const report = input
+      ? await chat.send(agent, input)
+      : await chat.report(agent, cursor.data, c.req.query('latestImage') === '1')
     return c.json(AgentChat.parse(report))
   })
   app.get('/:key/chat/:id/image', async (c) => {

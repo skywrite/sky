@@ -48,7 +48,9 @@
 }
 .sky-agent-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 28px;
+  row-gap: 0;
   border-bottom: 1px solid var(--sky-border-soft);
 }
 .sky-agent-tabs button {
@@ -64,6 +66,11 @@
 .sky-agent-tabs button:hover,
 .sky-agent-tabs button[aria-pressed='true'] {
   color: var(--sky-accent);
+}
+.sky-agent-tabs .sky-agent-latest-image {
+  margin-left: auto;
+  color: var(--sky-accent);
+  font-size: 16px;
 }
 .sky-agent-tabs button[aria-pressed='true'] {
   border-color: currentColor;
@@ -82,7 +89,7 @@
   flex: none;
   margin: 0;
 }
-.sky-agent-title > button {
+.sky-agent-title > button:not(.sky-agent-photo) {
   margin-left: auto;
 }
 .sky-agent-title p,
@@ -189,6 +196,9 @@
 .sky-agent-info p:last-child {
   font-size: 15px;
 }
+.sky-agent-info a[download] {
+  margin-top: 10px;
+}
 .sky-agent-brief {
   margin-top: 36px;
   max-width: 780px;
@@ -254,6 +264,9 @@
   }
 }
 @media (max-width: 620px) {
+  .sky-agent-tabs {
+    column-gap: 15px;
+  }
   .sky-agents {
     padding-inline: 18px;
   }

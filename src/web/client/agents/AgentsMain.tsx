@@ -9,6 +9,7 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
 import { NewAgent } from './NewAgent.tsx'
+import { portrait } from './pictures.ts'
 import { request } from './request.ts'
 import { SharedModels } from './SharedModels.tsx'
 import './AgentsMain.css'
@@ -47,6 +48,7 @@ function Profile({
   navigate: (path: string) => void
 }) {
   const [confirm, ask] = useState(false)
+  const photo = portrait(a)
   const ready = a.status === 'running' || a.status === 'degraded'
   const url = 'http://127.0.0.1:' + a.port + '/'
   const params = new URLSearchParams(location.search)
@@ -55,7 +57,7 @@ function Profile({
   return (
     <>
       <header className="sky-agent-title">
-        <AgentPortrait agent={a} size={76} />
+        <AgentPortrait agent={a} size={76} preview />
         <div>
           <h1>{a.name}</h1>
           <div className="sky-agent-role">
@@ -85,17 +87,6 @@ function Profile({
           )}
         </div>
       </header>
-      <nav className="sky-agent-tabs" aria-label={a.name}>
-        {(['Chat', 'Work', 'Profile'] as const).map((tab) => (
-          <button
-            key={tab}
-            aria-pressed={tab === view}
-            onClick={() => navigate('/agents/' + a.key + (tab === 'Chat' ? '' : '?tab=' + tab.toLowerCase()))}
-          >
-            {tab}
-          </button>
-        ))}
-      </nav>
       <Assignments
         agent={a}
         ready={ready}
@@ -121,6 +112,11 @@ function Profile({
           pending(a) && <p>You can leave this page and return to check progress.</p>
         )}
         <p>Time zone · {a.timezone}</p>
+        {photo && (
+          <Button component="a" href={photo.src} download={photo.download}>
+            Download photo
+          </Button>
+        )}
       </section>
       {view === 'Profile' && <SharedModels key={a.key} agent={a} />}
       {view === 'Profile' && <AgentCollections agent={a.key} navigate={navigate} />}

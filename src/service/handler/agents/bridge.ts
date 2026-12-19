@@ -37,7 +37,9 @@ export async function agentRequest(host: AgentsHost, key: string, input?: Assign
 }
 
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
-  return exchange(host, key, 'chat', AgentChat, input, before ? '?before=' + encodeURIComponent(before) : '')
+  // Older hosts validate a strict report. Only request the extra image reference on the live page.
+  const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'
+  return exchange(host, key, 'chat', AgentChat, input, query)
 }
 
 /** Only the owner initiates requests. Neither caller can provide a URL, headers or a callback. */

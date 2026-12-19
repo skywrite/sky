@@ -1,0 +1,11 @@
+.sky-agent-image-preview {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+}
+.sky-agent-image-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 65dvh;
+  border-radius: var(--sky-card-radius);
+}

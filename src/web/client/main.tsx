@@ -903,6 +903,7 @@ function Canvas() {
           <SettingsHome navigate={navigate} />
         ) : settingsSection ? (
           <SettingsMain
+            agent={agent}
             section={settingsSection}
             path={path}
             navigate={navigate}
