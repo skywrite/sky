@@ -5,7 +5,7 @@ import { portrait } from './pictures.ts'
 import './AgentPortrait.css'
 
 interface Props {
-  agent?: Pick<AgentSummary, 'name' | 'key' | 'portraitVersion'>
+  agent?: Pick<AgentSummary, 'name' | 'key' | 'portraitVersion' | 'portraitPending'>
   name?: string
   size?: number
   preview?: boolean
@@ -13,8 +13,15 @@ interface Props {
 
 export function AgentPortrait({ agent, name, size = 54, preview }: Props) {
   const photo = portrait(agent)
+  const generating = agent?.portraitPending && !photo
   const avatar = (
-    <span className="sky-agent-portrait" role="img" aria-label="AI agent" style={{ width: size }}>
+    <span
+      className="sky-agent-portrait"
+      role="img"
+      aria-label={generating ? 'Generating ' + agent.name + '’s profile photo' : 'AI agent'}
+      aria-busy={generating}
+      style={{ width: size }}
+    >
       <Avatar
         component="span"
         size="100%"

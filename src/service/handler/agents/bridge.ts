@@ -52,6 +52,7 @@ async function exchange<T extends AssignmentReport>(
   query: string,
 ) {
   const port = await host.assignmentPort(key)
+  if (channel === 'chat') await host.inference?.prepareChat(key, !!input)
   const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/' + channel
   const options = { redirect: 'error', signal: AbortSignal.timeout(15000) } as const
   try {

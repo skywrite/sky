@@ -12,6 +12,7 @@ import { launchSharedBrowser, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers
 function fixture() {
   const rows: AgentSummary[] = []
   const agents: AgentsHost = {
+    prepare: async () => {},
     requireOwner: () => {},
     identity: () => undefined,
     assignmentPort: async () => {
@@ -357,6 +358,7 @@ test('Only the owner can change shared model access for an agent', async () => {
   const seen: unknown[] = []
   agents.inference = {
     start: () => () => {},
+    prepareChat: async () => {},
     async settings(key, update) {
       if (update) seen.push({ key, ...update })
       return { ...grant, connected: true, usage: { day: '2026-01-01', requests: 0, images: 0, models: {} } }

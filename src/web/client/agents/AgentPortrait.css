@@ -24,6 +24,36 @@
   font-size: 34cqw;
   font-weight: 600;
 }
+.sky-agent-portrait[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: max(2px, 3cqw);
+  pointer-events: none;
+  background: conic-gradient(
+    transparent 18%,
+    var(--sky-accent) 54%,
+    transparent 58%,
+    var(--sky-accent) 88%,
+    transparent
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: sky-portrait-spin 2.4s linear infinite;
+}
+@keyframes sky-portrait-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-agent-portrait[aria-busy='true']::after {
+    animation: none;
+  }
+}
 .sky-agent-portrait-badge {
   position: absolute;
   left: 50%;

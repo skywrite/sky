@@ -63,6 +63,7 @@ function Profile({
           <div className="sky-agent-role">
             {a.role}
             <State agent={a} />
+            {a.portraitPending && <span role="status">Creating photo…</span>}
           </div>
         </div>
         <div className="sky-agent-buttons">
@@ -112,6 +113,18 @@ function Profile({
           pending(a) && <p>You can leave this page and return to check progress.</p>
         )}
         <p>Time zone · {a.timezone}</p>
+        {ready && a.browserSetup === 'installing' && <p role="status">Chat is available while Chromium installs.</p>}
+        {ready && a.browserSetup === 'failed' && (
+          <p role="alert">
+            Chromium setup didn’t finish for {a.name}. Chat is still available. Stop and start the agent to retry
+            browser setup.
+          </p>
+        )}
+        {ready && !photo && a.portraitRequested && !a.portraitPending && (
+          <p role="alert">
+            Sky couldn’t generate the profile photo. Check your image provider settings. The agent is using an initial.
+          </p>
+        )}
         {photo && (
           <Button component="a" href={photo.src} download={photo.download}>
             Download photo
@@ -134,6 +147,7 @@ function Profile({
         </p>
         {(
           [
+            ...(a.outcome ? [['Ownership', a.outcome] as const] : []),
             ['Responsibilities', a.responsibilities],
             ['Success criteria', a.success],
             ['Personality', a.personality],
@@ -186,7 +200,8 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
         if (controller.signal.aborted) return
         setReport(next)
         setLoadError('')
-        if (next.agents.some(pending)) interval = 2000
+        if (next.agents.some(pending)) interval = 750
+        else if (next.agents.some((a) => a.portraitPending)) interval = 1500
       } catch (error) {
         if (controller.signal.aborted) return
         setLoadError(error instanceof Error ? error.message : 'Could not load agents.')

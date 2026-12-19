@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
@@ -59,7 +60,7 @@ type Config = { DIR_SKY_LOCAL: string; agentRoots: (key: string) => Roots }
 export function createAgentInference(host: AgentsHost, config: Config, hold: () => () => void) {
   const directory = join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
   const channels = new Map<string, Awaited<ReturnType<typeof connect>>>()
-  const connecting = new Set<string>()
+  const connecting = new Map<string, Promise<void>>()
   let stopped = false
   async function account(key: string) {
     if (host.identity() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key))
@@ -71,9 +72,7 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
     if (record?.key !== key) throw new AgentError('Unknown agent. Refresh your list of agents.')
     return ledger(roots.DIR_SKY_LOCAL)
   }
-  async function reconcile(key: string) {
-    if (stopped || connecting.has(key)) return
-    connecting.add(key)
+  async function open(key: string) {
     try {
       const usage = await account(key)
       if (!(await usage.access()).enabled) {
@@ -92,9 +91,15 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
     } catch {
       // The VM may be stopped, starting or mid-upgrade. Retry when it is ready.
       channels.get(key)?.stop()
-    } finally {
-      connecting.delete(key)
     }
+  }
+  function reconcile(key: string) {
+    if (stopped) return
+    const pending = connecting.get(key)
+    if (pending) return pending
+    const connection = open(key).finally(() => connecting.delete(key))
+    connecting.set(key, connection)
+    return connection
   }
   async function scan() {
     if (stopped) return
@@ -109,6 +114,15 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
     for (const entry of registered) void reconcile(entry.name)
   }
   return {
+    // The first chat may open before the next scan. Start connecting on read and
+    // wait briefly for the guest socket on send, only for an authorized channel.
+    async prepareChat(key: string, sending: boolean) {
+      if (channels.get(key)?.ready()) return
+      const pending = reconcile(key)
+      if (!sending) return
+      await pending
+      for (let i = 0; i < 100 && channels.has(key) && !channels.get(key)?.ready(); i++) await delay(25)
+    },
     async settings(key: string, update?: z.infer<typeof Access>) {
       const usage = await account(key)
       if (update) {

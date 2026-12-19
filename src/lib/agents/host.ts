@@ -8,6 +8,8 @@ import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { browserMode, taskStatus } from './background.ts'
+import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
 import {
@@ -27,12 +29,14 @@ import {
   selfKey,
   type AgentAction,
   type AgentBrief,
+  type AgentSetup,
   type AgentsReport,
   type AgentSummary,
   type NotebookAgent,
 } from './types.ts'
 
 export const agentBrief = z.strictObject({
+  outcome: z.string().trim().min(1).max(1000).optional(),
   name: z.string().trim().min(1).max(40).regex(agentName),
   role: z
     .string()
@@ -46,6 +50,7 @@ export const agentBrief = z.strictObject({
 })
 const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const recordSchema = agentBrief.extend({
+  portraitRequested: z.boolean().optional(),
   key: z.string().regex(keyPattern),
   port: z.number().int().min(1024).max(65535),
   timezone: z.string(),
@@ -85,6 +90,7 @@ export function profile(brief: AgentBrief) {
     '',
     brief.name + ' · ' + brief.role,
     '',
+    ...(brief.outcome ? ['## Outcome', '', brief.outcome, '', '## Responsibilities', ''] : []),
     brief.responsibilities,
     '',
     '## Success criteria',
@@ -140,27 +146,46 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
     if (record.key !== key) throw new AgentError('The saved agent does not match its folder.')
     return record
   }
-  const start = async (record: RecordData, action: AgentAction) => {
+  const start = async (record: RecordData, action: AgentAction, portrait = false) => {
     const roots = config.agentRoots(record.key)
     const job = runtime.lifecycle(roots)
     const agent = { name: record.name, role: record.role }
-    const active = await job.start({ roots, port: record.port, timezone: record.timezone, action, agent })
+    const active = await job.start({
+      roots,
+      port: record.port,
+      timezone: record.timezone,
+      action,
+      agent,
+      ...(portrait && { portrait }),
+    })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
   }
-  async function summary(record: RecordData, binary: string | null): Promise<AgentSummary> {
+  async function summary(record: RecordData, binary: string | null, details = false): Promise<AgentSummary> {
     const roots = config.agentRoots(record.key)
     const version = portraitVersion(roots.DIR_SKY_LOCAL)
+    const job = await runtime.lifecycle(roots).status()
+    const extra: Pick<AgentSummary, 'portraitPending' | 'browserSetup'> = {}
+    if (details && record.portraitRequested && version === undefined) {
+      const photo = await taskStatus(roots, 'portrait')
+      if (photo === 'running' || (!photo && job?.status === 'running' && job.input.portrait))
+        extra.portraitPending = true
+    }
+    if (details) {
+      const browser = await browserMode(roots)
+      if (browser && browser !== 'ready')
+        extra.browserSetup = (await taskStatus(roots, 'browser')) === 'running' ? 'installing' : 'failed'
+    }
     let hasCredentialBindings = false
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
+      ...extra,
       ...(hasCredentialBindings && { hasCredentialBindings }),
       portraitVersion: version,
       status,
       message,
     })
     if (!binary) return result('failed', 'Install SmolVM on this machine to manage this agent.')
-    const job = await runtime.lifecycle(roots).status()
     if (job?.status === 'running') {
       return job.input.action === 'stop'
         ? result('stopping', 'Stopping the virtual machine')
@@ -197,6 +222,10 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   return {
     identity,
     requireOwner,
+    async prepare() {
+      requireOwner()
+      if (await runtime.findSmolvm()) await warmImage(config.DIR_SKY_LOCAL)
+    },
     async assignmentPort(key: string) {
       requireOwner()
       const record = await read(key)
@@ -225,7 +254,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
           .map(async ({ name }) => {
             try {
               const record = await read(name)
-              return record && (await summary(record, binary))
+              return record && (await summary(record, binary, true))
             } catch {
               problems.push('Could not load ' + name + '. Check its local agent.json and folder permissions.')
               return null
@@ -235,7 +264,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       const agents = rows.filter((a): a is AgentSummary => a !== null)
       return { agents, problems, available: !!binary, timezone: await timezone() }
     },
-    async create(input: AgentBrief) {
+    async create(input: AgentBrief, setup?: AgentSetup) {
       requireOwner()
       const brief = agentBrief.parse(input)
       const key = agentKey(brief.name)
@@ -256,13 +285,24 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
           if (occupied.some((name) => name.toLowerCase() === key))
             throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
         }
-        const record = { ...brief, key, port: await choosePort(), timezone: await timezone() }
+        const record = {
+          ...brief,
+          key,
+          port: await choosePort(),
+          timezone: await timezone(),
+          ...(setup?.portrait && { portraitRequested: true }),
+        }
         for (const dir of Object.values(roots)) await mkdir(dir, { mode: 0o700 })
         await mountPaths(roots)
         await mkdir(path.join(roots.DIR_BASE, 'me'), { mode: 0o700 })
         await writeFile(path.join(roots.DIR_BASE, 'me', 'about.md'), profile(brief), { flag: 'wx', mode: 0o600 })
+        if (setup?.models) {
+          // Seed the same host-only ledger Profile uses, before the new VM can connect.
+          const { ledger } = await import('./inference/manager.ts')
+          await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
+        }
         await writeJson(file(roots), record, 2)
-        await start(record, 'start')
+        await start(record, 'start', setup?.portrait)
         return { key }
       })
     },

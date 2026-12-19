@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Executed inside the agent's Ubuntu image. The identity step also receives the display name and role as JSON.
+# Executed inside Ubuntu. Only the identity step receives the agent's name and role.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export HOME=/home/sky
@@ -9,46 +9,76 @@ app="$HOME/sky-app"
 as_sky() {
   runuser -u sky -- env HOME="$HOME" PATH="$PATH" TZ="$TZ" "$@"
 }
-case "$1" in
-  system)
-    test -d "$HOME/Sky"
-    test -d "$HOME/Sky-Data"
-    if ! id sky >/dev/null 2>&1; then
-      uid=$(stat -c %u "$HOME/Sky")
-      if [ "$uid" = 0 ]; then
-        useradd --no-create-home --shell /bin/bash sky
-      else
-        useradd --no-create-home --non-unique --uid "$uid" --shell /bin/bash sky
-      fi
+create_user() {
+  mkdir -p "$HOME"
+  if ! id sky >/dev/null 2>&1; then
+    if [ "$1" = 0 ]; then
+      useradd --no-create-home --shell /bin/bash sky
+    else
+      useradd --no-create-home --non-unique --uid "$1" --shell /bin/bash sky
     fi
-    chown sky:sky "$HOME"
-    as_sky test -w "$HOME/Sky"
-    as_sky test -w "$HOME/Sky-Data"
-    apt-get -qq -o Acquire::Retries=3 update
-    apt-get -qy -o Acquire::Retries=3 install --no-install-recommends ca-certificates curl git unzip socat supervisor tzdata
+  fi
+  chown sky:sky "$HOME"
+}
+check_workspace() {
+  as_sky test -w "$HOME/Sky"
+  as_sky test -w "$HOME/Sky-Data"
+}
+tools() {
+  apt-get -qq -o Acquire::Retries=3 update
+  apt-get -qy -o Acquire::Retries=3 install --no-install-recommends ca-certificates curl git unzip socat supervisor tzdata
+}
+software() {
+  if [ ! -d "$app/.git" ]; then
+    as_sky git clone -q --single-branch --no-tags https://github.com/skywrite/sky.git "$app"
+  fi
+  cd "$app"
+  pin=$(cat .bun-version)
+  if [ "$(as_sky bun --version 2>/dev/null || true)" != "$pin" ]; then
+    case "$(uname -m)" in
+      aarch64) arch=aarch64 ;;
+      x86_64) arch=x64 ;;
+      *) echo "Unsupported Bun architecture" >&2; exit 1 ;;
+    esac
+    as_sky mkdir -p "$HOME/.bun/bin"
+    as_sky curl -fsSL --retry 3 "https://github.com/oven-sh/bun/releases/download/bun-v$pin/bun-linux-$arch.zip" -o /tmp/bun.zip
+    as_sky unzip -oqj /tmp/bun.zip "bun-linux-$arch/bun" -d "$HOME/.bun/bin"
+  fi
+  test "$(as_sky bun --version)" = "$pin"
+  (cd src && as_sky bun install --frozen-lockfile)
+  as_sky bun install --frozen-lockfile
+}
+workspace() {
+  check_workspace
+  cd "$app"
+  if [ ! -f "$HOME/.sky/config.jsonc" ]; then
+    as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
+  fi
+}
+case "$1" in
+  base)
+    # A disposable builder, before any notebook, settings, accounts or sessions exist.
+    create_user "$3"
+    tools
+    software
+    test ! -e "$HOME/.sky"
+    test ! -e "$HOME/Sky"
+    test ! -e "$HOME/Sky-Data"
+    # Flush the overlay before stopping the builder for pack create.
+    sync
+    ;;
+  workspace)
+    workspace
+    ;;
+  system)
+    # Resume an interrupted installation made before the shared image existed.
+    create_user "$(stat -c %u "$HOME/Sky")"
+    check_workspace
+    tools
     ;;
   sky)
-    if [ ! -d "$app/.git" ]; then
-      as_sky git clone -q https://github.com/skywrite/sky.git "$app"
-    fi
-    cd "$app"
-    pin=$(cat .bun-version)
-    if [ "$(as_sky bun --version 2>/dev/null || true)" != "$pin" ]; then
-      case "$(uname -m)" in
-        aarch64) arch=aarch64 ;;
-        x86_64) arch=x64 ;;
-        *) echo "Unsupported Bun architecture" >&2; exit 1 ;;
-      esac
-      as_sky mkdir -p "$HOME/.bun/bin"
-      as_sky curl -fsSL --retry 3 "https://github.com/oven-sh/bun/releases/download/bun-v$pin/bun-linux-$arch.zip" -o "$HOME/.bun/bun.zip"
-      as_sky unzip -oqj "$HOME/.bun/bun.zip" "bun-linux-$arch/bun" -d "$HOME/.bun/bin"
-    fi
-    test "$(as_sky bun --version)" = "$pin"
-    (cd src && as_sky bun install --frozen-lockfile)
-    as_sky bun install --frozen-lockfile
-    if [ ! -f "$HOME/.sky/config.jsonc" ]; then
-      as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
-    fi
+    software
+    workspace
     ;;
   identity)
     cd "$app/src"
@@ -60,6 +90,26 @@ case "$1" in
       if (current?.name !== name || current?.role !== role)
         setConfigValues([{ path: ["agent", "name"], value: name }, { path: ["agent", "role"], value: role }])
     ' "$3"
+    ;;
+  browser-cache)
+    # Only the clean builder can supply packages to other machines. Keep Playwright's
+    # exact set of signed Ubuntu packages, even on images that clean apt's usual cache.
+    cd "$app/src"
+    mkdir -p /tmp/debs/partial
+    echo 'Dir::Cache::archives "/tmp/debs/";' > /tmp/sky-apt.conf
+    APT_CONFIG=/tmp/sky-apt.conf bun node_modules/playwright/cli.js install-deps chromium
+    as_sky bun node_modules/playwright/cli.js install chromium
+    cd /tmp
+    tar -cf /tmp/browser.tar debs/*.deb -C "$HOME/.cache" ms-playwright
+    ;;
+  browser-local)
+    archive=/var/cache/sky-browser.tar
+    staging=$(mktemp -d)
+    trap 'rm -rf "$staging"; rm -f "$archive"' EXIT
+    tar -C "$staging" -xf "$archive" --wildcards 'debs/*.deb'
+    dpkg -i "$staging"/debs/*.deb
+    as_sky mkdir -p -m 700 "$HOME/.cache" "$HOME/.sky/browser/private-profile"
+    as_sky tar -C "$HOME/.cache" -xf "$archive" ms-playwright
     ;;
   browser)
     cd "$app/src"

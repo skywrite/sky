@@ -1,5 +1,6 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
@@ -10,6 +11,14 @@ import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage } from './bridge.ts'
 import { guestChat } from './chat.ts'
 
+const creation = agentBrief.extend({
+  setup: z
+    .strictObject({
+      portrait: z.boolean().optional(),
+      models: Access.omit({ enabled: true }).optional(),
+    })
+    .optional(),
+})
 export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutesOptions) {
   const app = new Hono()
   app.use(
@@ -28,6 +37,10 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     host.requireOwner()
     await next()
   }
+  app.post('/prepare', ownerOnly, async (c) => {
+    await host.prepare()
+    return c.json({ ok: true }, 202)
+  })
   app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
   app.on(['GET', 'POST'], '/:key/inference', async (c) => {
     if (host.identity() || !host.inference) return c.notFound()
@@ -118,10 +131,27 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     })
   })
   app.post('/', ownerOnly, async (c) => {
-    const parsed = agentBrief.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success)
-      return c.json({ message: 'Check the agent name and complete the role, success criteria and personality.' }, 400)
-    return c.json(await host.create(parsed.data), 202)
+    const parsed = creation.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) {
+      const setupError = parsed.error.issues.some((issue) => issue.path[0] === 'setup')
+      return c.json(
+        {
+          message: setupError
+            ? 'Check the photo option and model limits. Allow 1–10,000 requests and 0–100 images a day.'
+            : 'Check the agent name and complete the role, success criteria and personality.',
+        },
+        400,
+      )
+    }
+    const { setup, ...brief } = parsed.data
+    if (setup?.models && !host.inference)
+      return c.json(
+        {
+          message: 'Shared models are unavailable on this host. Choose separate connections or restart Sky and retry.',
+        },
+        409,
+      )
+    return c.json(await host.create(brief, setup), 202)
   })
   app.post('/:key/:action', ownerOnly, async (c) => {
     const { key, action } = c.req.param()

@@ -1,9 +1,16 @@
+import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { writeJson } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
+import { browserFile, installFile } from './background.ts'
+import { generatePortrait } from './generatePortrait.ts'
 import { createAgentsHost } from './host.ts'
+import * as channel from './inference/channel.ts'
+import { createAgentInference, ledger } from './inference/manager.ts'
 import provision from './provision.ts'
+import * as machines from './runtime.ts'
 import { guestPort, vmName, type MachineInfo, type Operation } from './runtime.ts'
 import { pressRelations } from './types.ts'
 
@@ -86,6 +93,84 @@ test('one private notebook per agent with a durable start and stop target', asyn
       ],
     })
   } finally {
+    await close()
+  }
+})
+
+test('creation separates permission grants and one-time portrait generation from the guest brief', async () => {
+  const { host, config, operations, close } = await fixture()
+  try {
+    const outcome = 'Have a verified draft for every launch.'
+    const models = { dailyRequests: 12, dailyImages: 1 }
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas', outcome }, { models, portrait: true })
+    await host.control(key, 'start')
+    const roots = config.agentRoots(key)
+    const about = await readFile(path.join(roots.DIR_BASE, 'me/about.md'), 'utf8')
+    const agent = (await host.list()).agents[0]
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    )
+    let prompt = ''
+    await generatePortrait(roots.DIR_SKY_LOCAL, agent!, async (input) => {
+      prompt = input.prompt
+      return [{ data: png, generated: png, generationPrompt: prompt }]
+    })
+    assert({
+      given: 'a registration with a private starting brief',
+      should: 'send only the name and role as portrait context and serve the registered image',
+      actual: [
+        prompt.endsWith(JSON.stringify({ name: 'Atlas', role: pressRelations.role })),
+        prompt.includes(outcome),
+        (await host.portrait(key))?.equals(png),
+      ],
+      expected: [true, false, true],
+    })
+    assert({
+      given: 'an explicit opt-in at creation and a later restart',
+      should: 'keep the instructions in the profile, store access on the host and only request one photo',
+      actual: [
+        about.includes(outcome),
+        about.includes('dailyRequests'),
+        agent?.outcome,
+        agent?.portraitRequested,
+        await ledger(roots.DIR_SKY_LOCAL).access(),
+        operations.map((op) => !!op.portrait),
+      ],
+      expected: [true, false, outcome, true, { ...models, enabled: true }, [true, false]],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('opening chat connects a shared model without waiting for the periodic scan', async () => {
+  const { host, config, close } = await fixture()
+  const binary = spyOn(machines, 'findSmolvm').mockResolvedValue('/mock/smolvm')
+  let ready = false
+  const connect = spyOn(channel, 'connect').mockImplementation(async (_bin, _roots, _usage, stop) => {
+    setTimeout(() => {
+      ready = true
+    }, 10)
+    return { ready: () => ready, stop }
+  })
+  try {
+    const separate = await host.create({ ...pressRelations, name: 'Studio' })
+    const shared = await host.create(pressRelations, { models: { dailyRequests: 10, dailyImages: 0 } })
+    const manager = createAgentInference({ ...host, assignmentPort: async () => 12345 }, config, () => () => {})
+    await manager.prepareChat(separate.key, true)
+    const calls = connect.mock.calls.length
+    await manager.prepareChat(shared.key, false)
+    await manager.prepareChat(shared.key, true)
+    assert({
+      given: 'a private agent and a shared agent receiving a message as soon as chat opens',
+      should: 'skip the private one and share a single ready connection between the read and first send',
+      actual: [calls, connect.mock.calls.length, ready, (await manager.settings(shared.key)).connected],
+      expected: [0, 1, true, true],
+    })
+  } finally {
+    binary.mockRestore()
+    connect.mockRestore()
     await close()
   }
 })
@@ -188,10 +273,10 @@ test('agent creation never adopts existing files or follows a linked folder', as
   }
 })
 
-test('provisioning limits mounts to the two folders, resumes interrupted installs and checks saved mappings', async () => {
+test('provisioning resumes the local image, opens chat before Chromium and checks saved mappings', async () => {
   const { host, runtime, operations, close } = await fixture()
   try {
-    await host.create({ ...pressRelations, name: 'Atlas' })
+    await host.create({ ...pressRelations, name: 'Atlas' }, { portrait: true })
     const op = operations[0]!
     const { DIR_BASE, DIR_USER_DATA } = op.roots
     const commands: string[][] = [],
@@ -219,23 +304,41 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
       install: async (step: string, _timezone: string, agent?: Operation['agent']) => {
         steps.push(step)
         if (step === 'identity' && agent) identities.push(agent)
-        if (step === 'browser' && interrupt) {
+        if (step === 'workspace' && interrupt) {
           interrupt = false
-          throw new Error('Download interrupted')
+          throw new Error('Setup interrupted')
         }
       },
     }
-    const runner = { ...runtime, machine: () => vm, health: async () => 'running' as const }
+    const runner = {
+      ...runtime,
+      machine: () => vm,
+      skyImage: async () => {
+        steps.push('cache')
+        return '/cache/sky.smolmachine'
+      },
+      health: async () => {
+        steps.push('healthy')
+        return 'running' as const
+      },
+      launch: async (task: string) => {
+        steps.push(task)
+        if (task === 'browser') throw new Error('Browser unavailable')
+      },
+    }
     const problem = await failure(() => provision(op, runner))
-    await provision(op, runner)
+    const retry = { ...op, portrait: false }
+    await provision(retry, runner)
     const updated = { ...op.agent, role: 'Research' }
-    await provision({ ...op, agent: updated }, runner)
+    await provision({ ...retry, agent: updated }, runner)
+    await writeJson(browserFile(op.roots), 'ready')
+    await provision(retry, runner)
     const create = commands[0]!
     shared_folders.push({ host: '/unexpected', guest: '/extra', mode: 'rw' })
     const unsafe = await failure(() => provision(op, runner))
     assert({
-      given: 'a failed download, retry, later start and an unexpected third share',
-      should: 'resume setup, refresh the identity without reinstalling Sky and refuse the altered machine',
+      given: 'an interrupted setup, failed background launch, later starts and an unexpected third share',
+      should: 'use one local image and photo, retry only unfinished setup and refuse the altered machine',
       actual: [
         problem.includes('interrupted'),
         steps,
@@ -245,18 +348,95 @@ test('provisioning limits mounts to the two folders, resumes interrupted install
         create.includes('--block-private'),
         create.includes('--no-workspace'),
         create.includes('--ssh-agent'),
+        create.includes('--image'),
+        create[create.indexOf('--from') + 1],
         unsafe.includes('folders have changed'),
       ],
       expected: [
         true,
-        ['system', 'sky', 'browser', 'browser', 'service', 'identity', 'identity'],
-        [op.agent, updated],
+        [
+          'portrait',
+          'cache',
+          'workspace',
+          'workspace',
+          'identity',
+          'service',
+          'healthy',
+          'browser',
+          'identity',
+          'healthy',
+          'browser',
+          'identity',
+          'healthy',
+        ],
+        [op.agent, updated, op.agent],
         ['create', 'start', 'exec'],
         [DIR_BASE + ':/home/sky/Sky:rw', DIR_USER_DATA + ':/home/sky/Sky-Data:rw'],
         true,
         true,
         false,
+        false,
+        '/cache/sky.smolmachine',
         true,
+      ],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('old install checkpoints keep the original disk and defer only missing browser work', async () => {
+  const { host, runtime, operations, close } = await fixture()
+  try {
+    const results: string[][] = []
+    for (const installed of [0, 1, 2, 3, 4]) {
+      await host.create({ ...pressRelations, name: 'Atlas ' + installed })
+      const op = operations.at(-1)!
+      const { roots, port } = op
+      await writeJson(installFile(roots), installed)
+      const steps: string[] = []
+      const vm = {
+        inspect: async () => ({
+          name: vmName,
+          state: 'running',
+          port_mappings: [{ host: port, guest: guestPort }],
+          shared_folders: [
+            { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
+            { host: roots.DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
+          ],
+        }),
+        command: async (args: string[]) => {
+          steps.push(args[0])
+          return ''
+        },
+        install: async (step: string) => {
+          steps.push(step)
+        },
+      }
+      const runner = {
+        ...runtime,
+        machine: () => vm,
+        skyImage: async () => {
+          throw new Error('Existing guest must not require the cache')
+        },
+        health: async () => 'running' as const,
+        launch: async (task: string) => {
+          steps.push(task)
+        },
+      }
+      await provision(op, runner)
+      results.push(steps)
+    }
+    assert({
+      given: 'each checkpoint saved by the previous installer',
+      should: 'keep completed work, including a previously installed browser and supervised service',
+      actual: results,
+      expected: [
+        ['system', 'sky', 'identity', 'service', 'exec', 'browser'],
+        ['sky', 'identity', 'service', 'exec', 'browser'],
+        ['identity', 'service', 'exec', 'browser'],
+        ['identity', 'service', 'exec'],
+        ['identity'],
       ],
     })
   } finally {

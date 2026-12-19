@@ -114,6 +114,15 @@ Approval never authorizes sending or publication. This runner has no delivery or
 
 ## Ownership and recovery
 
+The host keeps a reusable SmolVM pack and a separate Chromium archive under `~/.sky/agent-images/`.
+Each artifact has one detached builder, shared across concurrent requests and published only on success.
+Only a clean VM with no mounts or forwarded ports can build either artifact.
+Never use an existing agent as the template.
+Its disk can contain accounts, sign-ins, private settings and work, even with the notebook unmounted.
+The browser builder starts from the same pack and collects the matching Ubuntu packages and Playwright binaries.
+Each guest installs them offline and keeps its own browser profile.
+Stop and start an agent to retry incomplete browser setup without repeating a paid portrait request.
+
 The normalized name reserves [three directories](../../../../docs/nbfs.md#agent-directories) under a creation lock.
 Only the agent's notebook and data directories are mounted read/write at `/home/sky/Sky` and `/home/sky/Sky-Data`.
 The guest has public internet access with `--block-private` and no host SSH agent, browser profile or home directory.

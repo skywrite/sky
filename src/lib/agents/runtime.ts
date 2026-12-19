@@ -4,11 +4,11 @@ import * as path from 'node:path'
 import type { agentRoots } from '#config'
 import { getCommandPath, runCommand } from '#lib/sys/command.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
-import { portraitPath, readPortrait } from './portrait.ts'
 import type { AgentAction } from './types.ts'
 
 export type Roots = ReturnType<typeof agentRoots>
 export interface Operation {
+  portrait?: boolean
   action: AgentAction
   roots: Roots
   port: number
@@ -48,13 +48,13 @@ export const vmName = 'sky-agent'
 export const stateDir = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'vm')
 export const stageFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'stage.json')
 
-export function createArgs(port: number, [notebook, data]: string[]) {
+/** Image builders never get an agent's mounts, forwarded ports or identity. */
+export function machineArgs(pack?: string) {
   return [
     'create',
     '--name',
     vmName,
-    '--image',
-    'ubuntu:24.04',
+    ...(pack ? ['--from', pack] : ['--image', 'ubuntu:24.04']),
     '--cpus',
     '2',
     '--mem',
@@ -67,6 +67,12 @@ export function createArgs(port: number, [notebook, data]: string[]) {
     'virtio-net',
     '--block-private',
     '--no-workspace',
+  ]
+}
+
+export function createArgs(port: number, [notebook, data]: string[], pack: string) {
+  return [
+    ...machineArgs(pack),
     '--volume',
     notebook + ':/home/sky/Sky:rw',
     '--volume',
@@ -102,9 +108,9 @@ export function checkMachine(current: MachineInfo, port: number, mounts: string[
     throw new Error('The workspace folders have changed. Restore the original agent folders before starting.')
 }
 
-export function machine(binary: string, roots: Roots) {
-  const command = async (args: string[], timeout = 30_000) => {
-    const result = await runCommand(binary, ['--state-dir', stateDir(roots), 'machine', ...args], {
+export function smolvm(binary: string, dir: string) {
+  const run = async (args: string[], timeout = 30_000) => {
+    const result = await runCommand(binary, ['--state-dir', dir, ...args], {
       timeout,
       maxBuffer: 4 * 1024 * 1024,
     })
@@ -119,14 +125,16 @@ export function machine(binary: string, roots: Roots) {
     }
     return result.stdout
   }
+  const command = (args: string[], timeout?: number) => run(['machine', ...args], timeout)
   return {
+    run,
     command,
     async inspect() {
-      await checkFolder(stateDir(roots))
+      await checkFolder(dir)
       const machines: MachineInfo[] = JSON.parse(await command(['ls', '--json']))
       return machines.find((x) => x.name === vmName)
     },
-    async install(step: string, timezone: string, agent?: AgentIdentity) {
+    async install(step: string, timezone: string, agent?: AgentIdentity, extra?: string) {
       const script = await readFile(new URL('./guest.sh', import.meta.url), 'utf8')
       const args = [
         'exec',
@@ -142,22 +150,29 @@ export function machine(binary: string, roots: Roots) {
         step,
         timezone,
       ]
-      if (agent) {
-        // Pass data as an argument, never as part of the shell program or a new mount.
-        args.push(JSON.stringify({ name: agent.name, role: agent.role }))
-        if (await readPortrait(roots.DIR_SKY_LOCAL)) {
-          await command([
-            'cp',
-            '--mode',
-            '644',
-            portraitPath(roots.DIR_SKY_LOCAL),
-            vmName + ':/home/sky/.sky/portrait.png',
-          ])
-        }
-      }
+      // Pass data as an argument, never as part of the shell program or a new mount.
+      if (agent) args.push(JSON.stringify({ name: agent.name, role: agent.role }))
+      else if (extra) args.push(extra)
       await command(args, 1_100_000)
     },
   }
+}
+
+export function machine(binary: string, roots: Roots) {
+  const { command, inspect, install } = smolvm(binary, stateDir(roots))
+  return { command, inspect, install }
+}
+
+export async function runningMachine({ roots, port }: Operation) {
+  const binary = await findSmolvm()
+  if (!binary) throw new Error('Install SmolVM on the host, then retry.')
+  await checkFolder(path.dirname(roots.DIR_SKY_LOCAL))
+  await checkFolder(roots.DIR_SKY_LOCAL)
+  const vm = machine(binary, roots)
+  const current = await vm.inspect()
+  if (current?.state !== 'running') throw new Error('Start this agent to resume setup.')
+  checkMachine(current, port, await mountPaths(roots))
+  return vm
 }
 
 export async function health(port: number) {

@@ -2,9 +2,16 @@ import type { AgentIdentity } from '#shared/config/types.ts'
 
 /** Both the creation form and the guest's initial profile use this brief. */
 export interface AgentBrief extends AgentIdentity {
+  outcome?: string
   responsibilities: string
   success: string
   personality: string
+}
+
+/** Explicit host actions. Never infer a grant from a written answer. */
+export interface AgentSetup {
+  portrait?: boolean
+  models?: { dailyRequests: number; dailyImages: number }
 }
 
 /** Reserved outside the namespace of registered agent keys. */
@@ -31,6 +38,9 @@ export const pressRelations: AgentBrief = {
 
 export type AgentAction = 'start' | 'stop'
 export interface AgentSummary extends AgentBrief {
+  portraitRequested?: boolean
+  portraitPending?: boolean
+  browserSetup?: 'installing' | 'failed'
   hasCredentialBindings?: boolean
   key: string
   portraitVersion?: number

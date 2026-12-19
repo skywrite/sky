@@ -2,6 +2,8 @@ import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { browserFile, browserMode, copyPortrait, installFile, launch } from './background.ts'
+import { skyImage } from './images.ts'
 import {
   checkFolder,
   createArgs,
@@ -16,18 +18,11 @@ import {
   type Operation,
 } from './runtime.ts'
 
-const steps = [
-  ['system', 'Installing Linux tools'],
-  ['sky', 'Installing Sky and Bun'],
-  ['browser', 'Installing headless Chromium'],
-  ['service', 'Configuring service supervision'],
-] as const
-
-/** Long downloads continue through host service restarts. Resume at the first unfinished step. */
 export default async function provision(
-  { roots, action, port, timezone, agent }: Operation,
-  runtime = { findSmolvm, machine, health },
+  operation: Operation,
+  runtime = { findSmolvm, machine, health, skyImage, launch },
 ) {
+  const { roots, action, port, timezone, agent, portrait } = operation
   const binary = await runtime.findSmolvm()
   if (!binary) throw new Error('Install SmolVM on the host, then retry.')
   const stage = (message: string) => writeJson(stageFile(roots), message)
@@ -42,34 +37,47 @@ export default async function provision(
     if (current && current.state !== 'stopped') await vm.command(['stop', '--name', vmName], 90_000)
     return
   }
-  const mounts = await mountPaths(roots)
-  const marker = path.join(roots.DIR_SKY_LOCAL, 'install.json')
-  let installed = (await readJson<number>(marker)) ?? 0
+
+  // Preserve the existing checkpoints. 1 = Linux tools, 2 = Sky initialized,
+  // 3 = Chromium installed by the old installer, 4 = supervised service launched.
+  const marker = installFile(roots)
+  const installed = (await readJson<number>(marker)) ?? 0
+  let browser = await browserMode(roots)
+  if (current) checkMachine(current, port, await mountPaths(roots))
+  else if (installed)
+    throw new Error('The virtual machine is missing. Restore its local runtime to reconnect the notebook.')
+
+  if (portrait && !installed) await runtime.launch('portrait', operation).catch(() => {})
   if (!current) {
-    if (installed)
-      throw new Error('The virtual machine is missing. Restore its local runtime to reconnect the notebook.')
+    await stage('Preparing the shared Linux and Sky installation')
+    const pack = await runtime.skyImage(roots)
     await stage('Creating the virtual machine')
-    await vm.command(createArgs(port, mounts), 120_000)
-  } else checkMachine(current, port, mounts)
+    browser = 'local'
+    await writeJson(browserFile(roots), browser)
+    await vm.command(createArgs(port, await mountPaths(roots), pack), 120_000)
+  } else if (!browser && installed < 3) {
+    browser = 'legacy'
+    await writeJson(browserFile(roots), browser)
+  }
   if (current?.state !== 'running') {
     await stage('Starting Ubuntu')
     await vm.command(['start', '--name', vmName], 240_000)
   }
-  const firstBoot = installed < steps.length
-  while (installed < steps.length) {
-    const [step, label] = steps[installed]!
-    await stage(label)
-    await vm.install(step, timezone)
-    installed++
-    if (installed < steps.length) await writeJson(marker, installed)
+  if (installed < 2) {
+    if (!installed && browser === 'legacy') {
+      await stage('Installing Linux tools')
+      await vm.install('system', timezone)
+      await writeJson(marker, 1)
+    }
+    await stage('Preparing the private notebook')
+    await vm.install(browser === 'local' ? 'workspace' : 'sky', timezone)
+    await writeJson(marker, 2)
   }
-  // Run outside the numbered install steps so previously provisioned machines get an identity too.
   await stage('Setting up the agent profile')
   await vm.install('identity', timezone, agent)
-  await stage('Waiting for Sky to answer')
-  if (firstBoot) {
-    // A stopped VM launches the installed supervisor automatically. The initial installation runs
-    // inside an already-booted machine, so it needs an explicit launch before setup can be complete.
+  if (installed < 4) {
+    await vm.install('service', timezone)
+    // Subsequent boots start the supervisor automatically.
     await vm.command([
       'exec',
       '--name',
@@ -80,11 +88,16 @@ export default async function provision(
       '-c',
       'if ! kill -0 "$(cat /run/sky-agent.pid 2>/dev/null)" 2>/dev/null; then exec /usr/local/bin/sky-boot; fi',
     ])
-    await writeJson(marker, installed)
+    await writeJson(marker, 4)
   }
-  for (let i = 0; i < 60; i++) {
-    if (await runtime.health(port)) return
-    await delay(1000)
+  await stage('Waiting for Sky to answer')
+  await copyPortrait(roots, vm.command).catch(() => {})
+  for (let i = 0; i < 120; i++) {
+    if (await runtime.health(port)) {
+      if (browser && browser !== 'ready') await runtime.launch('browser', operation).catch(() => {})
+      return
+    }
+    await delay(500)
   }
   throw new Error(
     'The VM started, but Sky did not answer. Stop and start it again, or check /var/log/sky/service.log in the guest.',
