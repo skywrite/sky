@@ -4,11 +4,11 @@ import type { ResolvedModel } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
-import { reportWriterModel, writerModel, writingVoiceModel } from './model.ts'
+import { generateDraft } from './generateDraft.ts'
+import { writingVoiceModel } from './model.ts'
 import {
   CompactionSchema,
   LessonSchema,
-  MAX_WRITING_CHARS,
   QuestionSchema,
   type VoiceCompaction,
   type VoiceDraftInput,
@@ -40,34 +40,30 @@ const PROMPTS = {
   compact: new URL('./prompts/compact.prompt.md', import.meta.url).pathname,
 }
 
+async function voicePrompt(kind: keyof typeof PROMPTS, input: unknown) {
+  const file = PROMPTS[kind]
+  return {
+    instructions: `You are ${toolDisplayName('me_voice')}, the notebook owner's drafting agent.\n\n${renderPromptFile(await readPromptFile(file), file, {}).output}`,
+    prompt: JSON.stringify(input),
+  }
+}
+
 export function createVoiceIntelligence(model: () => ResolvedModel = writingVoiceModel): VoiceIntelligence {
   async function ask<T>(
-    kind: keyof typeof PROMPTS,
+    kind: Exclude<keyof typeof PROMPTS, 'draft'>,
     schema: z.ZodType<T>,
     input: unknown,
-    signal?: AbortSignal,
-    selected = model(),
   ): Promise<T> {
-    const file = PROMPTS[kind]
-    const abortSignal = kind === 'draft' ? signal : AbortSignal.timeout(120_000)
     const result = await generateText({
-      ...selected,
+      ...model(),
       output: Output.object({ schema }),
-      instructions: `You are ${toolDisplayName('me_voice')}, the notebook owner's drafting agent.\n\n${renderPromptFile(await readPromptFile(file), file, {}).output}`,
-      prompt: JSON.stringify(input),
-      abortSignal,
+      abortSignal: AbortSignal.timeout(120_000),
+      ...(await voicePrompt(kind, input)),
     })
     return result.output
   }
   return {
-    draft: async (input, signal) => {
-      const selected = model()
-      const agentModel = writerModel(selected)
-      reportWriterModel(agentModel)
-      const schema = z.object({ draft: z.string().min(1).max(MAX_WRITING_CHARS) })
-      const { draft } = await ask('draft', schema, input, signal, selected)
-      return { draft, agentModel }
-    },
+    draft: async (input, signal) => generateDraft(model(), await voicePrompt('draft', input), signal),
     question: (edit) => ask('question', QuestionSchema, edit),
     learn: (edit) => ask('learn', LessonSchema, edit),
     compact: (rules, examples) => ask('compact', CompactionSchema, { rules, examples }),

@@ -1,4 +1,5 @@
 import { streamText } from 'ai'
+import { geminiContinuation } from '#shared/ai/geminiContinuation.ts'
 import { aiModel, type ResolvedModel } from '#shared/ai/models.ts'
 
 interface TranscriptTextOptions {
@@ -8,9 +9,6 @@ interface TranscriptTextOptions {
   onContinue?: () => void
   model?: ResolvedModel
 }
-
-/** A Gemini stream can spend its entire first 64K tokens thinking. Allow one more 64K of output on continuation. */
-const GEMINI_STREAM_TOKENS = 65_536
 
 /** Only a complete answer may become a transcript checkpoint. */
 export async function streamTranscriptText({
@@ -44,24 +42,11 @@ export async function streamTranscriptText({
     const reason = await stream.finishReason
     if (reason === 'length') {
       const token = (await stream.providerMetadata)?.google?.continuationToken
-      if (typeof token === 'string' && token && request.maxOutputTokens === undefined) {
-        const usage = await stream.totalUsage
-        const used = usage.outputTokens ?? GEMINI_STREAM_TOKENS
-        const remainingWindow = (model.contextWindow ?? Infinity) - (usage.inputTokens ?? 0)
-        const maxOutputTokens = Math.min(used + GEMINI_STREAM_TOKENS, remainingWindow)
-        if (maxOutputTokens > used) {
-          // Google resumes the same prompt and returns only the new text. Its budget is cumulative.
-          request = {
-            ...model,
-            maxOutputTokens,
-            providerOptions: {
-              ...model.providerOptions,
-              google: { ...model.providerOptions?.google, continuationToken: token },
-            },
-          }
-          onContinue?.()
-          continue
-        }
+      const next = geminiContinuation(request, token, await stream.totalUsage)
+      if (next) {
+        request = next
+        onContinue?.()
+        continue
       }
       throw new Error('The model reached its output limit. Try a lower reasoning effort or a shorter transcript.')
     }
