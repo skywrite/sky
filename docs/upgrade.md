@@ -12,7 +12,8 @@ It checks `origin/main` when you open the page, when the installed commit change
 **Check again** refreshes that comparison without installing anything.
 Times use your browser’s time zone.
 The time beside a commit comes from Git.
-Update history shows when Sky finished each check or installation.
+**Last successful update check** shows when the automatic updater last verified the remote, even without a new commit.
+Update history records significant results, including completed installations.
 
 ## Turn on automatic updates
 
@@ -50,6 +51,14 @@ sky upgrade:settings --mode autonomous
   Non-headless installations still wait for `personal-ready`.
   CI, rehearsal, active work and any enabled migration review determine when an update can go live.
   An installation in a VM has its own checkout, notebook, settings and history.
+
+If the Git host is temporarily unreachable, Sky keeps the installed version and retries after roughly 5, 15 and
+30 seconds, then once a minute.
+Personal retries stay inside the same overnight eligibility rules.
+Sky warns after 15 minutes of failed checks, excluding long gaps such as sleep.
+Authentication failures and missing branches need attention immediately.
+The next successful check clears the connection warning, even when the installed commit is unchanged.
+Use `sky upgrade:status` to see the last successful check, failure category, consecutive failures and next retry.
 
 The supervised Sky service runs the scheduler.
 With the service stopped, keep `sky upgrade:watch` running or call `sky upgrade:watch --once` for one due check.

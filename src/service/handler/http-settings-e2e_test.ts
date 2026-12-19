@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { TRANSCRIPTION_MODELS } from '#commands/all/audio/transcript/lib/models.ts'
 import { writeJson } from '#lib/jobs/files.ts'
+import { connected } from '#lib/upgrade/connectivity.ts'
 import { advance } from '#lib/upgrade/fixtures.ts'
 import { gitText } from '#lib/upgrade/git.ts'
 import { digest, installation } from '#lib/upgrade/state.ts'
@@ -168,6 +169,11 @@ test(
       }
       const overnightPolicy = await enableUpdateOption('Update overnight')
       await page.getByText(/update only the app without calling a model/).waitFor()
+      await page.getByText('No successful automatic checks yet.').waitFor()
+      await connected(install, Instant.from('2020-01-15T08:14:12Z').epochMilliseconds)
+      await page.clock.fastForward(5100)
+      const lastCheck = page.locator('.sky-set-row').filter({ hasText: 'Last successful update check' })
+      await lastCheck.getByText('2020-01-15 00:14:12', { exact: true }).waitFor()
       const migratePolicy = await enableUpdateOption('Allow notebook changes')
       const fullCiVisible = await page.getByText(/full CI suite \(personal-ready\)/).isVisible()
       await maybeScreenshot(page, 'about-sky-desktop.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS', fullPage: true })
@@ -313,7 +319,7 @@ test(
           historyTimes.filter((stamp) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(stamp)).length,
           buildChecks - beforePolls,
         ],
-        expected: [0, true, true, 5, 2, 0],
+        expected: [0, true, true, 6, 2, 0],
       })
       await live.scrollIntoViewIfNeeded()
       await maybeScreenshot(page, 'about-sky-activity.png', { envVar: 'SKY_SETTINGS_SCREENSHOTS' })

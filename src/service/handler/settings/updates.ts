@@ -9,6 +9,7 @@ export interface UpdateSettings {
   headless: boolean
   policy: UpdatePolicy
   buildHead: string | null
+  lastSuccessfulCheckAt: number | null
   checkpoint: string | null
   event: UpdateEvent | null
   notice: UpdateEvent | null
@@ -47,6 +48,7 @@ export function createUpdateRoutes(install: Installation, headless: boolean) {
       headless,
       policy: state.policy,
       buildHead: state.buildHead,
+      lastSuccessfulCheckAt: state.connectivity?.lastSuccessAt ?? null,
       checkpoint: state.lastMigratedHead,
       event: state.event ? sanitizeEvent(state.event) : null,
       notice: state.notice ? sanitizeEvent(state.notice) : null,

@@ -121,7 +121,7 @@ function ActivityRow({ entry, dismiss, disabled }: { entry: Activity; dismiss?: 
 export function AutomaticUpdates({ settings, change, error, disabled }: ReturnType<typeof useAbout>['updates']) {
   const [showHistory, setShowHistory] = useState(false)
   if (!settings) return null
-  const { policy, event, notice, headless, checkpoint, recent } = settings
+  const { policy, event, notice, headless, checkpoint, recent, lastSuccessfulCheckAt } = settings
   const enabled = policy.mode !== 'off'
   const autonomous = enabled ? policy.mode === 'autonomous' : headless
   const label = autonomous ? 'Update between assignments' : 'Update overnight'
@@ -144,6 +144,18 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
         <Row label={label} sub={detail}>
           <OnOff label={label} value={enabled} disabled={disabled} onChange={(on) => void change(on, false)} />
         </Row>
+        {(enabled || lastSuccessfulCheckAt != null) && (
+          <Row
+            label="Last successful update check"
+            sub={
+              lastSuccessfulCheckAt != null ? (
+                <AboutTime at={lastSuccessfulCheckAt} />
+              ) : (
+                'No successful automatic checks yet.'
+              )
+            }
+          />
+        )}
         {enabled && (
           <Row
             label="Allow notebook changes"
