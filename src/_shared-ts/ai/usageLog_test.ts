@@ -15,16 +15,21 @@ function meterFor(records: AIUsageRecord[]) {
 test('usageMeter records a generation with the four counts, the model, and the running command', async () => {
   const records: AIUsageRecord[] = []
   const meter = meterFor(records)
-  // deno-lint-ignore no-explicit-any
-  const doGenerate = () => Promise.resolve({ usage: USAGE, content: [] } as any)
+  const usage = { ...USAGE, outputTokens: { total: 46, text: 0, reasoning: 46 } }
+  const doGenerate = async () => ({
+    usage,
+    content: [],
+    finishReason: { unified: 'length' as const, raw: 'MAX_TOKENS' },
+    warnings: [],
+  })
   const result = await runWithUsageSource('google:agent', () =>
     // deno-lint-ignore no-explicit-any
     meter.wrapGenerate!({ doGenerate, doStream: (() => {}) as any, params: {} as any, model: {} as any }),
   )
   assert({
-    given: 'one generation made while a mission runs',
-    should: 'hand the result back unchanged and record its counts under the mission',
-    actual: { same: result.usage === USAGE, records: records.map(({ ts: _ts, ...r }) => r) },
+    given: 'a generation that spent its output allowance reasoning',
+    should: 'record why it stopped and the output breakdown without double counting or changing the result',
+    actual: { same: result.usage === usage, records: records.map(({ ts: _ts, ...r }) => r) },
     expected: {
       same: true,
       records: [
@@ -36,6 +41,9 @@ test('usageMeter records a generation with the four counts, the model, and the r
           cacheRead: 3654,
           cacheWrite: 536,
           output: 46,
+          finishReason: 'length',
+          reasoningTokens: 46,
+          textTokens: 0,
         },
       ],
     },
@@ -72,8 +80,15 @@ test('usageMeter records a stream at its finish and lets every part through', as
   assert({
     given: 'a stream of three parts',
     should: 'pass all three on and record once, from the finish part',
-    actual: { seen, count: records.length, output: records[0]?.output, source: records[0]?.source },
-    expected: { seen: ['stream-start', 'text-delta', 'finish'], count: 1, output: 46, source: currentUsageSource() },
+    actual: [
+      seen,
+      records.length,
+      records[0]?.output,
+      records[0]?.textTokens,
+      records[0]?.finishReason,
+      records[0]?.source,
+    ],
+    expected: [['stream-start', 'text-delta', 'finish'], 1, 46, 46, 'stop', currentUsageSource()],
   })
 })
 

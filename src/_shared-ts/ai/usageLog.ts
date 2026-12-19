@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFile, mkdir } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import type { LanguageModelMiddleware } from 'ai'
+import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider'
+import type { FinishReason, LanguageModelMiddleware } from 'ai'
 import { DIR_USER_DATA } from '#config'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -32,6 +33,11 @@ export interface AIUsageRecord extends TokenUsage {
   provider: string
   /** The model id as the provider knows it */
   model: string
+  /** A successful API request can end at the output limit before producing any text. */
+  finishReason?: FinishReason
+  /** Parts of the billed output, when reported. */
+  reasoningTokens?: number
+  textTokens?: number
 }
 
 // The command a model call belongs to, carried across awaits. The command
@@ -67,21 +73,6 @@ export async function logAIUsage(record: AIUsageRecord): Promise<void> {
   }
 }
 
-/** The provider's usage object as the four billed counts; a count the provider leaves out is zero. */
-interface ProviderUsage {
-  inputTokens: { noCache: number | undefined; cacheRead: number | undefined; cacheWrite: number | undefined }
-  outputTokens: { total: number | undefined }
-}
-
-function countsOf(usage: ProviderUsage): TokenUsage {
-  return {
-    input: usage.inputTokens.noCache ?? 0,
-    cacheRead: usage.inputTokens.cacheRead ?? 0,
-    cacheWrite: usage.inputTokens.cacheWrite ?? 0,
-    output: usage.outputTokens.total ?? 0,
-  }
-}
-
 /**
  * Middleware that records every call a model makes. A generation records
  * once it returns; a stream records as its finish part passes, and the
@@ -92,13 +83,19 @@ export function usageMeter(
   profile: { provider: string; model: string },
   sink: (record: AIUsageRecord) => void | Promise<void> = logAIUsage,
 ): LanguageModelMiddleware {
-  const record = (usage: ProviderUsage) => {
-    const usageRecord = {
+  const record = ({ usage, finishReason }: Pick<LanguageModelV4GenerateResult, 'usage' | 'finishReason'>) => {
+    const usageRecord: AIUsageRecord = {
       ts: ZonedDateTime.now().toString(),
       source: currentUsageSource(),
       provider: profile.provider,
       model: profile.model,
-      ...countsOf(usage),
+      input: usage.inputTokens.noCache ?? 0,
+      cacheRead: usage.inputTokens.cacheRead ?? 0,
+      cacheWrite: usage.inputTokens.cacheWrite ?? 0,
+      output: usage.outputTokens.total ?? 0,
+      finishReason: finishReason?.unified,
+      reasoningTokens: usage.outputTokens.reasoning,
+      textTokens: usage.outputTokens.text,
     }
     captures.getStore()?.push(usageRecord)
     void sink(usageRecord)
@@ -106,7 +103,7 @@ export function usageMeter(
   return {
     wrapGenerate: async ({ doGenerate }) => {
       const result = await doGenerate()
-      record(result.usage)
+      record(result)
       return result
     },
     wrapStream: async ({ doStream }) => {
@@ -115,7 +112,7 @@ export function usageMeter(
       const metered = stream.pipeThrough(
         new TransformStream<Part, Part>({
           transform(part, controller) {
-            if (part.type === 'finish') record(part.usage)
+            if (part.type === 'finish') record(part)
             controller.enqueue(part)
           },
         }),
