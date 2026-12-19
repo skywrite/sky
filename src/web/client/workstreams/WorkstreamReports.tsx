@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Modal, NumberInput, Select, TextInput } from '@mantine/core'
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type {
   ReportDeliveryAttachment,
   ReportDeliveryGrant,
@@ -46,37 +46,60 @@ export function WorkstreamReports({
     grant: ReportDeliveryGrant
     revision: string
   } | null>(null)
-  const [review, setReview] = useState<ReportDeliveryRecord | null>(null)
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const readSequence = useRef(0)
+  const appliedSequence = useRef(0)
+  const review = reviewId ? (report?.deliveries.find((value) => value.id === reviewId) ?? null) : null
   const refresh = useCallback(async () => {
-    setReport(await workstreamRequest<DeliveryReport>(`/${item.id}/reporting/delivery`))
+    const sequence = ++readSequence.current
+    try {
+      const next = await workstreamRequest<DeliveryReport>(`/${item.id}/reporting/delivery`)
+      // Ignore responses older than what is already shown so out-of-order reads cannot revert newer data.
+      if (sequence <= appliedSequence.current) return
+      appliedSequence.current = sequence
+      setReport(next)
+      setError('')
+    } catch (problem) {
+      if (sequence < readSequence.current || sequence <= appliedSequence.current) return
+      throw problem
+    }
+  }, [item.id])
+  const read = useCallback(() => {
+    void refresh().catch((problem: Error) => {
+      setError(problem.message)
+    })
+  }, [refresh])
+  useEffect(() => {
+    setReport(null)
     setError('')
+    setReviewId(null)
+    setConfiguration(null)
+    return () => {
+      appliedSequence.current = ++readSequence.current
+    }
   }, [item.id])
   useEffect(() => {
-    let alive = true
-    const read = () => {
-      if (alive)
-        void refresh().catch((problem: Error) => {
-          if (alive) setError(problem.message)
-        })
-    }
     read()
     const timer = setInterval(read, 10_000)
     window.addEventListener('focus', read)
     return () => {
-      alive = false
       clearInterval(timer)
       window.removeEventListener('focus', read)
     }
-  }, [refresh, item.revision])
+  }, [read, item.revision])
   const configure = (policy: Reporting) => {
     const grant = report?.grants.find((value) => value.reportingId === policy.id)
     if (grant) setConfiguration({ policy, grant, revision: item.revision })
+  }
+  const openReview = (delivery: ReportDeliveryRecord) => {
+    setReviewId(delivery.id)
+    read()
   }
   return (
     <section className="sky-workstream-section">
       <div className="sky-workstream-section-head">
         <h3>Keeping people informed</h3>
-        <Button size="xs" onClick={onEdit}>
+        <Button size="xs" disabled={busy} onClick={onEdit}>
           Edit reporting
         </Button>
       </div>
@@ -160,7 +183,7 @@ export function WorkstreamReports({
                   </a>
                 )}
                 <div className="sky-workstream-report-actions">
-                  <Button size="xs" onClick={() => setReview(latest)}>
+                  <Button size="xs" disabled={busy} onClick={() => openReview(latest)}>
                     {canSendReport(latest, policy.medium)
                       ? 'Review & send'
                       : latest.status === 'review' || latest.status === 'failed'
@@ -168,7 +191,7 @@ export function WorkstreamReports({
                         : 'View report'}
                   </Button>
                   {latest.outboxId && (
-                    <Button size="xs" onClick={() => navigate(outboxHref(latest.outboxId!))}>
+                    <Button size="xs" disabled={busy} onClick={() => navigate(outboxHref(latest.outboxId!))}>
                       Outbox ↗
                     </Button>
                   )}
@@ -203,7 +226,8 @@ export function WorkstreamReports({
                     type="button"
                     className="sky-workstream-report-history"
                     key={delivery.id}
-                    onClick={() => setReview(delivery)}
+                    disabled={busy}
+                    onClick={() => openReview(delivery)}
                   >
                     <span>{delivery.title}</span>
                     <small>
@@ -243,7 +267,7 @@ export function WorkstreamReports({
             item={review}
             policy={item.reporting.find((policy) => policy.id === review.reportingId)}
             busy={busy}
-            onClose={() => setReview(null)}
+            onClose={() => setReviewId(null)}
             navigate={navigate}
             onSend={(target, attachments) =>
               void act(async () => {
@@ -253,7 +277,7 @@ export function WorkstreamReports({
                   target,
                   attachments,
                 })
-                setReview(null)
+                setReviewId(null)
                 await refresh()
               })
             }

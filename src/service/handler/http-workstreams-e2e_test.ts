@@ -747,15 +747,63 @@ test(
         expected: [2, false, 2, originalCadence],
       })
       const queued = (await outboxStore.get(prepared.outboxId!))!
-      await outboxStore.put(
-        { ...queued, draft: 'The pilot is ready for your scope decision. This is the reviewed wording.', edited: true },
+      const firstEdit = await outboxStore.put(
+        { ...queued, draft: 'The pilot is ready for your scope decision. Initial reviewed wording.', edited: true },
         queued.revision,
       )
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await page.getByRole('button', { name: 'Review & send', exact: true }).click()
       await modal()
-        .getByText('The pilot is ready for your scope decision. This is the reviewed wording.', { exact: true })
+        .getByText('The pilot is ready for your scope decision. Initial reviewed wording.', { exact: true })
         .waitFor()
+      // An older delivery refresh finishing after a newer focus refresh must not revert the open dialog or its revision.
+      let markStaleFetched!: () => void
+      const staleFetched = new Promise<void>((resolve) => {
+        markStaleFetched = resolve
+      })
+      let releaseStale!: () => void
+      const holdStale = new Promise<void>((resolve) => {
+        releaseStale = resolve
+      })
+      let interceptedStale = false
+      await page.route('**/workstreams/_api/*/reporting/delivery', async (route) => {
+        if (!interceptedStale) {
+          interceptedStale = true
+          const response = await route.fetch()
+          markStaleFetched()
+          await holdStale
+          await route.fulfill({ response }).catch(() => {})
+          return
+        }
+        await route.continue()
+      })
+      try {
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await staleFetched
+        await outboxStore.put(
+          {
+            ...firstEdit,
+            draft: 'The pilot is ready for your scope decision. This is the reviewed wording.',
+            edited: true,
+          },
+          firstEdit.revision,
+        )
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await modal()
+          .getByText('The pilot is ready for your scope decision. This is the reviewed wording.', { exact: true })
+          .waitFor()
+        const staleResponse = page.waitForResponse(async (response) => {
+          if (!response.url().endsWith('/reporting/delivery')) return false
+          const body = await response.text().catch(() => '')
+          return body.includes('Initial reviewed wording.')
+        })
+        releaseStale()
+        await staleResponse
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      } finally {
+        releaseStale()
+        await page.unroute('**/workstreams/_api/*/reporting/delivery')
+      }
       await page.getByRole('button', { name: 'Approve & send this report', exact: true }).click()
       await modal().waitFor({ state: 'hidden' })
       await page.getByText('Sent · provider receipt recorded', { exact: true }).waitFor()
