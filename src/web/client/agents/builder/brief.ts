@@ -1,7 +1,7 @@
-import type { InterviewReply, InterviewRequest, Proposal } from '#lib/agents/interview.ts'
+import type { Draft, Turn } from '#lib/agents/builderSession.ts'
+import type { InterviewRequest, Proposal } from '#lib/agents/interview.ts'
 import { guidance, topicFor } from '#lib/agents/outcomes.ts'
 import {
-  agentKey,
   agentName,
   checkApproach,
   waitForGoAhead,
@@ -10,27 +10,10 @@ import {
   type AgentSetup,
   type AgentsReport,
 } from '#lib/agents/types.ts'
-import type { Selection } from '../../../../service/handler/collections/types.ts'
+import { available } from './identity.ts'
 
-export type Step = 'outcome' | 'interview' | 'review' | number
+export type { Draft, Step, Turn } from '#lib/agents/builderSession.ts'
 export const revisionQuestion = 'What would you like to change?'
-export interface Turn {
-  reply: InterviewReply
-  selected: string[]
-  text: string
-}
-export interface Draft {
-  outcome: string
-  turns: Turn[]
-  edits: Partial<Proposal>
-  portrait: boolean
-  selection: Selection
-  requests: string
-  images: string
-  shared: boolean
-  suggest: boolean
-  checkFirst: boolean
-}
 
 export function blank(ids: string[] = []): Draft {
   return {
@@ -70,57 +53,13 @@ export function choose(turn: Turn, choice: string): string[] {
       : [choice]
 }
 
-const names = [
-  'Rowan',
-  'Avery',
-  'Morgan',
-  'Quinn',
-  'Robin',
-  'Sage',
-  'Ellis',
-  'Cameron',
-  'Reese',
-  'Jordan',
-  'Devin',
-  'Ari',
-  'Kai',
-  'Harper',
-  'Riley',
-  'Adrian',
-  'Alex',
-  'Taylor',
-  'Casey',
-  'Sam',
-  'Drew',
-  'Blair',
-  'Kit',
-  'Marin',
-]
-
-function available(name: string, report: AgentsReport) {
-  const key = agentKey(name)
-  return key !== 'new' && !report.agents.some((a) => a.key === key)
-}
-
-export function suggestName(current: string, report: AgentsReport) {
-  const start = names.findIndex((n) => agentKey(n) === agentKey(current)) + 1
-  const next = [...names.slice(start), ...names.slice(0, start)].find(
-    (n) => agentKey(n) !== agentKey(current) && available(n, report),
-  )
-  if (next) return next
-  for (let i = 1; ; i++) {
-    const candidate = 'Assistant ' + i
-    if (agentKey(candidate) !== agentKey(current) && available(candidate, report)) return candidate
-  }
-}
-
 // A manual review is always possible, even without a configured model.
 // Keep the owner's exact words and any answers that couldn't be incorporated by the model.
 export function manualBrief(d: Draft): Proposal {
   const guide = guidance[topicFor(d.outcome)]
   const last = d.turns.at(-1)
   const brief = last?.reply.brief ?? {
-    name: names[0]!,
+    name: d.identity?.name ?? '',
     role: guide.role,
     outcome: d.outcome.length <= 1000 ? d.outcome.trim() : 'Take responsibility for ' + guide.role + '.',
     responsibilities:
@@ -144,9 +83,7 @@ export type Section = keyof typeof sections
 
 export function build(d: Draft, report: AgentsReport) {
   const proposal = d.turns.at(-1)?.reply.brief ?? manualBrief(d)
-  const suggested =
-    agentName.test(proposal.name) && available(proposal.name, report) ? proposal.name : suggestName('', report)
-  const fields = { ...proposal, name: suggested, ...d.edits }
+  const fields = { ...proposal, name: d.identity?.name ?? proposal.name, ...d.edits }
   const name = fields.name.trim()
   const role = fields.role.trim()
   const initiative = d.suggest ? 'Suggest new work within this role. ' + waitForGoAhead : waitForRequest
@@ -169,7 +106,10 @@ export function build(d: Draft, report: AgentsReport) {
     personality: fields.personality.trim(),
   }
   const setup: AgentSetup = {
-    ...(d.portrait && { portrait: true }),
+    ...(d.portrait && {
+      portrait: true,
+      ...(d.identity?.appearance.trim() && { appearance: d.identity.appearance.trim() }),
+    }),
     ...(d.shared && { models: { dailyRequests: Number(d.requests), dailyImages: Number(d.images) } }),
   }
   const access = d.selection.ids.length ? d.selection : undefined

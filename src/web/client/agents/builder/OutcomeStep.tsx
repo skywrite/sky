@@ -3,9 +3,16 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { sampleIdeas, type Idea } from '#lib/agents/outcomes.ts'
 import { request } from '../request.ts'
 
-function Inspiration({ pick }: { pick: (value: string) => void }) {
+function Inspiration({
+  pick,
+  start,
+  hide,
+}: {
+  pick: (value: string) => void
+  start: (value: string) => void
+  hide: () => void
+}) {
   const [notebook, source] = useState(false)
-  const [page, show] = useState(0)
   const [ideas, setIdeas] = useState<Idea[]>()
   const [retry, reload] = useState(0)
   const [error, fail] = useState(false)
@@ -23,7 +30,7 @@ function Inspiration({ pick }: { pick: (value: string) => void }) {
       })
     return () => controller.abort()
   }, [notebook, ideas, retry])
-  const options = notebook ? (ideas ?? []) : sampleIdeas(page)
+  const options = notebook ? (ideas ?? []) : sampleIdeas
   return (
     <>
       <div className="sky-agent-tabs">
@@ -33,11 +40,9 @@ function Inspiration({ pick }: { pick: (value: string) => void }) {
         <button aria-pressed={notebook} onClick={() => source(true)}>
           From my notebook
         </button>
-        {!notebook && (
-          <button className="builder-more" onClick={() => show(page + 1)}>
-            More ideas
-          </button>
-        )}
+        <button className="builder-more" aria-expanded onClick={hide}>
+          Hide ideas
+        </button>
       </div>
       {notebook && !ideas && !error && <p role="status">Looking for recurring themes in your notebook…</p>}
       {notebook && error && (
@@ -50,9 +55,12 @@ function Inspiration({ pick }: { pick: (value: string) => void }) {
       )}
       {options.map((idea) => (
         <section key={idea.title} className="builder-idea">
-          <button onClick={() => pick(idea.outcome)}>
-            <strong>{idea.title}</strong>
-            <span>{idea.outcome}</span>
+          <button onClick={() => (notebook ? pick(idea.outcome) : start(idea.title + '. ' + idea.outcome))}>
+            <span>
+              <strong>{idea.title}</strong>
+              {idea.outcome}
+            </span>
+            <span aria-hidden="true">→</span>
           </button>
           {idea.sources && (
             <button
@@ -91,26 +99,32 @@ function Inspiration({ pick }: { pick: (value: string) => void }) {
 export function OutcomeStep({
   value,
   change,
+  start,
   children,
   busy,
 }: {
   value: string
   change: (value: string) => void
+  start: (value: string) => void
   children: ReactNode
   busy: boolean
 }) {
-  const [open, expand] = useState(false)
+  const [open, expand] = useState(true)
   return (
     <>
       <h1>What would you like to hand off?</h1>
       {children}
       {!busy && !value.trim() && (
         <div className="builder-inspiration">
-          <button className="builder-link" aria-expanded={open} onClick={() => expand(!open)}>
-            {open ? 'Hide ideas' : 'Need inspiration?'}
-          </button>
+          {!open && (
+            <button className="builder-link" aria-expanded={false} onClick={() => expand(true)}>
+              Need inspiration?
+            </button>
+          )}
           {open && (
             <Inspiration
+              start={start}
+              hide={() => expand(false)}
               pick={(s) => {
                 change(s)
                 expand(false)

@@ -196,12 +196,22 @@ export function topicFor(text: string): Topic | 'other' {
   if (/\b(research|analyst)\b/i.test(text)) return 'compare'
   return 'other'
 }
-const pages: Topic[][] = [
-  ['press', 'research'],
-  ['legal', 'meeting'],
-  ['inbox', 'pitch'],
-  ['renewal', 'compare'],
+// Curated starting points are independent of the topics used to match notebook evidence.
+export const sampleIdeas: Idea[] = [
+  {
+    title: 'Review contracts before I sign',
+    outcome: 'Catch costly terms, suggest better wording and flag renewals before I’m locked in.',
+  },
+  {
+    title: 'Find our next press story',
+    outcome: 'Spot news in our product updates and draft a pitch for the reporters most likely to care.',
+  },
+  {
+    title: 'Keep my renovation on budget',
+    outcome: 'Compare bids, catch missing costs and tell me which changes are worth paying for.',
+  },
+  {
+    title: 'Keep promises to customers',
+    outcome: 'Follow commitments across calls and email, catch delays and draft the next update.',
+  },
 ]
-export function sampleIdeas(page: number): Idea[] {
-  return pages[page % pages.length]!.map((k) => examples[k])
-}

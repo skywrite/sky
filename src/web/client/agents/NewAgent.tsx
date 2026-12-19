@@ -1,17 +1,29 @@
 import { Button, Loader, Menu, Modal } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { maxExchanges, type InterviewReply } from '#lib/agents/interview.ts'
+import { sessionId, type BuilderSession, type SessionRef, type Snapshot } from '#lib/agents/builderSession.ts'
+import { maxExchanges, suggestedAnswers, type InterviewReply } from '#lib/agents/interview.ts'
 import type { AgentsReport } from '#lib/agents/types.ts'
 import { CollectionSelection } from '../collections/CollectionSelection.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
-import { settingsHref } from '../settings/settingsRoutes.ts'
+import { taskHref } from '../settings/models/routes.ts'
 import { AnswerStep } from './builder/AnswerStep.tsx'
-import { answer, blank, build, interviewInput, manualBrief, type Draft, type Step, type Turn } from './builder/brief.ts'
-import { clearDraft, currentStep, readDraft, stepUrl, storeDraft } from './builder/draft.ts'
+import {
+  answer,
+  build,
+  downloadBrief,
+  interviewInput,
+  manualBrief,
+  type Draft,
+  type Step,
+  type Turn,
+} from './builder/brief.ts'
+import { clearDraft, currentStep, readDraft, sessionUrl, stepUrl, storeDraft } from './builder/draft.ts'
+import { withIdentity } from './builder/identity.ts'
 import { InterviewComposer } from './builder/InterviewComposer.tsx'
 import { OutcomeStep } from './builder/OutcomeStep.tsx'
 import { ReviewStep, type Submit } from './builder/ReviewStep.tsx'
+import { SessionTranscript } from './builder/SessionTranscript.tsx'
 import { SetupProgress } from './builder/SetupProgress.tsx'
 import { suggestedPath, type Handoff } from './builder/work.ts'
 import { request } from './request.ts'
@@ -26,28 +38,159 @@ interface Props {
   navigate: (path: string, replace?: boolean) => void
 }
 
+const sessions = '/builder/sessions'
+type Opened = { route: string; key: string; session?: BuilderSession; error?: string }
+type Persist = (snapshot: Snapshot) => Promise<SessionRef>
+
 export function NewAgent(props: Props) {
-  const [initial] = useState(readDraft)
+  const query = new URLSearchParams(location.search)
+  const id = query.get('session')
+  const revision = query.get('revision')
+  const route =
+    id === null
+      ? ''
+      : sessions + '/' + encodeURIComponent(id) + (revision === null ? '' : '?revision=' + encodeURIComponent(revision))
+  const [opened, setOpened] = useState<Opened>({ route: '', key: '' })
+  const ready = route === opened.route
+  useEffect(() => {
+    if (ready) return
+    document.title = 'sky · Agent setup'
+    if (!route) {
+      setOpened({ route: '', key: '' })
+      return
+    }
+    if (!sessionId.safeParse(id).success || (revision !== null && !/^[1-9]\d*$/.test(revision))) {
+      setOpened({
+        route,
+        key: route,
+        error: 'This agent setup link is incomplete. Open Agents to choose a saved setup.',
+      })
+      return
+    }
+    const controller = new AbortController()
+    void request<BuilderSession>(route, { signal: controller.signal })
+      .then((session) => {
+        if (!controller.signal.aborted) setOpened({ route, key: route, session })
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setOpened({
+            route,
+            key: route,
+            error: error instanceof Error ? error.message : 'Couldn’t open this agent setup.',
+          })
+      })
+    return () => controller.abort()
+  }, [route, ready, id, revision])
+  if (!ready) return <p role="status">Opening agent setup…</p>
+  if (opened.error)
+    return (
+      <div>
+        <p role="alert">{opened.error}</p>
+        <button className="builder-link" onClick={() => props.navigate('/agents')}>
+          Back to agents
+        </button>
+        <button className="builder-link" onClick={() => setOpened({ route: '', key: '' })}>
+          Retry
+        </button>
+      </div>
+    )
+  if (opened.session && (opened.session.created || revision !== null))
+    return <SessionTranscript session={opened.session} navigate={props.navigate} />
+  // Assigning an ID to this tab's first submission must preserve its in-flight request.
+  return (
+    <Interview
+      key={opened.key}
+      {...props}
+      session={opened.session}
+      adopt={(ref, step) => {
+        setOpened({ ...opened, route: sessions + '/' + ref.id })
+        props.navigate(sessionUrl(ref.id, step), true)
+      }}
+    />
+  )
+}
+
+function Interview(props: Props & { session?: BuilderSession; adopt: (ref: SessionRef, step: Step) => void }) {
+  const [initial] = useState(() => readDraft(props.session))
+  const [missingLegacy] = useState(() => {
+    const params = new URLSearchParams(location.search)
+    const step = params.get('step')
+    return !props.session && !!step && step !== 'outcome' && !initial.data.outcome.trim()
+  })
+  const saved = useRef<SessionRef | undefined>(props.session)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const persist: Persist = async (snapshot) => {
+    const ref = saved.current
+    const next = await request<SessionRef>(ref ? sessions + '/' + ref.id : sessions, {
+      method: ref ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...snapshot, revision: ref?.revision }),
+    })
+    if (!mounted.current) throw new Error('The agent setup is no longer open.')
+    saved.current = next
+    if (!ref) {
+      clearDraft()
+      props.adopt(next, snapshot.step)
+    }
+    storeDraft(snapshot.data, snapshot.step, next)
+    return next
+  }
   const [folded, fold] = useState(false)
-  const [draft, update] = useState(initial.data)
+  useEffect(() => {
+    if (missingLegacy) document.title = 'sky · Agent setup unavailable'
+  }, [missingLegacy])
+  const [draft, update] = useState(() =>
+    currentStep(initial.data, initial.step) === 'review' ? withIdentity(initial.data, props.report) : initial.data,
+  )
   const step = currentStep(draft, initial.step)
   const requested = new URLSearchParams(location.search).get('step')
   const { navigate } = props
   useEffect(() => {
     // Prepare only public software while the owner writes. Creation retries a failed download.
-    if (props.report.available) void request('/prepare', { method: 'POST' }).catch(() => {})
-  }, [props.report.available])
+    if (!missingLegacy && props.report.available) void request('/prepare', { method: 'POST' }).catch(() => {})
+  }, [props.report.available, missingLegacy])
   useEffect(() => {
-    if (requested !== String(step)) navigate(stepUrl(step), true)
-  }, [step, requested, navigate])
+    if (!missingLegacy && requested !== String(step)) navigate(stepUrl(step), true)
+  }, [step, requested, navigate, missingLegacy])
   useEffect(() => {
-    storeDraft(draft, step)
-  }, [draft, step])
+    if (!missingLegacy) storeDraft(draft, step, saved.current)
+  }, [draft, step, missingLegacy])
+  if (missingLegacy)
+    return (
+      <div className="builder-question">
+        <h2>Setup unavailable in this tab</h2>
+        <p>
+          This older link only saved a step number. Try the tab where you started, or check Agents for saved setups.
+        </p>
+        <Button onClick={() => navigate('/agents')}>Back to agents</Button>
+      </div>
+    )
   // A page owns its microphone and pending request. Back and Forward never initiate model calls.
-  return <Page key={step} {...props} folded={folded} fold={fold} step={step} draft={draft} update={update} />
+  return (
+    <Page
+      key={step}
+      {...props}
+      persist={persist}
+      initialFailure={initial.step === step ? initial.failure : undefined}
+      folded={folded}
+      fold={fold}
+      step={step}
+      draft={draft}
+      update={update}
+    />
+  )
 }
 
 function Page({
+  persist,
+  initialFailure,
   report,
   save,
   busy,
@@ -60,6 +203,8 @@ function Page({
   update,
   step,
 }: Props & {
+  persist: Persist
+  initialFailure?: Snapshot['failure']
   folded: boolean
   fold: (value: boolean) => void
   draft: Draft
@@ -67,15 +212,17 @@ function Page({
   step: Step
 }) {
   const [discard, open] = useState(false)
-  const [failure, fail] = useState<{ message: string; finish: boolean }>()
+  const [failure, fail] = useState(initialFailure)
   const compact = useMediaQuery('(max-width: 1179px)')
   const [drawer, toggleDrawer] = useState(false)
-  const [storageError, warn] = useState(false)
+  const [storageError, warn] = useState('')
+  const [copyMessage, copied] = useState('')
+  const [saving, savingNow] = useState(false)
   const [pending, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review')
-  const locked = busy || pending || dictation.active
+  const locked = busy || pending || saving || dictation.active
   const query = new URLSearchParams(location.search)
   const plan = build(draft, report)
   const { outcome, turns } = draft
@@ -117,12 +264,35 @@ function Page({
     }
     move(count > 1 ? count - 2 : 'outcome')
   }
-  const exit = () => {
-    if (!storeDraft(draft, step, true)) return warn(true)
-    navigate('/agents')
+  const checkpoint = async (snapshot: Snapshot, then: (ref: SessionRef) => void | Promise<void>) => {
+    warn('')
+    savingNow(true)
+    try {
+      const ref = await persist(snapshot)
+      await then(ref)
+    } catch (error) {
+      warn(error instanceof Error ? error.message : 'Couldn’t save the setup. Try again.')
+    } finally {
+      savingNow(false)
+    }
   }
+  const exit = () => void checkpoint({ data: draft, step, failure }, () => navigate('/agents'))
+  const submit: Submit = (brief, access, setup) =>
+    checkpoint({ data: draft, step }, (ref) => save(brief, access, setup, ref))
+  const share = (copy: boolean) =>
+    void checkpoint({ data: draft, step, failure }, async (ref) => {
+      const url = sessionUrl(ref.id, step, ref.revision)
+      if (!copy) return navigate(url)
+      try {
+        await navigator.clipboard.writeText(new URL(url, location.origin).href)
+        copied('Session link copied')
+      } catch {
+        navigate(url)
+      }
+    })
   const change = (d: Draft) => {
     fail(undefined)
+    copied('')
     update(d)
   }
   const cancel = () => {
@@ -130,7 +300,14 @@ function Page({
     controller.current = null
     wait(false)
   }
-  const showReply = (reply: InterviewReply) => move(reply.question || reply.destination !== 'agent' ? count : 'review')
+  const replyStep = (reply: InterviewReply) => (reply.question || reply.destination !== 'agent' ? count : 'review')
+  const review = (input: Draft) => {
+    const data = withIdentity(input, report)
+    return checkpoint({ data, step: 'review' }, () => {
+      update(data)
+      move('review')
+    })
+  }
   // A changed answer invalidates later proposals. A quick reply submits the new value in the
   // same event, before React has re-rendered. Editing and browser navigation alone never send.
   const replaceTurn = (next: Turn): Draft => ({ ...draft, turns: [...turns.slice(0, count - 1), next] })
@@ -141,40 +318,63 @@ function Page({
   const advance = async (finish = false, choice?: string) => {
     if (locked || controller.current || invalid) return
     if (finish && turn && !value) {
-      update({ ...draft, turns: turns.slice(0, count) })
-      move('review')
-      return
+      return review({ ...draft, turns: turns.slice(0, count) })
     }
     if (!value && !choice) return
-    const current = turn && choice && choice !== value ? replaceTurn({ ...turn, selected: [], text: choice }) : draft
+    const current =
+      !turn && choice
+        ? { ...draft, outcome: choice, turns: [] }
+        : turn && choice && choice !== value
+          ? replaceTurn({ ...turn, selected: [], text: choice })
+          : draft
     if (choice) update(current)
     const cached = current.turns[count]
-    if (cached && (!finish || (!cached.reply.question && cached.reply.destination === 'agent')))
-      return showReply(cached.reply)
+    if (cached && (!finish || (!cached.reply.question && cached.reply.destination === 'agent'))) {
+      const to = replyStep(cached.reply)
+      if (to === 'review' && !current.identity) return review(current)
+      return move(to)
+    }
     const active = new AbortController()
     controller.current = active
     wait(true)
     fail(undefined)
+    warn('')
     try {
-      const reply = await request<InterviewReply>('/guidance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: active.signal,
-        body: JSON.stringify(interviewInput(current, count, finish)),
-      })
+      await persist({ data: current, step })
       if (active.signal.aborted) return
-      const next: Turn = { reply, text: '', selected: [] }
-      update({ ...current, turns: [...current.turns.slice(0, count), next] })
-      showReply(reply)
-    } catch (e) {
-      if (!active.signal.aborted)
-        fail({
+      let result: InterviewReply & Pick<Turn, 'trace'>
+      try {
+        result = await request<InterviewReply & Pick<Turn, 'trace'>>('/guidance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: active.signal,
+          body: JSON.stringify(interviewInput(current, count, finish)),
+        })
+      } catch (error) {
+        if (active.signal.aborted) return
+        const issue = {
           finish,
           message:
-            e instanceof Error && !(e instanceof TypeError)
-              ? e.message
+            error instanceof Error && !(error instanceof TypeError)
+              ? error.message
               : 'Couldn’t reach Sky. Check your connection and retry.',
-        })
+        }
+        fail(issue)
+        await persist({ data: current, step, failure: issue })
+        return
+      }
+      if (active.signal.aborted) return
+      const { trace, ...reply } = result
+      const next: Turn = { reply, trace, text: '', selected: [] }
+      const to = replyStep(reply)
+      const answered = { ...current, turns: [...current.turns.slice(0, count), next] }
+      const data = to === 'review' ? withIdentity(answered, report) : answered
+      // Keep a usable answer in this tab if the save fails. Retrying can reuse it.
+      update(data)
+      await persist({ data, step: to })
+      if (!active.signal.aborted) move(to)
+    } catch (error) {
+      if (!active.signal.aborted) warn(error instanceof Error ? error.message : 'Couldn’t save the setup. Try again.')
     } finally {
       if (controller.current === active) {
         controller.current = null
@@ -189,8 +389,10 @@ function Page({
   const manual = () => {
     const current = { ...draft, turns: turns.slice(0, count) }
     const proposed = manualBrief(current)
-    update({ ...current, edits: { ...(turn ? { responsibilities: proposed.responsibilities } : {}), ...draft.edits } })
-    move('review')
+    void review({
+      ...current,
+      edits: { ...(turn ? { responsibilities: proposed.responsibilities } : {}), ...draft.edits },
+    })
   }
   const reviewNow = (
     <button className="builder-link" disabled={locked || invalid} onClick={() => void advance(true)}>
@@ -214,8 +416,8 @@ function Page({
             <button disabled={locked} className="builder-link" onClick={manual}>
               Edit brief myself
             </button>
-            <a className="builder-link" href={settingsHref('models')} target="_blank" rel="noopener noreferrer">
-              AI settings
+            <a className="builder-link" href={taskHref('agent-builder')} target="_blank" rel="noopener noreferrer">
+              Agent builder model
             </a>
             {fallback !== 'agent' && (
               <button disabled={locked} className="builder-link" onClick={() => handOver(fallback)}>
@@ -231,10 +433,10 @@ function Page({
     <InterviewComposer
       first={!turn}
       text={pending ? '' : (turn?.text ?? outcome)}
-      selected={!!turn?.selected.length}
+      hasSuggestions={!!turn && suggestedAnswers(turn.reply.choices).length > 0}
       change={changeText}
       dictation={dictation}
-      busy={pending || busy}
+      busy={pending || busy || saving}
       disabled={locked || !value || invalid}
       send={() => void advance(failure?.finish)}
     />
@@ -266,20 +468,36 @@ function Page({
                 </Button>
               </Menu.Target>
               <Menu.Dropdown>
+                <Menu.Item onClick={() => share(true)}>Copy session link</Menu.Item>
+                <Menu.Item onClick={() => share(false)}>View transcript</Menu.Item>
+                {reviewing && (
+                  <Menu.Item disabled={!!plan.issue} onClick={() => downloadBrief(plan)}>
+                    Download brief
+                  </Menu.Item>
+                )}
                 <Menu.Item onClick={() => open(true)}>Start over</Menu.Item>
               </Menu.Dropdown>
             </Menu>
           </div>
         )}
       </header>
-      {storageError && (
-        <p role="alert">
-          Couldn’t save this draft. Allow local storage or download the brief from Review before leaving.
+      {storageError && <p role="alert">{storageError} Your changes are still in this tab.</p>}
+      {copyMessage && (
+        <p className="builder-copy-notice" role="status">
+          {copyMessage}
         </p>
       )}
       {reviewing ? (
-        <div className="sky-scroll builder-page">
-          <ReviewStep draft={draft} change={update} plan={plan} report={report} save={save} error={error} busy={busy} />
+        <div className="sky-scroll builder-page builder-review-page">
+          <ReviewStep
+            draft={draft}
+            change={update}
+            plan={plan}
+            report={report}
+            save={submit}
+            error={error}
+            busy={busy || saving}
+          />
         </div>
       ) : path && turn ? (
         <div className="sky-scroll builder-page">
@@ -292,7 +510,7 @@ function Page({
                 <button className="builder-link" onClick={back}>
                   Back
                 </button>
-                <button className="builder-link" onClick={() => move('review')}>
+                <button className="builder-link" onClick={() => void review(draft)}>
                   Continue with agent
                 </button>
               </div>
@@ -305,10 +523,15 @@ function Page({
       ) : !turn && !pending ? (
         <div className="sky-scroll builder-page">
           <div className="builder-question builder-intro">
-            <OutcomeStep value={outcome} change={changeText} busy={locked}>
+            <OutcomeStep
+              value={outcome}
+              change={changeText}
+              start={(choice) => void advance(false, choice)}
+              busy={locked}
+            >
               {composer}
             </OutcomeStep>
-            {query.has('collection') && (
+            {(query.has('collection') || draft.selection.ids.length > 0) && (
               <CollectionSelection value={draft.selection} change={(selection) => update({ ...draft, selection })} />
             )}
             {notice}
@@ -342,6 +565,7 @@ function Page({
                     send={(choice) => void advance(false, choice)}
                     edit={move}
                   />
+                  {turn && !pending && count <= maxExchanges && composer}
                   {pending && (
                     <div className="builder-links">
                       <span role="status">
@@ -356,9 +580,7 @@ function Page({
                 </div>
               </div>
             </div>
-            {count <= maxExchanges ? (
-              composer
-            ) : (
+            {count > maxExchanges && (
               <div className="builder-limit">Review the brief to edit it or change an earlier answer.</div>
             )}
           </div>
@@ -374,20 +596,20 @@ function Page({
         </div>
       )}
       <Modal opened={discard} onClose={() => open(false)} centered title="Start over?">
-        <p>This clears the description, answers and brief in this browser.</p>
+        <p>Sky will save this conversation in Agent setups and open a blank setup.</p>
         <div className="sky-agent-buttons">
           <Button onClick={() => open(false)}>Keep editing</Button>
           <Button
             variant="primary"
-            onClick={() => {
-              clearDraft()
-              change(blank(query.getAll('collection')))
-              open(false)
-              warn(false)
-              move('outcome')
-            }}
+            loading={saving}
+            onClick={() =>
+              void checkpoint({ data: draft, step, failure }, () => {
+                open(false)
+                navigate('/agents/new?step=outcome&fresh=1')
+              })
+            }
           >
-            Clear draft
+            Start new setup
           </Button>
         </div>
       </Modal>

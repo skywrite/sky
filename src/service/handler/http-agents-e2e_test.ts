@@ -412,7 +412,7 @@ test(
       const outcome = main.getByRole('textbox', { name: 'What would you like to hand off?' })
       const button = (name: string) => main.getByRole('button', { name, exact: true })
       const check = (name: string) => main.getByRole('checkbox', { name, exact: true })
-      const next = button('Send')
+      const next = button('Send').or(button('Continue'))
       const routine = 'Every Friday, summarize my unread email.'
       const assignment = 'Draft a press release for this launch.'
       const single = 'Decide which stories to announce.'
@@ -453,7 +453,7 @@ test(
         const input: InterviewRequest = route.request().postDataJSON()
         sent.push(input)
         if (input.description === 'Offline request')
-          return route.fulfill({ status: 503, json: { message: 'Check the Fast model.' } })
+          return route.fulfill({ status: 503, json: { message: 'Check the agent builder model.' } })
         if (input.description === single) {
           const answered = input.exchanges.length > 0
           return route.fulfill({
@@ -514,10 +514,30 @@ test(
               },
             },
           })
-        return route.fulfill({ json: reply })
+        return route.fulfill({
+          json: {
+            ...reply,
+            trace: { model: 'sample-model', effort: 'high', prompt: 'v1', time: '2031-01-15T09:00:00Z', attempts: 1 },
+          },
+        })
       })
       await outcome.waitFor()
       await maybeScreenshot(page, 'agent-builder-first.png')
+      const previous = sent.length
+      const starter = main.locator('.builder-idea').first()
+      await starter.getByRole('button').click()
+      await main.getByRole('heading', { name: reply.question }).waitFor()
+      assert({
+        given: 'a starter example',
+        should: 'begin one interview immediately with the outcome and no notebook evidence',
+        actual: [sent.length - previous, sent.at(-1)?.description, sent.at(-1)?.exchanges],
+        expected: [
+          1,
+          'Review contracts before I sign. Catch costly terms, suggest better wording and flag renewals before I’m locked in.',
+          [],
+        ],
+      })
+      await page.goBack()
       await outcome.fill(routine)
       assert({
         given: 'typing in the new agent field',
@@ -528,7 +548,7 @@ test(
           await button('Dictate description').isVisible(),
           await button('Continue dictating description').isVisible(),
         ],
-        expected: [0, false, false, true],
+        expected: [1, false, false, true],
       })
       await next.click()
       await button('Set up automation').waitFor()
@@ -559,18 +579,29 @@ test(
       await button('Retry').waitFor()
       assert({
         given: 'the model fails on the first turn',
-        should: 'retain the description and show the actionable error',
-        actual: [await outcome.inputValue(), await main.getByText(/Check the Fast model/).isVisible()],
-        expected: ['Offline request', true],
+        should: 'retain the description and link to the model that handles the interview',
+        actual: [
+          await outcome.inputValue(),
+          await main.getByText(/Check the agent builder model/).isVisible(),
+          await main.getByRole('link', { name: 'Agent builder model' }).getAttribute('href'),
+        ],
+        expected: ['Offline request', true, '/settings/ai/models/tasks/agent-builder'],
       })
       await button('Edit brief myself').click()
       await main.getByText('Offline request', { exact: true }).waitFor()
       await button('Back to interview').click()
       await outcome.fill(single)
+      const beforeEnter = sent.length
       await outcome.press('Enter')
+      assert({
+        given: 'a longer description',
+        should: 'allow paragraphs without submitting',
+        actual: [await outcome.inputValue(), sent.length],
+        expected: [single + '\n', beforeEnter],
+      })
+      await outcome.press('Meta+Enter')
       const progress = main.getByRole('complementary', { name: 'Setup progress' })
       await progress.getByText('1 of 3').waitFor()
-      await progress.getByText('Responsibility', { exact: true }).click()
       await progress.getByText('Choose stories and prepare announcements.').waitFor()
       const beforeChoice = sent.length
       await button('Only me').click()
@@ -619,9 +650,11 @@ test(
       await next.click()
       await main.getByRole('heading', { name: 'Meet Avery', exact: true }).waitFor()
       const finished = sent.length
-      await page.goto(base + '/agents/new?step=0')
+      const oldStep = new URL(page.url())
+      oldStep.searchParams.set('step', '0')
+      await page.goto(oldStep.href)
       await main.getByRole('heading', { name: 'Meet Avery', exact: true }).waitFor()
-      await page.waitForURL('**/agents/new?step=review')
+      await page.waitForURL((url) => url.searchParams.get('step') === 'review')
       assert({
         given: 'an old link to a question that the new brief no longer needs',
         should: 'show the finished brief without another model request',
@@ -642,6 +675,7 @@ test(
       await button('Back to interview').click()
       await button('Change description').click()
       await outcome.fill('')
+      await button('Hide ideas').click()
       await button('Need inspiration?').click()
       await button('From my notebook').click()
       await button('Why suggest Build our reputation in the press?').click()
@@ -662,7 +696,10 @@ test(
       await button('Communications').click()
       const notes = main.getByRole('textbox', { name: 'Your answer' })
       await notes.fill('Include the author.')
-      await next.click()
+      await notes.press('Enter')
+      await notes.pressSequentially('Check the date.')
+      await maybeScreenshot(page, 'agent-builder-expanded.png')
+      await notes.press('Control+Enter')
       await main.getByRole('heading', { name: 'When should a story be escalated?' }).waitFor()
       await progress.getByText('2 of 3').waitFor()
       await maybeScreenshot(page, 'agent-builder-followup.png')
@@ -676,13 +713,64 @@ test(
           await button('Editorial').getAttribute('aria-pressed'),
           await button('Communications').getAttribute('aria-pressed'),
         ],
-        expected: ['Include the author.', 'true', 'true'],
+        expected: ['Include the author.\nCheck the date.', 'true', 'true'],
       })
       await page.goForward()
       await button('Save & exit').click()
       const count = sent.length
-      await button('Resume new agent').click()
+      await main
+        .getByRole('link', { name: /Resume/ })
+        .first()
+        .click()
       await notes.waitFor()
+      const sessionLink = new URL(page.url())
+      const sessionId = sessionLink.searchParams.get('session')
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
+      await button('More options').click()
+      await page.getByRole('menuitem', { name: 'Copy session link' }).click()
+      await main.getByText('Session link copied').waitFor()
+      const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()))
+      const other = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+      other.setDefaultTimeout(8000)
+      let replays = 0
+      await other.route('**/agents/_api/guidance', (route) => {
+        replays++
+        return route.abort()
+      })
+      await other.goto(base + '/agents/new?step=3')
+      await other.getByText('Setup unavailable in this tab').waitFor()
+      await other.goto(sessionLink.href)
+      await other.getByRole('heading', { name: 'When should a story be escalated?' }).waitFor()
+      await other.locator('.sky-bubble-text').filter({ hasText: 'Include the author' }).waitFor()
+      await other.goto(copied.href)
+      await other.getByText('Details for turn 1').click()
+      await other.getByText(/sample-model · high effort/).waitFor()
+      await maybeScreenshot(other, 'agent-setup-transcript.png')
+      assert({
+        given: 'a setup opened from an unrelated browser without local state',
+        should: 'open at the same question and copy a stable transcript without sending the answers again',
+        actual: [
+          !!sessionId,
+          copied.searchParams.get('session') === sessionId,
+          copied.searchParams.has('revision'),
+          copied.href.includes('Editorial'),
+          await other.title(),
+          replays,
+        ],
+        expected: [true, true, true, false, 'sky · Press relations · Setup transcript', 0],
+      })
+      await other.setViewportSize({ width: 390, height: 844 })
+      assert({
+        given: 'a transcript with model details on a phone',
+        should: 'fit without horizontal scrolling',
+        actual: await other.locator('.builder-transcript').evaluate((node) => node.scrollWidth <= node.clientWidth),
+        expected: true,
+      })
+      await maybeScreenshot(other, 'agent-setup-transcript-phone.png')
+      await other.getByText('Draft brief').click()
+      await other.getByText('Draft brief').scrollIntoViewIfNeeded()
+      await maybeScreenshot(other, 'agent-setup-transcript-end.png')
+      await other.close()
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload()
       await notes.waitFor()
@@ -700,7 +788,7 @@ test(
       })
       await notes.fill('Escalate missing sources.')
       await button('Review now').click()
-      await button('Suggest another name').waitFor()
+      await button('Edit name and role').waitFor()
       assert({
         given: 'an early review with details in the answer box',
         should: 'keep every answer and generate one editable proposal',
@@ -709,21 +797,39 @@ test(
           description: chosen,
           finish: true,
           exchanges: [
-            { question: reply.question, answer: 'Editorial\nCommunications\nInclude the author.' },
+            { question: reply.question, answer: 'Editorial\nCommunications\nInclude the author.\nCheck the date.' },
             { question: 'When should a story be escalated?', answer: 'Escalate missing sources.' },
           ],
         },
       })
       await maybeScreenshot(page, 'agent-builder-review-mobile.png')
-      const names = new Set<string | null>()
-      for (let i = 0; i < 4; i++) {
-        names.add(await main.locator('h1').textContent())
-        await button('Suggest another name').click()
-      }
+      const names = new Set<string>()
+      const beforeRegeneration = sent.length
+      const photoDescription = main.locator('.builder-appearance')
+      const firstLook = await photoDescription.innerText()
+      await button('Regenerate').click()
+      assert({
+        given: 'another identity on the review screen',
+        should: 'change the name and proposed photo locally, without another interview or creation request',
+        actual: [
+          await main.getByRole('heading', { name: 'Meet Avery', exact: true }).count(),
+          (await photoDescription.innerText()) !== firstLook,
+          sent.length,
+          created,
+        ],
+        expected: [0, true, beforeRegeneration, undefined],
+      })
       await button('Edit name and role').click()
-      const name = main.getByRole('textbox', { name: 'Name', exact: true })
+      const identity = page.getByRole('dialog', { name: 'Name and role' })
+      const name = identity.getByRole('textbox', { name: 'Name', exact: true })
+      for (let i = 0; i < 4; i++) {
+        names.add(await name.inputValue())
+        await identity.getByRole('button', { name: 'Regenerate name and photo description' }).click()
+      }
       await name.fill('Atlas')
-      await button('Done').click()
+      const appearance = 'Man with short curls and blue glasses'
+      await identity.getByRole('textbox', { name: 'Photo description' }).fill(appearance)
+      await identity.getByRole('button', { name: 'Close', exact: true }).last().click()
       const beforeRevisit = sent.length
       await button('Back to interview').click()
       await button('Review now').click()
@@ -734,45 +840,46 @@ test(
         actual: [sent.length, await page.title()],
         expected: [beforeRevisit, 'sky · Meet Atlas · New agent'],
       })
-      const portrait = check('Generate a profile photo')
-      await portrait.waitFor()
       const create = button('Create Atlas')
+      const inView = () =>
+        create.evaluate(
+          (el) => el.getBoundingClientRect().bottom <= window.innerHeight && el.getBoundingClientRect().top >= 0,
+        )
       assert({
-        given: 'a proposed identity',
-        should: 'allow renaming and wait for approval of model sharing and portrait generation',
+        given: 'the mobile review with a proposed identity',
+        should: 'keep Create visible without separate portrait and billing checkboxes',
         actual: [
           names.size,
-          await portrait.isChecked(),
-          await check('I approve model sharing and portrait generation and any provider charges.').isChecked(),
-          await create.isDisabled(),
+          await main.getByRole('checkbox').count(),
+          await create.isEnabled(),
+          await inView(),
           await main.evaluate((e) => e.scrollWidth <= e.clientWidth),
         ],
-        expected: [4, true, false, true, true],
+        expected: [4, 0, true, true, true],
       })
-      await portrait.uncheck()
       await main.locator('summary').filter({ hasText: 'Settings & access' }).click()
       const sharing = check('Use my AI connections')
       assert({
-        given: 'a new agent with portrait generation turned off',
-        should: 'keep model sharing selected by default and require approval for its charges',
-        actual: [await sharing.isChecked(), await create.isDisabled()],
+        given: 'an expanded settings panel',
+        should: 'share models by default and keep Create in reach',
+        actual: [await sharing.isChecked(), await inView()],
         expected: [true, true],
       })
       await sharing.uncheck()
       await check('Suggest new work').uncheck()
-      await portrait.check()
       await page.setViewportSize({ width: 1380, height: 920 })
       await page.reload()
       await create.waitFor()
       assert({
         given: 'a direct load of the review',
         should: 'keep the chosen name and review title',
-        actual: await page.title(),
-        expected: 'sky · Meet Atlas · New agent',
+        actual: [await page.title(), await photoDescription.innerText()],
+        expected: ['sky · Meet Atlas · New agent', 'Photo · ' + appearance],
       })
       await maybeScreenshot(page, 'agent-builder-review.png')
       const exporting = page.waitForEvent('download')
-      await button('Download brief').click()
+      await button('More options').click()
+      await page.getByRole('menuitem', { name: 'Download brief' }).click()
       const text = await readFile(await (await exporting).path(), 'utf8')
       assert({
         given: 'the downloaded proposal',
@@ -780,13 +887,15 @@ test(
         actual: [text.includes('Escalate missing sources.'), text.includes('sample count')],
         expected: [true, false],
       })
-      await button('Edit what success looks like').click()
-      const success = main.getByRole('textbox', { name: 'What success looks like' })
+      await main.getByRole('button', { name: /^Full brief/ }).click()
+      const briefDialog = page.getByRole('dialog', { name: 'Full brief' })
+      await briefDialog.getByRole('button', { name: 'Edit what success looks like' }).click()
+      const success = briefDialog.getByRole('textbox', { name: 'What success looks like' })
       await success.click()
       await page.keyboard.press('ControlOrMeta+End')
       await page.keyboard.type(' Confirm the date.')
-      await button('Done').click()
-      await check('I approve portrait generation and any provider charges.').check()
+      await briefDialog.getByRole('button', { name: 'Done' }).click()
+      await briefDialog.getByRole('button', { name: 'Close', exact: true }).last().click()
       await create.click()
       await main.getByRole('button', { name: 'share a collection' }).waitFor()
       const generating = main.getByRole('img', { name: 'Generating Atlas’s profile photo' })
@@ -809,7 +918,7 @@ test(
         given: 'confirmed creation',
         should: 'request one portrait without enabling model access',
         actual: created,
-        expected: { portrait: true },
+        expected: { portrait: true, appearance },
       })
       const notebook = main.getByRole('link', { name: /Open notebook/ })
       await notebook.waitFor()
@@ -843,10 +952,18 @@ test(
       await main.getByRole('button', { name: 'Start agent' }).click()
       await notebook.waitFor()
       await page.goBack()
-      await outcome.waitFor()
+      await main.getByText('Final brief').click()
+      await main
+        .getByText(/Confirm the date\./)
+        .last()
+        .waitFor()
       const back = await page.title()
-      await outcome.fill('A fresh idea')
-      await outcome.waitFor()
+      assert({
+        given: 'Back after creating an agent',
+        should: 'preserve the final brief in a read-only transcript',
+        actual: [await create.count(), await outcome.count(), rows.length],
+        expected: [0, 0, 1],
+      })
       await page.goForward()
       await notebook.waitFor()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -884,7 +1001,7 @@ test(
         given: 'back, forward and a narrow direct reload',
         should: 'retain the profile and the correct browser title',
         actual: [back, await page.title(), await main.evaluate((e) => e.scrollWidth <= e.clientWidth), errors],
-        expected: ['sky · New agent', 'sky · Chat · Atlas · Agents', true, []],
+        expected: ['sky · Atlas · Setup transcript', 'sky · Chat · Atlas · Agents', true, []],
       })
       await main.getByRole('button', { name: /All agents/ }).click()
       await page.setViewportSize({ width: 1380, height: 920 })
@@ -896,6 +1013,28 @@ test(
           ['AI', true, true],
           ['AI', true, true],
         ],
+      })
+      await main.getByRole('link', { name: /Created Atlas/ }).waitFor()
+      await maybeScreenshot(main, 'agent-setup-history.png')
+      await main.getByRole('button', { name: /New agent/ }).click()
+      await outcome.fill('A new setup')
+      await button('Save & exit').click()
+      await main.getByRole('link', { name: /A new setup/ }).click()
+      await outcome.waitFor()
+      const secondId = new URL(page.url()).searchParams.get('session')
+      const beforeTranscript = sent.length
+      await page.goto(copied.href)
+      await main.getByText('Draft brief').waitFor()
+      assert({
+        given: 'an earlier transcript link after finishing an agent and starting another',
+        should: 'retain the original interview independently of both sessions',
+        actual: [
+          Boolean(secondId && secondId !== sessionId),
+          await main.getByText('Final brief').count(),
+          await main.getByText('When should a story be escalated?').isVisible(),
+          sent.length,
+        ],
+        expected: [true, 0, true, beforeTranscript],
       })
     } finally {
       await browser?.close()

@@ -1,0 +1,36 @@
+.builder-transcript {
+  max-width: 764px;
+  margin: 12px auto;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.builder-transcript header {
+  margin-bottom: 32px;
+}
+.builder-transcript .builder-links {
+  margin: 16px 0 28px;
+}
+.builder-transcript article {
+  padding-block: 22px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.builder-transcript article > div,
+.builder-transcript details > div {
+  white-space: pre-wrap;
+}
+.builder-transcript ul,
+.builder-transcript small {
+  color: var(--sky-text-2);
+}
+.builder-transcript summary {
+  cursor: pointer;
+  color: var(--sky-accent);
+  margin: 8px 0;
+}
+.builder-transcript details > div {
+  margin-top: 12px;
+  padding: 18px;
+  background: var(--sky-s2);
+  border-radius: 12px;
+}

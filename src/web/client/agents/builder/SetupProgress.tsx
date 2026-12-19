@@ -1,5 +1,5 @@
 import { Drawer } from '@mantine/core'
-import type { InterviewReply } from '#lib/agents/interview.ts'
+import { suggestedAnswers, type InterviewReply } from '#lib/agents/interview.ts'
 import { RailToggle } from '../../shell/railToggle.tsx'
 
 export function SetupProgress({
@@ -21,9 +21,16 @@ export function SetupProgress({
     current: 'Next decision',
     remaining: [],
   }
+  const guidance = suggestedAnswers(reply.choices).length
+    ? reply.multiple
+      ? 'Pick any combination or add your own.'
+      : 'Choose one or write your own answer.'
+    : 'Type or dictate your answer.'
   const topics = [
     ...settled.map((item) => ({ ...item, status: 'done' })),
-    ...(reply.question ? [{ label: current || 'Next decision', detail: reply.question, status: 'working' }] : []),
+    ...(reply.question
+      ? [{ label: current || 'Next decision', detail: current ? guidance : reply.question, status: 'working' }]
+      : []),
     ...remaining.map((label) => ({ label, detail: '', status: 'pending' })),
   ]
   const total = settled.length + ' of ' + topics.length
@@ -48,7 +55,7 @@ export function SetupProgress({
                   {status === 'done' ? '✓' : ''}
                 </span>
                 {detail ? (
-                  <details open={status === 'working'}>
+                  <details open={status === 'working' || (status === 'done' && i === settled.length - 1)}>
                     <summary>{label}</summary>
                     <p>{detail}</p>
                   </details>

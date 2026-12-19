@@ -447,6 +447,13 @@ test(
         await page.route('**/agents/_api/dictation/names', (route) =>
           route.fulfill({ json: route.request().postDataJSON() }),
         )
+        const session = '2030-01-01_120000_Agent-Setup'
+        await page.route('**/agents/_api/builder/sessions', (route) =>
+          route.fulfill({ json: { id: session, revision: 1 } }),
+        )
+        await page.route('**/agents/_api/builder/sessions/' + session, (route) =>
+          route.fulfill({ json: { id: session, revision: route.request().postDataJSON().revision + 1 } }),
+        )
         await page.route('**/agents/_api/guidance', (route) => {
           const input = route.request().postDataJSON()
           requests.push(input)

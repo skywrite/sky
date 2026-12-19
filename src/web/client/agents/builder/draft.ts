@@ -1,3 +1,4 @@
+import type { BuilderSession, SessionRef, Snapshot } from '#lib/agents/builderSession.ts'
 import { guidance, topicFor } from '#lib/agents/outcomes.ts'
 import { blank, type Draft, type Step } from './brief.ts'
 
@@ -17,7 +18,16 @@ export function savedDraftUrl() {
     return
   }
 }
-type Saved = { data: Draft; step: Step }
+const tabKey = (ref?: SessionRef) =>
+  ref
+    ? 'sky:agent-setup:' + ref.id
+    : 'sky:agent-setup:new:' + JSON.stringify([new URLSearchParams(location.search).has('fresh'), ...link()])
+export function sessionUrl(id: string, step?: Step, revision?: number) {
+  const params = new URLSearchParams({ session: id })
+  if (step !== undefined) params.set('step', String(step))
+  if (revision !== undefined) params.set('revision', String(revision))
+  return '/agents/new?' + params
+}
 
 type PreviousChoice = [label: string, text: string]
 interface PreviousDraft {
@@ -73,35 +83,36 @@ export function migrate(previous: PreviousDraft): Draft {
   return d
 }
 
-export function readDraft(): Saved {
+// Unsent text stays in this tab. Never overlay a newer server revision with an old local edit.
+export function readDraft(session?: BuilderSession): Snapshot {
   const ids = link()
   try {
-    const stored = JSON.parse(sessionStorage.getItem(key()) ?? localStorage.getItem(key()) ?? 'null')
-    const data = stored?.data
-    if (typeof data?.outcome === 'string' && Array.isArray(data?.selection?.ids)) {
-      if (data.answers) return { data: migrate(data), step: stored.step === 'outcome' ? 'outcome' : 'review' }
-      if (Array.isArray(data.turns) && data.edits) return stored
+    const local = JSON.parse(sessionStorage.getItem(tabKey(session)) ?? 'null')
+    if (local?.data && local.revision === session?.revision) return { ...session, data: local.data, step: local.step }
+    if (!session && !new URLSearchParams(location.search).has('fresh')) {
+      const stored = JSON.parse(sessionStorage.getItem(key()) ?? localStorage.getItem(key()) ?? 'null')
+      const data = stored?.data
+      if (typeof data?.outcome === 'string' && Array.isArray(data?.selection?.ids)) {
+        if (data.answers) return { data: migrate(data), step: stored.step === 'outcome' ? 'outcome' : 'review' }
+        if (Array.isArray(data.turns) && data.edits) return stored
+      }
     }
   } catch {
     // Browsers that disable storage can still finish in one visit.
   }
-  return { data: blank(ids), step: 'outcome' }
+  return session ?? { data: blank(ids), step: 'outcome' }
 }
-export function storeDraft(data: Draft, step: Saved['step'], persist = false) {
+export function storeDraft(data: Draft, step: Step, ref?: SessionRef) {
   try {
-    const value = JSON.stringify({ data, step })
-    if (persist) {
-      localStorage.setItem(key(), value)
-      localStorage.setItem(prefix, JSON.stringify(link()))
-    }
-    sessionStorage.setItem(key(), value)
-    return true
+    sessionStorage.setItem(tabKey(ref), JSON.stringify({ data, step, revision: ref?.revision }))
   } catch {
-    return false
+    /* Submitted turns still live on the owner’s Sky. */
   }
 }
-export function clearDraft() {
+export function clearDraft(ref?: SessionRef) {
   try {
+    sessionStorage.removeItem(tabKey(ref))
+    if (ref || new URLSearchParams(location.search).has('fresh')) return
     sessionStorage.removeItem(key())
     localStorage.removeItem(key())
     if (localStorage.getItem(prefix) === JSON.stringify(link())) localStorage.removeItem(prefix)

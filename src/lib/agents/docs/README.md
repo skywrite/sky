@@ -12,24 +12,50 @@ The builder suggests **Automations** for scheduled work and **Chat** for a singl
 Both paths open an editable draft. Taking either path does not send a message, schedule work or create an agent.
 
 Type a description or use the [same dictation field as to-dos](../../../service/handler/day/docs/README.md).
-**Need inspiration? → From my notebook** looks for repeated topics across distinct indexed entries on this computer.
-Choosing an idea copies only its proposed wording. The builder keeps the supporting excerpts on the owner’s Sky.
+A starter example begins the interview immediately.
+**From my notebook** looks for repeated topics across distinct indexed entries on this computer.
+Choosing a notebook suggestion puts its proposed wording in the editor for review.
+Supporting excerpts stay on the owner’s Sky.
 
 Each turn uses **Settings → AI → Models → By task → Agent builder**, which defaults to Reasoning.
 This setting controls setup questions and the brief independently of the new agent’s own model.
 Sky sends only the description, the questions and answers so far, and a finish flag to the interview model.
-Tapping a single reply sends it immediately. Multiple choices and any typed or dictated details go together on Send.
+Tapping a single reply sends it immediately.
+For a question with checkboxes, **Continue** submits the selections and any typed or dictated details together.
+Enter adds a line in either interview editor. Command+Enter or Ctrl+Enter submits.
 Each turn proposes a complete brief and can ask one follow-up about a consequential gap.
+If the work is clear but the intended result is missing, ask how the owner would recognize a good result in context.
+Use a result the owner has already described without asking them to repeat it.
 **Setup progress** shows what the model understood, the current topic and likely follow-ups.
 The topics can change as the owner answers. They never gate creation or grant access.
 **Review now** uses the current proposal or incorporates a pending answer before review.
 Review replaces the conversation. **Back to interview** restores it without another model call.
-Manual edits to the brief stay in the browser and take precedence over later proposals.
-**Save & exit** keeps the interview in the browser across restarts.
+Manual edits to the brief take precedence over later proposals.
 Sky retries an incomplete response or a temporary service failure once within the original deadline.
 If the model remains unavailable, the owner can edit a local draft.
 
-Review lets the owner rename the agent and edit the proposed Markdown.
+## Setup sessions
+
+The first submission or explicit save gives the setup its own ID.
+The owner’s Sky keeps revisions under `DIR_USER_DATA/state/ai/agent-builder/<id>/`, outside guest mounts.
+The tab keeps unsent edits against the revision they came from.
+**Save & exit** saves them to the session, and **Agents → Agent setups** resumes the latest revision.
+Starting a new setup leaves earlier sessions intact, even with the same collections.
+An old tab cannot overwrite a newer revision.
+Creation records the final brief and leaves a read-only transcript.
+
+The address bar identifies a session and step.
+**Copy session link** saves a fixed revision to revisit after edits without running the interview again.
+The link requires access to the owner’s Sky.
+For diagnosis, read `GET /agents/_api/builder/sessions/<id>?revision=<n>` on that Sky.
+Omit the revision for the latest state.
+Each successful turn includes the model, effort, prompt fingerprint, time and attempt count.
+Only the submitted conversation and finish flag go to inference.
+Keep access choices, diagnostics and session history out of the agent’s notebook.
+
+## Review and creation
+
+Review shows the outcome and approval rule. **Full brief** opens the editable Markdown.
 **Settings & access** controls initiative, approvals, shared models and collections.
 Keep this authority separate from the model output. A description of a duty grants no access.
 Collection sharing requires a review of the selected documents.
@@ -46,8 +72,12 @@ The starting brief seeds `me/about.md` in a new notebook.
 The host keeps the original brief so the owner can see exactly what they provided.
 Subsequent edits in the guest's **Settings → About me** belong to that Sky.
 Model sharing and collection access have separate controls. The brief grants no credentials or external access.
-Portrait generation is selected by default. The owner can opt out or approve the charge at creation.
-The image provider receives the final name and role once during initial setup.
+The interview preserves an explicit name or portrait preference.
+Sky suggests a name and photo description locally during review and saves the pair with the setup.
+**Regenerate** changes that suggestion without requesting an image or repeating the interview.
+Creating an agent requests one paid portrait when OpenAI is connected. Otherwise the agent uses an initial.
+The image provider receives the final name, role and photo description once during initial setup.
+Keep photo details out of the guest's instructions and the rest of the brief out of the image prompt.
 Restarts and retries do not request another portrait.
 Configure dedicated accounts inside the guest before trying the [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
@@ -55,7 +85,7 @@ Configure dedicated accounts inside the guest before trying the [press release w
 
 New agent setup selects **Use my AI connections** by default under **Settings & access**.
 The owner can adjust the daily limits or opt out before creation.
-Sharing requires approval of provider charges.
+The creation screen discloses provider charges beside the action.
 Saved drafts and existing agents keep their settings.
 Change access later in **Agents → Profile → Shared models**.
 

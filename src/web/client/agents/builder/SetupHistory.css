@@ -1,0 +1,39 @@
+.sky-setup-history {
+  margin-top: 44px;
+}
+.sky-setup-history h2 {
+  margin-bottom: 12px;
+}
+.sky-setup-history a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--sky-border-soft);
+  text-decoration: none;
+  color: var(--sky-accent);
+}
+.sky-setup-history a span:first-child {
+  min-width: 0;
+  color: var(--sky-text);
+}
+.sky-setup-history strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.sky-setup-history small {
+  color: var(--sky-text-2);
+}
+.sky-setup-history a span:last-child {
+  max-width: 42%;
+  flex: none;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sky-setup-history a:hover strong {
+  text-decoration: underline;
+}

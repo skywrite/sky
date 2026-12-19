@@ -1,5 +1,6 @@
 import { Button, Group, Loader, Menu, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import type { SessionRef } from '#lib/agents/builderSession.ts'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
 import { AgentCollections } from '../collections/AgentCollections.tsx'
@@ -8,7 +9,8 @@ import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
-import { clearDraft, savedDraftUrl } from './builder/draft.ts'
+import { clearDraft } from './builder/draft.ts'
+import { SetupHistory } from './builder/SetupHistory.tsx'
 import type { Handoff } from './builder/work.ts'
 import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
 import { NewAgent } from './NewAgent.tsx'
@@ -260,6 +262,7 @@ export function AgentsMain({
     input: AgentBrief | AgentAction,
     access?: Selection & { revision: string },
     setup?: AgentSetup,
+    session?: SessionRef,
   ) {
     setBusy(true)
     setActionError('')
@@ -268,9 +271,9 @@ export function AgentsMain({
       const result = await request<{ key: string }>(creatingAgent ? '' : '/' + page + '/' + input, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(creatingAgent ? { ...input, setup } : {}),
+        body: JSON.stringify(creatingAgent ? { ...input, setup, session } : {}),
       })
-      if (creatingAgent) clearDraft()
+      if (creatingAgent) clearDraft(session)
       if (creatingAgent && access) {
         try {
           await collectionRequest('share', { ...access, recipient: { agent: result.key } })
@@ -289,10 +292,9 @@ export function AgentsMain({
       setBusy(false)
     }
   }
-  const [resume] = useState(savedDraftUrl)
   const newAgent = (
-    <Button variant="primary" onClick={() => navigate(resume ?? '/agents/new?step=outcome')}>
-      {resume ? 'Resume new agent' : '＋ New agent'}
+    <Button variant="primary" onClick={() => navigate('/agents/new?step=outcome&fresh=1')}>
+      ＋ New agent
     </Button>
   )
   return (
@@ -373,6 +375,7 @@ export function AgentsMain({
                     {newAgent}
                   </div>
                 )}
+                <SetupHistory navigate={navigate} />
               </>
             ))}
         </div>

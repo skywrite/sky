@@ -3,18 +3,9 @@ import { interviewReply, interviewRequest, nextReply, type InterviewReply } from
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
 import { checkApproach, waitForGoAhead, waitForRequest } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
-import {
-  answer,
-  blank,
-  build,
-  choose,
-  interviewInput,
-  manualBrief,
-  suggestName,
-  type Draft,
-  type Turn,
-} from './brief.ts'
+import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
 import { migrate } from './draft.ts'
+import { withIdentity } from './identity.ts'
 
 const report = { available: true, timezone: 'UTC', agents: [] }
 const description = 'Help manage our research library.'
@@ -56,6 +47,19 @@ test('a complete brief, an explicit skip and a repeated question all end the int
       interviewReply.safeParse({ ...proposal, brief: { ...proposal.brief, setup: { models: true } } }).success,
     ],
     expected: [true, false, false, false],
+  })
+})
+
+test('the free-form field replaces catch-all suggestions', () => {
+  const result = nextReply(
+    { description, exchanges: [], finish: false },
+    { ...proposal, choices: ['Other, I’ll describe it', 'Papers', 'Papers', 'Something else'] },
+  )
+  assert({
+    given: 'a mix of answers and placeholders',
+    should: 'keep distinct answers and allow extra details even with one checkbox',
+    actual: [result.choices, result.multiple],
+    expected: [['Papers'], true],
   })
 })
 
@@ -157,8 +161,12 @@ test('the name can be changed repeatedly and cannot collide with an existing key
   }
   const owners = { ...report, agents: [taken] }
   const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
-  const names = [build(d, owners).brief.name]
-  for (let i = 0; i < 10; i++) names.push(suggestName(names.at(-1)!, owners))
+  let selected = withIdentity(d, owners)
+  const names = [build(selected, owners).brief.name]
+  for (let i = 0; i < 10; i++) {
+    selected = withIdentity(selected, owners, names.at(-1)!)
+    names.push(build(selected, owners).brief.name)
+  }
   d.edits = { name: 'ATLAS' }
   assert({
     given: 'an unavailable generated name',
@@ -168,22 +176,69 @@ test('the name can be changed repeatedly and cannot collide with an existing key
   })
 })
 
+test('an identity stays with the draft, separate from the agent brief and interview', () => {
+  const reply = { ...proposal, brief: { ...proposal.brief, name: '' } }
+  const d = { ...blank(), outcome: description, turns: [{ reply, selected: [], text: '' }] }
+  const initial = withIdentity(d, report)
+  const a = build(initial, report)
+  const reopened = withIdentity(structuredClone(initial), report)
+  const replaced = withIdentity(reopened, report, a.brief.name)
+  const b = build(replaced, report)
+  assert({
+    given: 'an unnamed agent, a reopened review and another suggestion',
+    should:
+      'keep the pair stable until regeneration and vary both without changing the work or sharing appearance with the interviewer',
+    actual: [
+      build(reopened, report),
+      !!a.setup.appearance,
+      b.brief.name !== a.brief.name,
+      b.setup.appearance?.split(',')[0] !== a.setup.appearance?.split(',')[0],
+      { ...b.brief, name: a.brief.name },
+      interviewInput(replaced, 0, true),
+      build({ ...replaced, portrait: false }, report).setup.appearance,
+    ],
+    expected: [a, true, true, true, a.brief, { description, exchanges: [], finish: true }, undefined],
+  })
+})
+
+test('explicit naming and portrait preferences survive review', () => {
+  const reply = { ...proposal, portraitSubject: 'man' as const }
+  const d = withIdentity({ ...blank(), outcome: description, turns: [{ reply, selected: [], text: '' }] }, report)
+  const plan = build(d, report)
+  const next = build(withIdentity(d, report, plan.brief.name), report)
+  const revision = { ...reply, portraitSubject: 'woman' as const }
+  const changed = { ...d, turns: [...d.turns, { reply: revision, selected: [], text: '' }] }
+  const edited = { ...changed, identity: { ...d.identity!, subject: undefined, appearance: 'Silver hair' } }
+  assert({
+    given: 'a named agent with an explicit portrait request',
+    should: 'keep the name and respect the requested appearance even for a new suggestion',
+    actual: [
+      plan.brief.name,
+      plan.setup.appearance?.startsWith('Man,'),
+      next.setup.appearance?.startsWith('Man,'),
+      withIdentity(changed, report).identity?.appearance.startsWith('Woman,'),
+      withIdentity(edited, report).identity?.appearance,
+    ],
+    expected: ['Atlas', true, true, true, 'Silver hair'],
+  })
+})
+
 test('private examples and manual review work without a provider', () => {
   for (const topic of topics) {
-    const p = build({ ...blank(), outcome: examples[topic].outcome, shared: false }, report)
+    const d = withIdentity({ ...blank(), outcome: examples[topic].outcome, shared: false }, report)
+    const p = build(d, report)
     assert({
       given: examples[topic].title,
       should: 'still yield a valid editable brief, with no shared resources',
       actual: [agentBrief.safeParse(p.brief).success, profile(p.brief).length <= 16000, p.issue, p.access, p.setup],
-      expected: [true, true, '', undefined, { portrait: true }],
+      expected: [true, true, '', undefined, { portrait: true, appearance: d.identity?.appearance }],
     })
   }
-  const results = [0, 1, 2, 3].flatMap((page) => sampleIdeas(page))
   assert({
     given: 'inspiration',
-    should: 'cycle through every example',
-    actual: new Set(results).size,
-    expected: topics.length,
+    should: 'show four distinct starter outcomes without any notebook data',
+    actual: new Set(sampleIdeas.map((idea) => idea.outcome)).size,
+    expected: 4,
   })
 })
 

@@ -1,14 +1,21 @@
-import { Button, Checkbox, TextInput } from '@mantine/core'
+import { Button, Checkbox, Modal, Textarea, TextInput } from '@mantine/core'
 import { useState } from 'react'
+import type { SessionRef } from '#lib/agents/builderSession.ts'
 import type { AgentSetup, AgentBrief, AgentsReport } from '#lib/agents/types.ts'
 import type { Selection } from '../../../../service/handler/collections/types.ts'
 import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { AgentPortrait } from '../AgentPortrait.tsx'
-import { downloadBrief, suggestName, type Draft, type Plan } from './brief.ts'
+import { downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
+import { withIdentity } from './identity.ts'
 
-export type Submit = (brief: AgentBrief, access?: Selection & { revision: string }, setup?: AgentSetup) => Promise<void>
+export type Submit = (
+  brief: AgentBrief,
+  access?: Selection & { revision: string },
+  setup?: AgentSetup,
+  session?: SessionRef,
+) => Promise<void>
 
 export function ReviewStep({
   draft,
@@ -27,68 +34,131 @@ export function ReviewStep({
   busy: boolean
   error: string
 }) {
-  const [approved, confirm] = useState(false)
+  const [panel, setPanel] = useState<'name' | 'brief' | 'approval'>()
   const [review, show] = useState(false)
   const [settings, expand] = useState(false)
-  const [identity, edit] = useState(false)
   const { access, setup, fields, brief, issue } = plan
-  const consent = setup.models || setup.portrait
+  const approval = fields.approach
+    .trim()
+    .replace(/^[-*] /, '')
+    .split('\n')[0]
   const name = brief.name || 'your agent'
   const update = (values: Partial<Draft>) => {
-    confirm(false)
     change({ ...draft, ...values })
   }
   const setField = (key: keyof typeof fields, value: string) => update({ edits: { ...draft.edits, [key]: value } })
+  const regenerate = () => change(withIdentity(draft, report, brief.name))
+  const identity = draft.identity
   const label = 'Create ' + name
   return (
     <div className="builder-review">
       <div className="builder-person">
         <AgentPortrait name={name} size={78} />
         <div>
-          <h1>Meet {name}</h1>
-          <p>{brief.role}</p>
+          <div aria-live="polite" aria-atomic="true">
+            <h1>Meet {name}</h1>
+            <p>{brief.role}</p>
+            {setup.appearance && <p className="builder-appearance">Photo · {setup.appearance}</p>}
+          </div>
           <div className="builder-links">
-            <button className="builder-link" disabled={busy} onClick={() => edit(!identity)}>
-              {identity ? 'Done' : 'Edit name and role'}
+            <button
+              className="builder-link"
+              disabled={busy}
+              aria-label="Edit name and role"
+              onClick={() => setPanel('name')}
+            >
+              Edit
             </button>
             <button
               className="builder-link"
               disabled={busy}
-              onClick={() => setField('name', suggestName(name, report))}
+              onClick={regenerate}
+              title={draft.portrait ? 'Suggest a new name and photo description' : 'Suggest a new name'}
             >
-              Suggest another name
+              Regenerate
             </button>
           </div>
         </div>
       </div>
-      {identity && (
-        <div className="sky-agent-fields">
-          <TextInput
-            autoFocus
-            label="Name"
-            maxLength={40}
-            value={fields.name}
-            disabled={busy}
-            onChange={(e) => setField('name', e.currentTarget.value)}
-          />
-          <TextInput
-            label="Role"
-            maxLength={80}
-            value={fields.role}
-            disabled={busy}
-            onChange={(e) => setField('role', e.currentTarget.value)}
-          />
+      <p className="builder-summary">{brief.outcome}</p>
+      <button className="builder-review-row" disabled={busy} onClick={() => setPanel('approval')}>
+        Your approval
+        <span>
+          {draft.checkFirst ? 'Check the approach with me before drafting. ' : ''}
+          {approval || 'Set review expectations'}
+        </span>
+      </button>
+      <button className="builder-review-row" disabled={busy} onClick={() => setPanel('brief')}>
+        Full brief
+        <span>Responsibilities, success criteria and personality</span>
+      </button>
+      <Modal
+        opened={!!panel}
+        onClose={() => setPanel(undefined)}
+        centered
+        size="lg"
+        title={panel === 'name' ? 'Name and role' : panel === 'approval' ? 'Your approval' : 'Full brief'}
+      >
+        {panel === 'name' ? (
+          <div className="builder-name">
+            <TextInput
+              data-autofocus
+              label="Name"
+              maxLength={40}
+              value={fields.name}
+              disabled={busy}
+              onChange={(e) => setField('name', e.currentTarget.value)}
+            />
+            <TextInput
+              label="Role"
+              maxLength={80}
+              value={fields.role}
+              disabled={busy}
+              onChange={(e) => setField('role', e.currentTarget.value)}
+            />
+            {draft.portrait && identity && (
+              <Textarea
+                label="Photo description"
+                description="Sky sends this with the name and role to OpenAI when you create the agent."
+                autosize
+                minRows={2}
+                maxLength={160}
+                value={identity.appearance}
+                disabled={busy}
+                onChange={(e) =>
+                  update({ identity: { ...identity, subject: undefined, appearance: e.currentTarget.value } })
+                }
+              />
+            )}
+          </div>
+        ) : (
+          panel && (
+            <BriefPreview key={panel} approvalOnly={panel === 'approval'} plan={plan} change={setField} busy={busy} />
+          )
+        )}
+        <div className="builder-pair builder-modal-actions">
+          {panel === 'name' ? (
+            <button className="builder-link" disabled={busy} onClick={regenerate}>
+              {draft.portrait ? 'Regenerate name and photo description' : 'Regenerate name'}
+            </button>
+          ) : (
+            <button disabled={busy || !!issue} className="builder-link" onClick={() => downloadBrief(plan)}>
+              Download brief
+            </button>
+          )}
+          <Button variant="primary" onClick={() => setPanel(undefined)}>
+            Close
+          </Button>
         </div>
-      )}
-      <BriefPreview plan={plan} change={setField} busy={busy} />
+      </Modal>
       <details className="builder-settings" open={settings} onToggle={(e) => expand(e.currentTarget.open)}>
         <summary>
           Settings &amp; access
           <span>
-            {draft.suggest ? 'Suggest new work' : 'Wait for my request'} ·{' '}
-            {draft.checkFirst ? 'Check the approach first' : 'Review the result'} ·{' '}
-            {draft.shared ? 'Shared models' : 'Separate models'} ·{' '}
-            {access ? access.ids.length + (access.ids.length === 1 ? ' collection' : ' collections') : 'No collections'}
+            {draft.shared ? 'Your AI connections' : 'Separate AI connections'} ·{' '}
+            {access
+              ? access.ids.length + (access.ids.length === 1 ? ' collection' : ' collections')
+              : 'No documents shared'}
           </span>
         </summary>
         {settings && (
@@ -138,57 +208,28 @@ export function ReviewStep({
           </fieldset>
         )}
       </details>
-      <Checkbox
-        label="Generate a profile photo"
-        description="OpenAI will use the name and role to generate one paid image at creation."
-        checked={draft.portrait}
-        disabled={busy}
-        onChange={(e) => update({ portrait: e.currentTarget.checked })}
-      />
-      {!draft.shared && (
-        <p className="builder-hint">
-          To chat,{' '}
-          <button className="builder-link" disabled={busy} onClick={() => expand(true)}>
-            share your AI connections
-          </button>{' '}
-          or connect a provider in {name}’s notebook after setup.
-        </p>
-      )}
-      {consent && (
-        <Checkbox
-          disabled={busy}
-          label={
-            'I approve ' +
-            (setup.models && setup.portrait
-              ? 'model sharing and portrait generation'
-              : setup.models
-                ? 'model sharing'
-                : 'portrait generation') +
-            ' and any provider charges.'
-          }
-          checked={approved}
-          onChange={(e) => confirm(e.currentTarget.checked)}
-        />
-      )}
-      {issue && <p role="alert">{issue}</p>}
-      {!report.available && (
-        <p role="alert">Install SmolVM on this computer to create {name}. You can save the brief now.</p>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <footer className="builder-pair">
-        <div className="builder-links">
-          <button disabled={busy || !!issue} className="builder-link" onClick={() => downloadBrief(plan)}>
-            Download brief
-          </button>
+      <footer className="builder-confirm">
+        {issue && <p role="alert">{issue}</p>}
+        {!report.available && (
+          <p role="alert">Install SmolVM on this computer to create {name}. You can save the brief now.</p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="builder-pair">
+          <small>
+            {setup.portrait && 'Sky creates a profile photo when OpenAI is connected. '}
+            {setup.models
+              ? 'Your provider’s usage rates apply.'
+              : 'Connect a model in the new notebook to start chatting.'}
+          </small>
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={!report.available || !!issue}
+            onClick={() => (access ? show(true) : void save(brief, undefined, setup))}
+          >
+            {access ? 'Review access' : label}
+          </Button>
         </div>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={!report.available || !!issue || (!!consent && !approved)}
-          onClick={() => (access ? show(true) : void save(brief, undefined, setup))}
-        >
-          {access ? 'Review access' : label}
-        </Button>
       </footer>
       {review && access && (
         <GrantReview
