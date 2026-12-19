@@ -39,6 +39,14 @@ export interface AIUsageRecord extends TokenUsage {
 // top-level one, and the chat routes for a turn — so a mission called as a
 // chat tool records as the mission, and the chat's own calls as the chat.
 const sourceStore = new AsyncLocalStorage<string>()
+const captures = new AsyncLocalStorage<AIUsageRecord[]>()
+
+/** Measure just this operation without reading the user's usage history or changing normal accounting. */
+export async function measureUsage<T>(operation: () => Promise<T>) {
+  const records: AIUsageRecord[] = []
+  const value = await captures.run(records, operation)
+  return { value, records }
+}
 
 export function runWithUsageSource<T>(source: string, fn: () => T): T {
   return sourceStore.run(source, fn)
@@ -85,13 +93,15 @@ export function usageMeter(
   sink: (record: AIUsageRecord) => void | Promise<void> = logAIUsage,
 ): LanguageModelMiddleware {
   const record = (usage: ProviderUsage) => {
-    void sink({
+    const usageRecord = {
       ts: ZonedDateTime.now().toString(),
       source: currentUsageSource(),
       provider: profile.provider,
       model: profile.model,
       ...countsOf(usage),
-    })
+    }
+    captures.getStore()?.push(usageRecord)
+    void sink(usageRecord)
   }
   return {
     wrapGenerate: async ({ doGenerate }) => {

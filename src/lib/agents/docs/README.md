@@ -189,6 +189,26 @@ A successful check makes the draft eligible for owner review. It never approves 
 The turn allows 12 steps, three research queries and four distinct assessments within 20 minutes.
 Up to four terminal missions can run per owner brief, including across restarts.
 
+### Evaluating delegation
+
+From `src/`, `bun test/assignmentEval.ts` runs synthetic briefs with live Sky models and scripted terminal results.
+It scores factual answers, escalation and the number of missions separately.
+An extra mission can improve evidence even when it misses the target count.
+Supply a case name as an argument to repeat one case.
+Use `bun test/assignmentEval.ts records /path/to/clean/sky.smolmachine` for a live Pi run over synthetic records.
+It checks the result independently and compares the exercise files before and after the run.
+
+`bun test/migrationEval.ts /path/to/clean/sky.smolmachine` compares the existing migration reviewer and Sky with Pi.
+Supply a clean Sky base image and, optionally, `skipped`, `compatible`, `mixed`, `collision` or `history` as the second argument.
+The compatible and mixed cases save a new record on a scratch copy and test visibility alongside older records.
+The history case requires the referenced public Git revision locally.
+Only synthetic notebooks and test repositories go into the disposable VM.
+The worker has no host mounts or network interface and uses a bounded inference relay.
+The existing updater rehearses structural edits on copies. Neither path installs the result.
+The comparison scores the proposed plan separately from a later rejection during rehearsal.
+These opt-in runs use configured provider accounts and can incur charges.
+Elapsed time covers the entire path. The comparison reports Sky and Pi token counts and estimated costs separately.
+
 ## Chat and work
 
 Both installations need agent chat support.

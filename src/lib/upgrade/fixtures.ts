@@ -101,7 +101,7 @@ function getTemplate(files: Record<string, string>): Promise<CachedTemplate> {
 
 export async function fixture(
   run: (input: Fixture) => Promise<void>,
-  files = source('streaks'),
+  files: Record<string, string> = source('streaks'),
   options?: { headless?: boolean },
 ) {
   const [root, template] = await Promise.all([

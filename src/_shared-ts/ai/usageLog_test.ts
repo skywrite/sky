@@ -1,5 +1,5 @@
 import { assert, test } from '#test'
-import { type AIUsageRecord, currentUsageSource, runWithUsageSource, usageMeter } from './usageLog.ts'
+import { type AIUsageRecord, currentUsageSource, measureUsage, runWithUsageSource, usageMeter } from './usageLog.ts'
 
 const USAGE = {
   inputTokens: { total: 5600, noCache: 2, cacheRead: 3654, cacheWrite: 536 },
@@ -89,5 +89,21 @@ test('the usage source is the innermost command, else the process kind', async (
     should: 'name the tool inside, the chat around it, and the process kind outside both',
     actual: { ...nested, outer: ['cli', 'service'].includes(outer) },
     expected: { inChat: 'ai:chat', inTool: 'slack:unread', after: 'ai:chat', outer: true },
+  })
+})
+
+test('Measuring one evaluation leaves concurrent generation and normal accounting alone', async () => {
+  const log: AIUsageRecord[] = []
+  const meter = meterFor(log)
+  const generate = async () => {
+    const doGenerate = () => Promise.resolve({ usage: USAGE, content: [] })
+    await meter.wrapGenerate!({ doGenerate } as unknown as Parameters<NonNullable<typeof meter.wrapGenerate>>[0])
+  }
+  const [measured] = await Promise.all([measureUsage(() => runWithUsageSource('evaluation', generate)), generate()])
+  assert({
+    given: 'two overlapping requests',
+    should: 'record both normally and only capture the measured source',
+    actual: [log.length, measured.records.map((r) => r.source)],
+    expected: [2, ['evaluation']],
   })
 })
