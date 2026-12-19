@@ -5,16 +5,17 @@ import fetchNow from '#shared/nbfs/fetchNow.ts'
 import readDay from '#shared/nbfs/readDay.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { CIError, selectGate, type CIGate } from './ci.ts'
+import { connected, connectivity, disconnected, intervalMs } from './connectivity.ts'
 import { discover, pinned, recheck, type Range } from './discovery.ts'
 import { Deferred, execute, green, production, WaitingForCI, type EngineTools } from './engine.ts'
 import { Busy, participants, paused } from './gate.ts'
-import { remoteHead, revision } from './git.ts'
+import { remoteHead, RemoteHeadError, revision } from './git.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
 import { createPlan, readPlan, type UpgradePlan } from './plan.ts'
 import { checkpoint, nowMs, policy, type Installation, type UpdatePolicy } from './state.ts'
-import { exclusive, remoteCheckFailed, type Report } from './status.ts'
+import { exclusive, remoteCheckFailed, updateProblem, type Report } from './status.ts'
 
-export const intervalMs = 60_000
+export { intervalMs }
 const restMs = 3 * 3_600_000
 const activityPath = (install: Installation) => path.join(install.state, 'activity.json')
 
@@ -30,6 +31,7 @@ export function nightFor(now: ZonedDateTime) {
 
 interface Clock {
   now: () => ZonedDateTime
+  nowMs?: () => number
   idle: () => Promise<number | null>
   started: (now: ZonedDateTime, install: Installation) => Promise<PlainDate | null>
 }
@@ -51,6 +53,10 @@ export const clock: Clock = {
   },
 }
 
+// Notebook dates have minute precision. The retry deadlines need a real instant.
+const schedulerClock: Clock = { ...clock, nowMs }
+const timestamp = (time: Clock) => time.nowMs?.() ?? time.now().epochMilliseconds
+
 export async function eligibleNight(install: Installation, time: Clock = clock) {
   const now = time.now()
   const night = nightFor(now)
@@ -66,6 +72,7 @@ export async function eligibleNight(install: Installation, time: Clock = clock) 
 interface Poll {
   minute?: number
   night?: string
+  retry?: number
 }
 interface Pending {
   target: string
@@ -96,19 +103,24 @@ const pollPath = (install: Installation) => path.join(install.state, 'poll.json'
 export async function nextPoll(
   install: Installation,
   settings: UpdatePolicy,
-  time: Clock = clock,
+  time: Clock = schedulerClock,
 ): Promise<Poll | null> {
   if (settings.mode === 'off' || paused(install.root)) return null
-  const now = time.now()
-  const night = nightFor(now)
+  const night = nightFor(time.now())
   if (settings.mode === 'personal' && !night) return null
-  const previous = await readJson<Poll>(pollPath(install))
+  const [previous, connection] = await Promise.all([readJson<Poll>(pollPath(install)), connectivity(install)])
+  const now = timestamp(time)
+  const retry = connection?.retryAt
+  // A retry can fall in the same minute as its predecessor. Both supervisors
+  // must claim the same deadline, and neither can bypass the overnight rules.
+  if (retry && retry > now && now >= (connection.lastFailure?.at ?? 0)) return null
+  const due = retry !== undefined && previous?.retry !== retry
   if (settings.mode === 'personal') {
-    if (!night || previous?.night === night || (await eligibleNight(install, time)) !== night) return null
-    return { ...previous, night }
+    if (!night || (!due && previous?.night === night) || (await eligibleNight(install, time)) !== night) return null
+    return { ...previous, night, ...(due && { retry }) }
   }
-  const minute = Math.floor(now.epochMilliseconds / intervalMs)
-  return previous?.minute === minute ? null : { ...previous, minute }
+  const minute = Math.floor(now / intervalMs)
+  return !due && previous?.minute === minute ? null : { ...previous, minute, ...(due && { retry }) }
 }
 
 async function claim(install: Installation, settings: UpdatePolicy, time: Clock): Promise<Poll | null> {
@@ -124,7 +136,12 @@ export interface SchedulerTools extends EngineTools {
   remote: typeof remoteHead
   check: typeof discover
 }
-export const schedulerTools: SchedulerTools = { ...production, time: clock, remote: remoteHead, check: discover }
+export const schedulerTools: SchedulerTools = {
+  ...production,
+  time: schedulerClock,
+  remote: remoteHead,
+  check: discover,
+}
 
 async function pendingAttempt(
   install: Installation,
@@ -139,6 +156,14 @@ async function pendingAttempt(
   const file = pendingPath(install)
   const tellCurrent = (target: string) =>
     tell('current', settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.', target)
+  const confirmed = async (target: string, current = false) => {
+    signal.throwIfAborted()
+    await connected(install, timestamp(tools.time))
+    if (remoteCheckFailed(await updateProblem(install))) {
+      if (current) await tellCurrent(target)
+      else await tell('checked', 'Sky can reach origin/main again.', target)
+    }
+  }
   // Older schedulers could cache failed reviews even with migrate=false. Never
   // carry their plan, retry timer or review hold into an app-only update.
   const scope = settings.migrate ? 'notebook' : 'app'
@@ -154,26 +179,27 @@ async function pendingAttempt(
       rehearsed: undefined,
     }
   }
-  const now = tools.time.now().epochMilliseconds
+  const now = timestamp(tools.time)
   // Discovery stays on its minute cadence. Do not repeatedly pay for an unavailable model,
   // rescan an ambiguous notebook, or exhaust the CI quota on a failing build.
-  if (pending?.retryAt && pending.retryAt > now) return
+  if (pending?.retryAt && pending.retryAt > now) return confirmed(pending.target)
   if (
     pending?.current &&
     (!settings.migrate || (await checkpoint(install)) === remote) &&
     (await revision(install.code, 'HEAD'))?.sha === remote
   ) {
-    // This poll proved Git is reachable again. It cannot resolve an unrelated update failure.
-    if (await remoteCheckFailed(install)) await tellCurrent(pending.target)
-    return
+    return confirmed(pending.target, true)
   }
   const held = await readJson<{ target: string }>(path.join(install.state, 'restored.json'))
   if (remote && held?.target === remote) {
+    await connected(install, now)
     await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', remote)
     return
   }
-  if (pending?.rehearsed && (await participants(install.root)).some((entry) => entry.kind !== 'service'))
+  if (pending?.rehearsed && (await participants(install.root)).some((entry) => entry.kind !== 'service')) {
+    await confirmed(pending.target)
     throw new Busy()
+  }
   let range = pending?.range
   if (range) {
     try {
@@ -184,8 +210,12 @@ async function pendingAttempt(
   }
   if (!range || range.target !== remote || range.reviewFrom !== undefined || !pending) {
     await authorize()
-    await tell('checking', 'Checking origin/main.')
+    // A successful lookup alone cannot resolve a failed fetch. Do not publish a
+    // checking event for a retry that may need to stay silent.
     const checked = await tools.check(install, signal)
+    signal.throwIfAborted()
+    if (checked.remoteFailure) throw new RemoteHeadError(checked.remoteFailure, 'fetch')
+    if (checked.target) await confirmed(checked.target)
     if (checked.blocked.length) {
       await tell('blocked', checked.blocked.join(' '), checked.target ?? undefined)
       return
@@ -208,7 +238,7 @@ async function pendingAttempt(
       return
     }
     await writeJson(file, pending)
-  }
+  } else await confirmed(range.target)
   const { target } = range
   // A missing preview or a stale pointer must never redirect this attempt to
   // another valid plan. Rebuild from the pinned range and recheck CI instead.
@@ -301,12 +331,21 @@ export async function tick(install: Installation, tools = schedulerTools) {
   const monitor = setInterval(() => void authorize().catch((error) => controller.abort(error)), 5000)
   try {
     await exclusive(install, async (tell) => {
+      const started = timestamp(tools.time)
       try {
         await authorize()
         const remote = settings.mode === 'autonomous' ? await tools.remote(install.code, signal) : null
         await pendingAttempt(install, settings, gate, tools, remote, authorize, signal, tell)
       } catch (error) {
         const reason = signal.aborted ? signal.reason : error
+        if (reason instanceof RemoteHeadError) {
+          const warn = await disconnected(install, reason, started, timestamp(tools.time))
+          if (!warn) return
+          // A failed probe must not replace a build or migration problem that
+          // still needs attention. Connectivity details remain in upgrade:status.
+          const problem = await updateProblem(install)
+          if (problem && (!remoteCheckFailed(problem) || problem.message === reason.message)) return
+        }
         if (reason instanceof Deferred || reason instanceof Busy) {
           const target = reason instanceof WaitingForCI ? reason.result.target : undefined
           const meta =

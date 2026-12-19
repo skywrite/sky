@@ -124,6 +124,14 @@ Polling, tab focus and background sync do not count.
 The scheduler monitors eligibility throughout preparation and checks it again inside the write pause.
 
 Autonomous discovery uses `ls-remote` once a minute.
+A lookup that requires a fetch counts as successful only after the fetch succeeds.
+The updater writes the last successful instant and sanitized failure details to `connectivity.json`.
+Both supervisors use the persisted retry deadline as a shared poll slot so retries can run within the same minute
+without keeping the upgrade lock or a child process alive between attempts.
+This uses millisecond instants because the notebook clock has minute precision.
+Overdue timers give the network time to return after wake, and long gaps do not count toward the warning threshold.
+A successful check can clear a connection warning while a build is still waiting for CI.
+Only a verified current build may report `current`.
 A cached target can wait for CI or a safe point between assignments.
 Temporary failures back off without delaying discovery of a different SHA.
 The scheduler retries one stale review against the same commit.

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { CIError, validRunUrl, type CIGate } from './ci.ts'
+import { connectivity } from './connectivity.ts'
 import { readPause } from './gate.ts'
 import { RemoteHeadError, revision } from './git.ts'
 import { rescueFile } from './safety.ts'
@@ -11,6 +12,7 @@ import { reclaim } from './workspace.ts'
 
 export type Phase =
   | 'checking'
+  | 'checked'
   | 'planning'
   | 'rehearsing'
   | 'draining'
@@ -56,15 +58,15 @@ const latestEvent = (install: Installation) => readJson<UpdateEvent>(current(ins
 
 /** Dismissing a notice or starting a retry doesn't resolve a failure. Read local results without running Git. */
 export async function updateProblem(install: Installation) {
-  const isResult = (event: UpdateEvent) => ['failed', 'blocked', 'current', 'updated', 'restored'].includes(event.phase)
+  const isResult = (event: UpdateEvent) =>
+    ['failed', 'blocked', 'checked', 'current', 'updated', 'restored'].includes(event.phase)
   const latest = await latestEvent(install)
   const result =
     latest && isResult(latest) ? latest : ((await history(install)).find(isResult) ?? (await notice(install)))
   return result?.phase === 'failed' || result?.phase === 'blocked' ? result : null
 }
 
-export async function remoteCheckFailed(install: Installation) {
-  const event = await updateProblem(install)
+export function remoteCheckFailed(event: UpdateEvent | null) {
   if (event?.phase !== 'failed' || event.target) return false
   // Older installations saved only the lookup error text.
   return (
@@ -80,6 +82,7 @@ export async function status(install: Installation) {
   const recovery = pause && !isProcessAlive(pause.owner) ? rescueFile(install.root) : null
   return {
     policy: await policy(install),
+    connectivity: await connectivity(install),
     buildHead: (await revision(install.code, 'HEAD').catch(() => null))?.sha ?? null,
     lastMigratedHead: await checkpoint(install),
     event,
@@ -118,7 +121,8 @@ export async function report(
     ...(meta?.failure ? { failure: meta.failure } : {}),
   }
   await writeJson(current(install), event)
-  if (!['current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase)) return
+  if (!['checked', 'current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase))
+    return
   const entries = await history(install)
   const recent = entries[0]
   if (
@@ -133,9 +137,10 @@ export async function report(
   )
     return
   await writeJson(historyFile(install), [event, ...entries].slice(0, 100))
-  if (phase === 'current') {
+  if (phase === 'current' || phase === 'checked') {
     // Repeated failures share one notice, whose ID can differ from the latest event.
     const warning = await notice(install)
+    if (phase === 'checked' && !remoteCheckFailed(warning)) return
     if (warning?.phase === 'failed' || warning?.phase === 'blocked') await dismiss(install, warning.id)
   } else if (['updated', 'restored', 'blocked', 'failed'].includes(phase)) {
     await withProcessLock(path.join(install.state, 'notice-lock'), () => writeJson(noticeFile(install), event))

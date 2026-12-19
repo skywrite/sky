@@ -1,17 +1,40 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
-import { intervalMs, nextPoll } from './schedule.ts'
-import { policy, type Installation } from './state.ts'
+import { connectivity, intervalMs } from './connectivity.ts'
+import { nextPoll } from './schedule.ts'
+import { nowMs, policy, type Installation } from './state.ts'
+
+export function launchDelay(started: number, now: number, retryAt?: number) {
+  if (retryAt && retryAt > now) return Math.min(intervalMs, retryAt - now)
+  const remaining = started + intervalMs - now
+  return remaining > 0 && remaining <= intervalMs ? remaining : intervalMs
+}
+
+// An overdue timer is a portable wake signal, including in a suspended guest.
+export const wakeGraceMs = (due: number, now: number) => (now - due > 30_000 ? 10_000 : 0)
 
 /** Supervise one independent updater at a time. A service restart cannot kill the
  * switch, and subsequent attempts always load the newly installed source. */
 export function startScheduler(install: Installation, onError: (error: unknown) => void) {
-  let running = false
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout>
+  const schedule = (delay: number) => {
+    if (stopped) return
+    const due = nowMs() + delay
+    timer = setTimeout(() => {
+      const grace = wakeGraceMs(due, nowMs())
+      if (grace) schedule(grace)
+      else void launch()
+    }, delay)
+  }
   const launch = async () => {
-    if (running) return
-    running = true
+    const started = nowMs()
+    let watching = false
     try {
-      if (!(await nextPoll(install, await policy(install)))) return
+      const settings = await policy(install)
+      if (settings.mode === 'off') return
+      watching = true
+      if (!(await nextPoll(install, settings)) || stopped) return
       const child = spawn(process.execPath, ['--env-file=.env', 'run', 'lib/upgrade/tick.ts'], {
         cwd: path.join(install.code, 'src'),
         // The service owns this checkout and notebook. A config edit during
@@ -29,10 +52,13 @@ export function startScheduler(install: Installation, onError: (error: unknown) 
     } catch (error) {
       onError(error)
     } finally {
-      running = false
+      const state = watching && !stopped ? await connectivity(install).catch(onError) : null
+      schedule(launchDelay(started, nowMs(), state?.retryAt))
     }
   }
   void launch()
-  const timer = setInterval(() => void launch(), intervalMs)
-  return () => clearInterval(timer)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
 }

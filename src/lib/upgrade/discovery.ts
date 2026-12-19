@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { checkoutHazard, compareMain, git, gitText, isCommit } from './git.ts'
+import { checkoutHazard, compareMain, fetchTimeoutMs, git, gitText, isCommit, type RemoteFailure } from './git.ts'
 import { checkpoint, type Installation } from './state.ts'
 
 export interface UpgradeCheck {
@@ -12,6 +12,7 @@ export interface UpgradeCheck {
   dirty: boolean | null
   blocked: string[]
   needsReview: boolean
+  remoteFailure?: RemoteFailure
 }
 
 export interface Range {
@@ -55,11 +56,13 @@ export async function discover(install: Installation, signal?: AbortSignal): Pro
   }
   const { blocked } = result
   try {
-    const { head, origin, cached, counts } = await compareMain(code, 120_000, signal)
+    const { head, origin, cached, counts, failure } = await compareMain(code, fetchTimeoutMs, signal)
     result.buildHead = head?.sha ?? null
     // A cached comparison is useful in About. It can never authorize an upgrade.
-    if (cached) blocked.push('Could not fetch origin/main. Check Git access and try again.')
-    else result.target = origin?.sha ?? null
+    if (cached) {
+      result.remoteFailure = failure
+      blocked.push('Could not fetch origin/main. Check Git access and try again.')
+    } else result.target = origin?.sha ?? null
     if (!head || !origin || !counts) blocked.push('Cannot compare these builds. Check the repository and its history.')
     if (counts && !cached) {
       result.ahead = counts.ahead
@@ -82,6 +85,7 @@ export async function discover(install: Installation, signal?: AbortSignal): Pro
       )
     }
   } catch (error) {
+    signal?.throwIfAborted()
     blocked.push(error instanceof Error ? error.message : 'Unable to read this installation.')
   }
   return result
@@ -89,7 +93,7 @@ export async function discover(install: Installation, signal?: AbortSignal): Pro
 
 export function pinned(check: UpgradeCheck): Range {
   const { buildHead, lastMigratedHead, target, blocked } = check
-  if (blocked.length || !buildHead || !target || !isCommit(buildHead) || !isCommit(target)) {
+  if (check.remoteFailure || blocked.length || !buildHead || !target || !isCommit(buildHead) || !isCommit(target)) {
     throw new Error(blocked.join(' ') || 'Missing upgrade revisions.')
   }
   return { buildHead, lastMigratedHead, target }
