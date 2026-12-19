@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { verifyActionArtifact, type ActionAssessment, type ActionVerification } from './actionOutcome.ts'
@@ -23,6 +24,7 @@ import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { relationshipProposal } from './relationships.ts'
 import type { WorkstreamStore } from './store.ts'
+import { assignmentTerminal } from './terminalAssignment.ts'
 import {
   ActivitySchema,
   Id,
@@ -481,7 +483,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       if (!workstream) throw new WorkstreamError('This project could not be found.', 404)
       const grant = await store.getGrant(id)
       const assigned = isAssignment(workstream)
-      // The handoff grants local drafting only. No Outbox, delivery or general project tools.
+      // A guest can prepare local results. No Outbox, delivery or general project tools.
       const { prepareCommunication, readCommunications, reportDelivery } = assigned ? {} : options
       const verifyAction = options.verifyAction ?? (assigned ? assessAssignment : assessWorkstreamAction)
       const draft = assigned ? workstream.activities.find((a) => a.id === draftActivity) : undefined
@@ -572,6 +574,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
         return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
       }
       const sharedQuery = draft ? [workstream.title, workstream.intent, draft.notes].join(' ') : ''
+      const preferred = workstream.assignment?.initiativeSource
       const sharedDocuments = sharedQuery ? await store.sharedSources(sharedQuery) : []
       const sharedVersions = assigned ? Object.fromEntries(sharedDocuments.map((s) => [s.id, s.version])) : undefined
       const attempted = runs.filter((run) => run.status !== 'nothing')
@@ -637,7 +640,19 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
         fingerprint: inputFingerprint,
       }
       await store.putRun(run)
-      const signal = AbortSignal.timeout(75_000)
+      // Heartbeat suggestions and untrusted collection excerpts alone cannot start shell work.
+      const terminal =
+        assigned &&
+        terminalGuest() &&
+        (!preferred || workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
+          ? assignmentTerminal(store, workstream, grant.revision, async (mission, active) => {
+              await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
+              const report = await delegateToTerminalAgent(mission, active)
+              await store.putRun({ ...run, phase: 'terminal_review', summary: 'Checking the terminal agent’s report.' })
+              return report
+            })
+          : undefined
+      const signal = AbortSignal.timeout(terminal ? 20 * 60_000 : 75_000)
       try {
         const eligibleActivityIds = eligible(workstream, records, {
           grant,
@@ -721,6 +736,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                   options.draft ?? draftAssignment,
                   signal,
                   sharedDocuments,
+                  terminal,
                 )
               : await propose(
                   {
@@ -872,8 +888,10 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             if (artifact && !policy) summary += `\nPrepared “${artifact.title}” for your review.`
             if (artifact && activity && policy && !(assigned && proposal.waitingFor)) {
               let assessment: ActionAssessment
+              const terminalEvidence = terminal?.evidence() ?? []
+              const requiredSourceIds = [...policy.requiredSourceIds, ...terminalEvidence.map(({ id }) => id)]
               const evidence = assigned
-                ? [...assignmentSources(workstream), ...sharedDocuments]
+                ? [...assignmentSources(workstream), ...sharedDocuments, ...terminalEvidence]
                 : sources.map((source) => reportingSource(source, workstream))
               try {
                 assessment = await verifyAction(
@@ -881,7 +899,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                     now,
                     activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
                     successCriteria: policy.successCriteria,
-                    requiredSourceIds: policy.requiredSourceIds,
+                    requiredSourceIds,
                     artifact: { title: output.title, content },
                     sources: evidence,
                     ...(assigned && assignmentContext(workstream)),
@@ -905,7 +923,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               }
               actionVerification = verifyActionArtifact({
                 activity,
-                policy,
+                policy: { ...policy, requiredSourceIds },
                 assessment,
                 content,
                 sources: evidence,

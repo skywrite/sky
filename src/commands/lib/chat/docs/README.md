@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # Chat prompt and tools
@@ -24,6 +24,9 @@ Explicit requests to remember use `memoryTools.ts` in both full chat hosts and p
 See the [memory store's write contract](../../../../_shared-ts/models/Memory/docs/README.md#write-side).
 
 ## Local file organization
+
+The two full chat hosts also expose [terminal delegation](../../../lib/agents/docs/README.md#terminal-delegation)
+when running inside a managed Sky agent VM.
 
 The terminal and web chat, including voice, use `createChatFileTools` for reading documents,
 writing text files, listing folders, creating folders, and moving files or folders.

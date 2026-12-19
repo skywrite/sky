@@ -138,13 +138,46 @@ On setup and subsequent starts the host supplies those two fields from the regis
 The guest renders its local copy or the agent's initial. It never needs access to the host's registration directory.
 Click the identity to open **About me**. The Sky wordmark still opens **About Sky**.
 
+## Terminal delegation
+
+Ask an agent in **Agents → Chat** to investigate a system issue, analyze data or check a proposed change.
+For example, “Check which notebook migrations the next Sky update would require.
+Compare the old and new readers, cite the commits and report your findings without changing the notebook.”
+The assignment and its report appear in **Work**.
+The agent's own web chat and `sky ai:chat` can also delegate directly and show tool progress.
+
+Sky owns the brief and evaluates the result.
+`delegate_to_terminal_agent` gives Pi the objective, context, constraints and expected outcome.
+Pi runs its own model and tool loop from the guest home in a fresh in-memory session.
+The agent’s **Reasoning** preset must select a model Pi recognizes from Anthropic, OpenAI or Gemini.
+Pi uses the same provider transport as Sky, including the shared connection and its limits when enabled.
+The adapter sends the full conversation inline on each Anthropic request.
+This keeps the relay independent of provider-stored message threads in the owner's account.
+The package is pinned in the app install and loads on first delegation.
+
+Only a managed guest exposes this tool.
+Pi has the Linux user's shell access, including the guest’s own persistent notebook and data.
+The VM mounts and network configuration enforce the host boundary.
+Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
+Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.
+
+For requests from the owner's Agents page, the guest's Balanced model can delegate during an assignment.
+Heartbeat proposals and shared excerpts alone cannot launch a terminal job.
+The project run has a 20-minute budget when delegation is available.
+The runner records a pending attempt before starting Pi and saves its report before writing the deliverable.
+The independent checker must cite a matching passage from the report to accept the deliverable.
+A restarted writer or checker can reuse that report.
+If a run stopped without a report, inspect the VM for partial changes before selecting **Retry**.
+Canceling the assignment stops active work. A revision can give Pi a new objective.
+
 ## Chat and work
 
 Both installations need agent chat support.
 Chat uses the agent’s **Balanced** model. If you opted out of sharing, connect its provider in the agent’s notebook.
 Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
-Ask for advice, or ask for a private draft and paste the facts, sources and any deadline into the message.
+Ask for advice, a private draft or an investigation in the agent’s VM.
+Include the relevant facts, sources and any deadline in the message.
 **Work** lists the assignments and their status. Open one to inspect its brief, answer a question or review a draft.
 
 The owner initiates each exchange.
@@ -177,7 +210,7 @@ Ordinary replies stay in the conversation.
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
 For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
 The guest records the command before applying it so a retry can reuse the same request ID and decision.
-Chat can initiate private drafting, supply feedback and create private images.
+Chat can initiate private assignments, supply feedback and create private images.
 Only explicit controls can approve, cancel or retry work.
 
 The assignment protocol owns the commitment.

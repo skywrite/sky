@@ -1,6 +1,7 @@
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
+import type { AssignmentTerminal } from './terminalAssignment.ts'
 import { WorkstreamError, type Workstream } from './types.ts'
 
 /** Project IDs remain readable. The creation operation identifies a retried handoff from the owner. */
@@ -39,6 +40,7 @@ export async function assignmentReview(
   generate: typeof draftAssignment,
   signal: AbortSignal,
   sharedDocuments: SharedSource[] = [],
+  terminal?: AssignmentTerminal,
 ): Promise<WorkstreamReview> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   if (previous?.error || previous?.truncated)
@@ -56,6 +58,7 @@ export async function assignmentReview(
       qualityCheck: activity.actionVerification?.rationale,
     },
     signal,
+    terminal,
   )
   const { draft, question, summary } = result
   if (!draft && !question)

@@ -36,6 +36,8 @@ export function guestAssignments(projects: Projects) {
       : ''
     const approved = work.assignment?.approvedDigest
     const revision = hash(JSON.stringify([work.revision, draftId, draft]))
+    const activeRun =
+      running && task.state === 'ready' ? (await store.runs(work)).find((run) => run.status === 'running') : undefined
     let status: AssignmentSummary['status']
     let summary = work.sky.lastSummary || 'Waiting to start.'
     if (work.state === 'canceled') {
@@ -62,14 +64,19 @@ export function guestAssignments(projects: Projects) {
     } else if (!running) {
       status = 'paused'
       summary = 'Resume the Projects automation in the agent’s notebook to continue.'
-    } else if ((await store.runs(work)).some((run) => run.status === 'running')) {
+    } else if (activeRun) {
       status = 'working'
-      summary = 'Preparing the draft and checking it against the brief.'
+      summary =
+        activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
+          ? activeRun.summary
+          : 'Preparing the draft and checking it against the brief.'
     } else if (work.sky.error) {
       status = 'failed'
-      summary = work.sky.error.includes('effort limit')
-        ? 'The project reached its effort limit. Review its limits in Projects.'
-        : 'Drafting failed. Check the agent’s Balanced model connection and project history, then retry.'
+      summary = work.sky.error.includes('Terminal work stopped')
+        ? 'Terminal work stopped. Check the project history, Reasoning model access and any partial changes in the VM before retrying.'
+        : work.sky.error.includes('effort limit')
+          ? 'The project reached its effort limit. Review its limits in Projects.'
+          : 'Drafting failed. Check the agent’s Balanced model connection and project history, then retry.'
     } else {
       status = 'queued'
       summary = draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.'

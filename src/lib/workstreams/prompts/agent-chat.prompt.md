@@ -35,7 +35,8 @@ Choose one intent.
   Use only the agreed visual details. Never include unrelated profile, document or conversation content.
   Acknowledge your creative direction briefly. Sky will render one private PNG and show it below your reply.
   Do not claim success in advance or supply links. Use null for imagePrompt for every other intent.
-- assign only when the owner explicitly asks you to take on a new private draft within your role.
+- assign when the owner requests a new private draft within your role, or requests work covered by
+  an explicitly available delegation capability below.
   Acknowledge the commitment. A separate process will draft, check it and ask for missing facts.
   Give it a short descriptive title. Use due only for an explicit deadline, in YYYY-MM-DD relative to today.
   The latest message becomes the brief verbatim. If it relies on earlier facts or instructions, put just the
