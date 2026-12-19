@@ -44,7 +44,7 @@ async function fixture() {
     config,
     operations,
     runtime,
-    host: createAgentsHost(config, runtime),
+    host: createAgentsHost(config, runtime, async () => true),
     close: () => rm(dir, { recursive: true, force: true }),
   }
 }
@@ -97,12 +97,32 @@ test('one private notebook per agent with a durable start and stop target', asyn
   }
 })
 
+test('a missing image connection leaves the agent with initials', async () => {
+  const { config, runtime, operations, close } = await fixture()
+  try {
+    const host = createAgentsHost(config, runtime, async () => false)
+    await host.create({ ...pressRelations, name: 'Atlas' }, { portrait: true })
+    assert({
+      given: 'automatic photos without an image credential',
+      should: 'create the notebook without scheduling a portrait or showing a pending state',
+      actual: [operations.length, !!operations[0].portrait, !!(await host.list()).agents[0]?.portraitRequested],
+      expected: [1, false, false],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('creation separates permission grants and one-time portrait generation from the guest brief', async () => {
   const { host, config, operations, close } = await fixture()
   try {
     const outcome = 'Have a verified draft for every launch.'
     const models = { dailyRequests: 12, dailyImages: 1 }
-    const { key } = await host.create({ ...pressRelations, name: 'Atlas', outcome }, { models, portrait: true })
+    const appearance = 'Man with round glasses and silver hair'
+    const { key } = await host.create(
+      { ...pressRelations, name: 'Atlas', outcome },
+      { models, portrait: true, appearance },
+    )
     await host.control(key, 'start')
     const roots = config.agentRoots(key)
     const about = await readFile(path.join(roots.DIR_BASE, 'me/about.md'), 'utf8')
@@ -112,19 +132,21 @@ test('creation separates permission grants and one-time portrait generation from
       'base64',
     )
     let prompt = ''
-    await generatePortrait(roots.DIR_SKY_LOCAL, agent!, async (input) => {
+    await generatePortrait(roots.DIR_SKY_LOCAL, { ...agent!, appearance: operations[0]!.appearance }, async (input) => {
       prompt = input.prompt
       return [{ data: png, generated: png, generationPrompt: prompt }]
     })
     assert({
       given: 'a registration with a private starting brief',
-      should: 'send only the name and role as portrait context and serve the registered image',
+      should: 'send the name, role and selected appearance once, keeping portrait details out of the guest brief',
       actual: [
-        prompt.endsWith(JSON.stringify({ name: 'Atlas', role: pressRelations.role })),
+        prompt.endsWith(JSON.stringify({ name: 'Atlas', role: pressRelations.role, appearance })),
         prompt.includes(outcome),
+        about.includes(appearance),
+        operations[1]?.appearance,
         (await host.portrait(key))?.equals(png),
       ],
-      expected: [true, false, true],
+      expected: [true, false, false, undefined, true],
     })
     assert({
       given: 'an explicit opt-in at creation and a later restart',

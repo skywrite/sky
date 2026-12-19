@@ -72,6 +72,7 @@ test('the agent API accepts only local briefs, without host configuration or com
   const pathInput = await post({ ...pressRelations, name: '../outside' })
   const override = await post({ ...pressRelations, command: 'other', mounts: [] })
   const badSetup = await post({ ...pressRelations, setup: { models: { dailyRequests: 1, dailyImages: -1 } } })
+  const longDescription = await post({ ...pressRelations, setup: { portrait: true, appearance: 'x'.repeat(161) } })
   const sharing = await post({ ...pressRelations, setup: { models: { dailyRequests: 10, dailyImages: 0 } } })
   const badPrompt = await app.request('http://localhost/agents/_api/guidance', {
     method: 'POST',
@@ -92,14 +93,108 @@ test('the agent API accepts only local briefs, without host configuration or com
       pathInput.status,
       override.status,
       badSetup.status,
+      longDescription.status,
       badPrompt.status,
       sharing.status,
       await names.json(),
       ok.status,
       rows.length,
     ],
-    expected: [403, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
+    expected: [403, 400, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
   })
+})
+
+test('agent setups survive a restart, protect revisions from stale tabs and isolate creation', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-agent-sessions-'))
+  try {
+    const { agents, rows } = fixture()
+    const open = () => createTestHttpApp([path.join(root, 'time')], { agents, userDataDir: root })
+    let app = open()
+    const base = 'http://localhost/agents/_api'
+    const sessions = base + '/builder/sessions'
+    const send = (url: string, body: unknown, method = 'POST') =>
+      app.request(url, {
+        method,
+        headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const data = {
+      outcome: 'Look after the Atlas library.',
+      turns: [],
+      edits: {},
+      portrait: false,
+      selection: { ids: [], mode: 'review', recordings: false },
+      requests: '10',
+      images: '1',
+      shared: false,
+      suggest: false,
+      checkFirst: true,
+    }
+    const original = { data, step: 'outcome' }
+    const [first, second] = await Promise.all([send(sessions, original), send(sessions, original)])
+    const { id, revision } = await first.json()
+    const other = await second.json()
+    const url = sessions + '/' + id
+    const same = await send(url, { ...original, revision }, 'PUT')
+    const changed = { data: { ...data, outcome: 'A revised goal' }, step: 'review', revision }
+    const updated = await send(url, changed, 'PUT')
+    app = open()
+    const prior = await app.request(url + '?revision=1')
+    const current = await app.request(url)
+    const stale = await send(url, { ...original, revision }, 'PUT')
+    const create = (v: number) => send(base, { ...pressRelations, session: { id, revision: v } })
+    const late = await create(1)
+    const successful = await create(2)
+    const repeated = await create(2)
+    const result = await (await app.request(url)).json()
+    const invalid = await send(sessions, { ...original, data: { ...data, credentials: 'unexpected' } })
+    assert({
+      given: 'two identical setups started concurrently, a correction, an older tab and a completed agent',
+      should: 'keep independent private transcripts, reject stale writes and create only once',
+      actual: [
+        first.status,
+        second.status,
+        other.id !== id,
+        !id.includes('Atlas'),
+        (await same.json()).revision,
+        (await updated.json()).revision,
+        prior.headers.get('Cache-Control'),
+        (await prior.json()).data.outcome,
+        (await current.json()).data.outcome,
+        stale.status,
+        late.status,
+        successful.status,
+        repeated.status,
+        rows.length,
+        result.created.name,
+        invalid.status,
+        (await app.request(url + '?revision=0')).status,
+        (await app.request(sessions + '/unknown')).status,
+      ],
+      expected: [
+        201,
+        201,
+        true,
+        true,
+        1,
+        2,
+        'private, no-store',
+        data.outcome,
+        changed.data.outcome,
+        409,
+        409,
+        202,
+        409,
+        1,
+        pressRelations.name,
+        400,
+        404,
+        404,
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('agent mode blocks the management API and redirects bookmarked agent pages to the local profile', async () => {
@@ -125,6 +220,8 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await app.request(base + '/_api/ideas')).status,
       (await post('/prepare')).status,
       (await post('/guidance')).status,
+      (await app.request(base + '/_api/builder/sessions')).status,
+      (await post('/builder/sessions')).status,
       (await post('/dictation')).status,
       (await post('/dictation/names')).status,
       (await post('/atlas/start')).status,
@@ -133,7 +230,7 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await app.request(base + '/_api/atlas/portrait')).status,
       rows.map((a) => a.status),
     ],
-    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
+    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
   })
 })
 

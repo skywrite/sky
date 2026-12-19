@@ -9,6 +9,7 @@ import type { AgentAction } from './types.ts'
 export type Roots = ReturnType<typeof agentRoots>
 export interface Operation {
   portrait?: boolean
+  appearance?: string
   action: AgentAction
   roots: Roots
   port: number

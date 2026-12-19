@@ -9,7 +9,7 @@ const input = {
   finish: true,
 }
 const brief = {
-  name: 'Taylor',
+  name: '',
   role: 'Vendor management',
   outcome: 'Improve vendor reliability.',
   responsibilities: 'Track delivery and quality.',
@@ -20,6 +20,7 @@ const brief = {
 
 const next = {
   brief,
+  portraitSubject: 'unspecified',
   reflection: 'You need help tracking suppliers.',
   question: 'Which suppliers?',
   progress: {
@@ -53,6 +54,9 @@ test('the interview model receives the full conversation, producing a complete d
     should: 'send only the interview as data, expose no tools and respect the owner’s request to finish',
     actual: [
       model.doGenerateCalls.length,
+      result.trace.attempts,
+      result.trace.model === model.modelId,
+      result.trace.prompt.length,
       call.prompt.filter((p) => p.role === 'user').map((p) => p.content),
       call.tools?.length ?? 0,
       result.brief,
@@ -61,6 +65,9 @@ test('the interview model receives the full conversation, producing a complete d
     ],
     expected: [
       1,
+      1,
+      true,
+      12,
       [[{ type: 'text', text: JSON.stringify(input) }]],
       0,
       brief,
@@ -82,12 +89,13 @@ test('invalid structured output gets one recovery attempt, unusable suggestions 
     should: 'make one fresh attempt, keep the progress and only show usable choices',
     actual: [
       model.doGenerateCalls.length,
+      result.trace.attempts,
       JSON.stringify(model.doGenerateCalls[1]?.prompt).includes('private incomplete response'),
       result.question,
       result.progress,
       result.choices,
     ],
-    expected: [2, false, next.question, next.progress, ['All suppliers']],
+    expected: [2, 2, false, next.question, next.progress, ['All suppliers']],
   })
 })
 

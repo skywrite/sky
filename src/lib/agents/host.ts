@@ -113,7 +113,18 @@ const lifecycle = (roots: Roots) =>
     module: new URL('./provision.ts', import.meta.url),
   })
 
-export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lifecycle, machine, health }) {
+async function canGeneratePortrait() {
+  const { hasKey } = await import('#shared/ai/keychainAuthFetch.ts')
+  const { OPENAI_SECRET } = await import('#shared/ai/llm/openaiProvider.ts')
+  const { KeychainSecretsProvider } = await import('#lib/secrets/KeychainSecretsProvider.ts')
+  return hasKey(new KeychainSecretsProvider(), OPENAI_SECRET)
+}
+
+export function createAgentsHost(
+  config: HostConfig,
+  runtime = { findSmolvm, lifecycle, machine, health },
+  portraitAvailable = canGeneratePortrait,
+) {
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
   // Provisioning can happen after startup. Once identified, a guest cannot become a host
   // because its settings are temporarily missing or its display fields are incomplete.
@@ -168,7 +179,12 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       return run(record)
     })
   }
-  const start = async (record: z.infer<typeof recordSchema>, action: AgentAction, portrait = false) => {
+  const start = async (
+    record: z.infer<typeof recordSchema>,
+    action: AgentAction,
+    portrait = false,
+    appearance?: string,
+  ) => {
     const roots = config.agentRoots(record.key)
     const job = runtime.lifecycle(roots)
     const agent = { name: record.name, role: record.role }
@@ -178,7 +194,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       timezone: record.timezone,
       action,
       agent,
-      ...(portrait && { portrait }),
+      ...(portrait && { portrait, appearance }),
     })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
@@ -305,12 +321,14 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
           if (occupied.some((name) => name.toLowerCase() === key))
             throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
         }
+        // A missing image connection must never block creation or trigger retries at startup.
+        const portrait = setup?.portrait && (await portraitAvailable().catch(() => false))
         const record = {
           ...brief,
           key,
           port: await choosePort(),
           timezone: await timezone(),
-          ...(setup?.portrait && { portraitRequested: true }),
+          ...(portrait && { portraitRequested: true }),
         }
         for (const dir of Object.values(roots)) await mkdir(dir, { mode: 0o700 })
         await mountPaths(roots)
@@ -322,7 +340,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
           await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
         }
         await writeJson(file(roots), record, 2)
-        await start(record, 'start', setup?.portrait)
+        await start(record, 'start', portrait, setup?.appearance)
         return { key }
       })
     },

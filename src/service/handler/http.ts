@@ -503,6 +503,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       '/agents/_api',
       createAgentRoutes(
         options.agents,
+        path.join(userDataDir, 'state/ai/agent-builder'),
         { trashDir: trashDir ?? defaultTrashDir(userDataDir), removeAgent: collectionService.removeAgent },
         options.workstreams,
         () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),

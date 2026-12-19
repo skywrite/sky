@@ -1,7 +1,9 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
+import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
@@ -18,17 +20,21 @@ import { agentRequest, chatRequest, chatImage } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { previewDocument } from './document.ts'
 import { trashAgent } from './remove.ts'
+import { builderSessions } from './sessions.ts'
 
 const creation = agentBrief.extend({
+  session: sessionRef.optional(),
   setup: z
     .strictObject({
       portrait: z.boolean().optional(),
+      appearance: z.string().trim().min(1).max(160).optional(),
       models: Access.omit({ enabled: true }).optional(),
     })
     .optional(),
 })
 export function createAgentRoutes(
   host: AgentsHost,
+  sessionDir: string,
   removal: { trashDir: string; removeAgent: (key: string, move: () => Promise<void>) => Promise<void> },
   projects?: WorkstreamsRoutesOptions,
   ideas: () => Idea[] = () => [],
@@ -36,6 +42,7 @@ export function createAgentRoutes(
 ) {
   const app = new Hono()
   app.onError((error, c) => {
+    if (error instanceof HTTPException) return c.json({ message: error.message }, error.status)
     if (error instanceof AgentError || error instanceof WorkstreamError) return c.json({ message: error.message }, 409)
     return c.json({ message: 'Could not access the agent files. Check the local Sky directories and try again.' }, 500)
   })
@@ -62,6 +69,20 @@ export function createAgentRoutes(
     maxSize: 64 * 1024,
     onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
   })
+  const sessions = builderSessions(sessionDir)
+  app.use(
+    '/builder/*',
+    ownerOnly,
+    async (c, next) => {
+      c.header('Cache-Control', 'private, no-store')
+      await next()
+    },
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: (c) => c.json({ message: 'This setup is too large to save. Shorten the brief and try again.' }, 413),
+    }),
+  )
+  app.route('/builder/sessions', sessions.routes)
   const chatLimit = bodyLimit({
     maxSize: 448 * 1024,
     onError: (c) =>
@@ -188,14 +209,16 @@ export function createAgentRoutes(
       const setupError = parsed.error.issues.some((issue) => issue.path[0] === 'setup')
       return c.json(
         {
-          message: setupError
-            ? 'Check the photo option and model limits. Allow 1–10,000 requests and 0–100 images a day.'
-            : 'Check the agent name and complete the role, success criteria and personality.',
+          message: parsed.error.issues.some((issue) => issue.path[1] === 'appearance')
+            ? 'Use up to 160 characters for the profile photo description.'
+            : setupError
+              ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
+              : 'Check the agent name and complete the role, success criteria and personality.',
         },
         400,
       )
     }
-    const { setup, ...brief } = parsed.data
+    const { setup, session, ...brief } = parsed.data
     if (setup?.models && !host.inference)
       return c.json(
         {
@@ -203,7 +226,8 @@ export function createAgentRoutes(
         },
         409,
       )
-    return c.json(await host.create(brief, setup), 202)
+    const create = () => host.create(brief, setup)
+    return c.json(session ? await sessions.complete(session, brief, create) : await create(), 202)
   })
   app.delete('/:key', ownerOnly, async (c) => {
     const key = c.req.param('key')

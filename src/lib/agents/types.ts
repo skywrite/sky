@@ -11,6 +11,7 @@ export interface AgentBrief extends AgentIdentity {
 /** Explicit host actions. Never infer a grant from a written answer. */
 export interface AgentSetup {
   portrait?: boolean
+  appearance?: string
   models?: { dailyRequests: number; dailyImages: number }
 }
 

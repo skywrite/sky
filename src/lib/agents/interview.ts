@@ -10,8 +10,10 @@ export const interviewRequest = z.strictObject({
 })
 export type InterviewRequest = z.infer<typeof interviewRequest>
 
+export const portraitSubject = z.enum(['man', 'woman', 'androgynous', 'unspecified'])
 export const proposal = z.strictObject({
-  name: sentence.max(40),
+  // A blank name leaves the choice to the builder's local suggestions.
+  name: z.string().trim().max(40),
   role: sentence.max(80),
   outcome: sentence.max(1000),
   responsibilities: sentence.max(2600),
@@ -28,6 +30,7 @@ export const progress = z.strictObject({
 })
 export const interviewReply = z.strictObject({
   brief: proposal,
+  portraitSubject: portraitSubject.optional(),
   destination: z.enum(['agent', 'automation', 'chat']),
   reflection: sentence.max(500),
   question: z.string().trim().max(300),
@@ -38,16 +41,31 @@ export const interviewReply = z.strictObject({
 })
 export type InterviewReply = z.infer<typeof interviewReply>
 
+// Free text is always available alongside the suggested answers.
+export const suggestedAnswers = (choices: string[]) =>
+  [
+    ...new Set(
+      choices
+        .map((s) => s.trim())
+        .filter(
+          (s) =>
+            s &&
+            s.length <= 160 &&
+            !/^(?:other(?:\s*[,.:;—–\-(/…]|\s*$)|something else\b|(?:i[’']ll|let me) (?:describe|write|type|explain)\b|write (?:my|your) own\b)/i.test(
+              s,
+            ),
+        ),
+    ),
+  ].slice(0, 4)
+
 // The model suggests content. It cannot insist on another question, or answer one on the owner's behalf.
 export function nextReply(input: InterviewRequest, reply: InterviewReply): InterviewReply {
   const repeated = input.exchanges.some(({ question }) => question.toLowerCase() === reply.question.toLowerCase())
   const done = input.finish || input.exchanges.length >= maxExchanges || repeated
   const destination = done ? 'agent' : reply.destination
   const question = done || destination !== 'agent' ? '' : reply.question
-  const choices = question
-    ? [...new Set(reply.choices.map((s) => s.trim()).filter((s) => s && s.length <= 160))].slice(0, 4)
-    : []
-  const result = { ...reply, destination, question, choices, multiple: choices.length > 1 && reply.multiple }
+  const choices = question ? suggestedAnswers(reply.choices) : []
+  const result = { ...reply, destination, question, choices, multiple: choices.length > 0 && reply.multiple }
   if (result.progress && !question) result.progress = { ...result.progress, current: '', remaining: [] }
   return result
 }

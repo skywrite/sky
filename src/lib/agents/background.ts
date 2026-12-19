@@ -75,7 +75,7 @@ export default async function background({ task, operation }: Input) {
   if (task === 'portrait') {
     const { generatePortrait } = await import('./generatePortrait.ts')
     const { renderImages } = await import('#commands/all/ai/image/lib/render.ts')
-    await generatePortrait(roots.DIR_SKY_LOCAL, agent, (request) =>
+    await generatePortrait(roots.DIR_SKY_LOCAL, { ...agent, appearance: operation.appearance }, (request) =>
       waitForAsset(roots, task, () => renderImages(request)),
     )
     // The first boot copies images finished before the service launch. A later
