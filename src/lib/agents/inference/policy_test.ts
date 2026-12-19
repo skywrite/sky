@@ -91,6 +91,8 @@ test('No arbitrary forwarding or retrieval of owner account resources', async ()
     call(responses, { model, input: [{ type: 'item_reference', id: 'item' }] }),
     call(responses, { model, input: [{ type: 'input_image', file_id: 'file' }] }),
     call(messages, { model: 'claude-sonnet-5-5', mcp_servers: [{ url: 'https://example.org' }] }),
+    call(messages, { model: 'claude-sonnet-5-5', thread: { type: 'create' } }),
+    call(messages, { model: 'claude-sonnet-5-5', thread: { type: 'continue', previous_message_id: 'msg_test' } }),
     call('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent', {
       cachedContent: 'cachedContents/atlas',
     }),

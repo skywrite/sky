@@ -132,6 +132,8 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
   if (!/^application\/json\b/i.test(call.type)) return null
   const data = JSON.parse(raw.toString('utf8'))
   if (!data || Array.isArray(data) || typeof data !== 'object' || !isolated(data)) return null
+  // Anthropic threads can refer to messages stored in the provider account. Guests supply inline history.
+  if (provider === 'anthropic' && data.thread != null) return null
   const model = googleModel ?? data.model
   if (typeof model !== 'string' || (data.n ?? 1) !== 1 || data.background === true || data.frame_count) return null
   if (image) {
