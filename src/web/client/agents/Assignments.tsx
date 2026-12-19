@@ -337,6 +337,23 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           )}
         </Conversation>
       )}
+      {view === 'Work' && !selected && (report?.initiative || report?.heartbeat) && (
+        <p role="status">
+          {report.initiative}{' '}
+          {report.heartbeat &&
+            (notebook ? (
+              <a
+                href={notebook + 'automations/' + encodeURIComponent(report.heartbeat)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Open Heartbeat ↗
+              </a>
+            ) : (
+              'Open Heartbeat under Automations in the agent’s notebook.'
+            ))}
+        </p>
+      )}
       {view === 'Work' &&
         (selected ? (
           <>

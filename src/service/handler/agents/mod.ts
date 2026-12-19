@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
+import { initiativeStatus } from '#lib/agents/autonomy.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
@@ -191,6 +192,15 @@ export function createAgentRoutes(
     if (!command && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [] })
     const guest = guestAssignments(projects)
     const report = command ? await guest.submit(agent, command) : await guest.report(agent, selected.data)
+    if (!command && !selected.data && c.req.query('initiative') === '1' && host.heartbeat) {
+      try {
+        const job = await host.heartbeat()
+        report.heartbeat = job && AssignmentReport.shape.heartbeat.safeParse(job.name).data
+        report.initiative = await initiativeStatus(projects.store, identity, job, !report.items.length)
+      } catch {
+        report.initiative = 'Could not read Heartbeat. Open Automations in the agent’s notebook to inspect it.'
+      }
+    }
     return c.json(AssignmentReport.parse(report))
   })
   app.get('/:key/portrait', async (c) => {

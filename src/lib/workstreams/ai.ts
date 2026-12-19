@@ -10,7 +10,7 @@ import { superviseAssignment } from './assignmentLoop.ts'
 import { CoordinationProposalSchema, groundCoordination } from './coordination.ts'
 import { DecisionAssessmentSchema } from './decisionPolicy.ts'
 import { workstreamGenerationSchema } from './generationSchema.ts'
-import { Id, RelationshipKind, WorkstreamError } from './types.ts'
+import { Id, RelationshipKind, WorkstreamError, WorkstreamSchema } from './types.ts'
 
 const ActivityProposalSchema = z.object({
   title: z.string().min(1).max(240),
@@ -95,7 +95,7 @@ export type WorkstreamProposer = (context: WorkstreamAIContext, signal?: AbortSi
 export type WorkstreamReporter = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<WorkstreamReport>
 export type ActionAssessor = (context: WorkstreamAIContext, signal?: AbortSignal) => Promise<ActionAssessment>
 
-type OngoingPrompt = 'review' | 'report' | 'verify-action' | 'assignment' | 'agent-chat'
+type OngoingPrompt = 'review' | 'report' | 'verify-action' | 'assignment' | 'agent-chat' | 'initiative'
 
 async function instructions(name: 'draft' | OngoingPrompt): Promise<string> {
   const file = new URL(`./prompts/${name}.prompt.md`, import.meta.url).pathname
@@ -171,6 +171,37 @@ export const replyToOwner = (context: WorkstreamAIContext, signal: AbortSignal) 
           'Acknowledge the scope without claiming a result. No sending, publishing or access to the parent notebook.'
       : '',
   )
+
+export const Initiative = z.strictObject({
+  summary: z.string().trim().min(1).max(600),
+  revisit: z
+    .array(
+      z.strictObject({
+        sourceId: z.string().max(40),
+        on: WorkstreamSchema.shape.due.unwrap(),
+      }),
+    )
+    .max(6)
+    .optional(),
+  task: z
+    .strictObject({
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(160)
+        .regex(/^[^\r\n]+$/),
+      objective: z.string().trim().min(1).max(1200),
+      sourceId: z.string().max(40),
+      quote: z.string().trim().min(8).max(600),
+      roleQuote: z.string().trim().min(8).max(600).optional(),
+      askFirst: z.boolean().optional(),
+    })
+    .nullable(),
+})
+
+export const planInitiative = (context: WorkstreamAIContext, signal: AbortSignal) =>
+  generateOngoingWork('initiative', Initiative, context, signal, true)
 
 async function generateOngoingWork<T extends z.ZodType>(
   purpose: OngoingPrompt,

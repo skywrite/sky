@@ -71,6 +71,7 @@ The guest uses the host notebook's timezone, falling back to the host system tim
 The starting brief seeds `me/about.md` in a new notebook.
 The host keeps the original brief so the owner can see exactly what they provided.
 Subsequent edits in the guest's **Settings → About me** belong to that Sky.
+Agent mode uses these responsibilities to decide when to take initiative.
 Model sharing and collection access have separate controls. The brief grants no credentials or external access.
 The interview preserves an explicit name or portrait preference.
 Sky suggests a name and photo description locally during review and saves the pair with the setup.
@@ -118,7 +119,7 @@ Remove those separately when the guest no longer needs them.
 ## Agent mode
 
 The optional `agent` object in the installation's `~/.sky/config.jsonc` identifies the notebook in the sidebar and
-the phone's More menu. It is independent of headless operation, update settings and permission to act.
+the phone's More menu. It is independent of headless operation and update settings.
 Only the name and role are required.
 
 Only the owner's Sky can create and manage agents.
@@ -137,6 +138,43 @@ On setup and subsequent starts the host supplies those two fields from the regis
 `portrait.png` to the guest's own `~/.sky/portrait.png`.
 The guest renders its local copy or the agent's initial. It never needs access to the host's registration directory.
 Click the identity to open **About me**. The Sky wordmark still opens **About Sky**.
+
+### Heartbeat
+
+Every agent gets a **Heartbeat** system automation in its own notebook, including existing agents on upgrade.
+The service installs it when it sees an agent identity. It preserves edits, pauses and deliberate removal.
+The ordinary Automations scheduler runs `agent:heartbeat`. No open chat or prior assignment is needed.
+
+**Settings → About me** defines the role and review expectations.
+New briefs default to suggesting work. **Wait for my request** skips planning and still follows up on accepted work.
+In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
+For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
+Heartbeat uses the agent’s **Balanced** model. Share any needed collections separately.
+**Work** shows results and links to the automation when opened on the host.
+
+Heartbeat looks for new work. **Projects** (`workstreams:scan`) advances accepted work.
+Each has its own schedule, pause switch and run history.
+A handoff sets up Projects if needed and preserves any pause.
+Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves new work queued.
+**Run now** runs one check even while paused, preserving the schedule and its history.
+
+Heartbeat runs every five minutes by default. An interval checks standing duties once per notebook day
+and skips the model on idle checks. If you schedule specific times, each firing reviews duties due then.
+Heartbeat considers new or changed documents in batches of up to six excerpts.
+A document can be revisited on a specific later day. The agent can make up to eight planning checks and start three
+assignments per day. Drafting and verification have their own project limits.
+All model requests count toward shared usage when enabled.
+
+A scheduled duty needs a passage from the role or the Heartbeat instructions.
+Work prompted by Heartbeat instructions or a verified delivery must also cite the relevant role responsibility.
+The brief records the reason and passages. The planner’s description cannot serve as evidence for the draft.
+A shared document can start one assignment across revisions.
+An updated excerpt can answer an outstanding factual question on an existing assignment.
+It cannot grant the go-ahead for a proposal or replace a draft awaiting approval.
+
+Before accepting a proposal the agent rechecks its identity, role, Heartbeat charter, sources and assignments.
+Saving the decision before creating the project lets a later run finish an interrupted handoff without
+creating a second project or restoring a revoked grant.
 
 ## Terminal delegation
 
@@ -219,7 +257,7 @@ Ask for advice, a private draft or an investigation in the agent’s VM.
 Include the relevant facts, sources and any deadline in the message.
 **Work** lists the assignments and their status. Open one to inspect its brief, answer a question or review a draft.
 
-The owner initiates each exchange.
+The owner initiates each exchange between installations.
 The host checks the saved VM mappings and the recipient's identity before forwarding a message on its loopback port.
 The shared chat editor sends the message, an optional document, and the version of any work under discussion.
 The owner’s chat session and tools stay out of the exchange.

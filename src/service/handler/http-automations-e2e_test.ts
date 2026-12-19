@@ -1,8 +1,13 @@
+import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
+import * as manifest from '#commands/all/cli/_commandsManifest.ts'
+import * as config from '#config'
+import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { executeAutomationCommands } from '#lib/automations/execute.ts'
+import * as ai from '#lib/workstreams/ai.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'
 import { describeTrigger, frameOf } from '#shared/models/Automation/trigger.ts'
@@ -11,6 +16,7 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { configureAutomation, setupFromCharter, type AutomationCommand } from './automations/configure.ts'
+import { createAutomationsHost } from './automations/createAutomationsHost.ts'
 import type { AutomationsRoutesOptions } from './automations/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
@@ -581,6 +587,116 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         expected: [true, []],
       })
     } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Heartbeat can be inspected, paused, edited and run from the agent’s ordinary Automations page',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-heartbeat-ui-'))
+    const local = {
+      ...config,
+      HEADLESS: true,
+      DIR_BASE: root,
+      DIR_USER_DATA: path.join(root, 'data'),
+      DIR_SKY_LOCAL: path.join(root, 'local'),
+      DIR_AUTOMATIONS: path.join(root, 'automations'),
+      DIR_TIME: path.join(root, 'time'),
+      DIR_STATE: path.join(root, 'state'),
+      FILE_AUTOMATIONS_STATE: path.join(root, 'state/runs.json'),
+    }
+    const agent = { name: 'Atlas', role: 'Press relations' }
+    await mkdir(local.DIR_SKY_LOCAL)
+    await mkdir(path.join(root, 'me'))
+    await writeFile(path.join(local.DIR_SKY_LOCAL, 'config.jsonc'), JSON.stringify({ agent }))
+    await writeFile(path.join(root, 'me/about.md'), 'Look for opportunities to draft announcements.')
+    await agentHeartbeatSetup(local, () => agent)()
+    const host = createAutomationsHost(local, {})
+    const app = createTestHttpApp([local.DIR_AUTOMATIONS], {
+      automations: host,
+      chat: {
+        createSession: async () => {
+          throw new Error('No chat fixture')
+        },
+        timeDir: local.DIR_TIME,
+      },
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const catalog = spyOn(manifest, 'getManifest').mockResolvedValue({
+      version: 2,
+      commands: {
+        core: ['agent:heartbeat', 'automations:status', 'automations:run'].map((name) => ({
+          name,
+          description: name,
+          flags: [],
+          file: path.resolve(import.meta.dir, '../../commands/all', name.replace(':', '/') + '.ts'),
+          aiChatTool: false,
+        })),
+        local: [],
+        global: [],
+      },
+    })
+    const plan = spyOn(ai, 'planInitiative').mockResolvedValue({ task: null, summary: 'Nothing due.' })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1280, height: 960 } })
+      page.setDefaultTimeout(10000)
+      await page.goto('http://127.0.0.1:' + address.port + '/automations/heartbeat')
+      const toggle = page.getByRole('switch', { name: 'Heartbeat on', exact: true })
+      await toggle.focus()
+      const title = await page.title()
+      await toggle.press('Space')
+      await page.getByLabel('Heartbeat off', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Edit automation', exact: true }).click()
+      const brief = 'Check shared notes for confirmed library openings.'
+      await page.getByLabel('Every', { exact: true }).fill('2h')
+      await page.getByLabel('Heartbeat instructions', { exact: true }).fill(brief)
+      await page.getByRole('button', { name: 'Preview automation', exact: true }).click()
+      await page.getByRole('button', { name: 'Apply', exact: true }).click()
+      await page.getByText('updated — file rewritten', { exact: true }).waitFor()
+      const before = plan.mock.calls.length
+      await page.getByRole('button', { name: 'Run now', exact: true }).click()
+      await page.getByText(/ran — nothing to do/).waitFor()
+      await page
+        .getByRole('button', { name: /Automations/ })
+        .first()
+        .click()
+      await page.waitForURL('**/automations')
+      await page.goBack()
+      await page.getByLabel('Heartbeat off', { exact: true }).waitFor()
+      const back = await page.title()
+      await page.goForward()
+      await page.waitForURL('**/automations')
+      await page.getByLabel('Heartbeat off', { exact: true }).waitFor()
+      assert({
+        given: 'direct navigation, a new schedule and brief, Run now and browser history',
+        should: 'use the exact saved brief once, preserve pause, and show the correct page titles',
+        actual: [
+          title,
+          back,
+          await page.title(),
+          before,
+          plan.mock.calls.length,
+          plan.mock.calls[0]?.[0].heartbeat,
+          (await host.configuration('heartbeat'))?.every,
+          (await readHeartbeat(local))?.status,
+        ],
+        expected: ['sky · Heartbeat', 'sky · Heartbeat', 'sky · Automations', 0, 1, brief, '2h', 'paused'],
+      })
+    } finally {
+      catalog.mockRestore()
+      plan.mockRestore()
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })

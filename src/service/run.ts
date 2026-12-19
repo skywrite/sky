@@ -5,6 +5,7 @@ import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -188,6 +189,7 @@ const needsResponse = createServiceNeedsResponseHost({
   lastLeft: dayReview.lastLeft,
 })
 const agents: AgentsHost = createAgentsHost(config)
+agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
 const server = createServer({
@@ -289,6 +291,13 @@ export default async function run() {
     let heartbeatTick = 0
     let heartbeatSleeping = false
     const automationProcess = createAutomationProcess(config, env.toObject())
+    const installHeartbeat = agentHeartbeatSetup(config, agents.identity)
+    const ensureAgentHeartbeat = () =>
+      installHeartbeat().catch((error) =>
+        logAutomations.warn('Could not install the agent’s Heartbeat automation. {message}', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
 
     function isQuietHours(): boolean {
       const hour = new Date().getHours()
@@ -306,6 +315,7 @@ export default async function run() {
     })
 
     const startStarted = performance.now()
+    await ensureAgentHeartbeat()
     await server.start()
     inference.start()
     await confirmService()
@@ -706,6 +716,7 @@ export default async function run() {
         }
         if (automationJob?.status !== 'running') {
           release.update('scheduled automation startup')
+          await ensureAgentHeartbeat()
           const started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
           if (started.status === 'failed') throw new Error(started.error ?? 'Scheduled worker could not start.')
           tick.set({ automationsRunning: true })

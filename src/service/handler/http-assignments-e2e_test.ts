@@ -6,9 +6,10 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { MockLanguageModelV4 } from 'ai/test'
 import { AgentChat, AssignmentReport } from '#lib/agents/assignments.ts'
+import { scanInitiative } from '#lib/agents/autonomy.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import * as assets from '#lib/agents/image.ts'
-import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { pressRelations, waitForGoAhead, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from '#lib/workstreams/runner.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
@@ -93,9 +94,15 @@ async function fixture() {
       requiresExternalResult: false,
     }),
   }
-  const switches = { paused: false }
+  const switches = { paused: false, heartbeatPaused: false }
+  const heartbeat: NonNullable<AgentsHost['heartbeat']> = async () => ({
+    name: 'heartbeat',
+    status: switches.heartbeatPaused ? 'paused' : 'active',
+    brief: 'Look for work within the role.',
+    revision: 'a'.repeat(64),
+  })
   const guest = createTestHttpApp([timeDir], {
-    agents,
+    agents: { ...agents, heartbeat },
     workstreams: {
       store,
       now: () => now,
@@ -176,6 +183,7 @@ async function fixture() {
     timeDir,
     profile,
     switches,
+    heartbeat,
     agent,
   }
 }
@@ -639,6 +647,106 @@ test('a waiting agent picks up new shared evidence without an owner reply and st
   }
 })
 
+test('Work explains a pause or an on-request role without starting a check', async () => {
+  const { switches, profile, owner, store, close } = await fixture()
+  const read = async () => AssignmentReport.parse(await (await owner.request('http://localhost' + endpoint)).json())
+  try {
+    switches.heartbeatPaused = true
+    const paused = await read()
+    switches.heartbeatPaused = false
+    await writeFile(profile, waitForRequest)
+    const waiting = await read()
+    assert({
+      given: 'an owner opening Work with a paused automation, then an explicit wait preference',
+      should: 'explain why there is no new work without causing any',
+      actual: [
+        paused.heartbeat,
+        paused.initiative?.includes('Heartbeat is paused'),
+        waiting.initiative?.includes('waits for your request'),
+        (await store.list()).length,
+      ],
+      expected: ['heartbeat', true, true, 0],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('an agent asked for suggestions only waits for an owner answer, even after new evidence arrives', async () => {
+  const { store, profile, timeDir, history, send, get, execution, calls, close, heartbeat } = await fixture()
+  const duty = 'Suggest an announcement when the library confirms its opening date.'
+  const source = {
+    id: 'shared-0123456789abcdef',
+    version: 'a'.repeat(64),
+    title: 'Library meeting',
+    content: answer,
+    truncated: false,
+  }
+  try {
+    await writeFile(profile, duty + ' ' + waitForGoAhead)
+    store.sharedSources = async () => [source]
+    const proposal = await scanInitiative(
+      {
+        store,
+        identity: () => ({ name, role: pressRelations.role }),
+        heartbeat,
+        changes: async () => [source],
+        plan: async () => ({
+          summary: 'The date is confirmed. I recommend preparing the announcement now.',
+          task: {
+            title: 'Library announcement',
+            objective: brief,
+            sourceId: source.id,
+            quote: answer,
+            roleQuote: duty,
+            askFirst: false,
+          },
+        }),
+        planDay: (id, activityId, day, revision) =>
+          planWorkstreamDay({ store, timeDir, actor: 'sky', now: () => now }, id, activityId, day, revision),
+      },
+      now,
+    )
+    const proposed = (await history()).selected!
+    source.version = 'b'.repeat(64)
+    await scanWorkstreams({ store, now: today + ' 09:05', ...execution })
+    const drafts = calls.length
+    execution.verifyAction = async () => ({
+      satisfied: true,
+      artifactEvidence: [answer],
+      sourceEvidence: [{ sourceId: source.id, quote: answer }],
+      rationale: 'The announcement cites the confirmed date.',
+      missingInputs: [],
+      requiresExternalResult: false,
+    })
+    const response = await send({
+      action: 'revise',
+      id: proposed.id,
+      revision: proposed.revision,
+      feedback: 'Go ahead.',
+    })
+    const ready = await get(proposed.id)
+    assert({
+      given: 'a new suggestion, more evidence and an explicit answer',
+      should: 'ask once in Chat and only draft the same assignment after the owner replies',
+      actual: [
+        proposal.outcome,
+        proposed.status,
+        proposed.summary.includes('Should I go ahead'),
+        proposed.draft,
+        drafts,
+        response.status,
+        calls.length,
+        ready.status,
+        (await store.list()).length,
+      ],
+      expected: ['acted', 'waiting', true, '', 0, 200, 1, 'review', 1],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('a missing recipient or a mismatched VM cannot receive the assignment', async () => {
   const { send, root, close, runs } = await fixture()
   try {
@@ -675,6 +783,113 @@ function simulatedModel(...results: unknown[]) {
   const select = spyOn(models, 'aiModel').mockReturnValue({ model })
   return { model, select }
 }
+
+test(
+  {
+    name: 'Agent mode starts a cited duty with the browser closed and exposes it in Work for review',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, close, store, timeDir, profile, heartbeat } = await fixture()
+    const instruction = 'Prepare a sample library announcement each Monday.'
+    const title = 'Library announcement'
+    const { model, select } = simulatedModel(
+      {
+        summary: 'The Monday draft is due.',
+        task: { title, objective: 'Draft a sample announcement.', sourceId: 'profile', quote: instruction },
+      },
+      { summary: 'Sample ready.', draft: 'Welcome to the library.', question: '' },
+      {
+        satisfied: true,
+        rationale: 'A private sample is ready.',
+        artifactEvidence: ['Welcome to the library.'],
+        sourceEvidence: [{ sourceId: 'profile', quote: instruction }],
+        missingInputs: [],
+        requiresExternalResult: false,
+      },
+    )
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      const url = 'http://127.0.0.1:' + address.port + '/agents/atlas?tab=work'
+      browser = await launchSharedBrowser()
+      const setup = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      setup.setDefaultTimeout(8000)
+      await setup.goto(url)
+      await setup.getByText(/Heartbeat will check the agent’s responsibilities/).waitFor()
+      const link = await setup.getByRole('link', { name: /Open Heartbeat/ }).getAttribute('href')
+      const switches = await setup.getByRole('switch').count()
+      const fits = await setup.locator('.sky-agents').evaluate((el) => el.scrollWidth <= el.clientWidth)
+      await setup.close()
+      await writeFile(profile, instruction)
+      await scanInitiative(
+        {
+          store,
+          identity: () => ({ name, role: pressRelations.role }),
+          heartbeat,
+          changes: async () => [],
+          planDay: (id, activityId, day, revision) =>
+            planWorkstreamDay({ store, timeDir, actor: 'sky', now: () => now }, id, activityId, day, revision),
+        },
+        now,
+      )
+      const result = await scanWorkstreams({ store, now })
+      const page = await browser.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(url)
+      const work = page.getByRole('region', { name: 'Work with Atlas' })
+      const row = work.getByRole('button', { name: /Library announcement/ })
+      await row.waitFor()
+      const direct = await page.title()
+      await row.click()
+      await work.getByRole('button', { name: 'Approve draft' }).waitFor()
+      await work.getByText('Brief', { exact: true }).click()
+      const cited = await work.getByText(/Started automatically/).innerText()
+      await page.goBack()
+      await row.waitFor()
+      await page.goForward()
+      await work.getByRole('button', { name: 'Approve draft' }).waitFor()
+      const detailTitle = await page.title()
+      await page.getByRole('navigation', { name: 'Atlas' }).getByRole('button', { name: 'Chat' }).click()
+      const conversation = page.getByRole('region', { name: 'Chat with Atlas' })
+      await conversation.getByText('Welcome to the library.', { exact: true }).waitFor()
+      assert({
+        given: 'a recurring responsibility in About me and a scheduled pass with no chat, then browser history',
+        should: 'show the cited draft and the active page title without any extra control or owner turn',
+        actual: [
+          fits,
+          link?.endsWith('/automations/heartbeat'),
+          switches,
+          result.reviewed,
+          model.doGenerateCalls.length,
+          cited.includes(instruction),
+          direct,
+          detailTitle,
+          await conversation.locator('.sky-turn-user').count(),
+        ],
+        expected: [
+          true,
+          true,
+          0,
+          1,
+          3,
+          true,
+          'sky · Work · Atlas · Agents',
+          'sky · Library announcement · Atlas · Agents',
+          0,
+        ],
+      })
+    } finally {
+      select.mockRestore()
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
 
 test('the normal drafting and verification prompts use the guest model and only this assignment', async () => {
   const { send, get, store, close, execution } = await fixture()

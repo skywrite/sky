@@ -1,6 +1,6 @@
 ---
 created: 2026-08-31
-updated: 2026-09-11
+updated: 2026-12-18
 ---
 
 # Automations — the machine's own jobs, on a page
@@ -100,6 +100,8 @@ file. See [describe, then customize](2026-09-07-describe-then-customize.md).
   explicit overrides otherwise replace parsed dates with raw strings. `today`
   and `yesterday` for `plainDate` parameters are resolved against the firing's
   clock on each invocation, including jobs running before `day:start`.
+  The command context identifies the firing charter and whether the user chose **Run now**.
+  [Agent Heartbeat](../../../../lib/agents/docs/README.md#heartbeat) uses this to read the exact saved instructions.
 - `lib/automations/execute.ts` — both scheduled and manual runs execute the
   command list sequentially. A failed command is reported and remaining commands
   continue. Any failure makes the group failed; otherwise any work makes it acted,

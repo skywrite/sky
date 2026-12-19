@@ -147,6 +147,7 @@ export function AutomationBuilder({
     })
 
   const recapDays = setup.commands.filter((selection) => isDayRecap(byName.get(selection.run)))
+  const heartbeat = setup.commands.some(({ run }) => run === 'agent:heartbeat')
   const dayValues = new Set(recapDays.map((selection) => selection.args.day ?? 'default'))
   const recapDay = dayValues.size === 1 ? String([...dayValues][0]) : null
 
@@ -441,8 +442,11 @@ export function AutomationBuilder({
           )
         })}
         <Textarea
-          label="What this is for"
-          placeholder="Optional context for this automation"
+          label={heartbeat ? 'Heartbeat instructions' : 'What this is for'}
+          placeholder={
+            heartbeat ? 'What should the agent look for within its role?' : 'Optional context for this automation'
+          }
+          maxLength={heartbeat ? 8000 : undefined}
           autosize
           minRows={2}
           value={setup.brief ?? ''}

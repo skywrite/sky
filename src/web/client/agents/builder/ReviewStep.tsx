@@ -169,6 +169,7 @@ export function ReviewStep({
             <Checkbox
               label="Suggest new work"
               checked={draft.suggest}
+              description="Heartbeat can propose work for your approval. Turn this off to wait for your requests. Set its schedule in the agent’s Automations."
               onChange={(e) => update({ suggest: e.currentTarget.checked })}
             />
             <Checkbox

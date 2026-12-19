@@ -1,0 +1,351 @@
+import * as path from 'node:path'
+import { z } from 'zod'
+import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
+import type * as Config from '#config'
+import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { OutboxError } from '#lib/outbox/types.ts'
+import { Initiative, planInitiative } from '#lib/workstreams/ai.ts'
+import { assignmentPrefix, draftActivity, isAssignment } from '#lib/workstreams/assignment.ts'
+import { planWorkstreamDay } from '#lib/workstreams/day.ts'
+import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
+import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
+import { setupWorkstreams } from '#lib/workstreams/setup.ts'
+import type { WorkstreamStore } from '#lib/workstreams/store.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import type { AgentIdentity } from '#shared/config/types.ts'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
+import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
+import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
+
+const Checkpoint = z.object({
+  scope: digest,
+  day: z.string(),
+  checks: z.number().int(),
+  starts: z.number().int(),
+  reviewedDuties: z.boolean(),
+  seen: z.record(z.string(), digest),
+  summary: z.string(),
+  checkedAt: z.string(),
+  retryAt: z.string().optional(),
+  revisit: z.record(z.string(), z.string()).default({}),
+  pending: z.object({ decision: Initiative, version: digest.optional() }).optional(),
+})
+
+type Checkpoint = z.infer<typeof Checkpoint>
+const reviewFile = (dir: string) => path.join(dir, 'initiative.json')
+const assignmentLock = (dir: string) => path.join(dir, 'assignments.lock')
+const checksPerDay = 8
+const startsPerDay = 3
+const scopeOf = (agent: AgentIdentity, profile: string, heartbeat: Heartbeat) =>
+  hash(JSON.stringify([agent.name, agent.role, profile, heartbeat.name, heartbeat.brief]))
+const atLimit = (review: Checkpoint) => review.checks >= checksPerDay || review.starts >= startsPerDay
+
+async function checkpoint(dir: string) {
+  const raw = await readOptional(reviewFile(dir))
+  return raw === undefined ? undefined : Checkpoint.parse(JSON.parse(raw))
+}
+
+const waiting = 'This agent waits for your request before starting new work.'
+const limitReached = 'The agent reached its daily limit for new work. Checks resume tomorrow.'
+const missingHeartbeat =
+  'Heartbeat is missing. Check Automations in the agent’s notebook or create an automation that runs agent:heartbeat.'
+const paused = 'Heartbeat is paused. Resume it in the agent’s Automations to check for new work.'
+const expired = 'Heartbeat has ended. Edit its end date in the agent’s Automations to resume checks.'
+
+/** Read-only status for Work. Opening the page never runs a check or changes a schedule. */
+export async function initiativeStatus(
+  store: WorkstreamStore,
+  agent: AgentIdentity,
+  job: Heartbeat | undefined,
+  empty: boolean,
+) {
+  if (!job) return missingHeartbeat
+  if (job.status !== 'active') return job.status === 'paused' ? paused : expired
+  const profile = await agentProfile(store).catch(() => undefined)
+  if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About me.'
+  if (profile.includes(waitForRequest) || job.brief.includes(waitForRequest)) return waiting
+  const review = await checkpoint(store.stateDir)
+  if (review?.scope !== scopeOf(agent, profile, job))
+    return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
+  if (atLimit(review) && review.day === store.today() && !review.pending) return limitReached
+  if (empty || review.retryAt) return review.summary.slice(0, 800)
+}
+
+export type HeartbeatResult = { outcome: 'acted' | 'nothing'; message: string; id?: string }
+const quiet = (message: string): HeartbeatResult => ({ outcome: 'nothing', message })
+
+type InitiativeHost = AssignmentHost & {
+  identity: () => AgentIdentity | undefined
+  heartbeat: () => Promise<Heartbeat | undefined>
+  invocation?: AutomationInvocation
+  changes: (seen: Record<string, string>) => Promise<SharedSource[]>
+  plan?: typeof planInitiative
+}
+
+function inventory(records: WorkstreamRecord[]) {
+  return records
+    .filter(isAssignment)
+    .slice(0, 100)
+    .map((work) => ({
+      title: work.title,
+      due: work.due,
+      state: work.state,
+      draft: work.activities.find((a) => a.id === draftActivity)?.state,
+      sourceId: work.assignment?.initiativeSource,
+    }))
+}
+
+const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+
+function beginReview(saved: Checkpoint | undefined, scope: string, today: string, now: string): Checkpoint {
+  const sameDay = saved?.day === today
+  const sameScope = saved?.scope === scope
+  const seen = sameScope ? saved.seen : {}
+  const revisit = sameScope ? saved.revisit : {}
+  for (const [id, on] of Object.entries(revisit)) {
+    if (on > today) continue
+    delete seen[id]
+    delete revisit[id]
+  }
+  return {
+    day: today,
+    scope,
+    checks: sameDay ? saved.checks : 0,
+    starts: sameDay ? saved.starts : 0,
+    seen,
+    revisit,
+    reviewedDuties: sameScope && sameDay && saved.reviewedDuties,
+    pending: sameScope ? saved.pending : undefined,
+    checkedAt: now,
+    summary: 'Checking for work.',
+  }
+}
+
+type Decision = z.infer<typeof Initiative>
+type ReviewInput = {
+  profile: string
+  heartbeat: string
+  documents: SharedSource[]
+  review: Checkpoint
+  save: () => Promise<void>
+}
+
+async function applyDecision(
+  host: InitiativeHost,
+  input: ReviewInput,
+  decision: Decision,
+  records: WorkstreamRecord[],
+) {
+  const { profile, heartbeat, documents, review, save } = input
+  const { task, summary } = decision
+  const { store } = host
+  if (!task) {
+    for (const doc of documents) {
+      review.seen[doc.id] = doc.version
+      const next = decision.revisit?.find((item) => item.sourceId === doc.id && item.on > review.day)
+      if (next) review.revisit[doc.id] = next.on
+      else delete review.revisit[doc.id]
+    }
+    review.reviewedDuties = true
+    review.summary = summary
+    return
+  }
+
+  const source = documents.find((doc) => doc.id === task.sourceId)
+  const duty = task.sourceId === 'profile' ? profile : task.sourceId === 'heartbeat' ? heartbeat : undefined
+  const text = source?.content ?? (!review.reviewedDuties || review.pending ? duty : undefined)
+  if (
+    !text?.includes(task.quote) ||
+    (task.sourceId !== 'profile' && (!task.roleQuote || !profile.includes(task.roleQuote))) ||
+    (review.pending && review.pending.version !== source?.version)
+  )
+    throw new WorkstreamError('The proposed task did not match its source. No new assignment was started.')
+
+  // Source identity survives an edit. A repeated proposal cannot reopen canceled or revoked work.
+  const requestId = 'initiative:' + hash(source?.id ?? normalize(task.title))
+  const operation = assignmentPrefix + requestId
+  const prior = records.find((work) => work.creationOperationId === operation)
+  const duplicate = records.some(
+    (work) => work.creationOperationId !== operation && normalize(work.title) === normalize(task.title),
+  )
+  // Leave the rest of the batch available for the next pass.
+  review.reviewedDuties = true
+  if (source) delete review.revisit[source.id]
+  if (duplicate || (prior && (!review.pending || (await store.getGrant(prior.id)).revision !== hash('')))) {
+    if (source) review.seen[source.id] = source.version
+    review.summary = 'This work is already covered. No new assignment was created.'
+    return
+  }
+
+  const brief = [
+    task.objective,
+    'Started automatically. ' + summary,
+    task.sourceId !== 'profile' && 'From About me\n“' + task.roleQuote + '”',
+    'Based on ' +
+      (source?.title.slice(0, 240) ?? (task.sourceId === 'heartbeat' ? 'Heartbeat' : 'About me')) +
+      '\n“' +
+      task.quote +
+      '”',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  // Reserve a start and record the decision before writing a project. A restart can repair the
+  // Today link or initial grant without paying for a new plan or increasing the daily allowance.
+  if (!review.pending) review.starts++
+  review.summary = 'Starting “' + task.title + '”.'
+  review.pending = { decision, version: source?.version }
+  await save()
+  const askFirst =
+    task.askFirst || [profile, heartbeat].some((text) => text.includes(waitForGoAhead) || text.includes(checkApproach))
+  const result = await acceptAssignment(
+    { ...host, now: () => review.checkedAt },
+    { requestId, title: task.title, brief },
+    { profile, heartbeat, sourceId: task.sourceId, reason: summary, askFirst },
+  )
+  if (source) review.seen[source.id] = source.version
+  review.summary = (askFirst ? 'Proposed “' : 'Queued “') + task.title + '”. ' + summary
+  return result.id
+}
+
+async function reviewInitiative(
+  host: InitiativeHost,
+  agent: AgentIdentity,
+  job: Heartbeat,
+  now: string,
+): Promise<HeartbeatResult> {
+  const { store } = host
+  const dir = store.stateDir
+  const today = store.today()
+  const profile = await agentProfile(store)
+  if (profile.includes(waitForRequest) || job.brief.includes(waitForRequest)) return quiet(waiting)
+  if (job.brief.length > 8000)
+    throw new WorkstreamError('Shorten the instructions in Heartbeat to 8,000 characters or fewer.')
+  const scope = scopeOf(agent, profile, job)
+  const saved = await checkpoint(dir)
+  const { invocation } = host
+  if (!invocation?.manual && saved?.scope === scope && saved.retryAt && saved.retryAt > now)
+    return quiet('Waiting to retry. ' + saved.summary)
+  const review = beginReview(saved, scope, today, now)
+  if (!review.pending && atLimit(review)) return quiet(limitReached)
+  const schedule =
+    job.timeZone && invocation
+      ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }
+      : undefined
+  if (invocation?.manual || schedule) review.reviewedDuties = false
+  const documents = await host.changes(review.seen)
+  if (!review.pending && review.reviewedDuties && !documents.length) return quiet('No changed documents or duties due.')
+  const current = async () => {
+    const identity = host.identity()
+    return (
+      identity?.name === agent.name &&
+      identity.role === agent.role &&
+      (await host.heartbeat())?.revision === job.revision
+    )
+  }
+  if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
+  const assignments = inventory(await store.list())
+  const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review))
+  try {
+    let decision = review.pending?.decision
+    if (!decision) {
+      review.checks++
+      await save()
+      decision = await (host.plan ?? planInitiative)(
+        {
+          today,
+          profile,
+          role: agent.role,
+          heartbeat: job.brief,
+          schedule,
+          assignments,
+          sharedDocuments: documents,
+          reviewDuties: !review.reviewedDuties,
+        },
+        AbortSignal.timeout(60_000),
+      )
+    }
+    return await withLock(assignmentLock(dir), async () => {
+      if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
+      const records = await store.list()
+      if (
+        store.today() !== today ||
+        profile !== (await agentProfile(store)) ||
+        JSON.stringify(await host.changes(review.seen)) !== JSON.stringify(documents) ||
+        JSON.stringify(inventory(records)) !== JSON.stringify(assignments)
+      ) {
+        review.summary = 'The context changed. I’ll check the latest information on the next pass.'
+        await save()
+        return quiet(review.summary)
+      }
+      const id = await applyDecision(
+        host,
+        { profile, heartbeat: job.brief, documents, review, save },
+        decision,
+        records,
+      )
+      delete review.pending
+      await save()
+      return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
+    })
+  } catch (error) {
+    if (error instanceof WorkstreamError) {
+      delete review.pending
+      review.summary = error.message.slice(0, 800)
+    } else {
+      review.summary = review.pending
+        ? 'Could not finish starting the assignment. Check Projects and Today in the agent’s notebook.'
+        : 'Could not check for new work. Check the agent’s Balanced model and shared model limits.'
+    }
+    review.retryAt = new PlainDateTime(now).addHours(1).normalize().toString()
+    await save()
+    throw new WorkstreamError(review.summary)
+  }
+}
+
+export async function scanInitiative(host: InitiativeHost, now: string): Promise<HeartbeatResult> {
+  const agent = host.identity()
+  if (!agent) return quiet('Heartbeat only runs in Agent mode.')
+  const job = await host.heartbeat()
+  if (!job) return quiet(missingHeartbeat)
+  if (!host.invocation?.manual && job.status !== 'active') return quiet(job.status === 'paused' ? paused : expired)
+  await host.store.initialize()
+  return withLock(
+    path.join(host.store.stateDir, 'initiative.lock'),
+    () => reviewInitiative(host, agent, job, now),
+    false,
+  ).catch((error: unknown) => {
+    if (error instanceof OutboxError && error.status === 409) return quiet('A Heartbeat check is already running.')
+    throw error
+  })
+}
+
+/** Heartbeat owns discovery. A successful handoff installs Projects if needed and leaves drafting to it. */
+export function runHeartbeat(
+  config: typeof Config,
+  now: string,
+  invocation?: AutomationInvocation,
+  store = createWorkstreamStore(config),
+) {
+  return scanInitiative(
+    {
+      store,
+      identity: () => agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
+      heartbeat: () => readHeartbeat(config, invocation?.name),
+      invocation,
+      changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
+      setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),
+      planDay: (id, activityId, day, revision) =>
+        planWorkstreamDay(
+          { store, timeDir: config.DIR_TIME, now: () => now, actor: 'sky' },
+          id,
+          activityId,
+          day,
+          revision,
+        ),
+    },
+    now,
+  )
+}

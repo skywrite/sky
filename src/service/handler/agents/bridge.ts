@@ -33,7 +33,9 @@ async function readReport<T extends AssignmentReport>(response: Response, key: s
 }
 
 export async function agentRequest(host: AgentsHost, key: string, input?: AssignmentCommand, id?: string) {
-  return exchange(host, key, 'assignments', AssignmentReport, input, id ? '?id=' + encodeURIComponent(id) : '')
+  // Ask for the extra status only on list reads. Older hosts expect a strict assignment report.
+  const query = id ? '?id=' + encodeURIComponent(id) : input ? '' : '?initiative=1'
+  return exchange(host, key, 'assignments', AssignmentReport, input, query)
 }
 
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {

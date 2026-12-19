@@ -50,6 +50,22 @@ async function managedText(root: string, row: Delivery) {
   if (contents && createHash('sha256').update(contents).digest('hex') === row.fingerprint) return contents
 }
 
+// The receiver appends each delivery or update. Examine the newest first, then drain older changes.
+export async function changedDocuments(base: string, stateDir: string, seen: Record<string, string>) {
+  const sources: SharedSource[] = []
+  const root = await realpath(base)
+  for (const row of (await deliveries(stateDir)).reverse()) {
+    const id = sourceId(row)
+    if (seen[id] === row.fingerprint) continue
+    const text = await managedText(root, row)
+    if (!text) continue
+    const content = text.slice(0, 4800)
+    sources.push({ id, version: row.fingerprint, title: row.title, content, truncated: text.length > content.length })
+    if (sources.length === 6) break
+  }
+  return sources
+}
+
 export async function collectionSources(
   base: string,
   stateDir: string,

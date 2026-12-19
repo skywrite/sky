@@ -10,6 +10,7 @@ import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { browserMode, finishBackground, taskStatus } from './background.ts'
+import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
@@ -415,4 +416,7 @@ export function createAgentsHost(
     },
   }
 }
-export type AgentsHost = ReturnType<typeof createAgentsHost> & { inference?: AgentInference }
+export type AgentsHost = ReturnType<typeof createAgentsHost> & {
+  inference?: AgentInference
+  heartbeat?: () => Promise<Heartbeat | undefined>
+}

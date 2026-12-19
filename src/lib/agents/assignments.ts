@@ -54,6 +54,11 @@ export const AssignmentReport = z.strictObject({
   agent: z.string().max(40),
   items: z.array(Summary).max(100),
   selected: Details.optional(),
+  initiative: z.string().max(800).optional(),
+  heartbeat: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,95}$/)
+    .optional(),
 })
 export type AssignmentReport = z.infer<typeof AssignmentReport>
 
