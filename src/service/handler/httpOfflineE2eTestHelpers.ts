@@ -3,6 +3,8 @@
 import * as net from 'node:net'
 import type { Page } from 'playwright'
 import { WORKER_URL } from '../../web/client/offline/register.ts'
+import { ANSWER_LOCK_PREFIX } from '../../web/client/offline/savedApp.ts'
+import { WAITING_LOCK } from '../../web/client/offline/waiting.ts'
 
 /**
  * The network between a phone and the Mac, as one address in front of the app's own: connections
@@ -62,25 +64,55 @@ export async function waitForStorage(page: Page, check: () => Promise<boolean>, 
   throw new Error(failure)
 }
 
+/** Reads `changes/waiting.json` under the same Web Lock the page and worker use to write it. */
+export async function readWaitingStorage(target: Pick<Page, 'evaluate'>): Promise<string | null> {
+  return target.evaluate(async (lockName) => {
+    const read = async (): Promise<string | null> => {
+      try {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('changes')
+        return await (await (await dir.getFileHandle('waiting.json')).getFile()).text()
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return null
+        throw error
+      }
+    }
+    return navigator.locks ? navigator.locks.request(lockName, read) : read()
+  }, WAITING_LOCK)
+}
+
 /** Waits until the worker has kept an answer to an address that starts as given. */
 export async function keptAnswerTo(page: Page, address: string): Promise<void> {
   await waitForStorage(
     page,
     () =>
-      page.evaluate(async (wanted) => {
-        try {
-          const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('answers')
-          for await (const handle of (
-            folder as unknown as { values(): AsyncIterable<FileSystemFileHandle> }
-          ).values()) {
-            // An answer's file opens with the address it answers.
-            if ((await (await handle.getFile()).text()).startsWith(wanted)) return true
+      page.evaluate(
+        async ([wanted, prefix]) => {
+          try {
+            const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('answers')
+            for await (const handle of (
+              folder as unknown as { values(): AsyncIterable<FileSystemFileHandle> }
+            ).values()) {
+              if (!handle.name.endsWith('.answer')) continue
+              const read = async (): Promise<boolean> => {
+                try {
+                  // An answer's file opens with the address it answers.
+                  return (await (await handle.getFile()).text()).startsWith(wanted)
+                } catch {
+                  return false
+                }
+              }
+              const matched = navigator.locks
+                ? await navigator.locks.request(`${prefix}${handle.name}`, { mode: 'shared' }, read).catch(() => false)
+                : await read()
+              if (matched) return true
+            }
+          } catch {
+            // Nothing has been kept yet.
           }
-        } catch {
-          // Nothing has been kept yet.
-        }
-        return false
-      }, address),
+          return false
+        },
+        [address, ANSWER_LOCK_PREFIX] as const,
+      ),
     `The worker kept no answer to ${address}.`,
   )
 }

@@ -10,7 +10,7 @@
 
 import { clientBuild, SYNC_TAG } from '../../protocol.ts'
 import { sendWaitingNow } from '../day/sendWaiting.ts'
-import { answerName, createSavedApp, standInFor, toDrop } from './savedApp.ts'
+import { ANSWER_LOCK_PREFIX, answerName, createSavedApp, standInFor, toDrop } from './savedApp.ts'
 import { canKeepChanges, startWaiting, waiting } from './waiting.ts'
 
 /** The few worker events used here; the page's type library does not describe a worker. */
@@ -48,6 +48,12 @@ const ANSWERS = 'answers'
 const answers = async (create: boolean): Promise<FileSystemDirectoryHandle> =>
   (await navigator.storage.getDirectory()).getDirectoryHandle(ANSWERS, { create })
 
+/** Serializes OPFS answer writes/removals against concurrent reads so Chromium never hits NotReadableError. */
+const lockAnswer = <T>(name: string, mode: 'shared' | 'exclusive', work: () => Promise<T>): Promise<T> =>
+  typeof navigator !== 'undefined' && navigator.locks
+    ? navigator.locks.request(`${ANSWER_LOCK_PREFIX}${name}`, { mode }, work)
+    : work()
+
 /**
  * Saves since this worker started. The browser stops a worker soon after its pages go quiet, so
  * the folder is gone through at a worker's first save and at every fiftieth after.
@@ -71,7 +77,8 @@ async function tidy(folder: FileSystemDirectoryHandle): Promise<void> {
       )
     if (modified !== null) files.push({ name, modified })
   }
-  for (const name of toDrop(files)) await folder.removeEntry(name).catch(() => undefined)
+  for (const name of toDrop(files))
+    await lockAnswer(name, 'exclusive', () => folder.removeEntry(name).catch(() => undefined))
 }
 
 const app = createSavedApp({
@@ -84,20 +91,31 @@ const app = createSavedApp({
   },
   reads: {
     saved: async (address) => {
-      try {
-        const text = await (await (await (await answers(false)).getFileHandle(answerName(address))).getFile()).text()
-        const cut = text.indexOf('\n')
-        return cut >= 0 && text.slice(0, cut) === address ? text.slice(cut + 1) : undefined
-      } catch {
-        // No answer has been kept for this address yet.
-        return undefined
-      }
+      const name = answerName(address)
+      return lockAnswer(name, 'shared', async () => {
+        try {
+          const text = await (await (await (await answers(false)).getFileHandle(name)).getFile()).text()
+          const cut = text.indexOf('\n')
+          return cut >= 0 && text.slice(0, cut) === address ? text.slice(cut + 1) : undefined
+        } catch {
+          // No answer has been kept for this address yet.
+          return undefined
+        }
+      })
     },
     save: async (address, text) => {
+      const name = answerName(address)
       const folder = await answers(true)
-      const writable = await (await folder.getFileHandle(answerName(address), { create: true })).createWritable()
-      await writable.write(`${address}\n${text}`)
-      await writable.close()
+      await lockAnswer(name, 'exclusive', async () => {
+        const writable = await (await folder.getFileHandle(name, { create: true })).createWritable()
+        try {
+          await writable.write(`${address}\n${text}`)
+          await writable.close()
+        } catch (error) {
+          await writable.abort().catch(() => {})
+          throw error
+        }
+      })
       if (saves++ % 50 === 0) await tidy(folder)
     },
   },

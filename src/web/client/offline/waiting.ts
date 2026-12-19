@@ -185,7 +185,7 @@ export function createWaiting(
     },
     snapshot: () => list,
     issue: () => issue,
-    saved: () => file.read(),
+    saved: () => lock(() => file.read()),
     load,
     put: (kept) => change((all) => [...all.filter((other) => !supported(other) || other.id !== kept.id), stamp(kept)]),
     amend: (id, edit) =>
@@ -209,7 +209,8 @@ export function createWaiting(
 
 const FOLDER = 'changes'
 const FILE = 'waiting.json'
-const NAME = 'sky-waiting-changes'
+/** Web Lock and BroadcastChannel name coordinating all reads and writes of `changes/waiting.json`. */
+export const WAITING_LOCK = 'sky-waiting-changes'
 
 /**
  * Whether this browser can keep the list: writing a file from a page needs Safari 26 or later on an
@@ -244,13 +245,18 @@ export const waiting = createWaiting(
     },
     write: async (text) => {
       const writable = await (await handle(true)).createWritable()
-      await writable.write(text)
-      await writable.close()
+      try {
+        await writable.write(text)
+        await writable.close()
+      } catch (error) {
+        await writable.abort().catch(() => {})
+        throw error
+      }
     },
   },
   {
     lock: (work) =>
-      typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(NAME, work) : work(),
+      typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(WAITING_LOCK, work) : work(),
     stamp: true,
     announce: () => {
       channel?.postMessage('changed')
@@ -278,7 +284,7 @@ export function startWaiting(): void {
   if (started || !canKeepChanges()) return
   started = true
   if (typeof BroadcastChannel !== 'undefined') {
-    channel = new BroadcastChannel(NAME)
+    channel = new BroadcastChannel(WAITING_LOCK)
     channel.onmessage = () => void waiting.load().catch(() => {})
   }
   void waiting.load().catch(() => {})

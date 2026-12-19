@@ -199,3 +199,49 @@ test('a change the Mac has answered leaves the page at once, and the device afte
     expected: [[tick('b', 'Draft the release note', false)], [tick('b', 'Draft the release note', false)]],
   })
 })
+
+test('saving a copy for review waits for any write holding the lock', async () => {
+  const { store } = memoryFile('[]')
+  const events: string[] = []
+  let markWriteStarted!: () => void
+  const writeStarted = new Promise<void>((resolve) => {
+    markWriteStarted = resolve
+  })
+  let releaseWrite!: () => void
+  let chain = Promise.resolve()
+  const lock = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = chain.then(work)
+    chain = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+  const blockingStore: WaitingFile = {
+    read: async () => {
+      events.push('read')
+      return store.read()
+    },
+    write: async (text) => {
+      events.push('write:start')
+      markWriteStarted()
+      await new Promise<void>((resolve) => {
+        releaseWrite = resolve
+      })
+      await store.write(text)
+      events.push('write:end')
+    },
+  }
+  const waiting = createWaiting(blockingStore, { lock })
+  const writing = waiting.put(tick('a', 'Review the Atlas outline'))
+  await writeStarted
+  const copying = waiting.saved()
+  releaseWrite()
+  const [text] = await Promise.all([copying, writing])
+  assert({
+    given: 'a copy requested while a write holds the queue lock',
+    should: 'wait for the write to finish and return the committed bytes',
+    actual: [events, JSON.parse(text!).map((item: WaitingChange) => item.id)],
+    expected: [['read', 'write:start', 'write:end', 'read'], ['a']],
+  })
+})

@@ -140,6 +140,9 @@ export function printOf(text: string): string {
   return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0')
 }
 
+/** Prefix for per-file Web Locks coordinating reads, writes, and tidy removals in OPFS `answers/`. */
+export const ANSWER_LOCK_PREFIX = 'sky-answer:'
+
 /**
  * The file an answer is kept in: the address made readable, and its print, since an address with a
  * query is not a file name. `/day/2030-04-08` is `day_2030-04-08~1a2b….answer`. Two addresses could

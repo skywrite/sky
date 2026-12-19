@@ -7,8 +7,9 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { getThemeAsset, OFFLINE_WORKER, renderAppHtml } from '../../web/bundle.ts'
+import { WAITING_LOCK } from '../../web/client/offline/waiting.ts'
 import { ACK_HEADER, API_HEADER, BUILD_HEADER, QUEUE_HEADER, REQUEST_HEADER, SYNC_TAG } from '../../web/protocol.ts'
-import { startWorker, waitForStorage } from './httpOfflineE2eTestHelpers.ts'
+import { readWaitingStorage, startWorker, waitForStorage } from './httpOfflineE2eTestHelpers.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const version = (page: Page) =>
@@ -133,14 +134,22 @@ test(
             ['drafts', 'Atlas.md', 'Draft in progress'],
             ['attachments', 'Atlas.txt', 'Attachment contents'],
           ]
-          await phone.evaluate(async (data) => {
-            for (const [dir, name, text] of data) {
-              const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(dir, { create: true })
-              const writable = await (await folder.getFileHandle(name, { create: true })).createWritable()
-              await writable.write(text)
-              await writable.close()
-            }
-          }, data)
+          await phone.evaluate(
+            async ([entries, waitingLock]) => {
+              const write = async (dir: string, name: string, text: string) => {
+                const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(dir, { create: true })
+                const writable = await (await folder.getFileHandle(name, { create: true })).createWritable()
+                await writable.write(text)
+                await writable.close()
+              }
+              for (const [dir, name, text] of entries) {
+                if (dir === 'changes' && name === 'waiting.json')
+                  await navigator.locks.request(waitingLock, () => write(dir, name, text))
+                else await write(dir, name, text)
+              }
+            },
+            [data, WAITING_LOCK] as const,
+          )
           interrupted = true
           build = 'b'.repeat(64)
           const failed = await update(phone)
@@ -176,14 +185,19 @@ test(
             'The replacement worker did not retire the previous build.',
           )
           const saved = await next.evaluate(
-            async (data) =>
+            async ([entries, waitingLock]) =>
               Promise.all(
-                data.map(async ([dir, name]) => {
-                  const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(dir)
-                  return (await (await folder.getFileHandle(name)).getFile()).text()
+                entries.map(async ([dir, name]) => {
+                  const read = async () => {
+                    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(dir)
+                    return (await (await folder.getFileHandle(name)).getFile()).text()
+                  }
+                  return dir === 'changes' && name === 'waiting.json'
+                    ? navigator.locks.request(waitingLock, read)
+                    : read()
                 }),
               ),
-            data,
+            [data, WAITING_LOCK] as const,
           )
           assert({
             given: 'the first visit after closing both tabs',
@@ -216,10 +230,7 @@ test(
           if (!worker) throw new Error('Missing installed worker.')
           let queue = ''
           for (let attempt = 0; attempt < 100; attempt++) {
-            queue = await worker.evaluate(async () => {
-              const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('changes')
-              return (await (await dir.getFileHandle('waiting.json')).getFile()).text()
-            })
+            queue = (await readWaitingStorage(worker)) ?? ''
             if (queue === '[]') break
             await delay(50)
           }

@@ -4,7 +4,7 @@ import { daySummaryPath } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { linkTo, startWorker, waitForStorage } from './httpOfflineE2eTestHelpers.ts'
+import { linkTo, readWaitingStorage, startWorker, waitForStorage } from './httpOfflineE2eTestHelpers.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2030-04-08')
@@ -214,12 +214,7 @@ test(
         // response event, so check both ends of the actual delivery instead.
         await waitForStorage(
           page,
-          () =>
-            page.evaluate(async () => {
-              const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('changes')
-              const file = await (await dir.getFileHandle('waiting.json')).getFile()
-              return (await file.text()) === '[]'
-            }),
+          async () => (await readWaitingStorage(page)) === '[]',
           'The addition to today was never confirmed on this device.',
         )
         assert({
