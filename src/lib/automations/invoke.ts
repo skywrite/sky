@@ -1,3 +1,4 @@
+import type { AutomationInvocation } from '#commands/lib/core/CommandContext.ts'
 import type CommandService from '#commands/lib/core/CommandService.ts'
 import type { ParamsRecord } from '#commands/lib/params.ts'
 import transformTypedParamsArgs from '#commands/lib/transformTypedParamsArgs/mod.ts'
@@ -26,9 +27,11 @@ export async function invokeAutomation(
   service: CommandService,
   run: string,
   args: Record<string, unknown>,
-  now: PlainDateTime,
+  automation: AutomationInvocation,
 ) {
   const command = await service.get(run)
-  const parsed = command.description.params ? await resolveAutomationArgs(command.description.params, args, now) : args
-  return service.run(run, parsed)
+  const parsed = command.description.params
+    ? await resolveAutomationArgs(command.description.params, args, automation.now)
+    : args
+  return service.withAutomation(automation).run(run, parsed)
 }

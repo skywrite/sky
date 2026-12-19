@@ -27,6 +27,7 @@ export default async function runAutomationPass(input: AutomationPassInput) {
     statePath: config.FILE_AUTOMATIONS_STATE,
     systemNow,
     timeoutMs: null,
-    invoke: async ({ run, args, context }) => commandOutcome(await invokeAutomation(service, run, args, context.now)),
+    invoke: async ({ name, run, args, context: { now, target } }) =>
+      commandOutcome(await invokeAutomation(service, run, args, { name, manual: false, now, target })),
   })
 }

@@ -170,6 +170,11 @@ export default class CommandService {
     this.currentTaskName = currentTaskName
   }
 
+  /** Keep the charter identity outside command arguments and scoped to this firing. */
+  withAutomation(automation: NonNullable<CommandContext['automation']>): CommandService {
+    return new CommandService(this.context.fork({ automation }), this.currentArgs, this.rawArgs, this.currentTaskName)
+  }
+
   /**
    * The same scope with a host's Stop on it: every command run here, and
    * every command those compose, sees the signal as `context.signal`. A

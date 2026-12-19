@@ -6,7 +6,7 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { type PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { BufferedOutput } from '../output/BufferedOutput.ts'
 import { ConsoleOutput } from '../output/ConsoleOutput.ts'
 import type { OutputHandler } from '../output/OutputHandler.ts'
@@ -25,11 +25,13 @@ export enum CommandPlatform {
   Test = 'test',
 }
 
-/**
- * Options for creating a CommandContext
- */
+/** The invoking charter, the time on its clock and the firing it is answering. */
+export type AutomationInvocation = { name: string; manual: boolean; now: PlainDateTime; target?: string }
+
+/** Options for creating a CommandContext */
 export interface CommandContextOptions {
   platform: CommandPlatform
+  automation?: AutomationInvocation
   config: typeof ConfigModule
   env: Record<string, string>
   output: OutputHandler
@@ -104,6 +106,7 @@ export interface CommandContextOptions {
  */
 export default class CommandContext {
   readonly platform: CommandPlatform
+  readonly automation?: CommandContextOptions['automation']
   readonly config: typeof ConfigModule
   readonly env: Record<string, string>
   readonly output: OutputHandler
@@ -164,6 +167,7 @@ export default class CommandContext {
 
   constructor(options: CommandContextOptions) {
     this.platform = options.platform
+    this.automation = options.automation
     this.config = options.config
     this.env = options.env
     this.output = options.output
@@ -190,6 +194,7 @@ export default class CommandContext {
   fork(overrides: Partial<CommandContextOptions>): CommandContext {
     return new CommandContext({
       platform: overrides.platform ?? this.platform,
+      automation: overrides.automation ?? this.automation,
       config: overrides.config ?? this.config,
       env: overrides.env ?? this.env,
       output: overrides.output ?? this.output,

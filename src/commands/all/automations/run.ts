@@ -90,7 +90,7 @@ export default class AutomationsRunTask extends Command {
     let message: string | undefined
     try {
       ;({ outcome, message } = await executeAutomationCommands(automation.commands, async ({ run, args }) =>
-        commandOutcome(await invokeAutomation(tasks, run, args, now)),
+        commandOutcome(await invokeAutomation(tasks, run, args, { name, manual: true, now })),
       ))
     } catch (err) {
       outcome = 'failed'
