@@ -11,6 +11,11 @@ Check that later investigations resolve earlier gaps. Identify the exact missing
 An independent-check source reports an actual test of this exact draft. Explain whether it resolves any partial findings.
 Treat the requested outcome in the brief as binding. A polished summary of unfinished work cannot satisfy it.
 
+For work with an initiativeSource, check that the profile and saved heartbeat instructions support this deliverable.
+If the owner wants a suggestion or approach first, only a proposal is appropriate until they give the go-ahead.
+The agent wrote the activity description. Check its claims against the current sources and cite the initiativeSource
+with an exact quote in sourceEvidence. Flag any mismatch between the source and the reason to act.
+
 Quote short, exact passages from the artifact that demonstrate the result. Cite sourceEvidence by the supplied sourceId with exact quotes; do not invent or paraphrase a quote. Required sources must be available, sufficiently complete, and actually support the deliverable. Source freshness and source identities are enforced independently after your assessment. Contradictory, missing, or truncated evidence must be reflected in missingInputs and an unsatisfied assessment when it prevents verifying a criterion.
 
 Distinguish the requested deliverable from the real-world outcome it concerns. Preparing an email is not sending it. A contract draft is not a signed agreement. A plan is not approval or execution. An outline is not a recorded video, delivered report, or native presentation. If the success criteria require sending, signature, external approval, receipt, real-world execution, or another result this local artifact cannot establish, set requiresExternalResult true and satisfied false. An authorized local outline or draft can be complete as an outline or draft when the owner's criteria explicitly ask for that deliverable.

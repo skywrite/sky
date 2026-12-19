@@ -8,11 +8,11 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
-import { hash, readOptional, withLock } from '#lib/outbox/files.ts'
-import { assignmentPrefix, draftActivity, isAssignment } from '#lib/workstreams/assignment.ts'
-import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
+import { hash, withLock } from '#lib/outbox/files.ts'
+import { draftActivity, isAssignment } from '#lib/workstreams/assignment.ts'
+import { acceptAssignment, agentProfile } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
-import { ActivitySchema, SkySchema, type WorkstreamRecord } from '#lib/workstreams/types.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
 type Projects = Pick<
@@ -94,8 +94,14 @@ export function guestAssignments(projects: Projects) {
     }
   }
 
-  async function report(agent: string, selectedId?: string, allowMissing = false): Promise<AssignmentReport> {
+  async function report(agent: string, selectedId?: string, forChat = false): Promise<AssignmentReport> {
     const records = (await store.list()).filter(isAssignment).sort((a, b) => b.created.localeCompare(a.created))
+    // A self-started draft has no owner turn to hang from. Surface it directly without inventing
+    // a user message or displacing the open assignment the conversation is already about.
+    if (forChat && !records.some((work) => work.id === selectedId && work.state === 'active')) {
+      selectedId =
+        records.find((work) => work.assignment?.initiativeSource && work.state === 'active')?.id ?? selectedId
+    }
     const running = records.length > 0 && (await projects.automation())?.status === 'active'
     const items: AssignmentSummary[] = []
     let selected: AssignmentDetails | undefined
@@ -106,90 +112,9 @@ export function guestAssignments(projects: Projects) {
       const { brief: _brief, feedback: _feedback, draft: _draft, ...summary } = details
       if (items.length < 100) items.push(summary)
     }
-    if (selectedId && !selected && !allowMissing)
+    if (selectedId && !selected && !forChat)
       throw new AgentError('This assignment is no longer available. Refresh the list.')
     return { agent, protocol: 1, items, selected }
-  }
-
-  async function profile() {
-    const text = (
-      await store
-        .resolveFile('me/about.md')
-        .then(readOptional)
-        .catch(() => undefined)
-    )?.trim()
-    if (!text || text.length > 16000)
-      throw new AgentError(
-        'Set a role and success criteria under About me in the agent’s notebook, within 16,000 characters.',
-      )
-    return text
-  }
-
-  async function accept(input: Extract<ChatHandoff, { action: 'assign' }>) {
-    const operationId = assignmentPrefix + input.requestId
-    const requestHash = hash(JSON.stringify(input))
-    const existing = await store.getByCreationOperation(operationId)
-    if (existing && existing.assignment?.requestHash !== requestHash)
-      throw new AgentError('This request was already used for another brief. Refresh before starting new work.')
-    // A response lost after acceptance must never reactivate a revoked grant.
-    if (existing && (await store.getGrant(existing.id)).revision !== hash('')) return { id: existing.id, wake: false }
-    const role = existing?.assignment?.profile ?? (await profile())
-    await projects.setup()
-    const at = now()
-    const task = ActivitySchema.parse({
-      id: draftActivity,
-      title: input.title,
-      outcome: input.brief,
-      executor: 'sky',
-      due: input.due,
-    })
-    let work =
-      existing ??
-      (await store.create(
-        {
-          title: input.title,
-          intent: input.brief,
-          due: input.due,
-          outcome: 'Deliver a private draft for the owner to review.',
-          assignment: {
-            profile: role,
-            ...(input.document && { document: input.document }),
-            requestHash,
-            retries: 0,
-          },
-          activities: [task],
-          history: [
-            {
-              id: randomUUID(),
-              kind: 'assigned',
-              at,
-              actor: 'human',
-              summary: 'Assigned for private drafting and review.',
-            },
-          ],
-        },
-        at,
-        { operationId, identityTime: projects.identityTime?.() ?? workstreamIdentityTime() },
-      ))
-    work = await projects.planDay(work.id, draftActivity, store.today(), work.revision)
-    await store.configureSky(
-      work.id,
-      SkySchema.parse({
-        mode: 'assist',
-        instruction:
-          'Work within this assignment. Prepare a private draft or ask the owner for missing facts. Stop for review.',
-        reviewEveryHours: 1,
-        actionPolicies: {
-          [draftActivity]: {
-            mode: 'deliverable',
-            successCriteria:
-              'The private draft addresses the brief and owner feedback, supports claims with supplied facts, invents no quotes, and is ready for the owner to review. Approval and publication are separate.',
-          },
-        },
-      }),
-      work.revision,
-    )
-    return { id: work.id, wake: true }
   }
 
   async function respond(input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>, turnId?: string) {
@@ -234,6 +159,7 @@ export function guestAssignments(projects: Projects) {
           throw new AgentError(changed)
         if (input.action === 'revise') {
           if ('document' in input && input.document) assignment.document = input.document
+          delete assignment.awaitingGoAhead
           task.notes = [task.notes, input.feedback].filter(Boolean).join('\n\n')
           if (task.notes.length > 24000)
             throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
@@ -266,8 +192,21 @@ export function guestAssignments(projects: Projects) {
   }
 
   return {
-    profile,
+    profile: () => agentProfile(store),
     report,
+    async autonomousWork() {
+      const open = (await store.report()).items
+        .filter((work) => isAssignment(work) && work.assignment?.initiativeSource && work.state === 'active')
+        .slice(0, 5)
+      if (!open.length) return
+      const running = (await projects.automation())?.status === 'active'
+      return Promise.all(
+        open.map(async (work) => {
+          const { title, status, summary } = await describe(work, running)
+          return { title, status, summary }
+        }),
+      )
+    },
     async details(id: string) {
       const item = await store.get(id)
       if (!item || !isAssignment(item)) return undefined
@@ -276,7 +215,7 @@ export function guestAssignments(projects: Projects) {
     async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
       await store.initialize()
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
-        input.action === 'assign' ? accept(input) : respond(input, turnId),
+        input.action === 'assign' ? acceptAssignment(projects, input) : respond(input, turnId),
       )
       // No request abort signal. The persisted project scan owns recovery after a service restart.
       if (wake && (await projects.automation())?.status === 'active') {

@@ -33,7 +33,12 @@ function row(record: WorkstreamRecord, activity: Activity, title: string, done: 
   return done ? `~~${raw}~~` : raw
 }
 
-export type WorkstreamDayOptions = { store: WorkstreamStore; timeDir: string; now?: () => string }
+export type WorkstreamDayOptions = {
+  store: WorkstreamStore
+  timeDir: string
+  now?: () => string
+  actor?: 'human' | 'sky'
+}
 
 /** The canonical participation is saved first. Repeating a request repairs an interrupted day projection. */
 export async function planWorkstreamDay(
@@ -63,7 +68,7 @@ export async function planWorkstreamDay(
           {
             id: randomUUID(),
             at: now,
-            actor: 'human',
+            actor: options.actor ?? 'human',
             kind: 'day_planned',
             activityId,
             operationId: entry.operationId,

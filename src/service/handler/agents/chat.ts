@@ -103,6 +103,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       {
         profile,
         today: store.today(),
+        autonomousWork: await work.autonomousWork(),
         previousImage: reference ? { title: previous?.turn.image?.title, prompt: reference.prompt } : undefined,
         attachedDocument: input.document,
         conversation: recent.map(({ text, reply, question, requestId }, i) => ({

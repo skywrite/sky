@@ -568,7 +568,7 @@ export class WorkstreamStore {
     }
   }
 
-  /** Only an explicit user operation can write authority; the execution loop never calls this method. */
+  /** Authority comes from owner controls or Agent mode's fixed private draft limits. Never derive it from model output. */
   async configureSky(
     id: string,
     input: SkySettings,

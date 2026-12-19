@@ -13,22 +13,11 @@ import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
 import { runWorkstream } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
-import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
-import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from './mod.ts'
-
-/** The notebook's day, or the machine's for a notebook with no started day. */
-function todayYmd(): string {
-  try {
-    return fetchNowSync().plainDateTime.plainDate.ymd
-  } catch {
-    return PlainDate.today().ymd
-  }
-}
 
 export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesOptions {
   const runtime = createWorkstreamsRuntime(config)
@@ -40,20 +29,13 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
     reportDelivery: runtime.reportDelivery,
     now: workstreamNow,
     identityTime: workstreamIdentityTime,
-    today: todayYmd,
+    today: store.today,
     syncProjects: (place) =>
       syncNotebookProjects({ store, projectsDir: config.DIR_PROJECTS, now: workstreamNow, place }),
-    automation: async () => {
-      await store.initialize()
-      const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [
-        workstreamStoragePaths(config).automationsDir,
-      ])
-      const job = [...byName.values()].find(({ automation }) => automation.run === 'workstreams:scan')?.automation
-      return job ? { name: job.name, status: job.status } : null
-    },
+    automation: runtime.automation,
     setup: async () => {
       await store.initialize()
-      return setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, todayYmd())
+      return setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today())
     },
     capture: async (input, signal) => {
       const timeout = AbortSignal.timeout(30_000)
@@ -105,7 +87,7 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
         existing,
         sources,
         now: workstreamNow(),
-        today: todayYmd(),
+        today: store.today(),
       })
     },
     run: (id, request, trigger, reportingId) =>

@@ -591,6 +591,54 @@ test('a failed attempt can be retried and a failed quality check triggers an una
   }
 })
 
+test('a waiting agent picks up new shared evidence without an owner reply and stops at review', async () => {
+  const { store, send, get, close, execution } = await fixture()
+  try {
+    let source = {
+      id: 'shared-0123456789abcdef',
+      version: 'a'.repeat(64),
+      title: 'Library meeting',
+      content: 'The date is still provisional.',
+      truncated: false,
+    }
+    store.sharedSources = async () => [source]
+    const questions: unknown[] = []
+    execution.draft = async (context) => {
+      questions.push(context.outstandingQuestion)
+      const confirmed = JSON.stringify(context.sharedDocuments).includes(answer)
+      return { summary: 'Opening announcement', draft: answer, question: confirmed ? '' : question }
+    }
+    const receipt = AssignmentReport.parse(await (await send(handoff())).json()).selected!
+    const waiting = await get(receipt.id)
+    const scan = (time: string) => scanWorkstreams({ store, now: today + ' ' + time, ...execution })
+    const before = await scan('09:30')
+    source = { ...source, content: answer, version: 'b'.repeat(64) }
+    const resumed = await scan('09:35')
+    const review = await get(receipt.id)
+    source = { ...source, version: 'c'.repeat(64) }
+    const after = await scan('10:00')
+    const stale = await send({ action: 'revise', id: receipt.id, revision: waiting.revision, feedback: 'Too late.' })
+    assert({
+      given: 'an outstanding question, an updated transcript confirming the existing text, then another edit',
+      should: 'recheck the same draft once and protect it from stale replies and further automatic changes',
+      actual: [
+        waiting.status,
+        before.skipped,
+        resumed.reviewed,
+        review.status,
+        review.draft.trim(),
+        after.skipped,
+        (await store.get(receipt.id))!.artifacts.length,
+        questions,
+        stale.status,
+      ],
+      expected: ['waiting', 1, 1, 'review', answer, 1, 1, [undefined, question], 409],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('a missing recipient or a mismatched VM cannot receive the assignment', async () => {
   const { send, root, close, runs } = await fixture()
   try {

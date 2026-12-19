@@ -185,7 +185,10 @@ export const WorkstreamSchema = z
         document: agentDocument.optional(),
         requestHash: z.string(),
         retries: z.number().int().default(0),
+        observedSources: z.record(z.string(), z.string()).optional(),
         initiativeSource: z.string().optional(),
+        heartbeat: z.string().max(8000).optional(),
+        awaitingGoAhead: z.boolean().optional(),
         approvedDigest: z.string().optional(),
       })
       .optional(),
