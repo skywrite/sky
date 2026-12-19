@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
+import { documentBytes } from '#lib/agents/document.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
@@ -15,6 +16,7 @@ import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage } from './bridge.ts'
 import { guestChat } from './chat.ts'
+import { previewDocument } from './document.ts'
 import { trashAgent } from './remove.ts'
 
 const creation = agentBrief.extend({
@@ -33,13 +35,6 @@ export function createAgentRoutes(
   dictation?: DictationNames,
 ) {
   const app = new Hono()
-  app.use(
-    '*',
-    bodyLimit({
-      maxSize: 64 * 1024,
-      onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
-    }),
-  )
   app.onError((error, c) => {
     if (error instanceof AgentError || error instanceof WorkstreamError) return c.json({ message: error.message }, 409)
     return c.json({ message: 'Could not access the agent files. Check the local Sky directories and try again.' }, 500)
@@ -49,6 +44,30 @@ export function createAgentRoutes(
     host.requireOwner()
     await next()
   }
+  app.post(
+    '/document',
+    ownerOnly,
+    bodyLimit({
+      maxSize: documentBytes + 4096,
+      onError: (c) => c.json({ message: 'Choose a document up to 8 MB or paste the relevant section.' }, 413),
+    }),
+    async (c) => {
+      const files = (await c.req.formData().catch(() => null))?.getAll('file')
+      if (files?.length !== 1 || !(files[0] instanceof File))
+        return c.json({ message: 'Choose one document to preview.' }, 400)
+      return c.json(await previewDocument(files[0]), 200, { 'Cache-Control': 'private, no-store' })
+    },
+  )
+  const standardLimit = bodyLimit({
+    maxSize: 64 * 1024,
+    onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
+  })
+  const chatLimit = bodyLimit({
+    maxSize: 448 * 1024,
+    onError: (c) =>
+      c.json({ message: 'The message is too large. Shorten the message or attach a smaller document.' }, 413),
+  })
+  app.use('*', (c, next) => (c.req.path.endsWith('/chat') ? chatLimit : standardLimit)(c, next))
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
   app.post('/prepare', ownerOnly, async (c) => {
@@ -101,11 +120,16 @@ export function createAgentRoutes(
     }
     if (!identity || !projects) return c.notFound()
     const agent = agentKey(identity.name)
-    if (!input && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [], turns: [] })
+    const documents = c.req.query('documents') === '1'
+    if (!input && c.req.query('check') === '1')
+      return c.json({ protocol: 1, agent, items: [], turns: [], ...(documents && { acceptsDocuments: true }) })
     const chat = guestChat(projects)
     const report = input
       ? await chat.send(agent, input)
       : await chat.report(agent, cursor.data, c.req.query('latestImage') === '1')
+    // Older owners parse a strict turn schema.
+    if (documents) report.acceptsDocuments = true
+    else for (const turn of report.turns) delete turn.documentName
     return c.json(AgentChat.parse(report))
   })
   app.get('/:key/chat/:id/image', async (c) => {

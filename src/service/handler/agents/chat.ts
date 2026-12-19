@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { z } from 'zod'
-import { AgentTurn, AssignmentCommand, type AgentChat, type AgentMessage } from '#lib/agents/assignments.ts'
+import { AgentTurn, ChatHandoff, type AgentChat, type AgentMessage } from '#lib/agents/assignments.ts'
+import { agentDocument } from '#lib/agents/document.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { imageJob, imageId, imageStatus, readImage, reserveImage } from '#lib/agents/image.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
@@ -11,13 +12,11 @@ import { workstreamNow } from '#lib/workstreams/store.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 
-// Only private drafting and owner feedback can change assignments from a conversation.
-// A saved, interrupted turn goes through the same validation on recovery.
-const Handoff = AssignmentCommand.refine((command) => command.action === 'assign' || command.action === 'revise')
 const Entry = z.strictObject({
   digest: z.string(),
   turn: AgentTurn,
-  pending: Handoff.optional(),
+  document: agentDocument.optional(),
+  pending: ChatHandoff.optional(),
   image: z
     .strictObject({
       id: z.string().regex(imageId),
@@ -85,6 +84,10 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     const { requestId, text, replyTo } = input
     const turns = completed(entries)
     const recent = turns.slice(-8)
+    // Bound follow-up context to the latest attachment in the current chat window.
+    const previousFile = input.document
+      ? undefined
+      : entries.findLast((entry) => entry.document && recent.includes(entry.turn))
     const previous = entries.findLast((entry) => entry.image)
     const reference =
       previous?.image && (await imageStatus(store.contentRoot, previous.image.id, previous.turn.requestId)) === 'ready'
@@ -101,7 +104,11 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         profile,
         today: store.today(),
         previousImage: reference ? { title: previous?.turn.image?.title, prompt: reference.prompt } : undefined,
-        conversation: recent.map(({ text, reply, question }, i) => ({
+        attachedDocument: input.document,
+        conversation: recent.map(({ text, reply, question, requestId }, i) => ({
+          ...(previousFile?.turn.requestId === requestId && {
+            attachedDocument: previousFile.document,
+          }),
           number: i + 1,
           owner: text,
           agent: reply,
@@ -126,6 +133,8 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     const turn: AgentTurn = { requestId, text, at: now(), reply: result.reply }
     if (result.intent === 'reply') return { digest, turn }
     if (result.intent === 'image' || result.intent === 'edit-image') {
+      if (input.document)
+        throw new AgentError('Send your image request separately from the document. No image was generated.')
       if (!result.imagePrompt || !result.title)
         throw new AgentError('Give the agent a subject and visual direction for the image and try again.')
       if (result.intent === 'edit-image' && !reference)
@@ -151,7 +160,11 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         throw new AgentError('No draft is waiting for this reply. Open Work to check its status.')
       if (text.length > 4000) throw new AgentError('Shorten your feedback to 4,000 characters and resend.')
       if (selected.status === 'waiting') turn.question = selected.summary
-      return { digest, turn, pending: Handoff.parse({ action: 'revise', ...replyTo, feedback: text }) }
+      return {
+        digest,
+        turn,
+        pending: ChatHandoff.parse({ action: 'revise', ...replyTo, feedback: text, document: input.document }),
+      }
     }
 
     // Copy actual owner messages into the project. Neither the model's paraphrase nor its own
@@ -160,10 +173,15 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     const brief = [...sources, text].join('\n\n')
     if (brief.length > 12000)
       throw new AgentError('The combined brief exceeds 12,000 characters. Send a shorter, self-contained request.')
-    const command = Handoff.safeParse({
+    const command = ChatHandoff.safeParse({
       action: 'assign',
       requestId,
       title: result.title,
+      document:
+        input.document ??
+        (previousFile && result.sources.includes(recent.indexOf(previousFile.turn) + 1)
+          ? previousFile.document
+          : undefined),
       brief,
       due: result.due || undefined,
     })
@@ -183,6 +201,10 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         throw new AgentError('That message was already used. Refresh the conversation and resend your new text.')
       if (!entry) {
         entry = await prepare(input, entries, digest)
+        if (input.document) {
+          entry.document = input.document
+          entry.turn.documentName = input.document.name
+        }
         entries.push(entry)
         // Save the exact command before changing a project. Retrying a lost reply must not
         // reclassify the message, grant fresh authority or launch a second job.

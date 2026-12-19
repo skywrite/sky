@@ -1,24 +1,34 @@
 import { z } from 'zod'
 import { Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
+import { agentDocument, documentName } from './document.ts'
 
 // The only data the two installations exchange. No destination, paths, credentials, tools or callbacks.
 const note = z.string().trim().min(1).max(4000)
 const review = { id: Id, revision: z.string().regex(/^[a-f0-9]{64}$/) }
+const assign = z.strictObject({
+  action: z.literal('assign'),
+  // A transport retry must find the same project even if the response was lost.
+  requestId: z.uuid(),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .regex(/^[^\r\n]+$/),
+  brief: z.string().trim().min(1).max(12000),
+  due: WorkstreamSchema.shape.due,
+})
+const revise = z.strictObject({ action: z.literal('revise'), ...review, feedback: note })
+
+// Attachments enter the guest through the checked chat channel. A recovered handoff
+// can only create or revise a private draft, never approve one.
+const attachment = { document: agentDocument.optional() }
+export const ChatHandoff = z.discriminatedUnion('action', [assign.extend(attachment), revise.extend(attachment)])
+export type ChatHandoff = z.infer<typeof ChatHandoff>
+
 export const AssignmentCommand = z.discriminatedUnion('action', [
-  z.strictObject({
-    action: z.literal('assign'),
-    // A transport retry must find the same project even if the response was lost.
-    requestId: z.uuid(),
-    title: z
-      .string()
-      .trim()
-      .min(1)
-      .max(160)
-      .regex(/^[^\r\n]+$/),
-    brief: z.string().trim().min(1).max(12000),
-    due: WorkstreamSchema.shape.due,
-  }),
-  z.strictObject({ action: z.literal('revise'), ...review, feedback: note }),
+  assign,
+  revise,
   z.strictObject({ action: z.literal('approve'), ...review }),
   z.strictObject({ action: z.literal('cancel'), ...review }),
   z.strictObject({ action: z.literal('retry'), ...review }),
@@ -47,11 +57,12 @@ export const AssignmentReport = z.strictObject({
 })
 export type AssignmentReport = z.infer<typeof AssignmentReport>
 
-// A chat turn carries only the owner's words and, when replying, the version they saw.
+// The owner can share one document and, when replying, the work version they saw.
 // A model cannot supply a project identifier or any of the owner's review commands.
 export const AgentMessage = z.strictObject({
   requestId: z.uuid(),
   text: z.string().trim().min(1).max(12000),
+  document: agentDocument.optional(),
   replyTo: z.strictObject(review).optional(),
 })
 export type AgentMessage = z.infer<typeof AgentMessage>
@@ -61,6 +72,7 @@ export const AgentTurn = z.strictObject({
   at: z.string().max(40),
   text: AgentMessage.shape.text,
   reply: z.string().trim().min(1).max(6000),
+  documentName: documentName.optional(),
   workId: Id.optional(),
   image: z
     .strictObject({ title: z.string().trim().min(1).max(160), status: z.enum(['creating', 'ready', 'failed']) })
@@ -69,6 +81,7 @@ export const AgentTurn = z.strictObject({
 })
 export type AgentTurn = z.infer<typeof AgentTurn>
 export const AgentChat = AssignmentReport.extend({
+  acceptsDocuments: z.boolean().optional(),
   turns: z.array(AgentTurn).max(20),
   before: z.uuid().optional(),
   latestImage: z.strictObject({ requestId: z.uuid(), title: AgentTurn.shape.image.unwrap().shape.title }).optional(),

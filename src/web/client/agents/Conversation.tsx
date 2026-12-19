@@ -1,9 +1,15 @@
-import { ActionIcon, Button, Loader } from '@mantine/core'
+import { ActionIcon, Button, Loader, Modal } from '@mantine/core'
 import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentChat, AgentMessage } from '#lib/agents/assignments.ts'
+import { documentExtensions } from '#lib/agents/document.ts'
+import { Paperclip } from '../chat/chatFiles.tsx'
 import { ComposerEditor, type ComposerEditorHandle } from '../chat/composerEditor.tsx'
 import { useComposerRoom } from '../chat/useComposerRoom.ts'
+import { DictationInput } from '../day/DictationInput.tsx'
+import { EntryMicrophone } from '../day/EntryMicrophone.tsx'
+import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { chatPicture } from './pictures.ts'
+import { useDocument } from './useDocument.ts'
 import './Conversation.css'
 
 interface Props {
@@ -60,11 +66,17 @@ function ChatPicture({ agent, turn, onLoad }: { agent: string; turn: AgentChat['
   )
 }
 
-function Question({ text }: { text: string }) {
+function Question({ text, file }: { text: string; file?: string }) {
   return (
     <div className="sky-turn sky-turn-user">
       <div className="sky-question">
         <div className="sky-bubble">
+          {file && (
+            <div className="sky-agent-file">
+              <Paperclip />
+              {file}
+            </div>
+          )}
           <div className="sky-bubble-text">{text}</div>
         </div>
       </div>
@@ -93,7 +105,20 @@ export function Conversation({
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [fileHint, setFileHint] = useState(false)
+  const file = useDocument(!!chat.acceptsDocuments)
+  const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, visible)
+  const voice = { name: 'message', text: draft, setText: change, limit: 12000 }
+  const contract = /\b(contracts?|legal|lawyer|counsel)\b/i.test(role)
+  const blockSend = sending || disabled || file.reading || !!file.preview || dictation.active
+  const suggestedRequest = contract
+    ? 'Prepare a private contract review. Flag risks, propose redlines and explain the impact of each change.'
+    : 'Review this document and summarize what needs my attention.'
+  const suggested = useRef(false)
+  const attachButton = (
+    <Button variant="secondary" leftSection={<Paperclip />} disabled={blockSend || !!file.attached} onClick={file.pick}>
+      {contract ? 'Attach a contract' : 'Attach a document'}
+    </Button>
+  )
   const [target, setTarget] = useState<AgentMessage['replyTo']>()
   const active =
     selected && ['review', 'waiting'].includes(selected.status)
@@ -133,26 +158,27 @@ export function Conversation({
   }, [visible, selected?.revision])
 
   function change(text: string) {
+    suggested.current = false
     if (!draft.trim() || !text.trim()) setTarget(text.trim() ? active : undefined)
     setDraft(text)
-    setFileHint(false)
   }
 
   async function submit() {
     const text = (input.current?.content() ?? draft).trim()
-    if (!text || disabled || sending || text.length > 12000 || stale) return
+    if (!text || blockSend || text.length > 12000 || stale) return
     const previous = attempt.current
     if (
       !previous ||
       previous.text !== text ||
+      previous.document !== file.attached ||
       previous.replyTo?.id !== target?.id ||
       previous.replyTo?.revision !== target?.revision
     )
-      attempt.current = { requestId: crypto.randomUUID(), text, replyTo: target }
+      attempt.current = { requestId: crypto.randomUUID(), text, replyTo: target, document: file.attached }
     setSending(true)
-    setFileHint(false)
     const sent = await send(attempt.current!)
     if (sent) {
+      file.clear()
       setDraft('')
       setTarget(undefined)
       attempt.current = null
@@ -189,23 +215,17 @@ export function Conversation({
           {!turns.length && !selected && !sending && (
             <div className="sky-agent-chat-start">
               <h2>Hi, I’m {name}.</h2>
-              <p>{role} · What would you like to work on first?</p>
               <p>
-                Send a message or{' '}
-                <button className="sky-agent-back" onClick={share}>
-                  share a collection
-                </button>{' '}
-                so I can use those documents.
+                {contract
+                  ? 'Have a contract in mind? I’ll flag the terms I’d push back on and explain why.'
+                  : role + ' · What would you like to work on first?'}
               </p>
-              {notebook && (
-                <p>
-                  To add a file,{' '}
-                  <a href={notebook} target="_blank" rel="noopener noreferrer">
-                    open my notebook
-                  </a>{' '}
-                  and choose Add file.
-                </p>
-              )}
+              <div className="sky-agent-welcome-actions">
+                {attachButton}
+                <button className="sky-agent-back" onClick={share}>
+                  Share a collection
+                </button>
+              </div>
             </div>
           )}
           {turns.map((turn) => {
@@ -213,8 +233,16 @@ export function Conversation({
             return (
               <Fragment key={turn.requestId}>
                 {turn.question && <div className="sky-turn sky-body">{turn.question}</div>}
-                <Question text={turn.text} />
+                <Question text={turn.text} file={turn.documentName} />
                 <div className="sky-turn sky-body">{turn.reply}</div>
+                {turns.length === 1 &&
+                  contract &&
+                  !selected &&
+                  !turn.image &&
+                  !turn.documentName &&
+                  !file.attached &&
+                  !sending &&
+                  !before && <div className="sky-agent-welcome-actions">{attachButton}</div>}
                 {turn.image && (
                   <ChatPicture
                     agent={chat.agent}
@@ -239,7 +267,7 @@ export function Conversation({
           {selected && !latestWork && children}
           {sending && (
             <>
-              <Question text={attempt.current!.text} />
+              <Question text={attempt.current!.text} file={attempt.current?.document?.name} />
               <p role="status">
                 <Loader size={14} /> {name} is replying…
               </p>
@@ -262,26 +290,121 @@ export function Conversation({
             </div>
           )
         )}
-        {fileHint && <div role="alert">This chat accepts text. Paste the parts of the file you want to share.</div>}
+        <input
+          hidden
+          type="file"
+          ref={file.picker}
+          accept={documentExtensions.join(',')}
+          aria-label="Choose a document"
+          onChange={(event) => {
+            void file.select(Array.from(event.currentTarget.files ?? []))
+            event.currentTarget.value = ''
+          }}
+        />
+        {file.reading && <div role="status">Reading document…</div>}
+        {file.error && <div role="alert">{file.error}</div>}
+        {file.needsUpdate && (
+          <div role="alert">
+            {name} needs a Sky update to read attachments. You can paste an excerpt in the meantime.{' '}
+            {notebook && (
+              <a href={notebook + 'settings/about'} target="_blank" rel="noopener noreferrer">
+                Check for updates
+              </a>
+            )}
+          </div>
+        )}
+        {file.attached && !sending && (
+          <div className="sky-agent-file">
+            <button className="sky-agent-back" onClick={() => file.show(file.attached)}>
+              <Paperclip />
+              {file.attached.name}
+            </button>
+            <button
+              className="sky-agent-back"
+              onClick={() => {
+                if (suggested.current && draft === suggestedRequest) change('')
+                file.clear()
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        )}
+        {file.preview && visible && (
+          <Modal opened title={file.preview.name} size="lg" onClose={() => file.show(undefined)}>
+            <p>
+              When you send your message, {name} will receive this text and the filename. Check for missing tables or
+              formatting.
+            </p>
+            <pre className="sky-agent-file-preview">{file.preview.text}</pre>
+            <div className="sky-agent-welcome-actions">
+              {!file.attached && (
+                <Button variant="subtle" onClick={() => file.show(undefined)}>
+                  Cancel
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                onClick={() => {
+                  if (!file.attached) {
+                    file.setAttached(file.preview)
+                    if (!draft.trim()) {
+                      change(suggestedRequest)
+                      suggested.current = true
+                    }
+                  }
+                  file.show(undefined)
+                }}
+              >
+                {file.attached ? 'Done' : 'Attach text'}
+              </Button>
+            </div>
+          </Modal>
+        )}
+        {!dictation.active && dictation.error && <div role="alert">{dictation.error}</div>}
         {tooLong && <div role="alert">Shorten your message to 12,000 characters.</div>}
         <div className="sky-composer-shell">
           <div className="sky-composer-row">
-            <div className="sky-input">
-              <ComposerEditor
-                ref={input}
-                text={sending ? '' : draft}
-                placeholder={'Message ' + name}
-                disabled={sending}
-                onText={change}
-                onFiles={() => setFileHint(true)}
-                onSubmit={() => void submit()}
-              />
-            </div>
+            <ActionIcon
+              variant="secondary"
+              aria-label="Attach document"
+              title="Attach document"
+              onClick={file.pick}
+              disabled={blockSend || !!file.attached}
+            >
+              <Paperclip />
+            </ActionIcon>
+            {dictation.active ? (
+              <DictationInput dictation={dictation} field={voice} />
+            ) : (
+              <>
+                <div className="sky-input">
+                  <ComposerEditor
+                    ref={input}
+                    text={sending ? '' : draft}
+                    placeholder={'Message ' + name}
+                    disabled={sending}
+                    onText={change}
+                    onFiles={(files) => {
+                      if (!blockSend) void file.select(files)
+                    }}
+                    onSubmit={() => void submit()}
+                  />
+                </div>
+                <EntryMicrophone
+                  phase="idle"
+                  subject="message"
+                  hasText={!!draft.trim()}
+                  disabled={blockSend || draft.length >= voice.limit}
+                  onClick={() => dictation.toggle(voice)}
+                />
+              </>
+            )}
             <ActionIcon
               variant="primary"
               aria-label="Send"
               loading={sending}
-              disabled={disabled || !draft.trim() || tooLong || stale}
+              disabled={blockSend || !draft.trim() || tooLong || stale}
               onClick={() => void submit()}
             >
               ↑

@@ -39,7 +39,7 @@ export async function agentRequest(host: AgentsHost, key: string, input?: Assign
 export async function chatRequest(host: AgentsHost, key: string, input?: AgentMessage, before?: string) {
   // Older hosts validate a strict report. Only request the extra image reference on the live page.
   const query = before ? '?before=' + encodeURIComponent(before) : '?latestImage=1'
-  return exchange(host, key, 'chat', AgentChat, input, query)
+  return exchange(host, key, 'chat', AgentChat, input, query + '&documents=1')
 }
 
 /** Only the owner initiates requests. Neither caller can provide a URL, headers or a callback. */
@@ -59,8 +59,13 @@ async function exchange<T extends AssignmentReport>(
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
     if (!input) return await get(query)
     // Verify the protocol and recipient before handing any owner text to a running guest.
-    await get('?check=1')
-    const response = await fetch(url, {
+    const attached = channel === 'chat' && 'document' in input && input.document
+    const recipient = await get(attached ? '?check=1&documents=1' : '?check=1')
+    if (attached && !('acceptsDocuments' in recipient && recipient.acceptsDocuments))
+      throw new AgentError(
+        'This agent needs a Sky update to read attachments. Update its notebook and retry. No document was sent.',
+      )
+    const response = await fetch(url + (channel === 'chat' ? '?documents=1' : ''), {
       ...options,
       signal: channel === 'chat' ? AbortSignal.timeout(75_000) : options.signal,
       method: 'POST',

@@ -517,6 +517,51 @@ test(
             [],
           ],
         })
+
+        const agent = {
+          name: 'Atlas',
+          role: 'Librarian',
+          responsibilities: 'Organize research.',
+          success: 'References are current.',
+          personality: 'Be concise.',
+          message: 'Ready',
+          registration: 'atlas',
+          key: 'atlas',
+          port: 19001,
+          status: 'running',
+          timezone: 'UTC',
+        }
+        await page.route('**/agents/_api', (route) =>
+          route.fulfill({ json: { agents: [agent], available: true, timezone: 'UTC' } }),
+        )
+        let posted = 0
+        await page.route('**/agents/_api/atlas/chat', (route) => {
+          if (route.request().method() === 'POST') posted++
+          return route.fulfill({ json: { agent: 'atlas', protocol: 1, items: [], turns: [], acceptsDocuments: true } })
+        })
+        page.setDefaultTimeout(7000)
+        await page.goto(origin + '/agents/atlas')
+        const chat = page.getByRole('region', { name: 'Chat with Atlas' })
+        const input = chat.getByRole('textbox', { name: 'Message Atlas' })
+        await input.click()
+        await page.keyboard.type('Please help.')
+        await chat.getByRole('button', { name: 'Continue dictating message' }).click()
+        await finishSpeech(page, chat, 'Find more references.')
+        await input
+          .getByText(/Find more references/)
+          .first()
+          .waitFor()
+        assert({
+          given: 'a spoken addition to an agent chat on a phone',
+          should: 'keep both parts editable, release the microphone and wait for Send',
+          actual: [
+            (await input.innerText()).includes('Please help.'),
+            posted,
+            await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.tracks[0].readyState),
+            await chat.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          ],
+          expected: [true, 0, 'ended', true],
+        })
       },
     )
   },

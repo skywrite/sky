@@ -117,8 +117,16 @@ Ask for advice, or ask for a private draft and paste the facts, sources and any 
 
 The owner initiates each exchange.
 The host checks the saved VM mappings and the recipient's identity before forwarding a message on its loopback port.
-The shared chat editor sends text and an optional reference to the specific version under discussion.
+The shared chat editor sends the message, an optional document, and the version of any work under discussion.
 The owner’s chat session and tools stay out of the exchange.
+The paperclip previews a single PDF, DOCX, Markdown or text file in the owner's Sky.
+Only Send shares the display name and extracted text, after checking that this guest supports attachments.
+The original stays untouched. Inspect the preview for missing formatting or scanned text.
+The guest saves that snapshot with the turn and can use the most recent attachment in its eight-turn context.
+A private assignment keeps the source separate from the owner's instructions so drafting and verification
+can use the same text. A new attachment on a revision replaces the working copy for that assignment.
+Approval applies to the displayed draft, including any proposed redlines.
+
 Use [Collections](../../../service/handler/collections/docs/README.md) to share selected documents with an agent.
 Chat and private drafts can use excerpts of those documents and their attached transcripts once they sync.
 Guest prose is inert text. Embedded links and image markup cannot trigger requests on the owner’s machine.

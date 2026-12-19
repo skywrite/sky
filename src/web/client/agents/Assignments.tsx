@@ -16,6 +16,15 @@ import { chatPicture } from './pictures.ts'
 import { request } from './request.ts'
 import './Assignments.css'
 
+// Only paired change markers are styled. The rest of the draft remains literal, untrusted text.
+function DraftText({ text }: { text: string }) {
+  return text.split(/(\[-[^\]\n]+?-\]|\{\+[^}\n]+?\+\})/g).map((part, index) => {
+    if (index % 2 === 0) return part
+    const words = part.slice(2, -2)
+    return part.startsWith('[-') ? <del key={index}>{words}</del> : <ins key={index}>{words}</ins>
+  })
+}
+
 const labels = {
   queued: 'Queued',
   working: 'Working',
@@ -54,9 +63,10 @@ function Review({
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
   const decision = (action: 'cancel' | 'retry' | 'approve') => submit({ id, revision, action })
+  const inline = !!openWork && !!item.draft && ['review', 'approved'].includes(status)
   const canRespond = !openWork && (status === 'review' || status === 'waiting')
   return (
-    <article className="sky-assignment-review">
+    <article className="sky-assignment-review" data-inline={inline || undefined}>
       <div className="sky-assignment-heading">
         <h3>
           {openWork ? (
@@ -88,9 +98,13 @@ function Review({
       )}
       {item.draft && (
         <div className="sky-assignment-draft">
-          <h3>{status === 'approved' ? 'Approved draft' : status === 'review' ? 'Draft' : 'Latest draft'}</h3>
+          {(!inline || status === 'approved') && (
+            <h3>{status === 'approved' ? 'Approved draft' : status === 'review' ? 'Draft' : 'Latest draft'}</h3>
+          )}
           {/* Guest output stays inert. Embedded images or links must never issue requests from the owner’s browser. */}
-          <div className="sky-assignment-text">{item.draft}</div>
+          <div className="sky-assignment-text">
+            <DraftText text={item.draft} />
+          </div>
         </div>
       )}
       {canRespond && (
@@ -154,7 +168,13 @@ function Review({
           </>
         )}
       </div>
-      {status === 'review' && <p>Approves this version only. Nothing will be sent or published.</p>}
+      {status === 'review' && (
+        <p>
+          {inline
+            ? 'Only this draft. Nothing will be sent.'
+            : 'Approves this version only. Nothing will be sent or published.'}
+        </p>
+      )}
     </article>
   )
 }

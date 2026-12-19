@@ -728,7 +728,20 @@ test(
         ],
         expected: [true, true, true, 'sky · Chat · Atlas · Agents', 'http://127.0.0.1:19001/'],
       })
-      await main.getByRole('button', { name: 'Stop agent' }).click()
+      await main.getByRole('button', { name: 'Attach document', exact: true }).click()
+      const update = main.getByRole('link', { name: 'Check for updates' })
+      await update.waitFor()
+      assert({
+        given: 'an older agent with text-only chat',
+        should: 'offer its update page before trying to read a document',
+        actual: [
+          await update.getAttribute('href'),
+          await main.getByRole('textbox', { name: 'Message Atlas' }).isVisible(),
+        ],
+        expected: ['http://127.0.0.1:19001/settings/about', true],
+      })
+      await main.getByRole('button', { name: 'Agent actions' }).click()
+      await page.getByRole('menuitem', { name: 'Stop agent' }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Stop agent' }).click()
       await main.getByRole('button', { name: 'Start agent' }).click()
       await notebook.waitFor()

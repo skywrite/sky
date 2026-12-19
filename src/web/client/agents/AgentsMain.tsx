@@ -1,4 +1,4 @@
-import { Button, Group, Loader, Modal } from '@mantine/core'
+import { Button, Group, Loader, Menu, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
@@ -85,9 +85,19 @@ function Profile({
                 </Button>
               )}
               {(ready || a.status === 'failed') && (
-                <Button disabled={busy} onClick={() => ask(true)}>
-                  Stop agent
-                </Button>
+                <Menu position="bottom-end">
+                  <Menu.Target>
+                    <Button size="sm" aria-label="Agent actions" disabled={busy}>
+                      ···
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    {view !== 'Profile' && (
+                      <Menu.Item onClick={() => navigate('/agents/' + a.key + '?tab=profile')}>View profile</Menu.Item>
+                    )}
+                    <Menu.Item onClick={() => ask(true)}>Stop agent</Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
               )}
             </>
           )}

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agentDocument } from '#lib/agents/document.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { ActionPolicySchema, ActionVerificationSchema } from './actionOutcome.ts'
 import type { WorkstreamColor } from './colors.ts'
@@ -181,6 +182,7 @@ export const WorkstreamSchema = z
     assignment: z
       .object({
         profile: z.string().max(16_000),
+        document: agentDocument.optional(),
         requestHash: z.string(),
         retries: z.number().int().default(0),
         approvedDigest: z.string().optional(),

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type {
   AssignmentCommand,
+  ChatHandoff,
   AssignmentDetails,
   AssignmentReport,
   AssignmentSummary,
@@ -117,7 +118,7 @@ export function guestAssignments(projects: Projects) {
     return text
   }
 
-  async function accept(input: Extract<AssignmentCommand, { action: 'assign' }>) {
+  async function accept(input: Extract<ChatHandoff, { action: 'assign' }>) {
     const operationId = assignmentPrefix + input.requestId
     const requestHash = hash(JSON.stringify(input))
     const existing = await store.getByCreationOperation(operationId)
@@ -143,7 +144,12 @@ export function guestAssignments(projects: Projects) {
           intent: input.brief,
           due: input.due,
           outcome: 'Deliver a private draft for the owner to review.',
-          assignment: { profile: role, requestHash, retries: 0 },
+          assignment: {
+            profile: role,
+            ...(input.document && { document: input.document }),
+            requestHash,
+            retries: 0,
+          },
           activities: [task],
           history: [
             {
@@ -179,7 +185,7 @@ export function guestAssignments(projects: Projects) {
     return { id: work.id, wake: true }
   }
 
-  async function respond(input: Exclude<AssignmentCommand, { action: 'assign' }>, turnId?: string) {
+  async function respond(input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>, turnId?: string) {
     const work = await store.get(input.id)
     if (!work || !isAssignment(work)) throw new AgentError('This assignment could not be found.')
     if (
@@ -220,6 +226,7 @@ export function guestAssignments(projects: Projects) {
         if (input.action === 'retry' ? current.status !== 'failed' : !['review', 'waiting'].includes(current.status))
           throw new AgentError(changed)
         if (input.action === 'revise') {
+          if ('document' in input && input.document) assignment.document = input.document
           task.notes = [task.notes, input.feedback].filter(Boolean).join('\n\n')
           if (task.notes.length > 24000)
             throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
@@ -259,7 +266,7 @@ export function guestAssignments(projects: Projects) {
       if (!item || !isAssignment(item)) return undefined
       return describe(item, (await projects.automation())?.status === 'active')
     },
-    async submit(agent: string, input: AssignmentCommand, turnId?: string) {
+    async submit(agent: string, input: AssignmentCommand | ChatHandoff, turnId?: string) {
       await store.initialize()
       const { id, wake } = await withLock(path.join(store.stateDir, 'assignments.lock'), () =>
         input.action === 'assign' ? accept(input) : respond(input, turnId),

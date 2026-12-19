@@ -20,7 +20,7 @@ import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
-import { launchSharedBrowser, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
+import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
 
 const today = '2026-01-12'
 const now = today + ' 09:00'
@@ -426,6 +426,91 @@ test(
   },
 )
 
+test(
+  {
+    name: 'an agent chat previews a contract, sends text once and renders a private change for approval',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, close, agent, execution, history, calls } = await fixture()
+    agent.role = 'Contract review'
+    const { select } = simulatedModel({
+      ...conversation[1],
+      title: 'Review delivery',
+      reply: 'I’ll review the delivery terms.',
+    })
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    const sample = { name: 'Sample.md', text: 'Section 3. Delivery in ten days.' }
+    let browser
+    try {
+      const draft = 'Delivery in [-ten days-]{+ten business days+}.'
+      execution.verifyAction = async () => ({
+        satisfied: true,
+        rationale: 'Cites the delivery terms and proposes a deadline.',
+        artifactEvidence: [draft],
+        sourceEvidence: [{ sourceId: 'attachment', quote: 'Delivery in ten days.' }],
+        missingInputs: [],
+        requiresExternalResult: false,
+      })
+      execution.draft = async (context) => {
+        calls.push(context)
+        return { summary: 'Section 3 needs a clearer deadline.', draft, question: '' }
+      }
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1360, height: 860 } })
+      page.setDefaultTimeout(10000)
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas')
+      const region = page.getByRole('region', { name: 'Chat with Atlas' })
+      const button = (name: string) => region.getByRole('button', { name, exact: true })
+      const picker = page.waitForEvent('filechooser')
+      await button('Attach a contract').click()
+      await (await picker).setFiles({ name: sample.name, mimeType: 'text/markdown', buffer: Buffer.from(sample.text) })
+      const preview = page.getByRole('dialog', { name: sample.name })
+      await preview.getByText(sample.text, { exact: true }).waitFor()
+      await maybeScreenshot(page, 'agent-document.png')
+      await preview.getByRole('button', { name: 'Attach text' }).click()
+      await preview.waitFor({ state: 'hidden' })
+      const original = await history()
+      await button('Send').click()
+      const approve = button('Approve draft')
+      await approve.waitFor()
+      const pending = await history()
+      await maybeScreenshot(page, 'agent-redline.png')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.reload()
+      await approve.waitFor()
+      await maybeScreenshot(page, 'agent-redline-phone.png')
+      assert({
+        given: 'a preview and a sent request followed by a mobile reload',
+        should: 'send no text until confirmed, keep it separate from the brief and show the exact change',
+        actual: [
+          original.turns.length,
+          pending.turns[0].documentName,
+          JSON.stringify(pending).includes(sample.text),
+          calls.length,
+          calls[0].attachedDocument,
+          await region.locator('del').textContent(),
+          await region.locator('ins').textContent(),
+          await region.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          pending.selected?.status,
+        ],
+        expected: [0, sample.name, false, 1, sample, 'ten days', 'ten business days', true, 'review'],
+      })
+      await approve.click()
+      await region.getByText('Approved draft', { exact: true }).waitFor()
+    } finally {
+      select.mockRestore()
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
+
 test('a canceled assignment cannot commit a late model result or launch again on a retry', async () => {
   const { store, send, get, close, runs, execution } = await fixture()
   const started = Promise.withResolvers<void>()
@@ -681,6 +766,98 @@ test('a direct conversation delegates only actual work and treats the project as
         true,
         true,
         true,
+      ],
+    })
+  } finally {
+    select.mockRestore()
+    await close()
+  }
+})
+
+test('an older guest must confirm support before the owner forwards document text', async () => {
+  const { say, agent, close } = await fixture()
+  const methods: string[] = []
+  const server = serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: (request) => {
+      methods.push(request.method)
+      return Response.json({ protocol: 1, agent: agent.key, turns: [], items: [] })
+    },
+  })
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No test address')
+    agent.port = address.port
+    const response = await say({ ...message(brief), document: { name: 'Facts.txt', text: 'Private facts' } })
+    assert({
+      given: 'a guest that confirms its identity without attachment support',
+      should: 'stop before sending the message and explain how to update',
+      actual: [methods, response.status, (await response.text()).includes('Sky update')],
+      expected: [['GET'], 409, true],
+    })
+  } finally {
+    if ('closeAllConnections' in server) server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await close()
+  }
+})
+
+test('document handoff binds the reviewed contents to a message and a private assignment', async () => {
+  const { owner, guest, say, history, get, close, calls } = await fixture()
+  const { select } = simulatedModel(conversation[0], { ...conversation[1], sources: [1] }, conversation[2])
+  try {
+    const url = 'http://localhost/agents/_api/document'
+    const form = new FormData()
+    const document = { name: 'Source.md', text: 'Sample facts. ' + '文'.repeat(23_000) }
+    form.set('file', new File([document.text], document.name))
+    const preview = (origin: string) => ({ method: 'POST', headers: { origin }, body: form })
+    const foreign = await owner.request(url, preview('https://example.org'))
+    const nested = await guest.request(url, preview('http://localhost'))
+    const local = await owner.request(url, preview('http://localhost'))
+    const input = { ...message('What is missing?'), document }
+    const invalid = await say({ ...input, document: { ...document, path: 'private' } })
+    const first = await say(input)
+    const replay = await say(input)
+    const conflict = await say({ ...input, document: { ...document, text: 'different' } })
+    const accepted = AgentChat.parse(await (await say(message(brief))).json())
+    const waiting = await get(accepted.selected!.id)
+    const revised = { name: 'Revised.md', text: answer }
+    await say({ ...message(answer, waiting), document: revised })
+    const reviewed = await get(waiting.id)
+    const report = await history()
+    assert({
+      given: 'a document larger than the normal JSON limit and a revision with a replacement source',
+      should: 'limit preview to the owner, deduplicate unchanged attempts and keep all attachment bodies private',
+      actual: [
+        foreign.status,
+        nested.status,
+        local.status,
+        ((await local.json()) as typeof document).text === document.text,
+        invalid.status,
+        first.status,
+        replay.status,
+        conflict.status,
+        calls[0]?.attachedDocument,
+        calls[1]?.attachedDocument,
+        reviewed.status,
+        report.turns.map((t) => t.documentName),
+        JSON.stringify(report).includes(document.text),
+      ],
+      expected: [
+        403,
+        403,
+        200,
+        true,
+        400,
+        200,
+        200,
+        409,
+        document,
+        revised,
+        'review',
+        [document.name, undefined, revised.name],
+        false,
       ],
     })
   } finally {

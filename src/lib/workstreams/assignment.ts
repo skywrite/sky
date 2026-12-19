@@ -23,9 +23,13 @@ export function assignmentContext(work: Workstream) {
 
 export function assignmentSources(work: Workstream) {
   const feedback = work.activities.find((a) => a.id === draftActivity)?.notes
-  return [{ id: 'brief', content: work.intent }, ...(feedback ? [{ id: 'feedback', content: feedback }] : [])].map(
-    (source) => ({ ...source, version: hash(source.content) }),
-  )
+  const assignment = work.assignment
+  const primary = [{ id: 'brief', content: work.intent }]
+  if (assignment?.document) primary.push({ id: 'attachment', content: assignment.document.text })
+  return [...primary, ...(feedback ? [{ id: 'feedback', content: feedback }] : [])].map((source) => ({
+    ...source,
+    version: hash(source.content),
+  }))
 }
 
 /** The model receives the assigned material and can return only a draft or a question. */
@@ -42,6 +46,7 @@ export async function assignmentReview(
   const result = await generate(
     {
       ...assignmentContext(work),
+      attachedDocument: work.assignment?.document,
       ...(sharedDocuments.length ? { sharedDocuments } : {}),
       title: work.title,
       brief: work.intent,

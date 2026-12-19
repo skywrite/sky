@@ -94,9 +94,8 @@
   color: var(--sky-accent);
   margin: 0;
 }
-.sky-agent-chat-start p:last-child {
-  font-size: 15px;
-  color: var(--sky-dim);
+.sky-agent-chat-start .sky-agent-welcome-actions {
+  justify-content: center;
 }
 @media (max-width: 620px) {
   .sky-agents:has(.sky-agent-chat:not([hidden])) .sky-agent-title {
@@ -145,4 +144,82 @@
 .sky-agent-picture a {
   color: var(--sky-accent);
   text-underline-offset: 3px;
+}
+
+.sky-agent-welcome-actions,
+.sky-agent-file,
+.sky-agent-file button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sky-agent-welcome-actions {
+  gap: 18px;
+}
+.sky-agent-file {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.sky-agent-file-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  max-height: 45dvh;
+  padding: 16px;
+  overflow: auto;
+  background: var(--sky-side);
+}
+.sky-agent-chat .sky-composer-row > .sky-entry-writing {
+  flex: 1;
+  min-width: 0;
+}
+.sky-agent-chat .sky-composer-row > .sky-entry-mic {
+  position: static;
+  transform: none;
+  flex-shrink: 0;
+}
+.sky-assignment-text del + ins,
+.sky-assignment-text ins + del {
+  margin-inline-start: 0.33em;
+}
+.sky-assignment-text del {
+  background: color-mix(in srgb, var(--sky-code-deletion) 12%, transparent);
+  color: color-mix(in srgb, var(--sky-code-deletion) 70%, var(--sky-text));
+  text-decoration: line-through;
+}
+.sky-assignment-text ins {
+  background: color-mix(in srgb, var(--sky-green) 14%, transparent);
+  color: color-mix(in srgb, var(--sky-green) 70%, var(--sky-text));
+  text-decoration: underline;
+}
+
+.sky-agent-messages .sky-assignment-review[data-inline] {
+  width: min(100%, 660px);
+  box-sizing: border-box;
+  border: none;
+  background: var(--sky-side);
+  font-size: 16px;
+}
+.sky-agent-messages .sky-assignment-review[data-inline] .sky-assignment-draft {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.sky-agent-messages .sky-assignment-review[data-inline] .sky-assignment-text {
+  font-size: 16px;
+  padding-block: 10px;
+}
+.sky-agent-messages .sky-assignment-review[data-inline] .sky-assignment-heading {
+  margin-bottom: 8px;
+}
+.sky-agent-messages .sky-assignment-review[data-inline] h3 {
+  font-size: 16px;
+}
+.sky-agent-messages .sky-assignment-review[data-inline] .sky-agent-buttons + p {
+  font-size: 14px;
+  color: var(--sky-text-2);
+  margin: 8px 0 0;
 }
