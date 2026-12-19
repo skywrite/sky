@@ -11,7 +11,8 @@ export interface DictationField {
 const IDLE: DictationView & { field?: string } = { phase: 'idle', speech: '' }
 export const ENTRY_TEXT_LIMIT = 4000
 
-export function useEntryDictation(ymd: string, opened: boolean) {
+export function useEntryDictation(target: string | { endpoint: string }, opened: boolean) {
+  const endpoint = typeof target === 'string' ? `/day/${target}/item/dictation` : target.endpoint
   const active = useRef<EntryDictation | null>(null)
   const [view, setView] = useState(IDLE)
   const microphoneLevel = useCallback(() => active.current?.microphone.sample() ?? 0, [])
@@ -29,11 +30,11 @@ export function useEntryDictation(ymd: string, opened: boolean) {
       active.current?.cancel()
       active.current = null
     }
-  }, [ymd])
+  }, [endpoint])
 
   const toggle = ({ name, text, setText, limit }: DictationField) => {
     if (active.current) return active.current.stop()
-    const call = new EntryDictation(ymd, (next) => {
+    const call = new EntryDictation(endpoint, (next) => {
       if (active.current !== call) return
       const combined = appendDictation(text, next.speech)
       if (next.phase === 'idle') {

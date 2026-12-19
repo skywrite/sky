@@ -1,6 +1,6 @@
 import { Button, Loader, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import type { AgentAction, AgentBrief, AgentsReport, AgentSummary } from '#lib/agents/types.ts'
+import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
 import { AgentCollections } from '../collections/AgentCollections.tsx'
 import { request as collectionRequest } from '../collections/api.ts'
@@ -8,6 +8,8 @@ import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
+import { clearDraft, savedDraftUrl } from './builder/draft.ts'
+import type { Handoff } from './builder/work.ts'
 import { NewAgent } from './NewAgent.tsx'
 import { portrait } from './pictures.ts'
 import { request } from './request.ts'
@@ -178,7 +180,15 @@ function Profile({
   )
 }
 
-export function AgentsMain({ page, navigate }: { page: string; navigate: (path: string) => void }) {
+export function AgentsMain({
+  page,
+  navigate,
+  handoff,
+}: {
+  page: string
+  navigate: (path: string, replace?: boolean) => void
+  handoff: Handoff
+}) {
   const [report, setReport] = useState<AgentsReport | null>(null)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -186,7 +196,7 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
   const [revision, refresh] = useState(0)
   const agent = report?.agents.find((a) => a.key === page)
   const creating = page === 'new'
-  const title = creating ? 'New agent' : agent ? '' : 'Agents'
+  const title = creating ? (report ? '' : 'New agent') : agent ? '' : 'Agents'
   useEffect(() => {
     if (title) document.title = 'sky · ' + title
   }, [title])
@@ -214,7 +224,11 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
       window.clearTimeout(timer)
     }
   }, [revision, creating])
-  async function submit(input: AgentBrief | AgentAction, access?: Selection & { revision: string }) {
+  async function submit(
+    input: AgentBrief | AgentAction,
+    access?: Selection & { revision: string },
+    setup?: AgentSetup,
+  ) {
     setBusy(true)
     setActionError('')
     try {
@@ -222,8 +236,9 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
       const result = await request<{ key: string }>(creatingAgent ? '' : '/' + page + '/' + input, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(creatingAgent ? input : {}),
+        body: JSON.stringify(creatingAgent ? { ...input, setup } : {}),
       })
+      if (creatingAgent) clearDraft()
       if (creatingAgent && access) {
         try {
           await collectionRequest('share', { ...access, recipient: { agent: result.key } })
@@ -242,16 +257,17 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
       setBusy(false)
     }
   }
+  const [resume] = useState(savedDraftUrl)
   const newAgent = (
-    <Button variant="primary" disabled={!report?.available} onClick={() => navigate('/agents/new')}>
-      ＋ New agent
+    <Button variant="primary" onClick={() => navigate(resume ?? '/agents/new?step=outcome')}>
+      {resume ? 'Resume new agent' : '＋ New agent'}
     </Button>
   )
   return (
-    <main className="sky-main">
+    <main className="sky-main" data-conversation={creating && report ? true : undefined}>
       <div className="sky-scroll sky-agents">
         <div className="sky-agents-inner">
-          {page && (
+          {page && !creating && (
             <button className="sky-agent-back" onClick={() => navigate('/agents')}>
               ‹ All agents
             </button>
@@ -266,7 +282,7 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
               {problem}
             </p>
           ))}
-          {report && !report.available && (
+          {report && !report.available && !creating && (
             <p role="alert">
               Sky could not find SmolVM. Install SmolVM on this computer, then reload to create or run an agent.
             </p>
@@ -275,7 +291,14 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
           {actionError && !creating && <p role="alert">{actionError}</p>}
           {report &&
             (creating ? (
-              <NewAgent report={report} busy={busy} save={submit} error={actionError} />
+              <NewAgent
+                handoff={handoff}
+                navigate={navigate}
+                report={report}
+                busy={busy}
+                save={submit}
+                error={actionError}
+              />
             ) : page ? (
               agent ? (
                 <Profile agent={agent} control={submit} busy={busy} available={report.available} navigate={navigate} />
@@ -302,11 +325,10 @@ export function AgentsMain({ page, navigate }: { page: string; navigate: (path: 
                   ))
                 ) : (
                   <div className="sky-agent-empty">
-                    <AgentPortrait size={88} />
                     <h2>Create your first agent</h2>
                     <p>
-                      Give an agent a role and its own Sky. Start with press relations to prepare sourced drafts for
-                      your review.
+                      Give someone an ongoing responsibility. Your agent learns from your decisions and keeps its own
+                      notebook.
                     </p>
                     {newAgent}
                   </div>

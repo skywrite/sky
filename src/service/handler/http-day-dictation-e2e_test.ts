@@ -431,6 +431,98 @@ test(
 )
 
 test(
+  { name: 'The agent interview uses the to-do microphone for descriptions and follow-up answers', timeout: 45_000 },
+  async (t) => {
+    const requests: unknown[] = []
+    await runWysiwygE2e(
+      t,
+      { initialMarkdown: EMPTY, tempPrefix: 'sky-agent-speech-', file: 'time/' + dayFile(DAY), day: true },
+      async ({ page, origin, errors }) => {
+        await page.setViewportSize({ width: 390, height: 844 })
+        await connectPeers(page)
+        await page.route('**/agents/_api', (route) =>
+          route.fulfill({ json: { agents: [], available: true, timezone: 'UTC' } }),
+        )
+        await page.route('**/agents/_api/dictation', (route) => route.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/agents/_api/dictation/names', (route) =>
+          route.fulfill({ json: route.request().postDataJSON() }),
+        )
+        await page.route('**/agents/_api/guidance', (route) => {
+          const input = route.request().postDataJSON()
+          requests.push(input)
+          return route.fulfill({
+            json: {
+              destination: 'agent',
+              reflection: 'You need help organizing a library.',
+              question: input.finish ? '' : 'Which sources matter most?',
+              choices: [],
+              multiple: false,
+              brief: {
+                name: 'Robin',
+                role: 'Librarian',
+                outcome: 'Keep references up to date.',
+                responsibilities: 'Review source material.',
+                approach: 'Prefer primary sources.',
+                success: 'Everything has a citation.',
+                personality: 'Be precise.',
+              },
+            },
+          })
+        })
+        await page.goto(origin + '/agents/new')
+        const form = page.locator('.sky-builder')
+        const button = (name: string) => form.getByRole('button', { name, exact: true })
+        const next = button('Send')
+        await button('Dictate description').click()
+        await button('Stop dictation').waitFor()
+        const blocked = await next.isDisabled()
+        const description = 'Look after the Atlas research library.'
+        await finishSpeech(page, form, description)
+        const before = requests.length
+        await next.click()
+        await button('Dictate answer').click()
+        const answer = 'Prioritize original interview transcripts.'
+        await finishSpeech(page, form, answer)
+        const editor = form.getByRole('textbox', { name: 'Your answer' })
+        const transcript = await editor.inputValue()
+        await editor.fill(transcript + ' Include citations.')
+        await button('Review now').click()
+        await form.getByRole('heading', { name: 'Meet Robin' }).waitFor()
+        assert({
+          given: 'dictation on both pages, followed by a typed correction',
+          should: 'only send the final words when requested and release both tracks',
+          actual: [
+            blocked,
+            before,
+            transcript,
+            requests,
+            await page.evaluate(() =>
+              (window as unknown as DictationWindow).entryAudio.tracks.map((track) => track.readyState),
+            ),
+            errors,
+          ],
+          expected: [
+            true,
+            0,
+            answer,
+            [
+              { description, exchanges: [], finish: false },
+              {
+                description,
+                exchanges: [{ question: 'Which sources matter most?', answer: answer + ' Include citations.' }],
+                finish: true,
+              },
+            ],
+            ['ended', 'ended'],
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
+
+test(
   { name: 'Most Important dictation follows the writing, interview and review workflow on a phone', timeout: 60_000 },
   async (t) => {
     const drafts: MIDraftInput[] = []

@@ -25,6 +25,12 @@ export interface NotebookAgent extends AgentIdentity {
 export const agentKey = (name: string) => name.trim().toLowerCase().replace(/[ -]+/g, '-').replace(/-$/, '')
 export const agentName = /^[a-zA-Z0-9][a-zA-Z0-9 -]*$/
 
+// Keep the built-in review boundaries recognizable in the editable About me profile.
+export const waitForRequest = 'Wait for an explicit request. Follow through on accepted work and ask if blocked.'
+export const waitForGoAhead = 'Wait for my go-ahead.'
+export const checkApproach =
+  'Confirm the approach with me before drafting. Bring the result back for a separate review.'
+
 export const pressRelations: AgentBrief = {
   name: 'Eleanor',
   role: 'Press relations',

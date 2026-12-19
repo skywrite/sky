@@ -1,0 +1,134 @@
+import { guidance, topicFor } from '#lib/agents/outcomes.ts'
+import { blank, type Draft, type Step } from './brief.ts'
+
+const prefix = 'sky:new-agent:v1'
+const link = () => new URLSearchParams(location.search).getAll('collection')
+const key = (ids = link()) => prefix + ':' + JSON.stringify(ids)
+
+// Save & exit may have started from Collections. Keep the shortcut scoped to that draft.
+export function savedDraftUrl() {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(prefix) ?? 'null')
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || !localStorage.getItem(key(ids))) return
+    const params = new URLSearchParams()
+    for (const id of ids) params.append('collection', id)
+    return '/agents/new' + (params.size ? '?' + params : '')
+  } catch {
+    return
+  }
+}
+type Saved = { data: Draft; step: Step }
+
+type PreviousChoice = [label: string, text: string]
+interface PreviousDraft {
+  outcome: string
+  answers: Record<string, { choice: 0 | 1 | 'own'; text: string }>
+  role?: string
+  selection: Draft['selection']
+  requests: string
+  images: string
+  portrait: boolean
+  additional?: string
+  tailored?: {
+    role: string
+    review: string
+    success: { choices: PreviousChoice[] }
+    responsibilities: { choices: PreviousChoice[] }
+    voice?: PreviousChoice[]
+  }
+}
+
+// The old four-step form stored choice indices. Preserve explicit edits and grants without
+// treating a suggested choice the owner never touched as an instruction.
+export function migrate(previous: PreviousDraft): Draft {
+  const d = blank()
+  const { answers, outcome, tailored } = previous
+  const guide = guidance[topicFor(outcome)]
+  d.outcome = outcome
+  d.portrait = previous.portrait === true
+  d.shared = answers.models?.choice === 1
+  if (answers.collections?.choice === 1) d.selection = previous.selection
+  d.requests = previous.requests ?? d.requests
+  d.images = previous.images ?? d.images
+  d.suggest = answers.initiative?.choice !== 0
+  d.checkFirst = answers.approvals?.choice === 1
+  const role = previous.role ?? tailored?.role
+  if (role) d.edits.role = role
+  if (answers.name?.choice === 'own') d.edits.name = answers.name.text
+  for (const field of ['success', 'responsibilities', 'personality'] as const) {
+    const a = answers[field]
+    if (a?.choice === 'own') d.edits[field] = a.text
+    else if (a || tailored) {
+      const index = a?.choice ?? 0
+      const choices = field === 'personality' ? tailored?.voice : tailored?.[field].choices
+      const value = choices?.[index]?.[1] ?? guide[field === 'personality' ? 'voice' : field]?.[index]
+      if (value) d.edits[field] = value
+    }
+  }
+  const extra = ['initiative', 'approvals', 'accounts', 'updates', 'collections', 'models'].map((k) =>
+    answers[k]?.choice === 'own' ? answers[k]!.text : '',
+  )
+  const approach = [tailored?.review ?? guide.review, ...extra, previous.additional].filter(Boolean).join('\n\n')
+  if (approach !== guide.review) d.edits.approach = approach
+  return d
+}
+
+export function readDraft(): Saved {
+  const ids = link()
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key()) ?? localStorage.getItem(key()) ?? 'null')
+    const data = stored?.data
+    if (typeof data?.outcome === 'string' && Array.isArray(data?.selection?.ids)) {
+      if (data.answers) return { data: migrate(data), step: stored.step === 'outcome' ? 'outcome' : 'review' }
+      if (Array.isArray(data.turns) && data.edits) return stored
+    }
+  } catch {
+    // Browsers that disable storage can still finish in one visit.
+  }
+  return { data: blank(ids), step: 'outcome' }
+}
+export function storeDraft(data: Draft, step: Saved['step'], persist = false) {
+  try {
+    const value = JSON.stringify({ data, step })
+    if (persist) {
+      localStorage.setItem(key(), value)
+      localStorage.setItem(prefix, JSON.stringify(link()))
+    }
+    sessionStorage.setItem(key(), value)
+    return true
+  } catch {
+    return false
+  }
+}
+export function clearDraft() {
+  try {
+    sessionStorage.removeItem(key())
+    localStorage.removeItem(key())
+    if (localStorage.getItem(prefix) === JSON.stringify(link())) localStorage.removeItem(prefix)
+  } catch {
+    /* Private browsing. */
+  }
+}
+
+export function currentStep(d: Draft, saved: Step): Step {
+  const requested = new URLSearchParams(location.search).get('step')
+  const step = requested ?? String(saved)
+  if (!d.outcome.trim()) return 'outcome'
+  if (step === 'review') return 'review'
+  if (step === 'interview' && d.turns.length) return 'interview'
+  if (/^\d+$/.test(step)) {
+    const turn = d.turns[Number(step)]
+    if (turn)
+      return turn.reply.question || turn.reply.destination !== 'agent' || d.turns[Number(step) + 1]
+        ? Number(step)
+        : 'review'
+  }
+  return 'outcome'
+}
+
+export function stepUrl(step: Step) {
+  const params = new URLSearchParams(location.search)
+  params.set('step', String(step))
+  params.delete('edit')
+  return '/agents/new?' + params
+}

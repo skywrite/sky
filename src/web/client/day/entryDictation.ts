@@ -46,7 +46,7 @@ export class EntryDictation {
   private needsKey = false
 
   constructor(
-    private ymd: string,
+    private endpoint: string,
     private changed: (view: DictationView) => void,
   ) {}
 
@@ -99,7 +99,7 @@ export class EntryDictation {
     this.deadline = window.setTimeout(() => this.finish(NAMES_UNCHECKED), 7000)
     this.publish()
     try {
-      const response = await fetch(`/day/${this.ymd}/item/dictation/names`, {
+      const response = await fetch(this.endpoint + '/names', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text: speech }),
@@ -162,7 +162,7 @@ export class EntryDictation {
   }
 
   private async credential(): Promise<string> {
-    const response = await fetch(`/day/${this.ymd}/item/dictation`, {
+    const response = await fetch(this.endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{}',
@@ -171,7 +171,7 @@ export class EntryDictation {
     const data = (await response.json()) as { value?: string; error?: string; connection?: string }
     if (!response.ok || !data.value) {
       this.needsKey = data.connection === 'openai'
-      throw new Error(data.error ?? 'Sky could not set up dictation. Open this day in Sky and try again.')
+      throw new Error(data.error ?? 'Sky could not set up dictation. Open Sky and try again.')
     }
     return data.value
   }

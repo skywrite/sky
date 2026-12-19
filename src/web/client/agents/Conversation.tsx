@@ -8,6 +8,9 @@ import './Conversation.css'
 
 interface Props {
   name: string
+  role: string
+  notebook?: string
+  share: () => void
   chat: AgentChat
   visible: boolean
   disabled: boolean
@@ -69,7 +72,19 @@ function Question({ text }: { text: string }) {
   )
 }
 
-export function Conversation({ name, chat, visible, disabled, send, earlier, open, children }: Props) {
+export function Conversation({
+  name,
+  role,
+  notebook,
+  share,
+  chat,
+  visible,
+  disabled,
+  send,
+  earlier,
+  open,
+  children,
+}: Props) {
   const { turns, selected, before } = chat
   const zone = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -171,14 +186,26 @@ export function Conversation({ name, chat, visible, disabled, send, earlier, ope
               Earlier messages
             </Button>
           )}
-          {!turns.length && !sending && (
+          {!turns.length && !selected && !sending && (
             <div className="sky-agent-chat-start">
-              <h2>Chat with {name}</h2>
+              <h2>Hi, I’m {name}.</h2>
+              <p>{role} · What would you like to work on first?</p>
               <p>
-                Ask a question, request an image or describe a draft you need. {name} can keep working after you leave
-                and bring the draft back here for review.
+                Send a message or{' '}
+                <button className="sky-agent-back" onClick={share}>
+                  share a collection
+                </button>{' '}
+                so I can use those documents.
               </p>
-              <p>Only what you send here is shared with {name}.</p>
+              {notebook && (
+                <p>
+                  To add a file,{' '}
+                  <a href={notebook} target="_blank" rel="noopener noreferrer">
+                    open my notebook
+                  </a>{' '}
+                  and choose Add file.
+                </p>
+              )}
             </div>
           )}
           {turns.map((turn) => {

@@ -9,6 +9,7 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { sharing } from '../collections/api.ts'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
@@ -301,6 +302,9 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       {chat && (
         <Conversation
           name={agent.name}
+          role={agent.role}
+          notebook={notebook}
+          share={() => navigate(sharing() + '?agent=' + encodeURIComponent(agent.key))}
           chat={chat}
           visible={view === 'Chat' && ready}
           disabled={disabled}
@@ -329,11 +333,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           !loadError && <p role="status">Loading work…</p>
         ) : !report.items.length ? (
           <p>
-            Ask {agent.name} for a draft in{' '}
+            Give {agent.name} a task in{' '}
             <button className="sky-agent-back" onClick={() => navigate(route)}>
               Chat
+            </button>{' '}
+            or review the role in{' '}
+            <button className="sky-agent-back" onClick={() => navigate(route + '?tab=profile')}>
+              Profile
             </button>
-            . You’ll see progress and drafts here.
+            . Assignments and drafts will appear here.
           </p>
         ) : (
           report.items.map((item) => (

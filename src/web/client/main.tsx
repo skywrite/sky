@@ -120,7 +120,10 @@ function App() {
 }
 
 /** The path is the state: `/` is today, `/<ymd>` another day, `/thread/<id>` a conversation. */
-function useRoute(): [{ path: string; search: string }, (to: string, replace?: boolean) => void] {
+function useRoute(): [
+  { path: string; search: string },
+  (to: string, replace?: boolean, state?: { automationRequest: string }) => void,
+] {
   const readRoute = () => {
     if (window.location.pathname === '/voice') history.replaceState(null, '', `/thread/${crypto.randomUUID()}`)
     const legacyOutboxItem = outboxLegacyItemPath(window.location.pathname, window.location.search)
@@ -133,9 +136,9 @@ function useRoute(): [{ path: string; search: string }, (to: string, replace?: b
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
-  const navigate = useCallback((to: string, replace = false) => {
-    if (replace) history.replaceState(null, '', to)
-    else history.pushState(null, '', to)
+  const navigate = useCallback((to: string, replace = false, state: { automationRequest: string } | null = null) => {
+    if (replace) history.replaceState(state, '', to)
+    else history.pushState(state, '', to)
     setRoute({ path: window.location.pathname, search: window.location.search })
   }, [])
   return [route, navigate]
@@ -870,11 +873,21 @@ function Canvas() {
         ) : isCollections ? (
           <CollectionsMain key={path + search} path={path} search={search} navigate={navigate} />
         ) : isAgents ? (
-          !agent && <AgentsMain key={path} page={path.slice('/agents/'.length)} navigate={navigate} />
+          !agent && (
+            <AgentsMain
+              key={path}
+              page={path.slice('/agents/'.length)}
+              navigate={navigate}
+              handoff={(to, request) =>
+                to === 'chat' ? askInNewChat(request) : go('/automations/new', false, { automationRequest: request })
+              }
+            />
+          )
         ) : isProjects ? (
           <WorkstreamsMain id={projectId} navigate={navigate} />
         ) : isNewAutomation ? (
           <NewAutomation
+            initialRequest={typeof history.state?.automationRequest === 'string' ? history.state.automationRequest : ''}
             back={{ label: 'Automations', onClick: () => navigate('/automations') }}
             onCreated={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
           />

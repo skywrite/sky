@@ -624,11 +624,13 @@ type CreationStep = (typeof CREATION_STEPS)[number]['id']
 export function NewAutomation({
   back,
   onCreated,
+  initialRequest = '',
 }: {
   back: { label: string; onClick: () => void }
   onCreated: (name: string) => void
+  initialRequest?: string
 }) {
-  const [request, setRequest] = useState('')
+  const [request, setRequest] = useState(initialRequest)
   const [draftedRequest, setDraftedRequest] = useState('')
   const [step, setStep] = useState<CreationStep>('describe')
   const [builderOpened, setBuilderOpened] = useState(false)

@@ -5,20 +5,58 @@ updated: 2026-12-19
 
 # Agent setup
 
-Open **Agents → New agent** on a host with SmolVM available on the service's PATH or in `~/.local/bin`.
+Open **Agents → New agent** in the owner’s Sky and describe a responsibility.
+An agent owns decisions across assignments and learns from the owner's feedback.
+A routine can run in the current Sky without a separate workspace.
+The builder suggests **Automations** for scheduled work and **Chat** for a single request.
+Both paths open an editable draft. Taking either path does not send a message, schedule work or create an agent.
+
+Type a description or use the [same dictation field as to-dos](../../../service/handler/day/docs/README.md).
+**Need inspiration? → From my notebook** looks for repeated topics across distinct indexed entries on this computer.
+Choosing an idea copies only its proposed wording. The builder keeps the supporting excerpts on the owner’s Sky.
+
+Each submission sends the owner's Fast model only the description, the questions and answers so far, and a finish flag.
+Tapping a single reply sends it immediately. Multiple choices and any typed or dictated details go together on Send.
+Each turn proposes a complete brief and can ask one follow-up about a consequential gap.
+**Setup progress** shows what the model understood, the current topic and likely follow-ups.
+The topics can change as the owner answers. They never gate creation or grant access.
+**Review now** uses the current proposal or incorporates a pending answer before review.
+Review replaces the conversation. **Back to interview** restores it without another model call.
+Manual edits to the brief stay in the browser and take precedence over later proposals.
+**Save & exit** keeps the interview in the browser across restarts.
+Sky retries an incomplete response or a temporary service failure once within the original deadline.
+If the model remains unavailable, the owner can edit a local draft.
+
+Review lets the owner rename the agent and edit the proposed Markdown.
+**Settings & access** controls initiative, approvals, shared models and collections.
+Keep this authority separate from the model output. A description of a duty grants no access.
+Collection sharing requires a review of the selected documents.
+
+Creating an agent requires SmolVM on the service's PATH or in `~/.local/bin`.
 Sky uses the SmolVM 1.41.1 CLI with private network blocking and a separate state directory per agent.
-The first installation downloads Ubuntu, a fresh public Sky checkout, its pinned Bun and headless Chromium.
+Opening **New agent** starts preparing Ubuntu, a public Sky checkout, its pinned Linux Bun and dependencies.
+The first creation waits for that installation only if it is still in progress.
+Later agents boot from the local copy.
+Chat can open as soon as the guest service responds, while Chromium and the optional portrait finish separately.
 The guest uses the host notebook's timezone, falling back to the host system timezone and then UTC.
 
 The starting brief seeds `me/about.md` in a new notebook.
 The host keeps the original brief so the owner can see exactly what they provided.
 Subsequent edits in the guest's **Settings → About me** belong to that Sky.
-The brief describes the role and success criteria. It grants no credentials and enforces no action policy.
+Model sharing and collection access have separate controls. The brief grants no credentials or external access.
+Portrait generation is selected by default. The owner can opt out or approve the charge at creation.
+The image provider receives the final name and role once during initial setup.
+Restarts and retries do not request another portrait.
 Configure dedicated accounts inside the guest before trying the [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
 ## Sharing model access
 
-In **Agents → Profile → Shared models**, turn on **Use my connections** for an individual agent.
+New agent setup selects **Use my AI connections** by default under **Settings & access**.
+The owner can adjust the daily limits or opt out before creation.
+Sharing requires approval of provider charges.
+Saved drafts and existing agents keep their settings.
+Change access later in **Agents → Profile → Shared models**.
+
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
 The default Balanced role needs Anthropic and chat images need OpenAI on the owner’s Sky.
@@ -37,8 +75,9 @@ It rejects arbitrary destinations, redirects, saved response references, hosted 
 Live voice and account management require separate access.
 The host sees the request and response in transit, and forwards the request to the chosen provider.
 
-Sharing starts off. Each enabled agent has daily request and image limits that reset on the host’s calendar day.
-These count attempts, including token checks, cache refreshes and retries. Costs vary by model and request size.
+The default daily limit per agent is 100 requests, including up to 4 images.
+Token checks, cache refreshes and retries count toward the limit, which resets on the host’s calendar day.
+Costs vary by model and request size.
 The host keeps the settings and current day’s per-model counts in `inference.json` and `inference-usage.json`
 beside the registration. Disabling sharing closes the channel and cancels active calls.
 Separate guest keys and any existing SmolVM credential bindings have independent permissions and billing.
@@ -70,7 +109,8 @@ Click the identity to open **About me**. The Sky wordmark still opens **About Sk
 ## Chat and work
 
 Both installations need agent chat support.
-Configure the agent's **Balanced** model in its own notebook, then open the agent in the owner's **Agents** page.
+Chat uses the agent’s **Balanced** model. If you opted out of sharing, connect its provider in the agent’s notebook.
+Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
 Ask for advice, or ask for a private draft and paste the facts, sources and any deadline into the message.
 **Work** lists the assignments and their status. Open one to inspect its brief, answer a question or review a draft.

@@ -88,6 +88,12 @@
 .sky-agent-chat-start p {
   margin-top: 10px;
 }
+.sky-agent-chat-start :is(a, button) {
+  display: inline;
+  font: inherit;
+  color: var(--sky-accent);
+  margin: 0;
+}
 .sky-agent-chat-start p:last-child {
   font-size: 15px;
   color: var(--sky-dim);
