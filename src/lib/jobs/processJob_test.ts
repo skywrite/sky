@@ -231,6 +231,32 @@ test('spawn failures settle and inherited environment is never copied into job f
   }
 })
 
+test('restricted workers inherit neither parent credentials nor local environment files', async () => {
+  const f = await fixture()
+  const key = 'SKY_TEST_PRIVATE_WORKER'
+  const previous = process.env[key]
+  try {
+    process.env[key] = 'synthetic'
+    await writeFile(path.join(f.root, '.env'), 'SKY_TEST_DOTENV=synthetic\n')
+    await writeFile(
+      f.module,
+      'export default async () => [!!process.env.SKY_TEST_PRIVATE_WORKER, !!process.env.SKY_TEST_DOTENV, !!process.env.PATH]',
+    )
+    const job = createProcessJob<Input, boolean[]>({ ...f.options, isolatedEnv: true, cwd: f.root })
+    const launched = await job.start(f.input)
+    assert({
+      given: 'a parent credential and a local .env',
+      should: 'only pass the expected system environment',
+      actual: await job.wait(launched.id),
+      expected: [false, false, true],
+    })
+  } finally {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+    await f.dispose()
+  }
+})
+
 test('concurrent processes start one producer and retain prior results after another run starts', async () => {
   const f = await fixture()
   try {

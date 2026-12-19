@@ -23,6 +23,8 @@ export interface ProcessJobOptions {
   cwd?: string
   /** Passed directly to the child, never persisted in job state. */
   env?: NodeJS.ProcessEnv
+  /** Keep unrelated service credentials and local .env files out of a restricted worker. */
+  isolatedEnv?: boolean
 }
 
 export const jobFile = (dir: string, id: string): string => {
@@ -41,6 +43,11 @@ async function readRun<TResult, TInput>(dir: string, id: string): Promise<JobRec
     await writeJson(jobFile(dir, id), record)
   }
   return record
+}
+
+export function isolatedWorkerEnv() {
+  const { HOME, PATH, TMPDIR, SKY_UPGRADE_ROOT } = process.env
+  return { HOME, PATH, TMPDIR, SKY_UPGRADE_ROOT }
 }
 
 export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
@@ -71,10 +78,19 @@ export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
         try {
           const child = spawn(
             process.execPath,
-            [fileURLToPath(new URL('./worker.ts', import.meta.url)), dir, record.id, module, lock],
+            [
+              ...(options.isolatedEnv ? ['--no-env-file'] : []),
+              fileURLToPath(new URL('./worker.ts', import.meta.url)),
+              dir,
+              record.id,
+              module,
+              lock,
+            ],
             {
               cwd: options.cwd,
-              env: { ...process.env, ...options.env },
+              env: options.isolatedEnv
+                ? { ...isolatedWorkerEnv(), ...options.env }
+                : { ...process.env, ...options.env },
               detached: true,
               stdio: 'ignore',
             },
