@@ -382,7 +382,7 @@ test(
       const mailbox = {
         email,
         grants: ['Mail', 'Calendar', 'Drive', 'Docs'],
-        missing: [],
+        missing: ['Apps Script'],
         sending: false,
         trash: false,
       }
@@ -401,6 +401,21 @@ test(
       const sending = page.getByLabel(`Allow sending in Gmail from ${email}`)
       await page.goto(`${base}/settings/connections/google`)
       await trash.waitFor({ state: 'attached' })
+      await page.getByText('Connect again to grant access to Apps Script.', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Connect again', exact: true }).waitFor()
+      assert({
+        given: 'a Google grant from before Apps Script reviews',
+        should: 'link to both API settings without opening an app or starting sign-in',
+        actual: await Promise.all(
+          ['Cloud project', 'Apps Script settings'].map((name) =>
+            page.getByRole('link', { name, exact: true }).getAttribute('href'),
+          ),
+        ),
+        expected: [
+          'https://console.cloud.google.com/apis/library/script.googleapis.com',
+          'https://script.google.com/home/usersettings',
+        ],
+      })
       const initial = [await page.title(), await trash.isChecked()]
       await trash.press('Space')
       await page.getByText('Reconnect Mail to retry.').waitFor()

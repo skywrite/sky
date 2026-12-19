@@ -5,6 +5,11 @@ export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo'
 
+export const SCRIPT_READ_SCOPES = [
+  'https://www.googleapis.com/auth/script.projects.readonly',
+  'https://www.googleapis.com/auth/script.deployments.readonly',
+]
+
 // Workspace scopes for the docs/sheets/slides feature, read-only Calendar for
 // the day review missed-meeting check, and Gmail for the google:email pipeline
 // (gmail.modify — everything but permanent delete, so the same grant later
@@ -18,6 +23,7 @@ export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/presentations',
+  ...SCRIPT_READ_SCOPES,
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/gmail.modify',
 ]

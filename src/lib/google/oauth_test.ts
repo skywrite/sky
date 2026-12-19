@@ -72,6 +72,15 @@ test('buildAuthUrl', () => {
 
   assert({
     given: 'the default scopes',
+    should: 'request only read access to Apps Script projects and deployments',
+    actual: (params.get('scope') ?? '').split(' ').filter((scope) => scope.includes('/auth/script.')),
+    expected: [
+      'https://www.googleapis.com/auth/script.projects.readonly',
+      'https://www.googleapis.com/auth/script.deployments.readonly',
+    ],
+  })
+  assert({
+    given: 'the default scopes',
     should: 'include Drive and the email identity scope',
     expected: true,
     actual:

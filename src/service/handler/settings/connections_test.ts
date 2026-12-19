@@ -14,12 +14,31 @@ import { createLogin, createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import type { SecretEntry } from '#lib/secrets/types.ts'
 import { assert, test } from '#test'
-import { type ConnectionsData, type ConnectionsHost, createConnectionsRoutes, type SlackStatus } from './connections.ts'
+import {
+  type ConnectionsData,
+  type ConnectionsHost,
+  createConnectionsRoutes,
+  grantsOf,
+  type SlackStatus,
+} from './connections.ts'
 
 const GMAIL = 'https://www.googleapis.com/auth/gmail.modify'
 const CALENDAR = 'https://www.googleapis.com/auth/calendar.readonly'
 const DRIVE = 'https://www.googleapis.com/auth/drive'
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+test('Apps Script access requires both read permissions', () => {
+  const projects = 'https://www.googleapis.com/auth/script.projects.readonly'
+  const deployments = 'https://www.googleapis.com/auth/script.deployments.readonly'
+  assert({
+    given: 'only project access, only deployment access, or both permissions',
+    should: 'offer reconnection until the full read grant is present',
+    actual: [[projects], [deployments], [projects, deployments]].map((scopes) =>
+      grantsOf({ scopes, refreshToken: 'rt' }),
+    ),
+    expected: [[], [], ['Apps Script']],
+  })
+})
 
 /** Stored values — none may ever appear whole in an answer. */
 const VALUES = {
@@ -201,7 +220,7 @@ test('connections redacts every stored secret, hides managed grants from keychai
       true,
       200,
       true,
-      [{ email: 'jane@example.com', grants: ['Mail', 'Calendar', 'Drive'], missing: ['Docs'] }],
+      [{ email: 'jane@example.com', grants: ['Mail', 'Calendar', 'Drive'], missing: ['Docs', 'Apps Script'] }],
       [
         { category: 'cerebras', name: 'main', type: 'secret', label: 'Cerebras API key', sub: '', tail: '4f2a' },
         {
@@ -632,7 +651,7 @@ test('Google setup routes track running setup lifecycle and report missing grant
       account: {
         email: 'jane@example.com',
         grants: ['Calendar', 'Drive', 'Docs'],
-        missing: ['Mail'],
+        missing: ['Mail', 'Apps Script'],
         setup: { projectId: 'sky-471915', at: '2026-09-22T09:03:00.000Z' },
       },
     },

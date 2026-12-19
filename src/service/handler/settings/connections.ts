@@ -34,6 +34,7 @@ import {
   saveOAuthClient,
   type StoredTokens,
 } from '#lib/google/mod.ts'
+import { SCRIPT_READ_SCOPES } from '#lib/google/oauth.ts'
 import type { MacMessagesStatus } from '#lib/macMessages/mod.ts'
 import type { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
 import { NOTION_GRANT_ENTRY, NOTION_SECRETS_CATEGORY } from '#lib/notion/secrets.ts'
@@ -55,9 +56,9 @@ export interface GoogleAccountRow {
   email: string
   sending?: boolean
   trash?: boolean
-  /** What the grant covers: Mail, Calendar, Drive, Docs */
+  /** Which Google features the account has authorized. */
   grants: string[]
-  /** What it should cover but does not — a box left unticked */
+  /** Includes new scopes introduced after the account was connected. */
   missing: string[]
   /** Set when Sky made the Google Cloud side itself: which project, and when */
   setup?: { projectId: string; at: string }
@@ -308,18 +309,20 @@ export const KEY_ENTRY_NAME = 'main'
 // ── Presence, never values ──────────────────────────────────────────
 
 /** A scope's plain word; scopes that mean nothing to a person are left out. */
-const GRANTS: ReadonlyArray<[match: string | RegExp, label: string]> = [
+const GRANTS: ReadonlyArray<[match: string | RegExp | string[], label: string]> = [
   ['/auth/gmail', 'Mail'],
   ['/auth/calendar', 'Calendar'],
   ['/auth/drive', 'Drive'],
   [/\/auth\/(documents|spreadsheets|presentations)/, 'Docs'],
+  [SCRIPT_READ_SCOPES, 'Apps Script'],
 ]
 
 export function grantsOf(tokens: StoredTokens | null): string[] {
   if (!tokens) return []
-  return GRANTS.filter(([match]) =>
-    tokens.scopes.some((scope) => (typeof match === 'string' ? scope.includes(match) : match.test(scope))),
-  ).map(([, label]) => label)
+  return GRANTS.filter(([match]) => {
+    if (Array.isArray(match)) return match.every((scope) => tokens.scopes.includes(scope))
+    return tokens.scopes.some((scope) => (typeof match === 'string' ? scope.includes(match) : match.test(scope)))
+  }).map(([, label]) => label)
 }
 
 /** Shorter than this, four characters would give a secret away. */

@@ -71,7 +71,7 @@ const TERMS_NOTE = [
 export default class GoogleAuthTask extends Command {
   static override description: CommandDescription = {
     name: 'google:auth',
-    description: 'Connect a Google account for Mail, Calendar, Drive and Docs.',
+    description: 'Connect a Google account for Mail, Calendar, Drive, Docs and read-only Apps Script reviews.',
     descriptionLong: [
       'Runs the OAuth installed-app flow (loopback + PKCE). With no client',
       'stored, Sky sets up the Google Cloud side in a browser window first —',

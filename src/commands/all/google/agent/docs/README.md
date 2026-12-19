@@ -67,7 +67,7 @@ The full tool registry stays local for execution, but the SDK's `activeTools`
 filters what reaches the model. Every tool declares its owning format or
 shared status, so adding one cannot silently enlarge every request. The
 common `agent.prompt.md` is joined only with selected `docs.prompt.md`,
-`slides.prompt.md` and `sheets.prompt.md`; slide design tokens accompany Slides
+`slides.prompt.md`, `sheets.prompt.md` and `script.prompt.md`. Slide design tokens accompany Slides
 only. These files use the normal prompt library and its notebook overrides.
 Format-specific instructions belong in their format's prompt.
 
@@ -156,6 +156,20 @@ The cursor counts every requested position, including blanks omitted from the re
 Cell references identify direct A1 operands. The agent follows them and verifies which branches apply.
 Local XLSX results are cached at export time. The reader checks the worksheet XML because SheetJS can
 supply a zero when the file contains a formula without a saved result.
+
+### Apps Script revisions
+
+An `/exec` URL runs code and identifies a deployment.
+The Apps Script API needs both the deployment ID and the project ID to identify the published version.
+Without an explicit project, Sky checks deployment metadata for up to 20 recent standalone Drive projects.
+Bound projects require their editor link or Script ID. A Sheet ID cannot stand in for it.
+Google's Apps Script API must be enabled in the Cloud project and in the user's Apps Script settings.
+Existing connections need a new grant for the two read-only script scopes.
+
+The agent pins reads to the verified numbered version and labels a separate editor HEAD snapshot for comparison.
+Falling back to HEAD could attribute an unpublished change to the running app.
+The mission caches source in memory and sends requested excerpts to its model with common credentials masked.
+Masking is best effort. The parser inspects syntax without executing project code.
 
 ## Document verification
 

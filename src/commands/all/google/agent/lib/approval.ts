@@ -1,3 +1,4 @@
+import { parseScriptLink, SCRIPT_MIME } from '#lib/google/appsScript.ts'
 import { AccountResolutionError, DRIVE_FOLDER_MIME, resolveFileRef, type ParsedGoogleUrl } from '#lib/google/mod.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { getReadTarget } from '../../lib/readWorkspaceFile.ts'
@@ -16,7 +17,7 @@ import { findOwningGoogleClient, newItemAccountEmail } from '../../lib/resolveCl
  * other.
  */
 export function missionNeedsApproval(input: Record<string, unknown>): boolean {
-  return typeof input.file === 'string' && input.readOnly !== true
+  return typeof input.file === 'string' && input.readOnly !== true && !parseScriptLink(input.file)
 }
 
 /** The stable key a targeted mission's approval scopes to — its file id. */
@@ -44,6 +45,9 @@ export async function resolveMissionTarget(options: {
     throw new AccountResolutionError(
       `"${found.value.name}" is a folder. Use --read-only to inspect it or target the individual file to edit.`,
     )
+  }
+  if (found.value.mimeType === SCRIPT_MIME && !readOnly) {
+    throw new AccountResolutionError(`"${found.value.name}" is an Apps Script project. Use --read-only to inspect it.`)
   }
   return found
 }

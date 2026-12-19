@@ -5,6 +5,7 @@
  */
 
 import { paginateRead, type ReadPage } from '#commands/lib/chat/readPage.ts'
+import { SCRIPT_MIME } from '#lib/google/appsScript.ts'
 import { docSnapshots } from '#lib/google/docSnapshots.ts'
 import type { DocSnapshot, DocSnapshotStore } from '#lib/google/docSnapshots.ts'
 import {
@@ -145,11 +146,17 @@ export async function readWorkspaceFile(
   options: {
     snapshots?: DocSnapshotStore
     forEditing?: boolean
+    allowConversion?: boolean
     /** Report the conversion immediately, even if the subsequent read fails. */
     onConverted?: (source: DriveFile, twin: DriveFile, created: boolean) => void
   } = {},
 ): Promise<WorkspaceReadOutcome> {
   const source = await getReadTarget(client, request)
+  if (source.mimeType === SCRIPT_MIME)
+    return {
+      ok: false,
+      message: `Use google_agent in read-only mode with scriptId ${source.id} to inspect this Apps Script project with get_script_outline.`,
+    }
   if (source.mimeType === DRIVE_FOLDER_MIME) return readFolder(client, source, request)
   if (request.pageToken) {
     return { ok: false, message: 'Use pageToken only with a Drive folder or with --comments for a file discussion.' }
@@ -160,6 +167,12 @@ export async function readWorkspaceFile(
   let twinCreated = false
   let supersededTwin: DriveFile | undefined
   if (!kind) {
+    if (options.allowConversion === false && conversionTarget(source.mimeType))
+      return {
+        ok: false,
+        message:
+          'This Apps Script review cannot create a converted Drive file. Supply a native Google file for comparison.',
+      }
     if (!conversionTarget(source.mimeType)) {
       return {
         ok: false,

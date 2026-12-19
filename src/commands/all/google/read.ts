@@ -9,6 +9,7 @@
 import { AIChatTool } from '#commands/lib/AIChatTool.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { parseScriptLink } from '#lib/google/appsScript.ts'
 import {
   AccountResolutionError,
   DRIVE_FOLDER_MIME,
@@ -112,6 +113,7 @@ export default class GoogleReadTask extends Command {
     name: 'google:read',
     description:
       'List a Google Drive folder or read a Doc (markdown), Sheet (csv, first tab) or Slides (text) by URL or id. ' +
+      'For spreadsheet audits, formulas, precise amounts or other tabs, use google_agent with readOnly=true. ' +
       'A folder lists direct children. Follow next.pageToken on the same target and account, then read relevant files and subfolders by URL or id. ' +
       'For comments, feedback or replies, set comments=true. This reads open and resolved threads on the exact Drive file, ' +
       'including reply text, authors, timestamps and resolve/reopen actions. Repeat with the same target, account, comments=true ' +
@@ -138,6 +140,10 @@ export default class GoogleReadTask extends Command {
     if (!args.target) {
       return CommandResult.fail('Provide a Google Drive file or folder URL or id')
     }
+    if (parseScriptLink(args.target))
+      return CommandResult.fail(
+        'Inspect Apps Script with google_agent using this link as file and readOnly=true. Supply scriptId for a bound web app. Never open /exec to read the source.',
+      )
     const parsed = resolveFileRef(args.target)
     if (!parsed) {
       return CommandResult.fail(`Provide a Google Drive file or folder URL or id. Could not recognize ${args.target}`)

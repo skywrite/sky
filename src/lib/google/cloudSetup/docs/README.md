@@ -1,14 +1,12 @@
 ---
 created: 2026-09-22
-updated: 2026-09-22
+updated: 2026-12-19
 ---
 
 # Google Cloud setup — Sky does the console
 
-Connecting a Google account used to start with ten minutes in the Google
-Cloud console: a project, six APIs, a consent screen, a publish, an OAuth
-client, and a client ID and secret pasted into Sky. `lib/google/cloudSetup/`
-does that part for the person. What they do is sign in and tick the boxes.
+Sky sets up the Cloud project, enables the APIs, publishes the consent screen and creates an OAuth client.
+The person signs in and chooses which permissions to grant.
 
 Google has no API for creating an OAuth client — the console is the only
 way — so Sky drives the console in a real browser window. The window is the
@@ -29,8 +27,8 @@ profile) and walks:
 2. **Project** — `console.cloud.google.com/projectcreate`, named "Sky
    Notebook" (`APP_NAME`; the console wants 4 to 30 characters). The id is
    read off the form and off the URL the console lands on.
-3. **APIs** — one page switches on all six (`flows/enableapi?apiid=…`);
-   the list is `GOOGLE_APIS` in `../setup.ts`, kept beside `GOOGLE_SCOPES`.
+3. **APIs** — one page switches on the required APIs (`flows/enableapi?apiid=…`).
+   The list is `GOOGLE_APIS` in `../setup.ts`, kept beside `GOOGLE_SCOPES`.
 4. **Branding** — Google Auth Platform's "Get started" wizard: app name
    "Sky Notebook", the account as support and contact email, audience
    External, the User Data Policy box (agreed to on the start screen too).

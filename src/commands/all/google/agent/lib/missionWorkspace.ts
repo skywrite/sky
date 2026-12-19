@@ -5,6 +5,7 @@ import type { WorkspaceKind } from '#lib/google/drive.ts'
 import { cachedInstructions, cacheTailStep } from '#shared/ai/promptCache.ts'
 import type { createAgentTools } from './tools.ts'
 
+export type MissionFormat = WorkspaceKind | 'script'
 type AgentTools = ReturnType<typeof createAgentTools>
 
 // Every new tool must declare its workspace so it cannot silently enter every payload.
@@ -37,11 +38,15 @@ const TOOL_WORKSPACES = {
   set_values: 'sheet',
   get_values: 'sheet',
   inspect_cells: 'sheet',
+  get_script_outline: 'script',
+  read_script: 'script',
+  list_deployments: 'script',
+  inspect_script_dependencies: 'script',
   batch_update_spreadsheet: 'sheet',
   get_spreadsheet_outline: 'sheet',
   restyle_doc: 'doc',
   get_doc_outline: 'doc',
-} satisfies Record<keyof AgentTools, WorkspaceKind | 'shared'>
+} satisfies Record<keyof AgentTools, MissionFormat | 'shared'>
 
 // Every tool also declares whether it only reads, so a new one cannot slip into a read-only mission.
 const TOOL_ONLY_READS = {
@@ -73,6 +78,10 @@ const TOOL_ONLY_READS = {
   set_values: false,
   get_values: true,
   inspect_cells: true,
+  get_script_outline: true,
+  read_script: true,
+  list_deployments: true,
+  inspect_script_dependencies: true,
   batch_update_spreadsheet: false,
   get_spreadsheet_outline: true,
   restyle_doc: false,
@@ -82,16 +91,22 @@ const TOOL_ONLY_READS = {
 const READ_ONLY_NOTE =
   '# This mission only reads\n\nTools that create, change, comment on, share or delete files are not available. Read what the mission asks for and report it in your final answer.'
 
-const WORKSPACES: WorkspaceKind[] = ['doc', 'slides', 'sheet']
-const WORKSPACE_NAMES: Record<WorkspaceKind, string> = { doc: 'Docs', slides: 'Slides', sheet: 'Sheets' }
-const FORMAT_WORDS: Record<WorkspaceKind, RegExp> = {
+const WORKSPACES: MissionFormat[] = ['doc', 'slides', 'sheet', 'script']
+const WORKSPACE_NAMES: Record<MissionFormat, string> = {
+  doc: 'Docs',
+  slides: 'Slides',
+  sheet: 'Sheets',
+  script: 'Apps Script',
+}
+const FORMAT_WORDS: Record<MissionFormat, RegExp> = {
   doc: /\b(?:docs?|documents?|docx)\b/i,
   slides: /\b(?:slides?|presentations?|decks?|pptx|powerpoint)\b/i,
+  script: /\b(?:apps? scripts?|script\.google\.com)\b/i,
   sheet: /\b(?:sheets?|spreadsheets?|workbooks?|xlsx|csv)\b/i,
 }
 
 /** Infer the opening request, not format names mentioned inside the supplied brief. */
-export function missionWorkspaces(mission: string, targetKind?: WorkspaceKind): WorkspaceKind[] {
+export function missionWorkspaces(mission: string, targetKind?: MissionFormat): MissionFormat[] {
   let request = mission
     .trim()
     .split(/\r?\n|[.!?](?:\s|$)|\b(?:content|brief|body|data|source text)\s*:/i)[0]!
@@ -106,6 +121,7 @@ export function missionWorkspaces(mission: string, targetKind?: WorkspaceKind): 
     /\b(?:about|covering|explaining|titled|named|called|for|from|using|without|based on)\b|,\s*not\b/i,
   )[0]!
   const formats = WORKSPACES.filter((kind) => FORMAT_WORDS[kind].test(request))
+  if (targetKind === 'script' && !formats.includes('script')) formats.push('script')
   // A named output can differ from the target's format. Shared reads suffice
   // for its source; additional editing tools can be loaded when actually needed.
   return formats.length ? formats : targetKind ? [targetKind] : []
@@ -113,17 +129,18 @@ export function missionWorkspaces(mission: string, targetKind?: WorkspaceKind): 
 
 export async function createMissionWorkspace(deps: {
   tools: AgentTools
-  initial: WorkspaceKind[]
+  initial: MissionFormat[]
   commonPrompt: string
-  loadPrompt: (kind: WorkspaceKind) => Promise<string>
+  loadPrompt: (kind: MissionFormat) => Promise<string>
   log: (line: string) => void
   /** Offer only the tools that read: the mission changes nothing */
   readOnly?: boolean
 }) {
   // A read-only mission is never offered a tool that changes a file, and one it names anyway refuses.
-  const offered = (name: keyof AgentTools) => !deps.readOnly || TOOL_ONLY_READS[name]
-  const loaded = new Map<WorkspaceKind, string>()
-  const enable = async (formats: WorkspaceKind[]) => {
+  const readOnly = deps.readOnly || deps.initial.includes('script')
+  const offered = (name: keyof AgentTools) => !readOnly || TOOL_ONLY_READS[name]
+  const loaded = new Map<MissionFormat, string>()
+  const enable = async (formats: MissionFormat[]) => {
     const added = [...new Set(formats)].filter((kind) => !loaded.has(kind))
     // Load all requested prompts before changing the toolset; a failed read leaves it intact.
     const prompts = await Promise.all(added.map((kind) => deps.loadPrompt(kind)))
@@ -156,17 +173,19 @@ export async function createMissionWorkspace(deps: {
     ...workspaceTools,
     load_workspace_tools: {
       description:
-        'Load Docs, Slides, or Sheets editing tools and instructions when the mission requires a format that is not enabled. Takes effect on the next step. Shared Drive reads work across formats already. Load only formats needed for the actual mission, never just in case. Native charts in Slides require Sheets; ordinary text, numbers, tables, and diagrams do not.',
-      inputSchema: jsonSchema<{ formats: WorkspaceKind[] }>({
+        'Load Docs, Slides, Sheets, or read-only Apps Script tools and instructions when the mission requires a format that is not enabled. Takes effect on the next step. Shared Drive reads work across formats already. Load only formats needed for the actual mission, never just in case. Native charts in Slides require Sheets; ordinary text, numbers, tables, and diagrams do not.',
+      inputSchema: jsonSchema<{ formats: MissionFormat[] }>({
         type: 'object',
         properties: {
           formats: { type: 'array', items: { type: 'string', enum: WORKSPACES }, minItems: 1, uniqueItems: true },
         },
         required: ['formats'],
       }),
-      execute: async ({ formats }: { formats: WorkspaceKind[] }) => {
+      execute: async ({ formats }: { formats: MissionFormat[] }) => {
         if (!Array.isArray(formats) || !formats.length || formats.some((kind) => !WORKSPACES.includes(kind)))
-          return 'Error: formats must be a nonempty list of doc, slides, or sheet.'
+          return 'Error: formats must be a nonempty list of doc, slides, sheet or script.'
+        if (!readOnly && formats.includes('script'))
+          return 'Error: inspect Apps Script in a separate read-only mission.'
         try {
           const added = await enable(formats)
           if (added.length) deps.log(`Loaded ${added.map((kind) => WORKSPACE_NAMES[kind]).join(' and ')} tools`)
@@ -189,7 +208,7 @@ export async function createMissionWorkspace(deps: {
     const messages = cachedInstructions([
       deps.commonPrompt,
       ...loaded.values(),
-      `# Enabled Workspace formats\n\n${loaded.size ? [...loaded.keys()].map((kind) => WORKSPACE_NAMES[kind]).join(', ') : 'Shared Drive tools only'}. If this mission needs another format, call load_workspace_tools before using its editing tools.${deps.readOnly ? `\n\n${READ_ONLY_NOTE}` : ''}`,
+      `# Enabled Workspace formats\n\n${loaded.size ? [...loaded.keys()].map((kind) => WORKSPACE_NAMES[kind]).join(', ') : 'Shared Drive tools only'}. If this mission needs another format, call load_workspace_tools before using its editing tools.${readOnly ? `\n\n${READ_ONLY_NOTE}` : ''}`,
     ])
     // Anthropic permits four breakpoints total. Cache the common prefix and
     // assembled instructions, leaving room for the moving history breakpoint.

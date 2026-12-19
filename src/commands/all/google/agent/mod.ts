@@ -10,6 +10,14 @@ import type CommandContext from '#commands/lib/core/CommandContext.ts'
 import type { OutputHandler } from '#commands/lib/output/OutputHandler.ts'
 import { ArgOrFlag, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import {
+  parseScriptLink,
+  resolveScriptTarget,
+  SCRIPT_MIME,
+  scriptError,
+  scriptProjectId,
+  type ScriptTarget,
+} from '#lib/google/appsScript.ts'
 import { retainGoogleBrowser } from '#lib/google/browserSession.ts'
 import { DocSnapshotStore } from '#lib/google/docSnapshots.ts'
 import {
@@ -32,7 +40,7 @@ import { readPromptFile } from '#shared/prompts/load.ts'
 import { thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
 import { timingSummary } from '#shared/timing/summary.ts'
 import { effectiveEffort, effortLabel, type Effort, validateEffort } from '#universal/ai/effort.ts'
-import { accountSwitchNote, resolveGoogleClientForNew } from '../lib/resolveClient.ts'
+import { accountSwitchNote, findOwningGoogleClient, resolveGoogleClientForNew } from '../lib/resolveClient.ts'
 import { missionAccount, missionApprovalKey, missionNeedsApproval, resolveMissionTarget } from './lib/approval.ts'
 import { withReadTarget, writeMissionRecords } from './lib/artifact.ts'
 import { preserveDocumentCopies } from './lib/documentCopies.ts'
@@ -68,7 +76,11 @@ const params = {
     short: 'm',
     required: true,
   }),
-  file: Flag.string('Target an existing document or a read-only Drive folder by URL or id', { short: 'f' }),
+  file: Flag.string('Target a Google file, Drive folder, Apps Script editor or web app /exec link', { short: 'f' }),
+  scriptId: Flag.string(
+    'Apps Script project ID or editor URL, especially for a bound script or to match an /exec deployment',
+    { long: 'script-id' },
+  ),
   import: Flag.string(
     'Local document (.pdf, .docx, .md, .txt) uploaded converted to a Google Doc — the new Doc becomes the mission target',
   ),
@@ -126,7 +138,7 @@ export default class GoogleAgentTask extends Command {
   static override description: CommandDescription = {
     name: 'google:agent',
     description:
-      'Review, create or modify Google Docs, Slides and Sheets from a self-contained mission. Set `readOnly` for reviews without edits, including visual reviews and spreadsheet audits across hidden tabs, formulas, precise values and dependencies. These run without asking. Use google_read with comments=true for discussions. Existing files use the connected account with access. New files use the work account unless `account` names another. Results identify the account.',
+      'Review, create or modify Google Docs, Slides and Sheets from a self-contained mission. Set `readOnly` for reviews without edits, including visual reviews and spreadsheet audits across hidden tabs, formulas, precise values and dependencies. Inspect Google Apps Script source, calculations and deployments read-only with `file` set to its editor or /exec URL and `scriptId` when known. This never runs the script. Reviews run without asking. Use google_read with comments=true for discussions. Existing files use the connected account with access. New files use the work account unless `account` names another. Results identify the account.',
     descriptionLong: [
       'Runs a focused sub-agent that executes one Google Workspace mission end',
       'to end: find/read files, import local documents (PDF, docx) as Docs,',
@@ -147,6 +159,7 @@ export default class GoogleAgentTask extends Command {
       'sky google:agent "Review this contract; leave anchored comments on risky clauses" --import ~/deals/atlas-msa.pdf',
       'sky google:agent "Suggest edits fixing passive voice" -f <doc-url>',
       'sky google:agent "List every tab with its full contents" -f <sheet-url> --read-only',
+      'sky google:agent "Audit this deployed Apps Script against the sheet" -f <web-app-url> --script-id <editor-url> --read-only',
       'sky google:agent "..." -a work',
     ],
     params,
@@ -216,28 +229,67 @@ export default class GoogleAgentTask extends Command {
       return CommandResult.fail('Provide a mission, e.g. sky google:agent "Create a doc titled X with ..."')
     }
 
-    if (file && importPath) {
+    if ((file || args.scriptId) && importPath) {
       return CommandResult.fail('Pass either --file (existing Google file) or --import (local document), not both.')
     }
 
     let target: ParsedGoogleUrl | null = null
     let targetFile: DriveFile | undefined
-    if (file) {
+    let scriptTarget: ScriptTarget | undefined
+    const scriptLink = file ? parseScriptLink(file) : undefined
+    if (file && !scriptLink && file !== args.scriptId) {
       target = resolveFileRef(file)
+      if (!target && /^https:\/\/script\.google\.com\//i.test(file)) {
+        return CommandResult.fail(
+          'Use the Apps Script editor link or a published /exec deployment URL. A /dev test link cannot verify the published source.',
+        )
+      }
       if (!target) return CommandResult.fail(`--file is not a Google file URL or id: ${file}`)
     }
 
     let client
     let accountNote: string | undefined
     try {
+      const scriptId = args.scriptId ? scriptProjectId(args.scriptId) : scriptLink?.scriptId
+      if (scriptLink?.scriptId && scriptLink.scriptId !== scriptId)
+        return CommandResult.fail('The Apps Script editor link and --script-id name different projects.')
       if (target) {
         // Preflight the target before spinning up the agent. Drive answers 404
         // both for "gone" and "wrong account", so the mission runs as whichever
         // connected account can open the file.
-        const found = await resolveMissionTarget({ secrets, requested: account, target, readOnly: args.readOnly })
+        const found = await resolveMissionTarget({
+          secrets,
+          requested: account,
+          target,
+          readOnly: args.readOnly || !!scriptId,
+        })
         client = found.client
         targetFile = found.value
         accountNote = accountSwitchNote(found)
+        if (targetFile.mimeType === SCRIPT_MIME || scriptId) {
+          if (targetFile.mimeType === SCRIPT_MIME && scriptId && scriptId !== target.fileId)
+            return CommandResult.fail('The Drive target and --script-id name different projects.')
+          scriptTarget = await resolveScriptTarget(client, { scriptId: scriptId ?? target.fileId })
+        }
+      } else if (scriptLink || scriptId) {
+        const found = await findOwningGoogleClient({
+          secrets,
+          requested: account,
+          what: scriptLink?.deploymentId
+            ? 'The Apps Script deployment in the specified project'
+            : 'The Apps Script project',
+          attempt: (client) => resolveScriptTarget(client, { ...scriptLink, scriptId }),
+        })
+        client = found.client
+        accountNote = accountSwitchNote(found)
+        scriptTarget = found.value
+        target = { fileId: scriptTarget.scriptId }
+        targetFile = {
+          id: scriptTarget.scriptId,
+          name: scriptTarget.title,
+          mimeType: SCRIPT_MIME,
+          webViewLink: `https://script.google.com/home/projects/${scriptTarget.scriptId}/edit`,
+        }
       } else {
         // Something new is made in the work account unless one is named.
         client = await resolveGoogleClientForNew({
@@ -248,6 +300,8 @@ export default class GoogleAgentTask extends Command {
       }
     } catch (err) {
       if (err instanceof AccountResolutionError) return CommandResult.fail(err.message)
+      if (scriptLink || args.scriptId || targetFile?.mimeType === SCRIPT_MIME)
+        return CommandResult.fail(scriptError(err))
       throw err
     }
 
@@ -256,7 +310,7 @@ export default class GoogleAgentTask extends Command {
     const openedUrls = new Set<string>()
     const sheetReview = args.readOnly && targetFile && workspaceKind(targetFile.mimeType) === 'sheet'
     const openInBrowser = (url: string | undefined) => {
-      if (!url || sheetReview || args.noOpen || openedUrls.has(url) || openedUrls.size >= 3) return
+      if (!url || scriptTarget || sheetReview || args.noOpen || openedUrls.has(url) || openedUrls.size >= 3) return
       openedUrls.add(url)
       open(url).catch(() => undefined)
     }
@@ -351,6 +405,9 @@ export default class GoogleAgentTask extends Command {
         ? `Linked Sheets tab: sheetId ${target.sheetId}. Match it in get_spreadsheet_outline.`
         : undefined,
       target?.sheetRange ? `Linked Sheets selection: ${target.sheetRange}` : undefined,
+      scriptTarget
+        ? `Apps Script project ${scriptTarget.scriptId} — ${scriptTarget.deployed ? `matched deployment ${scriptTarget.deployed.deploymentId}, version ${scriptTarget.deployed.versionNumber}` : 'editor HEAD, deployment unverified'}.${scriptTarget.parentId ? ` Container ID: ${scriptTarget.parentId}.` : ''}`
+        : undefined,
       missionData ? `Supplied data (preserve these values exactly):\n\n${missionData.trim()}` : undefined,
       imagePaths.length > 0
         ? `Images available on disk (stage with upload_image using these exact paths):\n${imagePaths.join('\n')}`
@@ -377,6 +434,7 @@ export default class GoogleAgentTask extends Command {
       const tools = createAgentTools({
         client,
         target: target ?? undefined,
+        scriptTarget,
         snapshots,
         log,
         state,
@@ -385,17 +443,26 @@ export default class GoogleAgentTask extends Command {
         deckCritiquePrompt,
         docCritiquePrompt,
       })
-      const workspacePrompts = { doc: 'docs.prompt.md', slides: 'slides.prompt.md', sheet: 'sheets.prompt.md' }
+      const workspacePrompts = {
+        doc: 'docs.prompt.md',
+        slides: 'slides.prompt.md',
+        sheet: 'sheets.prompt.md',
+        script: 'script.prompt.md',
+      }
       const workspace = await createMissionWorkspace({
         tools,
         initial: missionWorkspaces(
           mission,
-          targetFile ? (workspaceKind(targetFile.mimeType) ?? conversionTarget(targetFile.mimeType)) : undefined,
+          scriptTarget
+            ? 'script'
+            : targetFile
+              ? (workspaceKind(targetFile.mimeType) ?? conversionTarget(targetFile.mimeType))
+              : undefined,
         ),
         commonPrompt: systemPrompt,
         loadPrompt: (kind) => readPromptFile(path.join(promptDir, workspacePrompts[kind])),
         log,
-        readOnly: args.readOnly,
+        readOnly: args.readOnly || !!scriptTarget,
       })
       log(
         `Workspace tools: ${workspace.formats.join(', ') || 'shared Drive'} · ${workspace.activeTools().length} enabled`,

@@ -28,7 +28,7 @@ interface GoogleAccountRow {
   sending?: boolean
   trash?: boolean
   grants: string[]
-  /** What it should cover but does not — a box left unticked */
+  /** Includes permissions added since the account was connected. */
   missing: string[]
   /** Set when Sky made the Google Cloud side itself */
   setup?: { projectId: string; at: string }
@@ -596,7 +596,7 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
       <NotionRow navigate={navigate} />
       <ExtensionConnectionRows navigate={navigate} />
       {google.accounts.length === 0 && (
-        <Row label="Google" sub="Mail, Calendar, Drive and Docs. Sign in, tick the boxes — Sky sets up the rest." last>
+        <Row label="Google" sub="Mail, Calendar, Drive, Docs and read-only Apps Script reviews." last>
           <span className="sky-set-off">Not connected</span>
           <Button size="compact-sm" variant="primary" onClick={toGoogle}>
             Connect
@@ -621,7 +621,7 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
                 )}
                 {account.missing.length > 0 && (
                   <span className="sky-set-line sky-set-warn">
-                    {account.missing.join(' and ')} not ticked — connect again.
+                    Connect again to grant access to {account.missing.join(' and ')}.
                   </span>
                 )}
               </>

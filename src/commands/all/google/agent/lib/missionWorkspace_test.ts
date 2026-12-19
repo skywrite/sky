@@ -3,18 +3,18 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { isStepCount, streamText } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { GoogleClient } from '#lib/google/client.ts'
-import type { WorkspaceKind } from '#lib/google/drive.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { assert, test } from '#test'
+import type { MissionFormat } from './missionWorkspace.ts'
 import { createMissionWorkspace, missionWorkspaces } from './missionWorkspace.ts'
 import { createAgentTools, createMissionState } from './tools.ts'
 
-const PROMPT_FILES = { doc: 'docs', slides: 'slides', sheet: 'sheets' }
+const PROMPT_FILES = { doc: 'docs', slides: 'slides', sheet: 'sheets', script: 'script' }
 const prompt = (name: string) => readFile(new URL(`../prompts/${name}.prompt.md`, import.meta.url), 'utf8')
 
 async function workspace(
-  initial: WorkspaceKind[],
-  loadPrompt = (kind: WorkspaceKind) => prompt(PROMPT_FILES[kind]),
+  initial: MissionFormat[],
+  loadPrompt = (kind: MissionFormat) => prompt(PROMPT_FILES[kind]),
   readOnly = false,
 ) {
   const client = new GoogleClient({
@@ -111,7 +111,7 @@ test('the opening request and real target select the initial workspaces', () => 
   })
 })
 
-for (const kind of ['doc', 'slides', 'sheet'] as const) {
+for (const kind of ['doc', 'slides', 'sheet', 'script'] as const) {
   test(`${kind} missions send only their workspace tools and instructions to the model`, async () => {
     const selected = await workspace([kind])
     const fake = model()
@@ -139,6 +139,10 @@ for (const kind of ['doc', 'slides', 'sheet'] as const) {
         slides: names.has('create_presentation'),
         sheet: names.has('create_spreadsheet'),
         inspect: names.has('inspect_cells'),
+        script: ['get_script_outline', 'read_script', 'list_deployments', 'inspect_script_dependencies'].every((name) =>
+          names.has(name),
+        ),
+        scriptInstructions: instructions.includes('# Google Apps Script'),
         shared: names.has('find_files') && names.has('read_file') && names.has('load_workspace_tools'),
         docInstructions: instructions.includes('## Styling Docs with batch_update_doc'),
         slideInstructions: instructions.includes('## Building Slides'),
@@ -153,6 +157,8 @@ for (const kind of ['doc', 'slides', 'sheet'] as const) {
         slides: kind === 'slides',
         sheet: kind === 'sheet',
         inspect: kind === 'sheet',
+        script: kind === 'script',
+        scriptInstructions: kind === 'script',
         shared: true,
         docInstructions: kind === 'doc',
         slideInstructions: kind === 'slides',
@@ -165,7 +171,7 @@ for (const kind of ['doc', 'slides', 'sheet'] as const) {
 }
 
 test('loading another workspace adds its tools and prompt on the next model step', async () => {
-  const reads: WorkspaceKind[] = []
+  const reads: MissionFormat[] = []
   const selected = await workspace(['slides'], async (kind) => {
     reads.push(kind)
     return prompt(PROMPT_FILES[kind])
@@ -214,7 +220,7 @@ test('loading another workspace adds its tools and prompt on the next model step
 })
 
 test('ambiguous missions begin with shared tools and can choose a workspace', async () => {
-  const reads: WorkspaceKind[] = []
+  const reads: MissionFormat[] = []
   const selected = await workspace([], async (kind) => {
     reads.push(kind)
     return 'Customized Atlas workspace instructions.'
@@ -282,6 +288,26 @@ test('a read-only mission is offered only the tools that read', async () => {
       told: selected.instructions().some((message) => String(message.content).includes('# This mission only reads')),
     },
     expected: { reads: true, changes: [], refused: true, told: true },
+  })
+})
+
+test('Apps Script targets keep source and Sheets comparisons read-only', async () => {
+  const selected = await workspace(missionWorkspaces('Trace the spreadsheet totals', 'script'))
+  const active = selected.activeTools()
+  const writable = await workspace(['sheet'])
+  const refused = await writable.tools.load_workspace_tools.execute({ formats: ['script'] })
+  assert({
+    given: 'a script target referencing Sheets and a separate editable Sheet mission',
+    should: 'offer comparison reads without edits, and keep source out of a writable session',
+    actual: [
+      missionWorkspaces('Inspect this Apps Script'),
+      active.includes('get_script_outline'),
+      active.includes('inspect_cells'),
+      active.includes('set_values'),
+      active.includes('share_file'),
+      String(refused).includes('read-only'),
+    ],
+    expected: [['script'], true, true, false, false, true],
   })
 })
 

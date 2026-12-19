@@ -360,7 +360,7 @@ function AccountsBlock({
     <div className="sky-set-google">
       <Block head="Google account">
         {!connected && !running && !starting && (
-          <Row label="Google" sub="Mail, Calendar, Drive and Docs." last>
+          <Row label="Google" sub="Mail, Calendar, Drive, Docs and read-only Apps Script reviews." last>
             <span className="sky-set-off">Not connected</span>
           </Row>
         )}
@@ -381,8 +381,24 @@ function AccountsBlock({
                   )}
                   {account.missing.length > 0 && (
                     <span className="sky-set-line sky-set-warn">
-                      {account.missing.join(' and ')} {account.missing.length === 1 ? "wasn't" : "weren't"} ticked.
-                      Connect again and tick every box.
+                      Connect again to grant access to {account.missing.join(' and ')}.
+                    </span>
+                  )}
+                  {account.missing.includes('Apps Script') && (
+                    <span className="sky-set-line">
+                      To review scripts, enable the Apps Script API in your{' '}
+                      <a
+                        href={`https://console.cloud.google.com/apis/library/script.googleapis.com${account.setup ? '?project=' + encodeURIComponent(account.setup.projectId) : ''}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Cloud project
+                      </a>{' '}
+                      and{' '}
+                      <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">
+                        Apps Script settings
+                      </a>
+                      .
                     </span>
                   )}
                   {account.setup && (
@@ -676,7 +692,7 @@ export function GoogleMain({
   return (
     <ConnectionPage
       name="Google"
-      gives="Mail, Calendar, Drive and Docs: Sky reads what arrives, keeps your meetings in the day, and works in your documents."
+      gives="Sky reads mail, tracks meetings, works in Drive and Docs, and can inspect Apps Script code and deployments without running them."
       navigate={navigate}
     >
       {note && (

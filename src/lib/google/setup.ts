@@ -14,6 +14,7 @@ export const GOOGLE_APIS: ReadonlyArray<{ service: string; name: string }> = [
   { service: 'docs.googleapis.com', name: 'Google Docs API' },
   { service: 'sheets.googleapis.com', name: 'Google Sheets API' },
   { service: 'slides.googleapis.com', name: 'Google Slides API' },
+  { service: 'script.googleapis.com', name: 'Google Apps Script API' },
 ]
 
 export const GOOGLE_CONSOLE_URL = 'https://console.cloud.google.com'
@@ -60,7 +61,7 @@ export const GOOGLE_CLOUD_SETUP: readonly SetupStep[] = [
   },
   {
     key: 'apis',
-    label: 'Turning on Mail, Calendar, Drive and Docs',
+    label: 'Turning on Mail, Calendar, Drive, Docs and Apps Script',
     instruction: `Switch on the APIs Sky uses (${GOOGLE_APIS.map((api) => api.name).join(', ')}): ${enableApisUrl()}`,
   },
   {

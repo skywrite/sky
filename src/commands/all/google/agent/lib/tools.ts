@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { generateText, jsonSchema } from 'ai'
+import { findScriptProjects, SCRIPT_MIME, type ScriptTarget } from '#lib/google/appsScript.ts'
 import type { DocBatchResult } from '#lib/google/docs.ts'
 import { docSnapshots } from '#lib/google/docSnapshots.ts'
 import type { DocSnapshotStore } from '#lib/google/docSnapshots.ts'
@@ -81,6 +82,7 @@ import {
 import { suggestDocsEdit, suggestionAsListed, wrongSuggestion } from './browserSuggestions.ts'
 import { applyCreationStyle } from './createDocStyle.ts'
 import { DocumentCopies } from './documentCopies.ts'
+import { createScriptTools } from './scriptTools.ts'
 import {
   SLIDE_REVIEW_CONCURRENCY,
   inspectListProblem,
@@ -199,6 +201,7 @@ function withToolTimeouts<T extends Record<string, { execute: (...a: never[]) =>
 export function createAgentTools(deps: {
   client: GoogleClient
   target?: ParsedGoogleUrl
+  scriptTarget?: ScriptTarget
   log: (line: string) => void
   state: MissionState
   /** The mission's resolved model and options, shared by all visual reviews. */
@@ -232,6 +235,7 @@ export function createAgentTools(deps: {
         {
           snapshots,
           forEditing: true,
+          allowConversion: !deps.scriptTarget,
           onConverted: (source, twin, created) => {
             if (created) track(state, 'created', twin)
             const kind = workspaceKind(twin.mimeType)
@@ -304,25 +308,32 @@ export function createAgentTools(deps: {
   }
 
   const tools = {
+    ...createScriptTools(client, log, deps.scriptTarget),
     find_files: {
       description:
-        'Find Google Docs/Sheets/Slides — and uploaded Office/csv files (listed with their format as kind; read_file converts them to a native twin) — in Drive by name or content, most recently modified first. Omit query to list recent files.',
-      inputSchema: jsonSchema<{ query?: string; kind?: WorkspaceKind; limit?: number }>({
+        'Find Google Docs/Sheets/Slides — and uploaded Office/csv files (listed with their format as kind; read_file converts them to a native twin) — in Drive by name or content, most recently modified first. Omit query to list recent files. Set kind to script to find standalone Apps Script projects by name.',
+      inputSchema: jsonSchema<{ query?: string; kind?: WorkspaceKind | 'script'; limit?: number }>({
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Text matched against file names and content' },
-          kind: { type: 'string', enum: ['doc', 'sheet', 'slides'] },
+          kind: { type: 'string', enum: ['doc', 'sheet', 'slides', 'script'] },
           limit: { type: 'number' },
         },
       }),
-      execute: async ({ query, kind, limit }: { query?: string; kind?: WorkspaceKind; limit?: number }) => {
+      execute: async ({ query, kind, limit }: { query?: string; kind?: WorkspaceKind | 'script'; limit?: number }) => {
         try {
-          const files = await searchFiles(client, { text: query, kind, limit: limit ?? 10 })
+          const files =
+            kind === 'script'
+              ? await findScriptProjects(client, query, limit)
+              : await searchFiles(client, { text: query, kind, limit: limit ?? 10 })
           log(`Searched Drive for ${query ? `"${query}"` : 'recent files'} — ${files.length} match(es)`)
           return files.map((f) => ({
             id: f.id,
             name: f.name,
-            kind: workspaceKind(f.mimeType) ?? uploadedSpreadsheetFormat(f.mimeType) ?? f.mimeType,
+            kind:
+              f.mimeType === SCRIPT_MIME
+                ? 'script'
+                : (workspaceKind(f.mimeType) ?? uploadedSpreadsheetFormat(f.mimeType) ?? f.mimeType),
             modified: f.modifiedTime,
             url: f.webViewLink,
           }))
