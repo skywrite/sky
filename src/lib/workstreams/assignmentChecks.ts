@@ -108,7 +108,7 @@ export function assignmentChecks(options: {
       } catch {
         signal.throwIfAborted()
         throw new WorkstreamError(
-          'The independent draft check failed. Check the Balanced model in the agent’s settings and retry.',
+          'The independent draft check failed. Check the Reasoning model in the agent’s settings and retry.',
         )
       }
       const checked = verifyActionArtifact({

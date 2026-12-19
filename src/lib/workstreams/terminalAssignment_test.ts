@@ -106,6 +106,7 @@ test('The guest supervisor receives failed verification, commissions new work an
         should: 'return feedback, persist both results, check each distinct draft once and stop for owner review',
         actual: [
           result.status,
+          select.mock.calls.map(([role]) => role),
           run.mock.calls.map(([request]) => request),
           checks,
           JSON.stringify(model.doStreamCalls[2]?.prompt).includes('Rehearse on a copy first.'),
@@ -117,6 +118,7 @@ test('The guest supervisor receives failed verification, commissions new work an
         ],
         expected: [
           'completed',
+          ['reasoning'],
           [mission, followUp],
           2,
           true,

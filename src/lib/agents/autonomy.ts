@@ -297,7 +297,7 @@ async function reviewInitiative(
     } else {
       review.summary = review.pending
         ? 'Could not finish starting the assignment. Check Projects and Today in the agent’s notebook.'
-        : 'Could not check for new work. Check the agent’s Balanced model and shared model limits.'
+        : 'Could not check for new work. Check the agent’s Reasoning model and shared model limits.'
     }
     review.retryAt = new PlainDateTime(now).addHours(1).normalize().toString()
     await save()

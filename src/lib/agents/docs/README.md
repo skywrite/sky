@@ -92,7 +92,7 @@ Change access later in **Agents → Profile → Shared models**.
 
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
-The default Balanced role needs Anthropic and chat images need OpenAI on the owner’s Sky.
+The default Reasoning preset needs Anthropic and chat images need OpenAI on the owner’s Sky.
 Keep the owner’s service running while the agent uses shared models.
 
 The host initiates a private channel through SmolVM after checking the machine and its folder and port mappings.
@@ -149,7 +149,7 @@ The ordinary Automations scheduler runs `agent:heartbeat`. No open chat or prior
 New briefs default to suggesting work. **Wait for my request** skips planning and still follows up on accepted work.
 In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
-Heartbeat uses the agent’s **Balanced** model. Share any needed collections separately.
+Heartbeat uses the agent’s **Reasoning** model. Share any needed collections separately.
 **Work** shows results and links to the automation when opened on the host.
 
 Heartbeat looks for new work. **Projects** (`workstreams:scan`) advances accepted work.
@@ -201,7 +201,7 @@ Reviewing a report does not roll back changes. Migration investigations leave ap
 
 ### Supervising an assignment
 
-The guest runs one bounded `ChatEngine` turn with the Balanced preset for a pending assignment.
+The guest runs one bounded `ChatEngine` turn with its **Reasoning** model for a pending assignment.
 The project holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
@@ -219,7 +219,8 @@ Restarts recover that evidence and rejected draft feedback. A repeated objective
 If the guest stopped without a result, inspect the VM for partial changes before selecting **Retry**.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
 
-An independent assessment checks the exact draft against the brief, owner feedback and cited evidence.
+A separate call to the agent’s **Reasoning** model checks the exact draft against the brief, owner feedback
+and cited evidence.
 The executor checks quotes and source versions. The assessment is only as reliable as the supplied observations.
 A caller with an independent check can also test the proposed result and return that evidence to Sky.
 A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
@@ -250,7 +251,7 @@ Elapsed time covers the entire path. The comparison reports Sky and Pi token cou
 ## Chat and work
 
 Both installations need agent chat support.
-Chat uses the agent’s **Balanced** model. If you opted out of sharing, connect its provider in the agent’s notebook.
+Chat uses the agent’s **Reasoning** model. If you opted out of sharing, connect its provider in the agent’s notebook.
 Open the agent on the owner’s **Agents** page.
 **Chat** opens a direct conversation with that agent.
 Ask for advice, a private draft or an investigation in the agent’s VM.

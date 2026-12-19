@@ -197,8 +197,7 @@ the intention starts a short conversation with the Cerebras capture profile;
 creation remains an explicit action.
 Ongoing reviews, action assessments, and reports use the configured Astra profile (`ASTRA_PROFILE`) independently of
 intake.
-Guest and agent assignment helpers in `src/lib/workstreams/ai.ts` (`draftAssignment`, `assessAssignment`, and
-`replyToOwner`) use the `balanced` model role instead of `ASTRA_PROFILE`.
+Agent chat, Heartbeat planning, assignment supervision, drafting and verification use the guest’s `reasoning` role.
 See [supervising an assignment](../../../src/lib/agents/docs/README.md#supervising-an-assignment) for the guest's
 bounded tool loop, evidence checks and recovery.
 Timeline also shows its week ruler.

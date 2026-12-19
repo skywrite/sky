@@ -214,7 +214,7 @@ async function generateOngoingWork<T extends z.ZodType>(
   signal.throwIfAborted()
   // Leave room for reasoning as well as the visible result; preserve the user's named profile override.
   const limits = { maxRetries: 0, maxOutputTokens: 16_000 }
-  const model = useGuestModel ? aiModel('balanced', limits) : resolveProfile(getProfile(ASTRA_PROFILE), limits)
+  const model = useGuestModel ? aiModel('reasoning', limits) : resolveProfile(getProfile(ASTRA_PROFILE), limits)
   const guidance = [await instructions(purpose), capability].filter(Boolean).join('\n\n')
   // The composite review shape needs a structural provider grammar, with all bounds enforced locally.
   const schema = workstreamGenerationSchema(validator)

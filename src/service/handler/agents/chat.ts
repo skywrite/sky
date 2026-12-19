@@ -128,7 +128,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       AbortSignal.timeout(60_000),
     ).catch(() => {
       throw new AgentError(
-        'The agent could not reply. Check shared model access and limits in Profile, or connect its Balanced model in the agent’s notebook. Then resend.',
+        'The agent could not reply. Check shared model access and limits in Profile, or connect its Reasoning model in the agent’s notebook. Then resend.',
       )
     })
     const turn: AgentTurn = { requestId, text, at: now(), reply: result.reply }

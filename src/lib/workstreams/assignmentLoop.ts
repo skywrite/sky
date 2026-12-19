@@ -132,7 +132,7 @@ export async function superviseAssignment(
     })
   }
   const engine = new ChatEngine({
-    model: aiModel('balanced', { maxRetries: 0, maxOutputTokens: 16000 }),
+    model: aiModel('reasoning', { maxRetries: 0, maxOutputTokens: 16_000 }),
     maxSteps: 12,
     approvalHandler: async () => ({ approved: false, reason: 'Assignments have no authority to approve actions.' }),
   })

@@ -865,6 +865,7 @@ test(
           switches,
           result.reviewed,
           model.doGenerateCalls.length,
+          select.mock.calls.map(([role]) => role),
           cited.includes(instruction),
           direct,
           detailTitle,
@@ -876,6 +877,7 @@ test(
           0,
           1,
           3,
+          ['reasoning', 'reasoning', 'reasoning'],
           true,
           'sky · Work · Atlas · Agents',
           'sky · Library announcement · Atlas · Agents',
@@ -891,7 +893,7 @@ test(
   },
 )
 
-test('the normal drafting and verification prompts use the guest model and only this assignment', async () => {
+test('drafting and verification use the guest Reasoning role and only this assignment', async () => {
   const { send, get, store, close, execution } = await fixture()
   const { model, select } = simulatedModel(
     { draft: answer, summary: 'Opening confirmed.', question: '' },
@@ -923,7 +925,7 @@ test('the normal drafting and verification prompts use the guest model and only 
       ],
       expected: [
         'review',
-        ['balanced', 'balanced'],
+        ['reasoning', 'reasoning'],
         [
           [true, false],
           [true, false],
@@ -1005,7 +1007,7 @@ test('a direct conversation delegates only actual work and treats the project as
         prompts[0].includes('Prepare sourced announcements'),
         prompts[1].includes(first.text),
         prompts[3].includes(question),
-        select.mock.calls.every(([role]) => role === 'balanced'),
+        select.mock.calls.every(([role]) => role === 'reasoning'),
       ],
       expected: [
         first.text + '\n\n' + brief,
