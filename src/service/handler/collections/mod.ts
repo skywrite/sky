@@ -133,20 +133,19 @@ export function collections(
     if (guest()) return c.notFound()
     const input = shareSchema.parse(await c.req.json())
     const who = input.recipient
-    let name: string, network: string | undefined
-    if ('agent' in who) {
-      name = must(
-        (await host?.list())?.agents.find((a) => a.key === who.agent),
-        'Choose a registered agent.',
-      ).name
-    } else {
-      name = who.name
-      network = must(
-        (await tailnet())?.host,
-        'Connect this Sky to Tailscale and enable Tailscale Serve for Sky, then retry. Nothing was shared.',
-      )
-    }
-    const result = await store.share(input, who, name)
+    const network =
+      'agent' in who
+        ? undefined
+        : must(
+            (await tailnet())?.host,
+            'Connect this Sky to Tailscale and enable Tailscale Serve for Sky, then retry. Nothing was shared.',
+          )
+    const result =
+      'agent' in who
+        ? await must(host, 'Choose a registered agent.').withAgent(who.agent, ({ name }) =>
+            store.share(input, who, name),
+          )
+        : await store.share(input, who, who.name)
     sync.schedule()
     const grant = (await store.read()).grants.find((g) => g.id === result.ids[0])
     return c.json({ link: network && grant?.invite ? 'https://' + network + '/shared/' + grant.invite : undefined })
@@ -201,5 +200,10 @@ export function collections(
       return c.text('Playback is unavailable for this recording.', 403)
     return mediaResponse(request, relay.ask)
   })
-  return { routes, connections: connectionPage(store, async () => (await tailnet()) ?? null), start: sync.start }
+  return {
+    routes,
+    connections: connectionPage(store, async () => (await tailnet()) ?? null),
+    start: sync.start,
+    removeAgent: sync.removeAgent,
+  }
 }

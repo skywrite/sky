@@ -132,7 +132,9 @@ export function smolvm(binary: string, dir: string) {
     async inspect() {
       await checkFolder(dir)
       const machines: MachineInfo[] = JSON.parse(await command(['ls', '--json']))
-      return machines.find((x) => x.name === vmName)
+      if (machines.some((x) => x.name !== vmName) || machines.length > 1)
+        throw new Error('The agent’s private state directory contains another virtual machine.')
+      return machines.at(0)
     },
     async install(step: string, timezone: string, agent?: AgentIdentity, extra?: string) {
       const script = await readFile(new URL('./guest.sh', import.meta.url), 'utf8')

@@ -44,6 +44,8 @@ export const pressRelations: AgentBrief = {
 
 export type AgentAction = 'start' | 'stop'
 export interface AgentSummary extends AgentBrief {
+  /** A confirmation for one registration must never apply to a replacement with the same key. */
+  registration: string
   portraitRequested?: boolean
   portraitPending?: boolean
   browserSetup?: 'installing' | 'failed'

@@ -15,6 +15,7 @@ import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage } from './bridge.ts'
 import { guestChat } from './chat.ts'
+import { trashAgent } from './remove.ts'
 
 const creation = agentBrief.extend({
   setup: z
@@ -26,6 +27,7 @@ const creation = agentBrief.extend({
 })
 export function createAgentRoutes(
   host: AgentsHost,
+  removal: { trashDir: string; removeAgent: (key: string, move: () => Promise<void>) => Promise<void> },
   projects?: WorkstreamsRoutesOptions,
   ideas: () => Idea[] = () => [],
   dictation?: DictationNames,
@@ -178,6 +180,18 @@ export function createAgentRoutes(
         409,
       )
     return c.json(await host.create(brief, setup), 202)
+  })
+  app.delete('/:key', ownerOnly, async (c) => {
+    const key = c.req.param('key')
+    const input = z
+      .strictObject({ registration: z.string().min(1).max(128) })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!input.success) return c.json({ message: 'Refresh the agent profile and confirm deletion again.' }, 400)
+    await host.remove(key, input.data.registration, async (roots) => {
+      host.inference?.disconnect(key)
+      await removal.removeAgent(key, () => trashAgent(roots, removal.trashDir))
+    })
+    return c.json({ key })
   })
   app.post('/:key/:action', ownerOnly, async (c) => {
     const { key, action } = c.req.param()

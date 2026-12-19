@@ -38,7 +38,7 @@ import { createContactLookup, createScoreLookup } from '../scoring/contacts.ts'
 import type { Store } from '../store.ts'
 import { notebookIdeas } from './agents/ideas.ts'
 import { createAgentRoutes } from './agents/mod.ts'
-import type { KeepOptions } from './attachments/keep.ts'
+import { defaultTrashDir, type KeepOptions } from './attachments/keep.ts'
 import { attachmentCandidates } from './attachments/mod.ts'
 import { createAttachmentRoutes } from './attachments/routes.ts'
 import { serveVideo } from './attachments/serveVideo.ts'
@@ -503,6 +503,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       '/agents/_api',
       createAgentRoutes(
         options.agents,
+        { trashDir: trashDir ?? defaultTrashDir(userDataDir), removeAgent: collectionService.removeAgent },
         options.workstreams,
         () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),
         dictation,

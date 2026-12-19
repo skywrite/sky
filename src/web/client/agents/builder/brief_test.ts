@@ -149,6 +149,7 @@ test('the name can be changed repeatedly and cannot collide with an existing key
   const taken = {
     ...proposal.brief,
     key: 'atlas',
+    registration: 'sample',
     port: 1,
     timezone: 'UTC',
     status: 'running' as const,

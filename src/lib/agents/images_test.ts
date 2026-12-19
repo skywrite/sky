@@ -6,6 +6,59 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { assert, test } from '#test'
 
+test('deletion releases a guest waiting on the shared browser builder', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'sky-agent-cancel-'))
+  try {
+    await writeFile(
+      join(home, 'smolvm'),
+      `#!/bin/sh
+set -eu
+shift 2
+if [ "$1 $2" = 'machine cp' ]; then
+  touch "$HOME/waiting"
+  for i in $(seq 1 150); do
+    if [ -f "$HOME/resume" ]; then echo chromium > "$4"; exit 0; fi
+    sleep 0.05
+  done
+  exit 1
+fi
+`,
+      { mode: 0o700 },
+    )
+    const script = `
+      import { launch, finishBackground, taskStatus, browserFile } from ${JSON.stringify(new URL('./background.ts', import.meta.url).href)}
+      import { browserArchive } from ${JSON.stringify(new URL('./images.ts', import.meta.url).href)}
+      import { existsSync } from 'node:fs'
+      import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+      import { setTimeout as delay } from 'node:timers/promises'
+      const roots = { DIR_SKY_LOCAL: process.env.HOME + '/local/agents/atlas' }
+      await mkdir(roots.DIR_SKY_LOCAL, { recursive: true })
+      await writeFile(browserFile(roots), '"local"')
+      await launch('browser', { roots })
+      while (!existsSync('waiting')) await delay(50)
+      const active = await finishBackground(roots)
+      const status = await taskStatus(roots, 'browser')
+      await rename(roots.DIR_SKY_LOCAL, 'trash')
+      await writeFile('resume', '')
+      const archive = await browserArchive(roots)
+      console.log(JSON.stringify([active, status, existsSync(roots.DIR_SKY_LOCAL), (await readFile(archive, 'utf8')).trim()]))
+    `
+    const { stdout } = await promisify(execFile)(process.execPath, ['--no-env-file', '-e', script], {
+      cwd: home,
+      env: { HOME: home, PATH: home + ':/usr/bin:/bin', NODE_ENV: 'test' },
+      timeout: 10_000,
+    })
+    assert({
+      given: 'a detached setup worker waiting on a host download during deletion',
+      should: 'end the agent job before moving it, keep its path absent and let the shared builder finish',
+      actual: JSON.parse(stdout),
+      expected: [null, 'failed', false, 'chromium'],
+    })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('one isolated builder per artifact across simultaneous and later agent creations', async () => {
   const home = await mkdtemp(join(tmpdir(), 'sky-image-test-'))
   try {

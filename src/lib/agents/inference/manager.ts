@@ -5,8 +5,8 @@ import { z } from 'zod'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { AgentError, type AgentsHost } from '../host.ts'
-import { checkFolder, findSmolvm, type Roots } from '../runtime.ts'
+import type { AgentsHost } from '../host.ts'
+import { findSmolvm, type Roots } from '../runtime.ts'
 import type { connect } from './channel.ts'
 import type { Reserve } from './policy.ts'
 
@@ -62,19 +62,12 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
   const channels = new Map<string, Awaited<ReturnType<typeof connect>>>()
   const connecting = new Map<string, Promise<void>>()
   let stopped = false
-  async function account(key: string) {
-    if (host.identity() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key))
-      throw new AgentError('Only the owner can share models with a registered agent.')
-    const roots = config.agentRoots(key)
-    await checkFolder(directory)
-    await checkFolder(roots.DIR_SKY_LOCAL)
-    const record = await readJson<{ key: string }>(join(roots.DIR_SKY_LOCAL, 'agent.json'))
-    if (record?.key !== key) throw new AgentError('Unknown agent. Refresh your list of agents.')
-    return ledger(roots.DIR_SKY_LOCAL)
-  }
   async function open(key: string) {
     try {
-      const usage = await account(key)
+      const { registration, usage } = await host.withAgent(key, async ({ registration }) => ({
+        registration,
+        usage: ledger(config.agentRoots(key).DIR_SKY_LOCAL),
+      }))
       if (!(await usage.access()).enabled) {
         channels.get(key)?.stop()
         return
@@ -85,9 +78,14 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       const binary = await findSmolvm()
       if (!binary || stopped) return
       const { connect } = await import('./channel.ts')
-      const channel = await connect(binary, config.agentRoots(key), usage.reserve, () => channels.delete(key), hold)
-      channels.set(key, channel)
-      if (stopped || !(await usage.access()).enabled) channel.stop()
+      await host.withAgent(key, async (record) => {
+        if (record.registration !== registration || stopped || !(await usage.access()).enabled) return
+        const reserve: Reserve = (...args) =>
+          host.withAgent(key, async (current) => current.registration === registration && usage.reserve(...args))
+        const channel = await connect(binary, config.agentRoots(key), reserve, () => channels.delete(key), hold)
+        channels.set(key, channel)
+        if (stopped) channel.stop()
+      })
     } catch {
       // The VM may be stopped, starting or mid-upgrade. Retry when it is ready.
       channels.get(key)?.stop()
@@ -107,13 +105,16 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       for (const channel of channels.values()) channel.stop()
       return
     }
-    const registered = (await readdir(directory, { withFileTypes: true }).catch(() => [])).filter((entry) =>
-      entry.isDirectory(),
+    const registered = (await readdir(directory, { withFileTypes: true }).catch(() => [])).filter(
+      (entry) => entry.isDirectory() && !entry.name.startsWith('.'),
     )
     for (const [key, channel] of channels) if (!registered.some((e) => e.name === key)) channel.stop()
     for (const entry of registered) void reconcile(entry.name)
   }
   return {
+    disconnect(key: string) {
+      channels.get(key)?.stop()
+    },
     // The first chat may open before the next scan. Start connecting on read and
     // wait briefly for the guest socket on send, only for an authorized channel.
     async prepareChat(key: string, sending: boolean) {
@@ -124,12 +125,13 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       for (let i = 0; i < 100 && channels.has(key) && !channels.get(key)?.ready(); i++) await delay(25)
     },
     async settings(key: string, update?: z.infer<typeof Access>) {
-      const usage = await account(key)
-      if (update) {
-        await usage.save(update)
-        if (!update.enabled) channels.get(key)?.stop()
-        else await reconcile(key)
-      }
+      const usage = await host.withAgent(key, async () => {
+        const usage = ledger(config.agentRoots(key).DIR_SKY_LOCAL)
+        if (update) await usage.save(update)
+        if (update && !update.enabled) channels.get(key)?.stop()
+        return usage
+      })
+      if (update?.enabled) await reconcile(key)
       return { ...(await usage.access()), usage: await usage.counts(), connected: channels.get(key)?.ready() ?? false }
     },
     start() {

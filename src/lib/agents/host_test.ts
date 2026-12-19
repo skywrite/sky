@@ -1,5 +1,5 @@
 import { spyOn } from 'bun:test'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
@@ -186,6 +186,7 @@ test('a provisioned guest cannot manage agents even with SmolVM available', asyn
       failure(() => host.list()),
       failure(() => host.control(key, 'start')),
       failure(() => host.control(key, 'stop')),
+      failure(() => host.remove(key, 'sample', async () => {})),
       failure(() => host.assignmentPort(key)),
       failure(() => host.portrait(key)),
     ])
@@ -200,6 +201,76 @@ test('a provisioned guest cannot manage agents even with SmolVM available', asyn
         operations.length,
       ],
       expected: [true, [key], 1],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('deletion verifies the registration, workspace and a confirmed VM stop before moving files', async () => {
+  const { config, host, runtime, operations, close } = await fixture()
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const { roots, port } = operations[0]!
+    const registration = (await host.list()).agents[0]!.registration
+    await mkdir(machines.stateDir(roots))
+    const current = {
+      name: vmName,
+      state: 'running',
+      port_mappings: [{ host: port + 1, guest: guestPort }],
+      shared_folders: [
+        { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
+        { host: roots.DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
+      ],
+    }
+    const calls: string[][] = []
+    const running = createAgentsHost(config, {
+      ...runtime,
+      machine: () => ({
+        inspect: async () => current,
+        install: async () => {},
+        command: async (args) => {
+          calls.push(args)
+          if (calls.length === 2) current.state = 'stopped'
+          return ''
+        },
+      }),
+    })
+    const remove = (agent = key, version = registration) =>
+      running.remove(agent, version, async (target) => {
+        calls.push(['move', target.DIR_SKY_LOCAL])
+      })
+    const unsafe = await failure(() => remove())
+    current.port_mappings[0]!.host = port
+    const wrong = await failure(() => remove('../atlas'))
+    const stale = await failure(() => remove(key, 'replaced'))
+    const stillRunning = await failure(() => remove())
+    await remove()
+    await remove()
+    assert({
+      given: 'a mismatched VM, invalid key, stale confirmation, incomplete stop, then a running and stopped VM',
+      should: 'stop only the verified VM and move its files only when stopped',
+      actual: [!!unsafe, !!wrong, !!stale, !!stillRunning, calls],
+      expected: [
+        true,
+        true,
+        true,
+        true,
+        [
+          ['stop', '--name', vmName],
+          ['stop', '--name', vmName],
+          ['move', roots.DIR_SKY_LOCAL],
+          ['move', roots.DIR_SKY_LOCAL],
+        ],
+      ],
+    })
+    await rename(roots.DIR_USER_DATA, roots.DIR_USER_DATA + '-saved')
+    await symlink(roots.DIR_BASE, roots.DIR_USER_DATA)
+    assert({
+      given: 'a symlink in place of the data directory',
+      should: 'leave the linked directory alone',
+      actual: [!!(await failure(() => remove())), calls.length],
+      expected: [true, 4],
     })
   } finally {
     await close()

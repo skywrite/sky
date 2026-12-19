@@ -2,8 +2,8 @@ import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import type { AgentsHost } from '#lib/agents/host.ts'
-import { pressRelations, agentKey, selfKey, type AgentSummary } from '#lib/agents/types.ts'
+import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import { pressRelations, selfKey } from '#lib/agents/types.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import type { QueryModel } from './interpret.ts'
@@ -51,22 +51,28 @@ export async function fixture(queryModel: QueryModel = async () => 'NONE') {
   await owner.put(second, meeting('A new trail guide'))
   await owner.put(handbook, '---\ntitle: Employee handbook\n---\n\nJoin the atlas call on Friday.')
   await owner.put('library/Private.md', '# Private plans\n\nConfidential')
-  const rows: AgentSummary[] = []
+  const local = path.join(root, 'runtime')
+  const agentRoots = (key: string) => ({
+    DIR_BASE: path.join(owner.base, 'agents', key),
+    DIR_USER_DATA: path.join(owner.data, 'agents', key),
+    DIR_SKY_LOCAL: path.join(local, 'agents', key),
+  })
   const host: AgentsHost = {
+    ...createAgentsHost(
+      { DIR_SKY_LOCAL: local, TIMEZONE: 'UTC', agentRoots },
+      {
+        findSmolvm: async () => '/mock/smolvm',
+        lifecycle: () => ({
+          status: async () => null,
+          start: async (input) => ({ status: 'complete', input, id: 'test', owner: 1 }),
+          wait: async () => {},
+        }),
+        machine: () => ({ inspect: async () => undefined, command: async () => '', install: async () => {} }),
+        health: async () => null,
+      },
+    ),
     prepare: async () => {},
-    requireOwner: () => {},
-    identity: () => undefined,
-    assignmentPort: async () => port,
-    portrait: async () => null,
-    async list() {
-      return { agents: rows, available: true, timezone: 'UTC' }
-    },
-    async create(brief) {
-      const key = agentKey(brief.name)
-      rows.push({ ...brief, key, port, timezone: 'UTC', status: 'running', message: 'Ready' })
-      return { key }
-    },
-    async control() {},
+    assignmentPort: (key) => host.withAgent(key, async () => port),
   }
   const agent: AgentsHost = { ...host, identity: () => ({ ...pressRelations, key: selfKey }) }
   const remote = createTestHttpApp(guest.roots, {
@@ -102,6 +108,7 @@ export async function fixture(queryModel: QueryModel = async () => 'NONE') {
   const end = service.start()
   return {
     owner,
+    agentRoots,
     guest,
     app,
     remote,

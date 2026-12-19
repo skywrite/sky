@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import * as path from 'node:path'
 import { z } from 'zod'
@@ -8,7 +8,7 @@ import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { browserMode, taskStatus } from './background.ts'
+import { browserMode, finishBackground, taskStatus } from './background.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
@@ -20,6 +20,8 @@ import {
   machine,
   mountPaths,
   stageFile,
+  stateDir,
+  vmName,
   type Operation,
   type Roots,
 } from './runtime.ts'
@@ -55,13 +57,14 @@ const recordSchema = agentBrief.extend({
   port: z.number().int().min(1024).max(65535),
   timezone: z.string(),
 })
-type RecordData = z.infer<typeof recordSchema>
+type RecordData = z.infer<typeof recordSchema> & { registration: string }
 interface HostConfig {
   DIR_SKY_LOCAL: string
   TIMEZONE?: string
   agentRoots(key: string): Roots
 }
 export class AgentError extends Error {}
+class AgentNotFound extends AgentError {}
 
 function choosePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -140,13 +143,32 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
     const roots = config.agentRoots(key)
     await checkFolder(directory)
     await checkFolder(roots.DIR_SKY_LOCAL)
+    const info = await lstat(file(roots))
+    if (!info.isFile()) throw new AgentError('Restore the original agent.json file before managing this agent.')
     const raw = await readJson<unknown>(file(roots))
     if (!raw) return null
     const record = recordSchema.parse(raw)
     if (record.key !== key) throw new AgentError('The saved agent does not match its folder.')
-    return record
+    // agent.json is written once. Its identity also covers agents created before deletion was available.
+    return { ...record, registration: [info.ino, info.birthtimeMs, record.port].join('-') }
   }
-  const start = async (record: RecordData, action: AgentAction, portrait = false) => {
+  // Keep the lock outside the removable tree. Even a job status read can create a lock folder.
+  function locked<T>(key: string, run: () => Promise<T>) {
+    if (!keyPattern.test(key)) throw new AgentError('Invalid agent name.')
+    return withProcessLock(path.join(config.DIR_SKY_LOCAL, 'locks', 'agent-' + key), run)
+  }
+  async function withAgent<T>(key: string, run: (record: RecordData) => Promise<T>) {
+    requireOwner()
+    return locked(key, async () => {
+      const record = await read(key).catch((error) => {
+        if (missing(error)) return null
+        throw error
+      })
+      if (!record) throw new AgentNotFound('Agent not found. Refresh your list of agents.')
+      return run(record)
+    })
+  }
+  const start = async (record: z.infer<typeof recordSchema>, action: AgentAction, portrait = false) => {
     const roots = config.agentRoots(record.key)
     const job = runtime.lifecycle(roots)
     const agent = { name: record.name, role: record.role }
@@ -222,17 +244,15 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   return {
     identity,
     requireOwner,
+    withAgent,
     async prepare() {
       requireOwner()
       if (await runtime.findSmolvm()) await warmImage(config.DIR_SKY_LOCAL)
     },
     async assignmentPort(key: string) {
-      requireOwner()
-      const record = await read(key)
-      if (!record) throw new AgentError('Agent not found. Refresh your list of agents.')
-      const agent = await summary(record, await runtime.findSmolvm())
+      const agent = await withAgent(key, async (record) => summary(record, await runtime.findSmolvm()))
       if (agent.status !== 'running' && agent.status !== 'degraded') throw new AgentError(agent.message)
-      return record.port
+      return agent.port
     },
     async portrait(key: string) {
       if (key === selfKey) return identity() ? readPortrait(config.DIR_SKY_LOCAL) : null
@@ -253,9 +273,9 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
           .filter((e) => e.isDirectory() && keyPattern.test(e.name))
           .map(async ({ name }) => {
             try {
-              const record = await read(name)
-              return record && (await summary(record, binary, true))
-            } catch {
+              return await withAgent(name, (record) => summary(record, binary, true))
+            } catch (error) {
+              if (error instanceof AgentNotFound) return null
               problems.push('Could not load ' + name + '. Check its local agent.json and folder permissions.')
               return null
             }
@@ -274,7 +294,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       const roots = config.agentRoots(key)
       await mkdir(directory, { recursive: true, mode: 0o700 })
       await checkFolder(directory)
-      return withProcessLock(path.join(directory, '.create'), async () => {
+      return locked(key, async () => {
         if (new Set(Object.values(roots)).size !== 3)
           throw new AgentError('Set separate notebook, data and runtime directories before creating an agent.')
         for (const dir of Object.values(roots)) {
@@ -307,13 +327,55 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       })
     },
     async control(key: string, action: AgentAction) {
-      requireOwner()
-      const record = await read(key).catch((error) => {
-        if (missing(error)) return null
-        throw error
+      await withAgent(key, (record) => start(record, action))
+    },
+    async remove(key: string, registration: string, move: (roots: Roots) => Promise<void>) {
+      await withAgent(key, async (record) => {
+        if (record.registration !== registration)
+          throw new AgentError('This agent has changed. Refresh your list and review the agent before deleting it.')
+        const roots = config.agentRoots(key)
+        const job = await runtime.lifecycle(roots).status()
+        if (job?.status === 'running')
+          throw new AgentError(record.name + ' is still starting or stopping. Wait for that to finish and retry.')
+        const mounts = await mountPaths(roots).catch(() => {
+          throw new AgentError('Restore the original notebook and data folders for ' + record.name + ' and retry.')
+        })
+        const state = await lstat(stateDir(roots)).catch((error) => {
+          if (missing(error)) return null
+          throw error
+        })
+        if (state) {
+          if (!state.isDirectory())
+            throw new AgentError('Restore the original VM folder for ' + record.name + ' and retry.')
+          const binary = await runtime.findSmolvm()
+          if (!binary) throw new AgentError('Install SmolVM so Sky can verify that ' + record.name + ' has stopped.')
+          const vm = runtime.machine(binary, roots)
+          try {
+            const current = await vm.inspect()
+            if (current) {
+              checkMachine(current, record.port, mounts)
+              if (current.state !== 'stopped' && current.state !== 'created') {
+                await vm.command(['stop', '--name', vmName], 90_000)
+                if ((await vm.inspect())?.state !== 'stopped') throw new Error('Stop did not finish.')
+              }
+            }
+          } catch {
+            throw new AgentError(
+              'Sky couldn’t verify and stop ' +
+                record.name +
+                '’s VM. Check its folders and port in SmolVM, then retry.',
+            )
+          }
+        }
+        const active = await finishBackground(roots)
+        if (active) {
+          const task = active === 'browser' ? 'browser setup' : 'photo generation'
+          throw new AgentError(
+            record.name + ' has stopped, but ' + task + ' is still finishing. Wait a moment and retry.',
+          )
+        }
+        await move(roots)
       })
-      if (!record) throw new AgentError('Agent not found. Refresh your list of agents.')
-      await start(record, action)
     },
   }
 }

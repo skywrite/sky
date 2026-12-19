@@ -120,6 +120,7 @@ async function fixture() {
   if (!address || typeof address === 'string') throw new Error('No guest address')
   const agent: AgentSummary = {
     ...pressRelations,
+    registration: 'sample',
     name,
     key: 'atlas',
     port: address.port,

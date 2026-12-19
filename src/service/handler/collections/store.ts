@@ -330,4 +330,21 @@ export class CollectionStore {
       await this.writeAccess(state)
     })
   }
+  // Grants use the reusable folder key. Retire them before releasing the name,
+  // including any pending sync for an agent that was offline during revocation.
+  async removeAgent(key: string, move: () => Promise<void>) {
+    await this.lock(async (state) => {
+      const grants = state.grants.filter((g) => g.agent !== key)
+      const agents = state.agents.filter((agent) => agent !== key)
+      const changed = grants.length !== state.grants.length || agents.length !== state.agents.length
+      if (changed) await this.writeAccess({ ...state, grants, agents })
+      try {
+        await move()
+      } catch (error) {
+        if (changed) await this.writeAccess(state)
+        throw error
+      }
+      this.status.delete(key)
+    })
+  }
 }

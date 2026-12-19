@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
-import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
 import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -31,6 +31,7 @@ function fixture() {
       rows.push({
         ...brief,
         key,
+        registration: key,
         ...(setup?.portrait && { portraitRequested: true, portraitPending: true }),
         timezone: 'UTC',
         port: 19001,
@@ -43,6 +44,16 @@ function fixture() {
       const agent = rows.find((a) => a.key === key)!
       agent.status = action === 'stop' ? 'stopped' : 'running'
       agent.message = action === 'stop' ? 'Agent stopped' : 'Ready'
+    },
+    async withAgent(key, run) {
+      const agent = rows.find((a) => a.key === key)
+      if (!agent) throw new AgentError('Agent not found.')
+      return run(agent)
+    },
+    async remove(key, registration) {
+      const index = rows.findIndex((a) => a.key === key && a.registration === registration)
+      if (index < 0) throw new AgentError('Agent not found.')
+      rows.splice(index, 1)
     },
   }
   return { agents, rows }
@@ -118,10 +129,11 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/dictation/names')).status,
       (await post('/atlas/start')).status,
       (await post('/atlas/stop')).status,
+      (await app.request(base + '/_api/atlas', { method: 'DELETE' })).status,
       (await app.request(base + '/_api/atlas/portrait')).status,
       rows.map((a) => a.status),
     ],
-    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
+    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
   })
 })
 
@@ -783,6 +795,7 @@ test('Only the owner can change shared model access for an agent', async () => {
   const route = 'http://localhost/agents/_api/atlas/inference'
   const seen: unknown[] = []
   agents.inference = {
+    disconnect: () => {},
     start: () => () => {},
     prepareChat: async () => {},
     async settings(key, update) {

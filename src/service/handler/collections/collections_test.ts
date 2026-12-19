@@ -1,6 +1,7 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { collectionSources } from '#lib/agents/collectionSources.ts'
+import { pressRelations } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
 import { first, fixture, handbook, meeting, second, third, transcript } from './fixture.ts'
 import { blank, type Interpretation, type Overview, type Matches, type Review } from './types.ts'
@@ -23,6 +24,77 @@ function client(app: Awaited<ReturnType<typeof fixture>>['app']) {
   const sync = () => read('sync', {})
   return { send, read, search, overview, save, sync }
 }
+
+test('agent deletion moves private files together and retires only its collection grants', async () => {
+  const f = await fixture()
+  try {
+    const { save, read, sync, overview } = client(f.app)
+    const agent = (await f.host.list()).agents[0]!
+    const { key, registration } = agent
+    const roots = f.agentRoots(key)
+    await f.host.create({ ...pressRelations, name: 'Studio' })
+    await writeFile(path.join(roots.DIR_USER_DATA, 'chat.json'), 'saved chat')
+    const cache = path.join(roots.DIR_SKY_LOCAL, '../../agent-images')
+    await mkdir(cache)
+    await writeFile(path.join(cache, 'base'), 'shared software')
+    const input = { ids: [await save()], mode: 'live', recordings: false }
+    const { revision } = await read<Review>('review', input)
+    const share = { ...input, revision, recipient: { agent: key } }
+    await read('share', share)
+    await read('share', { ...input, revision, recipient: { name: 'Jane Doe', email: 'jane@example.com' } })
+    await sync()
+    const remove = (origin = 'http://localhost', body: unknown = { registration }) =>
+      f.app.request('http://localhost/agents/_api/' + key, {
+        method: 'DELETE',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const access = async () => (await overview()).collections[0]!.access.map((g) => g.agent ?? g.email)
+    const trash = f.owner.trashDir
+    await writeFile(trash, 'blocked')
+    assert({
+      given: 'a foreign request, an invalid confirmation and an inaccessible Trash',
+      should: 'reject each and keep the agent and its grants',
+      actual: [
+        (await remove('https://example.org')).status,
+        (await remove(undefined, {})).status,
+        (await remove()).status,
+        (await f.host.list()).agents.length,
+        await access(),
+      ],
+      expected: [403, 400, 409, 2, [key, 'jane@example.com']],
+    })
+    await rename(trash, trash + '-file')
+    const group = 'Sky agent - ' + key
+    await mkdir(path.join(trash, group), { recursive: true })
+    const moved = path.join(trash, group + ' (2)')
+    const response = await remove()
+    const remaining = (await f.host.list()).agents.map((a) => a.key)
+    const missing = await remove()
+    await f.host.create(pressRelations)
+    const stale = await remove()
+    assert({
+      given: 'a previous Trash entry, a retry and a new agent with the old name',
+      should: 'keep the old files recoverable, clear inherited access and reject stale confirmations',
+      actual: [
+        response.status,
+        remaining,
+        missing.status,
+        stale.status,
+        await access(),
+        (await readFile(path.join(moved, 'Notebook', key, 'me/about.md'), 'utf8')).includes(agent.responsibilities),
+        await readFile(path.join(moved, 'Data', key, 'chat.json'), 'utf8'),
+        JSON.parse(await readFile(path.join(moved, 'Runtime', key, 'agent.json'), 'utf8')).key,
+        await readdir(roots.DIR_USER_DATA),
+        await readFile(path.join(cache, 'base'), 'utf8'),
+        (await readFile(path.join(f.owner.base, first), 'utf8')).includes('Summer roadmap'),
+      ],
+      expected: [200, ['studio'], 409, 409, ['jane@example.com'], true, 'saved chat', key, [], 'shared software', true],
+    })
+  } finally {
+    await f.close()
+  }
+})
 
 test('Collections searches the actual transcript, stores a named query and respects exclusions', async () => {
   const env = await fixture()

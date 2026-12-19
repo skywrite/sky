@@ -44,6 +44,7 @@ async function exchange(port: number, agent: string, action: string, body: unkno
 export function agentSync(store: CollectionStore, host?: AgentsHost) {
   const stop = new AbortController()
   const players = new Map<string, AbortController>()
+  const transfers = new Map<string, AbortController>()
   let active: Promise<void> | undefined,
     again = false
   async function service(key: string, port: number, controller: AbortController) {
@@ -61,10 +62,10 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
       await exchange(port, key, 'answer', { id: request.id, value }, signal)
     }
   }
-  async function sync(key: string) {
+  async function sync(key: string, signal: AbortSignal) {
     if (!host) return
     const port = await host.assignmentPort(key)
-    const send = (action: string, body: unknown) => exchange(port, key, action, body, stop.signal)
+    const send = (action: string, body: unknown) => exchange(port, key, action, body, signal)
     const { inventory } = await send('hello', null)
     const known = new Map(must(inventory).map((r) => [r.id, r.revision]))
     const state = await store.read()
@@ -90,6 +91,7 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
         failures.push(source.item.title)
       }
     }
+    signal.throwIfAborted()
     if (rows.some((r) => r.play && r.source.item.recordings.length)) {
       if (!players.has(key)) {
         const controller = new AbortController()
@@ -123,15 +125,20 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
       const state = await store.read()
       await Promise.all(
         state.agents.map(async (key) => {
+          const transfer = new AbortController()
+          transfers.set(key, transfer)
           try {
-            await sync(key)
+            await sync(key, AbortSignal.any([transfer.signal, stop.signal]))
           } catch (e) {
+            if (transfer.signal.aborted) return
             store.status.set(
               key,
               (e instanceof AgentError || e instanceof CollectionError
                 ? e.message
                 : 'Check the agent’s Sky version and Shared folder.') + ' Sync will retry.',
             )
+          } finally {
+            transfers.delete(key)
           }
         }),
       )
@@ -155,6 +162,12 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
   return {
     refresh,
     schedule,
+    removeAgent(key: string, move: () => Promise<void>) {
+      transfers.get(key)?.abort()
+      players.get(key)?.abort()
+      players.delete(key)
+      return store.removeAgent(key, move)
+    },
     start() {
       schedule()
       const timer = setInterval(schedule, 30000)
