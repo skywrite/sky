@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
@@ -198,6 +199,23 @@ export function createAgentsHost(
     })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
+    return active.id
+  }
+  async function waitForSetup(key: string, id: string) {
+    const roots = config.agentRoots(key)
+    // Provisioning registers the optional workers before it finishes. Check them only
+    // after that handoff, holding the agent lock for each read but never across a wait.
+    for (;;) {
+      const pending = await withAgent(key, async () => {
+        const job = await runtime.lifecycle(roots).status()
+        if (job?.id !== id) return false
+        if (job.status === 'running') return true
+        if (job.input.portrait && (await taskStatus(roots, 'portrait')) === 'running') return true
+        return (await taskStatus(roots, 'browser')) === 'running'
+      })
+      if (!pending) return
+      await delay(500)
+    }
   }
   async function summary(record: RecordData, binary: string | null, details = false): Promise<AgentSummary> {
     const roots = config.agentRoots(record.key)
@@ -340,8 +358,8 @@ export function createAgentsHost(
           await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
         }
         await writeJson(file(roots), record, 2)
-        await start(record, 'start', portrait, setup?.appearance)
-        return { key }
+        const id = await start(record, 'start', portrait, setup?.appearance)
+        return { key, waitForSetup: () => waitForSetup(key, id) }
       })
     },
     async control(key: string, action: AgentAction) {

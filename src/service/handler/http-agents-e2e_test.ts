@@ -8,6 +8,7 @@ import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#li
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { createReloadGate, RELOAD_EXIT_CODE } from '../reload.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -38,7 +39,7 @@ function fixture() {
         status: 'running',
         message: 'Ready',
       })
-      return { key }
+      return { key, waitForSetup: async () => {} }
     },
     async control(key, action) {
       const agent = rows.find((a) => a.key === key)!
@@ -102,6 +103,62 @@ test('the agent API accepts only local briefs, without host configuration or com
     ],
     expected: [403, 400, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
   })
+})
+
+test('a pending restart waits for agent creation after the HTTP response', async () => {
+  const { agents } = fixture()
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const exit = Promise.withResolvers<number>()
+  const gate = createReloadGate({
+    root: '/nowhere',
+    watch: false,
+    graceMs: 5,
+    log: { info() {}, warn() {} },
+    exit: exit.resolve,
+  })
+  const app = createTestHttpApp(['/sample/time'], { agents })
+  const post = (name: string) =>
+    app.request('http://localhost/agents/_api', {
+      method: 'POST',
+      headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+      body: JSON.stringify({ ...pressRelations, name }),
+    })
+  agents.create = async ({ name }) => {
+    if (name === 'Duplicate') throw new AgentError('Already registered.')
+    const task = name === 'Atlas' ? first : second
+    return { key: agentKey(name), waitForSetup: () => task.promise }
+  }
+  try {
+    const rejected = await post('Duplicate')
+    const accepted = await post('Atlas')
+    await post('Studio')
+    gate.request('source changed')
+    const both = gate.status().holding
+    first.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    const remaining = gate.status().holding
+    second.reject(new Error('Setup stopped'))
+    const code = await exit.promise
+    assert({
+      given: 'a rejected request and two accepted creations, one finishing and one failing without any page polling',
+      should: 'return the key immediately and allow the restart only after the last setup settles',
+      actual: [rejected.status, accepted.status, await accepted.json(), both, remaining, gate.status().holding, code],
+      expected: [
+        409,
+        202,
+        { key: 'atlas' },
+        ['agent creation', 'agent creation'],
+        ['agent creation'],
+        [],
+        RELOAD_EXIT_CODE,
+      ],
+    })
+  } finally {
+    gate.close()
+    first.resolve()
+    second.resolve()
+  }
 })
 
 test('agent setups survive a restart, protect revisions from stale tabs and isolate creation', async () => {

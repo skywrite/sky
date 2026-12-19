@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-15
+updated: 2026-12-19
 ---
 
 # The service process
@@ -43,6 +43,10 @@ its last request. A hold is taken where the work starts and released where it
 ends; its label can follow the current step without releasing the hold.
 The heartbeat names its Slack, email, Beeper, and automation checks as it moves
 through them. A timed hold covers work the service only hears from in bursts.
+
+Agent creation holds the owner's service from registration through the first boot and any portrait and browser setup.
+Those workers survive a service restart, but the page still needs the owner's HTTP service to show their progress.
+The hold follows the jobs even after the creation request returns or the page closes.
 
 The log (`/tmp/sky/logs/service.<date>.jsonl`) carries `reload-pending`
 when a change lands, `reload-deferred` with what it waits on,

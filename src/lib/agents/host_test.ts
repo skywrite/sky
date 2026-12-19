@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { writeJson } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
+import * as background from './background.ts'
 import { browserFile, installFile } from './background.ts'
 import { generatePortrait } from './generatePortrait.ts'
 import { createAgentsHost } from './host.ts'
@@ -162,6 +163,51 @@ test('creation separates permission grants and one-time portrait generation from
       expected: [true, false, outcome, true, { ...models, enabled: true }, [true, false]],
     })
   } finally {
+    await close()
+  }
+})
+
+test('creation follows the first boot and its remaining background workers', async () => {
+  const { config, runtime, operations, close } = await fixture()
+  let booting = true
+  let portrait = true
+  let browser = true
+  const tasks = spyOn(background, 'taskStatus').mockImplementation(async (_, task) => {
+    if (task === 'portrait') {
+      if (!portrait) return 'complete'
+      portrait = false
+      return 'running'
+    }
+    if (!browser) return 'failed'
+    browser = false
+    return 'running'
+  })
+  const host = createAgentsHost(
+    config,
+    {
+      ...runtime,
+      lifecycle: () => ({
+        ...runtime.lifecycle(),
+        async status() {
+          const status = booting ? 'running' : 'complete'
+          booting = false
+          return { id: 'test', input: operations[0]!, owner: 1, status } as const
+        },
+      }),
+    },
+    async () => true,
+  )
+  try {
+    const created = await host.create({ ...pressRelations, name: 'Atlas' }, { portrait: true })
+    await created.waitForSetup()
+    assert({
+      given: 'a VM that becomes ready while a photo is rendering and the browser installer later fails',
+      should: 'follow both workers through completion or failure without launching another operation',
+      actual: [operations.length, tasks.mock.calls.map(([, task]) => task)],
+      expected: [1, ['portrait', 'portrait', 'browser', 'portrait', 'browser']],
+    })
+  } finally {
+    tasks.mockRestore()
     await close()
   }
 })

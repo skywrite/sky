@@ -13,6 +13,7 @@ import { agentKey, selfKey } from '#lib/agents/types.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
+import { hold } from '../../activity.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
@@ -226,7 +227,19 @@ export function createAgentRoutes(
         },
         409,
       )
-    const create = () => host.create(brief, setup)
+    const create = async () => {
+      const release = hold('agent creation')
+      try {
+        const { key, waitForSetup } = await host.create(brief, setup)
+        // Return 202 immediately, but keep the progress endpoint available even
+        // when the user leaves the page or the final transcript write fails.
+        void waitForSetup().then(release, release)
+        return { key }
+      } catch (error) {
+        release()
+        throw error
+      }
+    }
     return c.json(session ? await sessions.complete(session, brief, create) : await create(), 202)
   })
   app.delete('/:key', ownerOnly, async (c) => {
