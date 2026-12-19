@@ -17,6 +17,7 @@ import { NewAgent } from './NewAgent.tsx'
 import { portrait } from './pictures.ts'
 import { request } from './request.ts'
 import { SharedModels } from './SharedModels.tsx'
+import { Software } from './Software.tsx'
 import './AgentsMain.css'
 
 const labels = {
@@ -154,6 +155,7 @@ function Profile({
         )}
       </section>
       {view === 'Profile' && <SharedModels key={a.key} agent={a} />}
+      {view === 'Profile' && <Software key={a.registration} agent={a} />}
       {view === 'Profile' && <AgentCollections agent={a.key} navigate={navigate} />}
       <div className="sky-agent-brief" hidden={view !== 'Profile'}>
         <h2>Starting brief</h2>

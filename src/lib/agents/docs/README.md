@@ -176,6 +176,41 @@ Before accepting a proposal the agent rechecks its identity, role, Heartbeat cha
 Saving the decision before creating the project lets a later run finish an interrupted handoff without
 creating a second project or restoring a revoked grant.
 
+## Software in an agent VM
+
+**Agents → Profile → Software** controls package installation and scheduled Ubuntu maintenance independently.
+Both default to automatic for new and existing Ubuntu 24.04 guests.
+The owner’s Mac attaches to a running VM through SmolVM and never needs to rebuild its disk or reset a browser profile.
+Update Sky inside older guests to get the `install_packages` tool and `sky software:install ffmpeg jq`.
+Keep the owner’s Sky running for both operations.
+The guest’s Sky application updater and its notebook migration permissions remain separate.
+
+The guest runs as `sky`. Its private `~/.sky/software.sock` accepts only a list of exact package names.
+The Mac chooses the registration, checks the VM’s two mounts and forwarded port, and starts a Bun broker for that VM.
+The broker reads guest requests and reports connection and activity signals to the main service.
+A separate, detached worker runs the privileged package operation through SmolVM using a fixed program from the Mac.
+Both processes receive a limited environment. They still run under the owner’s macOS account.
+Keep the privileged path independent of the guest’s writable checkout, shell startup files and home directory.
+
+APT resolves dependencies against signed Ubuntu repositories including Universe.
+The Mac checks the complete plan. **Ask before installing** and protected system changes require a one-time review.
+An APT hook checks the actual transaction under lock before dpkg runs. Changed versions need a fresh decision.
+The broker refuses removals, downgrades, custom repositories, local packages and arbitrary commands.
+Ubuntu package scripts run as root in the guest. Archive signatures establish provenance and cannot guarantee safe behavior.
+The policy covers system packages, leaving user-space software and other activity outside this history.
+
+Scheduled maintenance catches up when the agent is running and idle.
+Daily checks cover free space, package consistency and security updates.
+Weekly checks include ordinary upgrades, APT cache cleanup and available SmolVM and bundled kernel versions.
+The owner updates SmolVM on the Mac. Changing an Ubuntu kernel package cannot update the kernel SmolVM boots.
+Guest project runs hold a shared lock across processes. Maintenance needs the exclusive lock.
+On-demand installs can run during an assignment. A disconnected client leaves the package job running.
+
+The Mac keeps policy, recent inventory, pending reviews and job history under the agent’s local `software/` directory,
+outside both mounts. The profile shows the latest 50 events and all pending reviews.
+After an interruption, **Check for updates now** can finish configuring versions from the last verified transaction.
+Unrelated package damage requires inspection before further changes.
+
 ## Terminal delegation
 
 Ask an agent in **Agents → Chat** to investigate a system issue, analyze data or check a proposed change.

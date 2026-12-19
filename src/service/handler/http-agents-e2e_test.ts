@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
+import type { SoftwareReport } from '#lib/agents/software/policy.ts'
 import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -1215,6 +1216,163 @@ test(
     } finally {
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test('Software changes are restricted to the registered owner and exact actions', async () => {
+  const { agents } = fixture()
+  const seen: unknown[] = []
+  agents.software = {
+    start: () => () => {},
+    prepare: () => undefined,
+    disconnect: () => {},
+    async profile(key, input) {
+      seen.push([key, input])
+      return {
+        registration: 'atlas',
+        settings: { install: 'automatic', maintenance: true },
+        history: [],
+        connected: true,
+      }
+    },
+  }
+  const app = createTestHttpApp(['/sample/time'], { agents })
+  const url = 'http://localhost/agents/_api/atlas/software'
+  const post = (body: unknown, origin = 'http://localhost') =>
+    app.request(url, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  const change = { action: 'settings', registration: 'atlas', settings: { install: 'ask', maintenance: true } }
+  const invalid = await post({ ...change, command: 'id' })
+  const foreign = await post(change, 'https://example.org')
+  const valid = await post(change)
+  agents.identity = () => ({ name: 'Atlas', role: 'Editor', key: '_self' })
+  const guest = await post(change)
+  assert({
+    given: 'a command override, another origin, the owner and a nested agent',
+    should: 'only forward the owner’s validated settings',
+    actual: [invalid.status, foreign.status, valid.status, guest.status, seen],
+    expected: [400, 403, 200, 403, [['atlas', change]]],
+  })
+})
+
+test(
+  {
+    name: 'Profile software shows inventory, package review, controls and history across navigation',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-software-browser-'))
+    const { agents } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const id = 'b0c58249-6227-48cc-8cee-978e07792a43'
+    const changes: string[] = []
+    const report: SoftwareReport = {
+      registration: 'atlas',
+      connected: true,
+      settings: { install: 'automatic', maintenance: true },
+      daily: 1700000000000,
+      versions: { smolvm: '1.0.0' },
+      inventory: {
+        installed: [
+          { name: 'jq', version: '1.7' },
+          { name: 'ffmpeg', version: '6.1' },
+        ],
+        kernel: '6.1',
+        freeKiB: 8388608,
+      },
+      history: [
+        {
+          id,
+          kind: 'install',
+          at: 1700000000000,
+          packages: ['openssh-server'],
+          changes: [{ name: 'openssh-server', version: '9.6' }],
+          message: 'Review changes to system packages.',
+          status: 'review',
+        },
+      ],
+    }
+    agents.software = {
+      start: () => () => {},
+      prepare: () => undefined,
+      disconnect: () => {},
+      async profile(_key, command) {
+        if (command && command !== 'scheduled') {
+          changes.push(command.action)
+          if (command.action === 'settings') report.settings = command.settings
+          if (command.action === 'decline')
+            report.history.unshift({
+              ...report.history[0],
+              id: 'decision',
+              status: 'denied',
+              reviewed: id,
+              message: 'Declined by the owner.',
+            })
+          if (command.action === 'check') report.running = 'Checking Ubuntu updates'
+        }
+        return report
+      },
+    }
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
+      page.setDefaultTimeout(7500)
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas?tab=profile')
+      const section = page.getByRole('region', { name: 'Software', exact: true })
+      const show = section.getByText('Review · openssh-server', { exact: true })
+      await show.waitFor()
+      await maybeScreenshot(section, 'software.png')
+      await section.getByText(/Installed packages/).click()
+      await section.getByLabel('Filter packages').fill('ffm')
+      await section.getByText('6.1', { exact: true }).waitFor()
+      await section.getByRole('button', { name: 'Decline' }).click()
+      await show.waitFor({ state: 'hidden' })
+      await section.getByText('Software history').click()
+      await section.getByText('Declined by the owner.').waitFor()
+      await section.getByLabel('Package installation', { exact: true }).click()
+      await page.getByRole('option', { name: 'Ask before installing' }).click()
+      await section.getByText(/Review the packages and dependencies/).waitFor()
+      await section.getByRole('switch', { name: 'Automatic maintenance' }).click()
+      await page.waitForFunction(
+        () => !(document.querySelector('.sky-agent-software input[type=checkbox]') as HTMLInputElement)?.checked,
+      )
+      await section.getByRole('button', { name: 'Check for updates now' }).click()
+      await section.getByRole('status').waitFor()
+      const title = await page.title()
+      await page.getByRole('button', { name: 'Work', exact: true }).click()
+      await page.goBack()
+      await section.getByRole('status').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await maybeScreenshot(section, 'software-phone.png')
+      const fits = await section.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await page.goForward()
+      await section.waitFor({ state: 'hidden' })
+      assert({
+        given: 'direct Profile navigation, a review and an update request',
+        should: 'keep the profile title, persist owner choices and fit mobile',
+        actual: [title, await page.title(), changes, report.settings, fits],
+        expected: [
+          'sky · Profile · Atlas · Agents',
+          'sky · Work · Atlas · Agents',
+          ['decline', 'settings', 'settings', 'check'],
+          { install: 'ask', maintenance: false },
+          true,
+        ],
+      })
+    } finally {
+      await browser?.close()
+      server.close()
       await rm(root, { recursive: true, force: true })
     }
   },

@@ -1,0 +1,31 @@
+.sky-agent-software {
+  overflow-wrap: anywhere;
+}
+.sky-agent-software > details,
+.sky-software-review,
+.sky-software-event {
+  border-top: 1px solid var(--sky-border-soft);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.sky-agent-software summary {
+  font-weight: 550;
+  cursor: pointer;
+}
+.sky-agent-software details details {
+  margin-top: 8px;
+}
+.sky-agent-software ul {
+  margin: 12px 0 0;
+  padding: 0;
+  max-height: 18rem;
+  overflow: auto;
+  list-style: none;
+}
+.sky-agent-software li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0;
+}
