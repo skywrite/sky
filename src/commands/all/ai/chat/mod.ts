@@ -27,6 +27,7 @@ import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
 import { createWebTools } from '#commands/lib/chat/webTools.ts'
 import { Command, CommandResult, Flag, whenNBTime } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
+import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
@@ -667,6 +668,7 @@ export default class AiChatTask extends Command {
           referenceData: (await legalReviewBrief(hooks, context.config)) || undefined,
           tools: {
             ...webTools,
+            ...createTerminalTools((line) => output.log(colors.dim(line))),
             ...fileTools,
             ...createReadChatTool({ notebookDir: DIR_BASE }),
             ...createPeopleByOrgTool({ notebookDir: DIR_BASE, contextTokens: hooks.researchContext?.contextTokens }),

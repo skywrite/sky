@@ -39,6 +39,7 @@ import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import { commandNameToToolName } from '#commands/lib/jsonSchema.ts'
 import { EventOutput, type OutputEvent } from '#commands/lib/output/EventOutput.ts'
+import { createTerminalTools } from '#lib/agents/terminal/mod.ts'
 import { CalendarSchedulerClient } from '#lib/calendarScheduler/client.ts'
 import { createDecisionChat } from '#lib/decisionWizard/chat.ts'
 import { legalReviewBrief, legalReviewContext } from '#lib/legalReview/chat.ts'
@@ -631,6 +632,9 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               drafts: writingDraftTools(hooks, writingDrafts, unsaved),
             }),
             ...webTools,
+            ...createTerminalTools((text) =>
+              onEvent({ type: 'tool-line', tool: 'delegate_to_terminal_agent', text, level: 'log' }),
+            ),
             // A browser has no shell directory, so a relative path resolves from home.
             ...createChatFileTools(
               {

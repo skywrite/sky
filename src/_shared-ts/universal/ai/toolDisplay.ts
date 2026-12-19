@@ -2,6 +2,7 @@
 const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   me_voice: { displayName: 'Ghostwriter' },
   ai_research: { displayName: 'AI Research' },
+  delegate_to_terminal_agent: { displayName: 'Terminal Agent' },
   ai_image: { displayName: 'AI Image' },
   google_agent: { displayName: 'Google Agent' },
   google_email_trash: { displayName: 'Gmail Trash' },
