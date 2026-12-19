@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Agent setup
@@ -49,6 +49,12 @@ Remove those separately when the guest no longer needs them.
 The optional `agent` object in the installation's `~/.sky/config.jsonc` identifies the notebook in the sidebar and
 the phone's More menu. It is independent of headless operation, update settings and permission to act.
 Only the name and role are required.
+
+Only the owner's Sky can create and manage agents.
+Once the service sees an agent configuration it refuses those operations for the rest of its lifetime,
+even if the file temporarily disappears during a settings update.
+The guest still serves its own portrait, chat and assignment endpoints.
+A link to the agent directory in a guest opens **About me**.
 
 ```json
 {

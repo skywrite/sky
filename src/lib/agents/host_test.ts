@@ -90,6 +90,37 @@ test('one private notebook per agent with a durable start and stop target', asyn
   }
 })
 
+test('a provisioned guest cannot manage agents even with SmolVM available', async () => {
+  const { host, config, operations, close } = await fixture()
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const file = path.join(config.DIR_SKY_LOCAL, 'config.jsonc')
+    await writeFile(file, JSON.stringify({ agent: { name: 'Review', role: 'Editor' } }))
+    const denied = await Promise.all([
+      failure(() => host.create(pressRelations)),
+      failure(() => host.list()),
+      failure(() => host.control(key, 'start')),
+      failure(() => host.control(key, 'stop')),
+      failure(() => host.assignmentPort(key)),
+      failure(() => host.portrait(key)),
+    ])
+    await writeFile(file, '{}')
+    denied.push(await failure(() => host.create(pressRelations)))
+    assert({
+      given: 'an identity added after startup, an existing registration and a later gap in settings',
+      should: 'deny every management operation before creating directories or starting jobs',
+      actual: [
+        denied.every((message) => message.includes('Only the owner')),
+        await readdir(path.dirname(config.agentRoots(key).DIR_BASE)),
+        operations.length,
+      ],
+      expected: [true, [key], 1],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('agent portraits come only from the host registration', async () => {
   const { host, config, close } = await fixture()
   try {

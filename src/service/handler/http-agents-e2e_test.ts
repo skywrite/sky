@@ -12,6 +12,7 @@ import { launchSharedBrowser, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers
 function fixture() {
   const rows: AgentSummary[] = []
   const agents: AgentsHost = {
+    requireOwner: () => {},
     identity: () => undefined,
     assignmentPort: async () => {
       throw new Error('No guest in this fixture')
@@ -62,6 +63,35 @@ test('the agent API accepts only local briefs, without host configuration or com
     should: 'only start the requested valid agent',
     actual: [foreign.status, pathInput.status, override.status, ok.status, rows.length],
     expected: [403, 400, 400, 202, 1],
+  })
+})
+
+test('agent mode blocks the management API and redirects bookmarked agent pages to the local profile', async () => {
+  const { agents, rows } = fixture()
+  await agents.create({ ...pressRelations, name: 'Atlas' })
+  agents.identity = () => ({ name: 'Studio', role: 'Editor', key: '_self' })
+  const app = createTestHttpApp(['/sample/time'], { agents })
+  const base = 'http://localhost/agents'
+  const post = (suffix: string) =>
+    app.request(base + '/_api' + suffix, {
+      method: 'POST',
+      headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+      body: JSON.stringify(pressRelations),
+    })
+  const pages = await Promise.all(['', '/new', '/atlas'].map((suffix) => app.request(base + suffix)))
+  assert({
+    given: 'an agent with a mocked runtime that would otherwise accept creation and controls',
+    should: 'refuse direct management requests and keep registrations unchanged',
+    actual: [
+      pages.every((r) => r.status === 302 && r.headers.get('location') === '/settings/me'),
+      (await app.request(base + '/_api')).status,
+      (await post('')).status,
+      (await post('/atlas/start')).status,
+      (await post('/atlas/stop')).status,
+      (await app.request(base + '/_api/atlas/portrait')).status,
+      rows.map((a) => a.status),
+    ],
+    expected: [true, 403, 403, 403, 403, 404, ['running']],
   })
 })
 
@@ -240,9 +270,10 @@ test(
         should: 'keep the normal brand and clock and withhold the agent portrait',
         actual: [
           await side.locator('.sky-agent-header').count(),
+          await side.getByRole('button', { name: 'Agents', exact: true }).count(),
           (await page.request.get(base + '/agents/_api/_self/portrait')).status(),
         ],
-        expected: [0, 404],
+        expected: [0, 1, 404],
       })
       const role = 'Public relations & "editorial" <team>'
       await writeFile(
@@ -262,9 +293,10 @@ test(
           await profile.locator('.sky-agent-portrait-badge').textContent(),
           await side.locator('.sky-agent-today .sky-agent-clock').isVisible(),
           await side.locator('.sky-brand').getAttribute('href'),
+          await side.getByRole('button', { name: 'Agents', exact: true }).count(),
           (await page.content()).includes('hidden-setting'),
         ],
-        expected: ['Atlas', role, 'AI', true, '/settings/about', false],
+        expected: ['Atlas', role, 'AI', true, '/settings/about', 0, false],
       })
       await profile.click()
       await page.waitForFunction(() => document.title === 'sky · About me')
@@ -285,10 +317,11 @@ test(
           await menu.locator('.sky-agent-identity strong').textContent(),
           await page.locator('.sky-bar .sky-agent-portrait-badge').textContent(),
           await menu.locator('.sky-agent-clock').isVisible(),
+          await menu.getByText('Agents', { exact: true }).count(),
           await page.title(),
           errors,
         ],
-        expected: ['Atlas', 'AI', true, 'sky · Clock', []],
+        expected: ['Atlas', 'AI', true, 0, 'sky · Clock', []],
       })
     } finally {
       await browser?.close()

@@ -53,6 +53,7 @@ export async function fixture(queryModel: QueryModel = async () => 'NONE') {
   await owner.put('library/Private.md', '# Private plans\n\nConfidential')
   const rows: AgentSummary[] = []
   const host: AgentsHost = {
+    requireOwner: () => {},
     identity: () => undefined,
     assignmentPort: async () => port,
     portrait: async () => null,

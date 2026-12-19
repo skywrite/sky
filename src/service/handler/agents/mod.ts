@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
@@ -23,7 +23,12 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     if (error instanceof AgentError || error instanceof WorkstreamError) return c.json({ message: error.message }, 409)
     return c.json({ message: 'Could not access the agent files. Check the local Sky directories and try again.' }, 500)
   })
-  app.get('/', async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
+  const ownerOnly: MiddlewareHandler = async (c, next) => {
+    if (host.identity()) return c.json({ message: 'Only the owner’s Sky can create or manage agents.' }, 403)
+    host.requireOwner()
+    await next()
+  }
+  app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
   app.on(['GET', 'POST'], '/:key/inference', async (c) => {
     if (host.identity() || !host.inference) return c.notFound()
     const key = c.req.param('key')
@@ -100,7 +105,9 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     return c.json(AssignmentReport.parse(report))
   })
   app.get('/:key/portrait', async (c) => {
-    const bytes = await host.portrait(c.req.param('key'))
+    const key = c.req.param('key')
+    if (host.identity() && key !== selfKey) return c.notFound()
+    const bytes = await host.portrait(key)
     if (!bytes) return c.notFound()
     return c.body(bytes, 200, {
       'content-type': 'image/png',
@@ -108,13 +115,13 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
       'cache-control': 'private, no-cache',
     })
   })
-  app.post('/', async (c) => {
+  app.post('/', ownerOnly, async (c) => {
     const parsed = agentBrief.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success)
       return c.json({ message: 'Check the agent name and complete the role, success criteria and personality.' }, 400)
     return c.json(await host.create(parsed.data), 202)
   })
-  app.post('/:key/:action', async (c) => {
+  app.post('/:key/:action', ownerOnly, async (c) => {
     const { key, action } = c.req.param()
     if (action !== 'start' && action !== 'stop') return c.json({ message: 'Choose start or stop.' }, 400)
     await host.control(key, action)

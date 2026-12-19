@@ -26,12 +26,12 @@ const tools: MoreLink[] = [
 
 const settings: MoreLink = { href: '/settings', label: 'Settings', icon: 'settings' }
 
-export function moreDestinations(experiments: SidebarExperiments) {
+export function moreDestinations(experiments: SidebarExperiments, agentMode: boolean) {
   const available = [...tools]
   if (experiments.outbox) available.push({ href: '/outbox', label: 'Outbox', icon: 'outbox' })
   for (const entry of extensionNavItems) available.push({ ...entry, icon: 'extension' })
   return [
-    { label: 'Notebook', links: records },
+    { label: 'Notebook', links: agentMode ? records.filter((link) => link.href !== '/agents') : records },
     { label: 'Tools', links: available },
     { label: 'Settings', links: [settings] },
   ]

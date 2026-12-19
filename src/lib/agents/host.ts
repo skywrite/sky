@@ -106,11 +106,21 @@ const lifecycle = (roots: Roots) =>
 
 export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lifecycle, machine, health }) {
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
+  // Provisioning can happen after startup. Once identified, a guest cannot become a host
+  // because its settings are temporarily missing or its display fields are incomplete.
+  let guest = false
+  function configuredAgent() {
+    const agent = readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed?.agent
+    if (agent != null) guest = true
+    return agent
+  }
+  function requireOwner() {
+    if (guest || configuredAgent() != null) throw new AgentError('Only the owner’s Sky can create or manage agents.')
+  }
   // An existing VM may already be serving pages when the host provisions its identity.
   const identity = (): NotebookAgent | undefined => {
     try {
-      const file = readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))
-      const agent = agentIdentity(file?.parsed?.agent)
+      const agent = agentIdentity(configuredAgent())
       if (agent) return { ...agent, key: selfKey, portraitVersion: portraitVersion(config.DIR_SKY_LOCAL) }
     } catch {
       // Keep serving the notebook if the local settings are temporarily unreadable.
@@ -186,8 +196,9 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
   }
   return {
     identity,
+    requireOwner,
     async assignmentPort(key: string) {
-      if (identity()) throw new AgentError('Assignments can only be delegated from the owner’s Sky.')
+      requireOwner()
       const record = await read(key)
       if (!record) throw new AgentError('Agent not found. Refresh your list of agents.')
       const agent = await summary(record, await runtime.findSmolvm())
@@ -196,10 +207,12 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
     },
     async portrait(key: string) {
       if (key === selfKey) return identity() ? readPortrait(config.DIR_SKY_LOCAL) : null
+      requireOwner()
       if (!(await read(key).catch(() => null))) return null
       return readPortrait(config.agentRoots(key).DIR_SKY_LOCAL)
     },
     async list(): Promise<AgentsReport> {
+      requireOwner()
       const binary = await runtime.findSmolvm()
       const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
         if (missing(error)) return []
@@ -223,6 +236,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       return { agents, problems, available: !!binary, timezone: await timezone() }
     },
     async create(input: AgentBrief) {
+      requireOwner()
       const brief = agentBrief.parse(input)
       const key = agentKey(brief.name)
       if (key === 'new') throw new AgentError('Choose a name other than New.')
@@ -253,6 +267,7 @@ export function createAgentsHost(config: HostConfig, runtime = { findSmolvm, lif
       })
     },
     async control(key: string, action: AgentAction) {
+      requireOwner()
       const record = await read(key).catch((error) => {
         if (missing(error)) return null
         throw error

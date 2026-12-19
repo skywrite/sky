@@ -192,7 +192,7 @@ function Canvas() {
   const { promptDay, dismissPrompt, startedDay } = useReviewPrompt()
   const shownReview = reviewDay ?? promptDay
   const sidebarExperiments = useSettingsBoot()
-  const moreGroups = moreDestinations(sidebarExperiments)
+  const moreGroups = moreDestinations(sidebarExperiments, !!agent)
   const destinations = moreGroups.flatMap((group) => group.links)
   const currentDestination = destinations.find((link) => path === link.href || path.startsWith(link.href + '/'))
   const { shortcuts, save: saveShortcuts } = useSidebarShortcuts(destinations)
@@ -236,6 +236,9 @@ function Canvas() {
   const isProjects = projectsPath !== undefined
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const isAgents = path === '/agents' || path.startsWith('/agents/')
+  useEffect(() => {
+    if (agent && isAgents) go(SETTINGS_PAGES['about-me'].href, true)
+  }, [isAgents, go])
   const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
   useEffect(() => {
     if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
@@ -764,16 +767,18 @@ function Canvas() {
                 <SidebarIcon name="projects" />
                 <span>Projects</span>
               </button>
-              <button
-                type="button"
-                className="sky-thread sky-side-primary"
-                data-active={isAgents}
-                aria-current={isAgents ? 'page' : undefined}
-                onClick={() => navigate('/agents')}
-              >
-                <SidebarIcon name="agents" />
-                <span>Agents</span>
-              </button>
+              {!agent && (
+                <button
+                  type="button"
+                  className="sky-thread sky-side-primary"
+                  data-active={isAgents}
+                  aria-current={isAgents ? 'page' : undefined}
+                  onClick={() => navigate('/agents')}
+                >
+                  <SidebarIcon name="agents" />
+                  <span>Agents</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -865,7 +870,7 @@ function Canvas() {
         ) : isCollections ? (
           <CollectionsMain key={path + search} path={path} search={search} navigate={navigate} />
         ) : isAgents ? (
-          <AgentsMain key={path} page={path.slice('/agents/'.length)} navigate={navigate} />
+          !agent && <AgentsMain key={path} page={path.slice('/agents/'.length)} navigate={navigate} />
         ) : isProjects ? (
           <WorkstreamsMain id={projectId} navigate={navigate} />
         ) : isNewAutomation ? (

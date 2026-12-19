@@ -128,8 +128,10 @@ async function fixture() {
     timezone: 'UTC',
   }
   const host: AgentsHost = {
-    ...agents,
-    identity: () => undefined,
+    ...createAgentsHost({
+      DIR_SKY_LOCAL: path.join(root, 'owner'),
+      agentRoots: () => ({ DIR_SKY_LOCAL: root, DIR_BASE: root, DIR_USER_DATA: path.join(root, 'data') }),
+    }),
     list: async () => ({ agents: [agent], available: true, timezone: 'UTC' }),
     assignmentPort: async (key) => {
       if (key !== agent.key) throw new Error('Invalid key')
