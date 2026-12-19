@@ -3,11 +3,11 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export HOME=/home/sky
-export PATH="$HOME/.bun/bin:$HOME/sky-app/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 export TZ="$2"
 app="$HOME/sky-app"
 as_sky() {
-  runuser -u sky -- env HOME="$HOME" PATH="$PATH" TZ="$TZ" "$@"
+  runuser -u sky -- env HOME="$HOME" PATH="$HOME/.bun/bin:$app/bin:$PATH" TZ="$TZ" "$@"
 }
 create_user() {
   mkdir -p "$HOME"
@@ -18,7 +18,8 @@ create_user() {
       useradd --no-create-home --non-unique --uid "$1" --shell /bin/bash sky
     fi
   fi
-  chown sky:sky "$HOME"
+  [ "$(id -u sky)" != 0 ] || { echo 'Sky requires an unprivileged guest user.' >&2; exit 1; }
+  chown -h sky:sky "$HOME"
 }
 check_workspace() {
   as_sky test -w "$HOME/Sky"
@@ -97,7 +98,7 @@ case "$1" in
     cd "$app/src"
     mkdir -p /tmp/debs/partial
     echo 'Dir::Cache::archives "/tmp/debs/";' > /tmp/sky-apt.conf
-    APT_CONFIG=/tmp/sky-apt.conf bun node_modules/playwright/cli.js install-deps chromium
+    APT_CONFIG=/tmp/sky-apt.conf "$HOME/.bun/bin/bun" node_modules/playwright/cli.js install-deps chromium
     as_sky bun node_modules/playwright/cli.js install chromium
     cd /tmp
     tar -cf /tmp/browser.tar debs/*.deb -C "$HOME/.cache" ms-playwright
@@ -112,8 +113,17 @@ case "$1" in
     as_sky tar -C "$HOME/.cache" -xf "$archive" ms-playwright
     ;;
   browser)
+    # A legacy guest already has a writable checkout. Never execute its Playwright as root.
+    # Ubuntu 24.04 Chromium dependencies for the legacy online installer only.
+    cd /
+    apt-get -qq -o Acquire::Retries=3 update
+    apt-get -qy --no-remove --no-install-recommends install xvfb fonts-noto-color-emoji fonts-unifont \
+      libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic \
+      fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 \
+      libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+      libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
+      libxkbcommon0 libxrandr2
     cd "$app/src"
-    bun node_modules/playwright/cli.js install-deps chromium
     as_sky bun node_modules/playwright/cli.js install chromium
     as_sky mkdir -p -m 700 "$HOME/.sky/browser/private-profile"
     ;;
