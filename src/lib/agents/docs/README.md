@@ -183,3 +183,14 @@ Starting the VM again launches its installed supervisor.
 Sky checks the saved port and both folder mappings before restarting a machine.
 The host checks the guest's `/health` endpoint before offering **Open notebook**.
 Stopping an agent preserves its files and disk. Keep all three roots when moving an installation.
+
+**Profile → Delete agent → Move to Trash** stops the verified VM and ends sharing.
+The host groups the three original folders under **Sky agent - atlas** in Trash, inside **Notebook**, **Data**
+and **Runtime** respectively. The owner's originals and shared software cache stay in place.
+To recover an agent, return all three folders to their original locations before reusing its name.
+Review collection access and share again if needed.
+
+The host serializes registration, removal and grants by folder key outside the agent's own directories.
+An old confirmation cannot remove a replacement, and the old collection grants must be retired before reusing a key.
+Wait for private workers to finish their writes before moving the runtime.
+The shared image builders can continue independently.

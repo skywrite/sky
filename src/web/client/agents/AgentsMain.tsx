@@ -1,4 +1,4 @@
-import { Button, Loader, Modal } from '@mantine/core'
+import { Button, Group, Loader, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
@@ -10,6 +10,7 @@ import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
 import { clearDraft, savedDraftUrl } from './builder/draft.ts'
 import type { Handoff } from './builder/work.ts'
+import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
 import { NewAgent } from './NewAgent.tsx'
 import { portrait } from './pictures.ts'
 import { request } from './request.ts'
@@ -39,12 +40,14 @@ function State({ agent }: { agent: AgentSummary }) {
 function Profile({
   agent: a,
   control,
+  remove,
   busy,
   available,
   navigate,
 }: {
   agent: AgentSummary
   control: (action: AgentAction) => void
+  remove: (agent: AgentSummary) => void
   busy: boolean
   available: boolean
   navigate: (path: string) => void
@@ -99,7 +102,12 @@ function Profile({
         notebook={hostBrowser ? url : undefined}
       />
       <section className="sky-agent-info" aria-live="polite" hidden={ready && view !== 'Profile'}>
-        <h2>{ready ? 'Private workspace' : a.message}</h2>
+        <Group justify="space-between">
+          <h2>{ready ? 'Private workspace' : a.message}</h2>
+          <Button variant="danger" disabled={busy || pending(a)} onClick={() => remove(a)}>
+            Delete agent
+          </Button>
+        </Group>
         {ready ? (
           <>
             <p>
@@ -193,6 +201,7 @@ export function AgentsMain({
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [deletion, setDeletion] = useState<AgentSummary>()
   const [revision, refresh] = useState(0)
   const agent = report?.agents.find((a) => a.key === page)
   const creating = page === 'new'
@@ -201,6 +210,7 @@ export function AgentsMain({
     if (title) document.title = 'sky · ' + title
   }, [title])
   useEffect(() => {
+    if (busy) return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -223,7 +233,19 @@ export function AgentsMain({
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [revision, creating])
+  }, [revision, creating, busy])
+  function removed(agent: AgentSummary) {
+    setDeletion(undefined)
+    setActionError('')
+    setReport(
+      (current) =>
+        current && {
+          ...current,
+          agents: current.agents.filter((a) => a.registration !== agent.registration),
+        },
+    )
+    if (page === agent.key) navigate('/agents', true)
+  }
   async function submit(
     input: AgentBrief | AgentAction,
     access?: Selection & { revision: string },
@@ -301,7 +323,15 @@ export function AgentsMain({
               />
             ) : page ? (
               agent ? (
-                <Profile agent={agent} control={submit} busy={busy} available={report.available} navigate={navigate} />
+                <Profile
+                  key={agent.registration}
+                  agent={agent}
+                  control={submit}
+                  remove={setDeletion}
+                  busy={busy}
+                  available={report.available}
+                  navigate={navigate}
+                />
               ) : (
                 <p>Agent not found. Return to All agents to choose an existing agent.</p>
               )
@@ -337,6 +367,15 @@ export function AgentsMain({
             ))}
         </div>
       </div>
+      {deletion && (
+        <DeleteAgentDialog
+          agent={deletion}
+          busy={busy}
+          setBusy={setBusy}
+          onClose={() => setDeletion(undefined)}
+          onRemoved={removed}
+        />
+      )}
     </main>
   )
 }

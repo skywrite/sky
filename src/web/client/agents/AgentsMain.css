@@ -253,7 +253,8 @@
   font-size: 17px;
   line-height: 1.55;
 }
-.sky-agents [role='alert'] {
+.sky-agents [role='alert'],
+.sky-agent-delete-error {
   color: var(--mantine-color-error);
   margin: 12px 0;
   font-size: 16px;

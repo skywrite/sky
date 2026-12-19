@@ -139,6 +139,131 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
 
 test(
   {
+    name: 'Deleting an agent from Profile requires confirmation and recovers from a failed attempt',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-agents-delete-'))
+    const { agents, rows } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      let deletes = 0
+      const reply = Promise.withResolvers<void>()
+      const remove = agents.remove
+      agents.remove = async (...args) => {
+        if (++deletes === 1) throw new AgentError('Could not move Atlas to Trash. Check permissions and retry.')
+        if (deletes === 3) await reply.promise
+        return remove(...args)
+      }
+      const directory = 'http://127.0.0.1:' + address.port + '/agents'
+      await page.goto(directory)
+      const main = page.locator('.sky-agents')
+      await main.getByRole('button', { name: /Atlas/ }).click()
+      await main.getByRole('button', { name: 'Profile', exact: true }).click()
+      await page.reload()
+      const button = main.getByRole('button', { name: 'Delete agent' })
+      await button.click()
+      const modal = page.getByRole('dialog', { name: 'Delete Atlas?' })
+      const confirm = modal.getByRole('button', { name: 'Move to Trash' })
+      await modal.getByRole('button', { name: 'Cancel' }).click()
+      await modal.waitFor({ state: 'hidden' })
+      assert({
+        given: 'a direct Profile reload and a cancelled deletion',
+        should: 'leave the agent running without submitting a request',
+        actual: [await page.title(), deletes, rows[0]?.status],
+        expected: ['sky · Profile · Atlas · Agents', 0, 'running'],
+      })
+      await button.click()
+      await confirm.click()
+      await modal
+        .getByRole('alert')
+        .filter({ hasText: /Check permissions/ })
+        .waitFor()
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')!).opacity === '1')
+      await maybeScreenshot(page, 'agent-delete-retry.png')
+      const start = performance.now()
+      await confirm.click()
+      const progress = page.getByRole('progressbar', { name: 'Deleting Atlas' })
+      const status = page.getByRole('dialog').getByRole('status')
+      await status.filter({ hasText: 'Shutting down the VM' }).waitFor()
+      await page.keyboard.press('Escape')
+      await status.filter({ hasText: 'Ending shared access' }).waitFor()
+      const middle = await progress.getAttribute('aria-valuenow')
+      await maybeScreenshot(page, 'agent-delete-progress.png')
+      await status.filter({ hasText: 'Moving files to Trash' }).waitFor()
+      await status.filter({ hasText: 'Moved to Trash' }).waitFor()
+      const complete = await progress.getAttribute('aria-valuenow')
+      await maybeScreenshot(page, 'agent-delete-complete.png')
+      await main.getByText('Create your first agent').waitFor()
+      assert({
+        given: 'a quick successful reply and an Escape key press during deletion',
+        should: 'show shutdown, sharing, Trash and confirmation over about three seconds',
+        actual: [middle, complete, performance.now() - start >= 2900],
+        expected: ['60', '100', true],
+      })
+      await page.waitForFunction(() => document.title === 'sky · Agents')
+      await page.goBack()
+      await main.getByText(/Agent not found/).waitFor()
+      const title = await page.title()
+      await page.goForward()
+      await main.getByText('Create your first agent').waitFor()
+      assert({
+        given: 'a failed move, successful retry, then back and forward',
+        should: 'refresh the directory, keep the title and avoid showing a deleted profile',
+        actual: [deletes, rows.length, title, await page.title(), new URL(page.url()).pathname],
+        expected: [2, 0, 'sky · Agents', 'sky · Agents', '/agents'],
+      })
+      await agents.create({ ...pressRelations, name: 'Atlas' })
+      await agents.control('atlas', 'stop')
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.goto(directory + '/atlas')
+      await button.click()
+      await confirm.click()
+      await status.filter({ hasText: 'Checking the workspace' }).waitFor()
+      await status.filter({ hasText: 'Waiting for Sky to confirm' }).waitFor()
+      assert({
+        given: 'a stopped agent, reduced motion and a response taking longer than the animation',
+        should: 'wait without animation or reporting success',
+        actual: [
+          await progress.getAttribute('aria-valuenow'),
+          await progress
+            .locator('circle')
+            .first()
+            .evaluate((el) =>
+              getComputedStyle(el)
+                .transitionDuration.split(',')
+                .every((time) => time.trim() === '0s'),
+            ),
+          await progress
+            .locator('svg')
+            .first()
+            .evaluate((el) => getComputedStyle(el).animationName),
+          rows.length,
+        ],
+        expected: ['95', true, 'none', 1],
+      })
+      reply.resolve()
+      await status.filter({ hasText: 'Moved to Trash' }).waitFor()
+      await main.getByText('Create your first agent').waitFor()
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
     name: 'The agent interview follows the answers, reviews one brief and opens the new agent in Chat',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,
