@@ -58,7 +58,7 @@ test('summarizeSpreadsheet', () => {
         properties: { sheetId: 0, title: 'Data', gridProperties: { rowCount: 100, columnCount: 26 } },
         charts: [{ chartId: 42, spec: { title: 'Spend by month' } }, { chartId: undefined }],
       },
-      { properties: { sheetId: 7, title: 'Notes' } },
+      { properties: { sheetId: 7, title: 'Notes', hidden: true } },
     ],
   }
 
@@ -72,11 +72,12 @@ test('summarizeSpreadsheet', () => {
         {
           sheetId: 0,
           title: 'Data',
+          hidden: false,
           rows: 100,
           columns: 26,
           charts: [{ chartId: 42, title: 'Spend by month' }],
         },
-        { sheetId: 7, title: 'Notes', rows: undefined, columns: undefined, charts: [] },
+        { sheetId: 7, title: 'Notes', hidden: true, rows: undefined, columns: undefined, charts: [] },
       ],
     },
     actual: summarizeSpreadsheet(raw),

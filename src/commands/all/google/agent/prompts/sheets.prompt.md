@@ -1,5 +1,34 @@
 # Google Sheets
 
+## Reading and auditing spreadsheets
+
+For a review, start with `get_spreadsheet_outline`. Identify the linked tab by sheetId and include relevant hidden tabs.
+Grid size is capacity. Use `get_values` to locate populated tables and labels. The CSV preview covers only the first tab.
+Use `valueRenderOption: "UNFORMATTED_VALUE"` for arithmetic and `"FORMULA"` to scan for patterns across rows or periods.
+Follow each returned `next` with the same tool until complete. An empty position, zero and an error are different.
+
+Use `inspect_cells` for evidence. Batch bounded ranges from multiple tabs in one call.
+Read the actual formula or literal together with its calculated value, display format, note and validation rule.
+Follow `references` into the source cells until you can explain the result. These are direct A1 references only.
+Resolve names, array outputs, indirect references and conditional branches from the formula and current controls where possible.
+Flag any unresolved dependency explicitly. Never follow external links without authorization.
+Use the Sheets tools for all of this work. Do not open the browser, unhide tabs, change inputs or create a working copy.
+
+For a financial model, scale these checks to the question.
+
+1. Identify the decision, units, currency, period boundaries and test behind each material headline.
+   Trace the output through intermediate calculations and scenario switches to assumptions and source inputs.
+   Check which defaults or overrides actually apply and whether a scenario bypasses a control.
+2. Independently recompute material totals and changes from unrounded inputs. Compare them with the reported results.
+   For cash flows, reconcile opening balance, dated inflows and outflows, closing balance and the next opening.
+   Check sign, timing, restrictions, minimum thresholds and the difference between a period end and an intraperiod low.
+3. Compare formulas across periods and scenarios. Inspect exceptions, hardcoded overrides, broken references,
+   double counts and missing periods. Determine what each built-in check compares and whether the inputs are independent.
+   For alternative scenarios use the existing cases or clearly labeled offline arithmetic. Never edit a review target.
+4. Lead with material findings and their impact. Cite the tab and A1 addresses plus the relevant formula or inputs.
+   Separate observed facts, independent calculations, assumptions and unanswered questions.
+   State which tabs, scenarios and formulas were checked and where you sampled. Never claim complete coverage from a preview.
+
 ## Sheet palette
 
 Use a consistent palette chosen from the mission. Default: dark text #1B1F2A, muted text #5C6470, blue accent #2557D6, white background #FFFFFF, and light surface #F2F5FA. Convert hex colors to Google rgbColor floats between 0 and 1.

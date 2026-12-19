@@ -138,10 +138,13 @@ for (const kind of ['doc', 'slides', 'sheet'] as const) {
         suggestions: names.has('suggest_doc_edit'),
         slides: names.has('create_presentation'),
         sheet: names.has('create_spreadsheet'),
+        inspect: names.has('inspect_cells'),
         shared: names.has('find_files') && names.has('read_file') && names.has('load_workspace_tools'),
         docInstructions: instructions.includes('## Styling Docs with batch_update_doc'),
         slideInstructions: instructions.includes('## Building Slides'),
         sheetInstructions: instructions.includes('## Building Spreadsheets'),
+        audit:
+          instructions.includes('inspect_cells') && instructions.includes('Independently recompute material totals'),
         slideTokens: instructions.includes('# Design Tokens (mandatory)'),
       },
       expected: {
@@ -149,10 +152,12 @@ for (const kind of ['doc', 'slides', 'sheet'] as const) {
         suggestions: kind === 'doc',
         slides: kind === 'slides',
         sheet: kind === 'sheet',
+        inspect: kind === 'sheet',
         shared: true,
         docInstructions: kind === 'doc',
         slideInstructions: kind === 'slides',
         sheetInstructions: kind === 'sheet',
+        audit: kind === 'sheet',
         slideTokens: kind === 'slides',
       },
     })
@@ -264,9 +269,14 @@ test('a read-only mission is offered only the tools that read', async () => {
     should:
       'offer the reading tools of both formats and none that change a file, refuse a changing tool named anyway before any Google request, and say so in its instructions',
     actual: {
-      reads: ['read_file', 'list_comments', 'get_values', 'get_spreadsheet_outline', 'get_doc_outline'].every((name) =>
-        active.includes(name),
-      ),
+      reads: [
+        'read_file',
+        'list_comments',
+        'get_values',
+        'inspect_cells',
+        'get_spreadsheet_outline',
+        'get_doc_outline',
+      ].every((name) => active.includes(name)),
       changes: active.filter((name) => changing.includes(name)),
       refused: String(refused).includes('this mission only reads'),
       told: selected.instructions().some((message) => String(message.content).includes('# This mission only reads')),

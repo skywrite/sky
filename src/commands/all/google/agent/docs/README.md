@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-12-09
+updated: 2026-12-19
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -143,6 +143,19 @@ Reads and outlines reuse the shared [document snapshot](../../docs/README.md#doc
 `includeOutline: true`, so content and editing positions need no separate
 tool round. The outline covers all tabs even on a single-tab content read;
 continuation pages and content-only reads omit it by default.
+
+### Spreadsheet inspection
+
+The first-tab CSV is a preview. For a review use the outline, including hidden tabs, then `get_values` for
+bulk reads and `inspect_cells` for the evidence behind an output.
+One Sheets grid request keeps the formula or literal, computed value and displayed text together.
+An effective value alone can come from a spill or pivot. Treating it as a hardcoded input would misstate the model.
+
+Live Sheets and chat's `inspect_workbook` share the cell representation and range cursor in `lib/spreadsheets/inspection.ts`.
+The cursor counts every requested position, including blanks omitted from the result.
+Cell references identify direct A1 operands. The agent follows them and verifies which branches apply.
+Local XLSX results are cached at export time. The reader checks the worksheet XML because SheetJS can
+supply a zero when the file contains a formula without a saved result.
 
 ## Document verification
 

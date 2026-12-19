@@ -414,6 +414,178 @@ test("copy_file - convert stamps the copy as the source's twin", async () => {
   })
 })
 
+test('inspect_cells reads several tabs in a single grid request with absolute addresses', async () => {
+  const calls: DriveCall[] = []
+  let ranges: string[] = []
+  let fields = ''
+  const { tools, state } = await agentToolsOver((url) => {
+    fields = url.searchParams.get('fields') ?? ''
+    ranges = url.searchParams.getAll('ranges')
+    return Response.json({
+      sheets: [
+        {
+          properties: { title: 'Rates' },
+          data: [
+            {
+              startRow: 4,
+              startColumn: 1,
+              rowData: [
+                {
+                  values: [
+                    {
+                      userEnteredValue: { numberValue: 0.04256 },
+                      formattedValue: '4.3%',
+                      note: 'Annual',
+                      effectiveFormat: { numberFormat: { pattern: '0.0%' } },
+                    },
+                    { userEnteredValue: { boolValue: false }, dataValidation: { condition: { type: 'BOOLEAN' } } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          properties: { title: 'Annual Plan' },
+          data: [
+            {
+              startRow: 10,
+              startColumn: 2,
+              rowData: [
+                {
+                  values: [
+                    {
+                      userEnteredValue: { formulaValue: '=1/0' },
+                      effectiveValue: { errorValue: { type: 'DIVIDE_BY_ZERO' } },
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              startRow: 1,
+              startColumn: 2,
+              rowData: [
+                {},
+                {
+                  values: [
+                    {},
+                    {
+                      userEnteredValue: { formulaValue: '=Rates!$B$5*C3' },
+                      effectiveValue: { numberValue: 0 },
+                      formattedValue: '–',
+                    },
+                    { effectiveValue: { stringValue: 'Spill' } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+  }, calls)
+  const result = await tools.inspect_cells.execute({
+    spreadsheetId: 'atlas',
+    ranges: ["'Annual Plan'!C2:E3", 'Rates!B5:C5', "'Annual Plan'!C11"],
+  })
+  if (typeof result === 'string') throw new Error(result)
+  assert({
+    given: 'a sparse grid, reversed tab and block order, and a calculation with a zero result',
+    should: 'return exact formula, formatted and underlying values without writing or confusing blank positions',
+    actual: [
+      calls.map((call) => [call.path, call.body]),
+      state.files,
+      ranges,
+      [
+        'userEnteredValue',
+        'effectiveValue',
+        'formattedValue',
+        'note',
+        'dataValidation',
+        'startRow',
+        'startColumn',
+      ].every((key) => fields.includes(key)),
+      result.checked,
+      result.complete,
+      JSON.parse(JSON.stringify(result.cells)),
+    ],
+    expected: [
+      [['/v4/spreadsheets/atlas', undefined]],
+      [],
+      ["'Annual Plan'!C2:E3", "'Rates'!B5:C5", "'Annual Plan'!C11"],
+      true,
+      9,
+      true,
+      [
+        {
+          address: "'Annual Plan'!D3",
+          kind: 'formula',
+          formula: '=Rates!$B$5*C3',
+          value: 0,
+          displayed: '–',
+          references: ["'Rates'!B5", "'Annual Plan'!C3"],
+        },
+        { address: "'Annual Plan'!E3", kind: 'derived', value: 'Spill' },
+        {
+          address: "'Rates'!B5",
+          kind: 'literal',
+          value: 0.04256,
+          displayed: '4.3%',
+          note: 'Annual',
+          numberFormat: '0.0%',
+        },
+        { address: "'Rates'!C5", kind: 'literal', value: false, validation: { condition: { type: 'BOOLEAN' } } },
+        { address: "'Annual Plan'!C11", kind: 'formula', formula: '=1/0', error: 'DIVIDE_BY_ZERO', references: [] },
+      ],
+    ],
+  })
+})
+
+test('Sheets value reads preserve render options through continuations and include rows past 200', async () => {
+  const modes: (string | null)[] = []
+  const { tools } = await agentToolsOver((url) => {
+    modes.push(url.searchParams.get('valueRenderOption'))
+    const offset = Number(/!A(\d+)/.exec(decodeURIComponent(url.pathname))?.[1]) - 1
+    return Response.json({ values: Array.from({ length: 310 - offset }, (_, i) => [offset + i, 'x'.repeat(200)]) })
+  }, [])
+  const request = { spreadsheetId: 'atlas', range: 'Rates!A1:B310' }
+  const first = await tools.get_values.execute({ ...request, valueRenderOption: 'UNFORMATTED_VALUE' })
+  if (typeof first === 'string' || !first.next) throw new Error('No continuation')
+  const last = await tools.get_values.execute(first.next)
+  if (typeof last === 'string') throw new Error(last)
+  await tools.get_values.execute({ ...request, valueRenderOption: 'FORMULA' })
+  await tools.get_values.execute(request)
+  assert({
+    given: 'a long range, a formula scan and a default display read',
+    should: 'keep render options, deliver each row once and include a complete final page',
+    actual: [
+      modes,
+      first.values.length > 200,
+      last.values[0][0],
+      [...first.values, ...last.values].length,
+      last.complete,
+    ],
+    expected: [['UNFORMATTED_VALUE', 'UNFORMATTED_VALUE', 'FORMULA', null], true, first.values.length, 310, true],
+  })
+})
+
+test('get_values automatically reads across sparse blocks without shifting row numbers', async () => {
+  const queries: string[] = []
+  const { tools } = await agentToolsOver((url) => {
+    queries.push(decodeURIComponent(url.pathname.split('/').pop()!))
+    return Response.json({ values: [[queries.length]] })
+  }, [])
+  const page = await tools.get_values.execute({ spreadsheetId: 'atlas', range: 'Budget!A5:T510' })
+  if (typeof page === 'string') throw new Error(page)
+  assert({
+    given: 'a trimmed block with another value after 499 blank rows',
+    should: 'deliver it in the same tool result at its original offset',
+    actual: [queries, page.values[0], page.values[499], page.values[500], page.complete],
+    expected: [["'Budget'!A5:T504", "'Budget'!A505:T510"], [1], [], [2], true],
+  })
+})
+
 test('get_values - the Sheets API refusal of an Office file points at read_file', async () => {
   const { tools } = await agentToolsOver(uploadedWorkbookApi(false), [])
 

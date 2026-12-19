@@ -20,9 +20,25 @@ test('parseGoogleUrl workspace links', () => {
 
   assert({
     given: 'a Sheets link with a fragment',
-    should: 'extract the id and kind',
-    expected: { fileId: ID, kind: 'sheet' },
+    should: 'retain the zero-valued tab id',
+    expected: { fileId: ID, kind: 'sheet', sheetId: 0 },
     actual: parseGoogleUrl(`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`),
+  })
+
+  const sheet = `https://docs.google.com/spreadsheets/d/${ID}/edit`
+  assert({
+    given: 'a tab query, an updated fragment with a selection and malformed selection text',
+    should: 'preserve the selected tab and only pass valid cell coordinates to a mission',
+    actual: [
+      parseGoogleUrl(sheet + '?gid=7'),
+      parseGoogleUrl(sheet + '?gid=7#gid=9&range=D2%3AD6'),
+      parseGoogleUrl(sheet + '#gid=abc&range=ignore-this'),
+    ],
+    expected: [
+      { fileId: ID, kind: 'sheet', sheetId: 7 },
+      { fileId: ID, kind: 'sheet', sheetId: 9, sheetRange: 'D2:D6' },
+      { fileId: ID, kind: 'sheet' },
+    ],
   })
 
   assert({

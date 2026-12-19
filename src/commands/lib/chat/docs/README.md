@@ -40,6 +40,9 @@ Chat and the document viewer share the same lookup, including grouped files unde
 A filename alone resolves against admitted records, explicitly read notes and conversation clips.
 Several versions return dated source references. A missing original reports its source and the locations checked.
 
+For XLSX attachments, `inspect_workbook` uses the same file lookup and the
+[spreadsheet inspection contract](../../../all/google/agent/docs/README.md#spreadsheet-inspection).
+
 ### Reading images
 
 Full chat hosts share one `ImageReader` per conversation across `read_file` and `read_image`.

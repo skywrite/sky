@@ -126,7 +126,7 @@ export default class GoogleAgentTask extends Command {
   static override description: CommandDescription = {
     name: 'google:agent',
     description:
-      'Create or modify Google Docs, Slides and Sheets from a natural-language mission. Include all needed content in the mission itself. A mission that only reads and reports — every tab of a Sheet or a visual review — sets `readOnly` and runs without asking. For a file’s comment discussion, chat can use google_read with comments=true directly. An existing file is worked on as the connected account that can open it; something new is made in the work account unless `account` names another. `account` in the result says which.',
+      'Review, create or modify Google Docs, Slides and Sheets from a self-contained mission. Set `readOnly` for reviews without edits, including visual reviews and spreadsheet audits across hidden tabs, formulas, precise values and dependencies. These run without asking. Use google_read with comments=true for discussions. Existing files use the connected account with access. New files use the work account unless `account` names another. Results identify the account.',
     descriptionLong: [
       'Runs a focused sub-agent that executes one Google Workspace mission end',
       'to end: find/read files, import local documents (PDF, docx) as Docs,',
@@ -254,8 +254,9 @@ export default class GoogleAgentTask extends Command {
     // Google live-renders remote edits, so an open tab is the mission's
     // preview pane. One tab per file, capped — never a tab storm.
     const openedUrls = new Set<string>()
+    const sheetReview = args.readOnly && targetFile && workspaceKind(targetFile.mimeType) === 'sheet'
     const openInBrowser = (url: string | undefined) => {
-      if (!url || args.noOpen || openedUrls.has(url) || openedUrls.size >= 3) return
+      if (!url || sheetReview || args.noOpen || openedUrls.has(url) || openedUrls.size >= 3) return
       openedUrls.add(url)
       open(url).catch(() => undefined)
     }
@@ -346,6 +347,10 @@ export default class GoogleAgentTask extends Command {
       target && targetFile
         ? `Target file id: ${target.fileId} — "${targetFile.name}" (${workspaceKind(targetFile.mimeType) ?? targetFile.mimeType})${target.tabId ? ` — the link names tab ${target.tabId}: the mission concerns that tab (pass this tabId to doc tools)` : ''}${importedFrom ? ` — just created by converting the local file ${importedFrom}; the mission concerns this Doc` : ''}`
         : undefined,
+      target?.sheetId !== undefined
+        ? `Linked Sheets tab: sheetId ${target.sheetId}. Match it in get_spreadsheet_outline.`
+        : undefined,
+      target?.sheetRange ? `Linked Sheets selection: ${target.sheetRange}` : undefined,
       missionData ? `Supplied data (preserve these values exactly):\n\n${missionData.trim()}` : undefined,
       imagePaths.length > 0
         ? `Images available on disk (stage with upload_image using these exact paths):\n${imagePaths.join('\n')}`

@@ -8,6 +8,9 @@ export interface ParsedGoogleUrl {
   resourceKey?: string
   /** Present when a Docs URL names a tab (?tab=t.…) — a link copied from a specific tab. */
   tabId?: string
+  /** A Sheets link can target a tab (including gid=0) and a specific cell block. */
+  sheetId?: number
+  sheetRange?: string
 }
 
 const WORKSPACE_PATHS: Array<{ prefix: string; kind: WorkspaceKind }> = [
@@ -43,6 +46,19 @@ export function parseGoogleUrl(input: string): ParsedGoogleUrl | null {
     for (const { prefix, kind } of WORKSPACE_PATHS) {
       if (url.pathname.startsWith(prefix)) {
         const fileId = url.pathname.slice(prefix.length).split('/')[0]
+        if (fileId && kind === 'sheet') {
+          const fragment = new URLSearchParams(url.hash.slice(1))
+          const gid = fragment.get('gid') ?? url.searchParams.get('gid')
+          const range = fragment.get('range') ?? url.searchParams.get('range')
+          return {
+            fileId,
+            kind,
+            ...(gid && /^\d{1,10}$/.test(gid) ? { sheetId: Number(gid) } : {}),
+            ...(range && /^\$?[A-Z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?$/i.test(range)
+              ? { sheetRange: range }
+              : {}),
+          }
+        }
         const tabId = url.searchParams.get('tab')
         if (fileId) return tabId ? { fileId, kind, tabId } : { fileId, kind }
       }

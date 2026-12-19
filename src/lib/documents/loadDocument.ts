@@ -163,7 +163,10 @@ async function convertWithPandoc(filePath: string): Promise<TextResult> {
 async function convertSpreadsheet(filePath: string): Promise<TextResult> {
   try {
     const data = await readFile(filePath)
-    const workbook = XLSX.read(data)
+    const workbook =
+      path.extname(filePath).toLowerCase() === '.xlsx'
+        ? (await import('#lib/spreadsheets/workbook.ts')).workbookForPreview(data)
+        : XLSX.read(data)
     const parts: string[] = []
 
     for (const sheetName of workbook.SheetNames) {

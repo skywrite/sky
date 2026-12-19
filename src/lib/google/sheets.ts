@@ -97,9 +97,18 @@ export async function setValues(
   return await client.putJson<UpdatedValues>(url.toString(), { range, majorDimension: 'ROWS', values })
 }
 
-export async function getValues(client: GoogleClient, spreadsheetId: string, range: string): Promise<unknown[][]> {
-  const url = `${SHEETS_API_URL}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`
-  const body = await client.getJson<{ values?: unknown[][] }>(url)
+export const VALUE_RENDER_OPTIONS = ['FORMATTED_VALUE', 'UNFORMATTED_VALUE', 'FORMULA'] as const
+export type ValueRenderOption = (typeof VALUE_RENDER_OPTIONS)[number]
+
+export async function getValues(
+  client: GoogleClient,
+  spreadsheetId: string,
+  range: string,
+  valueRenderOption?: ValueRenderOption,
+): Promise<unknown[][]> {
+  const url = new URL(`${SHEETS_API_URL}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`)
+  if (valueRenderOption) url.searchParams.set('valueRenderOption', valueRenderOption)
+  const body = await client.getJson<{ values?: unknown[][] }>(url.toString())
   return body.values ?? []
 }
 
@@ -108,6 +117,7 @@ export async function getValues(client: GoogleClient, spreadsheetId: string, ran
 export interface SheetTabSummary {
   sheetId: number
   title: string
+  hidden: boolean
   rows?: number
   columns?: number
   charts: Array<{ chartId: number; title?: string }>
@@ -123,6 +133,7 @@ interface RawSheet {
   properties?: {
     sheetId?: number
     title?: string
+    hidden?: boolean
     gridProperties?: { rowCount?: number; columnCount?: number }
   }
   charts?: Array<{ chartId?: number; spec?: { title?: string } }>
@@ -141,6 +152,7 @@ export function summarizeSpreadsheet(raw: RawSpreadsheet): SpreadsheetOutline {
     sheets: (raw.sheets ?? []).map((sheet) => ({
       sheetId: sheet.properties?.sheetId ?? 0,
       title: sheet.properties?.title ?? '',
+      hidden: sheet.properties?.hidden ?? false,
       rows: sheet.properties?.gridProperties?.rowCount,
       columns: sheet.properties?.gridProperties?.columnCount,
       charts: (sheet.charts ?? [])
@@ -151,7 +163,7 @@ export function summarizeSpreadsheet(raw: RawSpreadsheet): SpreadsheetOutline {
 }
 
 const OUTLINE_FIELDS =
-  'spreadsheetId,properties.title,sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),charts(chartId,spec.title))'
+  'spreadsheetId,properties.title,sheets(properties(sheetId,title,hidden,gridProperties(rowCount,columnCount)),charts(chartId,spec.title))'
 
 export async function getSpreadsheetOutline(client: GoogleClient, spreadsheetId: string): Promise<SpreadsheetOutline> {
   const url = new URL(`${SHEETS_API_URL}/${encodeURIComponent(spreadsheetId)}`)

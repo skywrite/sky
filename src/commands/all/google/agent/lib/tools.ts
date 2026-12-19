@@ -5,6 +5,7 @@ import { generateText, jsonSchema } from 'ai'
 import type { DocBatchResult } from '#lib/google/docs.ts'
 import { docSnapshots } from '#lib/google/docSnapshots.ts'
 import type { DocSnapshotStore } from '#lib/google/docSnapshots.ts'
+import { inspectCells, readValuesPage, type SheetInspection, type ValuesRead } from '#lib/google/inspectCells.ts'
 import {
   MAX_IMAGE_BYTES,
   RESTYLE_ROLES,
@@ -36,7 +37,6 @@ import {
   getFile,
   getPresentationOutline,
   getSpreadsheetOutline,
-  getValues,
   parseGoogleUrl,
   presentationUrl,
   renameFile,
@@ -64,6 +64,8 @@ import type {
   StyleSpec,
   WorkspaceKind,
 } from '#lib/google/mod.ts'
+import { VALUE_RENDER_OPTIONS } from '#lib/google/sheets.ts'
+import { MAX_RANGES } from '#lib/spreadsheets/inspection.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import { RepetitionGuard, guardTools } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import { readComments, type CommentReadOptions } from '../../lib/readComments.ts'
@@ -1535,20 +1537,51 @@ export function createAgentTools(deps: {
 
     get_values: {
       description:
-        'Read cell values from a range (A1 notation with sheet name). Use to verify written data or read any tab.',
-      inputSchema: jsonSchema<{ spreadsheetId: string; range: string }>({
+        'Read one tab-qualified A1 range. Defaults to displayed values. UNFORMATTED_VALUE returns calculated numbers, FORMULA returns formulas or literals. Use inspect_cells to see all three together. Follow next for remaining rows.',
+      inputSchema: jsonSchema<ValuesRead>({
         type: 'object',
-        properties: { spreadsheetId: { type: 'string' }, range: { type: 'string' } },
+        properties: {
+          spreadsheetId: { type: 'string' },
+          range: { type: 'string' },
+          valueRenderOption: { type: 'string', enum: [...VALUE_RENDER_OPTIONS] },
+          offset: { type: 'integer', minimum: 0, description: 'Row offset returned by next.' },
+        },
         required: ['spreadsheetId', 'range'],
       }),
-      execute: async ({ spreadsheetId, range }: { spreadsheetId: string; range: string }) => {
+      execute: async (input: ValuesRead) => {
         try {
-          const values = await getValues(client, spreadsheetId, range)
-          log(`Read ${values.length} row(s) from ${range}`)
-          if (values.length > 200) {
-            return { values: values.slice(0, 200), note: `truncated to 200 of ${values.length} rows` }
-          }
-          return { values }
+          const result = await readValuesPage(client, input)
+          log(`Read ${result.values.length} row(s) from ${input.range}`)
+          return result
+        } catch (err) {
+          return toolError(err)
+        }
+      },
+    },
+
+    inspect_cells: {
+      description:
+        'Inspect precise Sheets evidence across tabs, including hidden ones. Returns A1 addresses, formulas vs literals, direct A1 references, unformatted results, displayed text, errors, number formats, notes and validation rules. Omits empty cells. Pass next unchanged until complete.',
+      inputSchema: jsonSchema<SheetInspection>({
+        type: 'object',
+        properties: {
+          spreadsheetId: { type: 'string' },
+          ranges: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 1,
+            maxItems: MAX_RANGES,
+            description: "Bounded, tab-qualified A1 ranges, e.g. Budget!B2:E20 or 'Annual Plan'!D5.",
+          },
+          offset: { type: 'integer', minimum: 0, description: 'Cell offset returned by next.' },
+        },
+        required: ['spreadsheetId', 'ranges'],
+      }),
+      execute: async (input: SheetInspection) => {
+        try {
+          const result = await inspectCells(client, input)
+          log(`Inspected ${result.checked} cell(s) across ${input.ranges.join(', ')}`)
+          return result
         } catch (err) {
           return toolError(err)
         }
@@ -1596,7 +1629,7 @@ export function createAgentTools(deps: {
 
     get_spreadsheet_outline: {
       description:
-        'Inspect a spreadsheet: tabs with numeric sheetId, title, size, and existing charts with chartIds. sheetIds are required by batch_update_spreadsheet GridRanges.',
+        'Inspect a spreadsheet: all tabs with numeric sheetId, title, hidden status, grid size and existing charts with chartIds. sheetIds are required by batch_update_spreadsheet GridRanges.',
       inputSchema: jsonSchema<{ spreadsheetId: string }>({
         type: 'object',
         properties: { spreadsheetId: { type: 'string' } },

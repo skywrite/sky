@@ -142,6 +142,17 @@ export function attachmentFileName(day: PlainDate, filePath: string): string {
   return `${day.ymd}_Chat_${slug}${ext}`
 }
 
+export async function retainAttachment(resolved: string, options: FileToolsOptions) {
+  const copied = await copyToDayAttachments({
+    sourcePath: resolved,
+    attachmentsRoot: options.attachmentsRoot,
+    day: options.today,
+    fileName: attachmentFileName(options.today, resolved),
+  })
+  if (copied) options.onAttachments([copied.attachment])
+  return copied
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
@@ -175,6 +186,8 @@ function describe(output: ReadFileSuccess): string {
   for (const read of output.attachmentReads ?? [])
     lines.push(`${read.name} — read_file ${JSON.stringify(read.read_file)}`)
   if (output.kind === 'text') {
+    if (path.extname(output.path).toLowerCase() === '.xlsx')
+      lines.push('XLSX preview. Displayed numbers may be rounded and formula results may be stale.')
     const size = `${(output.chars ?? 0).toLocaleString('en-US')} characters`
     lines.push(
       output.totalChars !== undefined
@@ -349,14 +362,8 @@ export async function readFile(
     notebook.onRead([notebook.relative], attachmentReads)
     location = { source: 'notebook', notebookPath: notebook.relative }
   } else {
-    const copied = await copyToDayAttachments({
-      sourcePath: resolved,
-      attachmentsRoot: options.attachmentsRoot,
-      day: options.today,
-      fileName: attachmentFileName(options.today, resolved),
-    })
+    const copied = await retainAttachment(resolved, options)
     if (!copied) return fail(`No such file: ${resolved}`)
-    options.onAttachments([copied.attachment])
     location = { source: 'attachment', attachment: copied.attachment.file, attachmentPath: copied.path }
   }
 
@@ -400,6 +407,9 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
     [READ_FILE_TOOL]: tool({
       description: [
         'Read a local file by path: PDF, image (png, jpg, gif, webp), Word/Pages, PowerPoint/Keynote, Excel/Numbers, CSV, markdown, or plain text.',
+        ...(!options.allowedRoot
+          ? ['For XLSX formulas, stored results and references use inspect_workbook on the saved copy.']
+          : []),
         reader
           ? 'Returns images as a transcription and description, PDFs attached, and other documents as text. For related screenshots, pass their inputs together to read_image.'
           : 'Returns PDFs and images attached and the rest as text.',
