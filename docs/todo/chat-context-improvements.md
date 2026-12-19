@@ -1,6 +1,6 @@
 ---
 created: 2026-10-01
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Chat context improvements
@@ -34,13 +34,6 @@ The current design lives in the
   revising an Atlas draft using a newly requested meeting.
   Measure unnecessary reads, missed evidence, and response latency separately for first readings and follow-ups.
   Mocked probabilities test wiring, not the model's judgment.
-- [ ] Investigate a smaller working context for simple follow-ups separately from the decision to search.
-  *Constraint:* the
-  [2026-10-04 admission and append-only delivery design](../../src/_shared-ts/models/Chat/ChatContext/docs/2026-10-04-admission-by-evidence-and-append-only-delivery.md)
-  explicitly rejects dropping already-shipped documents mid-session because mutating the prefix breaks prompt caches
-  and bound thinking; compaction now runs only under window pressure, and evidence-based admission already limits what
-  enters the assembly.
-  Any follow-up work must compare answer quality, latency, and cache behavior without breaking prompt-cache stability.
 
 These changes trade retrieval cost against missing evidence and conversation continuity.
 Evaluate them individually before combining them or raising thresholds further.
