@@ -27,6 +27,8 @@ import {
   type Operation,
   type Roots,
 } from './runtime.ts'
+import type { AgentSoftware } from './software/manager.ts'
+import { jobs as softwareJobs } from './software/state.ts'
 import {
   agentKey,
   agentName,
@@ -115,6 +117,15 @@ const lifecycle = (roots: Roots) =>
     module: new URL('./provision.ts', import.meta.url),
   })
 
+export async function setupBusy(roots: Roots) {
+  return (await lifecycle(roots).status())?.status === 'running' || (await taskStatus(roots, 'browser')) === 'running'
+}
+
+async function ensureSoftwareIdle(roots: Roots) {
+  if ((await softwareJobs(roots).status())?.status === 'running')
+    throw new AgentError('Software is being installed. Wait for it to finish in Profile → Software and retry.')
+}
+
 async function canGeneratePortrait() {
   const { hasKey } = await import('#shared/ai/keychainAuthFetch.ts')
   const { OPENAI_SECRET } = await import('#shared/ai/llm/openaiProvider.ts')
@@ -188,6 +199,7 @@ export function createAgentsHost(
     appearance?: string,
   ) => {
     const roots = config.agentRoots(record.key)
+    await ensureSoftwareIdle(roots)
     const job = runtime.lifecycle(roots)
     const agent = { name: record.name, role: record.role }
     const active = await job.start({
@@ -371,6 +383,7 @@ export function createAgentsHost(
         if (record.registration !== registration)
           throw new AgentError('This agent has changed. Refresh your list and review the agent before deleting it.')
         const roots = config.agentRoots(key)
+        await ensureSoftwareIdle(roots)
         const job = await runtime.lifecycle(roots).status()
         if (job?.status === 'running')
           throw new AgentError(record.name + ' is still starting or stopping. Wait for that to finish and retry.')
@@ -417,6 +430,7 @@ export function createAgentsHost(
   }
 }
 export type AgentsHost = ReturnType<typeof createAgentsHost> & {
+  software?: AgentSoftware
   inference?: AgentInference
   heartbeat?: () => Promise<Heartbeat | undefined>
 }

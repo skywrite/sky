@@ -1,8 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
-import { env } from '#shared/sys/mod.ts'
-import { stateDir, vmName, type Roots } from '../runtime.ts'
+import { guestRelay } from '../relay.ts'
+import type { Roots } from '../runtime.ts'
 import { callSchema, forward, type Call, type Reserve } from './policy.ts'
 
 /** One bounded channel per VM. A guest cannot choose the principal charged for a request. */
@@ -14,29 +14,7 @@ export async function connect(
   hold: () => () => void,
 ) {
   const script = await readFile(new URL('./guestRelay.ts', import.meta.url), 'utf8')
-  const child = spawn(
-    binary,
-    [
-      '--state-dir',
-      stateDir(roots),
-      'machine',
-      'exec',
-      '--name',
-      vmName,
-      '-i',
-      '--stream',
-      '--user',
-      'sky',
-      '--env',
-      'HOME=/home/sky',
-      '--',
-      '/home/sky/.bun/bin/bun',
-      '--no-env-file',
-      '-e',
-      script,
-    ],
-    { env: { HOME: env.get('HOME'), PATH: env.get('PATH'), TMPDIR: env.get('TMPDIR') } },
-  )
+  const child = guestRelay(binary, roots, script)
   return serveChannel(child, reserve, closed, forward, hold)
 }
 

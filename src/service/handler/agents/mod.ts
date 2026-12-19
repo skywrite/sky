@@ -10,6 +10,7 @@ import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
 import type { Idea } from '#lib/agents/outcomes.ts'
+import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
@@ -112,6 +113,15 @@ export function createAgentRoutes(
     }
   })
   app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
+  app.on(['GET', 'POST'], '/:key/software', ownerOnly, async (c) => {
+    if (!host.software) return c.json({ message: 'Software management needs the owner’s Sky on macOS.' }, 503)
+    const key = c.req.param('key')
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.method === 'GET') return c.json(await host.software.profile(key))
+    const parsed = softwareCommand.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: 'Invalid software request. Refresh the profile and retry.' }, 400)
+    return c.json(await host.software.profile(key, parsed.data))
+  })
   app.on(['GET', 'POST'], '/:key/inference', async (c) => {
     if (host.identity() || !host.inference) return c.notFound()
     const key = c.req.param('key')
@@ -260,6 +270,7 @@ export function createAgentRoutes(
     if (!input.success) return c.json({ message: 'Refresh the agent profile and confirm deletion again.' }, 400)
     await host.remove(key, input.data.registration, async (roots) => {
       host.inference?.disconnect(key)
+      host.software?.disconnect(key)
       await removal.removeAgent(key, () => trashAgent(roots, removal.trashDir))
     })
     return c.json({ key })

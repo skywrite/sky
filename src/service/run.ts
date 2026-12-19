@@ -8,6 +8,7 @@ import CommandService from '#commands/lib/core/CommandService.ts'
 import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
+import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
@@ -192,6 +193,8 @@ const agents: AgentsHost = createAgentsHost(config)
 agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
+if (process.platform === 'darwin')
+  agents.software = createAgentSoftware(agents, config, () => hold('agent package installation'))
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -318,6 +321,7 @@ export default async function run() {
     await ensureAgentHeartbeat()
     await server.start()
     inference.start()
+    agents.software?.start()
     await confirmService()
     startScheduler(currentInstallation(), (error) =>
       logServer.warn('Automatic update deferred. {message}', { message: String(error) }),

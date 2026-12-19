@@ -2,7 +2,10 @@ import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from '#lib/jobs/files.ts'
+import { jobFile } from '#lib/jobs/mod.ts'
 import { assert, test } from '#test'
 import * as background from './background.ts'
 import { browserFile, installFile } from './background.ts'
@@ -13,6 +16,9 @@ import { createAgentInference, ledger } from './inference/manager.ts'
 import provision from './provision.ts'
 import * as machines from './runtime.ts'
 import { guestPort, vmName, type MachineInfo, type Operation } from './runtime.ts'
+import { requestPackages } from './software/client.ts'
+import { createAgentSoftware } from './software/manager.ts'
+import { entry, remember } from './software/state.ts'
 import { pressRelations } from './types.ts'
 
 async function fixture() {
@@ -239,6 +245,122 @@ test('opening chat connects a shared model without waiting for the periodic scan
   } finally {
     binary.mockRestore()
     connect.mockRestore()
+    await close()
+  }
+})
+
+test('A private software relay enforces host settings across restarts without mounting history', async () => {
+  const { host, config, runtime, close } = await fixture()
+  const home = await mkdtemp('/tmp/sky-package-socket-')
+  const shim = path.join(home, 'machine')
+  // Only substitute the VM transport. Run the broker, private socket and client in their own processes.
+  await writeFile(
+    shim,
+    '#!/bin/sh\nfor script do :; done\nexport HOME="' +
+      home +
+      '"\nexec "' +
+      process.execPath +
+      '" --no-env-file -e "$script"\n',
+    { mode: 0o700 },
+  )
+  const binary = spyOn(machines, 'findSmolvm').mockResolvedValue(shim)
+  const manager = createAgentSoftware({ ...host, assignmentPort: async () => 12345 }, config, () => () => {})
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const roots = config.agentRoots(key)
+    const socket = path.join(home, '.sky/software.sock')
+    await mkdir(path.dirname(socket))
+    const { registration, settings } = await manager.profile(key)
+    const change = {
+      action: 'settings' as const,
+      settings: { install: 'off' as const, maintenance: false },
+      registration,
+    }
+    const stale = await failure(() => manager.profile(key, { ...change, registration: 'different' }))
+    await manager.profile(key, change)
+    await manager.prepare(key)
+    for (let i = 0; i < 100 && !(await manager.profile(key)).connected; i++) await delay(20)
+    const denied = await requestPackages({ packages: ['jq'] }, undefined, socket)
+    const options: RequestInit & { unix: string } = {
+      method: 'POST',
+      unix: socket,
+      body: JSON.stringify({ command: 'id', packages: ['jq'] }),
+    }
+    const invalid = (await (await fetch('http://localhost/install', options)).json()) as { status: string }
+    const reopened = createAgentSoftware(createAgentsHost(config, runtime), config, () => () => {})
+    const saved = await reopened.profile(key)
+    assert({
+      given: 'a new agent, a stale registration, a disabled request, a command field and a reopened host',
+      should: 'default to automatic, enforce the saved policy and record denials only on the owner',
+      actual: [
+        settings,
+        stale.includes('changed'),
+        denied.status,
+        invalid.status,
+        saved.settings,
+        saved.history.map((e) => [e.status, e.packages]),
+        (await readdir(path.join(roots.DIR_SKY_LOCAL, 'software/history'))).length,
+        await readdir(roots.DIR_USER_DATA),
+        await readdir(roots.DIR_BASE),
+      ],
+      expected: [
+        { install: 'automatic', maintenance: true },
+        true,
+        'denied',
+        'denied',
+        change.settings,
+        [
+          ['denied', []],
+          ['denied', ['jq']],
+        ],
+        2,
+        [],
+        ['me'],
+      ],
+    })
+  } finally {
+    manager.disconnect('atlas')
+    binary.mockRestore()
+    await rm(home, { recursive: true, force: true })
+    await close()
+  }
+})
+
+test('A host restart recovers a running package operation and records a lost worker only once', async () => {
+  const { host, config, close } = await fixture()
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const roots = config.agentRoots(key)
+    const software = createAgentSoftware(host, config, () => () => {})
+    const { registration } = await software.profile(key)
+    const id = 'abc123'
+    const dir = path.join(roots.DIR_SKY_LOCAL, 'software/jobs')
+    const request = entry('install', ['jq'])
+    const job = { id, status: 'running', owner: process.pid, input: { entry: request, registration } }
+    await writeJson(path.join(dir, 'current.json'), { id })
+    await writeJson(jobFile(dir, id), job)
+    const stop = await failure(() => host.control(key, 'stop'))
+    const remove = await failure(() =>
+      host.remove(key, registration, async () => {
+        throw new Error('Unexpected move')
+      }),
+    )
+    await remember(roots, { ...request, changes: [{ name: 'jq', version: '1.7' }] })
+    await writeJson(jobFile(dir, id), { ...job, owner: 2147483647 })
+    const recovered = await software.profile(key)
+    const again = await software.profile(key)
+    assert({
+      given: 'a package transaction, a stop, a deletion and an unexpected worker exit',
+      should: 'prevent lifecycle changes until the job ends and retain the proposed version in one failure',
+      actual: [
+        stop.includes('Software'),
+        remove.includes('Software'),
+        recovered.running,
+        again.history.map((e) => [e.status, e.changes]),
+      ],
+      expected: [true, true, undefined, [['failed', [{ name: 'jq', version: '1.7' }]]]],
+    })
+  } finally {
     await close()
   }
 })

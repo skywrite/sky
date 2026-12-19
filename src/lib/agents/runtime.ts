@@ -166,7 +166,7 @@ export function machine(binary: string, roots: Roots) {
   return { command, inspect, install }
 }
 
-export async function runningMachine({ roots, port }: Operation) {
+export async function runningMachine({ roots, port }: Pick<Operation, 'roots' | 'port'>) {
   const binary = await findSmolvm()
   if (!binary) throw new Error('Install SmolVM on the host, then retry.')
   await checkFolder(path.dirname(roots.DIR_SKY_LOCAL))
