@@ -1,21 +1,46 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { delegateToTerminalAgent, type TerminalHarness, type TerminalMission } from '#lib/agents/terminal/mod.ts'
+import {
+  delegateToTerminalAgent,
+  terminalMission,
+  type TerminalHarness,
+  type TerminalMission,
+} from '#lib/agents/terminal/mod.ts'
+import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type WorkstreamRecord } from './types.ts'
 
+export const missionLimit = 4
+const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
   key: z.string(),
-  attempt: z.number().int().nonnegative(),
-  report: z.string().trim().min(1).max(24000).optional(),
+  legacyReport: z.boolean().optional(),
+  missions: z
+    .array(
+      z.strictObject({
+        mission: terminalMission,
+        attempt,
+        result: terminalResult.optional(),
+      }),
+    )
+    .max(missionLimit),
+  revision: z.object({ draft: z.string().max(12000), feedback: z.string().max(4000) }).optional(),
 })
+type Receipt = z.infer<typeof receipt>
+const legacy = z.strictObject({ key: z.string(), attempt, report: z.string().trim().min(1).max(24000).optional() })
+const stopped = 'Terminal work stopped before reporting. Inspect the VM for partial changes before selecting Retry.'
+const normalize = (text: string) =>
+  text
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[.!?]+$/, '')
 
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 
-/** The project run lock serializes this receipt. A lost response must never repeat VM effects.
- * Owner feedback starts a new brief. An explicit Retry can restart an interrupted attempt,
- * but a completed report survives retries of the writer and independent checker. */
+/** The project run lock serializes this journal. Only a new owner brief resets the budget.
+ * Write the pending mission before starting it. Generation retries recover its result, never its effects. */
 export function assignmentTerminal(
   store: Pick<WorkstreamStore, 'stateDir' | 'get' | 'getGrant'>,
   work: WorkstreamRecord,
@@ -26,65 +51,132 @@ export function assignmentTerminal(
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
   const key = hash(JSON.stringify([work.id, requestHash, revision]))
   const file = join(store.stateDir, work.id + '.terminal.json')
-  let report: string | undefined
-  async function previous() {
-    const raw = await readOptional(file)
-    if (raw === undefined) return
-    const saved = receipt.parse(JSON.parse(raw))
-    if (saved.key !== key) return
-    if (saved.report) {
-      report = saved.report
-      return report
-    }
-    if (saved.attempt >= retries)
-      throw new WorkstreamError(
-        'Terminal work stopped before reporting. Inspect the VM for partial changes before selecting Retry.',
-      )
+  const data: Receipt = { key, missions: [] }
+  let loaded = false
+  let busy = false
+  const save = () => atomicWrite(file, JSON.stringify(data), { sync: true })
+
+  async function check() {
+    const [latest, grant] = await Promise.all([store.get(work.id), store.getGrant(work.id)])
+    if (
+      latest?.state !== 'active' ||
+      latest.revision !== work.revision ||
+      grant.revision !== grantRevision ||
+      grant.mode === 'off'
+    )
+      throw new WorkstreamError('Terminal work stopped because the assignment or its permissions changed.')
   }
+
+  async function recover() {
+    if (!loaded) {
+      const raw = await readOptional(file)
+      if (raw !== undefined) {
+        const saved: unknown = JSON.parse(raw)
+        const old = legacy.safeParse(saved)
+        if (old.success) {
+          if (old.data.key === key) {
+            data.legacyReport = !!old.data.report
+            data.missions.push({
+              mission: { objective: work.intent },
+              attempt: old.data.attempt,
+              result: old.data.report ? incomplete(old.data.report) : undefined,
+            })
+          }
+        } else {
+          const parsed = receipt.parse(saved)
+          if (parsed.key === key) Object.assign(data, parsed)
+        }
+      }
+      loaded = true
+    }
+    const last = data.missions.at(-1)
+    if (last && !last.result && last.attempt >= retries) throw new WorkstreamError(stopped)
+    return data
+  }
+
+  function pauseReason() {
+    if (data.legacyReport)
+      return 'The previous terminal version recorded no objective. Review its results with the owner before new work.'
+    const latest = data.missions.at(-1)?.result
+    if (!latest) return
+    if (latest.outcome === 'blocked') return 'Respect the restriction reported by the terminal agent.'
+    const prior = data.missions.at(-2)?.result
+    if (prior && latest.outcome !== 'completed' && JSON.stringify(prior) === JSON.stringify(latest))
+      return 'The last two missions returned identical incomplete evidence. Pause for new information.'
+    if (data.missions.length >= missionLimit) return 'The terminal mission budget is exhausted.'
+  }
+
   return {
-    previous,
+    recover,
+    pauseReason,
+    async remember(draft: string, feedback: string) {
+      await recover()
+      await check()
+      data.revision = { draft, feedback: feedback.slice(0, 4000) }
+      await save()
+    },
     evidence() {
-      return report ? [{ id: 'terminal-report', content: report, version: hash(report) }] : []
+      return data.missions.flatMap(({ result }, i) => {
+        if (!result) return []
+        const content = [
+          result.report,
+          ...result.evidence,
+          ...result.checks,
+          ...result.changes,
+          ...result.outstanding,
+        ].join('\n')
+        return [
+          {
+            id: 'terminal-' + (i + 1),
+            objective: data.missions[i].mission.objective,
+            outcome: result.outcome,
+            content,
+            version: hash(JSON.stringify(result)),
+          },
+        ]
+      })
     },
     async delegate(mission: TerminalMission, signal: AbortSignal) {
-      const saved = await previous()
-      if (saved) return saved
+      if (busy) throw new WorkstreamError('One mission is already running.')
+      busy = true
       const revoked = new AbortController()
       const active = AbortSignal.any([signal, revoked.signal])
-      const check = async () => {
-        const [latest, grant] = await Promise.all([store.get(work.id), store.getGrant(work.id)])
-        if (
-          latest?.state !== 'active' ||
-          latest.revision !== work.revision ||
-          grant.revision !== grantRevision ||
-          grant.mode === 'off'
-        )
-          throw new WorkstreamError('Terminal work stopped because the assignment or its permissions changed.')
-      }
-      await check()
-      active.throwIfAborted()
-      await atomicWrite(file, JSON.stringify({ key, attempt: retries }), { sync: true })
-      const watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
+      let watch: ReturnType<typeof setInterval> | undefined
       try {
-        const result = await run(mission, active)
+        await check()
+        const { missions } = await recover()
+        active.throwIfAborted()
+        const last = missions.at(-1)
+        const existing = missions.find((m) => normalize(m.mission.objective) === normalize(mission.objective))
+        if (existing?.result) return existing.result
+        const reason = pauseReason()
+        if (reason) throw new WorkstreamError(reason)
+        if (last && !last.result) missions.pop() // the owner explicitly retried an interrupted attempt
+        const entry: Receipt['missions'][number] = { mission: terminalMission.parse(mission), attempt: retries }
+        missions.push(entry)
+        await save()
+        active.throwIfAborted()
+        watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
+        const result = terminalResult.parse(await run(entry.mission, active))
         active.throwIfAborted()
         await check()
-        active.throwIfAborted()
-        await atomicWrite(file, JSON.stringify({ key, attempt: retries, report: result }), { sync: true })
-        report = result
-        return report
+        entry.result = result
+        await save()
+        return result
       } catch (error) {
         if (revoked.signal.aborted) throw revoked.signal.reason
+        if (error instanceof WorkstreamError) throw error
         const reason = signal.aborted
           ? 'Time expired.'
           : error instanceof Error
             ? error.message
-            : 'Pi could not finish.'
+            : 'The terminal agent could not finish.'
         throw new WorkstreamError(
           'Terminal work stopped. ' + reason + ' Inspect the VM for partial changes before selecting Retry.',
         )
       } finally {
         clearInterval(watch)
+        busy = false
       }
     },
   }

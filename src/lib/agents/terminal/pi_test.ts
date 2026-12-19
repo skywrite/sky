@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { assert, test } from '#test'
 import { forward } from '../inference/policy.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
+import { incomplete, observedOutcome } from './outcome.ts'
 import { piSession } from './pi.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
@@ -26,6 +27,30 @@ test('The terminal tool is absent outside a provisioned VM, including direct exe
 
 const model = 'claude-opus-5-5'
 
+const result = {
+  outcome: 'completed' as const,
+  report: 'The sample contains three records.',
+  evidence: ['sample.txt'],
+  checks: ['Read the count.'],
+  changes: [],
+  outstanding: [],
+}
+
+test('Terminal completion needs a structured, verified and observed result', () => {
+  assert({
+    given: 'prose, missing or failed observations, an unfinished result and a restriction',
+    should: 'withhold success even if the model says completed',
+    actual: [
+      incomplete('Could not read the file.'),
+      observedOutcome(result, false, false),
+      observedOutcome(result, true, true),
+      observedOutcome({ ...result, outstanding: ['Run the check.'] }, true, false),
+      observedOutcome({ ...result, outcome: 'blocked' }, true, false),
+    ].map((r) => r.outcome),
+    expected: ['partial', 'partial', 'partial', 'partial', 'blocked'],
+  })
+})
+
 function reply(useTool: boolean) {
   const usage = { input_tokens: 18, output_tokens: 7 }
   const events = [
@@ -35,17 +60,17 @@ function reply(useTool: boolean) {
       index: 0,
       content_block: useTool
         ? { type: 'tool_use', name: 'bash', id: 'toolu_1', input: {} }
-        : { type: 'text', text: '' },
+        : { type: 'tool_use', name: 'finish_mission', id: 'toolu_2', input: {} },
     },
     {
       type: 'content_block_delta',
       index: 0,
       delta: useTool
         ? { type: 'input_json_delta', partial_json: JSON.stringify({ command: 'cat sample.txt' }) }
-        : { type: 'text_delta', text: 'The sample contains three records.' },
+        : { type: 'input_json_delta', partial_json: JSON.stringify(result) },
     },
     { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: useTool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage },
     { type: 'message_stop' },
   ]
   return new Response(
@@ -107,7 +132,7 @@ test('Pi runs its own terminal loop through the existing Sky inference policy', 
         progress,
         report,
       ],
-      expected: [2, true, true, true, true, true, ['Pi · 1 · bash'], 'The sample contains three records.'],
+      expected: [2, true, true, true, true, true, ['Pi · 1 · bash'], result],
     })
   } finally {
     await rm(cwd, { recursive: true, force: true })
@@ -135,7 +160,11 @@ test('A failed or stopped Pi session never passes off an intermediate response a
     assert({
       given: 'cancellation during a model request and a provider refusal',
       should: 'honor the stop signal and report a connection issue without disclosing provider details',
-      actual: [stopped === canceled, failed.includes('connection'), failed.includes('private diagnostic')],
+      actual: [
+        stopped === canceled,
+        String(failed).includes('connection'),
+        String(failed).includes('private diagnostic'),
+      ],
       expected: [true, true, false],
     })
   } finally {

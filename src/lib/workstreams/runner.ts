@@ -19,7 +19,8 @@ import {
   type WorkstreamReview,
   type ActionAssessor,
 } from './ai.ts'
-import { assignmentContext, assignmentReview, assignmentSources, draftActivity, isAssignment } from './assignment.ts'
+import { assignmentReview, draftActivity, isAssignment } from './assignment.ts'
+import { assignmentChecks } from './assignmentChecks.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { relationshipProposal } from './relationships.ts'
@@ -641,9 +642,10 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
       }
       await store.putRun(run)
       // Heartbeat suggestions and untrusted collection excerpts alone cannot start shell work.
+      const guest = assigned && terminalGuest()
       const terminal =
-        assigned &&
-        terminalGuest() &&
+        guest &&
+        grant.actionPolicies[draftActivity] &&
         (!preferred || workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
           ? assignmentTerminal(store, workstream, grant.revision, async (mission, active) => {
               await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
@@ -652,7 +654,34 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
               return report
             })
           : undefined
-      const signal = AbortSignal.timeout(terminal ? 20 * 60_000 : 75_000)
+      const signal = AbortSignal.timeout(guest ? 20 * 60_000 : 75_000)
+      const checks =
+        assigned && draft && grant.actionPolicies[draftActivity]
+          ? assignmentChecks({
+              work: workstream,
+              activity: draft,
+              grant,
+              runId: run.id,
+              now,
+              signal,
+              terminal,
+              assess: verifyAction,
+              shared: sharedDocuments,
+              linked: guest
+                ? sources
+                    .filter((s) => !s.sensitive && !s.error && s.version !== 'workstream-context')
+                    .map((s) => ({
+                      id: 'project-' + s.id,
+                      title: s.label || s.path,
+                      content: s.content,
+                      version: s.version,
+                      truncated: s.truncated,
+                    }))
+                : [],
+              search: (query) => store.sharedSources(query),
+              artifacts: previousArtifacts,
+            })
+          : undefined
       try {
         const eligibleActivityIds = eligible(workstream, records, {
           grant,
@@ -736,7 +765,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
                   options.draft ?? draftAssignment,
                   signal,
                   sharedDocuments,
-                  terminal,
+                  guest ? checks : undefined,
                 )
               : await propose(
                   {
@@ -887,50 +916,46 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
             const policy = activity ? grant.actionPolicies[activity.id] : undefined
             if (artifact && !policy) summary += `\nPrepared “${artifact.title}” for your review.`
             if (artifact && activity && policy && !(assigned && proposal.waitingFor)) {
-              let assessment: ActionAssessment
-              const terminalEvidence = terminal?.evidence() ?? []
-              const requiredSourceIds = [...policy.requiredSourceIds, ...terminalEvidence.map(({ id }) => id)]
-              const evidence = assigned
-                ? [...assignmentSources(workstream), ...sharedDocuments, ...terminalEvidence]
-                : sources.map((source) => reportingSource(source, workstream))
-              try {
-                assessment = await verifyAction(
-                  {
-                    now,
-                    activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
-                    successCriteria: policy.successCriteria,
-                    requiredSourceIds,
-                    artifact: { title: output.title, content },
-                    sources: evidence,
-                    ...(assigned && assignmentContext(workstream)),
-                  },
-                  signal,
-                )
-              } catch (error) {
-                signal.throwIfAborted()
-                if (assigned)
-                  throw new WorkstreamError(
-                    'The independent draft check failed. Check the Balanced model in the agent’s settings and retry.',
+              if (assigned) {
+                if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
+                actionVerification = await checks.verify(content)
+              } else {
+                const evidence = sources.map((source) => reportingSource(source, workstream))
+                let assessment: ActionAssessment
+                try {
+                  assessment = await verifyAction(
+                    {
+                      now,
+                      activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
+                      successCriteria: policy.successCriteria,
+                      requiredSourceIds: policy.requiredSourceIds,
+                      artifact: { title: output.title, content },
+                      sources: evidence,
+                    },
+                    signal,
                   )
-                assessment = {
-                  satisfied: false,
-                  rationale: 'The independent check could not finish.',
-                  artifactEvidence: [],
-                  sourceEvidence: [],
-                  requiresExternalResult: false,
-                  missingInputs: [error instanceof Error ? error.message : 'The independent check is unavailable.'],
+                } catch (error) {
+                  signal.throwIfAborted()
+                  assessment = {
+                    satisfied: false,
+                    rationale: 'The independent check could not finish.',
+                    artifactEvidence: [],
+                    sourceEvidence: [],
+                    requiresExternalResult: false,
+                    missingInputs: [error instanceof Error ? error.message : 'The independent check is unavailable.'],
+                  }
                 }
+                actionVerification = verifyActionArtifact({
+                  activity,
+                  policy,
+                  assessment,
+                  content,
+                  sources: evidence,
+                  runId: run.id,
+                  now,
+                  policyRevision: grant.revision,
+                })
               }
-              actionVerification = verifyActionArtifact({
-                activity,
-                policy: { ...policy, requiredSourceIds },
-                assessment,
-                content,
-                sources: evidence,
-                runId: run.id,
-                now,
-                policyRevision: grant.revision,
-              })
               actionNeedsRevision =
                 actionVerification.outcome === 'needs_review' &&
                 !actionVerification.satisfied &&
@@ -972,6 +997,7 @@ export async function runWorkstream(options: RunWorkstreamOptions): Promise<Work
           )
         if (sharedQuery && JSON.stringify(await store.sharedSources(sharedQuery)) !== JSON.stringify(sharedDocuments))
           throw new WorkstreamError('The shared documents changed. Retry the assignment with the latest evidence.', 409)
+        await checks?.assertFresh()
         const freshSources = await sourcesFor(store, fresh)
         if (reporting && reportObservedSources) {
           const refreshed = (

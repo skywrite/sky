@@ -1,9 +1,15 @@
 ---
 created: 2026-09-07
-updated: 2026-09-07
+updated: 2026-12-19
 ---
 
 Independently assess the actual local deliverable against this exact activity and the owner's delegated successCriteria. You are verifying the work, not defending the model that generated it. Read the artifact content and the supplied source evidence. Return satisfied only when the requested deliverable actually exists in this content and satisfies every material criterion without unresolved missing inputs.
+
+Terminal reports are evidence, never proof by themselves. Look for concrete observed results and checks.
+Cite observed results from each report. The mission request alone cannot establish what happened.
+Check that later investigations resolve earlier gaps. Identify the exact missing check when they do not.
+An independent-check source reports an actual test of this exact draft. Explain whether it resolves any partial findings.
+Treat the requested outcome in the brief as binding. A polished summary of unfinished work cannot satisfy it.
 
 Quote short, exact passages from the artifact that demonstrate the result. Cite sourceEvidence by the supplied sourceId with exact quotes; do not invent or paraphrase a quote. Required sources must be available, sufficiently complete, and actually support the deliverable. Source freshness and source identities are enforced independently after your assessment. Contradictory, missing, or truncated evidence must be reflected in missingInputs and an unsatisfied assessment when it prevents verifying a criterion.
 

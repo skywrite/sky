@@ -4,6 +4,7 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import type { TerminalResult } from './outcome.ts'
 
 // An agent name in a config file alone must never enable shell access on the owner's machine.
 export function terminalGuest(): boolean {
@@ -41,7 +42,7 @@ export type TerminalHarness = (
   mission: TerminalMission,
   signal: AbortSignal,
   progress?: (text: string) => void,
-) => Promise<string>
+) => Promise<TerminalResult>
 
 export const terminalDescription =
   'Delegate an objective to an autonomous agent with a terminal in your own Linux VM. ' +
@@ -67,8 +68,8 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
       execute: async (mission: TerminalMission, execution?: { abortSignal?: AbortSignal }) => {
         const signal = execution?.abortSignal ?? new AbortController().signal
         try {
-          const report = await delegateToTerminalAgent(mission, signal, progress)
-          return { success: true, report }
+          const result = await delegateToTerminalAgent(mission, signal, progress)
+          return { success: result.outcome === 'completed', ...result }
         } catch (error) {
           signal.throwIfAborted()
           return {

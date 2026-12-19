@@ -161,14 +161,33 @@ The VM mounts and network configuration enforce the host boundary.
 Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
 Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.
 
-For requests from the owner's Agents page, the guest's Balanced model can delegate during an assignment.
+### Supervising an assignment
+
+The guest runs one bounded `ChatEngine` turn with the Balanced preset for a pending assignment.
+The project holds the brief, grant, feedback and artifacts across runs.
+During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
+commission terminal work, check a draft, ask the owner a question or submit the result for review.
+Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
 Heartbeat proposals and shared excerpts alone cannot launch a terminal job.
-The project run has a 20-minute budget when delegation is available.
-The runner records a pending attempt before starting Pi and saves its report before writing the deliverable.
-The independent checker must cite a matching passage from the report to accept the deliverable.
-A restarted writer or checker can reuse that report.
-If a run stopped without a report, inspect the VM for partial changes before selecting **Retry**.
-Canceling the assignment stops active work. A revision can give Pi a new objective.
+A human revision can authorize further work on an assignment that began as a suggestion.
+
+A terminal mission includes its objective, relevant context, limits and expected evidence.
+Pi calls `finish_mission` with findings, changes, checks and outstanding issues.
+Only a completed result backed by tool activity, evidence and checks qualifies as a successful tool result.
+Plain prose is partial. A restriction stops further terminal delegation.
+Each additional mission should settle a specific gap that could change the answer.
+The project saves a pending mission before starting Pi and its result before asking Sky to continue.
+Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
+If the guest stopped without a result, inspect the VM for partial changes before selecting **Retry**.
+Canceling the assignment or changing its grant interrupts an active terminal mission.
+
+An independent assessment checks the exact draft against the brief, owner feedback and cited evidence.
+The executor checks quotes and source versions. The assessment is only as reliable as the supplied observations.
+A caller with an independent check can also test the proposed result and return that evidence to Sky.
+A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
+A successful check makes the draft eligible for owner review. It never approves or sends anything.
+The turn allows 12 steps, three research queries and four distinct assessments within 20 minutes.
+Up to four terminal missions can run per owner brief, including across restarts.
 
 ## Chat and work
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -199,6 +199,8 @@ Ongoing reviews, action assessments, and reports use the configured Astra profil
 intake.
 Guest and agent assignment helpers in `src/lib/workstreams/ai.ts` (`draftAssignment`, `assessAssignment`, and
 `replyToOwner`) use the `balanced` model role instead of `ASTRA_PROFILE`.
+See [supervising an assignment](../../../src/lib/agents/docs/README.md#supervising-an-assignment) for the guest's
+bounded tool loop, evidence checks and recovery.
 Timeline also shows its week ruler.
 An empty filter result offers a way to clear filters. This is an empty state within the full
 interface. View switching, navigation, and access to existing work remain, and
