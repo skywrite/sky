@@ -58,12 +58,34 @@ test('the agent API accepts only local briefs, without host configuration or com
   const foreign = await post(pressRelations, 'https://example.org')
   const pathInput = await post({ ...pressRelations, name: '../outside' })
   const override = await post({ ...pressRelations, command: 'other', mounts: [] })
+  const badSetup = await post({ ...pressRelations, setup: { models: { dailyRequests: 1, dailyImages: -1 } } })
+  const sharing = await post({ ...pressRelations, setup: { models: { dailyRequests: 10, dailyImages: 0 } } })
+  const badPrompt = await app.request('http://localhost/agents/_api/guidance', {
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+    body: JSON.stringify({ description: 'Research', exchanges: [], finish: false, attachments: ['unexpected'] }),
+  })
   const ok = await post(pressRelations)
+  const names = await app.request('http://localhost/agents/_api/dictation/names', {
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'Atlas' }),
+  })
   assert({
     given: 'a cross-origin request, an invalid name, a command override and a valid brief',
     should: 'only start the requested valid agent',
-    actual: [foreign.status, pathInput.status, override.status, ok.status, rows.length],
-    expected: [403, 400, 400, 202, 1],
+    actual: [
+      foreign.status,
+      pathInput.status,
+      override.status,
+      badSetup.status,
+      badPrompt.status,
+      sharing.status,
+      await names.json(),
+      ok.status,
+      rows.length,
+    ],
+    expected: [403, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
   })
 })
 
@@ -87,12 +109,17 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       pages.every((r) => r.status === 302 && r.headers.get('location') === '/settings/me'),
       (await app.request(base + '/_api')).status,
       (await post('')).status,
+      (await app.request(base + '/_api/ideas')).status,
+      (await post('/prepare')).status,
+      (await post('/guidance')).status,
+      (await post('/dictation')).status,
+      (await post('/dictation/names')).status,
       (await post('/atlas/start')).status,
       (await post('/atlas/stop')).status,
       (await app.request(base + '/_api/atlas/portrait')).status,
       rows.map((a) => a.status),
     ],
-    expected: [true, 403, 403, 403, 403, 404, ['running']],
+    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
   })
 })
 

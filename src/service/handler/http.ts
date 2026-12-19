@@ -36,6 +36,7 @@ import { resolveContext } from '../context/mod.ts'
 import * as jsend from '../jsend.ts'
 import { createContactLookup, createScoreLookup } from '../scoring/contacts.ts'
 import type { Store } from '../store.ts'
+import { notebookIdeas } from './agents/ideas.ts'
 import { createAgentRoutes } from './agents/mod.ts'
 import type { KeepOptions } from './attachments/keep.ts'
 import { attachmentCandidates } from './attachments/mod.ts'
@@ -82,6 +83,7 @@ import { createProofreadRoutes, type ProofreadRoutesOptions } from './proofread/
 import { createRecurringRoutes } from './recurring/mod.ts'
 import { RecurringStore } from './recurring/store.ts'
 import { createSearchRoutes } from './search/mod.ts'
+import { entriesOf } from './search/notebook.ts'
 import { createSettingsRoutes, type SettingsRoutesOptions } from './settings/mod.ts'
 import { createStreaksRoutes, type StreaksRoutesOptions } from './streaks/mod.ts'
 import { createTrackingRoutes, type TrackingRoutesOptions } from './tracking/mod.ts'
@@ -328,6 +330,19 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Chat over HTTP: a session per thread, each turn streamed as SSE — and
   // the day the threads live in
   const chatRoutes = chat ? createChatRoutes(chat) : undefined
+  // The day forms and the agent interview share notebook-aware transcription.
+  const dictation =
+    options.dictation ??
+    createDictationNames({
+      people: () => store.getPeopleWithScores(),
+      orgs: () => store.getOrganizationsWithScores(),
+      projects: () =>
+        markdownStore?.projects
+          .getAll()
+          .getAllItems()
+          .map(({ doc }) => doc.name) ?? [],
+      today: options.now ? () => options.now!().plainDateTime.plainDate : undefined,
+    })
   if (chat && chatRoutes) {
     app.route('/chat', chatRoutes)
     options.needsResponse?.connectChats?.(chatRoutes.liveChats)
@@ -359,19 +374,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       }),
       workstreams: options.workstreams?.store,
       mostImportant: options.mostImportant,
-      // Live dictation hears the notebook's own names: the people and companies it scores, and its projects.
-      dictation:
-        options.dictation ??
-        createDictationNames({
-          people: () => store.getPeopleWithScores(),
-          orgs: () => store.getOrganizationsWithScores(),
-          projects: () =>
-            markdownStore?.projects
-              .getAll()
-              .getAllItems()
-              .map(({ doc }) => doc.name) ?? [],
-          today: options.now ? () => options.now!().plainDateTime.plainDate : undefined,
-        }),
+      dictation,
       needsResponse: options.needsResponse,
       dayReviewSettings: readDayReviewSettings,
       reminders: {
@@ -495,7 +498,16 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     ],
     (c) => c.html(renderAppHtml('sky · Collections')),
   )
-  if (options.agents) app.route('/agents/_api', createAgentRoutes(options.agents, options.workstreams))
+  if (options.agents)
+    app.route(
+      '/agents/_api',
+      createAgentRoutes(
+        options.agents,
+        options.workstreams,
+        () => (markdownStore ? notebookIdeas(entriesOf(markdownStore, path.resolve(markdownBaseDir))) : []),
+        dictation,
+      ),
+    )
 
   // The automations page's data: the status report. The page itself is /automations, below.
   if (automations) {

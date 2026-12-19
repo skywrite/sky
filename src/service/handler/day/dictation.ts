@@ -14,11 +14,11 @@ import isDay from './isDay.ts'
 
 const dictationClient = async () => new OpenAI({ apiKey: await openaiKey(), timeout: 15_000, maxRetries: 0 })
 
-/** Dictation belongs to the day page: the refusal for a request from anywhere else, else null. */
+/** Issue transcription credentials only to same-origin Sky forms. */
 function refusal(c: Context): Response | null {
   const origin = c.req.header('Origin')
   if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
-    return c.json({ error: 'Open the day from the Sky app to start dictation.' }, 403)
+    return c.json({ error: 'Open Sky to start dictation.' }, 403)
   if (!c.req.header('Content-Type')?.startsWith('application/json')) return c.json({ error: 'Expected JSON.' }, 400)
   return null
 }
@@ -31,20 +31,24 @@ function refusal(c: Context): Response | null {
  * `report` records a failed names step in the AI error log; a test collects it instead.
  */
 export function createDictationRoutes(
-  timeDir: string,
+  timeDir: string | null,
   getClient = dictationClient,
   names?: DictationNames,
   report: typeof logAIError = logAIError,
 ): Hono {
   const app = new Hono()
-  app.post('/:ymd/item/dictation', bodyLimit({ maxSize: 1024 }), async (c) => {
+  // The owner-only agent interview has no journal day. Closing a day must not stop that recording.
+  const endpoint = timeDir === null ? '/dictation' : '/:ymd/item/dictation'
+  app.post(endpoint, bodyLimit({ maxSize: 1024 }), async (c) => {
     c.header('Cache-Control', 'no-store')
     const refused = refusal(c)
     if (refused) return refused
-    const ymd = c.req.param('ymd')
-    if (!isDay(ymd)) return c.json({ error: 'Choose a valid day to start dictation.' }, 400)
-    if (await hasDaySummary(path.join(timeDir, dayFile(new PlainDate(ymd)))))
-      return c.json({ error: 'This day has a saved summary. Reopen the day before dictating.' }, 409)
+    if (timeDir !== null) {
+      const ymd = c.req.param('ymd') ?? ''
+      if (!isDay(ymd)) return c.json({ error: 'Choose a valid day to start dictation.' }, 400)
+      if (await hasDaySummary(path.join(timeDir, dayFile(new PlainDate(ymd)))))
+        return c.json({ error: 'This day has a saved summary. Reopen the day before dictating.' }, 409)
+    }
     // A list that cannot be read must not stop dictation: the check after Stop still covers the names.
     const keywords = names
       ? await names.keywords().catch(async (error: unknown) => {
@@ -92,11 +96,12 @@ export function createDictationRoutes(
   })
 
   // Once, on the finished text: misheard names are put right before the draft becomes editable.
-  app.post('/:ymd/item/dictation/names', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+  app.post(endpoint + '/names', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
     c.header('Cache-Control', 'no-store')
     const refused = refusal(c)
     if (refused) return refused
-    if (!isDay(c.req.param('ymd'))) return c.json({ error: 'Choose a valid day to start dictation.' }, 400)
+    if (timeDir !== null && !isDay(c.req.param('ymd') ?? ''))
+      return c.json({ error: 'Choose a valid day to start dictation.' }, 400)
     const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null
     if (typeof body?.text !== 'string') return c.json({ error: 'Expected the dictated text.' }, 400)
     if (!names) return c.json({ text: body.text })

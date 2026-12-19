@@ -4,8 +4,13 @@ import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
+import { interviewRequest } from '#lib/agents/interview.ts'
+import type { Idea } from '#lib/agents/outcomes.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
+import type { DictationNames } from '#lib/dictation/names.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
+import { logAIError } from '#shared/ai/errorLog.ts'
+import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage } from './bridge.ts'
@@ -19,7 +24,12 @@ const creation = agentBrief.extend({
     })
     .optional(),
 })
-export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutesOptions) {
+export function createAgentRoutes(
+  host: AgentsHost,
+  projects?: WorkstreamsRoutesOptions,
+  ideas: () => Idea[] = () => [],
+  dictation?: DictationNames,
+) {
   const app = new Hono()
   app.use(
     '*',
@@ -37,9 +47,25 @@ export function createAgentRoutes(host: AgentsHost, projects?: WorkstreamsRoutes
     host.requireOwner()
     await next()
   }
+  app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
+  app.route('/', createDictationRoutes(null, undefined, dictation))
   app.post('/prepare', ownerOnly, async (c) => {
     await host.prepare()
     return c.json({ ok: true }, 202)
+  })
+  app.get('/ideas', ownerOnly, (c) => c.json(ideas(), 200, { 'Cache-Control': 'private, no-store' }))
+  app.post('/guidance', ownerOnly, async (c) => {
+    const input = interviewRequest.safeParse(await c.req.json().catch(() => null))
+    if (!input.success)
+      return c.json({ message: 'Check your description and shorten any long answers, then retry.' }, 400)
+    const { tailor, interviewFailure } = await import('./tailor.ts')
+    try {
+      return c.json(await tailor(input.data, c.req.raw.signal), 200, { 'Cache-Control': 'private, no-store' })
+    } catch (error) {
+      const failure = interviewFailure(error)
+      if (!c.req.raw.signal.aborted) await logAIError({ source: 'agents:builder', ...failure })
+      return c.json({ message: failure.message }, 503, { 'Cache-Control': 'private, no-store' })
+    }
   })
   app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
   app.on(['GET', 'POST'], '/:key/inference', async (c) => {
