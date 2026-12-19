@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
+import * as activity from '#lib/agents/software/activity.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as models from '#shared/ai/models.ts'
@@ -30,9 +31,14 @@ const done = {
 const followUp = { objective: 'Run the candidate reader on a copy.' }
 
 async function fixture(check: (store: WorkstreamStore, work: WorkstreamRecord, grant: string) => Promise<void>) {
-  await withAssignment(mission.objective, async (store, id) =>
-    check(store, (await store.get(id))!, (await store.getGrant(id)).revision),
-  )
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  try {
+    await withAssignment(mission.objective, async (store, id) =>
+      check(store, (await store.get(id))!, (await store.getGrant(id)).revision),
+    )
+  } finally {
+    lock.mockRestore()
+  }
 }
 
 function step(id: string, toolName: string, input: unknown) {
@@ -251,11 +257,12 @@ test('Heartbeat work uses the supervisor and can research shared facts without t
           result.status,
           queries.filter((q) => q === 'launch schedule').length,
           tools.includes('delegate_to_terminal_agent'),
+          tools.includes('install_packages'),
           tools.includes('send_email'),
           task.state,
           task.actionVerification?.outcome,
         ],
-        expected: ['completed', 2, false, false, 'waiting', 'accepted'],
+        expected: ['completed', 2, false, false, false, 'waiting', 'accepted'],
       })
     } finally {
       select.mockRestore()

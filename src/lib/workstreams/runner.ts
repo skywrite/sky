@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -473,6 +474,10 @@ function reportingSource(source: SourceSnapshot, workstream: WorkstreamRecord): 
 
 /** One workstream-aware operation for a person, a context update, or the existing scheduler. */
 export async function runWorkstream(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
+  return terminalGuest() ? betweenUpdates(() => runProject(options)) : runProject(options)
+}
+
+async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun> {
   const { store, id, request, propose = proposeWorkstream, report = prepareWorkstreamReport } = options
   Id.parse(id)
   await store.initialize()

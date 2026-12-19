@@ -1,6 +1,8 @@
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
-import { terminalDescription, terminalMission } from '#lib/agents/terminal/mod.ts'
+import { installDescription } from '#lib/agents/software/client.ts'
+import { installRequest } from '#lib/agents/software/policy.ts'
+import { installPackages, terminalGuest, terminalDescription, terminalMission } from '#lib/agents/terminal/mod.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { WorkstreamAIContext } from './ai.ts'
@@ -30,7 +32,8 @@ Never repeat a completed action. Recover prior work from mission history. Invest
 result with a specific new check when authorized. Stop for permissions or external decisions. Never bypass a restriction.
 An independent check runs on submission. Fix rejected drafts or collect missing evidence within scope, then resubmit.
 Revise wording yourself. End when the objective is met. If no safe progress remains, tell the owner exactly what is missing.
-Keep external actions, sending, publication, installation and the parent notebook out of scope.`
+For missing Ubuntu dependencies needed for authorized work, use install_packages, verify and resume. Respect read-only limits and denials.
+Keep external actions, sending, publication, Sky upgrades and the parent notebook out of scope.`
 
 /** A bounded Sky turn. The project owns authority and durable work, Pi owns each terminal session. */
 export async function superviseAssignment(
@@ -115,6 +118,17 @@ export async function superviseAssignment(
     }),
   }
   if (terminal && memory) {
+    if (terminalGuest())
+      tools.install_packages = tool({
+        description: installDescription,
+        inputSchema: installRequest,
+        execute: (input) =>
+          once(async () => {
+            const reason = terminal.pauseReason()
+            if (reason) return { success: false, error: reason }
+            return installPackages(input, active)
+          }),
+      })
     tools.delegate_to_terminal_agent = tool({
       description: terminalDescription,
       inputSchema: terminalMission,

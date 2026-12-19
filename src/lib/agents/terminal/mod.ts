@@ -4,6 +4,9 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import { betweenUpdates } from '../software/activity.ts'
+import { installDescription, requestPackages } from '../software/client.ts'
+import { installRequest } from '../software/policy.ts'
 import type { TerminalResult } from './outcome.ts'
 
 // An agent name in a config file alone must never enable shell access on the owner's machine.
@@ -56,12 +59,22 @@ export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, 
   if (!terminalGuest()) throw new Error('Terminal delegation requires a managed Sky agent VM.')
   signal.throwIfAborted()
   const { runPi } = await import('./pi.ts')
-  return runPi(terminalMission.parse(mission), signal, progress)
+  return betweenUpdates(() => runPi(terminalMission.parse(mission), signal, progress))
+}
+
+export async function installPackages(input: unknown, signal?: AbortSignal) {
+  if (!terminalGuest()) throw new Error('Package installation requires a managed Sky agent VM.')
+  return requestPackages(input, signal)
 }
 
 export function createTerminalTools(progress?: (text: string) => void): ToolSet {
   if (!terminalGuest()) return {}
   return {
+    install_packages: tool({
+      description: installDescription,
+      inputSchema: installRequest,
+      execute: (input, options) => installPackages(input, options.abortSignal),
+    }),
     delegate_to_terminal_agent: tool({
       description: terminalDescription,
       inputSchema: terminalMission,
