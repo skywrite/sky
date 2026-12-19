@@ -1,6 +1,6 @@
 import { Button, Modal } from '@mantine/core'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { assignmentFor, SUMMARY_TASKS } from '#universal/ai/tasks.ts'
+import { assignmentFor, MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { MODEL_TOOLS, toolAssignmentFor } from '#universal/ai/toolAssignments.ts'
 import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { AssignmentDialog } from './AssignmentDialog.tsx'
@@ -29,7 +29,7 @@ export function ModelsPane({
 }) {
   const { view, detail } = modelsRoute(path)
   const library = view === 'library'
-  const task = detail?.kind === 'task' ? SUMMARY_TASKS.find((t) => t.id === detail.name) : undefined
+  const task = detail?.kind === 'task' ? MODEL_TASKS.find((t) => t.id === detail.name) : undefined
   const tool = detail?.kind === 'tool' ? MODEL_TOOLS.find((t) => t.id === detail.name) : undefined
   // The service returns user overrides before their built-in originals.
   const profiles = new Map<string, ProfileRow>()
@@ -145,7 +145,7 @@ export function ModelsPane({
               role={role}
               profiles={profiles}
               following={[
-                ...SUMMARY_TASKS.filter((t) => {
+                ...MODEL_TASKS.filter((t) => {
                   const choice = assignmentFor(t, data.taskAssignments)
                   return choice.kind === 'role' && choice.value === role.role
                 }),

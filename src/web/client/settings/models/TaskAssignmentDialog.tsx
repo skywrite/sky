@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   assignedPreset,
   TASK_ROLES,
-  type SummaryTask,
+  type ModelTask,
   type TaskAssignment,
   type TaskId,
   type TaskRole,
@@ -28,7 +28,7 @@ export function TaskAssignmentDialog({
   onClose,
   onSaved,
 }: {
-  task: SummaryTask
+  task: ModelTask
   current: TaskAssignment
   roles: Partial<Record<TaskRole, string>>
   profiles: Map<string, ProfileRow>
@@ -44,7 +44,9 @@ export function TaskAssignmentDialog({
   const [error, setError] = useState('')
   const name = assignedPreset(choice, roles)
   const preset = name ? profiles.get(name) : undefined
+  const prompt = 'prompt' in task ? task.prompt : undefined
   const follows = choice.kind === 'role'
+  const canReset = !follows || choice.value !== task.role
   const close = () => {
     if (busy) return
     visitingPrompt.delete(task.id)
@@ -90,7 +92,7 @@ export function TaskAssignmentDialog({
           void save()
         }}
       >
-        <p className="sky-model-intro">Choose what writes your {task.label.toLowerCase()}.</p>
+        <p className="sky-model-intro">{task.instructions}</p>
         <SegmentedControl
           aria-label="Assignment method"
           fullWidth
@@ -134,29 +136,33 @@ export function TaskAssignmentDialog({
             : 'This task keeps this preset when a role changes.'}
         </p>
         <EffectiveModel preset={preset} unavailable="Choose an available role or preset to save." />
-        <div className="sky-task-links">
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            disabled={busy}
-            onClick={() => {
-              visitingPrompt.set(task.id, choice)
-              navigate(promptHref(task.prompt))
-            }}
-          >
-            <ModelIcon name="notes" /> Edit instructions
-          </Button>
-          {(!follows || choice.value !== task.role) && (
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              disabled={busy}
-              onClick={() => setChoice({ kind: 'role', value: task.role })}
-            >
-              Reset to default
-            </Button>
-          )}
-        </div>
+        {(prompt || canReset) && (
+          <div className="sky-task-links">
+            {prompt && (
+              <Button
+                variant="subtle"
+                size="compact-sm"
+                disabled={busy}
+                onClick={() => {
+                  visitingPrompt.set(task.id, choice)
+                  navigate(promptHref(prompt))
+                }}
+              >
+                <ModelIcon name="notes" /> Edit instructions
+              </Button>
+            )}
+            {canReset && (
+              <Button
+                variant="subtle"
+                size="compact-sm"
+                disabled={busy}
+                onClick={() => setChoice({ kind: 'role', value: task.role })}
+              >
+                Reset to default
+              </Button>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="sky-set-warn">
             {error}

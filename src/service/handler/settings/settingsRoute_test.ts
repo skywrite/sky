@@ -184,6 +184,54 @@ test('a new chat default and Undo leave shared presets alone and refuse stale ch
   })
 })
 
+test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { reasoning: 'default-opus-5.5' }
+  config.ai.profiles = { atlas: { provider: 'gemini', model: 'gemini-4-neon' } }
+  const { host } = hostWith(config)
+  host.providers = () => ['gemini', 'anthropic']
+  const app = await appWith(host)
+  const assign = (kind: string, value: string) =>
+    app.request('/settings/_api/tasks/agent-builder', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, value }),
+    })
+  const builder = () => taskProfile('agent-builder', config.ai)
+  const initial = builder()
+  const pin = await assign('preset', 'atlas')
+  const blocked = await app.request('/settings/_api/profile/atlas', { method: 'DELETE' })
+  config.ai.roles.reasoning = 'default-sonnet-5.5'
+  const pinned = builder()
+  const reset = await assign('role', 'reasoning')
+  assert({
+    given: 'a pinned agent builder, a later change to Reasoning, then a reset',
+    should: 'protect the pin, keep summaries independent and resume following the current role',
+    actual: [
+      initial,
+      pin.status,
+      blocked.status,
+      (await blocked.json()).message,
+      pinned,
+      reset.status,
+      config.ai.taskAssignments,
+      builder(),
+      taskProfile('daily-summary', config.ai),
+    ],
+    expected: [
+      'default-opus-5.5',
+      200,
+      409,
+      'Choose another preset for Agent builder before deleting this one.',
+      'atlas',
+      200,
+      {},
+      'default-sonnet-5.5',
+      'default-sonnet-5.5',
+    ],
+  })
+})
+
 test('summary assignments follow roles, pin a preset, block pinned deletion with 409, and reset cleanly', async () => {
   const config = structuredClone(CONFIG)
   config.ai.profiles = { 'quick-notes': { provider: 'ollama', model: 'sample-notes' } }

@@ -15,7 +15,9 @@ Type a description or use the [same dictation field as to-dos](../../../service/
 **Need inspiration? → From my notebook** looks for repeated topics across distinct indexed entries on this computer.
 Choosing an idea copies only its proposed wording. The builder keeps the supporting excerpts on the owner’s Sky.
 
-Each submission sends the owner's Fast model only the description, the questions and answers so far, and a finish flag.
+Each turn uses **Settings → AI → Models → By task → Agent builder**, which defaults to Reasoning.
+This setting controls setup questions and the brief independently of the new agent’s own model.
+Sky sends only the description, the questions and answers so far, and a finish flag to the interview model.
 Tapping a single reply sends it immediately. Multiple choices and any typed or dictated details go together on Send.
 Each turn proposes a complete brief and can ask one follow-up about a consequential gap.
 **Setup progress** shows what the model understood, the current topic and likely follow-ups.

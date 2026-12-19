@@ -10,7 +10,7 @@ import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
-    name: 'the chat picker saves new chat defaults and tool assignments can change their model and effort independently',
+    name: 'the chat picker saves new chat defaults independently of task and tool assignments',
     timeout: 60000,
   },
   async (t) => {
@@ -71,7 +71,11 @@ test(
             memoryNotes: async () => 0,
             writeProfile: async () => {},
             deleteProfile: async () => {},
-            writeTaskAssignment: async () => {},
+            writeTaskAssignment: async (id, choice) => {
+              const keys = ['ai', 'taskAssignments', id]
+              if (choice) setConfigValue(keys, choice, file)
+              else removeConfigValue(keys, file)
+            },
             writeToolAssignment: async (id, choice) => {
               const keys = ['ai', 'toolAssignments', id]
               if (choice) setConfigValue(keys, choice, file)
@@ -215,9 +219,10 @@ test(
           actual: [await makeDefault.isVisible(), await picker.isDisabled(), profile, effort, writes, errors],
           expected: [true, true, 'atlas', undefined, 4, []],
         })
+        await checkBuilderAssignment(page, origin)
         await checkToolAssignments(page, origin)
         assert({
-          given: 'separate tool overrides in Models',
+          given: 'separate task and tool overrides in Models',
           should: 'leave the chat and shared preset untouched',
           actual: [profile, effort, writes, errors],
           expected: ['atlas', undefined, 4, []],
@@ -226,6 +231,49 @@ test(
     )
   },
 )
+
+async function checkBuilderAssignment(page: Page, origin: string) {
+  const tasks = `${origin}/settings/ai/models/tasks`
+  const builder = page.getByRole('link', { name: 'Change model for Agent builder' })
+  const daily = page.getByRole('link', { name: 'Change model for Daily summary' })
+  const dialog = page.getByRole('dialog', { name: 'Agent builder' })
+  const save = dialog.getByRole('button', { name: 'Save assignment' })
+  await page.goto(tasks)
+  await builder.getByText('Follows Reasoning').waitFor()
+  const titles = [await page.title()]
+  await builder.click()
+  await dialog.waitFor()
+  titles.push(await page.title())
+  await page.goBack()
+  await dialog.waitFor({ state: 'hidden' })
+  titles.push(await page.title())
+  await page.goForward()
+  await dialog.waitFor()
+  titles.push(await page.title())
+  await dialog.getByText('Specific preset', { exact: true }).click()
+  await dialog.getByPlaceholder('Choose a preset').click()
+  await page.getByRole('option', { name: /Gemini 4 Neon/i }).click()
+  await save.click()
+  await builder.getByText('Specific preset').waitFor()
+  await page.reload()
+  await builder.getByText('Gemini 4 Neon').waitFor()
+  await daily.getByText('Claude Opus 5.5').waitFor()
+  await maybeScreenshot(page.locator('.sky-models'), 'models-by-task.png')
+  await page.goto(`${tasks}/agent-builder`)
+  await dialog.getByRole('button', { name: 'Reset to default' }).click()
+  titles.push(await page.title())
+  await save.click()
+  await builder.getByText('Follows Reasoning').waitFor()
+  await builder.getByText('Claude Opus 5.5').waitFor()
+  const overview = 'sky · Models by task'
+  const assignment = 'sky · Agent builder model'
+  assert({
+    given: 'an agent builder preset override, navigation and a direct visit to reset the assignment',
+    should: 'keep the task title in sync with the active view',
+    actual: titles,
+    expected: [overview, assignment, overview, assignment, assignment],
+  })
+}
 
 async function checkToolAssignments(page: Page, origin: string) {
   const models = `${origin}/settings/ai/models`

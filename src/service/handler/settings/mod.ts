@@ -67,7 +67,7 @@ import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import {
   assignmentFor,
   isTaskAssignment,
-  SUMMARY_TASKS,
+  MODEL_TASKS,
   type TaskAssignment,
   type TaskAssignments,
   type TaskId,
@@ -761,7 +761,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   })
 
   app.put('/tasks/:id', async (c) => {
-    const task = SUMMARY_TASKS.find((entry) => entry.id === c.req.param('id'))
+    const task = MODEL_TASKS.find((entry) => entry.id === c.req.param('id'))
     if (!task) return c.json({ message: 'Choose a task from Models → By task.' }, 404)
     const choice: unknown = await c.req.json().catch(() => undefined)
     if (!isTaskAssignment(choice)) return c.json({ message: 'Choose a model role or a specific language preset.' }, 400)
@@ -1090,7 +1090,7 @@ function writingVoiceSettings(host: SettingsHost, config: SkyConfig): SettingsDa
 
 function pinnedTasks(config: SkyConfig, name: string): string[] {
   const assignments = getTaskAssignments(config.ai)
-  return SUMMARY_TASKS.filter((task) => {
+  return MODEL_TASKS.filter((task) => {
     const choice = assignmentFor(task, assignments)
     return choice.kind === 'preset' && choice.value === name
   }).map((task) => task.label)

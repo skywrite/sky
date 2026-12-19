@@ -1,4 +1,4 @@
-/** Settings, prompt links, and command defaults name the same tasks. */
+/** Settings and runtime model selection share the same task definitions. */
 export const SUMMARY_TASKS = [
   {
     id: 'daily-summary',
@@ -26,8 +26,26 @@ export const SUMMARY_TASKS = [
   },
 ] as const
 
+export const TASK_GROUPS = [
+  { label: 'Summaries', tasks: SUMMARY_TASKS },
+  {
+    label: 'Agents',
+    tasks: [
+      {
+        id: 'agent-builder',
+        label: 'Agent builder',
+        description: 'Setup questions and agent brief',
+        instructions: 'Ask follow-up questions and turn your answers into a brief for a new agent.',
+        role: 'reasoning',
+      },
+    ],
+  },
+] as const
+
 export type SummaryTask = (typeof SUMMARY_TASKS)[number]
-export type TaskId = SummaryTask['id']
+export type ModelTask = (typeof TASK_GROUPS)[number]['tasks'][number]
+export const MODEL_TASKS = TASK_GROUPS.flatMap<ModelTask>((group) => group.tasks)
+export type TaskId = ModelTask['id']
 export const TASK_ROLES = { reasoning: 'Reasoning', balanced: 'Balanced', fast: 'Fast', frontier: 'Frontier' } as const
 export type TaskRole = keyof typeof TASK_ROLES
 export type TaskAssignment = { kind: 'role'; value: TaskRole } | { kind: 'preset'; value: string }
@@ -39,7 +57,7 @@ export function isTaskAssignment(candidate: unknown): candidate is TaskAssignmen
   return candidate.kind === 'preset' || (candidate.kind === 'role' && Object.hasOwn(TASK_ROLES, candidate.value))
 }
 
-export function assignmentFor(task: SummaryTask, saved?: TaskAssignments): TaskAssignment {
+export function assignmentFor(task: ModelTask, saved?: TaskAssignments): TaskAssignment {
   const choice = saved?.[task.id]
   return isTaskAssignment(choice) ? choice : { kind: 'role', value: task.role }
 }

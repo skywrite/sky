@@ -28,7 +28,7 @@ import {
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
-import { assignmentFor, SUMMARY_TASKS, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
+import { assignmentFor, MODEL_TASKS, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
 import {
   isDefaultToolAssignment,
   MODEL_TOOLS,
@@ -414,7 +414,7 @@ export function newChatEffort(name?: string, config = readSkyConfigFile()?.parse
 /** Resolve saved pins for both Settings and commands without rewriting the user's config. */
 export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAssignments {
   const assignments = { ...config?.taskAssignments }
-  for (const { id } of SUMMARY_TASKS) {
+  for (const { id } of MODEL_TASKS) {
     const choice = assignments[id]
     if (choice?.kind === 'preset') {
       assignments[id] = { kind: 'preset', value: currentProfileName(choice.value, config?.profiles ?? {}) }
@@ -426,7 +426,7 @@ export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAss
 /** Resolve at run time, so a task following a role also follows later edits to that role. */
 export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai): string {
   const choice = assignmentFor(
-    SUMMARY_TASKS.find((task) => task.id === id)!,
+    MODEL_TASKS.find((task) => task.id === id)!,
     getTaskAssignments(config),
   )
   return choice.kind === 'preset' ? choice.value : roleProfile(choice.value, config)

@@ -26,7 +26,8 @@
   --speech-fill: var(--sky-workstream-violet-fill);
   --speech-border: var(--sky-workstream-violet-border);
 }
-[data-tone='orange'] {
+[data-tone='orange'],
+[data-task='agent-builder'] {
   --speech-ink: var(--sky-workstream-orange-ink);
   --speech-fill: var(--sky-workstream-orange-fill);
   --speech-border: var(--sky-workstream-orange-border);

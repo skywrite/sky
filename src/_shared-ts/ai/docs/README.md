@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Model registry — roles, profiles, providers
@@ -31,8 +31,9 @@ so the service needs no restart. Existing profile names remain valid.
 provider transport inside a managed VM. Keep token counting, caching and stream handling above that transport.
 A new provider operation also needs a host-side permission check before a shared credential can sign it.
 
-The summary commands use `taskProfile` to resolve `ai.taskAssignments` for each run.
-An absent entry follows the shipped role (Reasoning for daily and meeting summaries, Frontier for weekly).
+Tasks in [the shared catalog](../../universal/ai/tasks.ts) use `taskProfile` to resolve `ai.taskAssignments` for each run.
+Agent builder and the daily and meeting summaries default to Reasoning.
+Weekly summary defaults to Frontier.
 A role assignment follows later role edits. A preset assignment follows changes to that named preset.
 An explicit command-line model or effort applies to that run.
 Meeting imports pass the resolved preset only to the write-up. Transcription, name checks and extraction keep
@@ -242,7 +243,7 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   configuration of its own, opens on the chat default model (`chat/modelSettings.ts`).
 - Removing a built-in strands every saved choice that names it.
   Add the old name and its replacement to `RETIRED_PROFILES` in `defaultProfiles.ts` in the same change.
-  Roles, pinned summary tasks and Writing Voice follow the replacement through `currentProfileName`.
+  Roles, pinned tasks and Writing Voice follow the replacement through `currentProfileName`.
   A custom preset under the old name still takes precedence.
 - [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has a standard preset
   (`default-gpt-6.3-astra`) and a Fast preset (`default-gpt-6.3-astra-fast`).

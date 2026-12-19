@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # AGENTS.md
@@ -228,6 +228,13 @@ The web client follows the common React file-naming convention.
   When renaming a file, update every import and commit the rename by itself so git keeps the file's history.
   On macOS, a rename that only changes capitalization needs `git mv`.
   Otherwise git keeps the old name and Linux CI breaks.
+
+### AI model selection
+
+Every new AI-powered task must be configurable in **Settings → AI → Models → By task**.
+Register it in `src/_shared-ts/universal/ai/tasks.ts` with a clear label, description, and default role.
+Resolve the assignment with `taskProfile` at run time so the owner can follow a role or pin a preset for just that task.
+Verify that changing the assignment affects the next run and resetting it restores the default role.
 
 ### Imports
 

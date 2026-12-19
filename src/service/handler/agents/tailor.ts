@@ -9,7 +9,7 @@ import {
 } from 'ai'
 import { z } from 'zod'
 import { interviewReply, nextReply, progress, type InterviewRequest } from '#lib/agents/interview.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModelByProfile, taskProfile } from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 
 const instructions = [
@@ -35,15 +35,18 @@ export function interviewFailure(error: unknown) {
   if (LoadAPIKeyError.isInstance(error) || status === 401 || status === 403)
     return {
       stage: 'connection',
-      message: 'The Fast model needs a working AI connection. Check its provider in Settings, then retry.',
+      message: 'The agent builder model needs a working AI connection. Check its provider in Settings, then retry.',
     }
   if (status === 429)
     return {
       stage: 'limit',
-      message: 'The Fast model reached its usage limit. Check your provider limits or try again later.',
+      message: 'The agent builder model reached its usage limit. Check your provider limits or try again later.',
     }
   if (error instanceof Error && error.name === 'TimeoutError')
-    return { stage: 'timeout', message: 'The Fast model took too long to respond. Retry or finish the brief yourself.' }
+    return {
+      stage: 'timeout',
+      message: 'The agent builder model took too long to respond. Retry or finish the brief yourself.',
+    }
   if (
     NoObjectGeneratedError.isInstance(error) ||
     NoOutputGeneratedError.isInstance(error) ||
@@ -52,25 +55,26 @@ export function interviewFailure(error: unknown) {
   )
     return {
       stage: 'format',
-      message: 'The Fast model returned an incomplete brief. Retry or edit the brief yourself.',
+      message: 'The agent builder model returned an incomplete brief. Retry or edit the brief yourself.',
     }
   if (status === 404 || status === 400)
     return {
       stage: 'configuration',
-      message: 'The provider rejected the agent interview. Check that your Fast model supports structured responses.',
+      message:
+        'The provider rejected the agent interview. Check that the agent builder model supports structured responses.',
     }
   return {
     stage: 'unavailable',
-    message: 'Sky couldn’t reach your Fast model. Check your connection and retry, or edit the brief yourself.',
+    message: 'Sky couldn’t reach the agent builder model. Check your connection and retry, or edit the brief yourself.',
   }
 }
 
 export async function tailor(
   input: InterviewRequest,
   signal: AbortSignal,
-  model = aiModel('fast', { maxRetries: 0, maxOutputTokens: 3000 }),
+  model = aiModelByProfile(taskProfile('agent-builder'), { maxRetries: 0, maxOutputTokens: 12_000 }),
 ) {
-  const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(45000)])
+  const abortSignal = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
   const attempt = async (repair: boolean) => {
     const result = await runWithUsageSource('agents:builder', () =>
       generateText({
