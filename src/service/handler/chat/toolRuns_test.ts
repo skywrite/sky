@@ -49,6 +49,26 @@ test('a refused read is a failure during the turn and when restored from earlier
   })
 })
 
+test('a failed Ghostwriter call keeps the last attempted model and effort after reload', () => {
+  const writerModel = { model: 'gemini-4-neon', effort: 'high' } as const
+  const runs: ToolRun[] = [
+    { tool: 'me_voice', callId: 'draft', at: 1, started: 100, lines: [], status: null, writerModel },
+  ]
+  const run = recordToolExecution(runs, 1, {
+    type: 'tool-execution-end',
+    toolName: 'me_voice',
+    toolCallId: 'draft',
+    finished: 200,
+    output: { success: false, error: 'Output limit reached.' },
+  })
+  assert({
+    given: 'a failed draft without a result model',
+    should: 'keep the reported identity in the thread and in recovery',
+    actual: [run.writerModel, restoreToolRuns(runs)?.[0]?.writerModel],
+    expected: [writerModel, writerModel],
+  })
+})
+
 test('Concurrent calls of the same tool retain their own parameters, results, and failures', () => {
   const runs: ToolRun[] = []
   recordToolExecution(runs, 1, {

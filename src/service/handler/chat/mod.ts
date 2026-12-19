@@ -143,7 +143,7 @@ export type ToolOutputEvent =
 /** One tool call at work, kept with the thread like the cards — the page shows it under the reply it belongs to. */
 export interface ToolRun {
   callId?: string
-  /** While Ghostwriter is running. Completed drafts carry the same identity in their result. */
+  /** The last writer to run, retained on failure. Completed drafts carry the identity in their result. */
   writerModel?: WriterModel
   /** An explicit retry applied the outstanding draft edit, including when the text already matched. */
   editRetried?: true

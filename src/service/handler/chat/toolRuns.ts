@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai'
 import { z } from 'zod'
+import { WriterModelSchema } from '#lib/writingVoice/types.ts'
 import { refusalMessage } from '#shared/models/Chat/ChatEngine/repetitionGuard.ts'
 import type { ToolExecutionEvent } from '#shared/models/Chat/ChatEngine/toolExecution.ts'
 import { callSubject } from './callSubject.ts'
@@ -67,7 +68,6 @@ export function recordToolExecution(runs: ToolRun[], at: number, event: ToolExec
       run.subject = callSubject(run.input)
     }
   } else {
-    delete run.writerModel
     run.output = inspectablePayload(event.output)
     run.account = runAccount(run.tool, run.output)
     if (run.account) run.subject = chipSubject(run.input, run.account)
@@ -78,6 +78,7 @@ export function recordToolExecution(runs: ToolRun[], at: number, event: ToolExec
       'success' in event.output &&
       event.output.success === false
     run.status = event.error || failed ? 'error' : (run.status ?? 'success')
+    if (run.status === 'success') delete run.writerModel
     run.finished = event.finished
     run.phase = undefined
   }
@@ -87,6 +88,7 @@ export function recordToolExecution(runs: ToolRun[], at: number, event: ToolExec
 const StoredRun = z.object({
   tool: z.string(),
   callId: z.string().optional(),
+  writerModel: WriterModelSchema.optional().catch(undefined),
   editRetried: z.literal(true).optional(),
   at: z.number().int().nonnegative(),
   started: z.number(),
