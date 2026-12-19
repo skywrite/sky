@@ -57,6 +57,8 @@ function annotate<T>(output: T): AnnotatedOutput<T> {
 
 export class RepetitionGuard {
   private readonly seen = new Map<string, Seen>()
+  private lastSnapshot?: { key: string; text: string }
+  private pendingNavigation?: string
   /** Calls refused this turn. */
   refusals = 0
 
@@ -80,6 +82,7 @@ export class RepetitionGuard {
   /** After running a call: records the result; the second identical one comes back annotated. */
   record<T>(tool: string, input: unknown, output: T): AnnotatedOutput<T> {
     const key = `${tool} ${canonical(input)}`
+    this.observeNavigation(tool, key, input, output)
     const spelled = canonical(output)
     const seen = this.seen.get(key)
     if (!seen || seen.output !== spelled) {
@@ -99,6 +102,34 @@ export class RepetitionGuard {
       return annotate(output)
     seen.repeats++
     return seen.repeats === 2 ? annotate(output) : output
+  }
+
+  // The browser acknowledges every keypress identically. Only a subsequent
+  // look can confirm movement. Never relax the guard for clicks or submissions.
+  private observeNavigation(tool: string, key: string, input: unknown, output: unknown): void {
+    const previous = this.pendingNavigation
+    this.pendingNavigation = undefined
+    if (!output || typeof output !== 'object' || !('ok' in output) || output.ok !== true) {
+      this.lastSnapshot = undefined
+      return
+    }
+    if (tool === 'browser_snapshot' && 'text' in output && typeof output.text === 'string') {
+      const text = output.text.replace(/\[ref=(?:f\d+)?e\d+\]/g, '')
+      if (previous && this.lastSnapshot?.key === key && text && this.lastSnapshot.text !== text)
+        this.seen.delete(previous)
+      this.lastSnapshot = { key, text }
+    } else if (
+      tool === 'browser_mouse_wheel' ||
+      (tool === 'browser_press_key' &&
+        input &&
+        typeof input === 'object' &&
+        'key' in input &&
+        /^(?:Arrow(?:Up|Down|Right|Left)|PageUp|PageDown|Home|End|Tab|Shift\+Tab)$/.test(String(input.key)))
+    ) {
+      this.pendingNavigation = key
+    } else {
+      this.lastSnapshot = undefined
+    }
   }
 }
 

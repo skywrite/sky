@@ -10,7 +10,7 @@ const click = { name: 'browser_click' }
 const finish = (outcome: string, report: string) => ({ name: 'finish_task', input: { outcome, report } })
 const done = finish('completed', 'The Atlas page lists three entries.')
 
-async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps = 10) {
+async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps = 10, snapshots: string[] = []) {
   const dir = await mkdtemp(path.join(tmpdir(), 'sky-browser-ending-'))
   const actions: string[] = []
   try {
@@ -27,12 +27,17 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
       onNeedsYou: async () => false,
       browser: {
         listTools: async () =>
-          ['browser_snapshot', 'browser_click', 'sign_in'].map((name) => ({
+          ['browser_snapshot', 'browser_click', 'browser_press_key', 'sign_in'].map((name) => ({
             name,
-            inputSchema: { type: 'object', properties: {} },
+            inputSchema: {
+              type: 'object',
+              properties: name === 'browser_press_key' ? { key: { type: 'string' } } : {},
+            },
           })),
         callTool: async (name) => {
           actions.push(name)
+          if (name === 'browser_snapshot' && snapshots.length)
+            return { isError: false, content: [{ type: 'text', text: snapshots.shift()! }] }
           const text =
             name === 'sign_in'
               ? JSON.stringify({ status: 'declined' })
@@ -52,6 +57,21 @@ async function run(calls: Parameters<typeof scriptedBrowserModel>[0], maxSteps =
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('a browser can traverse a column while the selected cell keeps moving', async () => {
+  const down = { name: 'browser_press_key', input: { key: 'ArrowDown' } }
+  const task = await run(
+    [look, down, look, down, look, down, look, down, look, done],
+    14,
+    ['B2', 'B3', 'B4', 'B5', 'B6'].map((cell) => `- textbox [ref=e2]: ${cell}`),
+  )
+  assert({
+    given: 'four identical acknowledgments and five different selections',
+    should: 'execute every movement and finish without a refusal',
+    actual: [task.actions.filter((name) => name === down.name).length, task.outcome, task.cutShort],
+    expected: [4, 'completed', undefined],
+  })
+})
 
 test('the reasoning driver uses its actual tools and traces results without page or report text', async () => {
   const task = await run([look, click, done])

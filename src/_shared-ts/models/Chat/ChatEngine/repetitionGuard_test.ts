@@ -85,6 +85,32 @@ test('RepetitionGuard - only an identical result counts as a repeat', async () =
   })
 })
 
+test('only confirmed browser movement resets the navigation guard', () => {
+  const blocked = (name: string, input: object, change: boolean, ok = true) => {
+    const guard = new RepetitionGuard()
+    const look = (index: number) =>
+      guard.record('browser_snapshot', {}, { ok: index === 0 || ok, text: `[ref=e${index}] row ${change ? index : 0}` })
+    look(0)
+    for (let step = 1; step <= 2; step++) {
+      guard.record(name, input, { ok: true, text: 'Action completed.' })
+      look(step)
+    }
+    return guard.refusal(name, input) !== null
+  }
+  assert({
+    given: 'moving, stationary and failed looks, Enter, and a click',
+    should: 'ignore fresh control IDs alone and keep guarding potentially consequential actions',
+    actual: [
+      blocked('browser_mouse_wheel', { deltaY: 400 }, true),
+      blocked('browser_press_key', { key: 'ArrowRight' }, false),
+      blocked('browser_press_key', { key: 'ArrowRight' }, true, false),
+      blocked('browser_press_key', { key: 'Enter' }, true),
+      blocked('browser_click', { ref: 'e8' }, true),
+    ],
+    expected: [false, true, true, true, true],
+  })
+})
+
 test('RepetitionGuard - input spelling and result shapes', async () => {
   const guard = new RepetitionGuard()
   const list = constantTool([1, 2])

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Chat model — the pieces under every chat host
@@ -317,6 +317,8 @@ call that taught the model nothing: the second identical result carries a
 note, the third identical call is refused unrun with the reason in the
 model's terms, and three refusals end the loop through the closing step.
 Successful image transcriptions can be reopened from cache after compaction.
+Browser navigation keys and scrolling return a fixed acknowledgment.
+A changed snapshot after the move resets the count for that move alone. Clicks and submissions stay guarded.
 Identical readings still count as a lack of progress for the research tracker.
 Inputs alone never count — a re-read after a write is normal — and a
 result that carries a clock never looks identical, so the guard fails
