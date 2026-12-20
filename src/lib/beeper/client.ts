@@ -1,4 +1,7 @@
+import { join } from 'node:path'
 import { z } from 'zod'
+import { readJson } from '#lib/jobs/files.ts'
+import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 
 /**
  * Beeper Desktop's local API, over plain fetch. Every call needs the desktop
@@ -218,7 +221,14 @@ export class BeeperClient {
     return this.request(BeeperTokenInfoSchema, 'GET', '/oauth/userinfo')
   }
 
-  accounts(): Promise<BeeperAccount[]> {
+  async accounts(): Promise<BeeperAccount[]> {
+    const accounts = await this.brokerAccounts()
+    // Agent connections must stay out of personal capture and destination selection.
+    const privateIds = new Set((await readJson<string[]>(join(DIR_SKY_LOCAL, 'broker', 'beeper-reserved.json'))) ?? [])
+    return accounts.filter((a) => !privateIds.has(a.accountID))
+  }
+
+  brokerAccounts(): Promise<BeeperAccount[]> {
     return this.request(z.array(BeeperAccountSchema), 'GET', '/v1/accounts')
   }
 
