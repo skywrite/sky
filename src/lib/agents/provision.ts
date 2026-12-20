@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { browserFile, browserMode, copyPortrait, installFile, launch } from './background.ts'
+import { startMediated } from './broker/start.ts'
 import { skyImage } from './images.ts'
 import {
   checkFolder,
@@ -20,7 +21,7 @@ import {
 
 export default async function provision(
   operation: Operation,
-  runtime = { findSmolvm, machine, health, skyImage, launch },
+  runtime = { findSmolvm, machine, health, skyImage, launch, start: startMediated },
 ) {
   const { roots, action, port, timezone, agent, portrait } = operation
   const binary = await runtime.findSmolvm()
@@ -61,7 +62,8 @@ export default async function provision(
   }
   if (current?.state !== 'running') {
     await stage('Starting Ubuntu')
-    await vm.command(['start', '--name', vmName], 240_000)
+    if (!operation.registration) throw new Error('Restart setup from the agent profile to verify this registration.')
+    await runtime.start(binary, roots, operation.registration)
   }
   if (installed < 2) {
     if (!installed && browser === 'legacy') {

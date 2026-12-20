@@ -202,7 +202,15 @@ export function createAgentsHost(
     await ensureSoftwareIdle(roots)
     const job = runtime.lifecycle(roots)
     const agent = { name: record.name, role: record.role }
+    const saved = await read(record.key)
+    if (!saved) throw new AgentError('Restore the agent registration before managing this VM.')
+    if (action === 'start') {
+      const { policy, savePolicy } = await import('./broker/state.ts')
+      const local = roots.DIR_SKY_LOCAL
+      await savePolicy(local, await policy(local, saved.registration))
+    }
     const active = await job.start({
+      registration: saved.registration,
       roots,
       port: record.port,
       timezone: record.timezone,

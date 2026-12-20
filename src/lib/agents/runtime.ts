@@ -8,6 +8,7 @@ import type { AgentAction } from './types.ts'
 
 export type Roots = ReturnType<typeof agentRoots>
 export interface Operation {
+  registration?: string
   portrait?: boolean
   appearance?: string
   action: AgentAction
@@ -88,6 +89,8 @@ export function createArgs(port: number, [notebook, data]: string[], pack: strin
 }
 
 export interface MachineInfo {
+  pid?: number
+  mediation_machine_id?: string
   credentials?: unknown[]
   name: string
   state: string

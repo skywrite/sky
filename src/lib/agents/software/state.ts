@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
+import { logEvent } from '../broker/state.ts'
 import type { Roots } from '../runtime.ts'
 import {
   pendingReviews,
@@ -87,6 +88,13 @@ export async function reconcile(roots: Roots, registration: string) {
 
 export async function record(roots: Roots, state: State, event: Entry) {
   await remember(roots, event)
+  await logEvent(
+    roots.DIR_SKY_LOCAL,
+    'software',
+    event.status,
+    event.kind + ' · ' + (event.packages.join(', ') || 'Ubuntu maintenance'),
+    event.id,
+  )
   const history = [event, ...state.history]
   const pending = new Set(pendingReviews(history))
   state.history = history.filter((item, index) => index < 50 || pending.has(item))

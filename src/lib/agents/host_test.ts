@@ -574,6 +574,10 @@ test('provisioning resumes the local image, opens chat before Chromium and check
     const runner = {
       ...runtime,
       machine: () => vm,
+      start: async (_binary: string, _roots: machines.Roots, registration: string) => {
+        if (!registration || registration !== op.registration) throw new Error('Missing network binding')
+        await vm.command(['start', '--mediated-egress'])
+      },
       skyImage: async () => {
         steps.push('cache')
         return '/cache/sky.smolmachine'
@@ -677,6 +681,9 @@ test('old install checkpoints keep the original disk and defer only missing brow
       const runner = {
         ...runtime,
         machine: () => vm,
+        start: async () => {
+          throw new Error('An already running guest must keep its binding')
+        },
         skyImage: async () => {
           throw new Error('Existing guest must not require the cache')
         },

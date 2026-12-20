@@ -1,0 +1,128 @@
+import { z } from 'zod'
+
+const line = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .regex(/^[^\p{C}]+$/u)
+const id = z.uuid()
+const provider = z.enum(['slack', 'gmail', 'telegram'])
+const target = line
+const audience = z.array(target).min(1).max(20)
+const decision = z.enum(['off', 'review', 'allow'])
+export const permissions = z.strictObject({
+  targets: audience,
+  read: z.boolean(),
+  deliver: z.boolean(),
+  draft: z.boolean(),
+  send: decision,
+})
+export const preferences = z.strictObject({
+  paused: z.boolean(),
+  requestsPerHour: z.number().int().min(1).max(3600),
+  network: z.enum(['observe', 'restrict', 'block']),
+  destinations: z.array(z.string().trim().max(60)).max(100),
+  monitor: z.boolean(),
+  browserSites: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(253)
+        .regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/),
+    )
+    .max(32),
+  publish: decision,
+  signup: decision,
+  publishAt: z.array(z.string().max(2048)).max(16).default([]),
+  signupAt: z.array(z.string().max(2048)).max(16).default([]),
+  auditor: z.boolean(),
+})
+export type Preferences = z.infer<typeof preferences>
+export type Permissions = z.infer<typeof permissions>
+export type Provider = z.infer<typeof provider>
+
+const address = { account: id, target }
+const text = z.string().trim().min(1).max(4000)
+const compose = { ...address, text, subject: line.optional(), replyTo: line.optional() }
+const url = z.url({ protocol: /^https$/ }).max(2048)
+const form = z.strictObject({
+  op: z.literal('submit'),
+  purpose: z.enum(['publish', 'signup']),
+  url,
+  destination: url,
+  fields: z
+    .array(z.strictObject({ name: line, value: text }))
+    .min(1)
+    .max(12),
+  form: z.number().int().min(0).max(50),
+})
+const send = z.strictObject({ op: z.literal('send'), ...compose })
+export const action = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('accounts') }),
+  z.strictObject({ op: z.literal('read'), ...address, query: line.optional(), thread: line.optional() }),
+  z.strictObject({ op: z.literal('draft'), ...compose }),
+  z.strictObject({ op: z.literal('openDraft'), ...address, reference: id }),
+  send,
+  z.strictObject({ op: z.literal('browse'), url }),
+  form,
+])
+export type Action = z.infer<typeof action>
+export type External = z.infer<typeof send> | z.infer<typeof form>
+const registration = z.string().min(1).max(128)
+const base = { registration }
+export const ownerCommand = z.discriminatedUnion('action', [
+  z.strictObject({ ...base, action: z.literal('settings'), settings: preferences, version: z.number().int() }),
+  z.strictObject({
+    ...base,
+    action: z.literal('connect'),
+    provider,
+    personal: z.boolean(),
+    credential: z.string().trim().max(4096),
+  }),
+  z.strictObject({ ...base, action: z.literal('grant'), account: id, access: permissions, previous: id.nullable() }),
+  z.strictObject({ ...base, action: z.literal('revoke'), account: id, grant: id }),
+  z.strictObject({ ...base, action: z.literal('disconnect'), account: id }),
+  z.strictObject({ ...base, action: z.literal('review'), id, approve: z.boolean() }),
+  z.strictObject({ ...base, action: z.literal('login'), url }),
+  z.strictObject({ ...base, action: z.literal('audit') }),
+])
+export type OwnerCommand = z.infer<typeof ownerCommand>
+export type Account = { id: string; provider: Provider; identity: string; label: string; home: string }
+export type Grant = Permissions & { account: string; id: string }
+export type Review = { id: string; at: number; request: External; version: string; sender: string }
+export type Activity = {
+  id: string
+  at: number
+  source: 'policy' | 'message' | 'browser' | 'network' | 'linux' | 'audit' | 'software'
+  status: 'allowed' | 'denied' | 'review' | 'started' | 'complete' | 'failed' | 'warning' | 'observed'
+  detail: string
+  ref?: string
+}
+export type Message = { id: string; from: string; text: string; subject?: string; thread?: string }
+export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }
+export type Result = {
+  ok: boolean
+  message: string
+  accounts?: Available[]
+  messages?: Message[]
+  content?: string
+  reference?: string
+}
+export type Report = {
+  settings: Preferences
+  version: number
+  accounts: Account[]
+  grants: Grant[]
+  pending: Review[]
+  activity: Activity[]
+  connected: boolean
+  network: boolean
+  heartbeat?: number
+  audited?: number
+  signIn?: string
+  before?: string
+  findings: Activity[]
+}
