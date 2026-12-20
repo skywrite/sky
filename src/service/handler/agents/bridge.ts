@@ -55,6 +55,7 @@ async function exchange<T extends AssignmentReport>(
 ) {
   const port = await host.assignmentPort(key)
   if (input) void host.software?.prepare(key)
+  if (input) void host.broker?.prepare(key)
   if (channel === 'chat') await host.inference?.prepareChat(key, !!input)
   const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/' + channel
   const options = { redirect: 'error', signal: AbortSignal.timeout(15000) } as const
@@ -70,7 +71,7 @@ async function exchange<T extends AssignmentReport>(
       )
     const response = await fetch(url + (channel === 'chat' ? '?documents=1' : ''), {
       ...options,
-      signal: channel === 'chat' ? AbortSignal.timeout(75_000) : options.signal,
+      signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),

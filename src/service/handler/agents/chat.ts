@@ -4,6 +4,7 @@ import { AgentTurn, ChatHandoff, type AgentChat, type AgentMessage } from '#lib/
 import { agentDocument } from '#lib/agents/document.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { imageJob, imageId, imageStatus, readImage, reserveImage } from '#lib/agents/image.ts'
+import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { replyToOwner } from '#lib/workstreams/ai.ts'
@@ -17,6 +18,7 @@ const Entry = z.strictObject({
   turn: AgentTurn,
   document: agentDocument.optional(),
   pending: ChatHandoff.optional(),
+  broker: z.literal(true).optional(),
   image: z
     .strictObject({
       id: z.string().regex(imageId),
@@ -132,6 +134,21 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
       )
     })
     const turn: AgentTurn = { requestId, text, at: now(), reply: result.reply }
+    if (result.intent === 'broker') {
+      if (!terminalGuest() || input.document || input.replyTo)
+        return {
+          digest,
+          turn: {
+            ...turn,
+            reply: 'Use a separate message without attachments in a managed agent VM. No action was taken.',
+          },
+        }
+      return {
+        digest,
+        turn: { ...turn, reply: 'Broker action unconfirmed. Check Activity before retrying.' },
+        broker: true,
+      }
+    }
     if (result.intent === 'reply') return { digest, turn }
     if (result.intent === 'image' || result.intent === 'edit-image') {
       if (input.document)
@@ -210,6 +227,12 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         // Save the exact command before changing a project. Retrying a lost reply must not
         // reclassify the message, grant fresh authority or launch a second job.
         await atomicWrite(file, JSON.stringify(entries))
+        if (entry.broker) {
+          const { chatRequest } = await import('#lib/agents/broker/chat.ts')
+          entry.turn.reply = await chatRequest(input.text).catch(() => entry!.turn.reply)
+          delete entry.broker
+          await atomicWrite(file, JSON.stringify(entries))
+        }
         if (entry.image) {
           // Only the first acceptance launches a billable render. A lost reply can only read its status.
           await imageJob(input.requestId)

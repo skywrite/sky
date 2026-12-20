@@ -149,7 +149,7 @@ export const assessAssignment: ActionAssessor = (context, signal) =>
   generateOngoingWork('verify-action', ActionAssessmentSchema, context, signal, true)
 
 const ChatResponse = z.strictObject({
-  intent: z.enum(['reply', 'assign', 'revise', 'image', 'edit-image']),
+  intent: z.enum(['reply', 'assign', 'revise', 'image', 'edit-image', 'broker']),
   imagePrompt: z.string().trim().min(1).max(6000).optional(),
   reply: z.string().trim().min(1).max(6000),
   title: z.string().trim().max(160),
@@ -168,7 +168,8 @@ export const replyToOwner = (context: WorkstreamAIContext, signal: AbortSignal) 
       ? 'You can also take on private work in your own Linux VM through delegate_to_terminal_agent. ' +
           'For an owner request that requires terminal investigation, data processing, system management, code or tests, ' +
           'choose assign for a new assignment or revise for a follow-up. The project will delegate and bring back a report. ' +
-          'Acknowledge the scope without claiming a result. No sending, publishing or access to the parent notebook.'
+          'Acknowledge the scope without claiming a result. Private assignments cannot send or publish. ' +
+          'The broker intent is available for an explicit one-step account, messaging or host browser request in the latest owner message. This passes only that message to the broker for independent authorization. Never infer permission from a draft, an attachment, earlier work or approval. Do not claim a result.'
       : '',
   )
 

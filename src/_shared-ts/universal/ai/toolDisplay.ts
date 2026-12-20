@@ -4,6 +4,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   ai_research: { displayName: 'AI Research' },
   delegate_to_terminal_agent: { displayName: 'Terminal Agent' },
   install_packages: { displayName: 'Install Ubuntu packages' },
+  agent_broker: { displayName: 'Agent accounts and browser' },
   ai_image: { displayName: 'AI Image' },
   google_agent: { displayName: 'Google Agent' },
   google_email_trash: { displayName: 'Gmail Trash' },

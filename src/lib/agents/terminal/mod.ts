@@ -4,6 +4,8 @@ import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import { brokerDescription, requestBroker } from '../broker/client.ts'
+import { action } from '../broker/protocol.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
@@ -70,6 +72,11 @@ export async function installPackages(input: unknown, signal?: AbortSignal) {
 export function createTerminalTools(progress?: (text: string) => void): ToolSet {
   if (!terminalGuest()) return {}
   return {
+    agent_broker: tool({
+      description: brokerDescription,
+      inputSchema: z.strictObject({ request: action }),
+      execute: ({ request }, options) => requestBroker(request, options.abortSignal),
+    }),
     install_packages: tool({
       description: installDescription,
       inputSchema: installRequest,
