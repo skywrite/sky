@@ -1412,3 +1412,97 @@ test('Only the owner can change shared model access for an agent', async () => {
     expected: [403, 400, 400, 200, 404, [{ key: 'atlas', ...grant }]],
   })
 })
+
+test(
+  {
+    name: 'Broker access, Work decisions and Activity use separate owner views',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 40000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-access-browser-'))
+    const { agents } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const { createBrokerManager } = await import('#lib/agents/broker/manager.ts')
+    const { logEvent, saveRegistry } = await import('#lib/agents/broker/state.ts')
+    const { broker } = await import('#lib/agents/broker/dispatch.ts')
+    const roots = {
+      DIR_SKY_LOCAL: path.join(root, 'agent'),
+      DIR_USER_DATA: path.join(root, 'data'),
+      DIR_BASE: path.join(root, 'notes'),
+    }
+    const account = 'b0c58249-6227-48cc-8cee-978e07792a44'
+    await saveRegistry(root, [
+      { id: account, provider: 'slack', identity: 'T1/U1', label: 'Atlas in Example', home: 'atlas' },
+    ])
+    agents.broker = createBrokerManager(agents, { DIR_SKY_LOCAL: root, agentRoots: () => roots }, () => () => {})
+    await agents.broker.profile('atlas', {
+      action: 'grant',
+      registration: 'atlas',
+      account,
+      previous: null,
+      access: { targets: ['C000001'], read: true, draft: true, deliver: false, send: 'review' },
+    })
+    const api = broker(agents, { key: 'atlas', owner: root, registration: 'atlas', roots, binary: '' })
+    await api.request({ op: 'send', account, target: 'C000001', text: 'Sample pending message' })
+    await logEvent(roots.DIR_SKY_LOCAL, 'network', 'denied', '203.0.113.7:443')
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
+      page.setDefaultTimeout(6500)
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas?tab=activity')
+      const activity = page.getByRole('region', { name: 'Broker activity' })
+      await activity.getByText('203.0.113.7:443').waitFor()
+      const title = await page.title()
+      await page.getByRole('button', { name: 'Profile', exact: true }).click()
+      const profile = page.getByRole('region', { name: 'Accounts and permissions' })
+      await profile.getByText(/Slack · Atlas/).click()
+      await profile.getByLabel('Slack channel IDs').fill('C000002')
+      const noContent = !(await profile.innerText()).includes('Sample pending message')
+      await maybeScreenshot(profile, 'broker-profile.png')
+      await page.setViewportSize({ width: 390, height: 844 })
+      const fits = await profile.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await profile.getByRole('button', { name: 'Approvals · 1' }).click()
+      const work = page.getByRole('region', { name: 'Pending approvals' })
+      await work.getByText('Sample pending message').waitFor()
+      const workTitle = await page.title()
+      await work.getByRole('button', { name: 'Decline' }).click()
+      await work.getByText('Request declined.').waitFor()
+      await page.goBack()
+      await profile.getByRole('button', { name: 'Approvals · 0' }).waitFor()
+      await page.goForward()
+      await profile.waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: 'Activity', exact: true }).click()
+      await activity.getByText('Declined by owner').waitFor()
+      assert({
+        given: 'an agent with a pending Slack send and a denied network connection',
+        should: 'show only metadata outside Work and preserve the titles on navigation',
+        actual: [
+          title,
+          workTitle,
+          await page.title(),
+          noContent,
+          fits,
+          (await agents.broker.profile('atlas')).pending.length,
+        ],
+        expected: [
+          'sky · Activity · Atlas · Agents',
+          'sky · Work · Atlas · Agents',
+          'sky · Activity · Atlas · Agents',
+          true,
+          true,
+          0,
+        ],
+      })
+    } finally {
+      await browser?.close()
+      server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

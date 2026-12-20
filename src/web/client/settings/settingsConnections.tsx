@@ -12,6 +12,7 @@
 
 import { Button, PasswordInput, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { request as agentsRequest } from '../agents/request.ts'
 import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
 import { SendingPermission } from './SendingPermission.tsx'
 import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
@@ -816,6 +817,39 @@ export function TypeSafeMain({ navigate }: { navigate: (to: string) => void }) {
 /** Account and API key setup stays with each integration. */
 export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }) {
   const { data, note, reload } = useConnections()
+  const [managed, showManaged] = useState<
+    { id: string; label: string; provider: string; owner: string; key?: string }[]
+  >([])
+  const [orphanError, setOrphanError] = useState('')
+  async function detach(account: (typeof managed)[number]) {
+    if (
+      !window.confirm(
+        'Disconnect ' + account.label + '? Restoring the agent from Trash will require reconnecting this account.',
+      )
+    )
+      return
+    try {
+      await agentsRequest('/accounts/detach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: account.id }),
+      })
+      showManaged((list) => list.filter((a) => a.id !== account.id))
+      setOrphanError('')
+    } catch (e) {
+      setOrphanError((e as Error).message)
+    }
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    void agentsRequest<typeof managed>('/accounts', { signal: controller.signal }).then(
+      (rows) => {
+        if (Array.isArray(rows)) showManaged(rows)
+      },
+      () => {},
+    )
+    return () => controller.abort()
+  }, [])
   const [restoring, setRestoring] = useState(false)
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const [restoreNote, setRestoreNote] = useState<string | null>(null)
@@ -855,6 +889,27 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
         </Block>
       )}
       {data && <AccountsBlock data={data} navigate={navigate} />}
+      {managed.length > 0 && (
+        <Block head="Agent accounts" note="Manage permissions in each agent’s profile. Review pending actions in Work.">
+          {orphanError && <p role="alert">{orphanError}</p>}
+          {managed.map((a) => (
+            <Row key={a.id} label={a.label} sub={a.provider + ' · ' + a.owner}>
+              {!a.key && a.owner !== 'You' ? (
+                <Button size="compact-sm" onClick={() => detach(a)}>
+                  Disconnect
+                </Button>
+              ) : (
+                <Button
+                  size="compact-sm"
+                  onClick={() => navigate(a.key ? '/agents/' + a.key + '?tab=profile' : '/agents')}
+                >
+                  {a.key ? 'View profile' : 'Agents'}
+                </Button>
+              )}
+            </Row>
+          ))}
+        </Block>
+      )}
       <Block head="Services">
         {PROVIDER_KEY_ORDER.map((provider) => (
           <Row key={provider} label={PROVIDER_KEY_PAGES[provider].name} sub={PROVIDER_KEY_PAGES[provider].row}>

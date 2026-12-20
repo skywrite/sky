@@ -10,6 +10,7 @@ import type {
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { sharing } from '../collections/api.ts'
+import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
@@ -184,7 +185,7 @@ interface Props {
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
-  view: 'Chat' | 'Work' | 'Profile'
+  view: 'Chat' | 'Work' | 'Activity' | 'Profile'
   selected: string | null
 }
 
@@ -216,7 +217,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     setError('')
   }, [view, selected])
   useEffect(() => {
-    if (!ready || busy || view === 'Profile') return
+    if (!ready || busy || view === 'Profile' || view === 'Activity') return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -311,7 +312,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       className="sky-assignments"
       aria-label={view + ' with ' + agent.name}
       data-view={view}
-      hidden={view === 'Profile' || !ready}
+      hidden={view === 'Profile' || view === 'Activity' || !ready}
     >
       {loadError && (
         <div role="alert">
@@ -398,7 +399,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   return (
     <>
       <nav className="sky-agent-tabs" aria-label={agent.name}>
-        {(['Chat', 'Work', 'Profile'] as const).map((tab) => (
+        {(['Chat', 'Work', 'Activity', 'Profile'] as const).map((tab) => (
           <button
             key={tab}
             aria-label={tab}
@@ -418,6 +419,9 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           </ImagePreview>
         )}
       </nav>
+      {view !== 'Chat' && !selected && (
+        <BrokerPanel key={agent.registration + view} agent={agent} view={view} navigate={navigate} />
+      )}
       {content}
     </>
   )

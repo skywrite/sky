@@ -61,7 +61,9 @@ function Profile({
   const url = 'http://127.0.0.1:' + a.port + '/'
   const params = new URLSearchParams(location.search)
   const selected = params.get('assignment')
-  const view = selected || params.get('tab') === 'work' ? 'Work' : params.get('tab') === 'profile' ? 'Profile' : 'Chat'
+  const tab = params.get('tab')
+  const view =
+    selected || tab === 'work' ? 'Work' : tab === 'profile' ? 'Profile' : tab === 'activity' ? 'Activity' : 'Chat'
   return (
     <>
       <header className="sky-agent-title">

@@ -1,0 +1,45 @@
+.sky-broker details,
+.sky-broker li,
+.sky-broker article {
+  padding: 16px 0;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-broker summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.sky-broker small {
+  font-weight: 400;
+  color: var(--sky-text-2);
+}
+.sky-broker summary small {
+  margin-left: 12px;
+}
+.sky-broker .sky-broker-fields,
+.sky-broker article {
+  display: grid;
+  margin-top: 16px;
+  gap: 18px;
+  max-width: 620px;
+}
+.sky-broker > h3 {
+  margin-top: 24px;
+}
+.sky-broker ul {
+  list-style: none;
+  padding: 0;
+}
+.sky-broker li {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sky-broker [data-status='warning'],
+.sky-broker [data-status='denied'],
+.sky-broker [data-status='failed'] {
+  color: var(--sky-accent);
+}
+.sky-broker-text {
+  white-space: pre-wrap;
+  font-size: 18px;
+  line-height: 1.6;
+}

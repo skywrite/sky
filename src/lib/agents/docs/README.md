@@ -80,7 +80,8 @@ Creating an agent requests one paid portrait when OpenAI is connected. Otherwise
 The image provider receives the final name, role and photo description once during initial setup.
 Keep photo details out of the guest's instructions and the rest of the brief out of the image prompt.
 Restarts and retries do not request another portrait.
-Configure dedicated accounts inside the guest before trying the [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
+Connect dedicated accounts in the owner's **Agents → Profile** before trying the
+[press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
 ## Sharing model access
 
@@ -197,6 +198,81 @@ Today links up to three current priorities under **Most Important**, with action
 The project activity remains the single to-do. Its status follows the draft, and project history records why it ran.
 Only replace focus rows the agent wrote and the owner left untouched. Preserve summarized days.
 Reminders stay separate from assignment scheduling.
+
+## Host broker and activity
+
+Update Sky on the Mac and in the VM to get the guest tools.
+Stop and start an existing agent once from its profile to bind the network gateway.
+The disk and both notebook mounts stay in place.
+Until that restart, the profile reports that network controls are inactive.
+
+The Mac chooses the VM and binds each relay to the current registration after verifying the mounts and port.
+The unprivileged guest can send bounded operation requests over HTTP on `~/.sky/broker.sock`.
+The Mac accepts no caller-selected identity, file path, credentials or approval flags.
+The relay runs in a separate Bun process with a reduced environment.
+The OS user is still shared with Sky.
+The process boundary keeps guest frames out of the main service but gives no protection against arbitrary code
+execution under that Mac user.
+The package worker and privileged Linux observer receive no messaging requests.
+
+**Profile → Accounts and permissions** connects Slack user tokens, Gmail with a separate OAuth grant, and
+Telegram accounts by Beeper Desktop account ID.
+Start Gmail sign-in from a browser on the Mac with a Google OAuth client configured under **Settings → Connections**.
+For Slack, use a user token with the history scopes for the intended conversation types and posting access if needed.
+Each Slack identity includes both the workspace and member IDs.
+Gmail checks the Google subject and mailbox address.
+Telegram checks the Beeper account, member and destination chat.
+Use **Settings → Connections** to find the responsible profile or disconnect an account left by a removed agent.
+
+Connecting an identity gives no agent access.
+Grant read, private drafting and sending independently for exact Slack channel IDs, email correspondents or Beeper
+chat IDs. A personal account needs an explicit grant per agent.
+Broker credentials stay in the Mac Keychain outside normal mailbox enumeration.
+An agent's Telegram account stays excluded from personal Beeper capture even after disconnection.
+Explicitly reconnect it as personal to release the reservation.
+
+The guest tool is `agent_broker`. Run `sky broker:request '{"op":"accounts"}'` in the VM to inspect the visible grants.
+The guest can poll selected agent-owned conversations into its own `messages/` directory.
+Recent-message polling and text previews can miss bursts, longer bodies and attachments.
+Private drafts stay on the host and can be reopened by reference under the same grant.
+Only a separate send request can deliver a draft.
+**Work** displays the exact pending action. Approving consumes it before execution.
+Revocation or replacement invalidates the request. Check the provider before retrying an interrupted send.
+Direct agent chat reserves the turn before requesting a broker action.
+Private assignment approval continues to authorize only the draft.
+
+### Network, browser and independent review
+
+SmolVM starts with private destinations blocked and a separate loopback decision process per VM.
+The launch token travels through host pipes and the SmolVM environment.
+The gateway survives a Sky service reload. If it exits, new mediated TCP connections fail closed.
+Stop and start the VM to bind a replacement.
+Built-in SmolVM credential substitution conflicts with mediation. Review older bindings before restarting.
+
+By default Sky records new public TCP flows and allows them.
+Restrictions match exact destination IPv4 addresses and optional ports.
+Reported hostnames are untrusted hints. DNS uses SmolVM's resolver and existing connections can stay open.
+**Pause broker** blocks messaging, browser actions and new mediated TCP connections.
+Use **Stop agent** to interrupt running work.
+General internet access still permits activity outside the broker.
+
+The root observer runs a fixed host-supplied script in Ubuntu over a separate SmolVM stream.
+The tested kernel lacks tracefs and kernel BTF. The observer samples process metadata and socket inodes from
+`/proc` once per second and reports sequence gaps, truncation and missed heartbeats.
+Short-lived activity can be invisible. A recent matching destination suggests a process association.
+Guest reports cannot authorize a flow or prove that the guest is uncompromised.
+
+Host browser sessions use one persistent Chromium profile per registration, separate from the owner's browser
+and any earlier guest-local sessions. Use the sign-in window on the Mac for dedicated accounts.
+Only grant trusted HTTPS sites. Automated reads disable page scripts.
+Publishing and signup require distinct, explicitly listed same-origin POST endpoints and named text fields.
+These controls cannot establish the meaning of a website action. A GET can have side effects.
+
+**Activity** reads append-only metadata from the Mac runtime, outside both guest mounts.
+The optional hourly auditor sends a bounded sample of recent events to the owner's Reasoning model.
+It receives no tools or approval authority. Findings are advisory and include references to observed events.
+Activity omits message bodies, credentials and packet contents. Account labels, recipients, site names and process
+names can still be sensitive.
 
 ## Software in an agent VM
 
@@ -373,7 +449,8 @@ Stop and start an agent to retry incomplete browser setup without repeating a pa
 
 The normalized name reserves [three directories](../../../../docs/nbfs.md#agent-directories) under a creation lock.
 Only the agent's notebook and data directories are mounted read/write at `/home/sky/Sky` and `/home/sky/Sky-Data`.
-The guest has public internet access with `--block-private` and no host SSH agent, browser profile or home directory.
+The guest starts with [mediated networking](#network-browser-and-independent-review) and no mounted host SSH agent,
+browser profile or home directory.
 Its service uses loopback inside the VM. A supervised relay forwards the web app to one loopback port on the host.
 Opening the notebook requires a browser on that host.
 
