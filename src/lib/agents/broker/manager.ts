@@ -1,0 +1,324 @@
+import { randomUUID } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { readJson } from '#lib/jobs/files.ts'
+import { AGENTS_FOLDER } from '#shared/config/roots.ts'
+import { AgentError, type AgentsHost } from '../host.ts'
+import { findSmolvm, runningMachine, type Roots } from '../runtime.ts'
+import { launchBroker, type Binding } from '../software/connection.ts'
+import { connectAccount, forget } from './accounts.ts'
+import { audit, auditState } from './auditor.ts'
+import { browser, webAddress } from './browser.ts'
+import { broker } from './dispatch.ts'
+import { beatFile, monitor } from './monitor.ts'
+import { destination } from './network.ts'
+import type { OwnerCommand, Report, Activity } from './protocol.ts'
+import { validTarget } from './providers.ts'
+import { approve } from './review.ts'
+import { mediated } from './start.ts'
+import {
+  changed,
+  directory,
+  localOf,
+  lockRegistry,
+  logEvent,
+  policy,
+  recent,
+  registry,
+  savePolicy,
+  visible,
+} from './state.ts'
+
+type Config = { DIR_SKY_LOCAL: string; agentRoots(key: string): Roots }
+type Connection = { binding: Binding; channel: ReturnType<typeof launchBroker> }
+export function createBrokerManager(host: AgentsHost, config: Config, hold: () => () => void) {
+  const owner = config.DIR_SKY_LOCAL
+  const active = new Map<string, Connection>()
+  const observers = new Map<string, { registration: string; stop: () => void }>()
+  const opening = new Map<string, Promise<void>>()
+  let stopped = false
+  const binding = (key: string, registration: string, binary = ''): Binding => ({
+    key,
+    registration,
+    owner,
+    roots: config.agentRoots(key),
+    binary,
+  })
+  function disconnect(key: string) {
+    const current = active.get(key)
+    active.delete(key)
+    observers.get(key)?.stop()
+    current?.channel.stop()
+  }
+  async function open(key: string) {
+    const registration = await host.withAgent(key, async (record) => record.registration)
+    const existing = active.get(key)
+    const observer = observers.get(key)
+    if (
+      (existing && existing.binding.registration !== registration) ||
+      (observer && observer.registration !== registration)
+    )
+      disconnect(key)
+    const binary = await findSmolvm()
+    if (!binary) return
+    const b = binding(key, registration, binary)
+    const local = localOf(b)
+    const state = await policy(local, registration)
+    const watch = state.settings.monitor && (await mediated(local, registration))
+    // Loss of the guest-owned socket must not tear down root telemetry.
+    if (!watch) observers.get(key)?.stop()
+    if (watch && !observers.has(key))
+      await host
+        .withAgent(key, async (record) => {
+          if (stopped || record.registration !== registration) return
+          await runningMachine({ roots: b.roots, port: record.port })
+          const stop = await monitor(b, () => observers.delete(key))
+          observers.set(key, { registration, stop })
+        })
+        .catch(() => {})
+    if (active.has(key)) return
+    await host.assignmentPort(key)
+    await host.withAgent(key, async (record) => {
+      if (stopped || record.registration !== registration) return
+      let current = active.get(key)
+      if (!current) {
+        const channel = launchBroker(
+          b,
+          hold,
+          () => {
+            if (active.get(key)?.channel === channel) active.delete(key)
+          },
+          'broker',
+        )
+        current = { binding: b, channel }
+        active.set(key, current)
+      }
+    })
+  }
+  function prepare(key: string) {
+    if (stopped) return
+    const pending = opening.get(key)
+    if (pending) return pending
+    const work = open(key)
+      .catch(() => {})
+      .finally(() => opening.delete(key))
+    opening.set(key, work)
+    return work
+  }
+  async function scan() {
+    if (stopped || host.identity()) return
+    const entries = await readdir(join(owner, AGENTS_FOLDER), { withFileTypes: true }).catch(() => [])
+    const registered = new Set(entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name))
+    for (const key of [...active.keys(), ...observers.keys()]) if (!registered.has(key)) disconnect(key)
+    for (const key of registered) {
+      void prepare(key)
+      void host
+        .withAgent(key, async (record) => binding(key, record.registration))
+        .then((b) => audit(host, b))
+        .catch(() => {})
+    }
+  }
+  async function change(b: Binding, command: OwnerCommand) {
+    const local = localOf(b)
+    if (command.action === 'connect') return connectAccount(host, b, command)
+    if (command.action === 'review') {
+      if (command.approve) {
+        const release = hold()
+        try {
+          await approve(b, command.id)
+        } finally {
+          release()
+        }
+        return
+      }
+      const result = await broker(host, b).review(command.id, false)
+      if (!result.ok) throw new AgentError(result.message)
+      return
+    }
+    if (command.action === 'audit') {
+      await audit(host, b, true)
+      return
+    }
+    if (command.action === 'login') {
+      const state = await policy(local, b.registration)
+      const check = () =>
+        host.withAgent(b.key, async (current) => {
+          if (current.registration !== b.registration) throw new AgentError(changed)
+          const latest = await policy(local, b.registration)
+          if (latest.settings.paused || state.version !== latest.version) throw new AgentError(changed)
+        })
+      const site = webAddress(command.url, state.settings)
+      await check()
+      await logEvent(local, 'browser', 'started', 'Owner sign-in · ' + site.origin)
+      const release = hold()
+      void browser(local, state.settings, { op: 'login', url: site.href }, check)
+        .then(
+          () => logEvent(local, 'browser', 'complete', 'Owner sign-in window closed · ' + site.origin),
+          () =>
+            logEvent(
+              local,
+              'browser',
+              'failed',
+              'Could not complete sign-in · ' +
+                site.origin +
+                '. Close any other agent browser window and check Playwright.',
+            ),
+        )
+        .catch(() => {})
+        .finally(release)
+      return
+    }
+    await host.withAgent(b.key, async (current) => {
+      if (current.registration !== b.registration) throw new AgentError(changed)
+      const state = await policy(local, b.registration)
+      if (command.action === 'settings') {
+        if (command.version !== state.version) throw new AgentError(changed)
+        const settings = command.settings
+        if (settings.destinations.some((v) => !destination(v)))
+          throw new AgentError('Enter exact IPv4 addresses, optionally followed by a port.')
+        for (const site of settings.browserSites) webAddress('https://' + site + '/', settings)
+        for (const value of [...settings.publishAt, ...settings.signupAt]) {
+          const endpoint = webAddress(value, settings)
+          if (endpoint.search || (settings.publishAt.includes(value) && settings.signupAt.includes(value)))
+            throw new AgentError('Choose separate form URLs without query parameters.')
+        }
+        await logEvent(
+          local,
+          'policy',
+          'allowed',
+          'Updated ' +
+            Object.keys(settings)
+              .filter(
+                (k) =>
+                  JSON.stringify(settings[k as keyof typeof settings]) !==
+                  JSON.stringify(state.settings[k as keyof typeof settings]),
+              )
+              .join(', '),
+        )
+        state.settings = settings
+        state.version++
+        state.pending = state.pending.filter((r) => r.request.op !== 'submit' && !settings.paused)
+        await savePolicy(local, state)
+        return
+      }
+      await lockRegistry(owner, async () => {
+        const accounts = await registry(owner)
+        const account = visible(accounts, b).find((a) => a.id === command.account)
+        if (!account) throw new AgentError(changed)
+        const previous = state.grants.find((g) => g.account === account.id)
+        const label = account.provider + ' · ' + account.label
+        if (command.action === 'disconnect') {
+          await logEvent(local, 'policy', 'denied', 'Disconnected ' + label)
+          await forget(owner, accounts, account)
+        } else if ((previous?.id ?? null) !== (command.action === 'grant' ? command.previous : command.grant))
+          throw new AgentError(changed)
+        state.grants = state.grants.filter((g) => g.account !== account.id)
+        state.pending = state.pending.filter((r) => r.request.op !== 'send' || r.request.account !== account.id)
+        if (command.action === 'grant') {
+          const access = command.access
+          if (access.deliver && (!access.read || account.home === 'owner'))
+            throw new AgentError('Delivery requires read access to the agent’s own account.')
+          if (access.targets.some((t) => !validTarget(account.provider, t)))
+            throw new AgentError(
+              'Check the exact email addresses, Slack channel IDs or Beeper chat IDs for ' + label + '.',
+            )
+          const id = randomUUID()
+          state.grants.push({ ...access, id, account: account.id })
+          await logEvent(
+            local,
+            'policy',
+            'allowed',
+            'Access to ' +
+              label +
+              ' · read ' +
+              access.read +
+              ' · draft ' +
+              access.draft +
+              ' · send ' +
+              access.send +
+              ' · ' +
+              access.targets.join(', '),
+            id,
+          )
+        } else if (command.action === 'revoke') await logEvent(local, 'policy', 'denied', 'Access revoked · ' + label)
+        await savePolicy(local, state)
+      })
+    })
+    void prepare(b.key)
+  }
+  async function profile(key: string, command?: OwnerCommand, before?: string): Promise<Report> {
+    const b = await host.withAgent(key, async (r) => binding(key, r.registration))
+    if (command && command.registration !== b.registration) throw new AgentError(changed)
+    const local = localOf(b)
+    const signIn = command ? await change(b, command) : undefined
+    const activity = await recent(local, 81, before)
+    return host.withAgent(key, async (record) => {
+      if (record.registration !== b.registration) throw new AgentError(changed)
+      const { version, settings, grants, pending } = await policy(local, b.registration)
+      const accounts = visible(await registry(owner), b)
+      const beat = await readJson<{ at: number; registration: string }>(beatFile(local))
+      const live = active.get(key)
+      const connected = live?.binding.registration === b.registration && live.channel.ready()
+      return {
+        version,
+        settings,
+        grants: grants.filter((g) => accounts.some((a) => a.id === g.account)),
+        pending: pending.filter(
+          ({ request }) => request.op !== 'send' || accounts.some((a) => a.id === request.account),
+        ),
+        accounts,
+        connected,
+        signIn,
+        activity: activity.slice(0, 80),
+        before: activity.length > 80 ? activity[79].id : undefined,
+        network: await mediated(local, b.registration),
+        audited: (await auditState(local))?.through,
+        heartbeat: observers.has(key) && beat?.registration === b.registration ? beat.at : undefined,
+        findings: (await readJson<Activity[]>(join(directory(local), 'findings.json'))) ?? [],
+      }
+    })
+  }
+  return {
+    profile,
+    prepare,
+    disconnect,
+    async detach(id: string) {
+      host.requireOwner()
+      const { agents, problems } = await host.list()
+      await lockRegistry(owner, async () => {
+        const accounts = await registry(owner)
+        const account = accounts.find((a) => a.id === id)
+        if (
+          !account ||
+          problems?.length ||
+          account.home === 'owner' ||
+          agents.some((a) => a.registration === account.home)
+        )
+          throw new AgentError('Check the agent profile. This connection may still have an owner.')
+        await forget(owner, accounts, account)
+      })
+    },
+    async accounts() {
+      host.requireOwner()
+      const { agents } = await host.list()
+      return (await registry(owner)).map(({ id, label, provider, home }) => ({
+        id,
+        label,
+        provider,
+        owner: home === 'owner' ? 'You' : (agents.find((a) => a.registration === home)?.name ?? 'Disconnected agent'),
+        key: agents.find((a) => a.registration === home)?.key,
+      }))
+    },
+    start() {
+      void scan()
+      const timer = setInterval(() => void scan(), 15000)
+      timer.unref()
+      return () => {
+        stopped = true
+        clearInterval(timer)
+        for (const key of [...active.keys(), ...observers.keys()]) disconnect(key)
+      }
+    },
+  }
+}
+export type BrokerManager = ReturnType<typeof createBrokerManager>

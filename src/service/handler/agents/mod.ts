@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { initiativeStatus } from '#lib/agents/autonomy.ts'
+import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
@@ -113,6 +114,45 @@ export function createAgentRoutes(
     }
   })
   app.get('/', ownerOnly, async (c) => c.json(await host.list(), 200, { 'Cache-Control': 'no-store' }))
+  app.post('/accounts/detach', ownerOnly, async (c) => {
+    const input = z.strictObject({ id: z.uuid() }).safeParse(await c.req.json().catch(() => null))
+    if (!input.success || !host.broker || !c.req.header('content-type')?.startsWith('application/json'))
+      return c.json({ message: 'Refresh the list of agent accounts first.' }, 400)
+    await host.broker.detach(input.data.id)
+    return c.json({ ok: true })
+  })
+  app.get('/accounts', ownerOnly, async (c) =>
+    c.json((await host.broker?.accounts()) ?? [], 200, { 'Cache-Control': 'private, no-store' }),
+  )
+  app.on(['GET', 'POST'], '/:key/broker', ownerOnly, async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!host.broker)
+      return c.json({ message: 'Account and browser management requires the owner’s Sky on macOS.' }, 503)
+    const key = c.req.param('key')
+    if (c.req.method === 'GET') {
+      const cursor = z.uuid().optional().safeParse(c.req.query('before'))
+      if (!cursor.success) return c.json({ message: 'Refresh Activity to load earlier events.' }, 400)
+      return c.json(await host.broker.profile(key, undefined, cursor.data))
+    }
+    const origin = c.req.header('origin')
+    if (
+      !c.req.header('content-type')?.startsWith('application/json') ||
+      (origin && origin !== new URL(c.req.url).origin)
+    )
+      return c.json({ message: 'Submit changes from the owner’s Sky.' }, 403)
+    const parsed = ownerCommand.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success)
+      return c.json({ message: 'Check the selected account, sites, destinations and request limits.' }, 400)
+    try {
+      return c.json(await host.broker.profile(key, parsed.data))
+    } catch (error) {
+      if (error instanceof AgentError) throw error
+      return c.json(
+        { message: 'Could not confirm this action. Check the connection and Activity before trying again.' },
+        502,
+      )
+    }
+  })
   app.on(['GET', 'POST'], '/:key/software', ownerOnly, async (c) => {
     if (!host.software) return c.json({ message: 'Software management needs the owner’s Sky on macOS.' }, 503)
     const key = c.req.param('key')
@@ -271,6 +311,7 @@ export function createAgentRoutes(
     await host.remove(key, input.data.registration, async (roots) => {
       host.inference?.disconnect(key)
       host.software?.disconnect(key)
+      host.broker?.disconnect(key)
       await removal.removeAgent(key, () => trashAgent(roots, removal.trashDir))
     })
     return c.json({ key })
@@ -279,6 +320,7 @@ export function createAgentRoutes(
     const { key, action } = c.req.param()
     if (action !== 'start' && action !== 'stop') return c.json({ message: 'Choose start or stop.' }, 400)
     await host.control(key, action)
+    if (action === 'stop') host.broker?.disconnect(key)
     return c.json({ key }, 202)
   })
   return app

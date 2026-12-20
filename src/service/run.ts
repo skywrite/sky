@@ -5,10 +5,12 @@ import { sweepTotals, syncGmailFollowAccounts } from '#commands/all/google/email
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { createBrokerManager } from '#lib/agents/broker/manager.ts'
 import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
+import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
@@ -193,8 +195,10 @@ const agents: AgentsHost = createAgentsHost(config)
 agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
-if (process.platform === 'darwin')
+if (process.platform === 'darwin') {
   agents.software = createAgentSoftware(agents, config, () => hold('agent package installation'))
+  agents.broker = createBrokerManager(agents, config, () => hold('agent broker request'))
+}
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -322,6 +326,8 @@ export default async function run() {
     await server.start()
     inference.start()
     agents.software?.start()
+    agents.broker?.start()
+    if (terminalGuest()) (await import('#lib/agents/broker/delivery.ts')).startDelivery()
     await confirmService()
     startScheduler(currentInstallation(), (error) =>
       logServer.warn('Automatic update deferred. {message}', { message: String(error) }),

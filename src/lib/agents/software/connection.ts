@@ -14,8 +14,17 @@ export interface Binding {
 
 // Keep raw guest frames out of the owner's service. The only output is ready/begin/end.
 // The broker exits on owner disconnect. A detached package job can safely finish.
-export function launchBroker(binding: Binding, hold: () => () => void, closed: () => void) {
-  const child = spawn(process.execPath, ['--no-env-file', fileURLToPath(new URL('./broker.ts', import.meta.url))], {
+export function launchBroker(
+  binding: Binding,
+  hold: () => () => void,
+  closed: () => void,
+  capability: 'software' | 'broker' = 'software',
+) {
+  const file =
+    capability === 'software'
+      ? new URL('./broker.ts', import.meta.url)
+      : new URL('../broker/worker.ts', import.meta.url)
+  const child = spawn(process.execPath, ['--no-env-file', fileURLToPath(file)], {
     env: isolatedWorkerEnv(),
   })
   let release: (() => void) | undefined
