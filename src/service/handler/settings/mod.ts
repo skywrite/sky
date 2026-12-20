@@ -66,6 +66,8 @@ import {
 import { PODCAST_MODEL } from '#universal/ai/speech.ts'
 import {
   assignmentFor,
+  AGENT_PRIORITY,
+  type DecisionTaskId,
   isTaskAssignment,
   MODEL_TASKS,
   type TaskAssignment,
@@ -421,7 +423,7 @@ export interface SettingsHost {
   writeProfile: (name: string, profile: ProfileInput) => Promise<void>
   /** Removes ai.profiles.<name> from the file */
   deleteProfile: (name: string) => Promise<void>
-  writeTaskAssignment: (id: TaskId, assignment: TaskAssignment | null) => Promise<void>
+  writeTaskAssignment: (id: TaskId | DecisionTaskId, assignment: TaskAssignment | null) => Promise<void>
   writeToolAssignment: (id: ModelToolId, assignment: ToolAssignment | null) => Promise<void>
   /** Editor commands present on this machine */
   editors: () => Promise<string[]>
@@ -761,9 +763,30 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   })
 
   app.put('/tasks/:id', async (c) => {
+    const choice: unknown = await c.req.json().catch(() => undefined)
+    if (c.req.param('id') === AGENT_PRIORITY.id) {
+      const reset =
+        choice &&
+        typeof choice === 'object' &&
+        'kind' in choice &&
+        choice.kind === 'role' &&
+        'value' in choice &&
+        choice.value === AGENT_PRIORITY.role
+      let pin: TaskAssignment | null = null
+      if (!reset) {
+        if (
+          !isTaskAssignment(choice) ||
+          choice.kind !== 'preset' ||
+          !Object.hasOwn(getAllDecisionProfiles(options.load().config.ai), choice.value)
+        )
+          return c.json({ message: 'Choose an available decision preset or follow Background decisions.' }, 400)
+        pin = { kind: 'preset', value: choice.value }
+      }
+      await options.writeTaskAssignment(AGENT_PRIORITY.id, pin)
+      return c.json({ ok: true })
+    }
     const task = MODEL_TASKS.find((entry) => entry.id === c.req.param('id'))
     if (!task) return c.json({ message: 'Choose a task from Models → By task.' }, 404)
-    const choice: unknown = await c.req.json().catch(() => undefined)
     if (!isTaskAssignment(choice)) return c.json({ message: 'Choose a model role or a specific language preset.' }, 400)
     if (
       choice.kind === 'preset' &&

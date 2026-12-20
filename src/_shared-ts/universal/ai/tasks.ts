@@ -49,7 +49,15 @@ export type TaskId = ModelTask['id']
 export const TASK_ROLES = { reasoning: 'Reasoning', balanced: 'Balanced', fast: 'Fast', frontier: 'Frontier' } as const
 export type TaskRole = keyof typeof TASK_ROLES
 export type TaskAssignment = { kind: 'role'; value: TaskRole } | { kind: 'preset'; value: string }
-export type TaskAssignments = Partial<Record<TaskId, TaskAssignment>>
+// Decision profiles answer typed questions. They cannot be substituted for a language preset.
+export const AGENT_PRIORITY = {
+  id: 'agent-priority',
+  label: 'Agent priorities',
+  description: 'Choose which assignment the agent should work on next.',
+  role: 'default',
+} as const
+export type DecisionTaskId = typeof AGENT_PRIORITY.id
+export type TaskAssignments = Partial<Record<TaskId | DecisionTaskId, TaskAssignment>>
 
 export function isTaskAssignment(candidate: unknown): candidate is TaskAssignment {
   if (!candidate || typeof candidate !== 'object' || !('kind' in candidate) || !('value' in candidate)) return false

@@ -2,6 +2,7 @@ import type { PodcastSampleRequest } from '#lib/podcast/speak.ts'
 import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { taskProfile as decisionTaskProfile } from '#shared/ai/decisions.ts'
 import { newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/models.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
@@ -181,6 +182,35 @@ test('a new chat default and Undo leave shared presets alone and refuse stale ch
     should: 'resume following the shipped preset without an effort override',
     actual: [undo.status, config.ai.roles?.chat, config.ai.chatEffort, roleProfile('chat', config.ai)],
     expected: [200, undefined, undefined, starter],
+  })
+})
+
+test('agent priorities follow the decision role unless pinned to a decision preset', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.decisionRoles = { default: 'default-subq-snap' }
+  const app = await appWith(hostWith(config).host)
+  const assign = async (kind: string, value: string) =>
+    (
+      await app.request('/settings/_api/tasks/agent-priority', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, value }),
+      })
+    ).status
+  const current = () => decisionTaskProfile('agent-priority', config.ai)
+  assert({
+    given: 'a decision task, a language preset, an explicit pin and a reset',
+    should: 'reject the language model and pick up each valid change on the next run',
+    actual: [
+      current(),
+      await assign('preset', 'default-opus-5.5'),
+      await assign('preset', 'default-typesafe-jev'),
+      current(),
+      await assign('role', 'default'),
+      current(),
+      config.ai.taskAssignments,
+    ],
+    expected: ['default-subq-snap', 400, 200, 'default-typesafe-jev', 200, 'default-subq-snap', {}],
   })
 })
 

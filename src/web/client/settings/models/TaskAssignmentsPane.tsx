@@ -1,5 +1,6 @@
 import { assignedPreset, assignmentFor, TASK_GROUPS, TASK_ROLES, type ModelTask } from '#universal/ai/tasks.ts'
 import type { ProfileRow, SettingsData } from '../settings.tsx'
+import { AgentPriorityAssignment } from './AgentPriorityAssignment.tsx'
 import { ModelAssignmentRow } from './ModelAssignmentRow.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
 import { taskIcon } from './presets.ts'
@@ -47,6 +48,7 @@ export function TaskAssignmentsPane({
               />
             )
           })}
+          {label === 'Agents' && data.decisions && <AgentPriorityAssignment data={data} onSaved={onSaved} />}
         </section>
       ))}
       <p className="sky-model-footnote">
