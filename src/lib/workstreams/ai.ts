@@ -192,6 +192,7 @@ export const Initiative = z.strictObject({
         .max(160)
         .regex(/^[^\r\n]+$/),
       objective: z.string().trim().min(1).max(1200),
+      due: WorkstreamSchema.shape.due,
       sourceId: z.string().max(40),
       quote: z.string().trim().min(8).max(600),
       roleQuote: z.string().trim().min(8).max(600).optional(),

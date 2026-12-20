@@ -202,7 +202,7 @@ async function applyDecision(
     task.askFirst || [profile, heartbeat].some((text) => text.includes(waitForGoAhead) || text.includes(checkApproach))
   const result = await acceptAssignment(
     { ...host, now: () => review.checkedAt },
-    { requestId, title: task.title, brief },
+    { requestId, title: task.title, brief, ...(task.due && task.quote.includes(task.due) && { due: task.due }) },
     { profile, heartbeat, sourceId: task.sourceId, reason: summary, askFirst },
   )
   if (source) review.seen[source.id] = source.version
