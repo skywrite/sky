@@ -22,6 +22,29 @@ import { composerDraft, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 const DAY = new PlainDate('2026-01-27')
 const FILE = path.posix.join('time', dayFile(DAY))
 const BRIEF = path.posix.join('time', dayDir(DAY), 'brief.md')
+
+test({ name: 'a Most Important project link opens Projects from the day', timeout: 60000 }, async (t) => {
+  await runWysiwygE2e(
+    t,
+    {
+      initialMarkdown: '# Atlas\n\n## Most Important\n\n- [Announcement · Waiting for input](/projects/Atlas)\n',
+      file: FILE,
+      tempPrefix: 'day-project-link-',
+      day: true,
+    },
+    async ({ page, origin }) => {
+      await page.goto(origin + '/' + DAY.ymd + '?view=record')
+      const link = page.getByRole('link', { name: /Announcement · Waiting for input/ })
+      assert({
+        given: 'a priority with a project destination',
+        should: 'retain the application link without routing through the file explorer',
+        actual: await link.getAttribute('href'),
+        expected: '/projects/Atlas',
+      })
+    },
+  )
+})
+
 const EDIT_CONTENT = `---
 started: 08:00
 ended:

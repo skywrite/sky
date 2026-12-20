@@ -20,7 +20,16 @@ import {
   type WorkstreamReview,
   type ActionAssessor,
 } from './ai.ts'
-import { assignmentReview, awaitingEvidence, draftActivity, isAssignment } from './assignment.ts'
+import {
+  assignmentEvidence,
+  assignmentHold,
+  assignmentReview,
+  awaitingEvidence,
+  draftActivity,
+  effortLimit,
+  isAssignment,
+  prerequisitesMet,
+} from './assignment.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
@@ -39,6 +48,7 @@ import {
   type WorkstreamRun,
   type WorkstreamSource,
 } from './types.ts'
+import { runAgentWorkload, type AgentWorkload, type Selection } from './workload.ts'
 
 type SourceSnapshot = WorkstreamSource & { content: string; version: string; error?: string; truncated: boolean }
 type ArtifactSnapshot = {
@@ -70,6 +80,7 @@ export type RunWorkstreamOptions = {
   now: string
   trigger?: WorkstreamRun['trigger']
   request?: string
+  selection?: Selection
   reportingId?: string
   propose?: WorkstreamProposer
   draft?: typeof draftAssignment
@@ -304,18 +315,7 @@ function eligible(
             activity.actionVerification?.outcome === 'needs_review' &&
             !activity.actionVerification.requiresExternalResult)),
     )
-    .filter((activity) =>
-      activity.requires.every((requirement) => {
-        const parent = records.find((record) => record.id === requirement.workstreamId)
-        return parent?.activities.some(
-          (candidate) =>
-            candidate.id === requirement.activityId &&
-            (candidate.subworkstreamId
-              ? records.some((child) => child.id === candidate.subworkstreamId && child.state === 'completed')
-              : candidate.state === 'done'),
-        )
-      }),
-    )
+    .filter((activity) => prerequisitesMet(activity, records))
     .map((activity) => activity.id)
 }
 
@@ -494,15 +494,10 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const { prepareCommunication, readCommunications, reportDelivery } = assigned ? {} : options
       const verifyAction = options.verifyAction ?? (assigned ? assessAssignment : assessWorkstreamAction)
       const draft = assigned ? workstream.activities.find((a) => a.id === draftActivity) : undefined
-      if (
-        assigned &&
-        (grant.mode === 'off' ||
-          workstream.state !== 'active' ||
-          workstream.assignment?.awaitingGoAhead ||
-          draft?.executor !== 'sky' ||
-          (draft.state !== 'ready' &&
-            (!awaitingEvidence(draft) || grant.actionPolicies[draftActivity]?.activityTitle !== draft.title)))
-      )
+      const selection = options.selection
+      if (selection && (!assigned || selection.revision !== workstream.revision || selection.grant !== grant.revision))
+        return nothing(id, now, trigger, 'The assignment changed during prioritization.')
+      if (assigned && assignmentHold(workstream, draft, grant))
         return nothing(id, now, trigger, 'This assignment has no pending draft.')
       if (!['active', 'proposed'].includes(workstream.state))
         return nothing(id, now, trigger, `Sky is stopped while this project is ${workstream.state}.`)
@@ -585,24 +580,19 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         await attention(store, id, now, 'An interrupted attempt needs review before Sky continues.')
         return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
       }
-      const sharedQuery = draft ? [workstream.title, workstream.intent, draft.notes].join(' ') : ''
       const preferred = workstream.assignment?.initiativeSource
-      const sharedDocuments = sharedQuery ? await store.sharedSources(sharedQuery, preferred) : []
-      const sharedVersions = assigned ? Object.fromEntries(sharedDocuments.map((s) => [s.id, s.version])) : undefined
+      const evidence = draft ? await assignmentEvidence(store, workstream, draft) : undefined
+      const sharedDocuments = evidence?.documents ?? []
+      const sharedVersions = evidence?.versions
+      if (selection && selection.evidence !== hash(JSON.stringify(sharedVersions)))
+        return nothing(id, now, trigger, 'Shared evidence changed during prioritization.')
       const recheckDraft = draft?.state === 'waiting'
-      if (recheckDraft && !sharedDocuments.some((s) => workstream.assignment?.observedSources?.[s.id] !== s.version))
+      if (recheckDraft && !evidence?.changed.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')
-      const attempted = runs.filter((run) => run.status !== 'nothing')
-      const lifetimeLimitReached = grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal
-      if (
-        lifetimeLimitReached ||
-        attempted.filter((run) => run.started.slice(0, 10) === now.slice(0, 10)).length >= grant.maxRunsPerDay
-      ) {
-        const message = lifetimeLimitReached
-          ? 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
-          : 'Sky has reached today’s effort limit. Scheduled work can continue after the daily limit resets at 00:00 UTC.'
-        await attention(store, id, now, message)
-        return nothing(id, now, trigger, message)
+      const limit = effortLimit(grant, runs, now)
+      if (limit) {
+        await attention(store, id, now, limit)
+        return nothing(id, now, trigger, limit)
       }
 
       const sources = await sourcesFor(store, workstream)
@@ -633,6 +623,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       if (
         trigger !== 'manual' &&
         checkpoint &&
+        !selection?.revise &&
         checkpoint.fingerprint === inputFingerprint &&
         !due(checkpoint.nextCheckAt, now) &&
         (!reporting || latest?.status === 'failed')
@@ -978,6 +969,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 })
               }
               actionNeedsRevision =
+                !selection?.revise &&
                 actionVerification.outcome === 'needs_review' &&
                 !actionVerification.satisfied &&
                 !actionVerification.requiresExternalResult &&
@@ -1017,8 +1009,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             409,
           )
         if (
-          sharedQuery &&
-          JSON.stringify(await store.sharedSources(sharedQuery, preferred)) !== JSON.stringify(sharedDocuments)
+          draft &&
+          JSON.stringify((await assignmentEvidence(store, workstream, draft)).documents) !==
+            JSON.stringify(sharedDocuments)
         )
           throw new WorkstreamError('The shared documents changed. Retry the assignment with the latest evidence.', 409)
         await checks?.assertFresh()
@@ -1105,6 +1098,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           ).length
         )
           nextCheckMinutes = Math.min(nextCheckMinutes, 15)
+        if (selection && next.sky.waitingFor && !summary.includes(String(next.sky.waitingFor)))
+          summary += '\nWaiting for input. ' + String(next.sky.waitingFor)
         next.sky = {
           ...next.sky,
           lastReviewedAt: now,
@@ -1113,6 +1108,15 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }
         delete next.sky.error
         next.updated = now
+        if (selection)
+          next.history.push({
+            id: randomUUID(),
+            at: now,
+            actor: 'sky',
+            kind: 'prioritized',
+            activityId: draftActivity,
+            summary: 'Selected for work. ' + selection.reason,
+          })
         next.history.push({
           id: randomUUID(),
           at: now,
@@ -1320,7 +1324,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
 }
 
 export async function scanWorkstreams(
-  options: Omit<RunWorkstreamOptions, 'id' | 'trigger' | 'request'> & { limit?: number },
+  options: Omit<RunWorkstreamOptions, 'id' | 'trigger' | 'request' | 'selection'> & {
+    limit?: number
+    agentWorkload?: () => AgentWorkload | undefined
+    assignmentsOnly?: boolean
+  },
 ): Promise<WorkstreamScanReport> {
   const result: WorkstreamScanReport = {
     outcome: 'nothing',
@@ -1330,11 +1338,30 @@ export async function scanWorkstreams(
     skipped: 0,
     errors: [],
   }
+  const agent = options.agentWorkload?.()
+  if (agent) {
+    await runAgentWorkload({
+      agent,
+      current: options.agentWorkload!,
+      store: options.store,
+      now: stamp(options.now),
+      limit: options.limit,
+      result,
+      run: (id, selection) =>
+        runWorkstream({ ...options, id, selection, trigger: options.assignmentsOnly ? 'context' : 'scheduled' }),
+      attention: (id, reason) => attention(options.store, id, stamp(options.now), reason),
+    })
+  }
+  if (options.assignmentsOnly) {
+    result.outcome = result.failed ? 'failed' : result.reviewed ? 'acted' : 'nothing'
+    return result
+  }
   const inventory = await options.store.report()
   for (const error of inventory.errors) result.errors.push({ id: error.path, message: error.message })
-  result.failed = inventory.errors.length
+  result.failed += inventory.errors.length
   let attempted = 0
   for (const workstream of inventory.items) {
+    if (agent && isAssignment(workstream)) continue
     if (attempted >= (options.limit ?? 3)) break
     result.considered++
     try {

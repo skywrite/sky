@@ -2,7 +2,8 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
-import { WorkstreamError, type Activity, type Workstream } from './types.ts'
+import type { WorkstreamStore } from './store.ts'
+import { WorkstreamError, type Activity, type SkyGrant, type Workstream, type WorkstreamRun } from './types.ts'
 
 /** Project IDs remain readable. The creation operation identifies a retried handoff from the owner. */
 export const assignmentPrefix = 'agent-assignment:'
@@ -21,6 +22,48 @@ export function awaitingEvidence(task: Activity) {
     !task.actionVerification?.requiresExternalResult &&
     Boolean(task.waitingFor)
   )
+}
+
+export function prerequisitesMet(activity: Activity, records: Workstream[]) {
+  return activity.requires.every((requirement) => {
+    const parent = records.find((record) => record.id === requirement.workstreamId)
+    return parent?.activities.some(
+      (candidate) =>
+        candidate.id === requirement.activityId &&
+        (candidate.subworkstreamId
+          ? records.some((child) => child.id === candidate.subworkstreamId && child.state === 'completed')
+          : candidate.state === 'done'),
+    )
+  })
+}
+
+/** Use the same limits and evidence gates for selection and under the project run lock. */
+export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], now: string) {
+  const attempted = runs.filter((run) => run.status !== 'nothing')
+  if (grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal)
+    return 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
+  if (attempted.filter((run) => run.started.slice(0, 10) === now.slice(0, 10)).length >= grant.maxRunsPerDay)
+    return 'Sky has reached today’s effort limit. Scheduled work can continue after the daily limit resets at 00:00 UTC.'
+}
+
+export function assignmentHold(work: Workstream, draft: Activity | undefined, grant: SkyGrant) {
+  if (grant.mode === 'off' || work.state !== 'active') return 'Paused in Projects.'
+  if (work.assignment?.awaitingGoAhead) return 'Waiting for permission to start.'
+  if (draft?.executor !== 'sky') return 'Waiting for the owner.'
+  if (draft.state === 'ready') return
+  if (awaitingEvidence(draft) && grant.actionPolicies[draftActivity]?.activityTitle === draft.title) return
+  if (draft.actionVerification?.outcome === 'accepted') return 'Ready for owner review.'
+  return draft.waitingFor || 'No pending draft.'
+}
+
+export async function assignmentEvidence(store: WorkstreamStore, work: Workstream, draft: Activity) {
+  const documents = await store.sharedSources(
+    [work.title, work.intent, draft.notes].join(' '),
+    work.assignment?.initiativeSource,
+  )
+  const versions = Object.fromEntries(documents.map((s) => [s.id, s.version]))
+  const changed = documents.filter((s) => work.assignment?.observedSources?.[s.id] !== s.version)
+  return { documents, versions, changed }
 }
 
 // A short answer needs the question it answered. Keep agent-authored questions out of the cited sources.

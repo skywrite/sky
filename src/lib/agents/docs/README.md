@@ -176,6 +176,28 @@ Before accepting a proposal the agent rechecks its identity, role, Heartbeat cha
 Saving the decision before creating the project lets a later run finish an interrupted handoff without
 creating a second project or restoring a revoked grant.
 
+### How an agent chooses its next assignment
+
+Chat handoffs and the Projects automation share one workload loop in the guest.
+It considers active assignments, checks grants, prerequisites, start dates, effort limits and outstanding questions,
+then compares the work that can advance.
+The agent’s **Settings → AI → Models → By task → Agent priorities** follows **Background decisions** by default.
+The decision model scores urgency, importance, role fit, possible progress and the cost of delay.
+It sees bounded context from the agent’s own profile, goals, commitments, projects, recent decisions and relevant memory.
+That context helps order the work. The drafter still needs authorized evidence for each claim.
+
+Deadlines through tomorrow come first. If scoring fails, deadlines and request order break ties.
+One ready assignment needs no scoring call.
+After each attempt, reread Projects so new evidence, cancellations, approvals and dependencies take effect.
+The guest saves scores, input fingerprints and waiting reasons under its project state directory.
+An unchanged wait costs no model calls. A failed attempt needs new inputs or an explicit retry.
+An independent check can request one immediate revision before the agent asks for help.
+
+Today links up to three current priorities under **Most Important**, with actionable work above waiting work.
+The project activity remains the single to-do. Its status follows the draft, and project history records why it ran.
+Only replace focus rows the agent wrote and the owner left untouched. Preserve summarized days.
+Reminders stay separate from assignment scheduling.
+
 ## Software in an agent VM
 
 **Agents → Profile → Software** controls package installation and scheduled Ubuntu maintenance independently.

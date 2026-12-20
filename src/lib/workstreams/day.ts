@@ -4,6 +4,7 @@ import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { draftActivity, isAssignment } from './assignment.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type Activity, type WorkstreamRecord } from './types.ts'
 
@@ -244,7 +245,15 @@ export async function resolveWorkstreamDayItems<T extends LinkedDayItem>(
         })
         continue
       }
-      const title = day === currentDay ? activity.title : (participation?.title ?? item.text)
+      let title = day === currentDay ? activity.title : (participation?.title ?? item.text)
+      if (day === currentDay && activity.id === draftActivity && isAssignment(record)) {
+        if (record.state === 'canceled' || activity.state === 'canceled') continue
+        if (record.state === 'paused' || record.sky.mode === 'off') title += ' · Paused'
+        else if (record.assignment?.awaitingGoAhead) title += ' · Waiting for permission to start'
+        else if (activity.state === 'waiting')
+          title += activity.actionVerification?.outcome === 'accepted' ? ' · Ready for review' : ' · Waiting for input'
+        else if (record.sky.error) title += ' · Needs attention'
+      }
       const done =
         day === currentDay ? activity.state === 'done' : participation ? participation.state === 'done' : item.done
       result.push({

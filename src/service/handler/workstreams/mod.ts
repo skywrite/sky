@@ -36,6 +36,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 export type WorkstreamsRoutesOptions = {
   store: WorkstreamStore
+  wakeAssignments?: () => Promise<unknown>
   now?: () => string
   identityTime?: () => string
   today?: () => string

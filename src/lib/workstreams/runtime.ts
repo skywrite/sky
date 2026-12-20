@@ -1,9 +1,12 @@
+import * as path from 'node:path'
 import { slackAuthStatus } from '#commands/all/slack/lib/authStatus.ts'
 import type * as Config from '#config'
 import { collectionSources } from '#lib/agents/collectionSources.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import { getDecisionProfile, resolveDecisionProfile, taskProfile } from '#shared/ai/decisions.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
@@ -14,6 +17,7 @@ import { createWorkstreamOutbox } from './outbox.ts'
 import type { PrepareWorkstreamCommunication } from './runner.ts'
 import { createWorkstreamStorage } from './storage.ts'
 import { WorkstreamStore, workstreamNow } from './store.ts'
+import type { AgentWorkload } from './workload.ts'
 
 export function createWorkstreamStore(config: typeof Config, storage = createWorkstreamStorage(config)) {
   const store = new WorkstreamStore(
@@ -37,6 +41,7 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
 
 export function createWorkstreamsRuntime(config: typeof Config): {
   store: WorkstreamStore
+  agentWorkload: () => AgentWorkload | undefined
   automation: () => Promise<{ name: string; status: 'active' | 'paused' } | null>
   prepareCommunication: PrepareWorkstreamCommunication
   readCommunications: (id: string) => Promise<Record<string, unknown>[]>
@@ -73,6 +78,19 @@ export function createWorkstreamsRuntime(config: typeof Config): {
   })
   return {
     store,
+    agentWorkload: () => {
+      const settings = readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed
+      const identity = agentIdentity(settings?.agent)
+      if (!identity) return
+      const preset = taskProfile('agent-priority', settings?.ai)
+      return {
+        ...identity,
+        timeDir: config.DIR_TIME,
+        preset,
+        model: () => resolveDecisionProfile(getDecisionProfile(preset, settings?.ai)),
+        enabled: async () => (await automation())?.status === 'active',
+      }
+    },
     automation,
     prepareCommunication: communications.prepare,
     readCommunications: communications.list,

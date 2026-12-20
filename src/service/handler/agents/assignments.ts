@@ -17,7 +17,7 @@ import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
 type Projects = Pick<
   WorkstreamsRoutesOptions,
-  'store' | 'run' | 'setup' | 'automation' | 'planDay' | 'identityTime' | 'now'
+  'store' | 'run' | 'setup' | 'automation' | 'planDay' | 'identityTime' | 'now' | 'wakeAssignments'
 >
 const changed = 'The assignment changed. Reload it and review the latest draft before deciding.'
 
@@ -218,8 +218,12 @@ export function guestAssignments(projects: Projects) {
         input.action === 'assign' ? acceptAssignment(projects, input) : respond(input, turnId),
       )
       // No request abort signal. The persisted project scan owns recovery after a service restart.
-      if (wake && (await projects.automation())?.status === 'active') {
-        void projects.run(id, undefined, 'context').catch(() => {
+      if (
+        (wake || input.action === 'approve' || input.action === 'cancel') &&
+        (await projects.automation())?.status === 'active'
+      ) {
+        const pending = projects.wakeAssignments?.() ?? (wake ? projects.run(id, undefined, 'context') : undefined)
+        void pending?.catch(() => {
           // The runner records failures on the project; the scheduled scan can retry.
         })
       }

@@ -10,7 +10,7 @@ import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { createWorkstreamOutbox } from '#lib/workstreams/outbox.ts'
-import { runWorkstream } from '#lib/workstreams/runner.ts'
+import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
@@ -92,6 +92,7 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
     },
     run: (id, request, trigger, reportingId) =>
       runWorkstream({ ...runtime, id, request, trigger, reportingId, now: workstreamNow() }),
+    wakeAssignments: () => scanWorkstreams({ ...runtime, now: workstreamNow(), assignmentsOnly: true }),
     communications: communications.list,
     planDay: (id, activityId, day, revision) =>
       planWorkstreamDay({ store, timeDir: config.DIR_TIME, now: workstreamNow }, id, activityId, day, revision),

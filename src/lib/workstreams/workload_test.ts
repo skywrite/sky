@@ -1,0 +1,531 @@
+import { spyOn } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import * as config from '#config'
+import { receivedIndex } from '#lib/agents/collectionSources.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { guestAssignments } from '#service/handler/agents/assignments.ts'
+import { createWorkstreamsHost } from '#service/handler/workstreams/createWorkstreamsHost.ts'
+import type { DecisionRequest, DecisionModel } from '#shared/ai/decisions.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
+import { assert, test } from '#test'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import * as ai from './ai.ts'
+import { planWorkstreamDay, resolveWorkstreamDayItems } from './day.ts'
+import { acceptAssignment } from './handoff.ts'
+import { scanWorkstreams, type RunWorkstreamOptions } from './runner.ts'
+import { createWorkstreamsRuntime } from './runtime.ts'
+import { setupWorkstreams } from './setup.ts'
+import type { Candidate } from './workloadPriority.ts'
+
+const today = '2026-01-12'
+const first = 'Opening release'
+const second = 'Friday announcement'
+const third = 'Market analysis'
+const question = 'Which quote can I use?'
+const quote = 'We built a new library.'
+const profile = 'Prepare accurate releases. Success means every claim is sourced.'
+
+async function fixture() {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-workload-'))
+  const book = path.join(root, 'book')
+  const local = {
+    ...config,
+    DIR_SKY_LOCAL: path.join(root, 'local'),
+    DIR_BASE: book,
+    DIR_TIME: path.join(book, 'time'),
+    DIR_USER_DATA: path.join(root, 'data'),
+    DIR_STATE: path.join(root, 'data/state'),
+    DIR_AUTOMATIONS: path.join(book, 'automations'),
+  }
+  const put = async (file: string, body: string) => {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, body)
+  }
+  const settings = path.join(local.DIR_SKY_LOCAL, 'config.jsonc')
+  await put(settings, JSON.stringify({ agent: { name: 'Atlas', role: 'Press relations' } }))
+  await put(path.join(book, 'me/about.md'), profile)
+  let date = today
+  const now = () => date + ' 08:00'
+  const runtime = () => {
+    const run = createWorkstreamsRuntime(local)
+    spyOn(run.store, 'today').mockImplementation(() => date)
+    return run
+  }
+  const { store } = runtime()
+  const file = () => path.join(local.DIR_TIME, dayFile(new PlainDate(date)))
+  const plan = () => readFile(file(), 'utf8')
+  const assign = async (title: string, due?: string, ask = false) => {
+    const { id } = await acceptAssignment(
+      {
+        store,
+        now,
+        identityTime: now,
+        setup: () => setupWorkstreams(local.DIR_AUTOMATIONS, store.stateDir, date),
+        planDay: (id, activityId, day, revision) =>
+          planWorkstreamDay({ store, now, timeDir: local.DIR_TIME }, id, activityId, day, revision),
+      },
+      { requestId: title, title, brief: 'Prepare ' + title, due },
+      ask
+        ? { profile, heartbeat: 'Suggest a story.', sourceId: 'profile', askFirst: true, reason: 'Possible new story.' }
+        : undefined,
+    )
+    return id
+  }
+  const requests: DecisionRequest[] = []
+  const calls: string[] = []
+  const plans: string[] = []
+  const model = {
+    ask: async (request: DecisionRequest) => {
+      requests.push(request)
+      const { candidates } = request.state as { candidates: Candidate[] }
+      const answers = Object.fromEntries(
+        Object.keys(request.questions).map((key) => {
+          const name = candidates[Number(key.split('_')[1])].title
+          return [key, { type: 'score', score: name === second ? 4 : name === third ? 2 : 1 }]
+        }),
+      )
+      return { answers }
+    },
+  } as unknown as DecisionModel
+  const execution: Pick<RunWorkstreamOptions, 'verifyAction' | 'draft'> = {
+    draft: async (input) => {
+      calls.push(String(input.title))
+      plans.push(await plan())
+      if (input.title === first && !JSON.stringify(input.sharedDocuments ?? []).includes(quote))
+        return { draft: 'The library is opening.', question, summary: 'Drafted the supported facts.' }
+      return { draft: 'Ready for review. ' + String(input.title), question: '', summary: 'Privately prepared.' }
+    },
+    verifyAction: async () => ({
+      satisfied: true,
+      rationale: 'Verified.',
+      sourceEvidence: [],
+      artifactEvidence: ['Ready for review.'],
+      missingInputs: [],
+      requiresExternalResult: false,
+    }),
+  }
+  const scan = async (limit?: number, decision = model) => {
+    const run = runtime()
+    return scanWorkstreams({
+      ...run,
+      ...execution,
+      agentWorkload: () => ({ ...run.agentWorkload()!, model: () => decision }),
+      now: now(),
+      limit,
+    })
+  }
+  return {
+    local,
+    store,
+    assign,
+    plan,
+    put,
+    file,
+    book,
+    calls,
+    plans,
+    requests,
+    execution,
+    scan,
+    runtime,
+    model,
+    settings,
+    changeDay: (ymd: string) => {
+      date = ymd
+    },
+    evidence: async (text: string) => {
+      const content = '# Opening release\n\n' + text
+      const name = 'Opening.md'
+      await put(path.join(book, 'library/Shared', name), content)
+      await put(
+        receivedIndex(local.DIR_STATE),
+        JSON.stringify([
+          {
+            id: hash(name),
+            file: name,
+            title: 'Approved quote',
+            fingerprint: hash(content),
+            revision: hash(content),
+            attachments: [],
+          },
+        ]),
+      )
+    },
+    close: () => rm(root, { recursive: true, force: true }),
+  }
+}
+
+test('a guest prioritizes competing briefs, parks a partial draft, then resumes only the affected work', async () => {
+  const f = await fixture()
+  try {
+    await f.put(path.join(f.book, 'goals/active/Library.md'), 'Increase library readership')
+    await f.put(path.join(f.book, 'decisions/2026/decided/01/Launch.md'), 'Use the approved statement')
+    await f.put(path.join(f.book, 'ai/memory/Launch.md'), 'Opening release needs a quote')
+    await f.put(path.join(f.book, 'ai/memory/Private.md'), '---\nscope:\n  project: Private\n---\nOpening embargo')
+    await f.put(
+      f.file(),
+      '---\ncreated: ' +
+        today +
+        '\n---\n\n# ' +
+        today +
+        '\n\n## Most Important\n\n- Private focus\n\n## Commitments\n\n- Confirm timing\n\n## Reminders\n\n- Read later\n',
+    )
+    const id = await f.assign(first, '2026-01-13')
+    await f.assign(third)
+    await f.assign(second, '2026-01-16')
+    const scan = await f.scan()
+    const partial = (await f.store.get(id))!
+    const snapshot = JSON.stringify(f.requests[0]?.state)
+    const plan = await f.plan()
+    assert({
+      given: 'an imminent deadline and two other briefs with different decision scores',
+      should:
+        'use bounded local context to prioritize, prepare the partial draft, then work through both remaining projects',
+      actual: [
+        scan.reviewed,
+        scan.errors,
+        f.calls.slice(),
+        f.requests.length,
+        Object.keys(f.requests[0].questions).length,
+        [
+          profile,
+          'Increase library readership',
+          'Use the approved statement',
+          'Opening release needs a quote',
+          'Confirm timing',
+        ].every((v) => snapshot.includes(v)),
+        snapshot.includes('Opening embargo'),
+        snapshot.includes('Read later'),
+        f.plans[0].indexOf(first) < f.plans[0].indexOf(second),
+        f.plans[1].indexOf(second) < f.plans[1].indexOf(first),
+        partial.artifacts.length,
+        partial.activities[0].waitingFor,
+        partial.history.some((h) => h.kind === 'prioritized' && h.summary.includes('2026-01-13')),
+        plan.includes(question),
+        plan.includes('Ready for owner review'),
+        plan.includes('Private focus'),
+        plan.includes('Read later'),
+        plan.split('?activity=draft').length - 1,
+      ],
+      expected: [
+        3,
+        [],
+        [first, second, third],
+        1,
+        15,
+        true,
+        false,
+        false,
+        true,
+        true,
+        1,
+        question,
+        true,
+        true,
+        true,
+        true,
+        true,
+        3,
+      ],
+    })
+    const before = await stat(f.file())
+    await f.scan()
+    const after = await stat(f.file())
+    const linked = async () =>
+      (
+        await resolveWorkstreamDayItems(f.store, today, today, [
+          { raw: '[Opening release](/workstreams/' + id + '?activity=draft)', text: first, link: null, done: false },
+        ])
+      )[0].text
+    const waiting = await linked()
+    await f.evidence(quote)
+    const more = await f.scan()
+    await f.evidence(quote + ' Another note.')
+    const quiet = await f.scan()
+    const updated = (await f.store.get(id))!
+    assert({
+      given: 'one linked activity before and after a verified collection delivery',
+      should: 'show the status on the same open to-do',
+      actual: [waiting, await linked()],
+      expected: [first + ' · Waiting for input', first + ' · Ready for review'],
+    })
+    assert({
+      given: 'another process checking the same inputs, a supplied quote, then a later edit after verification',
+      should: 'leave idle Markdown alone and resume exactly once, keeping the result behind owner review',
+      actual: [
+        before.mtimeMs === after.mtimeMs,
+        more.reviewed,
+        quiet.reviewed,
+        f.requests.length,
+        f.calls,
+        updated.activities[0].actionVerification?.outcome,
+        updated.activities[0].state,
+        updated.artifacts.length,
+        updated.history.some((h) => h.summary.includes('New evidence')),
+        updated.assignment?.approvedDigest,
+      ],
+      expected: [true, 1, 0, 1, [first, second, third, first], 'accepted', 'waiting', 2, true, undefined],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('reassess between drafts and respect approval, cancellation and removed focus rows', async () => {
+  const f = await fixture()
+  try {
+    const proposal = await f.assign('Unapproved story', today, true)
+    const later = await f.assign(third)
+    await f.assign(second)
+    const draft = f.execution.draft!
+    f.execution.draft = async (...args) => {
+      if (args[0].title === second) {
+        await f.assign(first, today)
+        const canceled = (await f.store.get(later))!
+        await f.store.put({ ...canceled, state: 'canceled' }, canceled.revision)
+      }
+      return draft(...args)
+    }
+    const scan = await f.scan()
+    await f.put(f.file(), (await f.plan()).replace(/^- .*Opening release.*$/m, '- My edited focus'))
+    await f.evidence(quote)
+    await f.scan()
+    const edited = await f.plan()
+    f.changeDay('2026-01-13')
+    await f.scan()
+    const tomorrow = await f.plan()
+    assert({
+      given: 'an owner cancellation, an urgent arrival during work, a proposed story and an edited priority',
+      should:
+        'discard the stale plan, keep the proposal on hold, preserve the edit and carry only outstanding activities',
+      actual: [
+        scan.errors,
+        f.calls,
+        (await f.store.get(proposal))?.assignment?.awaitingGoAhead,
+        edited.includes('My edited focus'),
+        edited.split(first).length - 1,
+        tomorrow.includes(third),
+        tomorrow.split('?activity=draft').length - 1,
+      ],
+      expected: [[], [second, first, first], true, true, 1, false, 3],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('failed attempts and missing decision keys cannot make the queue spin or strand other assignments', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(first, '2026-01-15')
+    await f.assign(second, '2026-01-19')
+    const draft = f.execution.draft!
+    let failures = 0,
+      decisions = 0
+    const unavailable = {
+      ask: async () => {
+        decisions++
+        throw new Error('Offline')
+      },
+    } as unknown as DecisionModel
+    f.execution.draft = async (...args) => {
+      if (args[0].title === first) {
+        failures++
+        throw new Error('Interrupted provider')
+      }
+      return draft(...args)
+    }
+    const limited = await f.scan(1, unavailable)
+    const rest = await f.scan(undefined, unavailable)
+    await f.scan(undefined, unavailable)
+    const failed = (await f.store.get(id))!
+    assert({
+      given: 'an unavailable decision model, one failed draft, a limited pass and two restarts',
+      should: 'use the earlier deadline, record the failure, reuse scores and finish the other work once',
+      actual: [limited.failed, rest.reviewed, Boolean(failed.sky.error), failures, decisions, f.calls],
+      expected: [1, 1, true, 1, 1, [second]],
+    })
+  } finally {
+    await f.close()
+  }
+})
+test('the ranking cache follows material context and the current typed decision preset', async () => {
+  const f = await fixture()
+  try {
+    const runtime = f.runtime()
+    const configure = (profile?: string) =>
+      f.put(
+        f.settings,
+        JSON.stringify({
+          agent: { name: 'Atlas', role: 'Press relations' },
+          ai: {
+            decisionRoles: { default: 'default-typesafe-jev' },
+            taskAssignments: profile ? { 'agent-priority': { kind: 'preset', value: profile } } : {},
+          },
+        }),
+      )
+    await configure()
+    const defaults = runtime.agentWorkload()!.preset
+    for (const title of ['Sample A', 'Sample B', 'Sample C', second, third]) await f.assign(title)
+    await f.scan(1)
+    await f.scan(1)
+    const reused = f.requests.length
+    await f.put(path.join(f.book, 'goals/active/Plan.md'), 'Finish the analysis this week')
+    await f.scan(1)
+    await configure('default-subq-snap')
+    const pinned = runtime.agentWorkload()!.preset
+    await f.scan(1)
+    await configure()
+    await f.scan()
+    assert({
+      given: 'five same-day assignments, a changed goal and a preset change between passes',
+      should: 'reuse scores across a restart, prioritize by score, and reconsider only after the inputs change',
+      actual: [
+        defaults,
+        reused,
+        f.calls.slice(0, 2),
+        f.requests.length,
+        JSON.stringify(f.requests[1]?.state).includes('Finish the analysis this week'),
+        pinned,
+        runtime.agentWorkload()!.preset,
+        f.calls.length,
+      ],
+      expected: ['default-typesafe-jev', 1, [second, third], 3, true, 'default-subq-snap', 'default-typesafe-jev', 5],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('rejected drafts receive a bounded immediate correction and then wait for help', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(third)
+    const check = f.execution.verifyAction!
+    let attempts = 0
+    f.execution.draft = async (input) => ({
+      draft: 'Ready for review. Version ' + ++attempts,
+      summary: String(input.qualityCheck ?? 'First pass'),
+      question: '',
+    })
+    f.execution.verifyAction = async (...args) => ({
+      ...(await check(...args)),
+      satisfied: false,
+      rationale: 'Check the totals.',
+    })
+    const scan = await f.scan()
+    f.changeDay('2026-01-14')
+    await f.scan()
+    const work = (await f.store.get(id))!
+    assert({
+      given: 'the independent checker finds the same unresolved issue after a new revision',
+      should: 'revise right away once, preserve both drafts and avoid trying again just because time passed',
+      actual: [
+        scan.reviewed,
+        attempts,
+        work.artifacts.length,
+        work.activities[0].state,
+        work.sky.lastSummary?.includes('Check the totals.'),
+        f.requests.length,
+      ],
+      expected: [2, 2, 2, 'waiting', true, 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('concurrent wakes, dependencies and revoked grants never bypass the project checks', async () => {
+  const f = await fixture()
+  try {
+    const dependency = await f.assign(first)
+    const blocked = await f.assign('Follow up')
+    const revoked = await f.assign(second)
+    const work = (await f.store.get(blocked))!
+    work.activities[0].requires = [{ workstreamId: dependency, activityId: 'draft', result: 'Reviewed announcement' }]
+    await f.store.put(work, work.revision)
+    let overlap = 0
+    const model = {
+      ask: async (request: DecisionRequest) => {
+        const prior = (await f.store.get(revoked))!
+        await f.store.configureSky(revoked, { ...prior.sky, mode: 'off' }, prior.revision)
+        overlap = (await f.scan()).reviewed
+        return f.model.ask(request)
+      },
+    } as unknown as DecisionModel
+    const pass = await f.scan(undefined, model)
+    const whileBlocked = await f.plan()
+    const parent = (await f.store.get(dependency))!
+    parent.activities[0].state = 'done'
+    parent.activities[0].result = 'Reviewed announcement'
+    await f.store.put({ ...parent, state: 'completed' }, parent.revision)
+    const resume = await f.scan()
+    assert({
+      given: 'a dependency, an overlapping scan and a grant revoked while ranking',
+      should: 'recheck authority, skip blocked work without running it, and advance as soon as the dependency clears',
+      actual: [
+        overlap,
+        pass.reviewed,
+        pass.errors,
+        whileBlocked.includes('Waiting for a prerequisite'),
+        resume.reviewed,
+        f.requests.length,
+        f.calls,
+      ],
+      expected: [0, 1, [], true, 1, 1, [first, 'Follow up']],
+    })
+  } finally {
+    await f.close()
+  }
+})
+test('an owner handoff immediately wakes the same supervised queue without waiting for the next scan', async () => {
+  const f = await fixture()
+  const draft = spyOn(ai, 'draftAssignment').mockImplementation(f.execution.draft!)
+  const verify = spyOn(ai, 'assessAssignment').mockImplementation(f.execution.verifyAction!)
+  try {
+    const host = createWorkstreamsHost(f.local)
+    spyOn(host.store, 'today').mockReturnValue(today)
+    const passes: Promise<unknown>[] = []
+    const guest = guestAssignments({
+      ...host,
+      wakeAssignments: () => {
+        const pending = host.wakeAssignments!()
+        passes.push(pending)
+        return pending
+      },
+    })
+    const assigned = await guest.submit('atlas', {
+      action: 'assign',
+      requestId: randomUUID(),
+      title: second,
+      brief: 'Prepare the announcement.',
+    })
+    await Promise.all(passes)
+    const id = assigned.selected!.id
+    const ready = await guest.details(id)
+    const focused = (await f.plan()).includes('/projects/' + id)
+    await guest.submit('atlas', { action: 'approve', id, revision: ready!.revision })
+    await Promise.all(passes)
+    assert({
+      given: 'a handoff followed by approval through the owner protocol',
+      should: 'draft once immediately, show the project on Today and clear its priority on approval',
+      actual: [
+        passes.length,
+        ready?.status,
+        f.calls,
+        focused,
+        (await f.plan()).includes('/projects/' + id),
+        (await host.store.runs(id)).map((r) => r.trigger),
+        (await guest.details(id))?.status,
+      ],
+      expected: [2, 'review', [second], true, false, ['context'], 'approved'],
+    })
+  } finally {
+    draft.mockRestore()
+    verify.mockRestore()
+    await f.close()
+  }
+})
