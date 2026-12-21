@@ -142,6 +142,7 @@ export interface SettingsData {
     editor: string | null
     editors: string[]
     openSavedIn?: OpenSavedTarget
+    trashImportedOriginals?: boolean
   }
   about: AboutBuild
   advanced: ConfigView
@@ -445,6 +446,26 @@ function FilesFoldersPane({ data, change }: { data: SettingsData; change: Return
               { value: 'browser', label: 'Browser' },
               { value: 'code', label: 'Code' },
               { value: 'none', label: 'None' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="Move imported originals to Trash"
+          sub="After Sky imports a local file from Desktop or Downloads, move the original to the OS Trash once saved. Completed imports still offer Put back."
+        >
+          <SegmentedControl
+            aria-label="Move imported originals to Trash"
+            value={notebook.trashImportedOriginals === false ? 'off' : 'on'}
+            onChange={(value) => {
+              const trashImportedOriginals = value === 'on'
+              change('trashImportedOriginals', String(trashImportedOriginals), (current) => ({
+                ...current,
+                notebook: { ...current.notebook, trashImportedOriginals },
+              }))
+            }}
+            data={[
+              { value: 'off', label: 'Off' },
+              { value: 'on', label: 'On' },
             ]}
           />
         </Row>

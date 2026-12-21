@@ -23,7 +23,7 @@ import { assert, test } from '#test'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { CAF_TEST_HEADER } from '../../test/audioFixtures.ts'
 import { dispatchFileDrag, dispatchFileDrop, runWysiwygE2e, waitForSettle } from './httpWysiwygE2eTestHelpers.ts'
-import type { ImportJob } from './import/jobs.ts'
+import type { CategoryGuess, ImportJob } from './import/jobs.ts'
 import { readAudio, readDocument, readImage, readIMessageAudio, readText, readTranscript } from './import/readback.ts'
 import { type StartArgs, startArgs } from './import/startArgs.ts'
 
@@ -47,6 +47,22 @@ const TRANSCRIPT = `WEBVTT
 00:00:04.000 --> 00:00:09.000
 <v Jamal Reyes>Launch in September, and the pricing sync is next week.
 `
+
+/** The time an import would start at. The dialog says it in words and shows this once its row is opened. */
+async function importWhen(page: Page): Promise<string> {
+  await page.getByRole('button', { name: /^When / }).click()
+  const input = page.getByRole('textbox', { name: 'When', exact: true })
+  const when = await input.inputValue()
+  await input.press('Escape')
+  return when
+}
+
+async function setImportWhen(page: Page, when: string): Promise<void> {
+  await page.getByRole('button', { name: /^When / }).click()
+  const input = page.getByRole('textbox', { name: 'When', exact: true })
+  await input.fill(when)
+  await input.press('Enter')
+}
 
 test(
   {
@@ -74,9 +90,10 @@ test(
 
         // Let go on the page: the import dialog, and nothing in the directory.
         await dispatchFileDrop(page, '.sky-day .sky-col', recap)
-        await page.waitForSelector('.sky-confirm-title:has-text("from a transcript")')
+        await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")')
         const dropTitle = await page.textContent('.sky-confirm-title')
         const dropFile = (await page.textContent('.sky-confirm-file'))?.split(' · ')[0]
+        const dropPreview = await page.textContent('.sky-confirm-preview')
         const dirAfterDrop = await listDir()
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
         await page.waitForSelector('.sky-confirm', { state: 'detached' })
@@ -98,7 +115,7 @@ test(
           type: 'text/plain',
           text: 'A few notes from the call.',
         })
-        await page.waitForSelector('.sky-confirm-title:has-text("from a text file")')
+        await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")')
         const railTitle = await page.textContent('.sky-confirm-title')
         const railFile = (await page.textContent('.sky-confirm-file'))?.split(' · ')[0]
         const dirAfterRail = await listDir()
@@ -111,7 +128,7 @@ test(
           type: 'text/plain',
           text: 'A few notes from the call.',
         })
-        await page.waitForSelector('.sky-confirm-title:has-text("from a text file")', { timeout: 10000 })
+        await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")', { timeout: 10000 })
         await page.waitForFunction((title) => document.title === title, 'sky · Import 2026-08-05_Atlas Sync', {
           timeout: 10000,
         })
@@ -121,12 +138,14 @@ test(
 
         assert({
           given: 'page drag/drop, rail pad keep, rail section drop, and a file named with a space before its extension',
-          should: 'route each drop to the right target, keep only from the pad, and keep tab titles in sync',
+          should:
+            'route each drop to the right target, show its first words, and keep only from the pad and tab titles in sync',
           actual: [
             overlayShown,
             openedByDrag,
             dropTitle,
             dropFile,
+            dropPreview,
             dirAfterDrop,
             toast,
             dirAfterPad,
@@ -141,13 +160,14 @@ test(
           expected: [
             true,
             false,
-            'New meeting from a transcript',
+            'Import meeting',
             'recap.vtt',
+            '“Morning, all. A quick recap of the Atlas plan. Launch in September, and the pricing sync is next week.”',
             [],
             'Kept a copy of “atlas-deck.pdf” with 2026-08-05',
             ['atlas-deck.pdf'],
             false,
-            'New meeting from a text file',
+            'Import meeting',
             'notes.txt',
             ['atlas-deck.pdf'],
             'sky · Import 2026-08-05_Atlas Sync',
@@ -224,7 +244,7 @@ test(
           await dispatchFileDrop(page, '.sky-day .sky-col', CLIPS.slice(0, count))
           const dialog = page.locator('.sky-confirm')
           await dialog.getByText('New iMessage Audio conversation', { exact: true }).waitFor()
-          await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+          await dialog.getByRole('button', { name: 'Import conversation', exact: true }).click()
           await dialog.getByText("Enter who's speaking in each audio file.", { exact: true }).waitFor()
           for (const [index, file] of CLIPS.slice(0, count).entries()) {
             const speaker = dialog.getByRole('combobox', { name: `Who's speaking in ${file.name}?`, exact: true })
@@ -242,7 +262,7 @@ test(
             .nth(count - 1)
             .waitFor()
           if (count === 1) {
-            await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+            await dialog.getByRole('button', { name: 'Import conversation', exact: true }).click()
             await dialog.getByText('Enter who the message is to.', { exact: true }).waitFor()
             const to = dialog.getByRole('combobox', { name: 'Who is it to?', exact: true })
             await to.fill('Joe Smith')
@@ -279,7 +299,7 @@ test(
               ],
             })
           }
-          await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+          await dialog.getByRole('button', { name: 'Import conversation', exact: true }).click()
           await page.waitForSelector('.sky-filed-doc')
           await dialog.waitFor({ state: 'detached' })
         }
@@ -452,10 +472,7 @@ test(
         assert({
           given: 'a CAF dropped on a past day with a saved conversation',
           should: 'default to creating on the viewed day and offer an existing destination',
-          actual: [
-            await destination.inputValue(),
-            await dialog.getByRole('textbox', { name: 'When', exact: true }).inputValue(),
-          ],
+          actual: [await destination.inputValue(), await importWhen(page)],
           expected: ['Create a new conversation', '2026-01-27 09:45'],
         })
         await destination.click()
@@ -470,7 +487,7 @@ test(
           actual: [
             await speaker.inputValue(),
             await dialog.getByRole('combobox', { name: 'Who is it to?', exact: true }).count(),
-            await dialog.getByRole('textbox', { name: 'When', exact: true }).count(),
+            await dialog.getByRole('button', { name: /^When / }).count(),
           ],
           expected: ['Me', 0, 0],
         })
@@ -584,7 +601,7 @@ test(
           should: 'create a new conversation without retaining the old destination',
           actual: [
             await dialog.getByRole('combobox', { name: 'Conversation destination', exact: true }).count(),
-            await dialog.getByRole('textbox', { name: 'When', exact: true }).inputValue(),
+            await importWhen(page),
             errors,
           ],
           expected: [0, '2026-01-29 09:45', []],
@@ -631,7 +648,7 @@ test({ name: 'day — four dropped screenshots become one message on desktop and
       await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
       const before = (await jobs()).length
       await dispatchFileDrop(page, '.sky-day .sky-col', SCREENSHOTS)
-      await page.waitForSelector('.sky-confirm-title:has-text("New message from 4 screenshots")')
+      await page.waitForSelector('.sky-confirm-title:has-text("Import message")')
       const desktopFits = await page
         .locator('.sky-confirm-files')
         .evaluate((element) => element.getBoundingClientRect().right <= window.innerWidth)
@@ -639,34 +656,27 @@ test({ name: 'day — four dropped screenshots become one message on desktop and
       await page.waitForSelector('.sky-confirm.sky-sheet')
       assert({
         given: 'four screenshots dropped on Today and viewed across desktop and phone',
-        should: 'list every file, say they become one message, fit both viewports, and create only one import',
+        should: 'list every file, count them as one message, fit both viewports, and create only one import',
         actual: [
           await page.locator('.sky-confirm-files li span:first-child').allTextContents(),
-          await page.textContent('.sky-confirm-read'),
-          await page.textContent('.sky-confirm-next'),
+          await page.textContent('.sky-confirm-title'),
+          await page.textContent('.sky-confirm-file'),
           (await jobs()).length - before,
           desktopFits,
           await page
             .locator('.sky-confirm-files')
             .evaluate((element) => element.getBoundingClientRect().right <= window.innerWidth),
         ],
-        expected: [
-          SCREENSHOTS.map((file) => file.name),
-          '4 images',
-          'Sky reads all 4 screenshots as one conversation, checks what it read with you, and files one message under the day.',
-          1,
-          true,
-          true,
-        ],
+        expected: [SCREENSHOTS.map((file) => file.name), 'Import message', '4 images · 1 KB', 1, true, true],
       })
-      await page.getByRole('button', { name: 'Start', exact: true }).click()
+      await page.getByRole('button', { name: 'Import message', exact: true }).click()
       await page.waitForSelector('.sky-filed-doc')
       await page.waitForSelector('.sky-confirm', { state: 'detached' })
       await page.goto(`${origin}/${AUG_DAY.ymd}`)
       await page.getByRole('button', { name: 'Show details', exact: true }).click()
       await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
       assert({
-        given: 'Start on the four-screenshot drop',
+        given: 'Import on the four-screenshot drop',
         should:
           'run one message command with all four images, leave no queued extra imports, and keep mobile Add a file ready',
         actual: [
@@ -811,7 +821,7 @@ test(
           }
           const dialog = page.locator('.sky-confirm')
           await dialog.getByRole('button', { name: 'Notes', exact: true }).waitFor()
-          await dialog.getByLabel('When', { exact: true }).fill('2026-01-27 12:00')
+          await setImportWhen(page, '2026-01-27 12:00')
           await dialog.getByRole('button', { name: 'Notes', exact: true }).click()
           assert({
             given: `an image chosen as notes at ${viewport.width}px`,
@@ -830,7 +840,7 @@ test(
           assert({
             given: 'switching back to Message',
             should: 'retain its edited time',
-            actual: await dialog.getByLabel('When', { exact: true }).inputValue(),
+            actual: await importWhen(page),
             expected: '2026-01-27 12:00',
           })
           await dialog.getByRole('button', { name: 'Notes', exact: true }).click()
@@ -1045,28 +1055,22 @@ test(
           { name: 'memo.m4a', type: 'audio/mp4', text: 'mock recording' },
         ]) {
           await dispatchFileDrop(page, `${MEETING_ROW} .sky-dr-who`, file)
-          await page.waitForSelector('.sky-confirm-title:has-text("New meeting")')
+          await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")')
           if (file.name.endsWith('.m4a'))
-            await page.waitForSelector('.sky-confirm-guess:has-text("Sounds like a journal")')
+            await page.waitForSelector('.sky-confirm-preview-meta:has-text("Sounds like a journal")')
           assert({
             given: `${file.name} dropped on the Atlas slot, including an audio guess of journal`,
             should: 'open the shared meeting import dialog with the selected day, time and meeting',
             actual: [
-              await page.inputValue('input[aria-label="When"]'),
+              await importWhen(page),
               await page.textContent('.sky-confirm-title'),
-              await page.textContent('.sky-when-cal'),
+              await page.textContent('.sky-cal-bar'),
               await page.locator('.sky-drop').count(),
               await page.locator(`${MEETING_ROW}[data-dragging]`).count(),
             ],
-            expected: [
-              '2026-08-05 09:30',
-              file.name.endsWith('.m4a') ? 'New meeting from a voice memo' : 'New meeting from a transcript',
-              'For “Atlas sync” on your calendar',
-              0,
-              0,
-            ],
+            expected: ['2026-08-05 09:30', 'Import meeting', 'For “Atlas sync” on your calendar', 0, 0],
           })
-          await page.getByRole('button', { name: 'Start', exact: true }).click()
+          await page.getByRole('button', { name: 'Import meeting', exact: true }).click()
           await page.waitForSelector('.sky-filed-doc')
           await page.waitForSelector('.sky-confirm', { state: 'detached' })
           assert({
@@ -1100,15 +1104,11 @@ test(
         })
 
         await dispatchFileDrop(page, '.sky-day .sky-col', recap)
-        await page.waitForSelector('.sky-confirm-title:has-text("New meeting")')
+        await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")')
         assert({
           given: 'a subsequent ordinary page drop',
           should: 'keep the normal time proposal without a selected slot',
-          actual: [
-            await page.inputValue('input[aria-label="When"]'),
-            await page.locator('.sky-when-cal').count(),
-            errors,
-          ],
+          actual: [await importWhen(page), await page.locator('.sky-cal-bar').count(), errors],
           expected: ['2026-08-05 10:00', 0, []],
         })
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -1243,22 +1243,22 @@ test(
             await page.waitForSelector(`${MEETING_ROW}[data-dragging]`, { state: 'detached' })
           }
           await dispatchFileDrop(page, example.target, example.file)
-          await page.waitForSelector('.sky-confirm-title:has-text("New meeting")')
-          if (example.file === audio) await page.waitForSelector('.sky-confirm-guess:has-text("Sounds like a journal")')
+          await page.waitForSelector('.sky-confirm-title:has-text("Import meeting")')
+          if (example.file === audio)
+            await page.waitForSelector('.sky-confirm-preview-meta:has-text("Sounds like a journal")')
           assert({
             given: 'an unscheduled file whose proposed date differs from the viewed day',
             should: 'select Meeting, use the viewed day with the suggested clock time, and clear the highlight',
             actual: [
-              await page.inputValue('input[aria-label="When"]'),
-              await page.textContent('.sky-pill[data-on="true"]'),
-              await page.locator('.sky-when-cal').count(),
+              await importWhen(page),
+              await page.textContent('.sky-kind-pill[data-on="true"]'),
+              await page.locator('.sky-cal-bar').count(),
               await page.locator(`${MEETING_SECTION}[data-dragging]`).count(),
             ],
             expected: ['2026-08-05 15:45', 'Meeting', 0, 0],
           })
-          if (example.time !== '15:45')
-            await page.locator('input[aria-label="When"]').fill(`${AUG_DAY.ymd} ${example.time}`)
-          await page.getByRole('button', { name: 'Start', exact: true }).click()
+          if (example.time !== '15:45') await setImportWhen(page, `${AUG_DAY.ymd} ${example.time}`)
+          await page.getByRole('button', { name: 'Import meeting', exact: true }).click()
           await page.waitForSelector('.sky-filed-doc')
           await page.waitForSelector('.sky-confirm', { state: 'detached' })
         }
@@ -1362,44 +1362,40 @@ test({ name: 'day — text dragged onto the day is asked about, and files as a m
       const overlay = await page.textContent('.sky-drop')
 
       await dispatchTextDrag(page, '.sky-day .sky-col', { 'text/plain': CHAT_TEXT }, ['drop'])
-      await page.waitForSelector('.sky-confirm-title:has-text("New message from dropped text")')
+      await page.waitForSelector('.sky-confirm-title:has-text("Import message")')
+      await page.getByRole('button', { name: /^When / }).click()
       const read = {
         file: await page.textContent('.sky-confirm-file'),
-        summary: await page.textContent('.sky-confirm-read'),
         opening: await page.textContent('.sky-confirm-opening'),
-        kinds: await page.locator('.sky-choice .sky-pill').allTextContents(),
-        chosen: await page.textContent('.sky-choice .sky-pill[data-on="true"]'),
-        whenNote: (await page.textContent('.sky-when-note'))?.split(' · ')[0],
-        next: await page.textContent('.sky-confirm-next'),
+        kinds: await page.locator('.sky-kind-pill').allTextContents(),
+        chosen: await page.textContent('.sky-kind-pill[data-on="true"]'),
+        whenNote: (await page.textContent('.sky-prop-row-note'))?.split(' · ')[0],
       }
-      await page.click('.sky-choice .sky-pill:has-text("Meeting")')
+      await page.click('.sky-kind-pill:has-text("Meeting")')
       const asMeeting = await page.textContent('.sky-confirm-title')
-      await page.click('.sky-choice .sky-pill:has-text("Message")')
-      await page.getByRole('button', { name: 'Start', exact: true }).click()
+      await page.click('.sky-kind-pill:has-text("Message")')
+      await page.getByRole('button', { name: 'Import message', exact: true }).click()
       await page.waitForSelector('.sky-confirm', { state: 'detached' })
       await page.waitForSelector('.sky-filed-doc')
 
       assert({
         given: 'a conversation dragged from another app and let go on the day',
-        should: 'say what it becomes, then ask what it is with a message chosen, and say how a message is made',
+        should: 'say what it becomes, show its first words, and ask what it is with a message chosen',
         actual: { overlay, read, asMeeting },
         expected: {
           overlay: 'Drop the text on the daySky asks what it is — a conversation or a meeting — then files it.',
           read: {
-            file: 'Dropped text · 1 KB',
-            summary: 'Text · 4 lines',
-            opening:
-              'Starts: “Jane Doe 10:32 AM Are we still on for Thursday? Alex Chen 10:34 AM Yes, 7 at the usual place.”',
+            file: 'Dropped text · 1 KB · 4 lines',
+            opening: '“Jane Doe 10:32 AM Are we still on for Thursday? Alex Chen 10:34 AM Yes, 7 at the usual place.”',
             kinds: ['Message', 'Meeting'],
             chosen: 'Message',
             whenNote: 'when you dropped it',
-            next: 'Sky reads the conversation out of the text, checks what it read with you, and files it as a message under the day.',
           },
-          asMeeting: 'New meeting from dropped text',
+          asMeeting: 'Import meeting',
         },
       })
       assert({
-        given: 'Start with Message chosen',
+        given: 'Import with Message chosen',
         should: 'run the message door on the text exactly as it was dragged',
         actual: runs.map(({ start, text }) => ({
           command: start.command,
@@ -1446,6 +1442,118 @@ test({ name: 'day — text dragged onto the day is asked about, and files as a m
     },
   )
 })
+
+test(
+  { name: 'day — an import shows the category sky is sure of, and asks only when it is not', timeout: 60000 },
+  async (t) => {
+    const filed: Array<[string | undefined, boolean | undefined]> = []
+    let judged = Promise.withResolvers<CategoryGuess | undefined>()
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: AUG_DAY_MARKDOWN,
+        tempPrefix: 'day-category-',
+        file: AUG_DAY_DOC,
+        day: true,
+        imports: {
+          trashOriginals: { read: () => true, write: () => {} },
+          categorize: () => judged.promise,
+          run: async function* (job) {
+            filed.push([job.fields?.category, job.fields?.categoryStated])
+            yield { type: 'line', text: 'Filed the meeting.', level: 'log', command: 'meeting:new', depth: 1 }
+            return { ok: true, file: AUG_DAY_DOC }
+          },
+        },
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(8000)
+        await page.route('**/day/*/schedule', (route) =>
+          route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
+        )
+        await page.setViewportSize({ width: 1400, height: 900 })
+        const dialog = page.locator('.sky-confirm')
+        const badge = dialog.locator('.sky-cat-badge')
+        const waiting = dialog.getByText('Categorizing…', { exact: true })
+        const question = dialog.getByRole('group', { name: 'Professional or Personal?' })
+        const start = dialog.getByRole('button', { name: /^Import (meeting|journal)$/ })
+        const drop = async (answer: CategoryGuess | undefined) => {
+          judged = Promise.withResolvers()
+          await page.goto(`${origin}/${AUG_DAY.ymd}`)
+          await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
+          await dispatchFileDrop(page, '.sky-day .sky-col', { name: 'recap.vtt', type: 'text/vtt', text: TRANSCRIPT })
+          await waiting.waitFor()
+          const before = [await start.isEnabled(), await badge.count(), await question.count()]
+          judged.resolve(answer)
+          await waiting.waitFor({ state: 'detached' })
+          return before
+        }
+        const file = async () => {
+          await start.click()
+          await dialog.waitFor({ state: 'detached' })
+          await page.waitForSelector('.sky-filed-doc')
+        }
+        /** What the dialog says about the category, and whether it can start */
+        const says = async () => [
+          await badge.allInnerTexts(),
+          await question.locator('.sky-need-sub').allInnerTexts(),
+          await start.isEnabled(),
+        ]
+
+        const before = await drop({ category: 'Personal', confidence: 0.97 })
+        const sure = await says()
+        await file()
+        await drop({ category: 'Personal', confidence: 0.97 })
+        await badge.click()
+        const flipped = await says()
+        await file()
+        await drop(undefined)
+        const unanswered = await says()
+        await file()
+        assert({
+          given: 'a category sky is sure of, the same one flipped by hand, and no answer at all',
+          should: 'never hold up the import: a quiet badge, one click to change it, Professional when nobody knows',
+          actual: [before, sure, flipped, unanswered, filed.splice(0)],
+          expected: [
+            [true, 0, 0],
+            [['Personal'], [], true],
+            [['Professional'], [], true],
+            [['Professional'], [], true],
+            [
+              ['Personal', false],
+              ['Professional', true],
+              ['Professional', false],
+            ],
+          ],
+        })
+
+        await drop({ category: 'Professional', confidence: 0.62 })
+        const unsure = await says()
+        await dialog.getByRole('button', { name: 'Journal', exact: true }).click()
+        const asJournal = await says()
+        await dialog.getByRole('button', { name: 'Meeting', exact: true }).click()
+        await question.getByRole('button', { name: 'Personal', exact: true }).click()
+        const answered = await says()
+        await file()
+        await drop({ category: null, confidence: 0.5 })
+        const tie = await says()
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+        assert({
+          given: 'a category sky only leans to, the same file as a journal, an answer, and a tie',
+          should: 'ask with its lean and wait for the answer, ask nothing for a journal, and keep the answer on show',
+          actual: [unsure, asJournal, answered, tie, filed, errors],
+          expected: [
+            [[], ['Leans Professional (62%)'], false],
+            [[], [], true],
+            [[], ['Set to Personal'], true],
+            [[], ['Could be either'], false],
+            [['Personal', true]],
+            [],
+          ],
+        })
+      },
+    )
+  },
+)
 
 test(
   { name: 'document capture supports work, archiving, current time, tags, and saved-note retry', timeout: 60000 },

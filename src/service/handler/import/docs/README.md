@@ -147,7 +147,7 @@ A recording and an unambiguous matching sidecar stay together, with the transcri
 Conflicting Loom IDs cannot form a pair.
 Video imports do not ask for a source URL; a Loom ID in a paired filename supplies it automatically when available.
 Standalone transcripts and local recording pairs can be imported without a URL.
-Video imports offer an explicit **Accept all reviews for the selected videos** choice.
+Video imports offer a **Review** choice: **Ask me**, or **Auto-file** to accept the names and the write-up unasked.
 The choice belongs to that file selection, reaches the shared command, and persists on started jobs across retries.
 A separate selection starts with review enabled.
 Source matching, original-file retention, and completing existing entries are owned by
@@ -195,6 +195,12 @@ as the file's clock, which the pipeline resolves the words against and
 falls back on when they give no time. Either way the write-up says what
 was settled, and the check's time field shows it (`startArgs.ts`).
 
+It settles the **category** the same quiet way. The decision model judges it from the opening words
+(and a dropped file's name), and the `category` event always follows, empty when there was no answer.
+At `CATEGORY_CONFIDENCE_THRESHOLD` or above, or with no answer, it is a badge beside the title.
+Below it, the dialog asks and holds the import until the person picks.
+An import started before the answer waits for it and files under it, unless the person picked first (`categoryStated`).
+
 Four stops need the person, and each is the CLI's own prompt given a form:
 the names review (`form`), the write-up corrections (`text`, in a loop),
 the clarifying questions after a voice memo (`text`, one at a time under
@@ -240,12 +246,14 @@ then Spotlight), matching name, size, modified time, and SHA-256 while excluding
 and Trash.
 Files opened from the day's Files page (`existing=1`) and dragged text (`selection`) skip lookup.
 
-When an unambiguous local original is found, the import dialog offers to move it to Trash, checked by default.
-Imports that copy the file into the day's attachments (`copiesToDayAttachments`) show **Move original file to Trash after copying**;
-voice memos filed as meetings, notes, messages, or events and iMessage Audio clips show **Move original file to Trash after importing**
-and note that audio isn't kept in attachments.
-When identical copies exist in competing folders, the option starts unchecked and requires picking which copy to trash;
-the server rejects any path it did not locate.
+Whether originals go to Trash is one saved answer, `trashImportedOriginals`, not a question for every file.
+The first import with an unambiguous local original asks, switched on,
+and starting it saves the answer (`rememberTrashSource`).
+The question says whether the file keeps a copy in the day's attachments (`copiesToDayAttachments`) or, like
+voice memos filed as meetings, notes, messages, or events and iMessage Audio clips, does not.
+Later imports follow the answer without asking, and **Settings → Notebook → Files & folders** changes it.
+Unless the answer is no, identical copies in competing folders still ask which one goes, or to keep them all.
+That choice is for the one import and is never saved; the server rejects any path it did not locate.
 
 The original is moved to the OS Trash (`trashFile`, never permanently deleted) only after filing saves the document and
 the original still matches its uploaded facts and bytes.

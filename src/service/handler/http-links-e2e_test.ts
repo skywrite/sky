@@ -186,10 +186,26 @@ test(
             .querySelector('.sky-day')!
             .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
         }, SRT)
-        await page.getByText('New video from a transcript', { exact: true }).waitFor()
-        await waitForLinkSearch(page, { query: '' }, () =>
-          page.getByRole('button', { name: '+ Add link', exact: true }).click(),
-        )
+        const importVideo = page.getByRole('button', { name: 'Import video', exact: true })
+        await importVideo.waitFor()
+        const openPicker = () =>
+          waitForLinkSearch(page, { query: '' }, () =>
+            page.getByRole('button', { name: '+ Add link', exact: true }).click(),
+          )
+        await openPicker()
+        await page.getByRole('checkbox', { name: 'Select Atlas walkthrough', exact: true }).waitFor()
+        await page.getByLabel('Search notebook links').press('Escape')
+        await page.locator('.sky-link-picker').waitFor({ state: 'hidden' })
+        assert({
+          given: 'Escape pressed in the link picker over an import that has not started',
+          should: 'close the picker alone and keep the import',
+          actual: [
+            await importVideo.isVisible(),
+            (await (await page.request.get(`${origin}/import`)).json()).imports.length,
+          ],
+          expected: [true, 1],
+        })
+        await openPicker()
         await page.getByRole('checkbox', { name: 'Select Atlas walkthrough', exact: true }).waitFor()
         await page.getByRole('button', { name: 'Preview Atlas walkthrough' }).click()
         await page.getByText('The original walkthrough explains the launch checklist.', { exact: true }).waitFor()
@@ -210,7 +226,7 @@ test(
         await page.getByRole('button', { name: 'Add 1 link', exact: true }).click()
         await page.locator('.sky-link-picker').waitFor({ state: 'hidden' })
         await page.locator('.sky-import-links a').filter({ hasText: 'Atlas walkthrough' }).waitFor()
-        await page.getByRole('button', { name: 'Start', exact: true }).click()
+        await importVideo.click()
         await page.getByRole('button', { name: 'Looks right', exact: true }).waitFor()
         await page.reload()
         await page.locator('.sky-import-links a').filter({ hasText: 'Atlas walkthrough' }).waitFor()

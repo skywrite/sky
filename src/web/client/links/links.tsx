@@ -449,18 +449,36 @@ export function LinksInput({
   onChange,
   readOnly = false,
   file,
+  pickerOpen,
+  onPickerOpenChange,
+  hideAddButton = false,
 }: {
   values: string[]
   onChange?: (values: string[]) => void | Promise<void>
   readOnly?: boolean
   file?: string
+  /** Optional external control of the link picker dialog (e.g. triggered from a dialog footer). */
+  pickerOpen?: boolean
+  onPickerOpenChange?: (opened: boolean) => void
+  /** Hide the inline "+ Add link" button when an external trigger opens the picker. */
+  hideAddButton?: boolean
 }) {
-  const [opened, setOpened] = useState(false)
+  const [internalOpened, setInternalOpened] = useState(false)
+  const opened = pickerOpen ?? internalOpened
+  const setOpened = (next: boolean) => {
+    if (onPickerOpenChange) onPickerOpenChange(next)
+    else setInternalOpened(next)
+  }
   const [openId, setOpenId] = useState(0)
   const [items, setItems] = useState<Record<string, LinkItem>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const key = values.join('\n')
+  const prevOpened = useRef(false)
+  useEffect(() => {
+    if (opened && !prevOpened.current) setOpenId((n) => n + 1)
+    prevOpened.current = opened
+  }, [opened])
   useEffect(() => {
     if (!values.length) return
     let alive = true
@@ -526,7 +544,7 @@ export function LinksInput({
           </div>
         )
       })}
-      {!readOnly && onChange && (
+      {!readOnly && onChange && !hideAddButton && (
         <Button
           size="sm"
           variant="secondary"

@@ -3,7 +3,6 @@ import {
   ActionIcon,
   Autocomplete,
   Button,
-  Checkbox,
   Drawer,
   Modal,
   Popover,
@@ -56,7 +55,9 @@ import {
   shortDate,
   weekdayName,
 } from '#universal/dates/whenLabel/mod.ts'
+import { CATEGORY_CONFIDENCE_THRESHOLD } from '../../../service/handler/import/categoryThreshold.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
+import type { CategoryGuess } from '../../../service/handler/import/jobs.ts'
 import type { LocatedSourceFile, SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 import { dayFileHref, sizeLabel } from '../attachments/files.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
@@ -71,9 +72,14 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { LinksInput } from '../links/links.tsx'
 import { ActionItemEditor } from './ActionItemEditor.tsx'
+import { CategoryCard } from './CategoryCard.tsx'
 import { DocumentSummaryDialog } from './documentImport.tsx'
 import { SourceTrashNotice } from './SourceTrashNotice.tsx'
 import { SourceTrashOption } from './SourceTrashOption.tsx'
+import { subtitle } from './subtitle.ts'
+import { useScrollOverflow } from './useScrollOverflow.ts'
+import { WhenRow } from './WhenRow.tsx'
+import { isWhen, whenText } from './whenText.ts'
 
 /**
  * Meeting from a file. A transcript, a recording, a screenshot, a video's
@@ -108,6 +114,8 @@ export interface ImportJob {
     kinds: ImportKind[]
     summary: string
     detail: string | null
+    /** The first words of a transcript or a text */
+    opening?: string
     durationMinutes: number | null
     speakers: string[]
     refusal: string | null
@@ -115,6 +123,10 @@ export interface ImportJob {
     recordedAt?: string
   }
   listen: { kind: ImportKind; opening: string; guess: string; category?: 'Professional' | 'Personal' } | null
+  /** Which category sky thinks it is and how sure it is; null when it could not say */
+  categorySuggestion?: CategoryGuess | null
+  /** True while sky is still working that out */
+  categoryPending?: boolean
   calendar: {
     title: string
     start: string
@@ -168,6 +180,7 @@ export interface ImportJob {
 
 export interface ImportOptions {
   journalTypes: string[]
+  trashOriginals?: { configured: boolean; enabled: boolean }
 }
 
 interface PlanStep {
@@ -222,6 +235,7 @@ type ImportEvent = { seq: number } & (
   | { type: 'links'; links: string[]; error: string | null }
   | { type: 'source-trash'; sourceTrash: SourceTrashState }
   | { type: 'listen'; listen: NonNullable<ImportJob['listen']> }
+  | { type: 'category'; suggestion: CategoryGuess | null }
   | { type: 'opening'; file: string; opening: string }
   | { type: 'calendar'; calendar: NonNullable<ImportJob['calendar']> }
   | { type: 'plan'; steps: PlanStep[] }
@@ -423,6 +437,8 @@ export function useImportFeed(id: string | null): ImportFeed {
         setJob((prev) => (prev ? { ...prev, sourceTrash: event.sourceTrash } : prev))
       } else if (event.type === 'listen') {
         setJob((prev) => (prev ? { ...prev, listen: event.listen } : prev))
+      } else if (event.type === 'category') {
+        setJob((prev) => (prev ? { ...prev, categoryPending: false, categorySuggestion: event.suggestion } : prev))
       } else if (event.type === 'opening') {
         setJob((prev) => {
           if (!prev) return prev
@@ -447,6 +463,7 @@ export function useImportFeed(id: string | null): ImportFeed {
         'links',
         'source-trash',
         'listen',
+        'category',
         'opening',
         'calendar',
         'plan',
@@ -676,7 +693,7 @@ export function DropOverlay({ what = 'files' }: { what?: Dragged }) {
 }
 
 // -----------------------------------------------------------------------------
-// The confirm: upload, read-back, what and when, Start
+// The confirm: upload, read-back, what and when, Import
 // -----------------------------------------------------------------------------
 
 /** A calendar slot, or just the day chosen by dropping on the Meetings section. */
@@ -874,50 +891,6 @@ type Fields = {
   trashSourcePaths: Record<string, string>
 }
 
-function Pills<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-  inline = true,
-  disabled = false,
-}: {
-  label: string
-  options: { value: T; label: string }[]
-  value: T
-  onChange: (next: T) => void
-  inline?: boolean
-  disabled?: boolean
-}) {
-  const pills = (
-    <div className="sky-pills">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          className="sky-pill"
-          data-on={o.value === value}
-          disabled={disabled}
-          onClick={() => onChange(o.value)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-  return inline ? (
-    <div className="sky-choice-inline">
-      <span className="sky-choice-label">{label}</span>
-      {pills}
-    </div>
-  ) : (
-    <div className="sky-choice">
-      <span className="sky-choice-label">{label}</span>
-      {pills}
-    </div>
-  )
-}
-
 /** Under When: where the proposal came from and what wins, or that the person's own wins. */
 function whenNote(
   source: ImportJob['readback']['source'],
@@ -956,52 +929,80 @@ function whenNote(
   }
 }
 
-/** `2026-09-01 09:31` reads as `Today 9:31` on today, else the date and time. */
-function whenLabel(when: string, todayYmd: string | null): string {
-  const [ymd, hhmm] = when.split(' ')
-  const time = (hhmm ?? '').replace(/^0/, '')
-  if (ymd === todayYmd) return `Today ${time}`
-  return `${ymd} ${time}`
+/** A calendar page, beside the event an import belongs to. */
+function CalendarMark() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </svg>
+  )
 }
 
-function nextLine(kind: ImportKind, source: ImportJob['readback']['source'], count: number): string {
-  if (source === 'document')
-    return 'Sky will save your note and attachment, summarize the document, and add tags. You can keep working while it runs.'
-  if (source === 'imessage-audio')
-    return 'Sky transcribes the audio, checks unsure names with you, and saves one iMessage Audio conversation with short paragraphs.'
-  if (source === 'image') {
-    if (kind === 'note')
-      return `Sky saves your note and ${count > 1 ? 'images' : 'image'}, then reads the text, preserving its wording and structure. You can keep working while it reads.`
-    if (count > 1)
-      return `Sky reads all ${count} screenshots as one conversation, checks what it read with you, and files one message under the day.`
-    return 'Sky reads the conversation off the screenshot, checks what it read with you, and files it as a message under the day.'
-  }
-  if (kind === 'message' && (source === 'text' || source === 'selection')) {
-    return 'Sky reads the conversation out of the text, checks what it read with you, and files it as a message under the day.'
-  }
-  const heard =
-    source === 'audio' || source === 'video'
-      ? 'Sky transcribes it, checks unsure names with you'
-      : 'Sky cleans the transcript, checks unsure names with you'
-  switch (kind) {
-    case 'meeting':
-      return `${heard}, writes the meeting up, and files it under the day with its action items.`
-    case 'journal':
-      return `${heard}, then suggests journal types for you to choose. Each entry is named and saved with the original ${source === 'transcript' ? 'transcript' : 'recording'}.`
-    case 'note':
-      return `${heard}, and files it as a note under the day, transcript and all.`
-    case 'message':
-      return `${heard}, and files it as a message under the day.`
-    case 'event':
-      return `${heard}, and files it as an event under the day.`
-    case 'video':
-      if (source === 'video')
-        return 'Sky transcribes the audio and saves the original video with its summary and transcript.'
-      return `${heard}, writes the video up, and files it under the day with the transcript.`
-  }
+/** Two arrows: the other category is one press away. */
+function SwapMark() {
+  return (
+    <svg
+      className="sky-cat-swap"
+      width="11"
+      height="11"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8h16M16 4l4 4-4 4" />
+      <path d="M20 16H4M8 12l-4 4 4 4" />
+    </svg>
+  )
 }
 
-function ImportLinks({ job, onBusy }: { job: ImportJob; onBusy?: (busy: boolean) => void }) {
+function LinkMark() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 14a4 4 0 0 0 5.66 0l2.83-2.83a4 4 0 0 0-5.66-5.66L11 7.34" />
+      <path d="M14 10a4 4 0 0 0-5.66 0l-2.83 2.83a4 4 0 0 0 5.66 5.66L13 16.66" />
+    </svg>
+  )
+}
+
+function ImportLinks({
+  job,
+  onBusy,
+  compact = false,
+  pickerOpen,
+  onPickerOpenChange,
+}: {
+  job: ImportJob
+  onBusy?: (busy: boolean) => void
+  /** Chips and nothing else: whoever renders them has the button that opens the picker */
+  compact?: boolean
+  pickerOpen?: boolean
+  onPickerOpenChange?: (opened: boolean) => void
+}) {
   const [values, setValues] = useState(job.links ?? [])
   const [linkError, setLinkError] = useState(job.linkError)
   const key = (job.links ?? []).join('\n')
@@ -1020,10 +1021,21 @@ function ImportLinks({ job, onBusy }: { job: ImportJob; onBusy?: (busy: boolean)
       onBusy?.(false)
     }
   }
+  const classes = ['sky-import-links']
+  if (compact) classes.push('sky-import-links-compact')
+  // The picker lives in here, so with nothing to show the section hides rather than goes.
+  if (compact && values.length === 0 && !linkError) classes.push('sky-import-links-empty')
   return (
-    <section className="sky-import-links" aria-label="Import links">
-      <h3>Links</h3>
-      <LinksInput values={values} onChange={save} file={job.result?.file} />
+    <section className={classes.join(' ')} aria-label="Import links">
+      {!compact && <h3>Links</h3>}
+      <LinksInput
+        values={values}
+        onChange={save}
+        file={job.result?.file}
+        pickerOpen={pickerOpen}
+        onPickerOpenChange={onPickerOpenChange}
+        hideAddButton={compact}
+      />
       {linkError && (
         <p className="sky-rail-problem" role="alert">
           {linkError}{' '}
@@ -1074,6 +1086,7 @@ function AudioSpeaker({
 function ConfirmBody({
   pending,
   job,
+  options,
   todayYmd,
   onStart,
   onCancel,
@@ -1086,6 +1099,8 @@ function ConfirmBody({
   setAudioTo,
   destination,
   setDestination,
+  linking,
+  setLinking,
 }: {
   pending: Pending | null
   job: ImportJob | null
@@ -1102,6 +1117,9 @@ function ConfirmBody({
   setAudioTo: (to: string) => void
   destination: string | null
   setDestination: (path: string) => void
+  /** The link picker is open over this dialog */
+  linking: boolean
+  setLinking: (linking: boolean) => void
 }) {
   const feed = useImportFeed(job?.id ?? null)
   const live = feed.job ?? job
@@ -1116,30 +1134,32 @@ function ConfirmBody({
       (meeting?.day && live ? `${meeting.day} ${live.suggestedWhen.split(' ')[1]}` : live?.suggestedWhen))
   const dayStated = Boolean(meeting?.day || job?.fields?.dayStated)
   const [touched, setTouched] = useState(Boolean(job?.fields))
-  const categoryTouched = useRef(job?.fields?.categoryStated ?? Boolean(job?.fields?.category))
+  const [categoryStated, setCategoryStated] = useState(job?.fields?.categoryStated ?? Boolean(job?.fields?.category))
   const whenTouched = useRef(Boolean(job?.fields?.when))
   const trashTouched = useRef(job?.fields?.trashSource !== undefined)
-  const initialJobFiles = live ? (live.files ?? [live.file]) : []
-  const initialTrashDefault =
-    initialJobFiles.some((file) => Boolean(file.source)) &&
-    !initialJobFiles.some((file) => !file.source && Boolean(file.ambiguousSources?.length))
+  const [keepDuplicates, keepCopies] = useState(false)
+  // A start saves the answer about originals, so the feed's own copy is the newer one.
+  const preference = (feed.options ?? options)?.trashOriginals
   const [fields, setFields] = useState<Fields>({
     kind: meeting ? 'meeting' : (job?.fields?.kind ?? kinds[0] ?? 'meeting'),
     when: job?.fields?.when ?? proposedWhen ?? '',
-    category: job?.fields?.category ?? live?.listen?.category ?? 'Professional',
+    category: job?.fields?.category ?? 'Professional',
     fresh: false,
     summary:
       job?.fields?.summary ?? (documentSource ? documentTitle(job?.file.name ?? pending?.files[0]?.name ?? '') : ''),
     body: job?.fields?.body ?? '',
     tags: [...TagSet.fromString(job?.fields?.tags ?? '')],
     acceptAllReviews: job?.fields?.acceptAllReviews ?? pending?.reviewChoice?.current ?? false,
-    trashSource: job?.fields?.trashSource ?? initialTrashDefault,
+    trashSource: job?.fields?.trashSource ?? preference?.enabled ?? false,
     trashSourcePaths: job?.fields?.trashSourcePaths ?? {},
   })
   const [starting, setStarting] = useState(false)
   const [started, setStarted] = useState(false)
   const [linkBusy, setLinkBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [whenProblem, setWhenProblem] = useState<string | null>(null)
+  const whenInput = useRef<HTMLInputElement>(null)
+  const { box, more } = useScrollOverflow()
   const documentInput = documentSource || isAttachmentNote(live?.readback.source ?? '', fields.kind)
   const retryDocument = documentInput && Boolean(job?.fields)
   const [tagSearch, setTagSearch] = useState('')
@@ -1166,21 +1186,16 @@ function ConfirmBody({
 
   // The read-back lands once the upload finishes; sky's guess a little later. Neither overrides a hand.
   // Until a hand chooses, the kind is the guess, else the read-back's first: the kind set while the
-  // upload ran was only a placeholder.
-  useEffect(() => {
+  // upload ran was only a placeholder, so it is replaced before it can be seen.
+  useLayoutEffect(() => {
     if (!live) return
-    const liveFiles = live.files ?? [live.file]
-    const liveTrashDefault =
-      liveFiles.some((file) => Boolean(file.source)) &&
-      !liveFiles.some((file) => !file.source && Boolean(file.ambiguousSources?.length))
     setFields((f) => ({
       ...f,
       when: !whenTouched.current && (documentSource || !f.when.trim()) ? (proposedWhen ?? live.suggestedWhen) : f.when,
       kind: touched ? f.kind : meeting ? 'meeting' : (live.listen?.kind ?? live.readback.kinds[0] ?? f.kind),
-      category: categoryTouched.current ? f.category : (live.listen?.category ?? f.category),
-      trashSource: trashTouched.current ? f.trashSource : (live.fields?.trashSource ?? liveTrashDefault),
+      trashSource: trashTouched.current ? f.trashSource : (live.fields?.trashSource ?? preference?.enabled ?? false),
     }))
-  }, [live, touched, proposedWhen, meeting])
+  }, [live, touched, proposedWhen, meeting, preference])
 
   const uploading = pending && !pending.job && !pending.error
   const refusal = live?.readback.refusal ?? pending?.error ?? null
@@ -1253,25 +1268,33 @@ function ConfirmBody({
     }
   }
   const selection = source === 'selection'
-  const sourceWord =
-    source === 'video'
-      ? 'a video recording'
-      : source === 'audio'
-        ? 'a voice memo'
-        : source === 'text'
-          ? 'a text file'
-          : source === 'selection'
-            ? 'dropped text'
-            : source === 'image'
-              ? count > 1
-                ? `${count} screenshots`
-                : 'a screenshot'
-              : 'a transcript'
-  // The title says what this makes — "New meeting from a transcript" — and follows the choice below.
+  const adding = audioConversation && Boolean(appendTo)
+
+  // Sky's own answer stands until the person gives theirs. Unsure, it asks; a journal has no category.
+  const suggestion = live?.categorySuggestion
+  const category = categoryStated
+    ? fields.category
+    : (suggestion?.category ?? live?.listen?.category ?? fields.category)
+  const otherCategory = category === 'Professional' ? 'Personal' : 'Professional'
+  const hasCategory = Boolean(live) && !refusal && !retryDocument && !adding && fields.kind !== 'journal'
+  const unsure = hasCategory && suggestion && suggestion.confidence < CATEGORY_CONFIDENCE_THRESHOLD ? suggestion : null
+  const chooseCategory = (next: Fields['category']) => {
+    setCategoryStated(true)
+    setFields((f) => ({ ...f, category: next }))
+  }
+
+  const offerTrash = offerTrashSource && !alreadyTrashedSource
+  // Asked once: starting with the question on screen saves its answer for every import after.
+  const asksAboutOriginals = offerTrash && preference?.configured === false && ambiguousFiles.length === 0
+
+  const refuseWhen = () =>
+    setWhenProblem(`Enter a date and time, such as ${live?.suggestedWhen ?? `${todayYmd ?? '2026-01-27'} 09:30`}.`)
+
+  // The title says what this makes, and follows the choice below.
   const title = refusal
     ? `Sky cannot take ${selection ? 'this text' : count > 1 ? 'these files' : 'this file'}`
     : uploading
-      ? `New from ${selection ? 'dropped text' : count > 1 ? `${count} files` : 'a file'}`
+      ? `Import ${selection ? 'text' : count > 1 ? `${count} files` : 'file'}`
       : documentInput
         ? retryDocument
           ? 'Finish the note'
@@ -1279,15 +1302,33 @@ function ConfirmBody({
             ? 'Capture document'
             : 'Capture note'
         : audioConversation
-          ? appendTo
+          ? adding
             ? 'Add audio to conversation'
             : 'New iMessage Audio conversation'
-          : source === 'video' && fields.kind === 'video'
-            ? 'Import video'
-            : `New ${KIND_LABEL[fields.kind].toLowerCase()} from ${sourceWord}`
+          : `Import ${KIND_LABEL[fields.kind].toLowerCase()}`
+  const action = starting
+    ? 'Starting…'
+    : uploading
+      ? 'Import'
+      : documentInput
+        ? retryDocument
+          ? source === 'image'
+            ? 'Retry reading'
+            : 'Retry summary'
+          : 'Add to day'
+        : audioConversation
+          ? adding
+            ? 'Add to conversation'
+            : 'Import conversation'
+          : title
 
   const start = async () => {
     if (!live || starting || linkBusy) return
+    if (!documentInput && !adding && !isWhen(fields.when)) {
+      refuseWhen()
+      whenInput.current?.focus()
+      return
+    }
     setStarting(true)
     setError(null)
     try {
@@ -1301,7 +1342,7 @@ function ConfirmBody({
       if (audioConversation && count === 1 && !appendTo && !to.trim()) throw new Error('Enter who the message is to.')
       if (offerTrashSource && fields.trashSource) {
         if (ambiguousFiles.some((file) => !fields.trashSourcePaths[file.name])) {
-          throw new Error('Choose which original copy to move to Trash.')
+          throw new Error('Choose which original copy to move to Trash, or keep all copies.')
         }
       }
       const calendarDurationMinutes =
@@ -1320,8 +1361,8 @@ function ConfirmBody({
         whenStated,
         dayStated,
         ...(calendarDurationMinutes !== undefined ? { calendarDurationMinutes } : {}),
-        category: fields.category,
-        categoryStated: categoryTouched.current,
+        category,
+        categoryStated,
         fresh: fields.fresh,
         ...(offerTrashSource
           ? {
@@ -1329,6 +1370,7 @@ function ConfirmBody({
               ...(fields.trashSource && Object.keys(fields.trashSourcePaths).length > 0
                 ? { trashSourcePaths: fields.trashSourcePaths }
                 : {}),
+              ...(asksAboutOriginals ? { rememberTrashSource: true } : {}),
             }
           : {}),
         ...(fields.kind === 'video' ? { acceptAllReviews: fields.acceptAllReviews } : {}),
@@ -1366,10 +1408,15 @@ function ConfirmBody({
     files.length > 0 ? files.reduce((total, file) => total + file.size, 0) : new Blob([pending?.text ?? '']).size
   // A video is not a meeting: a transcript filed as one has no calendar event to match.
   const calendar = meeting || fields.kind === 'video' ? null : live?.calendar
+  // A text staged before openings were read back has its first words as the detail.
+  const opening = live?.listen?.opening ?? live?.readback.opening ?? (selection ? live?.readback.detail : null)
+  const listening = source === 'audio' && !live?.listen && Boolean(live?.categoryPending)
+  const speakerList = live?.readback.speakers ?? []
+  const Title = phone ? Drawer.Title : Modal.Title
 
   if (documentInput && started && job)
     return (
-      <div className={`sky-confirm${phone ? ' sky-sheet' : ''}`}>
+      <div className={`sky-confirm sky-confirm-padded${phone ? ' sky-sheet' : ''}`}>
         {phone && <div className="sky-sheet-handle" />}
         <DocumentSummaryDialog
           job={live?.state === 'new' ? job : (live ?? job)}
@@ -1383,370 +1430,465 @@ function ConfirmBody({
   return (
     <div className={`sky-confirm${phone ? ' sky-sheet' : ''}`}>
       {phone && <div className="sky-sheet-handle" />}
-      <div className="sky-confirm-title">{title}</div>
-      <div className="sky-confirm-file">
-        {selection ? 'Dropped text' : count > 1 ? `${count} files` : files[0]?.name} · {sizeLabel(size)}
+      <div className="sky-confirm-head">
+        <div className="sky-confirm-head-row">
+          <div className="sky-confirm-head-text">
+            <div className="sky-confirm-title-row">
+              <Title className="sky-confirm-title" tabIndex={-1} data-autofocus="">
+                {title}
+              </Title>
+              {hasCategory &&
+                !unsure &&
+                (live?.categoryPending && !categoryStated ? (
+                  <span className="sky-confirm-checking" role="status">
+                    <span className="sky-confirm-pulse" aria-hidden="true" />
+                    Categorizing…
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="sky-cat-badge"
+                    title={`Switch to ${otherCategory}`}
+                    disabled={starting}
+                    onClick={() => chooseCategory(otherCategory)}
+                  >
+                    {category}
+                    <SwapMark />
+                  </button>
+                ))}
+            </div>
+            <div className="sky-confirm-file">
+              {subtitle({
+                names: files.map((file) => file.name),
+                bytes: size,
+                selection,
+                summary: live?.readback.summary ?? '',
+              })}
+            </div>
+          </div>
+          <ActionIcon size="lg" className="sky-confirm-close" aria-label="Close" onClick={onCancel}>
+            <span aria-hidden="true">×</span>
+          </ActionIcon>
+        </div>
       </div>
-      {count > 1 && !audioConversation && (
-        <ul className="sky-confirm-files" aria-label="Images">
-          {files.map((file, index) => (
-            <li key={live ? file.name : index}>
-              <span>{file.name}</span>
-              <span>{sizeLabel(file.size)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {uploading && <div className="sky-confirm-read">Uploading · {Math.round((pending?.fraction ?? 0) * 100)}%</div>}
-      {refusal && <div className="sky-confirm-read">{refusal}</div>}
-      {live && !refusal && (
-        <>
-          <div className="sky-confirm-read">{live.readback.summary}</div>
-          {live.readback.detail &&
-            (selection ? (
-              <div className="sky-confirm-opening">Starts: “{live.readback.detail}”</div>
-            ) : (
-              <div className="sky-lead">{live.readback.detail}</div>
-            ))}
-          {source === 'audio' && !live.listen && (
-            <div className="sky-confirm-guess">Listening to the first minute…</div>
+      <div
+        className="sky-confirm-scroll"
+        ref={box}
+        // An answer given here may be the one the last try was refused for.
+        onChange={() => setError(null)}
+        onClick={(event) => {
+          if ((event.target as Element).closest('button, [role="option"]')) setError(null)
+        }}
+      >
+        <div className="sky-confirm-content">
+          {uploading && (
+            <div className="sky-confirm-read">Uploading · {Math.round((pending?.fraction ?? 0) * 100)}%</div>
           )}
-          {live.listen && (
+          {refusal && <div className="sky-confirm-read">{refusal}</div>}
+          {count > 1 && !audioConversation && (
+            <ul className="sky-confirm-files" aria-label={source === 'image' ? 'Images' : 'Files'}>
+              {files.map((file, index) => (
+                <li key={live ? file.name : index}>
+                  <span>{file.name}</span>
+                  <span>{sizeLabel(file.size)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {live && !refusal && (
             <>
-              <div className="sky-confirm-opening">Starts: “{live.listen.opening}”</div>
-              <div className="sky-confirm-guess">{live.listen.guess}</div>
-            </>
-          )}
-          {audioConversation && (
-            <div className="sky-audio-destination">
-              {conversationLoading && <div className="sky-confirm-guess">Loading conversations…</div>}
-              {conversationError && (
-                <div role="alert">
-                  {conversationError}{' '}
-                  <Button size="compact-sm" onClick={() => setConversationReload((n) => n + 1)}>
-                    Retry
-                  </Button>
-                </div>
-              )}
-              {(conversations.length > 0 || appendTo) && (
-                <Select
-                  label="Conversation"
-                  aria-label="Conversation destination"
-                  value={appendTo || 'new'}
-                  disabled={starting}
-                  allowDeselect={false}
-                  data={[
-                    { value: 'new', label: 'Create a new conversation' },
-                    ...conversations.map((conversation) => ({
-                      value: conversation.path,
-                      label: `Add to ${conversation.when.slice(11)} · ${conversation.participants.join(', ')} — ${conversation.title}`,
-                    })),
-                    ...(appendTo && !selectedConversation
-                      ? [
-                          {
-                            value: appendTo,
-                            label: conversationLoading
-                              ? 'Loading selected conversation…'
-                              : 'Selected conversation is unavailable',
-                          },
-                        ]
-                      : []),
-                  ]}
-                  onChange={(value) => setDestination(value === 'new' ? '' : (value ?? ''))}
-                />
-              )}
-              {selectedConversation && (
-                <div className="sky-audio-context">
-                  <a href={fileHref(selectedConversation.path)} target="_blank" rel="noreferrer">
-                    {selectedConversation.title}
-                  </a>
-                  <div className="sky-confirm-guess">
-                    {selectedConversation.when} · {selectedConversation.participants.join(', ')}
-                  </div>
-                  {selectedConversation.preview && (
-                    <RenderedHtml className="sky-audio-preview" html={conversationPreview} />
+              {(opening || listening) && (
+                <div className="sky-confirm-preview">
+                  {opening ? <div className="sky-confirm-opening">“{opening}”</div> : 'Listening to the first minute…'}
+                  {live.listen?.guess && <div className="sky-confirm-preview-meta">{live.listen.guess}</div>}
+                  {speakerList.length > 0 && (
+                    <div className="sky-confirm-preview-meta">
+                      {speakerList.length > 1 ? 'Speakers' : 'Speaker'}: {speakerList.join(', ')}
+                    </div>
                   )}
                 </div>
               )}
-            </div>
-          )}
-          {audioConversation && (
-            <ol className="sky-confirm-files sky-audio-files" aria-label="Audio messages">
-              {files.map((file, index) => (
-                <li key={file.name}>
-                  {count > 1 && (
-                    <div className="sky-audio-file">
-                      <span>{file.name}</span>
-                      <div className="sky-audio-turn-actions">
-                        <Button
-                          size="compact-sm"
-                          aria-label={`Move ${file.name} up`}
-                          disabled={index === 0 || starting}
-                          onClick={() => moveTurn(index, -1)}
-                        >
-                          ↑
+              {audioConversation &&
+                (conversationLoading || conversationError || conversations.length > 0 || appendTo) && (
+                  <div>
+                    {conversationLoading && <div className="sky-confirm-guess">Loading conversations…</div>}
+                    {conversationError && (
+                      <div role="alert">
+                        {conversationError}{' '}
+                        <Button size="compact-sm" onClick={() => setConversationReload((n) => n + 1)}>
+                          Retry
                         </Button>
-                        <Button
-                          size="compact-sm"
-                          aria-label={`Move ${file.name} down`}
-                          disabled={index === count - 1 || starting}
-                          onClick={() => moveTurn(index, 1)}
-                        >
-                          ↓
-                        </Button>
+                      </div>
+                    )}
+                    {(conversations.length > 0 || appendTo) && (
+                      <Select
+                        label="Conversation"
+                        aria-label="Conversation destination"
+                        value={appendTo || 'new'}
+                        disabled={starting}
+                        allowDeselect={false}
+                        data={[
+                          { value: 'new', label: 'Create a new conversation' },
+                          ...conversations.map((conversation) => ({
+                            value: conversation.path,
+                            label: `Add to ${conversation.when.slice(11)} · ${conversation.participants.join(', ')} — ${conversation.title}`,
+                          })),
+                          ...(appendTo && !selectedConversation
+                            ? [
+                                {
+                                  value: appendTo,
+                                  label: conversationLoading
+                                    ? 'Loading selected conversation…'
+                                    : 'Selected conversation is unavailable',
+                                },
+                              ]
+                            : []),
+                        ]}
+                        onChange={(value) => setDestination(value === 'new' ? '' : (value ?? ''))}
+                      />
+                    )}
+                    {selectedConversation && (
+                      <div className="sky-audio-context">
+                        <a href={fileHref(selectedConversation.path)} target="_blank" rel="noreferrer">
+                          {selectedConversation.title}
+                        </a>
+                        <div className="sky-confirm-guess">
+                          {selectedConversation.when} · {selectedConversation.participants.join(', ')}
+                        </div>
+                        {selectedConversation.preview && (
+                          <RenderedHtml className="sky-audio-preview" html={conversationPreview} />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              {audioConversation && (
+                <>
+                  {count > 1 && <div className="sky-lead">{live.readback.detail}</div>}
+                  <ol className="sky-confirm-files sky-audio-files" aria-label="Audio messages">
+                    {files.map((file, index) => (
+                      <li key={file.name}>
+                        {count > 1 && (
+                          <div className="sky-audio-file">
+                            <span>{file.name}</span>
+                            <div className="sky-audio-turn-actions">
+                              <Button
+                                size="compact-sm"
+                                aria-label={`Move ${file.name} up`}
+                                disabled={index === 0 || starting}
+                                onClick={() => moveTurn(index, -1)}
+                              >
+                                ↑
+                              </Button>
+                              <Button
+                                size="compact-sm"
+                                aria-label={`Move ${file.name} down`}
+                                disabled={index === count - 1 || starting}
+                                onClick={() => moveTurn(index, 1)}
+                              >
+                                ↓
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                        {'opening' in file && file.opening && (
+                          <div className="sky-confirm-opening sky-audio-opening">Starts: “{file.opening}”</div>
+                        )}
+                        <AudioSpeaker
+                          file={file.name}
+                          value={speakers[file.name] ?? ''}
+                          names={speakerChoices}
+                          disabled={starting}
+                          onChange={(name) => setAudioSpeakers({ ...speakers, [file.name]: name })}
+                        />
+                        {count === 1 && !appendTo && (
+                          <AudioSpeaker
+                            file={file.name}
+                            label="To"
+                            ariaLabel="Who is it to?"
+                            value={to}
+                            names={Object.values(speakers)}
+                            disabled={starting}
+                            onChange={setAudioTo}
+                          />
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+              {kinds.length > 1 && (
+                <div className="sky-kind-row" role="group" aria-label="What is it?">
+                  {kinds.map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className="sky-kind-pill"
+                      data-on={kind === fields.kind}
+                      aria-pressed={kind === fields.kind}
+                      disabled={starting || retryDocument}
+                      onClick={() => changeKind(kind)}
+                    >
+                      {source === 'image' && kind === 'note' ? 'Notes' : KIND_LABEL[kind]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {meeting?.when && (
+                <div className="sky-cal-bar">
+                  <CalendarMark />
+                  <span>For “{meeting.title || '(untitled)'}” on your calendar</span>
+                </div>
+              )}
+              {calendar && (
+                <div className="sky-cal-bar">
+                  <CalendarMark />
+                  <span>
+                    {calendar.relation === 'matches' ? 'Matches' : 'Just after'} “{calendar.title}” on your calendar
+                    {calendar.relation === 'just-after'
+                      ? `, ${calendar.start.replace(/^0/, '')}${calendar.end ? ` – ${calendar.end.replace(/^0/, '')}` : ''}`
+                      : ''}
+                    {calendar.who.length > 0 ? ` · ${calendar.who.join(', ')}` : ''}
+                  </span>
+                </div>
+              )}
+              {unsure && (
+                <CategoryCard
+                  guess={unsure}
+                  picked={categoryStated ? category : null}
+                  disabled={starting}
+                  onPick={chooseCategory}
+                />
+              )}
+              {offerTrash && (
+                <SourceTrashOption
+                  files={liveFiles}
+                  copiesAttachment={copiesAttachment}
+                  // Unknown until the import is read back: asking someone who has answered already is the worse mistake.
+                  configured={preference?.configured ?? true}
+                  keepDuplicates={keepDuplicates}
+                  onKeepDuplicates={() => {
+                    trashTouched.current = true
+                    keepCopies(true)
+                    setFields((f) => ({ ...f, trashSource: false, trashSourcePaths: {} }))
+                  }}
+                  checked={fields.trashSource}
+                  disabled={starting || retryDocument}
+                  selectedPaths={fields.trashSourcePaths}
+                  onCheckedChange={(checked) => {
+                    trashTouched.current = true
+                    setFields((f) => ({ ...f, trashSource: checked }))
+                  }}
+                  onSelectPath={(fileName, chosenPath) => {
+                    trashTouched.current = true
+                    keepCopies(false)
+                    setFields((f) => ({
+                      ...f,
+                      trashSource: true,
+                      trashSourcePaths: { ...f.trashSourcePaths, [fileName]: chosenPath },
+                    }))
+                  }}
+                />
+              )}
+              {documentInput ? (
+                <div className="sky-document-capture">
+                  <TextInput
+                    label="Title"
+                    description="Name the document, or describe what you did."
+                    value={fields.summary}
+                    disabled={retryDocument}
+                    onChange={(event) => {
+                      const summary = event.currentTarget.value
+                      setFields((f) => ({ ...f, summary }))
+                    }}
+                  />
+                  <div className="sky-document-when">
+                    <TextInput
+                      label="Day"
+                      type="date"
+                      value={fields.when.slice(0, 10)}
+                      disabled={retryDocument}
+                      onChange={(event) => {
+                        whenTouched.current = true
+                        const day = event.currentTarget.value
+                        setFields((f) => ({ ...f, when: `${day} ${f.when.slice(11)}` }))
+                      }}
+                    />
+                    <TextInput
+                      label="When"
+                      inputWrapperOrder={['label', 'input', 'description', 'error']}
+                      placeholder="15:30 - 16:30"
+                      value={fields.when.slice(11)}
+                      disabled={retryDocument}
+                      description={
+                        workDuration ??
+                        'Current time by default. Add an end time to record a session; extended hours such as 25:30 work too.'
+                      }
+                      onChange={(event) => {
+                        whenTouched.current = true
+                        const time = event.currentTarget.value
+                        setFields((f) => ({ ...f, when: `${f.when.slice(0, 10)} ${time}` }))
+                      }}
+                    />
+                  </div>
+                  <Textarea
+                    size="sm"
+                    label="Additional notes"
+                    description="Optional"
+                    autosize
+                    minRows={2}
+                    value={fields.body}
+                    disabled={retryDocument}
+                    onChange={(event) => {
+                      const body = event.currentTarget.value
+                      setFields((f) => ({ ...f, body }))
+                    }}
+                  />
+                  <TagsInput
+                    label="Tags"
+                    description="Optional · Choose existing tags, type new ones, or drop tags here."
+                    placeholder="Add tags"
+                    value={fields.tags}
+                    searchValue={tagSearch}
+                    onSearchChange={setTagSearch}
+                    data={[...new Set(tagOptions.map((tag) => tag.value))]}
+                    splitChars={[',', ';']}
+                    disabled={starting || retryDocument}
+                    onChange={(tags) => setFields((f) => ({ ...f, tags }))}
+                    onDrop={(event) => {
+                      if (starting || retryDocument || event.dataTransfer.files.length) return
+                      const text = event.dataTransfer.getData('text/plain')
+                      if (!text || event.dataTransfer.types.includes('text/uri-list')) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setFields((f) => ({
+                        ...f,
+                        tags: [
+                          ...TagSet.fromArray([...f.tags, ...tagSearch.split(/[;,\r\n]+/), ...text.split(/[;,\r\n]+/)]),
+                        ],
+                      }))
+                      setTagSearch('')
+                    }}
+                  />
+                </div>
+              ) : adding ? null : (
+                <div className="sky-prop-sheet">
+                  <WhenRow
+                    value={fields.when}
+                    todayYmd={todayYmd}
+                    note={
+                      fields.kind === 'meeting' &&
+                      dayStated &&
+                      !whenStated &&
+                      fields.when.split(' ')[1] === live.suggestedWhen.split(' ')[1]
+                        ? 'Day chosen here; a meeting time stated in the file wins over the suggested time.'
+                        : whenNote(
+                            source,
+                            !whenStated && fields.when === live.suggestedWhen,
+                            whenText(live.suggestedWhen, todayYmd),
+                            count,
+                            Boolean(live.readback.recordedAt),
+                          )
+                    }
+                    problem={whenProblem}
+                    disabled={starting}
+                    input={whenInput}
+                    onChange={(when) => {
+                      whenTouched.current = true
+                      setWhenProblem(null)
+                      setFields((f) => ({ ...f, when }))
+                    }}
+                    onInvalid={refuseWhen}
+                  />
+                  {fields.kind === 'video' && (
+                    <div className="sky-prop-row">
+                      <div className="sky-prop-meta">
+                        <div className="sky-prop-name">Review</div>
+                        <div className="sky-prop-sub">
+                          {fields.acceptAllReviews
+                            ? 'Accepts names & write-up automatically'
+                            : 'Checks unsure names with you'}
+                        </div>
+                      </div>
+                      <div className="sky-prop-seg" role="group" aria-label="Review">
+                        {[false, true].map((accepted) => (
+                          <button
+                            key={String(accepted)}
+                            type="button"
+                            className="sky-prop-seg-btn"
+                            data-on={fields.acceptAllReviews === accepted}
+                            aria-pressed={fields.acceptAllReviews === accepted}
+                            disabled={starting}
+                            onClick={() => {
+                              if (pending?.reviewChoice) pending.reviewChoice.current = accepted
+                              setFields((f) => ({ ...f, acceptAllReviews: accepted }))
+                            }}
+                          >
+                            {accepted ? 'Auto-file' : 'Ask me'}
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
-                  {'opening' in file && file.opening && (
-                    <div className="sky-confirm-opening sky-audio-opening">Starts: “{file.opening}”</div>
-                  )}
-                  <AudioSpeaker
-                    file={file.name}
-                    value={speakers[file.name] ?? ''}
-                    names={speakerChoices}
-                    disabled={starting}
-                    onChange={(name) => setAudioSpeakers({ ...speakers, [file.name]: name })}
-                  />
-                  {count === 1 && !appendTo && (
-                    <AudioSpeaker
-                      file={file.name}
-                      label="To"
-                      ariaLabel="Who is it to?"
-                      value={to}
-                      names={Object.values(speakers)}
-                      disabled={starting}
-                      onChange={setAudioTo}
-                    />
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-          {source === 'image' && (
-            <Pills
-              label="What is it?"
-              inline={false}
-              options={kinds.map((kind) => ({ value: kind, label: kind === 'note' ? 'Notes' : KIND_LABEL[kind] }))}
-              value={fields.kind}
-              onChange={changeKind}
-              disabled={starting || retryDocument}
-            />
-          )}
-          {documentInput ? (
-            <div className="sky-document-capture">
-              <TextInput
-                label="Title"
-                description="Name the document, or describe what you did."
-                value={fields.summary}
-                disabled={retryDocument}
-                onChange={(event) => {
-                  const summary = event.currentTarget.value
-                  setFields((f) => ({ ...f, summary }))
-                }}
-              />
-              <div className="sky-document-when">
-                <TextInput
-                  label="Day"
-                  type="date"
-                  value={fields.when.slice(0, 10)}
-                  disabled={retryDocument}
-                  onChange={(event) => {
-                    whenTouched.current = true
-                    const day = event.currentTarget.value
-                    setFields((f) => ({ ...f, when: `${day} ${f.when.slice(11)}` }))
-                  }}
-                />
-                <TextInput
-                  label="When"
-                  inputWrapperOrder={['label', 'input', 'description', 'error']}
-                  placeholder="15:30 - 16:30"
-                  value={fields.when.slice(11)}
-                  disabled={retryDocument}
-                  description={
-                    workDuration ??
-                    'Current time by default. Add an end time to record a session; extended hours such as 25:30 work too.'
-                  }
-                  onChange={(event) => {
-                    whenTouched.current = true
-                    const time = event.currentTarget.value
-                    setFields((f) => ({ ...f, when: `${f.when.slice(0, 10)} ${time}` }))
-                  }}
-                />
-              </div>
-              <Textarea
-                label="Additional notes"
-                description="Optional"
-                autosize
-                minRows={2}
-                value={fields.body}
-                disabled={retryDocument}
-                onChange={(event) => {
-                  const body = event.currentTarget.value
-                  setFields((f) => ({ ...f, body }))
-                }}
-              />
-              <TagsInput
-                label="Tags"
-                description="Optional · Choose existing tags, type new ones, or drop tags here."
-                placeholder="Add tags"
-                value={fields.tags}
-                searchValue={tagSearch}
-                onSearchChange={setTagSearch}
-                data={[...new Set(tagOptions.map((tag) => tag.value))]}
-                splitChars={[',', ';']}
-                disabled={starting || retryDocument}
-                onChange={(tags) => setFields((f) => ({ ...f, tags }))}
-                onDrop={(event) => {
-                  if (starting || retryDocument || event.dataTransfer.files.length) return
-                  const text = event.dataTransfer.getData('text/plain')
-                  if (!text || event.dataTransfer.types.includes('text/uri-list')) return
-                  event.preventDefault()
-                  event.stopPropagation()
-                  setFields((f) => ({
-                    ...f,
-                    tags: [
-                      ...TagSet.fromArray([...f.tags, ...tagSearch.split(/[;,\r\n]+/), ...text.split(/[;,\r\n]+/)]),
-                    ],
-                  }))
-                  setTagSearch('')
-                }}
-              />
-            </div>
-          ) : appendTo && audioConversation ? null : (
-            <>
-              {source !== 'image' && (
-                <Pills
-                  label={kinds.length > 1 ? 'What is it?' : 'This becomes'}
-                  inline={false}
-                  options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
-                  value={fields.kind}
-                  onChange={changeKind}
-                />
+                </div>
               )}
-              <div className="sky-choice-inline">
-                <span className="sky-choice-label">When</span>
-                <input
-                  className="sky-when-input"
-                  value={fields.when}
-                  aria-label="When"
-                  onChange={(e) => setFields((f) => ({ ...f, when: e.target.value }))}
-                />
-                <span className="sky-when-note">
-                  {fields.kind === 'meeting' &&
-                  dayStated &&
-                  !whenStated &&
-                  fields.when.split(' ')[1] === live.suggestedWhen.split(' ')[1]
-                    ? 'Day chosen here; a meeting time stated in the file wins over the suggested time.'
-                    : whenNote(
-                        source,
-                        !whenStated && fields.when === live.suggestedWhen,
-                        whenLabel(live.suggestedWhen, todayYmd),
-                        count,
-                        Boolean(live.readback.recordedAt),
-                      )}
-                </span>
-              </div>
+              {live.resume && !documentInput && (
+                <div className="sky-confirm-resume">
+                  {fields.fresh
+                    ? `Starts over. The run from ${whenText(live.resume.started, todayYmd)} is forgotten.`
+                    : `Picks up where the run from ${whenText(live.resume.started, todayYmd)} stopped, at ${live.resume.step}.`}{' '}
+                  <button
+                    type="button"
+                    className="sky-confirm-link"
+                    onClick={() => setFields((f) => ({ ...f, fresh: !f.fresh }))}
+                  >
+                    {fields.fresh ? 'Pick up instead' : 'Start over'}
+                  </button>
+                </div>
+              )}
             </>
           )}
-          {meeting?.when && <div className="sky-when-cal">For “{meeting.title || '(untitled)'}” on your calendar</div>}
-          {fields.kind === 'video' && (
-            <Checkbox
-              label="Accept all reviews for the selected videos"
-              description="Apply suggested name and term corrections and accept the generated write-ups."
-              checked={fields.acceptAllReviews}
-              onChange={(event) => {
-                const accepted = event.currentTarget.checked
-                if (pending?.reviewChoice) pending.reviewChoice.current = accepted
-                setFields((current) => ({ ...current, acceptAllReviews: accepted }))
-              }}
-            />
-          )}
-          {calendar && (
-            <div className="sky-when-cal">
-              {calendar.relation === 'matches' ? 'Matches' : 'Just after'} “{calendar.title}” on your calendar
-              {calendar.relation === 'just-after'
-                ? `, ${calendar.start.replace(/^0/, '')}${calendar.end ? ` – ${calendar.end.replace(/^0/, '')}` : ''}`
-                : ''}
-              {calendar.who.length > 0 ? ` · ${calendar.who.join(', ')}` : ''}
-            </div>
-          )}
-          {retryDocument || (audioConversation && appendTo) || fields.kind === 'journal' ? null : (
-            <Pills
-              label="Category"
-              options={[
-                { value: 'Professional', label: 'Professional' },
-                { value: 'Personal', label: 'Personal' },
-              ]}
-              value={fields.category}
-              onChange={(category) => {
-                categoryTouched.current = true
-                setFields((f) => ({ ...f, category }))
-              }}
-            />
-          )}
-          {offerTrashSource && !alreadyTrashedSource && (
-            <SourceTrashOption
-              files={liveFiles}
-              copiesAttachment={copiesAttachment}
-              checked={fields.trashSource}
-              disabled={starting || retryDocument}
-              selectedPaths={fields.trashSourcePaths}
-              onCheckedChange={(checked) => {
-                trashTouched.current = true
-                setFields((f) => ({ ...f, trashSource: checked }))
-              }}
-              onSelectPath={(fileName, chosenPath) =>
-                setFields((f) => ({
-                  ...f,
-                  trashSourcePaths: { ...f.trashSourcePaths, [fileName]: chosenPath },
-                }))
-              }
-            />
-          )}
-          <ImportLinks job={live} onBusy={setLinkBusy} />
-          <div className="sky-confirm-next">
-            {audioConversation && appendTo
-              ? 'Sky transcribes the new clips, checks unsure names with you, and adds the messages at the end of this conversation.'
-              : nextLine(fields.kind, source, count)}
-          </div>
-          {live.resume && !documentInput && (
-            <div className="sky-confirm-resume">
-              {fields.fresh
-                ? `Starts over. The run from ${whenLabel(live.resume.started, todayYmd)} is forgotten.`
-                : `Picks up where the run from ${whenLabel(live.resume.started, todayYmd)} stopped, at ${live.resume.step}.`}{' '}
-              <button
-                type="button"
-                className="sky-confirm-link"
-                onClick={() => setFields((f) => ({ ...f, fresh: !f.fresh }))}
-              >
-                {fields.fresh ? 'Pick up instead' : 'Start over'}
-              </button>
-            </div>
-          )}
-        </>
-      )}
-      {error && <div className="sky-confirm-read">{error}</div>}
-      <div className="sky-dialog-actions">
-        <Button onClick={onCancel}>{refusal ? 'Remove' : 'Cancel'}</Button>
-        {!refusal && (
-          <Button
-            variant="primary"
-            onClick={() => void start()}
-            disabled={!live || starting || linkBusy || Boolean(audioConversation && appendTo && !selectedConversation)}
-          >
-            {starting
-              ? 'Starting…'
-              : audioConversation && appendTo
-                ? 'Add to conversation'
-                : documentInput
-                  ? retryDocument
-                    ? source === 'image'
-                      ? 'Retry reading'
-                      : 'Retry summary'
-                    : 'Add to day'
-                  : 'Start'}
-          </Button>
+        </div>
+      </div>
+      <div className="sky-confirm-footer" data-overflow={more}>
+        {live && !refusal && (
+          <ImportLinks job={live} onBusy={setLinkBusy} compact pickerOpen={linking} onPickerOpenChange={setLinking} />
         )}
+        {error && (
+          <div className="sky-confirm-error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="sky-confirm-footer-row">
+          {live && !refusal && (
+            <button
+              type="button"
+              className="sky-confirm-link-btn"
+              disabled={starting || linkBusy}
+              onClick={() => setLinking(true)}
+            >
+              <LinkMark />+ Add link
+            </button>
+          )}
+          <div className="sky-confirm-footer-actions">
+            <Button onClick={onCancel}>{refusal ? 'Remove' : 'Cancel'}</Button>
+            {!refusal && (
+              <Button
+                variant="primary"
+                onClick={() => void start()}
+                disabled={
+                  !live ||
+                  starting ||
+                  linkBusy ||
+                  Boolean(unsure && !categoryStated) ||
+                  (adding && !selectedConversation)
+                }
+              >
+                {action}
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   )
@@ -1768,21 +1910,14 @@ export function ImportDialog({
 }) {
   const phone = useMediaQuery('(max-width: 900px)') ?? false
   const job = again ?? pending?.job ?? null
-  const options = pending?.options ?? null
-  const [againOptions, setAgainOptions] = useState<ImportOptions | null>(null)
   const importKey = pending?.key ?? again?.id ?? 'none'
   // Keep order and identities when switching between the desktop dialog and phone sheet.
   const [turnOrder, setTurnOrder] = useState<{ key: string; files: string[] } | null>(null)
   const [speakerNames, setSpeakerNames] = useState<{ key: string; names: Record<string, string> } | null>(null)
   const [audioTo, setAudioToState] = useState<{ key: string; to: string } | null>(null)
   const [audioDestination, setAudioDestination] = useState<{ key: string; path: string } | null>(null)
-  useEffect(() => {
-    if (!again) return
-    fetch(`/import/${again.id}`)
-      .then((r) => r.json())
-      .then((b) => setAgainOptions((b as { options: ImportOptions }).options))
-      .catch(() => {})
-  }, [again])
+  const [linkingKey, setLinkingKey] = useState<string | null>(null)
+  const linking = linkingKey === importKey
   const opened = pending !== null || again !== null
   useDialogTitle(opened ? `sky · Import ${job?.title ?? pending?.files[0]?.name ?? 'file'}` : null)
 
@@ -1797,7 +1932,7 @@ export function ImportDialog({
       <ConfirmBody
         pending={pending}
         job={job}
-        options={options ?? againOptions}
+        options={pending?.options ?? null}
         todayYmd={todayYmd}
         onStart={onStarted}
         onCancel={cancel}
@@ -1810,19 +1945,30 @@ export function ImportDialog({
         setAudioTo={(to) => setAudioToState({ key: importKey, to })}
         destination={audioDestination?.key === importKey ? audioDestination.path : null}
         setDestination={(path) => setAudioDestination({ key: importKey, path })}
+        linking={linking}
+        setLinking={(next) => setLinkingKey(next ? importKey : null)}
       />
     </Fragment>
   )
+  const chrome = {
+    opened,
+    onClose: cancel,
+    padding: 0,
+    withCloseButton: false,
+    // Escape in the link picker closes the picker. Every open dialog hears it, and this one would drop the import.
+    closeOnEscape: !linking,
+    classNames: { content: 'sky-import-dialog', body: 'sky-import-dialog-body' },
+  }
 
   if (phone) {
     return (
-      <Drawer opened={opened} onClose={cancel} position="bottom" size="auto" withCloseButton={false}>
+      <Drawer {...chrome} position="bottom" size="auto">
         {body}
       </Drawer>
     )
   }
   return (
-    <Modal opened={opened} onClose={cancel} centered size={560} withCloseButton={false}>
+    <Modal {...chrome} centered size={540}>
       {body}
     </Modal>
   )

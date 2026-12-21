@@ -90,8 +90,8 @@
 .sky-document-capture {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  margin: 20px 0;
+  gap: 14px;
+  margin: 0;
 }
 
 .sky-document-when {
@@ -154,15 +154,711 @@
   line-height: 1.5;
 }
 
+/* The import dialog: its title and its buttons stay put, and what is between them scrolls */
+.sky-import-dialog,
+.sky-import-dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* As tall as the frame around it allows. A height in `dvh` runs off the screen when Large text zooms the page. */
+.sky-import-dialog {
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.sky-dialog-sheet .sky-import-dialog {
+  max-height: 92%;
+}
+
+.sky-import-dialog button:disabled {
+  cursor: default;
+}
+
+.sky-import-dialog-body {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.sky-import-dialog .sky-confirm {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+
+/* What takes over once a note is captured has no head or foot of its own */
+.sky-import-dialog .sky-confirm-padded {
+  padding: var(--sky-dialog-padding);
+  gap: var(--sky-dialog-gap);
+  overflow-y: auto;
+}
+
+.sky-confirm-head {
+  padding: 28px var(--sky-dialog-padding) 12px;
+  flex-shrink: 0;
+}
+
+/* The title takes the first focus, so a screen reader starts there and no control looks pressed */
+.sky-confirm-head .sky-confirm-title:focus {
+  outline: none;
+}
+
+.sky-confirm-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.sky-confirm-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.sky-confirm-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sky-confirm-close {
+  flex-shrink: 0;
+  color: var(--sky-dim);
+  font-size: 20px;
+  margin: -4px -8px 0 0;
+}
+
 .sky-confirm-file {
   font-size: 14.5px;
   color: var(--sky-dim);
-  margin-top: -6px;
+  margin-top: 5px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
-.sky-audio-destination {
-  margin: 16px 0;
+.sky-confirm-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px var(--sky-dialog-padding) 16px;
+}
+
+/* The box's one child: nothing in it is squeezed to fit, and its height says when there is more to scroll to */
+.sky-confirm-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sky-confirm-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px var(--sky-dialog-padding) 24px;
+  background: var(--sky-dialog-bg);
+  border-top: 1px solid transparent;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-confirm-footer[data-overflow='true'] {
+  border-top-color: var(--sky-border-soft);
+  box-shadow: 0 -10px 24px -14px rgba(28, 35, 43, 0.16);
+}
+
+.sky-confirm-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sky-confirm-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.sky-confirm-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--sky-dim);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 6px 10px;
+  margin-left: -8px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sky-confirm-link-btn:hover:not(:disabled) {
+  background: var(--sky-s2);
+  color: var(--sky-text);
+}
+
+.sky-confirm-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.sky-confirm-link-btn:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+/* Added links, as chips above the buttons */
+.sky-import-links.sky-import-links-compact {
+  margin: 0;
+  max-height: 100px;
+  overflow-y: auto;
+}
+
+.sky-import-links-compact .sky-links-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sky-import-links-compact .sky-linked-row {
+  align-items: center;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-import-links-compact .sky-linked-label {
+  align-items: center;
+  font-size: 13.5px;
+}
+
+.sky-import-links-compact .sky-link-icon {
+  margin-top: 0;
+}
+
+.sky-import-links-empty {
+  display: none;
+}
+
+/* The category sky settled on; one click changes it */
+.sky-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 520;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.sky-cat-badge:hover:not(:disabled) {
+  background: var(--sky-s2);
+  color: var(--sky-text);
+}
+
+.sky-cat-badge:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+.sky-cat-swap {
+  flex: none;
+  color: var(--sky-dim);
+}
+
+.sky-confirm-checking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--sky-dim);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+}
+
+.sky-confirm-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sky-dim);
+  animation: sky-confirm-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes sky-confirm-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Transcript / opening preview */
+.sky-confirm-preview {
+  padding: 11px 14px;
+  border-radius: 13px;
+  background: var(--sky-side);
+  border-left: 3px solid var(--sky-border-soft);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+
+.sky-confirm-preview .sky-confirm-opening {
+  font-size: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: none;
+}
+
+.sky-confirm-preview-meta {
+  font-size: 13px;
+  color: var(--sky-dim);
+  margin-top: 5px;
+}
+
+/* Multi-choice import kind selector */
+.sky-kind-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.sky-kind-pill {
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-dialog-bg);
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 520;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.sky-kind-pill:hover:not(:disabled, [data-on='true']) {
+  background: var(--sky-side);
+  color: var(--sky-text);
+}
+
+.sky-kind-pill[data-on='true'] {
+  background: var(--sky-accent-soft);
+  border-color: color-mix(in srgb, var(--sky-accent) 30%, transparent);
+  color: var(--sky-accent);
+  font-weight: 600;
+}
+
+.sky-kind-pill:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+/* Calendar match bar */
+.sky-cal-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--sky-side);
+  font-size: 14px;
+  color: var(--sky-text-2);
+}
+
+.sky-cal-bar svg {
+  color: var(--sky-accent);
+  flex-shrink: 0;
+}
+
+/* Needs-you callout card (uncertain category or ambiguous duplicate copies) */
+.sky-need-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--sky-amber) 8%, var(--sky-dialog-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-amber) 28%, var(--sky-border-soft));
+}
+
+.sky-need-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.sky-need-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-need-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sky-amber);
+  flex-shrink: 0;
+}
+
+.sky-need-sub {
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-need-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sky-need-file {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+
+.sky-need-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sky-need-choices-stack {
+  grid-template-columns: 1fr;
+}
+
+.sky-need-choice {
+  border: 1.5px solid var(--sky-border-soft);
+  background: var(--sky-dialog-bg);
+  color: var(--sky-text);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 550;
+  padding: 9px 13px;
+  border-radius: 11px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease;
+}
+
+.sky-need-choice:hover:not(:disabled) {
+  border-color: var(--sky-action-primary);
+}
+
+.sky-need-choice[data-selected='true'] {
+  border-color: var(--sky-action-primary);
+  background: color-mix(in srgb, var(--sky-action-primary) 10%, var(--sky-dialog-bg));
+}
+
+.sky-need-choice:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+.sky-need-lean {
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--sky-dim);
+  overflow-wrap: anywhere;
+}
+
+/* One-time Trash preference intro card */
+.sky-first-trash {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-action-primary) 7%, var(--sky-dialog-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-action-primary) 22%, var(--sky-border-soft));
+}
+
+.sky-first-trash-text {
+  min-width: 0;
+}
+
+.sky-first-trash-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-first-trash-desc {
+  font-size: 13px;
+  color: var(--sky-text-2);
+  line-height: 1.45;
+  margin-top: 3px;
+}
+
+.sky-first-trash-desc a {
+  color: var(--sky-accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.sky-first-trash-desc a:hover {
+  text-decoration: underline;
+}
+
+/* Calm native-feel toggle switch */
+.sky-switch {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--sky-border-soft);
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  margin-top: 2px;
+  transition: background-color 150ms ease;
+}
+
+.sky-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 150ms ease;
+}
+
+.sky-switch[aria-checked='true'] {
+  background: var(--sky-action-primary);
+}
+
+.sky-switch[aria-checked='true']::after {
+  transform: translateX(16px);
+}
+
+.sky-switch:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+/* Calm grouped property sheet */
+.sky-prop-sheet {
+  border-radius: 15px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  overflow: hidden;
+}
+
+.sky-prop-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 15px;
+  min-height: 48px;
+}
+
+.sky-prop-row + .sky-prop-row {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-prop-meta {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.sky-prop-name {
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+
+.sky-prop-sub {
+  font-size: 13px;
+  color: var(--sky-dim);
+  margin-top: 1px;
+}
+
+.sky-prop-val {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sky-prop-row-note {
+  width: 100%;
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+.sky-prop-row-note[role='alert'] {
+  color: var(--sky-action-danger);
+}
+
+/* As tall as the words it replaces, and large enough that a phone does not zoom in on it */
+.sky-prop-row .sky-when-input {
+  margin: -5px 0;
+  font-size: 16px;
+  background: var(--sky-dialog-bg);
+}
+
+.sky-when-trigger {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  color: var(--sky-text);
+  padding: 5px 10px;
+  margin: -5px -10px;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sky-when-trigger:hover:not(:disabled) {
+  background: var(--sky-s2);
+}
+
+.sky-when-trigger:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+.sky-when-edit {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+/* Two choices on one row */
+.sky-prop-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--sky-s2);
+  gap: 2px;
+}
+
+/* The page's darkest gray is the selected choice's own color there */
+[data-mantine-color-scheme='dark'] .sky-prop-seg {
+  background: var(--sky-dialog-bg);
+}
+
+.sky-prop-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--sky-text-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-prop-seg-btn:hover:not(:disabled) {
+  color: var(--sky-text);
+}
+
+.sky-prop-seg-btn[data-on='true'] {
+  background: var(--sky-card);
+  color: var(--sky-text);
+  font-weight: 580;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.03);
+}
+
+.sky-prop-seg-btn:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+.sky-confirm-error {
+  font-size: 15px;
+  color: var(--sky-action-danger);
+}
+
+.sky-import-dialog .sky-sheet-handle {
+  flex-shrink: 0;
+  margin-top: var(--sky-space-3);
+}
+
+/* The footer keeps clear of the phone's home bar itself */
+.sky-dialog-sheet .sky-import-dialog-body {
+  padding-bottom: 0;
+}
+
+.sky-dialog-sheet .sky-confirm-head {
+  padding-top: 10px;
+}
+
+.sky-dialog-sheet .sky-confirm-footer {
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 900px) {
+  .sky-confirm-footer-row {
+    flex-wrap: wrap;
+  }
+
+  .sky-confirm-footer-actions > button {
+    min-height: 44px;
+  }
+}
+
+.sky-audio-context a {
+  color: var(--sky-accent);
 }
 
 .sky-audio-context {
@@ -254,19 +950,6 @@
   max-width: 72ch;
 }
 
-.sky-source-trash {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sky-source-trash-picks {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-left: 28px;
-}
-
 .sky-source-trash-notice {
   display: flex;
   flex-direction: column;
@@ -283,12 +966,6 @@
 }
 
 /* labelled rows of pills */
-.sky-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .sky-choice-inline {
   display: flex;
   flex-wrap: wrap;
@@ -355,12 +1032,6 @@
 .sky-when-note {
   font-size: 14.5px;
   color: var(--sky-dim);
-}
-
-.sky-when-cal {
-  font-size: 15px;
-  color: var(--sky-text-2);
-  margin-top: -2px;
 }
 
 /* the import page */
@@ -940,7 +1611,9 @@
 }
 
 .sky-audio-files li {
-  display: block;
+  display: grid;
+  justify-content: stretch;
+  gap: 8px;
 }
 
 .sky-audio-file {

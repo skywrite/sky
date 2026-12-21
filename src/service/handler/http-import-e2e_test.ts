@@ -680,8 +680,7 @@ test(
           buffer: Buffer.from('synthetic video'),
         })
         await page.getByRole('button', { name: 'Journal', exact: true }).click()
-        await page.getByText('New journal from a video recording', { exact: true }).waitFor({ timeout: 5000 })
-        await page.getByRole('button', { name: 'Start', exact: true }).click()
+        await page.getByRole('button', { name: 'Import journal', exact: true }).click()
         await page.getByRole('button', { name: 'Open journals', exact: true }).waitFor()
         await page.waitForFunction(
           () =>
@@ -746,8 +745,6 @@ const VIDEO_IDS = [
   '33333333333333333333333333333333',
 ]
 const SRT = '1\n00:00:00,000 --> 00:00:03,000\nHello Atlas team, here is the complete demonstration.\n'
-const VIDEO_LABEL = 'Accept all reviews for the selected videos'
-
 test(
   {
     name: 'video pairs share a scoped review choice, retain edits after errors, and keep meaningful page titles',
@@ -809,33 +806,38 @@ test(
             },
           ]),
         )
+        const autoFile = page.getByRole('button', { name: 'Auto-file', exact: true })
+        const start = page.getByRole('button', { name: 'Import video', exact: true })
+        const when = page.getByRole('textbox', { name: 'When', exact: true })
         for (let i = 0; i < 3; i++) {
-          await page.getByRole('checkbox', { name: VIDEO_LABEL }).waitFor()
+          await autoFile.waitFor()
+          await page.getByRole('button', { name: /^When / }).click()
           if (i === 0) {
             releaseDay()
             await page.locator('.sky-day .sky-title').filter({ hasText: 'Saturday, April 5, 2031' }).waitFor()
-            await page.getByRole('checkbox', { name: VIDEO_LABEL }).check()
-            await page.getByLabel('When', { exact: true }).fill('')
-            await page.getByRole('button', { name: 'Start', exact: true }).click()
-            await page.getByText('when must be YYYY-MM-DD HH:MM', { exact: true }).waitFor()
+            await autoFile.click()
+            await page.getByRole('button', { name: /^When / }).click()
+            await when.fill('')
+            await start.click()
+            await page.getByText('Enter a date and time, such as 2026-08-05 10:00.', { exact: true }).waitFor()
           }
           assert({
             given: `selected video ${i + 1}`,
             should: 'keep the batch approval choice without asking for a source URL',
             actual: [
-              await page.getByRole('checkbox', { name: VIDEO_LABEL }).isChecked(),
+              await autoFile.getAttribute('aria-pressed'),
               await page.getByLabel('Source video URL', { exact: true }).count(),
               await page.title(),
             ],
-            expected: [true, 0, `sky · Import Atlas-${VIDEO_IDS[i]}`],
+            expected: ['true', 0, `sky · Import Atlas-${VIDEO_IDS[i]}`],
           })
-          await page.locator('input[aria-label="When"]').fill(`${VIDEO_DAY.ymd} 09:30`)
-          await page.getByRole('button', { name: 'Start', exact: true }).click()
+          await when.fill(`${VIDEO_DAY.ymd} 09:30`)
+          await start.click()
           await page.waitForFunction(
             () => ![...document.querySelectorAll('button')].some((button) => button.textContent === 'Starting…'),
           )
         }
-        await page.getByRole('checkbox', { name: VIDEO_LABEL }).waitFor({ state: 'hidden' })
+        await autoFile.waitFor({ state: 'hidden' })
         await page.goto(`${origin}/${VIDEO_DAY.ymd}`)
         await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
         const freshId = '44444444444444444444444444444444'
@@ -843,12 +845,12 @@ test(
           { name: `Other-${freshId}.mp4`, type: 'video/mp4', text: 'synthetic video bytes' },
           { name: `Other-${freshId}.srt`, type: 'text/plain', text: SRT },
         ])
-        await page.getByRole('checkbox', { name: VIDEO_LABEL }).waitFor()
+        await autoFile.waitFor()
         assert({
           given: 'a separate file selection',
           should: 'require its own review choice',
-          actual: await page.getByRole('checkbox', { name: VIDEO_LABEL }).isChecked(),
-          expected: false,
+          actual: await autoFile.getAttribute('aria-pressed'),
+          expected: 'false',
         })
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
         await page.waitForFunction(() => document.title === 'sky · Saturday, April 5, 2031 · Day record')
@@ -871,7 +873,7 @@ test(
               source: typeof (command.args.fromSrt ?? command.args.fromText),
               url: command.args.url,
             })),
-            errors.filter((error) => !error.includes('status of 400 (Bad Request)')),
+            errors,
           ],
           expected: [
             VIDEO_IDS.map((id) => ({
@@ -889,7 +891,7 @@ test(
         await dispatchFileDrop(page, '.sky-day .sky-col', [
           { name: 'Atlas demo.mp4', type: 'video/mp4', text: 'synthetic video bytes' },
         ])
-        await page.getByText('Import video', { exact: true }).waitFor()
+        await start.waitFor()
         assert({
           given: 'a recording dropped on its own',
           should: 'select Video, also offer Journal, and show no source URL field',
@@ -901,8 +903,8 @@ test(
           ],
           expected: ['true', 'false', 0, 'sky · Import Atlas demo'],
         })
-        await page.getByRole('button', { name: 'Start', exact: true }).click()
-        await page.getByRole('button', { name: 'Start', exact: true }).waitFor({ state: 'hidden' })
+        await start.click()
+        await start.waitFor({ state: 'hidden' })
         await page.waitForFunction(() => document.title === 'sky · Atlas demo')
         const raw = commands.at(-1)!
         assert({
@@ -924,15 +926,15 @@ test(
           { name: 'Atlas transcript.txt', type: 'text/plain', text: 'Here is the complete Atlas demonstration.' },
         ])
         await page.getByRole('button', { name: 'Video', exact: true }).click()
-        await page.getByText('New video from a text file', { exact: true }).waitFor()
+        await start.waitFor()
         assert({
           given: 'a standalone TXT transcript chosen as a video',
           should: 'allow import without a source URL field and identify the transcript in the tab title',
           actual: [await page.getByLabel('Source video URL', { exact: true }).count(), await page.title()],
           expected: [0, 'sky · Import Atlas transcript'],
         })
-        await page.getByRole('button', { name: 'Start', exact: true }).click()
-        await page.getByRole('button', { name: 'Start', exact: true }).waitFor({ state: 'hidden' })
+        await start.click()
+        await start.waitFor({ state: 'hidden' })
         await page.waitForFunction(() => document.title === 'sky · Atlas transcript')
         const text = commands.at(-1)!
         assert({
@@ -940,6 +942,108 @@ test(
           should: 'send the transcript to video:new without a URL or recording',
           actual: [text.command, path.basename(String(text.args.fromText)), text.args.url, text.args.videoFile],
           expected: ['video:new', 'Atlas transcript.txt', undefined, undefined],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'an import keeps its buttons in view, shows when there is more below them, and edits its time in place',
+    timeout: 45000,
+  },
+  async (t) => {
+    const started: Array<string | undefined> = []
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: `---\ncreated: ${VIDEO_DAY.ymd} 07:00\n---\n\n# Day\n`,
+        file: VIDEO_DAY_DOC,
+        day: true,
+        tempPrefix: 'import-sheet-',
+        now: new ZonedDateTime(`${VIDEO_DAY.ymd} 10:00`, 'UTC'),
+        imports: {
+          read: async (file) => readSrt(await readFile(file.path, 'utf8'), file.name),
+          suggestWhen: () => `${VIDEO_DAY.ymd} 08:43`,
+          run: async function* (job) {
+            started.push(job.fields?.when)
+            return { ok: true, file: VIDEO_DAY_DOC }
+          },
+        },
+      },
+      async ({ page, origin, errors }) => {
+        page.setDefaultTimeout(8000)
+        await page.route('**/day/*/schedule', (route) =>
+          route.fulfill({ json: { read: true, errors: [], meetings: [] } }),
+        )
+        await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(`${origin}/${VIDEO_DAY.ymd}`)
+        await page.locator('.sky-day .sky-title').filter({ hasText: 'Saturday, April 5, 2031' }).waitFor()
+        await dispatchFileDrop(page, '.sky-day .sky-col', { name: 'Atlas.srt', type: 'text/plain', text: SRT })
+        const dialog = page.locator('.sky-confirm')
+        const start = dialog.getByRole('button', { name: 'Import video', exact: true })
+        const more = (shown: boolean) => dialog.locator(`.sky-confirm-footer[data-overflow="${shown}"]`).waitFor()
+        /** Both buttons whole on the screen */
+        const inView = () =>
+          dialog.locator('.sky-confirm-footer-actions').evaluate((element) => {
+            const { top, bottom } = element.getBoundingClientRect()
+            return top >= 0 && bottom <= window.innerHeight
+          })
+        await start.waitFor()
+        await more(false)
+        const seen = [await inView()]
+        for (const viewport of [
+          { width: 1000, height: 400 },
+          { width: 390, height: 500 },
+        ]) {
+          await page.setViewportSize(viewport)
+          await more(true)
+          seen.push(await inView())
+          await dialog.locator('.sky-confirm-scroll').evaluate((element) => element.scrollTo(0, element.scrollHeight))
+          await more(false)
+          seen.push(await inView())
+        }
+        assert({
+          given: 'a transcript on a desk, then on a short window and a phone, at the top and at the end',
+          should: 'keep Cancel and Import on the screen, and mark the footer only while there is more to read',
+          actual: seen,
+          expected: [true, true, true, true, true],
+        })
+
+        await page.setViewportSize({ width: 1400, height: 900 })
+        const time = dialog.getByRole('button', { name: /^When / })
+        const input = dialog.getByRole('textbox', { name: 'When', exact: true })
+        const shown = [await time.innerText()]
+        await time.click()
+        await page.keyboard.type('21:15')
+        await page.keyboard.press('Enter')
+        shown.push(await time.innerText())
+        const focused = await time.evaluate((element) => element === document.activeElement)
+        await time.click()
+        await input.fill('nonsense')
+        await page.keyboard.press('Escape')
+        shown.push(await time.innerText())
+        assert({
+          given: 'a time typed over the suggested one, then a slip taken back with Escape',
+          should: 'keep the day, say the time in plain words, and leave the dialog open with focus where it was',
+          actual: [shown.map((text) => text.replace(/\s+/g, ' ')), focused],
+          expected: [['Today, 8:43 AM Edit', 'Today, 9:15 PM Edit', 'Today, 9:15 PM Edit'], true],
+        })
+
+        await time.click()
+        await input.fill('2031-02-30 09:00')
+        await start.click()
+        const refused = await dialog.getByRole('alert').innerText()
+        const waiting = [...started]
+        await input.fill('2031-04-04 07:30')
+        await start.click()
+        await dialog.waitFor({ state: 'detached' })
+        assert({
+          given: 'a day its month does not have, then a real one, each followed straight by Import',
+          should: 'say what to enter without starting, then start at that time on the first press',
+          actual: [refused, waiting, started, errors],
+          expected: ['Enter a date and time, such as 2031-04-05 08:43.', [], ['2031-04-04 07:30'], []],
         })
       },
     )
