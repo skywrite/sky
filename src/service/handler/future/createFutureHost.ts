@@ -37,7 +37,10 @@ export function createFutureHost(
   const filedChats = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
   const wizard = new DecisionWizard({
     dir,
-    thinking: createDecisionThinking(() => new CommandService(CommandContext.server(config, env))),
+    thinking: createDecisionThinking(
+      () => new CommandService(CommandContext.server(config, env)),
+      () => notebook()?.projects,
+    ),
     commands: createDecisionCommands(config, env),
     notebook,
     today,

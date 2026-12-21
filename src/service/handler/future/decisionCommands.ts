@@ -1,12 +1,13 @@
 import * as path from 'node:path'
 import { enrichDecision } from '#commands/all/decisions/lib/enrich.ts'
-import { updateOpenDecision, writeDecision } from '#commands/all/decisions/lib/write.ts'
+import { parseDecisionMoment, updateOpenDecision, writeDecision } from '#commands/all/decisions/lib/write.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
-import { fetchNow } from '#shared/nbfs/mod.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { fetchNow, readDay } from '#shared/nbfs/mod.ts'
+import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { FutureError } from './types.ts'
 
 /** What `decisions:create` takes, as the wizard's record fills it in */
 export interface DecisionCreate {
@@ -45,7 +46,7 @@ export interface DecisionUpdate {
 }
 
 /** A call that settles an open decision: the fields of the made decision, and the open decision's file */
-export interface DecisionSettle extends Omit<DecisionCreate, 'when' | 'target'> {
+export interface DecisionSettle extends Omit<DecisionCreate, 'target'> {
   file: string
   expected: string
   decision: string
@@ -95,9 +96,20 @@ export function createDecisionCommands(
       const written = await updateOpenDecision({ ...input, today })
       return { text: written.markdown, edited: written.edited }
     },
-    async settle({ file, expected, rel, category, ...fields }) {
+    async settle({ file, expected, rel, category, when, ...fields }) {
       const open = DecisionDocument.fromMarkdown(expected)
-      const now = await fetchNow()
+      const today = await fetchNow()
+      let now = today
+      if (when) {
+        const moment = parseDecisionMoment(when)
+        if (!moment) throw new FutureError('Enter a valid decision date and time.')
+        const zone = await readDay(moment.plainDate)
+          .then((day) => day.timezone)
+          .catch(() => today.timezone)
+        now = new ZonedDateTime(moment, zone)
+        if (now.epochMilliseconds > today.epochMilliseconds)
+          throw new FutureError('The decision time must be now or in the past.')
+      }
       const name = open.name || path.basename(file, '.md')
       // What the open decision was already tied to and tagged with stays; the finished record can add to it,
       // as it would for a decision written in one go.
@@ -109,6 +121,7 @@ export function createDecisionCommands(
         rel: enriched.rel,
         tags: enriched.tags,
         now,
+        recorded: today.plainDateTime.plainDate,
         category: `${category} Complete`,
         settles: { file, expected, identified: open.identified ?? now },
       })

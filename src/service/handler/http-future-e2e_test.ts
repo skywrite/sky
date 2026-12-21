@@ -665,7 +665,6 @@ test(
           [
             'Hire a VP of Sales now, or after the October launch You went back and forth on this in your journal on Jun 12. Still deciding',
             'No senior hires before the Series B closes You told the leadership meeting on Mar 12. Looks decided',
-            'Something else… Say it the way you would out loud.',
           ],
           true,
           'true',
@@ -1221,6 +1220,52 @@ test(
 
 test(
   {
+    name: 'The decision timer advances with a skewed browser clock, survives reload and finishes on a slow poll',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const planning = Promise.withResolvers<void>()
+    const f = await futureFixture({ planning: planning.promise })
+    const { page, origin, errors, waitForTitle, close } = await open(f)
+    try {
+      await page.addInitScript(() => {
+        Object.defineProperty(performance, 'timeOrigin', { value: performance.timeOrigin - 600_000 })
+      })
+      const run = await f.wizard.start({ statement: 'When should we hire?', decided: false })
+      await page.goto(`${origin}/future/decisions/new/${run.id}`)
+      await waitForTitle('sky · Thinking… When should we hire?')
+      const timer = page.getByRole('timer')
+      await timer.filter({ hasText: /0:[0-5][1-9]/ }).waitFor({ timeout: 4000 })
+      const before = await timer.innerText()
+      await page.reload()
+      const resumed = await timer.innerText()
+      const requests: string[] = []
+      await page.route(`**/future/_api/decisions/wizard/${run.id}`, async (route) => {
+        const response = await route.fetch()
+        requests.push((await response.json()).status)
+        // A response can take longer than the regular two-second refresh interval.
+        await new Promise((resolve) => setTimeout(resolve, 2200))
+        await route.fulfill({ response })
+      })
+      planning.resolve()
+      await waitForTitle('sky · When should we hire?')
+      await page.getByRole('heading', { name: 'Which of these are you deciding?' }).waitFor()
+      assert({
+        given: 'a browser ten minutes behind Sky and a slow status response',
+        should: 'resume at the elapsed time and accept the first completed response',
+        actual: [before.includes('0:00'), resumed.includes('0:00'), requests, await timer.count(), errors],
+        expected: [false, false, ['ready'], 0, []],
+      })
+    } finally {
+      planning.resolve()
+      await close()
+    }
+  },
+)
+
+test(
+  {
     name: 'The decision wizard follows Sky’s thinking, decides a small one fast, records one already made on a phone, and discards one that failed',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 180000,
@@ -1231,16 +1276,16 @@ test(
     const { step, choice, chip, ticked, typed, use, go, on } = wizardControls(page)
     try {
       await page.goto(`${origin}/future/decisions/new`)
-      await choice('Something else…').click()
-      await typed().fill('Whether to slow down hiring')
-      await use()
+      await page.getByLabel('Decision question').fill('Whether to slow down hiring')
       const unsaid = await page.getByRole('button', { name: 'Continue', exact: true }).isDisabled()
       await chip('I’m still deciding').click()
       await go()
       await step('Sky is thinking this through').waitFor()
       await waitForTitle('sky · Thinking… Whether to slow down hiring')
       await page
-        .locator('.sky-wizard-think li[data-state="now"]', { hasText: 'Thinking it through at full effort' })
+        .locator('.sky-wizard-think li[data-state="now"]', {
+          hasText: 'Clarifying the question and identifying alternatives',
+        })
         .waitFor()
       await shot('20-wizard-thinking')
       const reading = flat(await page.locator('.sky-wizard-think li').first().innerText())
@@ -1408,9 +1453,7 @@ test(
 
       await page.setViewportSize({ width: 1440, height: 1100 })
       await page.goto(`${origin}/future/decisions/new`)
-      await choice('Something else…').click()
-      await typed().fill('Whether to fail fast on the new pricing')
-      await use()
+      await page.getByLabel('Decision question').fill('Whether to fail fast on the new pricing')
       await chip('I’m still deciding').click()
       await go()
       await step('Sky could not finish thinking').waitFor()
@@ -1448,6 +1491,273 @@ test(
           [],
           [],
         ],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Guided decision investigates an assumption and gets an independent assessment before recording',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await futureFixture({
+      guidance: {
+        async investigate() {
+          return {
+            kind: 'prediction',
+            belief: 'A contractor can start in July.',
+            option: 2,
+            mine: false,
+            impact: 'If July is too soon, you would still lead sales during launch.',
+            probability: 35,
+            basis: 'Availability has not been confirmed.',
+            finding: 'The schedule is still open.',
+            sources: [],
+            question: 'When can the contractor start?',
+            suggestions: ['The contractor can start in July.'],
+          }
+        },
+        async assess() {
+          return {
+            pick: 2,
+            why: 'The part-time role protects the launch window.',
+            risk: 'The handoff could take a month.',
+            reconsider: 'Revisit if the contractor is unavailable.',
+            firstStep: 'Confirm the start date.',
+          }
+        },
+      },
+    })
+    const { page, origin, errors, shot, close, waitForTitle } = await open(f)
+    const { choice, go, chip, step } = wizardControls(page)
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    const width = () => page.locator('.sky-wizard').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+    try {
+      await page.goto(`${origin}/future/decisions/new`)
+      await page.getByLabel('Decision question').fill('Who should lead sales?')
+      await chip('I’m still deciding').click()
+      await go()
+      await step('Is this the right question?').waitFor()
+      const title = 'Who leads sales through the October launch'
+      await choice(title).click()
+      await go()
+      await waitForTitle(`sky · ${title}`)
+      await step('Which options are worth weighing?').waitFor()
+      await go()
+      await choice('Hire a VP of Sales now').click()
+      await click('Seal first instinct')
+      await step('What do you want from it?').waitFor()
+      await go()
+      await choice('Keep your own time free for the October launch').click()
+      await go()
+      await choice('Delay new hiring.').click()
+      await click('Investigate with Sky')
+      await step('A contractor can start in July.').waitFor()
+      await shot('guided-assumption')
+      const held = !(await page.locator('.sky-wizard').innerText()).includes('35%')
+      await click('Exact %')
+      await page.getByLabel('Exact percentage').fill('75')
+      await click('Save estimate and see evidence')
+      await click('The contractor can start in July.')
+      await chip('Confirmed').click()
+      await click('Finish later')
+      await waitForTitle('sky · Decisions')
+      await page.getByText('When can the contractor start?', { exact: true }).waitFor()
+      await page.getByRole('link', { name: 'Continue deciding' }).first().click()
+      await step('A contractor can start in July.').waitFor()
+      await waitForTitle(`sky · ${title}`)
+      await page.setViewportSize({ width: 390, height: 840 })
+      await page.reload()
+      await page.getByText('35%', { exact: true }).waitFor()
+      await shot('guided-evidence')
+      const fits = [await width()]
+      await page.getByText('Add an assumption', { exact: true }).click()
+      await page.getByLabel('What are you counting on?').fill('The handoff takes two weeks.')
+      await page.getByLabel('How should Sky check this?').selectOption('prediction')
+      await click('Use my evidence')
+      await step('The handoff takes two weeks.').waitFor()
+      await click('I’m unsure')
+      await click('See what Sky found')
+      await chip('Still open').click()
+      await click('Review outcomes')
+      await step('What do you expect to happen?').waitFor()
+      await shot('guided-forecasts')
+      fits.push(await width())
+      await click('Compare options')
+      await page.getByText('Compare against your priorities', { exact: true }).click()
+      await page.locator('.sky-wizard-cell').first().click()
+      await choice('Wait until after the launch').click()
+      await click('Get Frontier assessment')
+      await step('Sky recommends a different option').waitFor()
+      await shot('guided-assessment')
+      fits.push(await width())
+      await click('Review alternatives')
+      await page.getByText('Compare against your priorities', { exact: true }).click()
+      await page.locator('.sky-wizard-cell').first().click()
+      await click('Get Frontier assessment')
+      await step('Sky recommends a different option').waitFor()
+      await choice('Bring in a part-time sales lead').click()
+      await click('Plan first action')
+      await choice('Confirm the start date.').click()
+      await go()
+      await page.getByLabel('What tipped the balance?').fill('The start date was confirmed.')
+      await shot('guided-record')
+      fits.push(await width())
+      await click('Mark as decided')
+      await page.locator('.sky-decision-settled').waitFor()
+      const text = await page.locator('.sky-decision').innerText()
+      await shot('guided-complete')
+      assert({
+        given: 'a resumed decision with an independent forecast and a different provisional answer',
+        should: 'hold back the forecast, keep the record and fit a phone',
+        actual: [
+          held,
+          fits,
+          text.includes('75%'),
+          text.includes('Hire a VP of Sales now'),
+          text.includes('The start date was confirmed.'),
+          text.includes('The handoff takes two weeks.'),
+          f.made[0]?.firstStep,
+          errors,
+        ],
+        expected: [true, [true, true, true, true], true, true, true, true, 'Confirm the start date.', []],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Decision checks separate timing, facts and verification when picking up an older question',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 45000,
+  },
+  async () => {
+    const read: string[] = []
+    const f = await futureFixture({
+      guidance: {
+        async investigate(facts) {
+          const previous = facts.assumptions.at(-1)
+          if (previous) read.push(previous.relevance ?? 'missing')
+          return previous
+            ? {
+                kind: 'fact',
+                mine: false,
+                belief: 'The pilot requires weekly reports.',
+                option: null,
+                impact: 'Weekly reports require a dedicated owner.',
+                probability: null,
+                basis: '',
+                finding: 'The project brief sets a weekly schedule.',
+                sources: [
+                  {
+                    file: 'projects/open/Atlas/brief.md',
+                    day: null,
+                    kind: 'Document',
+                    quote: 'Send a report every Friday.',
+                  },
+                ],
+                question: 'How often are reports due?',
+                suggestions: [],
+                nextStep: 'Check the pilot brief.',
+              }
+            : {
+                mine: false,
+                belief: 'The launch deadline is fixed. A delay would end the pilot.',
+                option: 0,
+                impact: 'Option 0 depends on the proposed date. Option 1 requires a new schedule.',
+                probability: 90,
+                basis: 'An old estimate.',
+                finding: 'An earlier analysis.',
+                sources: [],
+                question: 'What is the latest date the team can deliver?',
+                suggestions: [],
+              }
+        },
+        async assess() {
+          throw new Error('Unexpected assessment')
+        },
+      },
+    })
+    const { page, origin, errors, shot, waitForTitle, close } = await open(f)
+    const { choice, chip, step } = wizardControls(page)
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    try {
+      const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+      await f.settled(id)
+      await f.wizard.progress(id, {
+        step: 'trade',
+        answers: { frame: 1, options: [0, 1, 2], wants: [0], instinct: 1, sealed: true, sacrifice: 'Delay hiring.' },
+      })
+      await f.wizard.work(id, { kind: 'investigate' })
+      await f.settled(id)
+      await page.goto(`${origin}/future/decisions/new/${id}`)
+      await waitForTitle('sky · Who leads sales through the October launch')
+      await step('If timing weren’t a factor, what would change about your decision?').waitFor()
+      await shot('relevance')
+      const hasOdds = () => page.locator('.sky-guide-bands').count()
+      const odds = [await hasOdds()]
+      await choice('I might decide differently').click()
+      await step('What can you confirm?').waitFor()
+      odds.push(await hasOdds())
+      await page.getByText('Original analysis', { exact: true }).click()
+      const prose = await page.locator('.sky-wizard-q').innerText()
+      await click('Change answer')
+      await choice('Only the timing or how I do it would change').click()
+      await page.getByLabel('What would settle this?').fill('Confirm the launch date with the team.')
+      await click('Finish later')
+      await waitForTitle('sky · Decisions')
+      await page.getByRole('link', { name: 'Continue deciding' }).first().click()
+      await step('Keep this for implementation').waitFor()
+      await shot('execution')
+      await click('Review outcomes')
+      await step('What do you expect to happen?').waitFor()
+      await click('Back')
+      await step('Keep this for implementation').waitFor()
+      await click('Find the next question')
+      await step('How often are reports due?').waitFor()
+      odds.push(await hasOdds())
+      await page.getByRole('link', { name: 'brief.md · Document' }).waitFor()
+      await shot('fact')
+      await click('Use the quoted passage')
+      await chip('Confirmed').click()
+      await page.getByText('Add an assumption', { exact: true }).click()
+      await page.getByLabel('What are you counting on?').fill('A second team can cover the transition.')
+      await page.getByLabel('How should Sky check this?').selectOption('verification')
+      await click('Use my evidence')
+      await step('A second team can cover the transition.').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByLabel('What would settle this?').fill('Ask the project lead for written confirmation.')
+      await chip('Still open').click()
+      await shot('verification')
+      odds.push(await hasOdds())
+      await click('Review outcomes')
+      await step('What do you expect to happen?').waitFor()
+      await click('Finish later')
+      await waitForTitle('sky · Decisions')
+      const run = await f.wizard.get(id)
+      const record = run.openText ?? ''
+      assert({
+        given: 'a compound question from an older decision, a documented fact and a question awaiting confirmation',
+        should: 'guide the next investigation with the answer, retain sources and follow-ups and require no guesses',
+        actual: [
+          odds,
+          read,
+          /option \d/i.test(prose),
+          record.includes('Confirm the launch date with the team.'),
+          record.includes('Send a report every Friday.'),
+          record.includes('Ask the project lead for written confirmation.'),
+          record.includes('90%'),
+          errors,
+        ],
+        expected: [[0, 0, 0, 0], ['execution'], false, true, true, true, false, []],
       })
     } finally {
       await close()

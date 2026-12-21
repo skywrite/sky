@@ -60,6 +60,7 @@ export interface FutureDecisionDetail extends FutureDecision {
  * this is the weighing as it stood that day.
  */
 export interface FutureWeighing {
+  next?: string
   run: string | null
   /** The call was recorded separately. The wizard's last pick is only a historical leaning. */
   recordedSeparately?: boolean

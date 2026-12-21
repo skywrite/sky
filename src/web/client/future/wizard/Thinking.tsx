@@ -1,32 +1,13 @@
 import { Button } from '@mantine/core'
-import { useEffect, useState } from 'react'
-import type { WizardSession } from '#lib/decisionWizard/session.ts'
+import type { WizardView } from '#lib/decisionWizard/session.ts'
+import { Elapsed } from './Elapsed.tsx'
 
 const STEPS = ['reading', 'thinking', 'writing'] as const
-const clock = (ms: number): string => {
-  const seconds = Math.max(0, Math.round(ms / 1000))
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
 
 /**
- * The one long wait. Sky thinks the decision through once, in the background,
- * and the page says what it is doing and for how long. The person can leave:
- * the run keeps going and waits under Decisions.
+ * Initial preparation continues in the background when the person leaves the page.
  */
-export function Thinking({
-  run,
-  onRetry,
-  onDiscard,
-}: {
-  run: WizardSession
-  onRetry: () => void
-  onDiscard: () => void
-}) {
-  const [now, setNow] = useState(() => performance.timeOrigin + performance.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(performance.timeOrigin + performance.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
+export function Thinking({ run, onRetry, onDiscard }: { run: WizardView; onRetry: () => void; onDiscard: () => void }) {
   if (run.status === 'failed')
     return (
       <>
@@ -47,23 +28,19 @@ export function Thinking({
     read
       ? `Read what bears on this: ${read.goals} goal${read.goals === 1 ? '' : 's'}, ${read.inForce} decision${read.inForce === 1 ? '' : 's'} in force, ${read.notes} note${read.notes === 1 ? '' : 's'}`
       : 'Reading what bears on this in your notebook',
-    'Thinking it through at full effort',
+    run.decided ? 'Thinking it through at full effort' : 'Clarifying the question and identifying alternatives',
     'Writing up what you will be asked',
   ]
   return (
     <>
       <h2>Sky is thinking this through</h2>
       <p className="sky-wizard-lede">
-        This is the one long wait. Sky thinks it through once, at full effort, so every step after this is instant. It
-        can take {run.decided ? '5 to 10' : '10 to 15'} minutes.
+        {run.decided
+          ? 'Sky is reconstructing what you knew when you decided.'
+          : 'Sky is using Reasoning to read your notebook and clarify the decision. You’ll get to check the question and options before investigating the tradeoffs.'}
       </p>
       <div className="sky-wizard-wait">
-        {run.since !== null && (
-          <div className="sky-wizard-clock" role="timer">
-            {clock(now - run.since)}
-            <small>so far</small>
-          </div>
-        )}
+        <Elapsed key={run.since} elapsedMs={run.elapsedMs} />
         <ol className="sky-wizard-think" role="status">
           {labels.map((label, n) => (
             <li key={label} data-state={n < at ? 'done' : n === at ? 'now' : undefined}>

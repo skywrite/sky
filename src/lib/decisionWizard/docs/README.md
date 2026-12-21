@@ -1,38 +1,48 @@
 ---
 created: 2026-11-23
-updated: 2026-12-12
+updated: 2026-12-19
 ---
 
 # The decision wizard
 
 The wizard is how a decision is added from the Future screen.
-Sky thinks the decision through once, and the page then asks one question per step, answered by picking.
+Someone still deciding can investigate a question over several visits.
+Someone recording a decision already made can reconstruct what they knew at the time.
 
 | Piece | Where |
 | --- | --- |
 | The plan, the answers, the steps, the record, Sky's thinking | `src/lib/decisionWizard/` |
-| The prompts | `src/commands/all/decisions/prompts/decisions-{find,weigh,recall,weigh-option,weigh-want}.prompt.md` |
+| The prompts | `src/commands/all/decisions/prompts/decisions-*.prompt.md` |
 | Runs, routes, saving | `src/service/handler/future/wizard.ts`, `mod.ts`, `decisionCommands.ts` |
 | The page | `src/web/client/future/wizard/` |
 
-## Think once, then ask
+## Investigate before recommending
 
-One request to the reasoning role, at the highest effort the model offers, writes the whole plan (`think.ts`).
-One short question to the decision model follows it, for the category:
-see [Personal or Professional](#personal-or-professional).
-No step makes a model call after that, which is why every step is instant.
-Only an option, a want or a wording the person types in sends Sky back to think.
+New open decisions carry a `guide`.
+Older runs without one keep their original steps, ranking and saved answers.
+The reasoning role prepares the question, alternatives, possible outcomes, tradeoffs and suggested answers.
+At each investigation it reads the current answers, recent notebook passages and relevant project documents.
+The project index identifies candidates. Read the saved files again and match quotes to those passages before citing them.
+The person can also supply an assumption and evidence directly.
 
-The plan already holds Sky's own odds and Sky's own pick.
-The page holds them back until the person has answered, because a read given first anchors the second one.
-Keep that order when changing a step: the person's odds, then Sky's; the person's call, then Sky's.
+If a constraint might only affect implementation, ask what would change without it first.
+Keep implementation follow-ups in the record without using them to eliminate or rank alternatives.
+A fact calls for evidence. An unresolved question can stay open with a note about what would settle it.
+Only predictions ask for odds. Keep the person's first estimate alongside revisions and reveal Sky's estimate afterwards.
+This is separate from forecasting the outcome of each alternative.
+Older unanswered questions begin with relevance. Preserve estimates that were already recorded.
 
-The wait is the cost of this design, and effort is the lever on it.
-Nearly all of the wait is the model reasoning before it writes, not the reading and not the writing.
+The first instinct stays in the server's run until the decision is recorded.
+Keep it out of the open Markdown, chat brief and responses sent back to the wizard.
+Both model requests use the explicit fields from `decisionFacts`, which also omit the provisional pick and earlier advice.
+After the person weighs the alternatives, the frontier role assesses the current facts at its highest supported effort.
+Changing those facts invalidates the assessment.
+Changing only the provisional pick leaves the independent assessment valid.
+Only an eligible option can be recommended, and the person confirms the final decision.
 
 ## The plan is Sky's, the answers are the person's
 
-`plan.ts` is what Sky wrote and never changes while the person answers.
+`plan.ts` holds the initial analysis, the questions investigated so far and any current assessment.
 `answers.ts` is what the person chose: places in the plan, or their own words.
 `screens.ts` works the steps out from the two, so a step with nothing to ask is left out.
 `record.ts` builds the record from the two, and both the page's preview and the server's save call it.
@@ -46,9 +56,10 @@ It is judged on the person's own words and the plan's situation,
 by the same judge that sorts day items, messages and chats.
 The plan's prompt gives the reasoning model no rule for the category,
 so the `category` it returns is only the stand-in for when the decision model cannot answer.
-The record screen starts on Sky's pick, and what the person chooses there is what is saved.
+Guided decisions keep their original category when settled.
+The older wizard and the path for recording a past decision start with Sky's suggestion.
 
-## A decision typed in at the call
+## A decision typed in at the call in the older wizard
 
 At "Which one?" the last choice is "Something else…": a decision that is not among the options, with a box for the
 person's own "because".
@@ -194,7 +205,6 @@ Still deciding suppresses suggestions based on the same or earlier days.
 
 ## Not here yet
 
-- Asking how the checks came out when a decision saved as open is picked up.
 - Looking back: the to-do only asks; nothing walks the person through what they expected against what happened.
 - Ending or retiring a decision in force from its page: no command ends one yet.
 - Decisions that wait on each other.

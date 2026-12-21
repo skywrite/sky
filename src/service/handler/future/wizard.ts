@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import type { DecidedAnswers, DecidingAnswers } from '#lib/decisionWizard/answers.ts'
+import { decisionFacts, eligible } from '#lib/decisionWizard/guidance.ts'
 import type { DecidedPlan, DecidingPlan, Find } from '#lib/decisionWizard/plan.ts'
 import { decidedRecord, decidingRecord, type DecisionRecord, recordMarkdown } from '#lib/decisionWizard/record.ts'
 import {
@@ -18,9 +19,18 @@ import { inOwnWords } from '#lib/decisionWizard/wire.ts'
 import { withProcessLock } from '#lib/jobs/files.ts'
 import { atomicWrite } from '#lib/outbox/files.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
-import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow, type PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import type { DecisionCommands } from './decisionCommands.ts'
+import {
+  clearAssessment,
+  guideProgress,
+  nextQuestion,
+  ownQuestion,
+  requireEvidence,
+  visibleAnswers,
+  WorkInput,
+} from './guidance.ts'
 import type { FutureNotebook } from './store.ts'
 import { FutureError, type FutureWeighing } from './types.ts'
 
@@ -66,8 +76,6 @@ const RewordInput = z.object({ text: z.string().trim().min(1, 'Say the decision 
 const MAX_ANSWERS = 200_000
 /** Run ids are opaque job ids in Sky's state folder, not notebook records, so they carry no date or title. */
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-/** Epoch milliseconds, for "how long has Sky been thinking". */
-const nowMs = (): number => Math.round(performance.timeOrigin + performance.now())
 const INTERRUPTED = 'Sky was interrupted before it finished thinking. Start it again.'
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -137,10 +145,12 @@ export class DecisionWizard {
   private async settled(session: WizardSession): Promise<WizardSession> {
     const cut = session.status === 'thinking' && !this.running.has(session.id)
     const cutAdding = session.adding && !session.adding.error && !this.running.has(`${session.id}:add`)
-    if (!cut && !cutAdding) return session
+    const cutWork = this.working(session) && !this.running.has(`${session.id}:work`)
+    if (!cut && !cutAdding && !cutWork) return session
     return this.change(session.id, (current) => {
       if (cut && current.status === 'thinking')
         Object.assign(current, { status: 'failed', stage: null, error: INTERRUPTED })
+      if (cutWork && current.work && !current.work.error) current.work.error = INTERRUPTED
       if (cutAdding && current.adding && !current.adding.error) current.adding.error = INTERRUPTED
     })
   }
@@ -201,7 +211,7 @@ export class DecisionWizard {
       decided,
       status: 'thinking',
       stage: 'reading',
-      since: nowMs(),
+      since: epochMillisecondsNow(),
       read: null,
       error: null,
       plan: null,
@@ -235,6 +245,7 @@ export class DecisionWizard {
     return (await this.sessions()).map((session) => ({
       id: session.id,
       title: this.titleOf(session),
+      ...nextQuestion(session),
       status: session.status,
       decided: session.decided,
       open: session.open,
@@ -266,7 +277,12 @@ export class DecisionWizard {
   async weighing(name: string): Promise<FutureWeighing | null> {
     for (const session of await this.sessions())
       if (session.open === name && session.plan?.kind === 'deciding')
-        return { run: session.id, plan: session.plan, answers: session.answers as DecidingAnswers }
+        return {
+          run: session.id,
+          plan: session.plan,
+          answers: visibleAnswers(session.answers as DecidingAnswers),
+          ...nextQuestion(session),
+        }
     const file = this.weighedFile(name)
     if (!file) return null
     try {
@@ -294,7 +310,7 @@ export class DecisionWizard {
     const id = runs[0]!.id
     return this.withRun(id, async () => {
       const session = await this.get(id)
-      if (session.open !== name || this.running.has(id) || this.running.has(`${id}:add`))
+      if (session.open !== name || this.working(session) || this.running.has(id) || this.running.has(`${id}:add`))
         throw new FutureError(`Sky is still working on “${name}”. Wait for it to finish and try again.`, 409)
       const { plan, answers } = session
       const weighed = this.weighedFile(name)
@@ -318,7 +334,13 @@ export class DecisionWizard {
     if (JSON.stringify(answers).length > MAX_ANSWERS) throw new FutureError('Those answers are too large to keep.')
     await this.change(id, (session) => {
       if (session.status !== 'ready') throw new FutureError('Sky is still thinking this through.', 409)
-      Object.assign(session, { answers, step })
+      if (this.working(session))
+        throw new FutureError('Sky is checking this decision. Wait for the result before editing it.', 409)
+      const mine =
+        session.plan?.kind === 'deciding' && session.plan.guide
+          ? guideProgress(session.plan, session.answers as DecidingAnswers, answers, step)
+          : answers
+      Object.assign(session, { answers: mine, step })
     })
     // The answers are kept either way; a notebook write that fails is retried at the next step.
     await this.keepFiled(id, now === true).catch(() => {})
@@ -391,12 +413,90 @@ export class DecisionWizard {
     return next
   }
 
+  /** A follow-up is one background job against a stable set of answers. Other tabs cannot change it in flight. */
+  async work(id: string, input: unknown): Promise<WizardSession> {
+    const job = WorkInput.parse(input)
+    const session = await this.change(id, (current) => {
+      const { plan } = current
+      if (
+        current.status !== 'ready' ||
+        plan?.kind !== 'deciding' ||
+        !plan.guide ||
+        current.adding ||
+        this.working(current)
+      )
+        throw new FutureError('Wait for Sky to finish the current step before starting another.', 409)
+      const answers = current.answers as DecidingAnswers
+      requireEvidence(plan, answers, job.kind === 'frontier')
+      if (
+        job.kind !== 'frontier' &&
+        job.inquiry?.option != null &&
+        !eligible(plan, answers).includes(job.inquiry.option)
+      )
+        throw new FutureError('That option is no longer available. Choose another option.', 409)
+      if (job.kind === 'frontier' && plan.guide.assessment) {
+        current.step = 'answer'
+        return
+      }
+      clearAssessment(plan, answers)
+      if (job.kind === 'manual') {
+        current.step = `check:${plan.guide.questions.push(ownQuestion(job.inquiry)) - 1}`
+        delete current.work
+      } else current.work = { ...job, since: epochMillisecondsNow() }
+    })
+    if (!session.work || job.kind === 'manual') return session
+    const key = `${id}:work`
+    this.running.add(key)
+    const release = hold('checking a decision')
+    void (async () => {
+      try {
+        const facts = decisionFacts(session.plan as DecidingPlan, session.answers as DecidingAnswers)
+        const result =
+          job.kind === 'frontier'
+            ? { assessment: await this.options.thinking.assess(facts) }
+            : { question: await this.options.thinking.investigate(facts, job.inquiry) }
+        await this.change(id, (current) => {
+          const { plan } = current
+          if (plan?.kind !== 'deciding' || !plan.guide)
+            throw new Error('The decision has changed. Reload it and try again.')
+          if (result.assessment) {
+            if (!facts.options.some((o) => o.eligible && o.id === result.assessment.pick))
+              throw new Error('Frontier returned an option outside your shortlist. Try the assessment again.')
+            plan.guide.assessment = result.assessment
+            current.step = 'answer'
+          } else current.step = `check:${plan.guide.questions.push(result.question) - 1}`
+          delete current.work
+        })
+      } catch (error) {
+        await this.change(id, (current) => {
+          if (current.work)
+            current.work.error = `${job.kind === 'frontier' ? 'Frontier could not assess the options' : 'Sky could not complete the check'}. ${said(error)}`
+        }).catch(() => {})
+      } finally {
+        this.running.delete(key)
+        release()
+      }
+    })()
+    return session
+  }
+
+  private working(session: WizardSession): boolean {
+    return !!session.work && !session.work.error
+  }
+
+  async dropWork(id: string): Promise<WizardSession> {
+    return this.change(id, (session) => {
+      if (this.working(session)) throw new FutureError('Sky is still working on this decision.', 409)
+      delete session.work
+    })
+  }
+
   /** Start the thinking again after it failed or was cut short. */
   async retry(id: string): Promise<WizardSession> {
     const session = await this.change(id, (current) => {
-      if (current.status === 'thinking' && this.running.has(id))
+      if (current.status !== 'failed' || this.working(current))
         throw new FutureError('Sky is already thinking this through.', 409)
-      Object.assign(current, { status: 'thinking', stage: 'reading', since: nowMs(), error: null })
+      Object.assign(current, { status: 'thinking', stage: 'reading', since: epochMillisecondsNow(), error: null })
     })
     this.think(id)
     return session
@@ -406,13 +506,19 @@ export class DecisionWizard {
   async reword(id: string, input: unknown): Promise<WizardSession> {
     const { text } = RewordInput.parse(input)
     const session = await this.change(id, (current) => {
-      if (current.status !== 'ready') throw new FutureError('Sky is still thinking this through.', 409)
+      if (current.status !== 'ready' || this.working(current) || current.adding)
+        throw new FutureError('Sky is still thinking this through.', 409)
+      if ((current.answers as DecidingAnswers).sealed)
+        throw new FutureError(
+          'The first instinct is already sealed. Keep this question and edit the options instead.',
+          409,
+        )
       Object.assign(current, {
         statement: text,
         why: null,
         status: 'thinking',
         stage: 'reading',
-        since: nowMs(),
+        since: epochMillisecondsNow(),
         error: null,
         plan: null,
         answers: {},
@@ -431,13 +537,13 @@ export class DecisionWizard {
     const session = await this.change(id, (current) => {
       if (current.status !== 'ready' || current.plan?.kind !== 'deciding')
         throw new FutureError('There is no plan to add that to yet.', 409)
-      if (current.adding && !current.adding.error)
+      if (this.working(current) || (current.adding && !current.adding.error))
         throw new FutureError('Sky is already working out something you added.', 409)
       // The reason is kept on the addition while Sky works, so a failed think can be tried again without retyping it.
       current.adding = {
         kind,
         text,
-        since: nowMs(),
+        since: epochMillisecondsNow(),
         error: null,
         ...(asCall ? { call: true, because: because ?? '' } : {}),
       }
@@ -461,6 +567,12 @@ export class DecisionWizard {
         const extended = asCall ? inOwnWords(worked, text) : worked
         await this.change(id, (current) => {
           const answers = current.answers as DecidingAnswers
+          if (extended.guide) {
+            clearAssessment(extended, answers)
+            if (kind === 'option') extended.guide.format = 'selection'
+            extended.rank = []
+            extended.close = null
+          }
           current.plan = extended
           current.adding = null
           // What the person added is theirs to weigh: it joins what they had ticked.
@@ -504,7 +616,8 @@ export class DecisionWizard {
 
   private async ready(id: string): Promise<WizardSession & { plan: DecidingPlan | DecidedPlan }> {
     const session = await this.get(id)
-    if (session.status !== 'ready' || !session.plan) throw new FutureError('Sky is still thinking this through.', 409)
+    if (session.status !== 'ready' || !session.plan || this.working(session) || session.adding)
+      throw new FutureError('Sky is still thinking this through.', 409)
     return session as WizardSession & { plan: DecidingPlan | DecidedPlan }
   }
 
@@ -631,6 +744,10 @@ export class DecisionWizard {
     } else {
       const { plan } = session
       const answers = session.answers as DecidingAnswers
+      if (plan.guide) {
+        requireEvidence(plan, answers, true)
+        if (!plan.guide.assessment) throw new FutureError('Get the Frontier assessment before saving.', 409)
+      }
       const screens = decidingScreens(plan, answers)
       if (
         screens.some((screen) => screen.id === 'open') ||
@@ -660,7 +777,12 @@ export class DecisionWizard {
       )
     const today = (await this.options.today()).ymd
     const written = open
-      ? await this.options.commands.settle({ ...fields, file: open, expected: session.openText! })
+      ? await this.options.commands.settle({
+          ...fields,
+          file: open,
+          expected: session.openText!,
+          ...(record.when ? { when: record.when } : {}),
+        })
       : await this.options.commands.create({
           ...fields,
           when: record.when && record.when !== today ? record.when : undefined,
@@ -696,7 +818,7 @@ export class DecisionWizard {
       title: record.title,
       open: false,
       inForce: record.inForce,
-      when: record.when && record.when !== today ? record.when : null,
+      when: record.when && record.when.slice(0, 10) !== today ? record.when.slice(0, 10) : null,
       look,
       todos: record.firstStep ? [record.firstStep] : [],
       warnings,

@@ -1,4 +1,5 @@
 import type { WizardAnswers } from './answers.ts'
+import type { Inquiry } from './guidance.ts'
 import type { Find, WizardPlan } from './plan.ts'
 
 /**
@@ -17,6 +18,7 @@ export interface ReadCounts {
 export type ThinkStage = 'reading' | 'thinking' | 'writing'
 
 export interface WizardSession {
+  work?: { kind: 'investigate' | 'frontier'; inquiry?: Inquiry; error?: string; since?: number }
   id: string
   /** The decision as the person said it, or as Sky found it */
   statement: string
@@ -56,8 +58,15 @@ export interface WizardSession {
   openStep?: string | null
 }
 
+/** The server measures elapsed time at each read so the browser and service can have different clocks. */
+export interface WizardView extends WizardSession {
+  elapsedMs?: number
+}
+
 /** A wizard that was started and not finished, as the Decisions list shows it */
 export interface WizardSummary {
+  /** Where to pick up a guided decision, without revealing a sealed answer. */
+  next?: string
   id: string
   title: string
   status: WizardSession['status']

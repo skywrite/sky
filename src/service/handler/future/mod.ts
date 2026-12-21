@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { DecisionConflict } from '#commands/all/decisions/lib/settle.ts'
 import { hold } from '../../activity.ts'
 import type { DecisionReview } from './decisionReview.ts'
+import { visibleRun } from './guidance.ts'
 import { recordDecision } from './recordDecision.ts'
 import type { FutureStore } from './store.ts'
 import { FutureError } from './types.ts'
@@ -93,21 +94,27 @@ export function createFutureRoutes({ store, wizard, review }: FutureRoutesOption
   app.post('/decisions/finds', async (c) =>
     c.json(await runs().finds(await store.decisionTitles(), again.parse(await c.req.json()).again)),
   )
-  app.post('/decisions/wizard', async (c) => c.json(await runs().start(await c.req.json()), 201))
+  app.post('/decisions/wizard', async (c) => c.json(visibleRun(await runs().start(await c.req.json())), 201))
   app.use('/decisions/wizard/:id/*', (c, next) =>
     c.req.method === 'POST' ? runs().withRun(c.req.param('id'), next) : next(),
   )
-  app.get('/decisions/wizard/:id', async (c) => c.json(await runs().get(c.req.param('id'))))
+  app.get('/decisions/wizard/:id', async (c) => c.json(visibleRun(await runs().get(c.req.param('id')))))
   app.get('/decisions/wizard/:id/chat', async (c) => c.json(await runs().chat(c.req.param('id'))))
   app.post('/decisions/wizard/:id/progress', async (c) =>
-    c.json(await runs().progress(c.req.param('id'), await c.req.json())),
+    c.json(visibleRun(await runs().progress(c.req.param('id'), await c.req.json()))),
   )
-  app.post('/decisions/wizard/:id/add', async (c) => c.json(await runs().add(c.req.param('id'), await c.req.json())))
-  app.post('/decisions/wizard/:id/drop', async (c) => c.json(await runs().dropAddition(c.req.param('id'))))
+  app.post('/decisions/wizard/:id/work', async (c) =>
+    c.json(visibleRun(await runs().work(c.req.param('id'), await c.req.json()))),
+  )
+  app.post('/decisions/wizard/:id/dismiss', async (c) => c.json(visibleRun(await runs().dropWork(c.req.param('id')))))
+  app.post('/decisions/wizard/:id/add', async (c) =>
+    c.json(visibleRun(await runs().add(c.req.param('id'), await c.req.json()))),
+  )
+  app.post('/decisions/wizard/:id/drop', async (c) => c.json(visibleRun(await runs().dropAddition(c.req.param('id')))))
   app.post('/decisions/wizard/:id/reword', async (c) =>
-    c.json(await runs().reword(c.req.param('id'), await c.req.json())),
+    c.json(visibleRun(await runs().reword(c.req.param('id'), await c.req.json()))),
   )
-  app.post('/decisions/wizard/:id/retry', async (c) => c.json(await runs().retry(c.req.param('id'))))
+  app.post('/decisions/wizard/:id/retry', async (c) => c.json(visibleRun(await runs().retry(c.req.param('id')))))
   app.post('/decisions/wizard/:id/open', async (c) => c.json(await runs().saveOpen(c.req.param('id'))))
   app.post('/decisions/wizard/:id/save', async (c) => c.json(await runs().save(c.req.param('id'))))
   app.post('/decisions/wizard/:id/discard', async (c) => {

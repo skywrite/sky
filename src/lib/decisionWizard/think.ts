@@ -18,6 +18,7 @@ import { extractJson } from '#shared/ai/extractJson.ts'
 import { aiModel, getProfile, roleProfile } from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { listDayChats } from '#shared/models/Chat/ChatStore/mod.ts'
+import type ProjectStore from '#shared/models/Store/ProjectStore/mod.ts'
 import { dayAIChatsDir, fetchNow } from '#shared/nbfs/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile, type RenderInput } from '#shared/prompts/mod.ts'
@@ -25,9 +26,10 @@ import truncate from '#shared/strings/truncate.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { withCategory } from './category.ts'
-import type { Evidence, OpenQuestion, Passage } from './evidence.ts'
-import type { DecisionFacts, Inquiry } from './guidance.ts'
+import { projectEvidence, recentEvidence, type Evidence, type OpenQuestion, type Passage } from './evidence.ts'
+import { nameOptions, type Assessment, type DecisionFacts, type Inquiry, type Question } from './guidance.ts'
 import type { DecidingPlan, Find, WizardPlan } from './plan.ts'
+import { checkedQuestion, FrontierAnswer, ResearchAnswer } from './research.ts'
 import type { ReadCounts, ThinkStage } from './session.ts'
 import {
   optionKey,
@@ -45,10 +47,8 @@ import {
 } from './wire.ts'
 
 /**
- * Sky's thinking for the decision wizard. A decision is thought through once,
- * on the reasoning model at the most effort it offers, and the wizard then
- * walks the person through the result without another model call. Only an
- * option or a want the person types in sends Sky back to think. Whether the
+ * Reasoning prepares the alternatives and investigates each new question.
+ * Frontier evaluates the resulting evidence independently at the call. Whether the
  * decision is Personal or Professional is asked of the decision model once
  * the plan is written (`category.ts`).
  *
@@ -59,6 +59,8 @@ import {
  */
 
 export interface DecisionThinking {
+  investigate(facts: DecisionFacts, inquiry?: Inquiry): Promise<Question>
+  assess(facts: DecisionFacts): Promise<Assessment>
   /** Decisions the last two weeks of the notebook point to; `known` are the ones already written down. */
   find(input: { known: string[] }): Promise<Find[]>
   /** The whole plan for one decision. `related` is the notebook text it rests on, kept for later additions. */
@@ -66,7 +68,7 @@ export interface DecisionThinking {
     input: { statement: string; why?: string; decided: boolean },
     progress: (stage: ThinkStage, read?: ReadCounts) => void,
   ): Promise<{ plan: WizardPlan; read: ReadCounts; related: string }>
-  /** An option the person typed in, worked out like the others and ranked among them. */
+  /** An option the person typed in, worked out like the others. */
   addOption(input: { plan: DecidingPlan; title: string; text: string; related: string }): Promise<DecidingPlan>
   /** A want the person typed in, with its effect on every option. */
   addWant(input: { plan: DecidingPlan; title: string; text: string }): Promise<DecidingPlan>
@@ -114,9 +116,9 @@ async function render(name: string, input: RenderInput): Promise<string> {
   return renderPromptFile(await readPromptFile(promptFile(name)), `${name}.prompt.md`, input).output
 }
 
-/** The reasoning model at the most effort it offers: "max" where the model has it. */
-function fullEffort() {
-  const levels = effortLevels(getProfile(roleProfile('reasoning')))
+/** Use the highest supported effort of the actual model assigned to this role. */
+function fullEffort(role: 'frontier' | 'reasoning') {
+  const levels = effortLevels(getProfile(roleProfile(role)))
   return levels.length ? { effort: levels.at(-1)! } : {}
 }
 
@@ -138,11 +140,11 @@ async function think<T>(
   source: string,
   schema: z.ZodType<T>,
   prompt: string,
-  { full, writing }: { full: boolean; writing?: () => void },
+  { full, writing, role = 'reasoning' }: { full: boolean; writing?: () => void; role?: 'frontier' | 'reasoning' },
 ): Promise<T> {
   return runWithUsageSource(source, async () => {
     const result = streamText({
-      ...aiModel('reasoning', full ? fullEffort() : undefined),
+      ...aiModel(role, full ? fullEffort(role) : undefined),
       prompt: `${prompt}\n\n${contract(schema)}`,
       onError: () => {},
     })
@@ -203,6 +205,28 @@ async function recentDays(today: PlainDate): Promise<{ text: string | undefined;
   return { text: sections.length ? formatSections(sections) : undefined, notes }
 }
 
+const Preparation = WireDeciding.omit({ rank: true, close: true }).extend({
+  format: z.enum(['binary', 'selection']),
+  sacrifices: z.array(z.string()).describe('Two or three specific tradeoffs the person could accept'),
+  options: WireDeciding.shape.options.describe('Two opposite actions for yes/no, otherwise two to five alternatives'),
+})
+
+function prepare(input: z.infer<typeof Preparation>, today: string, fallback: string): DecidingPlan {
+  const plan = toDecidingPlan({ ...input, rank: [] }, today, fallback)
+  return {
+    ...plan,
+    rank: [],
+    guide: {
+      format: plan.options.length === 2 ? input.format : 'selection',
+      sacrifices: input.sacrifices
+        .map((v) => v.trim())
+        .filter(Boolean)
+        .slice(0, 4),
+      questions: [],
+    },
+  }
+}
+
 export function investigationPrompt(today: string, facts: DecisionFacts, evidence: Passage[], inquiry?: Inquiry) {
   return render('decisions-investigate', {
     context: { notebookDate: today },
@@ -228,12 +252,59 @@ export function assessmentPrompt(today: string, facts: DecisionFacts) {
   })
 }
 
-export function createDecisionThinking(tasks: () => CommandService): DecisionThinking {
+export function createDecisionThinking(
+  tasks: () => CommandService,
+  projects: () => ProjectStore | undefined,
+): DecisionThinking {
   const days = async () => {
     const today = (await fetchNow()).plainDateTime.plainDate
     return { today, fallback: today.addDays(LOOK_BACK_DAYS).ymd }
   }
   return {
+    async investigate(facts, inquiry) {
+      const { today } = await days()
+      const title = facts.question ?? ''
+      const context = [facts.context, ...facts.options.map((o) => o.title)].join(' ')
+      const last = facts.assumptions.at(-1)
+      const focus =
+        inquiry?.belief ??
+        (last && last.relevance !== 'execution' && last.relevance !== 'none' && last.result === 'open'
+          ? [last.belief, last.nextStep, last.evidence].filter(Boolean).join(' ')
+          : '')
+      const [documents, recent] = await Promise.all([
+        projectEvidence(DIR_BASE, projects(), [title, focus].join(' '), context),
+        recentEvidence(DIR_BASE, DIR_TIME, today, [
+          { name: 'decision', title, context, since: null, revision: '' },
+          { name: 'check', title: focus || context, context: title, since: null, revision: '' },
+        ]),
+      ])
+      const evidence = [...documents, ...recent]
+      const prompt = await investigationPrompt(today.ymd, facts, evidence, inquiry)
+      try {
+        const answer = await think('future:decision-investigate', ResearchAnswer, prompt, { full: false })
+        return checkedQuestion(answer, evidence, facts, inquiry)
+      } catch (error) {
+        if (error instanceof z.ZodError)
+          throw new Error(
+            'Sky returned an incomplete or overly long question. Your answers are saved. Try the investigation again.',
+            { cause: error },
+          )
+        throw error
+      }
+    },
+    async assess(facts) {
+      const { today } = await days()
+      const prompt = await assessmentPrompt(today.ymd, facts)
+      const result = await think('future:decision-frontier', FrontierAnswer, prompt, { role: 'frontier', full: true })
+      const prose = (text: string) => nameOptions(text, (id) => facts.options.find((o) => o.id === id)?.title)
+      return {
+        pick: result.pick,
+        why: prose(result.why),
+        risk: prose(result.risk),
+        reconsider: prose(result.reconsider),
+        firstStep: prose(result.firstStep),
+      }
+    },
     async find({ known }) {
       const { today } = await days()
       const recent = await recentDays(today)
@@ -293,8 +364,8 @@ export function createDecisionThinking(tasks: () => CommandService): DecisionThi
             today.ymd,
             fallback,
           )
-        : toDecidingPlan(
-            await think('future:decision-weigh', WireDeciding, prompt, { full: true, writing }),
+        : prepare(
+            await think('future:decision-weigh', Preparation, prompt, { full: false, writing }),
             today.ymd,
             fallback,
           )
@@ -319,12 +390,11 @@ export function createDecisionThinking(tasks: () => CommandService): DecisionThi
         },
         notebook: { related: related || undefined },
       })
-      return withOption(
-        plan,
-        await think('future:decision-weigh-option', WireOptionExtension, prompt, { full: true }),
-        today.ymd,
-        fallback,
-      )
+      const source = 'future:decision-weigh-option'
+      const extension = plan.guide
+        ? { ...(await think(source, WireOptionExtension.pick({ option: true }), prompt, { full: false })), rank: [] }
+        : await think(source, WireOptionExtension, prompt, { full: false })
+      return withOption(plan, extension, today.ymd, fallback)
     },
 
     async addWant({ plan, title, text }) {
@@ -337,7 +407,7 @@ export function createDecisionThinking(tasks: () => CommandService): DecisionThi
           key: wantKey(plan.wants.length),
         },
       })
-      return withWant(plan, await think('future:decision-weigh-want', WireWantExtension, prompt, { full: true }))
+      return withWant(plan, await think('future:decision-weigh-want', WireWantExtension, prompt, { full: false }))
     },
   }
 }

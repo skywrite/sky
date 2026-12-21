@@ -40,12 +40,22 @@ const decision = (name: string, summary: string, extra: string, rel: string[]) =
  * `goals: false` leaves it with a tracker and nothing else, as a new notebook is.
  */
 export async function futureFixture({
+  guidance,
+  planning,
   ready = true,
   goals = true,
   /** How Sky words an option the person typed in. The real one rewords it; by default the stand-in does not. */
   reword = (text: string) => text,
   assess = async () => ({ calls: [] }),
-}: { ready?: boolean; goals?: boolean; reword?: (text: string) => string; assess?: typeof reviewCalls } = {}) {
+}: {
+  guidance?: Pick<DecisionThinking, 'investigate' | 'assess'>
+  /** Hold the thinking screen open until a test finishes checking progress. */
+  planning?: Promise<void>
+  ready?: boolean
+  goals?: boolean
+  reword?: (text: string) => string
+  assess?: typeof reviewCalls
+} = {}) {
   const tracking = await trackingFixture()
   const { root, put } = tracking
   await tracking.store.create(crypto.randomUUID(), {
@@ -182,6 +192,14 @@ export async function futureFixture({
   const thought: Array<{ statement: string; decided: boolean }> = []
   const read = { goals: 2, inForce: 1, notes: 9 }
   const thinking: DecisionThinking = {
+    async investigate(facts, inquiry) {
+      if (!guidance) throw new Error('Unexpected investigation')
+      return guidance.investigate(facts, inquiry)
+    },
+    async assess(facts) {
+      if (!guidance) throw new Error('Unexpected assessment')
+      return guidance.assess(facts)
+    },
     async find({ known }) {
       if (known.includes('fail to look')) throw new Error('The model did not answer.')
       return [
@@ -202,11 +220,17 @@ export async function futureFixture({
       thought.push({ statement: input.statement, decided: input.decided })
       progress('reading')
       progress('thinking', read)
+      if (planning) await planning
       if (input.statement.includes('fail')) throw new Error('The model did not answer.')
       if (input.statement.includes('slow')) await new Promise((resolve) => setTimeout(resolve, 3000))
       progress('writing', read)
+      const plan = input.decided ? sampleDecidedPlan() : sampleDecidingPlan()
+      if (guidance && plan.kind === 'deciding') {
+        plan.rank = []
+        plan.guide = { format: 'selection', sacrifices: ['Delay new hiring.'], questions: [] }
+      }
       return {
-        plan: input.decided ? sampleDecidedPlan() : sampleDecidingPlan(),
+        plan,
         read,
         related: 'the notes it rested on',
       }
@@ -264,7 +288,7 @@ export async function futureFixture({
   const settled = async (id: string) => {
     for (let tries = 0; tries < 200; tries++) {
       const run = await wizard.get(id)
-      if (run.status !== 'thinking' && !(run.adding && !run.adding.error)) return run
+      if (run.status !== 'thinking' && !(run.adding && !run.adding.error) && !(run.work && !run.work.error)) return run
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
     throw new Error('The run never settled.')

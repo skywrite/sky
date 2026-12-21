@@ -14,7 +14,7 @@ export function useWizardKeys(next: () => void): void {
       const target = event.target as HTMLElement
       if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (event.key === 'Enter') {
-        if (target.closest('a, button:not([role="radio"]):not([role="checkbox"])')) return
+        if (target.closest('a, summary, button:not([role="radio"]):not([role="checkbox"])')) return
         event.preventDefault()
         latest.current()
       } else if (/^[1-9]$/.test(event.key)) {

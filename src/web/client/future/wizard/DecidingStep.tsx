@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from 'react'
 import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
+import { selected } from '#lib/decisionWizard/guidance.ts'
 import { BANDS, type Band, type DecidingPlan, type Feel } from '#lib/decisionWizard/plan.ts'
 import { decidingRecord } from '#lib/decisionWizard/record.ts'
 import { chosenOptions, finalCall, oddsFarApart, skyPick } from '#lib/decisionWizard/screens.ts'
@@ -122,8 +123,12 @@ export function DecidingStep(props: DecidingStepProps) {
   if (screen === 'frame')
     return (
       <Step
-        q="Which of these are you deciding?"
-        lede="The same worry can be put as a narrower or a wider decision. The wider it is, the more options it leaves open."
+        q={plan.guide ? 'Is this the right question?' : 'Which of these are you deciding?'}
+        lede={
+          plan.guide
+            ? plan.context
+            : 'The same worry can be put as a narrower or a wider decision. The wider it is, the more options it leaves open.'
+        }
       >
         <Choices
           items={plan.frames.map((frame, at) => ({
@@ -134,12 +139,16 @@ export function DecidingStep(props: DecidingStepProps) {
           }))}
           picked={answers.frame === undefined ? [] : [String(answers.frame)]}
           onPick={(id) => set({ frame: Number(id) })}
-          other={{
-            label: 'Put it another way…',
-            hint: 'Your own words for the decision.',
-            note: 'Sky thinks it through again from your wording. That takes several minutes.',
-            onUse: onReword,
-          }}
+          other={
+            answers.sealed
+              ? undefined
+              : {
+                  label: 'Put it another way…',
+                  hint: 'Your own words for the decision.',
+                  note: 'Sky thinks it through again from your wording. That takes several minutes.',
+                  onUse: onReword,
+                }
+          }
         />
       </Step>
     )
@@ -262,8 +271,8 @@ export function DecidingStep(props: DecidingStepProps) {
               tag: option.mine ? 'You named this' : 'Sky added this',
               ...(option.mine ? {} : { tagKind: 'sky' as const }),
             }))}
-            picked={chosen.map(String)}
-            onPick={(id) => set({ options: toggled(chosen, Number(id)) })}
+            picked={selected(plan, answers).map(String)}
+            onPick={(id) => set({ options: toggled(selected(plan, answers), Number(id)) })}
             other={{
               label: 'Add an option…',
               hint: 'One that Sky did not think of.',
@@ -592,7 +601,15 @@ export function DecidingStep(props: DecidingStepProps) {
       >
         <Choices
           items={[
-            ...asChoices([...(option.firstSteps ?? []), ...own]),
+            ...asChoices([
+              ...new Set([
+                ...(plan.guide?.assessment?.pick === call && plan.guide.assessment.firstStep
+                  ? [plan.guide.assessment.firstStep]
+                  : []),
+                ...(option.firstSteps ?? []),
+                ...own,
+              ]),
+            ]),
             {
               id: NOTHING,
               title: 'Nothing, deciding it was the action',

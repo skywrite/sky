@@ -135,9 +135,10 @@ export function DecisionsList({
                     navigate={navigate}
                   />
                   <span className="sky-future-under">
-                    {decision.goals.length
-                      ? `Weighs on ${listed(decision.goals.map((goal) => goal.title))}`
-                      : 'Not tied to a goal'}
+                    {run?.next ??
+                      (decision.goals.length
+                        ? `Weighs on ${listed(decision.goals.map((goal) => goal.title))}`
+                        : 'Not tied to a goal')}
                   </span>
                   {when(decision) && <span className="sky-future-meta">{when(decision)}</span>}
                 </div>

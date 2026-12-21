@@ -94,12 +94,14 @@ export function DecisionPage({
   const frames = weighing?.plan.frames ?? []
   const kept = weighing ? (weighing.answers.frame ?? frames.findIndex((frame) => frame.title === decision.title)) : -1
   const wider = frames.filter((frame, at) => at > kept && frame.title !== decision.title)
-  const summary = weighing
-    ? weighingSummary(
-        weighing.plan,
-        weighing.recordedSeparately ? { ...weighing.answers, final: undefined } : weighing.answers,
-      )
-    : []
+  const summary = weighing?.plan.guide
+    ? []
+    : weighing
+      ? weighingSummary(
+          weighing.plan,
+          weighing.recordedSeparately ? { ...weighing.answers, final: undefined } : weighing.answers,
+        )
+      : []
 
   return (
     <div className="sky-decision">
@@ -117,6 +119,11 @@ export function DecisionPage({
               <span>{stands}</span>
             </p>
           )}
+          {decision.state === 'open' && weighing?.next && (
+            <p className="sky-future-sub">
+              <span>Next · {weighing.next}</span>
+            </p>
+          )}
           {decision.firstStep && (
             <p className="sky-future-sub">
               <span>
@@ -128,12 +135,17 @@ export function DecisionPage({
         </div>
         <div className="sky-future-head-actions">
           {decision.state === 'open' && (
-            <Button variant="primary" onClick={() => actions.mark(decision)}>
+            <Button
+              variant={weighing?.plan.guide && run ? 'default' : 'primary'}
+              onClick={() => actions.mark(decision)}
+            >
               Mark as decided
             </Button>
           )}
           {run && decision.state === 'open' && (
-            <Button onClick={() => navigate(wizardHref(run))}>Continue deciding</Button>
+            <Button variant={weighing?.plan.guide ? 'primary' : 'default'} onClick={() => navigate(wizardHref(run))}>
+              Continue deciding
+            </Button>
           )}
           <Button component="a" href={fileHref(decision.file)} variant="secondary">
             Open the file

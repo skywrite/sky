@@ -23,7 +23,7 @@ export function WizardStart({
   onChanged: () => Promise<void>
 }) {
   const [finds, setFinds] = useState<FindsView | null>(null)
-  const [own, setOwn] = useState<string[]>([])
+  const [own, setOwn] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
   const [decided, setDecided] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
@@ -54,6 +54,7 @@ export function WizardStart({
   const find = found.find((item) => item.title === picked)
   const pick = (title: string) => {
     setPicked(title)
+    setOwn('')
     // Sky's read of a find is a starting point; the chips below let the person say otherwise.
     setDecided(found.find((item) => item.title === title)?.decided ?? null)
   }
@@ -94,15 +95,32 @@ export function WizardStart({
       </nav>
       <h1>Add a decision</h1>
       <section className="sky-wizard-q sky-wizard-start">
-        <h2>What’s the decision?</h2>
-        <p className="sky-wizard-lede">
-          {finds?.status === 'looking'
-            ? 'Sky is looking through your last two weeks for decisions you are facing, or made without writing down. You can also say your own.'
-            : found.length
-              ? 'Sky went through your last two weeks and found these. Pick one, or say your own.'
-              : 'Say it the way you would out loud: one you are facing, or one you have already made.'}
-        </p>
-        {finds?.status === 'looking' && (
+        <h2>What are you trying to decide?</h2>
+        <div className="sky-wizard-because">
+          <textarea
+            aria-label="Decision question"
+            rows={3}
+            value={own}
+            maxLength={2000}
+            placeholder="Start with a rough question…"
+            onChange={(e) => {
+              const text = e.currentTarget.value
+              setOwn(text)
+              if (!own) setDecided(null)
+              setPicked(text.trim() || null)
+            }}
+          />
+        </div>
+        {!own && (
+          <p className="sky-wizard-lede">
+            {finds?.status === 'looking'
+              ? 'Sky is looking through your last two weeks for decisions you are facing, or made without writing down. You can also say your own.'
+              : found.length
+                ? 'Sky went through your last two weeks and found these. Pick one, or say your own.'
+                : 'Say it the way you would out loud: one you are facing, or one you have already made.'}
+          </p>
+        )}
+        {!own && finds?.status === 'looking' && (
           <p className="sky-wizard-note" role="status">
             Looking through your notebook…
           </p>
@@ -115,7 +133,7 @@ export function WizardStart({
             </button>
           </p>
         )}
-        {finds?.status === 'ready' && !found.length && (
+        {!own && finds?.status === 'ready' && !found.length && (
           <p className="sky-wizard-note">
             Sky found no decisions in your last two weeks that are not already written down.{' '}
             <button type="button" className="sky-wizard-link" onClick={() => void lookAgain()}>
@@ -123,30 +141,19 @@ export function WizardStart({
             </button>
           </p>
         )}
-        <Choices
-          items={[
-            ...found.map((item) => ({
+        {!own && found.length > 0 && (
+          <Choices
+            items={found.map((item) => ({
               id: item.title,
               title: item.title,
               why: item.why,
               tag: item.decided ? 'Looks decided' : 'Still deciding',
               ...(item.decided ? { tagKind: 'force' as const } : {}),
-            })),
-            ...own.map((text) => ({ id: text, title: text, why: 'In your words.' })),
-          ]}
-          picked={picked ? [picked] : []}
-          onPick={pick}
-          other={{
-            label: 'Something else…',
-            hint: 'Say it the way you would out loud.',
-            placeholder: 'e.g. Whether to renew the office lease',
-            onUse: (text) => {
-              setOwn((all) => (all.includes(text) ? all : [...all, text]))
-              setPicked(text)
-              setDecided(null)
-            },
-          }}
-        />
+            }))}
+            picked={picked ? [picked] : []}
+            onPick={pick}
+          />
+        )}
         {picked && (
           <>
             <h3 className="sky-wizard-ask">Where does it stand?</h3>
@@ -170,8 +177,9 @@ export function WizardStart({
           </Button>
         </div>
         <p className="sky-wizard-note">
-          Sky then thinks it through once, at full effort. That can take 10 to 15 minutes, and you can leave while it
-          does.
+          {decided
+            ? 'Sky will reconstruct what you knew at the time.'
+            : 'Start with a rough question. Sky uses Reasoning to investigate with you and Frontier for an independent assessment when you’re ready to decide.'}
         </p>
       </section>
     </div>
