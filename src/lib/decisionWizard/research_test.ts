@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { aiModel } from '#shared/ai/models.ts'
 import ProjectStore from '#shared/models/Store/ProjectStore/mod.ts'
 import { assert, test } from '#test'
+import { withShippedConfig } from '#test/shippedConfig.ts'
 import { projectEvidence, type Evidence } from './evidence.ts'
 import {
   assumptionLines,
@@ -13,11 +15,36 @@ import {
   needsRelevance,
   type Check,
 } from './guidance.ts'
-import { checkedQuestion, ResearchAnswer } from './research.ts'
+import { checkedQuestion, investigationTask, ResearchAnswer } from './research.ts'
 import { sampleDecidingPlan, SAMPLE_TODAY } from './testHelpers.ts'
-import { assessmentPrompt, investigationPrompt } from './think.ts'
+import { assessmentPrompt, decisionLanguageModel, investigationPrompt } from './think.ts'
 
-test('Reasoning checks the exact quote before presenting a finding and Frontier gets only the decision record', async () => {
+withShippedConfig()
+
+test('the decision workflow reserves maximum effort for the independent assessment', () => {
+  const models = (['decision-research', 'decision-framing', 'frontier'] as const).map(decisionLanguageModel)
+  assert({
+    given: 'the shipped models for research, framing and the final assessment',
+    should: 'use Astra at each stage without changing the shared Frontier or Reasoning preset',
+    actual: [
+      ...models.map(({ model, providerOptions }) => [
+        (model as { modelId: string }).modelId,
+        providerOptions?.openai?.reasoningEffort,
+      ]),
+      aiModel('frontier').providerOptions?.openai?.reasoningEffort,
+      (aiModel('reasoning').model as { modelId: string }).modelId,
+    ],
+    expected: [
+      ['gpt-6.3-astra', 'medium'],
+      ['gpt-6.3-astra', 'high'],
+      ['gpt-6.3-astra', 'max'],
+      'xhigh',
+      'claude-opus-5-5',
+    ],
+  })
+})
+
+test('Sky checks the exact quote before presenting a finding and Frontier gets only the decision record', async () => {
   const plan = sampleDecidingPlan()
   const facts = decisionFacts(plan, {
     frame: 0,
@@ -91,6 +118,45 @@ test('Reasoning checks the exact quote before presenting a finding and Frontier 
     sealed: true,
     call: 1,
     reason: 'Private answer',
+  })
+  const followUp = (check: Partial<Check>) =>
+    investigationTask(
+      decisionFacts(plan, {
+        checks: { 0: { estimates: [], ...check } },
+      }),
+    )
+  assert({
+    given: 'routine research, a proposed assumption and follow-ups after different answers',
+    should: 'spend more effort challenging assumptions and revisiting high-impact or disputed evidence',
+    actual: [
+      investigationTask(facts),
+      investigationTask(facts, inquiry),
+      followUp({ relevance: 'decision' }),
+      followUp({ relevance: 'unsure' }),
+      followUp({ result: 'refuted' }),
+      followUp({ evidence: 'The start date changed.' }),
+      followUp({
+        estimates: [
+          { probability: 30, why: 'Before' },
+          { probability: 60, why: 'After' },
+        ],
+      }),
+      followUp({ relevance: 'execution', result: 'refuted' }),
+      followUp({ relevance: 'none' }),
+      followUp({ relevance: 'decision', result: 'confirmed' }),
+    ],
+    expected: [
+      'decision-research',
+      'decision-framing',
+      'decision-framing',
+      'decision-framing',
+      'decision-framing',
+      'decision-framing',
+      'decision-framing',
+      'decision-research',
+      'decision-research',
+      'decision-research',
+    ],
   })
   const investigation = await investigationPrompt(SAMPLE_TODAY, facts, evidence, inquiry)
   const assessment = await assessmentPrompt(SAMPLE_TODAY, after)

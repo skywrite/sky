@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # The decision wizard
@@ -20,8 +20,14 @@ Someone recording a decision already made can reconstruct what they knew at the 
 
 New open decisions carry a `guide`.
 Older runs without one keep their original steps, ranking and saved answers.
-The reasoning role prepares the question, alternatives, possible outcomes, tradeoffs and suggested answers.
-At each investigation it reads the current answers, recent notebook passages and relevant project documents.
+Decision framing prepares the question, alternatives, possible outcomes, tradeoffs and suggested answers.
+Decision research handles notebook queries, evidence gathering and routine follow-ups.
+Both tasks follow the Frontier model by default, with high effort for framing and medium for research when supported.
+An explicit preset or another role keeps its own effort.
+
+Each investigation reads the current answers, recent notebook passages and relevant project documents.
+Use framing to challenge a person's assumption or revisit a pivotal, disputed or revised assumption.
+Keep routine follow-ups and implementation details on research.
 The project index identifies candidates. Read the saved files again and match quotes to those passages before citing them.
 The person can also supply an assumption and evidence directly.
 
@@ -35,7 +41,8 @@ Older unanswered questions begin with relevance. Preserve estimates that were al
 The first instinct stays in the server's run until the decision is recorded.
 Keep it out of the open Markdown, chat brief and responses sent back to the wizard.
 Both model requests use the explicit fields from `decisionFacts`, which also omit the provisional pick and earlier advice.
-After the person weighs the alternatives, the frontier role assesses the current facts at its highest supported effort.
+After the person weighs the alternatives, Frontier independently assesses the facts at its highest supported effort.
+Changes to the framing and research assignments never affect which model makes this assessment.
 Changing those facts invalidates the assessment.
 Changing only the provisional pick leaves the independent assessment valid.
 Only an eligible option can be recommended, and the person confirms the final decision.
@@ -54,7 +61,7 @@ A decision's category decides which side of the day its day line, its first step
 Sky's pick comes from the decision model once the plan is written (`category.ts`).
 It is judged on the person's own words and the plan's situation,
 by the same judge that sorts day items, messages and chats.
-The plan's prompt gives the reasoning model no rule for the category,
+The plan's prompt gives the framing model no rule for the category,
 so the `category` it returns is only the stand-in for when the decision model cannot answer.
 Guided decisions keep their original category when settled.
 The older wizard and the path for recording a past decision start with Sky's suggestion.

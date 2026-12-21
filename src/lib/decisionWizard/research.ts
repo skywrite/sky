@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { DecisionWizardTask } from '#universal/ai/tasks.ts'
 import { normalizeQuote, type Passage } from './evidence.ts'
 import { CHECK_KINDS, nameOptions, type DecisionFacts, type Inquiry, type Question } from './guidance.ts'
 
@@ -26,6 +27,23 @@ export const FrontierAnswer = z.object({
   reconsider: line,
   firstStep: z.string().trim().max(400),
 })
+
+/** Decide before requesting a question, without asking another model to score its difficulty. */
+export function investigationTask(facts: DecisionFacts, inquiry?: Inquiry): DecisionWizardTask {
+  if (inquiry) return 'decision-framing'
+  const last = facts.assumptions.at(-1)
+  if (!last || last.relevance === 'none' || last.relevance === 'execution') return 'decision-research'
+  if (last.result === 'refuted') return 'decision-framing'
+  if (
+    last.result === 'open' &&
+    (last.relevance === 'decision' ||
+      last.relevance === 'unsure' ||
+      (last.evidence?.trim() && last.sources.length) ||
+      (last.personEstimates?.length ?? 0) > 1)
+  )
+    return 'decision-framing'
+  return 'decision-research'
+}
 
 export function checkedQuestion(
   answer: z.infer<typeof ResearchAnswer>,

@@ -8,7 +8,7 @@ import colors from 'picocolors'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelFor, OPUS, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
+import { aiModelFor, aiModelForTask, OPUS, SOL_ULTRAFAST_LOW } from '#shared/ai/models.ts'
 import { cachedInstructions } from '#shared/ai/promptCache.ts'
 import { inVoiceCall } from '#shared/ai/voiceCall.ts'
 import { DIR_AI_MEMORY } from '#shared/config.ts'
@@ -23,6 +23,7 @@ import {
 import { loadMemories, renderVocabularyBlock } from '#shared/models/Memory/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { type RenderInput, renderPromptFile } from '#shared/prompts/mod.ts'
+import { MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { formatEntityContext, gatherEntityContext } from './_entityContext.ts'
 
@@ -42,6 +43,7 @@ const MAX_QUERY_REPAIRS = 2
 // -----------------------------------------------------------------------------
 
 const params = {
+  modelTask: Flag.string('Use the calling task’s model for query generation', { hidden: true, optional: true }),
   question: Arg.string('Question to gather context for'),
   since: Flag.string('Limit time-based queries to this period (e.g., 1y, 6mo)', {
     short: 's',
@@ -141,13 +143,12 @@ export default class AIContextSelectorTask extends Command {
 
 Write the GraphQL query to gather context for answering this question.`
 
-    // Query generation runs on Opus 5.5. Inside a voice call, where a capture or
-    // a lookup has someone waiting on the line, it runs on Sol Ultrafast at low
-    // effort instead: the tier is for voice only. The balanced role (Sonnet)
-    // had matched Opus on query quality here (eval 2026-06-13).
-    const model = inVoiceCall() ? SOL_ULTRAFAST_LOW : OPUS
+    // A caller can supply its task for both the initial query and any repairs.
+    const task = MODEL_TASKS.find(({ id }) => id === args.modelTask)
+    if (args.modelTask && !task) return CommandResult.fail(`Unknown model task: ${args.modelTask}`)
+    const model = task ? aiModelForTask(task.id) : aiModelFor(inVoiceCall() ? SOL_ULTRAFAST_LOW : OPUS)
     const result = await generateText({
-      ...aiModelFor(model),
+      ...model,
       instructions: cachedInstructions(systemPrompt),
       prompt: userPrompt,
     })
@@ -175,7 +176,7 @@ Write the GraphQL query to gather context for answering this question.`
       })
 
       const repair = await generateText({
-        ...aiModelFor(model),
+        ...model,
         instructions: cachedInstructions(systemPrompt),
         prompt: `${userPrompt}
 

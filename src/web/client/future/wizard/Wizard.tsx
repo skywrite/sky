@@ -482,7 +482,7 @@ export function Wizard({
         <section className="sky-wizard-q" aria-label={stages[screen.stage]}>
           {run.work ? (
             <div className="sky-guide-wait">
-              <div className="sky-guide-label">{run.work.kind === 'frontier' ? 'Frontier' : 'Reasoning'}</div>
+              <div className="sky-guide-label">{run.work.kind === 'frontier' ? 'Frontier' : 'Investigating'}</div>
               {run.work.error ? (
                 <>
                   <h2>Your answers are saved</h2>
@@ -517,7 +517,7 @@ export function Wizard({
                   <p className="sky-wizard-lede">
                     {run.work.kind === 'frontier'
                       ? 'Frontier has your goals, tradeoffs and evidence. Your first instinct and provisional pick stay private.'
-                      : 'Reasoning is checking project documents and recent activity for a question that could change your decision.'}
+                      : 'Sky is checking project documents and recent activity for a question that could change your decision.'}
                   </p>
                   <Elapsed compact key={run.work.since} elapsedMs={run.elapsedMs} />
                   <p className="sky-wizard-note">You can leave this page. Pick up here later from Decisions.</p>

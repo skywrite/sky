@@ -14,7 +14,7 @@ import { z } from 'zod'
 import type CommandService from '#commands/lib/core/CommandService.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { extractJson } from '#shared/ai/extractJson.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModel, aiModelForTask } from '#shared/ai/models.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import ContextAssembler from '#shared/models/AI/ContextAssembler/mod.ts'
 import { createRecencyTypeScorer } from '#shared/models/AI/ContextAssembler/scorers.ts'
@@ -24,6 +24,7 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { toTimeRef } from '#shared/nbfs/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { type RenderInput, renderPromptFile } from '#shared/prompts/mod.ts'
+import type { TaskId } from '#universal/ai/tasks.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 // -----------------------------------------------------------------------------
@@ -108,11 +109,13 @@ export async function gatherNotebookContext(
   baseDir: string,
   description: string,
   today: PlainDate,
+  modelTask?: TaskId,
 ): Promise<NotebookContext> {
   try {
     const filesResult = await tasks.run('ai:context:files', {
       question: description,
       since: '90d',
+      ...(modelTask && { modelTask }),
     })
 
     if (filesResult.status !== 'success' || !filesResult.data?.paths?.length) {
@@ -185,6 +188,7 @@ export type ClarifierRound =
   | { kind: 'question'; question: string; reason: string }
 
 export interface ClarifierRoundOptions {
+  modelTask?: TaskId
   /** Contents of the .prompt.md file */
   promptContent: string
   /** Prompt filename, for render error reporting */
@@ -199,6 +203,7 @@ export interface ClarifierRoundOptions {
 }
 
 export interface PromptJsonOptions<T> {
+  modelTask?: TaskId
   /** Contents of the .prompt.md file */
   promptContent: string
   /** Prompt filename, for render error reporting */
@@ -231,7 +236,7 @@ export async function runPromptJson<T>(opts: PromptJsonOptions<T>): Promise<T> {
     }
 
     const result = await generateText({
-      ...aiModel('reasoning'),
+      ...(opts.modelTask ? aiModelForTask(opts.modelTask) : aiModel('reasoning')),
       prompt: rendered,
     })
 
@@ -252,6 +257,7 @@ export async function runPromptJson<T>(opts: PromptJsonOptions<T>): Promise<T> {
  */
 export async function runClarifierRound(opts: ClarifierRoundOptions): Promise<ClarifierRound> {
   const parsed = await runPromptJson({
+    modelTask: opts.modelTask,
     promptContent: opts.promptContent,
     promptName: opts.promptName,
     input: opts.input,
@@ -289,6 +295,7 @@ export interface ClarifierLabels {
 }
 
 export interface ClarifierLoopOptions {
+  modelTask?: TaskId
   /** Absolute path to the .prompt.md file */
   promptFile: string
   /** Prompt filename, for render error reporting */
@@ -340,6 +347,7 @@ export async function runClarifierLoop(
 
     try {
       outcome = await runClarifierRound({
+        modelTask: opts.modelTask,
         promptContent,
         promptName: opts.promptName,
         input: opts.buildInput(currentInput, conversationHistory),

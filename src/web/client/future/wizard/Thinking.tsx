@@ -28,7 +28,9 @@ export function Thinking({ run, onRetry, onDiscard }: { run: WizardView; onRetry
     read
       ? `Read what bears on this: ${read.goals} goal${read.goals === 1 ? '' : 's'}, ${read.inForce} decision${read.inForce === 1 ? '' : 's'} in force, ${read.notes} note${read.notes === 1 ? '' : 's'}`
       : 'Reading what bears on this in your notebook',
-    run.decided ? 'Thinking it through at full effort' : 'Clarifying the question and identifying alternatives',
+    run.decided
+      ? 'Identifying the alternatives you considered'
+      : 'Clarifying the question and identifying alternatives',
     'Writing up what you will be asked',
   ]
   return (
@@ -37,7 +39,7 @@ export function Thinking({ run, onRetry, onDiscard }: { run: WizardView; onRetry
       <p className="sky-wizard-lede">
         {run.decided
           ? 'Sky is reconstructing what you knew when you decided.'
-          : 'Sky is using Reasoning to read your notebook and clarify the decision. You’ll get to check the question and options before investigating the tradeoffs.'}
+          : 'Sky is checking your notebook and clarifying the decision. You’ll review the question and options before weighing the tradeoffs.'}
       </p>
       <div className="sky-wizard-wait">
         <Elapsed key={run.since} elapsedMs={run.elapsedMs} />

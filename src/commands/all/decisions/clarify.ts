@@ -103,11 +103,13 @@ export default class DecisionsClarifyTask extends Command {
       baseDir,
       statement,
       context.notebookNow.plainDateTime.plainDate,
+      'decision-research',
     )
 
     try {
       const now = await fetchNow()
       const draft = await runPromptJson({
+        modelTask: 'decision-framing',
         promptContent: await readPromptFile(DRAFT_FILE),
         promptName: 'decisions-draft.prompt.md',
         input: {

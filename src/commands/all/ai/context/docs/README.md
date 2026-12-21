@@ -1,6 +1,6 @@
 ---
 created: 2026-08-15
-updated: 2026-11-30
+updated: 2026-12-21
 ---
 
 # ai:context — how a question becomes a bounded notebook query
@@ -10,9 +10,10 @@ Each stage is its own command, composable from the CLI:
 1. **`ai:context:date`** (`date.ts`, fast model) — extracts a lookback
    duration (`since`), a stated end (`until`), and any explicit `dates`
    from the message, then enforces the coverage invariant below in code.
-2. **`ai:context:sel`** (`sel.ts`, Opus 5.5; Sol Ultrafast at low effort while a voice call
-   waits on it) — writes GraphQL against
-   the DomainCollection schema. A stated `since` becomes `recent:` on every
+2. **`ai:context:sel`** (`sel.ts`) writes GraphQL against the DomainCollection schema.
+   It uses Opus 5.5 by default and Sol Ultrafast at low effort when a voice call is waiting.
+   A caller such as Decisions can supply a model task through `ai:context:files` for the query and any repairs.
+   A stated `since` becomes `recent:` on every
    dated root with `limit` omitted (the period is the bound); a stated end
    switches to a `dateGte`/`dateLte` pair instead — `recent:` always closes
    at now and would silently re-open a closed range.

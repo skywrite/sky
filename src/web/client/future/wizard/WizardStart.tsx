@@ -179,7 +179,7 @@ export function WizardStart({
         <p className="sky-wizard-note">
           {decided
             ? 'Sky will reconstruct what you knew at the time.'
-            : 'Start with a rough question. Sky uses Reasoning to investigate with you and Frontier for an independent assessment when you’re ready to decide.'}
+            : 'Start with a rough question. Sky helps you find evidence and weigh alternatives. Frontier gives an independent assessment when you’re ready to decide.'}
         </p>
       </section>
     </div>

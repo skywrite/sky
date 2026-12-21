@@ -19,6 +19,7 @@ import type { QueryTruncation } from '#shared/models/DomainCollection/query/reso
 // -----------------------------------------------------------------------------
 
 const params = {
+  modelTask: Flag.string('Use the calling task’s model for query generation', { hidden: true, optional: true }),
   question: Arg.string('Question to find relevant files for'),
   since: Flag.string('Only include time-based docs from this period (e.g., 1y, 6mo, 90d, auto)', {
     short: 's',
@@ -125,6 +126,7 @@ export default class AIContextFilesTask extends Command {
       since: resolvedSince === 'all' ? undefined : resolvedSince,
       until: resolvedUntil,
       from: resolvedStart,
+      ...(args.modelTask && { modelTask: args.modelTask }),
     })
 
     if (selResult.status !== 'success' || !selResult.data?.query) {

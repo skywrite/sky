@@ -10,7 +10,7 @@ import { openEditor } from '#lib/shell/openEditor.ts'
 import slugify from '#lib/string/slugify.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { extractJson } from '#shared/ai/extractJson.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { aiModelForTask } from '#shared/ai/models.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { fetchNow } from '#shared/nbfs/mod.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
@@ -117,11 +117,13 @@ export default class DecisionsNewTask extends Command {
       baseDir,
       initialDescription as string,
       context.notebookNow.plainDateTime.plainDate,
+      'decision-research',
     )
     spinner.stop(notebookContext ? colors.dim('Context loaded') : colors.dim('No additional context found'))
 
     // Step 3: Clarify the decision until it's well-formed
     const decisionResult = await runClarifierLoop(initialDescription as string, {
+      modelTask: 'decision-framing',
       promptFile: CLARIFIER_FILE,
       promptName: 'decisions-clarifier.prompt.md',
       buildInput: (currentInput, conversationHistory) => ({
@@ -178,6 +180,7 @@ export default class DecisionsNewTask extends Command {
     }
 
     const outcomesResult = await runClarifierLoop(initialOutcome as string, {
+      modelTask: 'decision-framing',
       promptFile: OUTCOMES_FILE,
       promptName: 'decisions-outcomes.prompt.md',
       buildInput: (currentInput, conversationHistory) => ({
@@ -250,7 +253,7 @@ export default class DecisionsNewTask extends Command {
 
     try {
       const result = await generateText({
-        ...aiModel('reasoning'),
+        ...aiModelForTask('decision-framing'),
         prompt: renderedFormat,
       })
 
