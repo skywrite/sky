@@ -11,8 +11,9 @@ updated: 2026-12-19
   (`chat`, `frontier`, `reasoning`, `fast`, `balanced`, `vision`) have shipped defaults in
   `ROLES`; `ai.roles` assigns them to presets in the user's configuration.
   `chat` names only what a new chat opens on; a thread's picker overrides it.
-  `frontier` is the top-tier lane for the hardest problems (`summary:week`,
-  `week:checkin`) and ships on `default-fable-5.2`.
+  `frontier` ships on `default-gpt-6.3-astra-xhigh` for weekly summaries, weekly grading and final decision assessments.
+  [Decisions](../../../lib/decisionWizard/docs/README.md#investigate-before-recommending) requests the model's
+  highest supported effort for the final assessment.
 - **profile** — `default-opus-5.5`. A named provider + model + options tuple; an optional `label` names it
   in pickers and Settings (else the model's name). The shipped set is `defaultProfiles.ts`; a person's own come from
   `ai.profiles` in `~/.sky/config.jsonc` (config wins on a name clash).
@@ -245,9 +246,9 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   Add the old name and its replacement to `RETIRED_PROFILES` in `defaultProfiles.ts` in the same change.
   Roles, pinned tasks and Writing Voice follow the replacement through `currentProfileName`.
   A custom preset under the old name still takes precedence.
-- [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has a standard preset
-  (`default-gpt-6.3-astra`) and a Fast preset (`default-gpt-6.3-astra-fast`).
-  Both default to high effort. Changing effort preserves the selected service tier.
+- [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has standard and Fast presets
+  (`default-gpt-6.3-astra` and `default-gpt-6.3-astra-fast`) at high effort.
+  Frontier uses a separate standard-tier preset at xhigh effort. Changing effort preserves the selected service tier.
 - Changing the shipped `ROLES.reasoning` also changes the VS Code command-palette titles.
   Run `node scripts/syncTitles.ts` in `extensions/vscode`; `dev:check`
   fails until they are in sync.

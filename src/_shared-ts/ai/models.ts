@@ -137,13 +137,13 @@ export type ProfileName = keyof typeof PROFILES
  * `chat` is the profile a new chat opens on, and only that. Chat is its own lane because a long,
  * tool-driven conversation earns Sol's Ultrafast tier, while the one-shot work on `reasoning`
  * (daily summaries, meetings, extraction, document summaries) keeps Opus's depth without that tier's 6x price.
- * `frontier` is the top-tier lane for the hardest problems — weekly summaries (`summary:week`)
- * and weekly grading (`week:checkin`) — defaulting to Fable 5.2 at xhigh effort.
+ * `frontier` defaults to GPT-6.3 Astra at xhigh effort for weekly summaries, weekly grading
+ * and the final assessment in Decisions. Individual calls can override effort.
  * Chat summaries read `reasoning` too; a thread's picker overrides `chat` for that thread alone.
  */
 export const ROLES = {
   chat: 'default-gpt-6.1-sol-ultrafast',
-  frontier: 'default-fable-5.2',
+  frontier: 'default-gpt-6.3-astra-xhigh',
   reasoning: 'default-opus-5.5',
   fast: 'default-haiku-5.5',
   balanced: 'default-sonnet-5.5',

@@ -91,6 +91,13 @@ export const PROFILES = {
     contextWindow: 1_050_000,
     options: { reasoningEffort: 'high' },
   }),
+  // Frontier has its own preset so tasks pinned to standard Astra keep their current effort.
+  'default-gpt-6.3-astra-xhigh': defineProfile({
+    provider: 'openai',
+    model: 'gpt-6.3-astra',
+    contextWindow: 1_050_000,
+    options: { reasoningEffort: 'xhigh' },
+  }),
   'default-gpt-6.3-astra-fast': defineProfile({
     provider: 'openai',
     model: 'gpt-6.3-astra',

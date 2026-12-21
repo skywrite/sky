@@ -171,6 +171,36 @@ test('preset effort is inherited, overridden per provider without mutating prese
   })
 })
 
+test('Frontier defaults to Astra at xhigh without changing shared Astra presets or explicit assignments', () => {
+  const frontier = aiModel('frontier')
+  const standard = aiModelByProfile('default-gpt-6.3-astra')
+  const fast = aiModelByProfile('default-gpt-6.3-astra-fast')
+  const config: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { frontier: 'default-fable-5.2' },
+  }
+  assert({
+    given: 'the shipped Frontier role, a task following it and a saved Frontier preference',
+    should: 'resolve the new default independently and honor the saved preference',
+    actual: [
+      modelId(frontier.model),
+      frontier.providerOptions?.openai,
+      taskProfile('weekly-summary'),
+      standard.providerOptions?.openai,
+      fast.providerOptions?.openai,
+      taskProfile('weekly-summary', config),
+    ],
+    expected: [
+      'gpt-6.3-astra',
+      { reasoningEffort: 'xhigh' },
+      'default-gpt-6.3-astra-xhigh',
+      { reasoningEffort: 'high' },
+      { reasoningEffort: 'high', serviceTier: 'fast' },
+      'default-fable-5.2',
+    ],
+  })
+})
+
 test('role assignments resolve the current preset, including overridden built-ins and preserved labels', () => {
   const config: SkyConfig['ai'] = {
     models: { strong: '', fast: '', transcription: '' },
