@@ -26,15 +26,12 @@ export const TYPESAFE_BASE_URL = 'https://api.typesafe.ai'
 export const TYPESAFE_SECRET = { category: 'typesafe', name: 'main' } as const
 
 /**
- * The Jev release every question goes to, named outright. TypeSafe's
- * aliases (`jev-latest`, `jev-preview`) move the day a release ships, and
- * every gate in Sky — the preflight skip lines, task admission, the outbox
- * screen, calendar classification, the recording category, the browser
- * loop's done/person/risky gates — was measured on this release; an alias
- * would retune them all silently. Move the pin on purpose: replay recorded
- * verdicts against the new release first, then change this one line.
+ * Keep the version explicit because Sky's decision gates use the model's
+ * confidence scores. TypeSafe's aliases (`jev-latest`, `jev-preview`) can
+ * move across releases and change which results pass. Replay recorded
+ * verdicts before changing this pin.
  */
-export const JEV_MODEL = 'jev-1.13.0'
+export const JEV_MODEL = 'jev-1.16.0'
 
 export const MISSING_TYPESAFE_KEY =
   'No TypeSafe API key in the keychain — add it under Settings → Connections, ' +
