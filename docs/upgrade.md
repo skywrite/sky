@@ -1,6 +1,6 @@
 ---
 created: 2026-08-26
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # Upgrading Sky
@@ -160,7 +160,10 @@ Rollback covers changes made by the updater, so retain your backup for that firs
   A cancelled run, failed or skipped gate, missing gate job or API error leaves the installed build in place and reports
   the gate, commit and run link.
 - Use the [pinned Bun version](INSTALL.md#1-install-bun) with noninteractive Git access.
-  Bun changes and local configuration changes need separate attention.
+  A managed agent VM running the guest's bundled Bun can fetch and verify a new pinned version as part of an update.
+  Sky tests the new runtime before switching and restores the previous one on rollback.
+  On other installations, install the required Bun version yourself before retrying.
+  Local configuration changes need separate attention.
   Stop a service started outside `bin/sky-service` before switching.
 - Allow space for dependencies and recovery files. Migrations also need space for a notebook copy.
   The checkout and Sky's private state must share a volume, as must notebook files being migrated.

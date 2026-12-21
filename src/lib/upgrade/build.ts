@@ -3,11 +3,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { HEADLESS, NBFS_LAYOUT, TIMEZONE } from '#config'
+import { managedGuest } from '#lib/agents/managedGuest.ts'
 import { readJson } from '#lib/jobs/files.ts'
 import { skyLocalDir } from '#shared/config/roots.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { API_VERSION, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { git, gitText, isCommit } from './git.ts'
+import { guestBinary, stageBun, type BunChange } from './guestBun.ts'
 import { markdown, type Edit } from './notebook.ts'
 import { parsedRecord, type ReadRecord } from './probe.ts'
 import type { Installation } from './state.ts'
@@ -17,10 +19,20 @@ export interface Build {
   home: string
   notebook: string
   cache: string
+  bun: string
+  runtime?: BunChange
+  managed: boolean
 }
 
 export function build(install: Installation, code: string, home: string, notebook: string): Build {
-  return { code, home, notebook, cache: path.join(install.root, 'cache') }
+  const managed =
+    install.headless &&
+    install.home === '/home/sky' &&
+    install.code === '/home/sky/sky-app' &&
+    install.notebook === '/home/sky/Sky' &&
+    process.execPath === guestBinary(install.home) &&
+    managedGuest()
+  return { code, home, notebook, cache: path.join(install.root, 'cache'), bun: process.execPath, managed }
 }
 
 /** Only reproduce the notebook layout and clock. No provider keys, local command
@@ -34,7 +46,7 @@ async function bun(build: Build, task: string, args: string[], signal?: AbortSig
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || (await readFile(settings, 'utf8')) !== config) throw error
   })
   const env = {
-    PATH: [path.dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    PATH: [path.dirname(build.bun), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, '.config'),
     XDG_CACHE_HOME: path.join(home, '.cache'),
@@ -47,7 +59,7 @@ async function bun(build: Build, task: string, args: string[], signal?: AbortSig
     GIT_TERMINAL_PROMPT: '0',
   }
   try {
-    return await promisify(execFile)(process.execPath, ['--no-env-file', ...args], {
+    return await promisify(execFile)(build.bun, ['--no-env-file', ...args], {
       cwd: root ? code : path.join(code, 'src'),
       env,
       timeout: 300_000,
@@ -60,10 +72,14 @@ async function bun(build: Build, task: string, args: string[], signal?: AbortSig
   }
 }
 
-export async function prepare(build: Build, signal?: AbortSignal) {
+export async function prepare(build: Build, signal?: AbortSignal, stage = stageBun) {
   const required = (await readFile(path.join(build.code, '.bun-version'), 'utf8')).trim()
-  if (required !== Bun.version)
-    throw new Error(`This build requires Bun ${required}. Install that version before upgrading.`)
+  if (required !== Bun.version) {
+    if (!build.managed) throw new Error(`This build requires Bun ${required}. Install that version before upgrading.`)
+    const staged = await stage(build.home, required, process.arch, build.bun, signal)
+    build.bun = staged.binary
+    build.runtime = staged.change
+  }
   for (const root of [false, true])
     await bun(build, root ? 'Workspace install' : 'Application install', ['install', '--frozen-lockfile'], signal, root)
 }

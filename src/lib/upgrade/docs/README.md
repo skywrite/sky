@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # Git updates and notebook verification
@@ -98,6 +98,21 @@ CLI commands and detached workers register before running.
 The service refuses new requests during a switch and waits for [active work](../../../service/docs/README.md#restarts-wait-for-idle).
 A supervised service exits with code 3 so its launcher can start a fresh process when permitted.
 A previously stopped service stays stopped.
+
+### Bun in managed agents
+
+Only a managed Linux guest using its provisioned Bun can change the runtime during an upgrade.
+After CI approval, a changed `.bun-version` selects an official Linux release for the guest architecture.
+Sky verifies the archive against the release checksums and checks the binary's version before rehearsing.
+The candidate uses that binary for both frozen installs and its probes, while the original reader uses the active Bun.
+
+The snapshot saves the old executable and the hashes of both binaries.
+With work paused, Sky renames the rehearsed binary over the guest's normal Bun path on the same filesystem.
+The updater and recovery watcher keep their original executable open.
+The supervisor starts the service through the normal path, and Sky checks the running executable against it.
+Rollback restores the matching Bun before restarting the old build.
+
+### Reversible changes
 
 The recovery snapshot contains verified before and after copies, prior revisions and dependency directory identities.
 A write-ahead journal names the operation being attempted.

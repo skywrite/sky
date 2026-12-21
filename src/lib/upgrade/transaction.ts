@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { isProcessAlive, missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { recheck } from './discovery.ts'
 import { checkService, closeGate, drain, freeze, openGate, readPause, type Pause } from './gate.ts'
+import { switchBun, verifyServiceBun } from './guestBun.ts'
 import { fingerprint, scan } from './notebook.ts'
 import { watchUpgrade } from './safety.ts'
 import {
@@ -22,7 +23,16 @@ interface Journal {
   install: Installation
   id: string
   pause: Pause
-  step: 'prepared' | 'files' | 'dependencies' | 'checkout' | 'verification' | 'restoring' | 'restored' | 'committed'
+  step:
+    | 'prepared'
+    | 'files'
+    | 'dependencies'
+    | 'checkout'
+    | 'runtime'
+    | 'verification'
+    | 'restoring'
+    | 'restored'
+    | 'committed'
   index?: number
 }
 
@@ -49,6 +59,7 @@ async function restore(install: Installation, record: Snapshot, pause: Pause, in
   const { code, root } = install
   const { range } = record
   await progress(install, record, pause, 'restoring')
+  if (record.runtime) await switchBun(install.home, snapshotDir(install, record.id), record.runtime, false)
   await switchBuild(code, range.target, range.buildHead)
   await dependencies(code, snapshotDir(install, record.id), record.deps, false)
   await retireManifest(install, record)
@@ -56,7 +67,8 @@ async function restore(install: Installation, record: Snapshot, pause: Pause, in
     await progress(install, record, pause, 'restoring', i)
     await changeFile(install, record, i, false)
   }
-  await checkService(root, pause, range.buildHead)
+  const pid = await checkService(root, pause, range.buildHead)
+  if (pid && record.runtime) await verifyServiceBun(install.home, pid)
   if (record.after !== null) await recordCheckpoint(install, range.lastMigratedHead)
   await writeJson(latestFile(install), { id: record.previous })
   // A supervisor must not reinstall a failed or deliberately reverted build a minute later.
@@ -101,10 +113,15 @@ export async function applySnapshot(
   await dependencies(code, snapshotDir(install, record.id), record.deps, true)
   await progress(install, record, pause, 'checkout')
   await switchBuild(code, range.buildHead, range.target)
+  if (record.runtime) {
+    await progress(install, record, pause, 'runtime')
+    await switchBun(install.home, snapshotDir(install, record.id), record.runtime, true)
+  }
   await retireManifest(install, record)
   await progress(install, record, pause, 'verification')
   await verify()
-  await checkService(root, pause, range.target)
+  const pid = await checkService(root, pause, range.target)
+  if (pid && record.runtime) await verifyServiceBun(install.home, pid)
   if (record.after !== null && pause.service && fingerprint(await scan(install.notebook)) !== record.after)
     throw new Error('The notebook changed while the new service was starting.')
   // Sky's pause cannot prevent an external Git client from moving HEAD while

@@ -1,0 +1,18 @@
+import { existsSync } from 'node:fs'
+import process from 'node:process'
+import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+
+// A headless installation or an agent name alone must never authorize guest-only operations.
+export function managedGuest(): boolean {
+  return (
+    process.platform === 'linux' &&
+    Boolean(process.getuid?.()) &&
+    DIR_SKY_LOCAL === '/home/sky/.sky' &&
+    DIR_BASE === '/home/sky/Sky' &&
+    DIR_USER_DATA === '/home/sky/Sky-Data' &&
+    existsSync('/usr/local/bin/sky-boot') &&
+    existsSync('/etc/sky-agent.conf') &&
+    Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
+  )
+}

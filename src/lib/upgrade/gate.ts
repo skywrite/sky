@@ -140,7 +140,7 @@ export async function checkService(root: string, pause: Pause, head: string, tim
     const boot = await readJson<Boot>(bootPath(root))
     if (boot?.id === pause.id && boot.head === head) {
       if (boot.error) throw new Error('The new Sky service could not start.')
-      if (isProcessAlive(boot.pid)) return
+      if (isProcessAlive(boot.pid)) return boot.pid
     }
     await delay(200)
   }

@@ -1,28 +1,15 @@
-import { existsSync } from 'node:fs'
-import process from 'node:process'
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
-import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
-import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { brokerDescription, requestBroker } from '../broker/client.ts'
 import { action } from '../broker/protocol.ts'
+import { managedGuest } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
 import type { TerminalResult } from './outcome.ts'
 
-// An agent name in a config file alone must never enable shell access on the owner's machine.
 export function terminalGuest(): boolean {
-  return (
-    process.platform === 'linux' &&
-    Boolean(process.getuid?.()) &&
-    DIR_SKY_LOCAL === '/home/sky/.sky' &&
-    DIR_BASE === '/home/sky/Sky' &&
-    DIR_USER_DATA === '/home/sky/Sky-Data' &&
-    existsSync('/usr/local/bin/sky-boot') &&
-    existsSync('/etc/sky-agent.conf') &&
-    Boolean(agentIdentity(readSkyConfigFile()?.parsed.agent))
-  )
+  return managedGuest()
 }
 
 export const terminalMission = z.strictObject({

@@ -16,6 +16,7 @@ import {
 } from './ci.ts'
 import { discover, pinned, recheck } from './discovery.ts'
 import { Busy, closeGate, drain, participants, readPause } from './gate.ts'
+import { guestBinary } from './guestBun.ts'
 import { fingerprint, scan } from './notebook.ts'
 import { buildTools, createPlan, readPlan, rehearse, type Rehearsal, type Update } from './plan.ts'
 import type { Reviewer } from './review.ts'
@@ -95,6 +96,7 @@ export interface Attempt {
 
 async function verifyLive(install: Installation, verified: Rehearsal, tools: EngineTools) {
   const live = build(install, install.code, path.join(verified.scratch, 'live'), install.notebook)
+  if (verified.candidate.runtime) live.bun = guestBinary(install.home)
   await tools.builds.smoke(live)
   if (verified.migration) {
     const records = await tools.builds.probe(live)
@@ -203,16 +205,19 @@ export async function execute(
         }
         if (outcome === 'restored') {
           const reason = error instanceof Error ? error.message : 'Live verification failed.'
-          const restored = migration ? 'the previous build and notebook' : 'the previous build'
+          const restored =
+            (migration ? 'the previous build and notebook' : 'the previous build') +
+            (verified.candidate.runtime ? ' and Bun runtime' : '')
           throw new Error(`${reason} Sky restored ${restored}.`, { cause: error })
         }
         if (outcome !== 'committed') throw error
       }
       await tell(
         'updated',
-        migration
+        (migration
           ? `Verified Sky ${target.slice(0, 8)}. ${migration.edits.length} notebook files changed.`
-          : `Updated Sky to ${target.slice(0, 8)}. Notebook migrations are off.`,
+          : `Updated Sky to ${target.slice(0, 8)}. Notebook migrations are off.`) +
+          (verified.candidate.runtime ? ` Updated Bun to ${verified.candidate.runtime.version}.` : ''),
         target,
         id,
         { gate, runUrl: finalCI.runUrl },

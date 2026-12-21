@@ -6,6 +6,7 @@ import { missing, readJson, shouldSyncWrites, writeJson } from '#lib/jobs/files.
 import { skyLocalDir } from '#shared/config/roots.ts'
 import type { Range } from './discovery.ts'
 import { gitText } from './git.ts'
+import { guestBinary, switchBun, type BunChange } from './guestBun.ts'
 import { fingerprint, hashFile, location, NotebookChanged, notebookPaths, scan, type Edit } from './notebook.ts'
 import type { Rehearsal } from './plan.ts'
 import { checkpoint, digest, type Installation } from './state.ts'
@@ -20,6 +21,7 @@ export interface Snapshot {
   /** A null fingerprint means only the app was switched. A reviewed migration can also have zero edits. */
   after: string | null
   deps: Dependency[]
+  runtime?: BunChange
 }
 
 export function snapshotDir(install: Installation, id: string) {
@@ -74,6 +76,14 @@ export async function snapshot(
   }
   await inspectBuild(code, range.buildHead, range.target)
   await gitText(code, 'cat-file', '-e', range.buildHead + '^{commit}')
+  if (candidate.runtime) {
+    const active = guestBinary(install.home)
+    if (!candidate.managed || (await lstat(active)).dev !== (await lstat(dir)).dev)
+      throw new Error('The managed Bun executable and recovery directory must share a volume.')
+    await saveCopy(active, path.join(dir, 'bun-previous'), candidate.runtime.before)
+    await rename(candidate.bun, path.join(dir, 'bun-next'))
+    await switchBun(install.home, dir, candidate.runtime, true, true)
+  }
   for (const [i, edit] of edits.entries()) {
     signal?.throwIfAborted()
     const source = await location(notebook, edit.from)
@@ -92,6 +102,7 @@ export async function snapshot(
     destinations,
     after: plan?.after ?? null,
     deps,
+    runtime: candidate.runtime,
   }
   await writeJson(path.join(dir, 'snapshot.json'), { data, hash: digest(JSON.stringify(data)) })
   const destination = snapshotDir(install, id)
@@ -145,6 +156,7 @@ export async function preflightRestore(install: Installation, record: Snapshot, 
     throw new Error('The checkout or notebook checkpoint changed. Review the current installation before restoring.')
   }
   await dependencies(install.code, snapshotDir(install, record.id), record.deps, false, true)
+  if (record.runtime) await switchBun(install.home, snapshotDir(install, record.id), record.runtime, false, true)
   const conflicts: string[] = []
   if (record.destinations.length) {
     // New records must not be stranded in a collection the old reader cannot see.
