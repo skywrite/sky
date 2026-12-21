@@ -1,19 +1,22 @@
-import { ActionIcon, Button, FocusTrap, Modal, Tabs, Textarea } from '@mantine/core'
+import { ActionIcon, Button, Modal, Tabs, Textarea } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { Activity, Artifact, Workstream, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
-import { outboxHref } from '../outbox/outboxRoutes.ts'
 import { ActionCompletionEditor } from './ActionCompletionEditor.tsx'
 import { ActivityEditor } from './ActivityEditor.tsx'
 import { BriefTab } from './BriefTab.tsx'
 import { CommunicationEditor } from './CommunicationEditor.tsx'
 import { DecisionAuthorityEditor } from './DecisionAuthorityEditor.tsx'
+import { DecisionsTab } from './DecisionsTab.tsx'
 import { DetailsEditor } from './DetailsEditor.tsx'
 import { DetailsTab } from './DetailsTab.tsx'
 import { OverviewEditor } from './OverviewEditor.tsx'
+import { ProjectOutcome } from './ProjectOutcome.tsx'
+import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
 import { workstreamRequest } from './request.ts'
 import { SkyEditor } from './SkyEditor.tsx'
+import { TeamTab } from './TeamTab.tsx'
 import './WorkstreamDetail.css'
 import {
   complete,
@@ -37,6 +40,7 @@ type Props = {
   act: (action: () => Promise<void>) => Promise<void>
   patch: (item: WorkstreamRecord, patch: Partial<Workstream>) => Promise<WorkstreamRecord>
   onClose: () => void
+  onReopen: () => void
   onSelect: (id: string) => void
   onSubstream: () => void
   onRelate: (id: string) => void
@@ -45,7 +49,8 @@ type Props = {
   onMenu: (target: WorkstreamMenuTarget) => void
   navigate: (path: string) => void
   notice: (message: string) => void
-  /** A wide screen opens the project as a dialog over the map; a phone keeps its full-screen sheet. */
+  onView: (value: 'map' | 'timeline') => void
+  onNew: () => void
   dialog: boolean
   /** The page's notices. The dialog covers the page, so they are shown inside it. */
   banner?: ReactNode
@@ -61,8 +66,11 @@ export function WorkstreamDetail({
   act,
   patch,
   onClose,
+  onReopen,
   onSelect,
   onSubstream,
+  onNew,
+  onView,
   onRelate,
   onReviewRelationship,
   onInspectRelationship,
@@ -85,6 +93,19 @@ export function WorkstreamDetail({
   const [savedRequest, setSavedRequest] = useState('')
   const contextOperation = useRef<{ text: string; id: string } | null>(null)
   const [view, setView] = useState('brief')
+  const surface = useRef<HTMLDivElement>(null)
+  const ask = () => {
+    setView('brief')
+    requestAnimationFrame(() => {
+      const input = surface.current?.querySelector<HTMLTextAreaElement>('.sky-workstream-brief-sky textarea')
+      input?.focus({ preventScroll: true })
+      input?.scrollIntoView({ block: 'center' })
+    })
+  }
+  useEffect(() => {
+    if (!highlightedActivity) surface.current?.scrollTo(0, 0)
+  }, [view])
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [expandedActivity, setExpandedActivity] = useState<string | null>(null)
   const [artifact, setArtifact] = useState<{ artifact: Artifact; content: string } | null>(null)
   const [showCompleted, setShowCompleted] = useState(false)
@@ -242,7 +263,14 @@ export function WorkstreamDetail({
         onReviewRelationship,
         openEditor,
         openArtifact,
-        showView: setView,
+        showView: (next) => {
+          setHistoryOpen(next === 'history')
+          setView(next === 'history' ? 'details' : next)
+          if (next === 'history')
+            requestAnimationFrame(() =>
+              surface.current?.querySelector('.sky-project-history')?.scrollIntoView({ block: 'start' }),
+            )
+        },
         roomy: dialog,
         expandedActivity,
         expandActivity: setExpandedActivity,
@@ -255,18 +283,26 @@ export function WorkstreamDetail({
         title={item.title}
         // Unsent words in the message box would be lost; only the close button dismisses then.
         dismissable={!request.trim() || request.trim() === savedRequest}
-        quietFocus={!highlightedActivity}
+        surface={surface}
         onClose={onClose}
       >
+        <nav aria-label="Project navigation" className="sky-project-navigation">
+          <button onClick={onClose}>← Projects</button>
+          <button onClick={() => onView('map')}>Map</button>
+          <button onClick={() => onView('timeline')}>Timeline</button>
+          <button onClick={onNew}>＋ New project</button>
+        </nav>
         <DetailHeader
           item={item}
           parent={all.find((candidate) => candidate.id === item.parentId)}
           busy={busy}
-          dialog={dialog}
+          onAsk={ask}
+          onReopen={onReopen}
           onSelect={onSelect}
           onMenu={onMenu}
           onClose={onClose}
         />
+        <ProjectOutcome />
         {banner && <div className="sky-workstream-dialog-banner">{banner}</div>}
         <Tabs
           value={view}
@@ -279,9 +315,13 @@ export function WorkstreamDetail({
             <Tabs.Tab value="work">
               Work{' '}
               <span className="sky-workstream-tab-count">
-                {item.activities.filter((activity) => !complete(activity)).length || ''}
+                {item.activities.filter((activity) => !complete(activity) && activity.kind !== 'decision').length || ''}
               </span>
             </Tabs.Tab>
+            <Tabs.Tab value="decisions">
+              Decisions <span className="sky-workstream-tab-count">{openDecisions.length || ''}</span>
+            </Tabs.Tab>
+            <Tabs.Tab value="team">Team</Tabs.Tab>
             <Tabs.Tab value="details">Details</Tabs.Tab>
           </Tabs.List>
           <div className="sky-workstream-detail-scroll">
@@ -302,8 +342,14 @@ export function WorkstreamDetail({
                 onShowCompletedChange={setShowCompleted}
               />
             </Tabs.Panel>
+            <Tabs.Panel value="decisions">
+              <DecisionsTab />
+            </Tabs.Panel>
+            <Tabs.Panel value="team">
+              <TeamTab patch={patch} />
+            </Tabs.Panel>
             <Tabs.Panel value="details">
-              <DetailsTab />
+              <DetailsTab historyOpen={historyOpen} />
             </Tabs.Panel>
             <footer className="sky-workstream-footer">
               {folder ? (
@@ -313,9 +359,6 @@ export function WorkstreamDetail({
               )}
               <Button size="xs" onClick={() => navigate('/')}>
                 Today
-              </Button>
-              <Button size="xs" onClick={() => navigate('/outbox')}>
-                Outbox
               </Button>
             </footer>
           </div>
@@ -447,14 +490,12 @@ export function WorkstreamDetail({
             onClose={() => setCommunication(null)}
             onSave={(payload) =>
               void act(async () => {
-                const response = await workstreamRequest<{ item?: { id: string } }>(
-                  `/${item.id}/activities/${communication.id}/outbox`,
-                  'POST',
-                  { revision: editBase.revision, ...payload },
-                )
+                await workstreamRequest(`/${item.id}/activities/${communication.id}/outbox`, 'POST', {
+                  revision: editBase.revision,
+                  ...payload,
+                })
                 setCommunication(null)
-                notice('Message prepared in Outbox for review.')
-                if (response.item) navigate(outboxHref(response.item.id))
+                notice('Draft saved for review. Nothing was sent.')
               })
             }
           />
@@ -470,15 +511,14 @@ function Surface({
   dialog,
   title,
   dismissable,
-  quietFocus,
+  surface,
   onClose,
   children,
 }: {
   dialog: boolean
   title: string
   dismissable: boolean
-  /** Nothing in the project asks for focus, so opening it should not ring its first button. */
-  quietFocus: boolean
+  surface: React.RefObject<HTMLDivElement | null>
   onClose: () => void
   children: ReactNode
 }) {
@@ -492,33 +532,22 @@ function Surface({
     if (inside || unfocused) onClose()
   })
   useEffect(() => {
-    if (!dialog) return
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [dialog])
-  if (!dialog)
-    return (
-      <aside className="sky-workstream-detail sky-workstream-brief" aria-label={title}>
-        {children}
-      </aside>
-    )
+  }, [])
+  useEffect(() => {
+    if (!surface.current?.contains(document.activeElement)) surface.current?.focus({ preventScroll: true })
+  }, [surface])
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      withCloseButton={false}
-      closeOnEscape={false}
-      closeOnClickOutside={dismissable}
-      centered
-      padding={0}
-      size="min(1180px, 92vw)"
-      classNames={{ content: 'sky-workstream-dialog', body: 'sky-workstream-dialog-body' }}
+    <div
+      ref={surface}
+      className="sky-workstream-dialog sky-project-page"
+      role={dialog ? 'dialog' : 'region'}
+      aria-label={title}
+      tabIndex={-1}
     >
-      <div className="sky-workstream-detail sky-workstream-brief">
-        {quietFocus && <FocusTrap.InitialFocus />}
-        {children}
-      </div>
-    </Modal>
+      <div className="sky-workstream-detail sky-workstream-brief">{children}</div>
+    </div>
   )
 }
 
@@ -526,7 +555,8 @@ function DetailHeader({
   item,
   parent,
   busy,
-  dialog,
+  onAsk,
+  onReopen,
   onSelect,
   onMenu,
   onClose,
@@ -534,7 +564,8 @@ function DetailHeader({
   item: WorkstreamRecord
   parent?: WorkstreamRecord
   busy: boolean
-  dialog: boolean
+  onAsk: () => void
+  onReopen: () => void
   onSelect: (id: string) => void
   onMenu: (target: WorkstreamMenuTarget) => void
   onClose: () => void
@@ -554,12 +585,20 @@ function DetailHeader({
         ) : (
           <span className="sky-workstreams-eyebrow">Project</span>
         )}
-        {/* The dialog takes its name from this title. */}
-        {dialog ? <Modal.Title>{item.title}</Modal.Title> : <h2>{item.title}</h2>}
+        <h2>{item.title}</h2>
       </div>
       <div className="sky-workstream-header-actions">
+        {statusGroup(item.state) === 'active' ? (
+          <Button onClick={onAsk} size="sm">
+            Ask Sky
+          </Button>
+        ) : (
+          <Button onClick={onReopen} disabled={busy} size="sm">
+            {item.state === 'paused' ? 'Resume' : 'Reopen'}
+          </Button>
+        )}
         <WorkstreamMenuButton workstreamId={item.id} title={item.title} onMenu={onMenu} disabled={busy} />
-        <ActionIcon aria-label="Close project" onClick={onClose}>
+        <ActionIcon aria-label="Back to projects" onClick={onClose}>
           ×
         </ActionIcon>
       </div>

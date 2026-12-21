@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { projectOverview } from '#lib/workstreams/projectOverview.ts'
 import type { Workstream, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { fileHref } from '../explorer/explorer.tsx'
+import { ProjectGoals } from './ProjectGoals.tsx'
 
 export function OverviewEditor({
   item,
@@ -17,6 +18,7 @@ export function OverviewEditor({
 }) {
   const [draft, setDraft] = useState({
     title: item.title,
+    goals: item.goals ?? [],
     outcome: item.outcome,
     understanding: item.understanding,
     unknowns: item.unknowns.join('\n'),
@@ -24,16 +26,16 @@ export function OverviewEditor({
     start: item.start ?? '',
     due: item.due ?? '',
   })
-  // A project that is a folder in the notebook takes these three from the folder; they are edited there.
   const overview = projectOverview(item)
-  const fromFolder = !!item.project
+  const fromFolder = !!item.project && !item.overviewRevision
   return (
     <Modal opened onClose={onClose} title="Shape this project" size="lg">
       <div className="sky-workstream-edit">
-        {fromFolder && (
+        {item.project && (
           <p className="sky-workstream-hint">
-            This project is a folder in your notebook. Its name and status come from that folder, and its outcome from
-            the overview inside it.{' '}
+            {fromFolder
+              ? 'The folder name and overview define this project’s name and outcome.'
+              : 'The name, outcome, goals and current understanding are saved in your notebook.'}{' '}
             {overview ? (
               <a href={fileHref(overview)}>Open its overview ↗</a>
             ) : (
@@ -58,6 +60,7 @@ export function OverviewEditor({
           value={draft.outcome}
           onChange={(event) => setDraft({ ...draft, outcome: event.currentTarget.value })}
         />
+        <ProjectGoals goals={draft.goals} change={(goals) => setDraft({ ...draft, goals })} disabled={busy} />
         <Textarea
           label="Current understanding"
           autosize
@@ -87,17 +90,19 @@ export function OverviewEditor({
             onChange={(event) => setDraft({ ...draft, due: event.currentTarget.value })}
           />
         </div>
-        <Select
-          label="State"
-          description={fromFolder ? 'Follows the folder the project sits in.' : undefined}
-          disabled={fromFolder}
-          data={['proposed', 'active', 'paused', 'completed', 'canceled']}
-          value={draft.state}
-          onChange={(state) => setDraft({ ...draft, state: state as Workstream['state'] })}
-        />
+        {!item.project && (item.state === 'active' || item.state === 'proposed') && (
+          <Select
+            label="State"
+            description="To pause or close this project, use the project menu."
+            data={['proposed', 'active']}
+            allowDeselect={false}
+            value={draft.state}
+            onChange={(state) => setDraft({ ...draft, state: state as Workstream['state'] })}
+          />
+        )}
         <Button
           variant="primary"
-          disabled={busy || !draft.title.trim()}
+          disabled={busy || !draft.title.trim() || draft.goals.some((g) => !g.title.trim())}
           onClick={() =>
             onSave({
               ...draft,

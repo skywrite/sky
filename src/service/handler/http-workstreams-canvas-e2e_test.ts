@@ -281,18 +281,26 @@ test(
           previous,
         )
       }
-      // Only a narrow window leaves the map in reach beside an open project; a wide one covers it with a dialog.
+      // The project owns the available space at narrow widths too. Scrolling it must leave the map in place.
       await f.page.setViewportSize({ width: 880, height: 1000 })
       await visibleCanvasItem(f.page, card)
       await f.page.locator(card).locator('.sky-workstreams-card-open').click()
       await f.page.locator('.sky-workstream-detail').waitFor()
-      await pan(12000, -9000)
-      await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
+      const cameraBefore = await world.getAttribute('style')
+      await f.page.locator('.sky-project-page').hover()
+      await f.page.mouse.wheel(0, 450)
+      assert({
+        given: 'a narrow project page',
+        should: 'keep the canvas out of keyboard navigation and preserve its camera while scrolling',
+        actual: [await f.page.locator('.sky-workstreams-canvas').isVisible(), await world.getAttribute('style')],
+        expected: [false, cameraBefore],
+      })
+      await f.page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await visibleCanvasItem(f.page, card)
       await f.page.setViewportSize({ width: 1440, height: 1000 })
       await visibleCanvasItem(f.page, card)
       assert({
-        given: 'the camera moved away while details were open',
+        given: 'the project closed after scrolling the brief',
         should: 'recover the unselected overview when details close',
         actual: [new URL(f.page.url()).pathname, await f.page.locator(card).getAttribute('data-selected')],
         expected: ['/projects', 'false'],
@@ -689,7 +697,7 @@ test(
         localStorage.setItem('sky-workstreams-camera-map', JSON.stringify({ x: -4000, y: 1700, zoom: 1 }))
       })
       await f.page.reload()
-      await f.page.getByRole('button', { name: '＋ Add', exact: true }).click()
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
       await f.intention().fill('Prepare the Atlas customer workshop over the next few weeks.')
       await f.dialog.getByRole('button', { name: 'Continue', exact: true }).click()
       await f.answer(0, { horizon: 'few-weeks', horizonLabel: 'A few weeks' })
@@ -757,7 +765,7 @@ test(
         actual: (await status()).layout,
         expected: initial.layout,
       })
-      await f.page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await f.page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await f.page.getByRole('button', { name: 'Fit', exact: true }).click()
       for (const id of [...Object.keys(arranged), created.id])
         await visibleCanvasItem(f.page, `.sky-workstreams-card[data-workstream="${id}"]`)
@@ -786,7 +794,7 @@ test(
       await search.fill('pilot scope')
       await person.click()
       await f.page.getByRole('option', { name: 'Jane Doe', exact: true }).click()
-      await f.page.getByRole('button', { name: '＋ Add', exact: true }).click()
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
       await f.intention().fill('Ship a new Atlas milestone over the next few weeks.')
       await f.dialog.getByRole('button', { name: 'Continue', exact: true }).click()
       await f.answer(1)
@@ -816,17 +824,18 @@ test(
         revealed.id,
         { timeout: 2000 },
       )
+      const selected = await f.page
+        .locator(`.sky-workstreams-card[data-workstream="${revealed.id}"]`)
+        .getAttribute('data-selected')
+      const opened = await f.page.locator('.sky-workstream-detail').isVisible()
+      await f.screenshot('project-brief.png')
+      await f.page.getByRole('button', { name: 'Map', exact: true }).click()
+      await visibleCanvasItem(f.page, `.sky-workstreams-card[data-workstream="${revealed.id}"]`)
       await f.screenshot('created-card-low-zoom-filters.png')
       assert({
         given: 'a new project created through restrictive filters with a far-away, 10% saved camera',
         should: 'clear the filters, bring the complete selected card into view on the map and raise no browser errors',
-        actual: [
-          await search.inputValue(),
-          await person.inputValue(),
-          await f.page.locator(`.sky-workstreams-card[data-workstream="${revealed.id}"]`).getAttribute('data-selected'),
-          await f.page.locator('.sky-workstream-detail').isVisible(),
-          f.errors,
-        ],
+        actual: [await search.inputValue(), await person.inputValue(), selected, opened, f.errors],
         expected: ['', '', 'true', true, []],
       })
     } finally {
@@ -1014,11 +1023,12 @@ test(
       })
       await phone.close()
 
-      // An open project is a dialog over the map, so its Sky suggestion is reviewed from inside the project.
+      // The canvas remains mounted behind the project while its proposal is reviewed.
       await page.goto(`${origin}/projects/${source.id}`)
       await page.locator('.sky-workstream-detail').waitFor()
       const suggestedLine = page.getByRole('button', {
         name: /Review Sky suggestion: Atlas pilot needs a result from Widget research/,
+        includeHidden: true,
       })
       await suggestedLine.waitFor({ state: 'attached' })
       await page.getByRole('button', { name: 'Review relationship', exact: true }).click()

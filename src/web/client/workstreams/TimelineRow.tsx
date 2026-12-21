@@ -17,6 +17,7 @@ export function TimelineRow({
   dropTarget,
   zoom,
   disabled,
+  span,
   activityBox,
   onOpen,
   onMenu,
@@ -32,6 +33,7 @@ export function TimelineRow({
   dropTarget: boolean
   zoom: number
   disabled: boolean
+  span: { x: number; label: string }[]
   activityBox: (item: CanvasWorkstream, activity: CanvasActivity) => ActivityBox
   onOpen: (id: string) => void
   onMenu: (target: WorkstreamMenuTarget) => void
@@ -85,6 +87,20 @@ export function TimelineRow({
           onRelate={onRelate}
         />
       </div>
+      {!!span.length && (
+        <div className="sky-project-span" style={{ left: span[0]!.x, width: span.at(-1)!.x - span[0]!.x }}>
+          {span.map((point) => (
+            <button
+              type="button"
+              key={point.x}
+              style={{ left: point.x - span[0]!.x }}
+              aria-label={point.label}
+              title={point.label}
+              onClick={() => onOpen(item.id)}
+            />
+          ))}
+        </div>
+      )}
       {!item.activities.length && (
         <button
           type="button"

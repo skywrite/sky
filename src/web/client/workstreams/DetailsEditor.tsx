@@ -249,8 +249,8 @@ export function DetailsEditor({
                   onChange={(event) => change({ instructions: event.currentTarget.value })}
                 />
                 <TextInput
-                  label="Desired artifacts"
-                  description="Optional artifacts alongside the written report, separated with commas, such as presentation, Loom video."
+                  label="Files to include"
+                  description="Optional files alongside the written report, separated with commas, such as presentation, Loom video."
                   value={artifactText[report.id] ?? report.artifacts.join(', ')}
                   onChange={(event) => {
                     const text = event.currentTarget.value
@@ -267,7 +267,7 @@ export function DetailsEditor({
                   <TextInput
                     key={name}
                     label={`${name} link`}
-                    description="An actual HTTPS link is needed before this artifact can be delivered."
+                    description="An actual HTTPS link is needed before this file can be delivered."
                     type="url"
                     value={
                       report.attachments?.find((attachment) => attachment.name.toLowerCase() === name.toLowerCase())

@@ -1,12 +1,14 @@
-import { access, mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { Locator, Page } from 'playwright'
+import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { ActivitySchema, SkySchema } from '#lib/workstreams/types.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -42,6 +44,151 @@ async function fileExists(file: string): Promise<boolean> {
     },
   )
 }
+
+test(
+  {
+    name: 'projects can be closed together, retried individually, reopened and paused without deletion',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 90000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-project-status-e2e-'))
+    const projectsDir = path.join(root, 'projects')
+    const timeDir = path.join(root, 'time')
+    const store = new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root)
+    const overview = path.join(projectsDir, 'open', 'Atlas', '_project')
+    await mkdir(overview, { recursive: true })
+    await writeFile(path.join(overview, 'overview.md'), '---\nname: Atlas\n---\n\nPilot scope.')
+    const work = await store.create({ id: 'Orion', title: 'Orion' }, NOW)
+    await store.create({ id: 'Birch', title: 'Birch' }, NOW)
+    const unavailable = async (): Promise<never> => {
+      throw new Error('This test needs no model or external executor.')
+    }
+    const app = createTestHttpApp([store.dir, projectsDir, timeDir], {
+      chat: { createSession: unavailable, timeDir },
+      workstreams: {
+        store,
+        now: () => NOW,
+        today: () => NOW.slice(0, 10),
+        projectNotebook: { projectsDir, timeDir, when: () => new PlainDateTime(NOW) },
+        syncProjects: (place) => syncNotebookProjects({ store, projectsDir, now: () => NOW, place }),
+        setup: unavailable,
+        automation: async () => null,
+        draft: unavailable,
+        run: unavailable,
+        planDay: unavailable,
+      },
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing fixture server address.')
+    const origin = `http://127.0.0.1:${address.port}`
+    let browser
+    let statusPage: Page | undefined
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1360, height: 940 } })
+      statusPage = page
+      page.setDefaultTimeout(8000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      await page.goto(origin + '/projects')
+      const bulk = page.getByRole('dialog', { name: 'Close projects', exact: true })
+      await page.getByRole('button', { name: 'Close projects…' }).click()
+      await bulk.getByRole('checkbox', { name: 'Atlas' }).check()
+      await bulk.getByRole('textbox', { name: 'Find projects to close' }).fill('Ori')
+      await bulk.getByRole('checkbox', { name: 'Orion' }).check()
+      await bulk.getByRole('button', { name: 'Continue' }).click()
+      await bulk.getByRole('radio', { name: 'Completed' }).check()
+      const note = bulk.getByRole('textbox', { name: /Note/ })
+      await note.fill('Delivered.')
+      await onScreen(bulk.getByRole('radio', { name: 'Completed' }))
+      await maybeScreenshot(page, 'sky-projects-close-many.png')
+      await store.put({ ...work, notes: 'New context.' }, work.revision)
+      await bulk.getByRole('button', { name: 'Close 2 projects' }).click()
+      await bulk.getByRole('alert').getByText('Orion', { exact: true }).waitFor()
+      const archived = (await store.get('Atlas'))!
+      assert({
+        given: 'two projects selected across searches and an intervening edit to one',
+        should: 'close the other project, retain the note and identify the conflict',
+        actual: [archived.state, archived.projectFolder, await note.inputValue(), (await store.get('Orion'))?.state],
+        expected: ['completed', 'projects/completed/2025/Atlas', 'Delivered.', 'active'],
+      })
+      await bulk.getByRole('button', { name: 'Use latest version of Orion' }).click()
+      await bulk.getByRole('button', { name: 'Retry' }).click()
+      await bulk.waitFor({ state: 'hidden' })
+      const atlas = page.locator('.sky-workstreams-card[data-workstream="Atlas"]')
+      await atlas.waitFor({ state: 'hidden' })
+      assert({
+        given: 'a successful retry',
+        should: 'retain the concurrent edit and the first closure, with only the unselected project active',
+        actual: [
+          await page.locator('.sky-workstreams-card').count(),
+          (await store.get('Atlas'))?.revision,
+          (await store.get('Orion'))?.notes,
+          await page.title(),
+        ],
+        expected: [1, archived.revision, 'New context.', 'sky · Projects'],
+      })
+      await page.getByRole('combobox', { name: 'Project status filter' }).click()
+      await page.getByRole('option', { name: 'Closed', exact: true }).click()
+      await atlas.click()
+      await page.locator('.sky-workstream-detail').getByRole('button', { name: 'Project menu for Atlas' }).click()
+      await page.getByRole('menuitem', { name: 'Reopen project…' }).click()
+      await page.getByRole('button', { name: 'Reopen project', exact: true }).click()
+      await page.getByText('Project reopened.', { exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
+      await atlas.waitFor({ state: 'hidden' })
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Atlas')
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+      mobile.setDefaultTimeout(8000)
+      mobile.on('pageerror', (error) => errors.push(error.message))
+      await mobile.goto(origin + '/projects/Atlas')
+      const menu = mobile.locator('.sky-workstream-detail').getByRole('button', { name: 'Project menu for Atlas' })
+      await menu.tap()
+      await mobile.getByRole('button', { name: 'Close project…' }).tap()
+      const dialog = mobile.getByRole('dialog', { name: 'Close project', exact: true })
+      await dialog.getByRole('radio', { name: 'Paused' }).tap()
+      await onScreen(dialog.getByRole('radio', { name: 'Paused' }))
+      await maybeScreenshot(mobile, 'sky-projects-pause-phone.png')
+      await dialog.getByRole('button', { name: 'Pause project' }).tap()
+      await mobile.getByText('Project paused.', { exact: true }).waitFor()
+      await menu.tap()
+      await mobile.getByRole('button', { name: 'Resume project…' }).tap()
+      await mobile.getByRole('button', { name: 'Resume project', exact: true }).tap()
+      await mobile.getByText('Project resumed.', { exact: true }).waitFor()
+      const result = (await store.get('Atlas'))!
+      assert({
+        given: 'reopening from Closed, then pausing and resuming on a phone',
+        should: 'restore the folder and retain all transitions, without deleting anything',
+        actual: [
+          result.projectFolder,
+          result.history.map((entry) => entry.kind),
+          (await store.report()).deleted,
+          await mobile.title(),
+          errors,
+        ],
+        expected: [
+          'projects/open/Atlas',
+          ['created', 'completed', 'reopened', 'paused', 'resumed'],
+          [],
+          'sky · Atlas',
+          [],
+        ],
+      })
+    } catch (error) {
+      if (statusPage) await maybeScreenshot(statusPage, 'sky-projects-close-failure.png').catch(() => {})
+      throw error
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 test(
   {
@@ -285,10 +432,10 @@ test(
         expected: [true, 0],
       })
       await page.getByRole('button', { name: `Undo delete ${target.title}`, exact: true }).click()
-      await card.waitFor()
       // Undo opens the restored project; close it to get back to the map.
       await page.getByRole('dialog', { name: target.title, exact: true }).waitFor()
-      await page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
+      await card.waitFor()
       const restored = (await store.get(target.id))!
       assert({
         given: 'Undo after reload',
@@ -324,6 +471,7 @@ test(
       })
       await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
 
+      await page.getByRole('button', { name: 'Fit', exact: true }).click()
       // The open project's own menu. Dismissing it with a click elsewhere in the dialog leaves the project open.
       await page.locator(`.sky-workstreams-card[data-workstream="${anchor.id}"] .sky-workstreams-card-open`).click()
       const project = page.getByRole('dialog', { name: anchor.title, exact: true })
@@ -346,7 +494,7 @@ test(
           expected: [`${origin}/projects/${anchor.id}`, 1, opened.camera, opened.revision],
         })
       }
-      await page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await page.getByText('Timeline', { exact: true }).click()
       const lane = page.locator(`.sky-workstreams-lane-label[data-workstream="${target.id}"]`)
       await lane.waitFor()
@@ -596,6 +744,8 @@ test(
       const manager = page.getByRole('dialog', { name: 'Deleted work', exact: true })
       await manager.waitFor()
       await manager.getByRole('button', { name: `Undo delete ${second.title}`, exact: true }).click()
+      await page.getByRole('dialog', { name: second.title, exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await page.locator(`.sky-workstreams-card[data-workstream="${second.id}"]`).waitFor()
       const restored = (await store.get(second.id))!
       assert({

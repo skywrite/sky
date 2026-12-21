@@ -37,6 +37,10 @@ export const ParticipationSchema = z
   })
   .passthrough()
 
+const agentKey = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .max(80)
 export const ActivitySchema = z
   .object({
     id: Id,
@@ -48,6 +52,18 @@ export const ActivitySchema = z
     notes: z.string().default(''),
     result: z.string().default(''),
     recommendation: z.string().default(''),
+    resolvedOn: WorkDate.optional(),
+    agentTask: z
+      .object({
+        key: agentKey,
+        name: z.string().min(1).max(200),
+        requestId: z.uuid(),
+        title: z.string().trim().min(1).max(160),
+        brief: z.string().trim().min(1).max(12000),
+        due: WorkDate.optional(),
+        workId: Id.optional(),
+      })
+      .optional(),
     decisionAssumptions: z.array(DecisionAssumptionSchema).optional(),
     decisionAnalysis: DecisionRecordSchema.optional(),
     decisionResolution: DecisionResolutionSchema.optional(),
@@ -223,6 +239,21 @@ export const WorkstreamSchema = z
         }),
       )
       .max(100)
+      .optional(),
+    team: z
+      .array(
+        z.object({
+          key: agentKey,
+          name: z.string().trim().min(1).max(200),
+          role: z.enum(['lead', 'contributor', 'reviewer']),
+        }),
+      )
+      .max(100)
+      .refine(
+        (members) =>
+          members.filter((m) => m.role === 'lead').length <= 1 &&
+          new Set(members.map((m) => m.key)).size === members.length,
+      )
       .optional(),
     stakeholders: z
       .array(z.object({ id: Id, name: z.string(), role: z.string().default(''), contact: z.string().default('') }))

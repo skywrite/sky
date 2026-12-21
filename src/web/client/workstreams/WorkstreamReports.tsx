@@ -10,7 +10,6 @@ import type {
 import type { Reporting, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
-import { outboxHref } from '../outbox/outboxRoutes.ts'
 import {
   canSendReport,
   describeReportTarget,
@@ -31,13 +30,11 @@ export function WorkstreamReports({
   busy,
   act,
   onEdit,
-  navigate,
 }: {
   item: WorkstreamRecord
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
   onEdit: () => void
-  navigate: (path: string) => void
 }) {
   const [report, setReport] = useState<DeliveryReport | null>(null)
   const [error, setError] = useState('')
@@ -173,7 +170,7 @@ export function WorkstreamReports({
                       ))}
                     </ul>
                     <p className="sky-workstream-hint">
-                      Update the supporting context, add artifact links in Edit reporting, then prepare a fresh report.
+                      Update the supporting context, add file links in Edit reporting, then prepare a fresh report.
                     </p>
                   </>
                 )}
@@ -190,11 +187,7 @@ export function WorkstreamReports({
                         ? 'Review report'
                         : 'View report'}
                   </Button>
-                  {latest.outboxId && (
-                    <Button size="xs" disabled={busy} onClick={() => navigate(outboxHref(latest.outboxId!))}>
-                      Outbox ↗
-                    </Button>
-                  )}
+
                   {latest.status === 'unknown' && (
                     <Button
                       size="xs"
@@ -268,7 +261,7 @@ export function WorkstreamReports({
             policy={item.reporting.find((policy) => policy.id === review.reportingId)}
             busy={busy}
             onClose={() => setReviewId(null)}
-            navigate={navigate}
+
             onSend={(target, attachments) =>
               void act(async () => {
                 if (target?.medium !== 'slack') return
@@ -393,7 +386,7 @@ function ReportDeliveryEditor({
           {policy.detail === 'operational' ? 'Operational detail' : 'High-level summary'}
         </p>
         {email ? (
-          <p>Review email reports in Outbox and send them yourself from Gmail.</p>
+          <p>Review email reports here and send them yourself from Gmail.</p>
         ) : (
           <Select
             label="How should this update reach them?"
@@ -417,12 +410,12 @@ function ReportDeliveryEditor({
         )}
         {policy.artifacts.length > 0 && (
           <div className="sky-workstream-delivery-scope">
-            <strong>Required artifacts</strong>
+            <strong>Required files</strong>
             <p>{policy.artifacts.join(' + ')}</p>
             <p className="sky-workstream-hint">
               {email
-                ? 'Add artifact links to the reporting arrangement before preparing the report.'
-                : 'Delivery waits until these artifacts have real links. Add links to the reporting arrangement or when reviewing an update.'}
+                ? 'Add file links to the reporting arrangement before preparing the report.'
+                : 'Delivery waits until these files have real links. Add links to the reporting arrangement or when reviewing an update.'}
             </p>
           </div>
         )}
@@ -451,14 +444,14 @@ function ReportReview({
   policy,
   busy,
   onClose,
-  navigate,
+
   onSend,
 }: {
   item: ReportDeliveryRecord
   policy?: Reporting
   busy: boolean
   onClose: () => void
-  navigate: (path: string) => void
+
   onSend: (target: ReportDeliveryTarget | undefined, attachments: ReportDeliveryAttachment[]) => void
 }) {
   const [fields, setFields] = useState(() => targetFields(item.target))
@@ -482,10 +475,10 @@ function ReportReview({
       if (!target) throw new Error('Choose the exact destination for this report.')
       for (const attachment of attachments)
         if (!attachment.name.trim() || new URL(attachment.url).protocol !== 'https:')
-          throw new Error('Add an HTTPS link for every required artifact.')
+          throw new Error('Add an HTTPS link for every required file.')
       onSend(target, attachments)
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Check the destination and artifact links.')
+      setError(problem instanceof Error ? problem.message : 'Check the destination and file links.')
     }
   }
   return (
@@ -497,12 +490,12 @@ function ReportReview({
           <>
             <DeliveryTargetFields medium={medium} value={fields} onChange={setFields} />
             <section>
-              <h3>Artifacts to include</h3>
+              <h3>Files to include</h3>
               {attachments.map((attachment, index) => (
                 <div className="sky-workstream-edit-card" key={index}>
                   <div className="sky-workstream-row">
                     <TextInput
-                      label="Artifact"
+                      label="File"
                       value={attachment.name}
                       onChange={(event) => {
                         const name = event.currentTarget.value
@@ -512,7 +505,7 @@ function ReportReview({
                       }}
                     />
                     <ActionIcon
-                      aria-label="Remove artifact link"
+                      aria-label="Remove file link"
                       onClick={() => setAttachments(attachments.filter((_, offset) => offset !== index))}
                     >
                       ×
@@ -530,7 +523,7 @@ function ReportReview({
                 </div>
               ))}
               <Button size="sm" onClick={() => setAttachments([...attachments, { name: '', url: '' }])}>
-                ＋ Artifact link
+                ＋ File link
               </Button>
             </section>
             {error && (
@@ -546,20 +539,7 @@ function ReportReview({
           <>
             <p>{describeReportTarget(item.target)}</p>
             {email && (
-              <>
-                <p className="sky-workstream-hint">Sky prepares email reports for you to review and send from Gmail.</p>
-                {item.outboxId && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      onClose()
-                      navigate(outboxHref(item.outboxId!))
-                    }}
-                  >
-                    Open in Outbox ↗
-                  </Button>
-                )}
-              </>
+              <p className="sky-workstream-hint">Sky prepares email reports for you to review and send from Gmail.</p>
             )}
             {item.receipt && (
               <a href={item.receipt.url} target="_blank" rel="noreferrer">

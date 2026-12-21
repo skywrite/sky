@@ -191,7 +191,7 @@ useful actions.
 | --- | --- | --- |
 | Zoomed out | Workstreams, their intended outcomes, known timing, and meaningful relationships. | Find where attention is needed and follow how work contributes to an outcome. |
 | Closer in | Activities within a workstream, decisions, required results, and actual progress. | Choose the next move and see what can advance while something else waits. |
-| Selected work | The outcome or activity, supporting context, result, and next action. | Update the work, plan it for Today, ask Sky for help, resolve a decision, or open its Outbox review. |
+| Selected work | The outcome or activity, supporting context, result, and next action. | Update the work, plan it for Today, ask Sky for help, resolve a decision, or check a draft’s status. |
 
 In Timeline, a lane identifies the workstream. Its clips name activities, such as “Prepare
 pilot scope,” rather than repeating the lane's title. Decisions and required
@@ -331,11 +331,9 @@ does not create a relationship, prerequisite, or parent workstream. Relationship
 creation is explicit. Preserve the earlier timeline's camera interaction when
 adding an empty state; changing the ruler's behavior is a separate design change.
 
-Selection opens the project in a large dialog over the canvas.
-A window 900 px wide or narrower has no room for one, so the project opens there as a sheet over the canvas instead.
-The dialog covers the map: moving cards, drawing links, and the map's own menus are used with no project open.
-A click outside the dialog or Escape closes it, except while the composer holds unsent words; then only its close
-button does.
+Selection opens a single-column project page at every width.
+The canvas stays mounted but hidden so that it keeps its camera without taking input.
+Escape leaves the project unless an editor is open or the composer holds unsent text.
 Opening or closing
 details, receiving a Sky result, and updating a record must not reset the camera
 or rearrange unrelated work. Returning from an artifact, Today, or Outbox restores
@@ -345,10 +343,12 @@ Zooming, panning, and selecting never change a deadline, assignment, or work sta
 The selected workstream opens a short **Brief**: its outcome, current situation,
 the next item needing attention, Sky's actual work or prepared result, and its
 immediate relationships.
-The dialog shows long prose whole, with the project in one column and Sky and the project's relationships in the other.
-In the sheet, long prose expands on demand.
-**Work** contains the
-complete suggestions and activity lists; **Details** contains sources, prepared
+The brief counts achieved goals when defined, otherwise completed steps.
+Neither fraction changes the project's lifecycle.
+**Work** lists activities and suggestions. **Decisions** keeps choices.
+**Team** records responsibilities. Sending a reviewed brief separately reserves a request ID before delivery
+so a lost response can be retried after restarting without creating a second assignment.
+**Details** contains sources, prepared
 files, reporting, people, metrics, and history. An activity's primary action is
 visible; opening it reveals its context and other controls. A missing required
 result is shown as a prerequisite rather than presented as work ready to advance.
@@ -392,7 +392,7 @@ the relationship list provides the same interaction on touch screens.
 Selection highlights its neighboring work and dims unrelated cards. Sky's
 relationship proposals appear as provisional edges for the selected work;
 reviewing one opens the same editor.
-On a wide screen the dialog covers those edges, so the proposal is reviewed from the project's Brief instead.
+The open project covers those edges, so the proposal is reviewed from the project's Brief.
 Accepting applies the reviewed meaning and
 removes its proposal together. Related work and contribution never acquire
 blocking semantics. Incoming relationships participate in Sky's observed context

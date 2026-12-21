@@ -149,3 +149,32 @@
     transition: none;
   }
 }
+.sky-project-span {
+  position: absolute;
+  top: 15px;
+  height: 2px;
+  background: var(--sky-workstream-card-border);
+}
+.sky-project-span button {
+  position: absolute;
+  top: -9px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 4px;
+}
+.sky-project-span button::after {
+  display: block;
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sky-workstream-card-accent);
+  box-shadow: 0 0 0 3px var(--sky-bg);
+}
+.sky-project-span button:hover::after {
+  transform: scale(1.3);
+}

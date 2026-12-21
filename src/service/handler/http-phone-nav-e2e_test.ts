@@ -194,7 +194,7 @@ test(
       await page.goForward()
       await page.waitForFunction(() => document.title === 'sky · Atlas')
       // The open project is a dialog over the page; close it to reach the sidebar.
-      await page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await page.waitForFunction(() => document.title === 'sky · Projects')
       await desktopMore.click()
       await panel.getByRole('button', { name: 'Edit shortcuts' }).click()

@@ -5,8 +5,8 @@ import { RelatedWork } from './RelatedWork.tsx'
 import { moment, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 import { WorkstreamReports } from './WorkstreamReports.tsx'
 
-export function DetailsTab() {
-  const { item, runs, busy, act, navigate, onRelate, onSubstream, openEditor, openArtifact } = useWorkstreamDetail()
+export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
+  const { item, runs, busy, act, onRelate, onSubstream, openEditor, openArtifact } = useWorkstreamDetail()
   return (
     <>
       <div className="sky-workstream-brief-view-intro">
@@ -49,7 +49,7 @@ export function DetailsTab() {
         </section>
       )}
       {item.reporting.length > 0 && (
-        <WorkstreamReports item={item} busy={busy} act={act} onEdit={() => openEditor('details')} navigate={navigate} />
+        <WorkstreamReports item={item} busy={busy} act={act} onEdit={() => openEditor('details')} />
       )}
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
@@ -123,7 +123,7 @@ export function DetailsTab() {
           <Prose text={item.notes} />
         </details>
       )}
-      <details className="sky-workstream-disclosure">
+      <details className="sky-workstream-disclosure sky-project-history" open={historyOpen || undefined}>
         <summary>Activity & Sky reviews</summary>
         {[...runs].slice(0, 12).map((run) => (
           <div className="sky-workstream-history" key={run.id}>

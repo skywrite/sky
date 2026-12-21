@@ -39,7 +39,7 @@ export type WorkstreamDetailState = {
   onReviewRelationship: (id: string, proposalId: string) => void
   openEditor: (editor: 'overview' | 'details' | 'sky') => void
   openArtifact: (artifact: Artifact) => void
-  showView: (view: 'brief' | 'work' | 'details') => void
+  showView: (view: 'brief' | 'work' | 'details' | 'history') => void
   /** The project is open in the wide dialog, which has room to show long text whole. */
   roomy: boolean
   expandedActivity: string | null

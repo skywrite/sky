@@ -22,9 +22,9 @@ export function CommunicationEditor({
   const [draft, setDraft] = useState('')
   const [decisions, setDecisions] = useState<string[]>([])
   return (
-    <Modal opened onClose={onClose} title="Prepare a message in Outbox" size="lg">
+    <Modal opened onClose={onClose} title="Prepare a message" size="lg">
       <div className="sky-workstream-edit">
-        <p>Prepare the communication with its project context. Review and placement happen in Outbox.</p>
+        <p>Save a draft with the project context. Nothing will be sent.</p>
         <TextInput label="Title" value={title} onChange={(event) => setTitle(event.currentTarget.value)} />
         <div className="sky-workstream-form-grid">
           <Select

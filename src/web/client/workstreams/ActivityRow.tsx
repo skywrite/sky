@@ -1,8 +1,8 @@
 import { Button } from '@mantine/core'
 import { ActivitySchema, type Activity } from '#lib/workstreams/types.ts'
-import { outboxHref } from '../outbox/outboxRoutes.ts'
 import { ActionResultEvidence } from './ActionResultEvidence.tsx'
 import { DecisionReasoning } from './DecisionReasoning.tsx'
+import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
 import { requiredResultAvailable } from './relationshipModel.ts'
 import { complete, useWorkstreamDetail, type WorkstreamCommunication } from './WorkstreamDetailContext.ts'
@@ -34,7 +34,8 @@ export function ActivityRow({ activity }: { activity: Activity }) {
   const currentRun = runs.find((run) => run.status === 'running')
   const expanded = expandedActivity === activity.id
   const missingResults = activity.requires.filter((requirement) => !requiredResultAvailable(requirement, all))
-  const waitingFor = activity.waitingFor || missingResults[0]?.result
+  const communication = activity.outboxId ? communications.find((value) => value.id === activity.outboxId) : undefined
+  const waitingFor = activity.outboxId ? undefined : activity.waitingFor || missingResults[0]?.result
   return (
     <div
       id={`activity-${activity.id}`}
@@ -72,17 +73,17 @@ export function ActivityRow({ activity }: { activity: Activity }) {
       {!expanded && (
         <div className="sky-workstream-brief-activity-action">
           <span>{activity.due ? `By ${activity.due}` : activity.state === 'ready' ? '' : activity.state}</span>
-          {complete(activity) ? (
+          {complete(activity) || statusGroup(item.state) !== 'active' ? (
             <Button size="xs" onClick={() => expandActivity(activity.id)}>
-              View result
+              {complete(activity) ? 'View result' : 'View details'}
             </Button>
           ) : activity.state === 'proposed' ? (
             <Button size="xs" variant="primary-quiet" disabled={busy} onClick={() => actions.accept(activity)}>
               Accept next step
             </Button>
           ) : activity.outboxId ? (
-            <Button size="xs" variant="primary-quiet" onClick={() => navigate(outboxHref(activity.outboxId!))}>
-              Open in Outbox ↗
+            <Button size="xs" variant="primary-quiet" onClick={() => expandActivity(activity.id)}>
+              View status
             </Button>
           ) : missingResults.length > 0 ? (
             <Button size="xs" variant="primary-quiet" onClick={() => expandActivity(activity.id)}>
@@ -114,7 +115,19 @@ export function ActivityRow({ activity }: { activity: Activity }) {
             <strong>Recommendation</strong> {activity.recommendation}
           </p>
         )}
-        {activity.waitingFor && <p className="sky-workstream-hint">Waiting for {activity.waitingFor}</p>}
+        {waitingFor && <p className="sky-workstream-hint">Waiting for {waitingFor}</p>}
+        {activity.agentTask?.workId && (
+          <Button
+            size="xs"
+            onClick={() =>
+              navigate(
+                '/agents/' + activity.agentTask!.key + '?assignment=' + encodeURIComponent(activity.agentTask!.workId!),
+              )
+            }
+          >
+            Review {activity.agentTask.name}’s work
+          </Button>
+        )}
         {activity.kind === 'decision' && <DecisionReasoning activity={activity} item={item} />}
         {activity.kind !== 'decision' && (
           <ActionResultEvidence verification={activity.actionVerification} item={item} />
@@ -124,9 +137,9 @@ export function ActivityRow({ activity }: { activity: Activity }) {
             <Prose text={activity.result} />
           </div>
         )}
-        {activity.outboxId && communications.find((value) => value.id === activity.outboxId) && (
+        {activity.outboxId && (
           <p className="sky-workstream-hint">
-            Communication: {communicationStatus(communications.find((value) => value.id === activity.outboxId)!)}
+            Communication: {communication ? communicationStatus(communication) : 'Status unavailable'}
           </p>
         )}
         {activity.requires.length > 0 && (
@@ -196,11 +209,7 @@ export function ActivityRow({ activity }: { activity: Activity }) {
                 {activity.participation.some((entry) => !entry.removed) ? 'Plan for today' : 'Today'}
               </Button>
             )}
-            {activity.outboxId ? (
-              <Button size="xs" onClick={() => navigate(outboxHref(activity.outboxId!))}>
-                Open in Outbox ↗
-              </Button>
-            ) : (
+            {!activity.outboxId && (
               <Button size="xs" onClick={() => actions.prepareMessage(activity)}>
                 Prepare message
               </Button>

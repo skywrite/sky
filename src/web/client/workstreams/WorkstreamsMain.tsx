@@ -13,8 +13,11 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { Point } from '../lib/canvas/camera.ts'
 import { DeletedWorkDialog, type DeletedWorkView } from './DeletedWorkDialog.tsx'
 import { laneOrderChanges } from './order.ts'
+import { statusGroup } from './projectStatus.ts'
+import { ProjectStatusDialog, type StatusTarget } from './ProjectStatusDialog.tsx'
 import { proposalRelationship, relationshipChanges } from './relationshipModel.ts'
 import { workstreamRequest } from './request.ts'
+import { timelineSpan } from './timelineSpan.ts'
 import { useHiddenWorkstreamDeletions } from './useHiddenWorkstreamDeletions.ts'
 import { useWorkstreams } from './useWorkstreams.ts'
 import { WorkstreamCapture } from './WorkstreamCapture.tsx'
@@ -38,17 +41,36 @@ function initialView(): WorkstreamView {
   }
 }
 
-export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate: (path: string) => void }) {
+export function WorkstreamsMain({
+  id,
+  navigate,
+  newProject = false,
+}: {
+  id: string | null
+  newProject?: boolean
+  navigate: (path: string, replace?: boolean) => void
+}) {
   const { report, runs, communications, error, notice, busy, setError, setNotice, refresh, act, replaceReport } =
     useWorkstreams(id)
-  const [creating, setCreating] = useState(false)
+  const [inlineCapture, setCreating] = useState(false)
+  const creating = inlineCapture || newProject
   const [captureIntent, setCaptureIntent] = useState('')
   const [parentId, setParentId] = useState<string | undefined>()
   const [view, setView] = useState<WorkstreamView>(initialView)
+  const switchView = (next: WorkstreamView) => {
+    setView(next)
+    try {
+      localStorage.setItem('sky-workstreams-view', next)
+    } catch {
+      /* Optional preference. */
+    }
+    if (id) navigate('/projects')
+  }
   const [filter, setFilter] = useState('active')
   const [person, setPerson] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [menu, setMenu] = useState<{ target: WorkstreamMenuTarget; item: WorkstreamRecord } | null>(null)
+  const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null)
   const [relationshipEditor, setRelationshipEditor] = useState<RelationshipEditorTarget | null>(null)
   const [latestDeletionId, setLatestDeletionId] = useState<string | null>(null)
   const [deletedView, setDeletedView] = useState<DeletedWorkView>(null)
@@ -57,12 +79,19 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
   const visibleDeletions = deleted.filter((receipt) => hiddenDeletions[receipt.id] !== receipt.revision)
   const primaryDeletion = visibleDeletions.find((receipt) => receipt.id === latestDeletionId) ?? visibleDeletions[0]
   const selected = report?.items.find((item) => item.id === id)
-  // A phone has no room for a dialog; a project keeps its full-screen sheet there.
+  // Keep the canvas mounted so its camera survives a visit to a project.
   const sheet = useMediaQuery('(max-width: 900px)', false, { getInitialValueInEffect: false })
   const selectedTitle = selected?.title
   useEffect(() => {
-    document.title = selectedTitle ? `sky · ${selectedTitle}` : 'sky · Projects'
-  }, [selectedTitle])
+    const title = statusTarget
+      ? statusTarget.multiple
+        ? 'Close projects'
+        : statusTarget.items[0].title
+      : creating
+        ? 'New project'
+        : (selectedTitle ?? 'Projects')
+    document.title = `sky · ${title}`
+  }, [selectedTitle, creating, statusTarget])
   const openMenu = (target: WorkstreamMenuTarget) => {
     const item = report?.items.find((candidate) => candidate.id === target.workstreamId)
     if (!busy && item) setMenu({ target, item })
@@ -219,12 +248,13 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
     () =>
       ordered.filter(
         (item) =>
-          (filter === 'all' || (item.state !== 'completed' && item.state !== 'canceled')) &&
+          (filter === 'all' || statusGroup(item.state) === filter) &&
           (!person || item.stakeholders.some((stakeholder) => stakeholder.name === person)) &&
           (!search || `${item.title} ${item.outcome}`.toLowerCase().includes(search.toLowerCase())),
       ),
     [ordered, filter, person, search],
   )
+  const closable = visible.filter((item) => statusGroup(item.state) !== 'closed')
   const canvasItems: CanvasWorkstream[] = visible.map((item) => {
     const needsDecision = item.activities.some(
       (activity) =>
@@ -240,7 +270,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       outcome: item.outcome,
       status: item.state,
       assistance: item.sky.mode,
-      needsAttention: needsDecision || !!item.sky.error,
+      needsAttention: statusGroup(item.state) === 'active' && (needsDecision || !!item.sky.error),
       attention: needsDecision
         ? 'A decision needs you'
         : item.sky.error
@@ -252,6 +282,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       color: report?.layout[item.id]?.color ?? 'blue',
       parentId: item.parentId,
       relations: item.relations,
+      span: view === 'timeline' ? timelineSpan(item) : undefined,
       activities: item.activities
         .filter((activity) => activity.state !== 'canceled' && !activity.subworkstreamId)
         .map((activity) => ({
@@ -269,6 +300,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
     ...new Set(report?.items.flatMap((item) => item.stakeholders.map((stakeholder) => stakeholder.name)) ?? []),
   ]
   const start = (parent?: string, intent = '') => {
+    if (!id && !parent && !intent) return navigate('/projects?new=1')
     setParentId(parent)
     setCaptureIntent(intent)
     setCreating(true)
@@ -305,8 +337,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
     </div>
   )
 
-  // An open project's dialog covers the page, so what Sky has to say about the last action is shown inside it.
-  const inDialog = !!selected && !sheet
+  // Keep notices with the open project.
+  const inDialog = !!selected
   const messages = (error || notice) && (
     <>
       {error && (
@@ -337,14 +369,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
         </div>
         <SegmentedControl
           value={view}
-          onChange={(value) => {
-            setView(value as WorkstreamView)
-            try {
-              localStorage.setItem('sky-workstreams-view', value)
-            } catch {
-              /* Optional preference. */
-            }
-          }}
+          onChange={(value) => switchView(value as WorkstreamView)}
           data={[
             { value: 'map', label: 'Map' },
             { value: 'timeline', label: 'Timeline' },
@@ -362,11 +387,9 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
             Deleted work ({deleted.length})
           </Button>
         )}
-        {(report?.items.length ?? 0) > 0 && (
-          <Button variant="primary" onClick={() => start()}>
-            ＋ Add
-          </Button>
-        )}
+        <Button variant="primary" onClick={() => start()}>
+          ＋ New project
+        </Button>
       </header>
       {(report?.items.length ?? 0) > 0 && (
         <div className="sky-workstreams-toolbar">
@@ -383,6 +406,8 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
             onChange={(value) => setFilter(value ?? 'active')}
             data={[
               { value: 'active', label: 'Active work' },
+              { value: 'paused', label: 'Paused' },
+              { value: 'closed', label: 'Closed' },
               { value: 'all', label: 'All work' },
             ]}
             size="sm"
@@ -402,6 +427,16 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
             {visible.length} project{visible.length === 1 ? '' : 's'}
           </span>
           <WorkstreamsBrowse items={visible} navigate={navigate} onMenu={openMenu} busy={busy} />
+          {closable.length > 1 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => setStatusTarget({ action: 'close', items: closable, multiple: true })}
+            >
+              Close projects…
+            </Button>
+          )}
         </div>
       )}
       {!inDialog && messages}
@@ -424,6 +459,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
         ) : (
           <WorkstreamsCanvas
             items={canvasItems}
+            statusFilter={filter}
             view={view}
             selected={relationshipEditor?.source.id ?? id}
             holdCamera={!!relationshipEditor}
@@ -465,8 +501,11 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
               act={act}
               patch={patch}
               onClose={() => navigate('/projects')}
+              onReopen={() => setStatusTarget({ action: 'reopen', items: [selected] })}
               onSelect={(workstreamId) => navigate(`/projects/${encodeURIComponent(workstreamId)}`)}
               onSubstream={() => start(selected.id)}
+              onNew={() => start()}
+              onView={switchView}
               onMenu={openMenu}
               onRelate={relate}
               onReviewRelationship={reviewRelationship}
@@ -493,12 +532,35 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
           navigate(`/projects/${encodeURIComponent(workstreamId)}`)
         }}
         onDelete={deleteWorkstream}
+        state={menu?.item.state}
+        onStatus={(action) => {
+          if (menu) setStatusTarget({ action, items: [menu.item] })
+        }}
         onRelate={relate}
         color={menu ? report?.layout[menu.target.workstreamId]?.color : undefined}
         onColor={changeColor}
         canDelete={!menu?.item.project}
         busy={busy}
       />
+      {statusTarget && (
+        <ProjectStatusDialog
+          target={statusTarget}
+          current={report?.items ?? []}
+          act={act}
+          busy={busy}
+          onClose={() => setStatusTarget(null)}
+          onChanged={(changed, message) => {
+            replaceReport(
+              (report) =>
+                report && {
+                  ...report,
+                  items: report.items.map((item) => changed.find((result) => result.id === item.id) ?? item),
+                },
+            )
+            setNotice(message)
+          }}
+        />
+      )}
       <DeletedWorkDialog
         view={deletedView}
         receipts={deleted}
@@ -525,13 +587,16 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
       )}
       <WorkstreamCapture
         opened={creating}
-        initialIntent={captureIntent}
-        parentId={parentId}
+        initialIntent={newProject ? '' : captureIntent}
+        parentId={newProject ? undefined : parentId}
         busy={busy}
-        onClose={() => setCreating(false)}
+        onClose={() => {
+          setCreating(false)
+          if (newProject) navigate('/projects', true)
+        }}
         onOpenWeek={(weekId) => {
           setCreating(false)
-          navigate(`/week/${weekId}`)
+          navigate(`/week/${weekId}`, newProject)
         }}
         onCreate={async (input) => {
           const { position, ...item } = await workstreamRequest<
@@ -562,7 +627,7 @@ export function WorkstreamsMain({ id, navigate }: { id: string | null; navigate:
           setPerson(null)
           setFilter('active')
           setCreating(false)
-          navigate(`/projects/${item.id}`)
+          navigate(`/projects/${item.id}`, newProject)
           if (item.sky.mode !== 'off') {
             setNotice('Sky is starting with the context you shared.')
             void workstreamRequest(`/${item.id}/run`, 'POST', {})

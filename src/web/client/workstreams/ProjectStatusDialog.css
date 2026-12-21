@@ -1,0 +1,26 @@
+.sky-project-status {
+  overflow-wrap: anywhere;
+}
+.sky-project-status-list,
+.sky-project-status-summary {
+  max-height: 34dvh;
+  overflow-y: auto;
+}
+.sky-project-status-list .mantine-Checkbox-root {
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+.sky-project-status :is(.mantine-Checkbox-label, .mantine-Radio-label) {
+  font-size: 16px;
+  cursor: pointer;
+}
+.sky-project-status .mantine-Radio-description {
+  font-size: 14px;
+}
+.sky-project-status-summary {
+  max-height: 16dvh;
+}
+.sky-project-status-failure {
+  margin-top: 8px;
+  color: var(--mantine-color-error);
+}

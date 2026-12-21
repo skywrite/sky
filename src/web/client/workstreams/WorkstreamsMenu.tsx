@@ -2,6 +2,8 @@ import { Button, Drawer, Menu, Portal } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { type KeyboardEvent, type MouseEvent, useCallback, useEffect, useRef } from 'react'
 import type { WorkstreamColor } from '#lib/workstreams/colors.ts'
+import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { statusGroup } from './projectStatus.ts'
 import { WorkstreamColorPicker } from './WorkstreamColorPicker.tsx'
 
 export type WorkstreamMenuTarget = {
@@ -44,6 +46,8 @@ export function WorkstreamsMenu({
   onClose,
   onOpen,
   onDelete,
+  state,
+  onStatus,
   onRelate,
   color,
   onColor,
@@ -54,6 +58,8 @@ export function WorkstreamsMenu({
   onClose: () => void
   onOpen: (id: string) => void
   onDelete: (id: string) => void
+  state?: WorkstreamRecord['state']
+  onStatus: (action: 'close' | 'reopen') => void
   onRelate: (id: string) => void
   color?: WorkstreamColor
   onColor: (id: string, color: WorkstreamColor) => void
@@ -116,6 +122,11 @@ export function WorkstreamsMenu({
     close()
     onColor(target.workstreamId, value)
   }
+  const closed = state && statusGroup(state) === 'closed'
+  const actions: { label: string; action: 'close' | 'reopen' }[] = []
+  if (!closed) actions.push({ label: 'Close project…', action: 'close' })
+  if (closed || state === 'paused')
+    actions.push({ label: closed ? 'Reopen project…' : 'Resume project…', action: 'reopen' })
   if (phone)
     return (
       <Drawer
@@ -134,6 +145,17 @@ export function WorkstreamsMenu({
           <Button variant="secondary" fullWidth disabled={busy} onClick={() => choose(onRelate)}>
             Relate to…
           </Button>
+          {actions.map(({ label, action }) => (
+            <Button
+              key={action}
+              variant="secondary"
+              fullWidth
+              disabled={busy}
+              onClick={() => choose(() => onStatus(action))}
+            >
+              {label}
+            </Button>
+          ))}
           <div className="sky-workstream-color-section">
             <span>Color</span>
             <WorkstreamColorPicker color={color} onChange={chooseColor} disabled={busy} />
@@ -184,6 +206,12 @@ export function WorkstreamsMenu({
           <Menu.Item disabled={busy} onClick={() => choose(onRelate)}>
             Relate to…
           </Menu.Item>
+          <Menu.Divider />
+          {actions.map(({ label, action }) => (
+            <Menu.Item key={action} disabled={busy} onClick={() => choose(() => onStatus(action))}>
+              {label}
+            </Menu.Item>
+          ))}
           <Menu.Divider />
           <Menu.Label>Color</Menu.Label>
           <WorkstreamColorPicker color={color} onChange={chooseColor} disabled={busy} inMenu />

@@ -216,93 +216,294 @@
   color: var(--sky-text);
 }
 
-/* A project opens as a large dialog over the map. On a phone it stays a sheet (WorkstreamsMain.css). */
-.sky-workstream-dialog {
+/* Keep the map in place behind the project, including its measured viewport. */
+.sky-workstreams[data-detail-open='true'] :is(.sky-workstreams-header, .sky-workstreams-toolbar) {
+  display: none;
+}
+.sky-workstreams[data-detail-open='true'] .sky-workstreams-canvas {
+  visibility: hidden;
+}
+.sky-project-page {
+  position: absolute;
+  inset: 0;
+  background: var(--sky-bg);
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.sky-project-page .sky-workstream-detail {
+  max-width: 924px;
+  margin-inline: auto;
+  padding: 24px 40px 48px;
+  width: 100%;
+  box-sizing: border-box;
+  position: static;
+  border: none;
+  box-shadow: none;
+}
+.sky-project-navigation {
   display: flex;
-  flex-direction: column;
-  height: min(840px, 88dvh);
-  overflow: hidden;
+  align-items: center;
+  gap: 22px;
+  padding-bottom: 16px;
 }
-
-.sky-workstream-dialog-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
+.sky-project-navigation button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: var(--sky-text-2);
+  font-size: 15px;
+  padding: 8px 0;
 }
-
-.sky-workstream-dialog .sky-workstream-detail {
-  flex: 1;
-  min-height: 0;
+.sky-project-navigation button:hover {
+  color: var(--sky-accent);
 }
-
-.sky-workstream-dialog .sky-workstream-detail-header {
-  padding: 30px 40px 12px;
+.sky-project-navigation button:first-child {
+  margin-right: auto;
+  color: var(--sky-dim);
 }
-
-.sky-workstream-dialog .sky-workstream-detail-header h2 {
-  font-size: 30px;
+.sky-project-navigation button:last-child {
+  border-left: 1px solid var(--sky-border-soft);
+  padding-left: 18px;
 }
-
-.sky-workstream-dialog .sky-workstream-brief-tab-list {
-  margin: 0 40px 6px;
+.sky-project-page .sky-workstream-detail-header {
+  padding: 8px 0;
+  align-items: center;
+}
+.sky-project-page .sky-workstream-detail-header h2 {
+  font-size: clamp(28px, 3.1vw, 39px);
+  line-height: 1.18;
+}
+.sky-project-page .sky-workstream-brief-tabs {
+  display: contents;
+}
+.sky-project-page .sky-workstream-brief-tab-list {
+  flex-wrap: nowrap;
+  margin: 12px 0 6px;
   gap: 28px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  position: sticky;
+  top: 0;
+  background: var(--sky-bg);
+  z-index: 2;
 }
-
-.sky-workstream-dialog-banner {
-  margin: 0 40px 10px;
+.sky-project-page .sky-workstream-brief-tab-list [role='tab'] {
+  font-size: 16px;
+  flex: none;
 }
-
-/* The page's links stay in reach at the foot of the dialog while the project scrolls above them. */
-.sky-workstream-dialog .sky-workstream-detail-scroll {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 40px 0;
+.sky-project-page .sky-workstream-detail-scroll {
+  overflow: visible;
+  padding: 0;
+  flex: auto;
 }
-
-.sky-workstream-dialog .sky-workstream-detail-scroll > [role='tabpanel'] {
-  flex: 1 0 auto;
+.sky-project-page .sky-workstream-section {
+  margin: 26px 0;
 }
-
-/* The Brief fills the space above the footer, so the line between its columns runs all the way down. */
-.sky-workstream-dialog .sky-workstream-detail-scroll > [role='tabpanel']:has(> .sky-workstream-brief-columns) {
-  display: flex;
+.sky-project-page .sky-workstream-section h3,
+.sky-project-page .sky-workstream-sky h3 {
+  font-size: 21px;
+  letter-spacing: -0.025em;
 }
-
-.sky-workstream-dialog .sky-workstream-brief-columns {
-  flex: 1;
+.sky-project-page .sky-workstream-prose,
+.sky-project-page .sky-workstream-hint {
+  font-size: 17px;
+  line-height: 1.55;
+}
+.sky-project-page .sky-workstream-brief-status {
+  margin: 12px 0 24px;
+}
+.sky-project-page .sky-workstream-outcome {
+  padding-bottom: 0;
+  border: 0;
+}
+.sky-project-page .sky-workstream-outcome .sky-workstream-section-head {
+  margin: 0;
+}
+.sky-project-page .sky-project-history {
+  scroll-margin-top: 66px;
+}
+.sky-project-page .sky-workstream-brief-tab-list [role='tab'] {
+  font-weight: 460;
+}
+.sky-project-page .sky-workstream-brief-tab-list [role='tab'][data-active] {
+  font-weight: 600;
+}
+.sky-project-page .sky-workstream-outcome h3 {
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+.sky-project-page .sky-workstream-brief-outcome-text > p {
+  font-size: 22px;
+  color: var(--sky-text-2);
+}
+.sky-project-page .sky-project-decision {
+  background: color-mix(in srgb, var(--sky-action-primary) 7%, var(--sky-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-action-primary) 17%, var(--sky-bg));
+  border-radius: 16px;
+  padding: 18px 22px 8px;
+}
+.sky-project-page .sky-project-decision h3 {
+  color: var(--sky-action-primary);
+  font-size: 16px;
+}
+.sky-project-page .sky-project-decision .sky-workstream-activity {
+  border: 0;
+}
+.sky-project-page .sky-workstream-brief-activity .sky-workstream-activity-title {
+  font-size: 18px;
+}
+.sky-project-page .sky-workstream-dialog-banner {
+  margin-block: 10px;
+}
+.sky-project-page .sky-workstream-brief-columns {
   min-width: 0;
 }
-
-.sky-workstream-dialog .sky-workstream-footer {
-  position: sticky;
-  bottom: 0;
-  margin-top: 0;
-  padding: 12px 0 16px;
-  background: var(--sky-bg);
+.sky-project-progress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0;
+  color: var(--sky-text-2);
+  font-size: 15px;
+}
+.sky-project-progress progress {
+  flex: 1;
+  min-width: 45px;
+  height: 7px;
+  accent-color: var(--sky-action-primary);
+}
+.sky-project-page .sky-workstream-brief-sky {
+  margin-top: 32px;
+}
+.sky-project-page .sky-workstream-section-head h3 {
+  margin-bottom: 0;
+}
+.sky-project-page .sky-workstream-section-head {
+  align-items: center;
+}
+.sky-project-page .sky-workstream-brief-columns .sky-workstream-section-head {
+  margin-bottom: 8px;
+}
+@media (max-width: 900px) {
+  .sky-project-page .sky-workstream-detail {
+    padding: 12px 20px 32px;
+  }
+  .sky-project-navigation {
+    gap: 14px;
+    padding-bottom: 10px;
+    padding-left: 38px;
+  }
+  .sky-project-navigation button:last-child {
+    padding-left: 8px;
+  }
+  .sky-project-page .sky-workstream-brief-tab-list {
+    gap: 18px;
+  }
+  .sky-project-page .sky-workstream-detail-header {
+    gap: 8px;
+  }
+  .sky-project-page .sky-workstream-brief-outcome-text > p {
+    font-size: 19px;
+  }
+}
+@media (max-width: 500px) {
+  .sky-project-navigation {
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .sky-project-navigation button {
+    font-size: 13px;
+  }
+  .sky-project-page .sky-workstream-header-actions > .mantine-Button-root {
+    display: none;
+  }
+  .sky-project-page .sky-project-decision {
+    padding: 14px 12px 4px;
+  }
+}
+.sky-workstream-detail-scroll .skc-select {
+  padding: 8px 20px 20px;
 }
 
-/* Lines of prose stay a readable length however wide the dialog is. */
-.sky-workstream-dialog .sky-workstream-prose,
-.sky-workstream-dialog .sky-workstream-hint {
-  max-width: 72ch;
+.sky-workstream-detail-scroll .skc-editor {
+  padding: 0 16px 18px;
 }
-
-/* Two columns when there is room: the project on the left, Sky and what the project connects to on the right. */
-@media (min-width: 1100px) {
-  .sky-workstream-dialog .sky-workstream-brief-columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    column-gap: 48px;
-  }
-
-  .sky-workstream-dialog .sky-workstream-brief-side {
-    padding-left: 40px;
-    border-left: 1px solid var(--sky-border-soft);
-  }
-
-  .sky-workstream-dialog .sky-workstream-brief-side > .sky-workstream-brief-sky {
-    margin-top: 0;
-    padding-top: 4px;
-    border-top: 0;
-  }
+.sky-workstream-detail-scroll .skc-editor h1 {
+  margin: 0;
+  font-size: 25px;
+}
+.sky-workstream-detail-scroll .skc-editor .skc-title {
+  margin-block: 8px;
+}
+.sky-workstream-detail-scroll .skc-editor .skc-head {
+  margin-top: 16px;
+}
+.sky-workstream-detail-scroll .skc-editor .skc-head h2 {
+  margin: 0;
+}
+.sky-project-member,
+.sky-project-assignment,
+.sky-decision-sources {
+  margin-block: 16px;
+}
+.sky-project-member,
+.sky-project-page .skc-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.sky-project-page :is(.sky-project-member, .skc-pair) > :first-child {
+  margin-right: auto;
+  min-width: 0;
+}
+.sky-project-assignment {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 14px;
+}
+.sky-project-assignment .sky-workstream-edit {
+  margin: 12px 0 18px;
+}
+.sky-decision-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sky-decision-sources > button {
+  align-self: flex-start;
+}
+.sky-decision-sources .mantine-Checkbox-root {
+  margin-top: 12px;
+}
+.sky-project-goals,
+.sky-project-goal {
+  display: grid;
+  gap: 12px;
+}
+.sky-project-goal {
+  margin-bottom: 10px;
+}
+.sky-project-goals > button {
+  justify-self: start;
+}
+.sky-project-goal .sky-workstream-row {
+  align-items: end;
+}
+.sky-project-goal .sky-workstream-row > :first-child {
+  flex: 1;
+}
+.sky-project-progress progress {
+  appearance: none;
+  border: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--sky-border-soft);
+}
+.sky-project-progress progress::-webkit-progress-bar {
+  background: var(--sky-border-soft);
+}
+.sky-project-progress progress::-webkit-progress-value {
+  background: var(--sky-action-primary);
 }

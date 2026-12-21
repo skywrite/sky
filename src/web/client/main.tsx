@@ -233,7 +233,7 @@ function Canvas() {
   const settingsHome = narrow && (path === '/settings' || path === '/settings/')
   const peopleRoute = peopleRouteOf(path)
   const placesRoute = placesRouteOf(path)
-  // /projects is every project, /projects/<id> one open beside them. Links saved in day files still say
+  // /projects is every project, /projects/<id> opens its brief. Links saved in day files still say
   // /workstreams/<id>, so that address opens the same page.
   const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
   const isProjects = projectsPath !== undefined
@@ -884,7 +884,11 @@ function Canvas() {
             />
           )
         ) : isProjects ? (
-          <WorkstreamsMain id={projectId} navigate={navigate} />
+          <WorkstreamsMain
+            id={projectId}
+            newProject={!projectId && new URLSearchParams(search).get('new') === '1'}
+            navigate={navigate}
+          />
         ) : isNewAutomation ? (
           <NewAutomation
             initialRequest={typeof history.state?.automationRequest === 'string' ? history.state.automationRequest : ''}

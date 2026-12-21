@@ -58,6 +58,7 @@ export function WorkstreamsBrowse({
                 <Button variant="secondary" onClick={() => open(item.id)}>
                   {item.title}
                 </Button>
+                {item.state !== 'active' && <span className="sky-workstream-hint">{item.state}</span>}
                 <WorkstreamMenuButton workstreamId={item.id} title={item.title} disabled={busy} onMenu={menu} />
               </div>
               {item.outcome && <p style={{ margin: '4px 12px 12px' }}>{item.outcome}</p>}

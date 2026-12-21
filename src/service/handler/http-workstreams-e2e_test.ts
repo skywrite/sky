@@ -315,7 +315,7 @@ test(
       })
       await page.getByRole('tab', { name: 'Brief', exact: true }).click()
 
-      await page.getByRole('button', { name: 'Close project', exact: true }).click()
+      await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
       await cardInView(true)
       const card = page.locator(`[data-workstream="${item.id}"]`).first()
       const box = (await card.boundingBox())!
@@ -357,7 +357,7 @@ test(
       await page.getByRole('button', { name: 'Send to Sky', exact: true }).click()
       await page.getByRole('alert').filter({ hasText: 'fetch' }).waitFor()
       await page.getByRole('button', { name: 'Send to Sky', exact: true }).click()
-      await page.getByRole('button', { name: 'Open in Outbox ↗', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'View status', exact: true }).waitFor()
       current = (await store.get(item.id))!
       assert({
         given: 'a note saved before its response was lost, then retried through Send to Sky',
@@ -371,9 +371,23 @@ test(
         ],
         expected: [1, 2, true, item.sky.mode, 2],
       })
-      await page.getByRole('button', { name: 'Open in Outbox ↗', exact: true }).click()
-      await page.locator('.sky-outbox-draft').waitFor()
+      await page.getByRole('button', { name: 'View status', exact: true }).click()
+      await page.getByText(/Communication:/).waitFor()
+      assert({
+        given: 'a project with a prepared communication',
+        should: 'show the status in the project without Outbox navigation',
+        actual: [
+          new URL(page.url()).pathname,
+          await page
+            .locator('.sky-workstream-detail')
+            .getByText(/Outbox ↗/)
+            .count(),
+        ],
+        expected: [`/projects/${item.id}`, 0],
+      })
       const queued = (await outbox.list())[0]!
+      await page.goto(origin + outboxHref(queued.id))
+      await page.locator('.sky-outbox-draft').waitFor()
       current = (await store.get(item.id))!
       assert({
         given: 'a later Sky review after the recorded decision',
@@ -827,7 +841,7 @@ test(
       await maybeScreenshot(page, 'sky-workstreams-agentic-integrated.png', { fullPage: true })
       for (const title of ['Choose the pilot approach', 'Prepare the pilot scope']) {
         // Browse work is on the page, under the open project's dialog.
-        await page.getByRole('button', { name: 'Close project', exact: true }).click()
+        await page.getByRole('button', { name: 'Back to projects', exact: true }).click()
         await page.getByRole('button', { name: 'Browse work', exact: true }).click()
         await modal().getByRole('button', { name: title, exact: true }).click()
         await modal().waitFor({ state: 'hidden' })
@@ -873,7 +887,7 @@ test(
         should: 'offer account and recipient review settings without automatic delivery controls',
         actual: [
           await modal()
-            .getByText('Review email reports in Outbox and send them yourself from Gmail.', {
+            .getByText('Review email reports here and send them yourself from Gmail.', {
               exact: true,
             })
             .isVisible(),
@@ -913,15 +927,16 @@ test(
       await modal().getByText('The pilot is ready for your review.', { exact: true }).waitFor()
       assert({
         given: 'the prepared email report opened for review',
-        should: 'provide Outbox access without an approval-to-send button',
+        should: 'stay in the project without links to Outbox or an approval-to-send button',
         actual: [
           await modal().getByRole('button', { name: 'Approve & send this report', exact: true }).count(),
-          await modal().getByRole('button', { name: 'Open in Outbox ↗', exact: true }).isVisible(),
+          await modal()
+            .getByText(/Outbox/)
+            .count(),
+          await page.locator('.sky-workstream-detail a[href*="outbox"]').count(),
         ],
-        expected: [0, true],
+        expected: [0, 0, 0],
       })
-      await modal().getByRole('button', { name: 'Open in Outbox ↗', exact: true }).click()
-      await page.waitForURL(`**${outboxHref(emailReport.outboxId!)}`)
       assert({
         given: 'the complete integrated delegation and delivery flow',
         should: 'raise no browser errors',

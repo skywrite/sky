@@ -83,6 +83,7 @@ const PatchFields = WorkstreamSchema.pick({
   sources: true,
   relations: true,
   goals: true,
+  team: true,
   stakeholders: true,
   metrics: true,
   reporting: true,
@@ -378,9 +379,17 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       if (previous?.subworkstreamId && activity.state !== previous.state)
         throw new WorkstreamError('Update the sub-project to change this work’s status.')
     }
-    return c.json(
-      await save(work, data.patch, data.patch.state ? `Set project to ${data.patch.state}.` : 'Updated the project.'),
+    const assigned = data.patch.activities?.find(
+      (a) => a.agentTask?.workId && !work.activities.find((old) => old.id === a.id)?.agentTask?.workId,
     )
+    const summary = assigned
+      ? 'Assigned “' + assigned.title + '” to ' + assigned.agentTask!.name + '.'
+      : data.patch.state && data.patch.state !== work.state
+        ? 'Set project to ' + data.patch.state + '.'
+        : data.patch.goals && JSON.stringify(data.patch.goals) !== JSON.stringify(work.goals ?? [])
+          ? 'Updated the goals for this project.'
+          : 'Updated the project.'
+    return c.json(await save(work, data.patch, summary))
   })
   app.post('/:id/delete', async (c) => {
     const data = Revision.parse(await c.req.json())
@@ -521,7 +530,15 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
         work,
         {
           activities: work.activities.map((item) =>
-            item.id === activity.id ? { ...item, state: 'done' as const, result: data.result, waitingFor: '' } : item,
+            item.id === activity.id
+              ? {
+                  ...item,
+                  state: 'done' as const,
+                  resolvedOn: today(),
+                  result: data.result,
+                  waitingFor: '',
+                }
+              : item,
           ),
         },
         `Recorded the result for “${activity.title}”: ${data.result}`,

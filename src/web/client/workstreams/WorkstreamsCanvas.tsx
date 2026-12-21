@@ -41,6 +41,7 @@ export interface CanvasWorkstream {
   color?: WorkstreamColor
   parentId?: string
   relations: { targetId: string; kind: 'related' | 'contributes'; reason: string }[]
+  span?: { day: string; titles: string[] }[]
   activities: CanvasActivity[]
 }
 export interface CanvasRelationship {
@@ -79,6 +80,7 @@ export type LinkDrag = { fromId: string; start: Point; end: Point; toId?: string
 export function WorkstreamsCanvas({
   items,
   view,
+  statusFilter,
   selected,
   today,
   onSelect,
@@ -97,6 +99,7 @@ export function WorkstreamsCanvas({
 }: {
   items: CanvasWorkstream[]
   view: WorkstreamView
+  statusFilter: string
   selected: string | null
   today: string
   onSelect: (id: string) => void
@@ -178,11 +181,12 @@ export function WorkstreamsCanvas({
   }, [relationships, selected, positions])
   const earliestWeek = Math.min(
     0,
-    ...items.flatMap((item) =>
-      item.activities
+    ...items.flatMap((item) => [
+      ...(item.span?.[0] ? [Math.floor(dayOffset(monday.ymd, item.span[0].day) / 7)] : []),
+      ...item.activities
         .filter((activity) => activity.start)
         .map((activity) => Math.floor(dayOffset(monday.ymd, activity.start!) / 7)),
-    ),
+    ]),
   )
   const laneLeft = earliestWeek * WEEK_WIDTH
   const activityBox = useCallback(
@@ -194,7 +198,7 @@ export function WorkstreamsCanvas({
         x: activity.start
           ? LABEL_WIDTH + ((dayOffset(monday.ymd, activity.start) + (scheduleMoves[activity.id] ?? 0)) * WEEK_WIDTH) / 7
           : laneLeft,
-        y: (activity.start ? 14 : 143) + index * 48,
+        y: (activity.start ? 34 : 143) + index * 48,
         width: activity.start
           ? Math.max(155, (((activity.end ? dayOffset(activity.start, activity.end) : 0) + 1) * WEEK_WIDTH) / 7)
           : 265,
@@ -233,7 +237,9 @@ export function WorkstreamsCanvas({
       }
       let left = laneLeft,
         right = LABEL_WIDTH + WEEK_WIDTH * 4
-      for (const item of visible)
+      for (const item of visible) {
+        const end = item.span?.at(-1)
+        if (end) right = Math.max(right, LABEL_WIDTH + ((dayOffset(monday.ymd, end.day) + 1) * WEEK_WIDTH) / 7)
         for (const activity of item.activities) {
           if (activity.start)
             left = Math.min(left, LABEL_WIDTH + (dayOffset(monday.ymd, activity.start) * WEEK_WIDTH) / 7)
@@ -243,6 +249,7 @@ export function WorkstreamsCanvas({
               LABEL_WIDTH + ((dayOffset(monday.ymd, activity.end ?? activity.start!) + 1) * WEEK_WIDTH) / 7,
             )
         }
+      }
       const y = Math.min(...visible.map((item) => lanes.get(item.id)!.y)) - 80
       return {
         x: left,
@@ -423,7 +430,7 @@ export function WorkstreamsCanvas({
     }
     // The relationship editor highlights its source; the view stays where the person dragged the connector.
     if (holdCamera) return
-    const key = selected ? `selected:${view}:${selected}` : `overview:${view}`
+    const key = selected ? `selected:${view}:${selected}` : `overview:${view}:${statusFilter}`
     const element = canvas.stage.current
     if (revealed.current === key || !element || (selected && !positions.has(selected))) return
     const rect = element.getBoundingClientRect()
@@ -459,7 +466,7 @@ export function WorkstreamsCanvas({
     // must not pull the camera back after the person deliberately pans away.
     revealed.current = key
     if (next !== canvas.current()) canvas.publish(next)
-  }, [selected, view, positions, boundsOf, canvas, size, items, lanes, laneLeft, activityBox, holdCamera])
+  }, [selected, view, statusFilter, positions, boundsOf, canvas, size, items, lanes, laneLeft, activityBox, holdCamera])
 
   const select = (id: string) => {
     if (canvas.canClick()) onSelect(id)
@@ -575,6 +582,10 @@ export function WorkstreamsCanvas({
               dropTarget={linkDrag?.toId === item.id}
               zoom={camera.zoom}
               disabled={disabled}
+              span={(item.span ?? []).map(({ day, titles }) => ({
+                x: LABEL_WIDTH + ((dayOffset(monday.ymd, day) + 0.5) * WEEK_WIDTH) / 7,
+                label: day + ' · ' + titles.join(', '),
+              }))}
               activityBox={activityBox}
               onOpen={select}
               onMenu={onMenu}
