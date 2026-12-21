@@ -367,6 +367,8 @@ export class JobStore {
     const record = this.records.get(id)
     if (record) await this.waitForState(record)
     this.records.delete(id)
+    // A save still under way would write the folder again after it is gone.
+    await this.writes.get(id)?.catch(() => {})
     await rm(this.jobDir(id), { recursive: true, force: true })
   }
 

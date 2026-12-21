@@ -1784,6 +1784,69 @@ test("Import pressed before sky has judged the category files under sky's answer
   })
 })
 
+test('a cancelled run that comes back late never settles the run started after it', async () => {
+  const w = await world()
+  const judged = Promise.withResolvers<{ category: 'Personal'; confidence: number }>()
+  w.options.categorize = () => judged.promise
+  w.script.ask = ['text']
+  const app = new Hono().route('/import', createImportRoutes(w.options))
+  const { job } = (await (await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })).json()) as {
+    job: ImportJob
+  }
+  const fields = { kind: 'meeting', when: '2026-01-27 09:31', category: 'Professional', categoryStated: false }
+  const statuses = [
+    (await postJson(app, `/import/${job.id}/start`, fields)).status,
+    (await postJson(app, `/import/${job.id}/cancel`, {})).status,
+    (await postJson(app, `/import/${job.id}/start`, fields)).status,
+  ]
+  judged.resolve({ category: 'Personal', confidence: 0.97 })
+  try {
+    await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'prompt')
+    const after = ((await (await app.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+    assert({
+      given: 'a start cancelled while it waited, then started again',
+      should: 'run the command once and leave the second run waiting on its question',
+      actual: [statuses, w.runs.length, after.state, after.error],
+      expected: [[200, 200, 200], 1, 'needs-you', null],
+    })
+  } finally {
+    await postJson(app, `/import/${job.id}/cancel`, {})
+  }
+})
+
+test('an import removed while sky still reads it stays removed', async () => {
+  for (const name of ['atlas.vtt', 'memo.m4a', 'clip.caf']) {
+    const w = await world()
+    const answer = Promise.withResolvers<void>()
+    const late =
+      <T>(value: T) =>
+      async () => {
+        await answer.promise
+        return value
+      }
+    w.options.listen = late({ kind: 'meeting', opening: 'Okay, quick recap…', guess: '', category: 'Personal' })
+    w.options.categorize = late({ category: 'Personal', confidence: 0.97 })
+    w.options.opening = late('Okay, quick recap…')
+    w.options.calendar = late({ title: 'Atlas', start: '09:30', end: null, who: [], relation: 'matches' })
+    const app = new Hono().route('/import', createImportRoutes(w.options))
+    const body = name.endsWith('.vtt') ? VTT : name.endsWith('.caf') ? CAF_TEST_HEADER : 'mock recording'
+    const { job } = (await (await app.request('/import', { method: 'POST', body: upload(name, body) })).json()) as {
+      job: ImportJob
+    }
+    const removed = await postJson(app, `/import/${job.id}/remove`, {})
+    answer.resolve()
+    await Bun.sleep(20)
+    const reopened = new Hono().route('/import', createImportRoutes(w.options))
+    const { imports } = (await (await reopened.request('/import')).json()) as { imports: ImportJob[] }
+    assert({
+      given: `${name} cancelled before the listen, the category and the calendar came back`,
+      should: 'keep no folder of it, now or after a restart',
+      actual: [removed.status, await readdir(w.dir), imports.length],
+      expected: [200, [], 0],
+    })
+  }
+})
+
 test('a restart stops waiting for a category that will never come', async () => {
   const w = await world()
   w.options.categorize = () => new Promise(() => {})

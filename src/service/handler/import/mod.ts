@@ -704,6 +704,8 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     }
     const record = await store.add(job)
 
+    // Saving a job writes its folder, so an answer that comes after the dialog was cancelled would bring the import back.
+    const removed = () => store.get(id) !== record
     // Said even when there is no answer, so the dialog stops waiting for one.
     const settleCategory = async (suggestion: CategoryGuess | null) => {
       record.job.categoryPending = false
@@ -718,6 +720,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
           .listen(filePath, dir)
           .catch(() => null)
           .then(async (listen) => {
+            if (removed()) return
             if (listen) {
               record.job.listen = listen
               store.emit(record, { type: 'listen', listen })
@@ -735,7 +738,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
           .categorize({ opening: readback.opening, fileName, source: readback.source })
           .catch(() => undefined)
           .then(async (suggestion) => {
-            await settleCategory(suggestion ?? null)
+            if (!removed()) await settleCategory(suggestion ?? null)
           })
           .catch(() => {})
       }
@@ -748,7 +751,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
           void options
             .opening(clipPaths[index], dir)
             .then(async (opening) => {
-              if (!opening) return
+              if (!opening || removed()) return
               staged.opening = opening
               if (record.job.file.name === staged.name) record.job.file.opening = opening
               store.emit(record, { type: 'opening', file: staged.name, opening })
@@ -761,7 +764,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         void options
           .calendar(suggestedWhen, readback)
           .then(async (calendar) => {
-            if (!calendar) return
+            if (!calendar || removed()) return
             record.job.calendar = calendar
             store.emit(record, { type: 'calendar', calendar })
             await store.persist(record.job)
@@ -963,6 +966,8 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     const abort = new AbortController()
     record.abort = abort
     record.reply = null
+    // A cancelled command can come back late, even after the import was started again: only the latest run is heard.
+    const current = () => record.abort === abort
 
     // The run is one stream; each event lands on the job and goes out to the page.
     void (async (): Promise<RunOutcome> => {
@@ -975,7 +980,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       const run = options.run(job, store.filePaths(job), abort.signal)
       let step = await run.next()
       while (!step.done) {
-        if (record.job.state !== 'cancelled') relay(store, record, step.value)
+        if (current()) relay(store, record, step.value)
         step = await run.next()
       }
       return step.value
@@ -985,10 +990,9 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         (err): RunOutcome => ({ ok: false, message: err instanceof Error ? err.message : String(err) }),
       )
       .then(async (outcome) => {
+        if (!current()) return
         record.reply = null
         record.abort = null
-        // A cancelled job ignores whatever its abandoned command came back with.
-        if (record.job.state === 'cancelled') return
         record.job.tick = null
         if (outcome.ok) {
           await withLinks(record.job.id, async () => {
