@@ -614,6 +614,9 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
             ...(plan
               ? createTaskTools({
                   plan,
+                  messaging: sending,
+                  onComputerProgress: (text) =>
+                    onEvent({ type: 'tool-line', tool: 'computer_task', text, level: 'log' }),
                   admit: taskAdmission(
                     decisionModel('default', { secrets: context.secrets }),
                     hooks.context.conversation,
