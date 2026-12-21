@@ -35,10 +35,10 @@ export const SUBQ_SAVANT_MODEL = 'subq-savant-1.5'
  *
  * Pinned to an explicit release rather than `subq-snap-latest` so decision
  * gates do not drift silently and requests stay on the model's separate rate-
- * limit pool. Checked 2026-12-03: `subq-snap-1.2` is live on `api.subq.ai`
- * (`subq-snap-1.3` is documented for 2026-12-04 and currently answers 403).
+ * limit pool. Checked 2026-12-21: `subq-snap-1.3` is live on `api.subq.ai`
+ * (`subq-snap-1.2` was retired on 2026-12-07).
  */
-export const SUBQ_SNAP_MODEL = 'subq-snap-1.2'
+export const SUBQ_SNAP_MODEL = 'subq-snap-1.3'
 
 export const MISSING_SUBQ_KEY =
   'No SubQ API key. Add one under Settings › Connections › SubQ, or run ' +
