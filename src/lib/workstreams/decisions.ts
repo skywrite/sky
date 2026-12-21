@@ -32,6 +32,7 @@ export async function readDecisions(
         state: data.resolved ? 'done' : (data.state ?? 'ready'),
         result: data.result ?? '',
         recommendation: data.recommendation ?? '',
+        decisionBasis: data.decisionBasis ?? activity.decisionBasis,
         decisionAssumptions: data.decisionAssumptions ?? activity.decisionAssumptions ?? [],
         decisionAnalysis: data.decisionAnalysis ?? activity.decisionAnalysis,
         decisionResolution: data.decisionResolution ?? activity.decisionResolution,
@@ -91,6 +92,7 @@ export async function writeDecisions(contentRoot: string, file: string, work: Wo
       previous.yaml.state === activity.state &&
       (previous.yaml.result ?? '') === activity.result &&
       (previous.yaml.recommendation ?? '') === activity.recommendation &&
+      JSON.stringify(previous.yaml.decisionBasis) === JSON.stringify(activity.decisionBasis) &&
       JSON.stringify(previous.yaml.decisionAssumptions ?? []) === JSON.stringify(activity.decisionAssumptions ?? []) &&
       JSON.stringify(previous.yaml.decisionAnalysis) === JSON.stringify(activity.decisionAnalysis) &&
       JSON.stringify(previous.yaml.decisionResolution) === JSON.stringify(activity.decisionResolution) &&
@@ -111,6 +113,7 @@ export async function writeDecisions(contentRoot: string, file: string, work: Wo
           state: activity.state,
           result: activity.result,
           recommendation: activity.recommendation,
+          decisionBasis: activity.decisionBasis,
           decisionAssumptions: activity.decisionAssumptions ?? [],
           decisionAnalysis: activity.decisionAnalysis,
           decisionResolution: activity.decisionResolution,

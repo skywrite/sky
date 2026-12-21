@@ -25,6 +25,7 @@ import { acceptRelationship, RelationshipEditSchema } from '#lib/workstreams/rel
 import { type WorkstreamStore, workstreamNow } from '#lib/workstreams/store.ts'
 import {
   Id,
+  DecisionBasis,
   ReportingSchema,
   SkySchema,
   WorkstreamError,
@@ -34,8 +35,12 @@ import {
   type WorkstreamRun,
 } from '#lib/workstreams/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { projectDocuments, type ProjectDocuments } from '../collections/store.ts'
+import type { Links } from '../collections/types.ts'
 
 export type WorkstreamsRoutesOptions = {
+  projectEvidence?: (project: string) => Promise<Links>
+  ensureProject?: (project: string, title: string, documents?: ProjectDocuments) => Promise<void>
   store: WorkstreamStore
   projectNotebook?: ProjectNotebook
   wakeAssignments?: () => Promise<unknown>
@@ -302,6 +307,19 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
   app.post('/create', async (c) => {
     const raw = z.record(z.string(), z.unknown()).parse(await c.req.json())
     const data = { ...Patch.parse(raw), sky: raw.sky === undefined ? undefined : SkySchema.parse(raw.sky) }
+    const documents = projectDocuments.optional().parse(raw.documents)
+    const provision = async (work: WorkstreamRecord) => {
+      try {
+        await host.ensureProject?.(work.id, work.title, documents)
+        return {}
+      } catch {
+        // The project is durable. Never ask the user to create it again.
+        return {
+          collectionIssue:
+            'Your project was saved, but its documents could not be linked. Open Documents to review the selection and retry.',
+        }
+      }
+    }
     const requestId = raw.requestId === undefined ? undefined : Id.parse(raw.requestId)
     const operationId = requestId ? `capture:${requestId}` : undefined
     const create = async () => {
@@ -312,7 +330,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
             ? host.store.linkNotebookProject(existing.id, existing.revision, host.projectNotebook)
             : existing,
         )
-        return c.json({ ...placed.work, position: placed.position })
+        return c.json({ ...placed.work, position: placed.position, ...(await provision(placed.work)) })
       }
       const title = data.title?.trim() || data.intent?.trim().split('\n')[0]?.slice(0, 160)
       if (!title) throw new WorkstreamError('Describe what you want to accomplish.')
@@ -331,11 +349,12 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
         ),
       )
       let work = placed.work
+      const provisioned = await provision(work)
       if (data.sky && data.sky.mode !== 'off') {
         await host.setup()
         work = await host.store.configureSky(work.id, data.sky, work.revision)
       }
-      return c.json({ ...work, position: placed.position }, 201)
+      return c.json({ ...work, position: placed.position, ...provisioned }, 201)
     }
     return operationId
       ? withLock(path.join(host.store.stateDir, `creation-${hash(operationId)}.lock`), create)
@@ -519,12 +538,71 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const data = Revision.extend({ day: z.string().optional() }).parse(await c.req.json())
     return c.json(await host.planDay(c.req.param('id'), c.req.param('activityId'), data.day ?? today(), data.revision))
   })
+  async function verifyPins(project: string, basis: z.infer<typeof DecisionBasis>, requireCurrent = false) {
+    const links = await host.projectEvidence?.(project)
+    for (const ref of basis.citations) {
+      const link = links?.find((record) => record.id === ref.collection)
+      const edition = link?.approved
+      const source = edition?.sources.find((s) => s.sourceId === ref.source && s.revision === ref.revision)
+      const changed =
+        link?.stale ||
+        link?.changes?.removed.some((s) => s.sourceId === ref.source) ||
+        link?.changes?.changed.some(({ before }) => before.sourceId === ref.source)
+      if (!source || edition?.version !== ref.version || (requireCurrent && changed))
+        throw new WorkstreamError(
+          'The pinned review for “' + ref.title + '” changed. Review Documents and select the source again.',
+          409,
+        )
+      ref.title = source.item.title
+    }
+  }
+  app.post('/:id/activities/:activityId/resume', async (c) => {
+    const data = Revision.extend({ basis: DecisionBasis }).parse(await c.req.json())
+    const work = await required(c.req.param('id'), data.revision)
+    const activity = work.activities.find((a) => a.id === c.req.param('activityId'))
+    if (
+      !activity ||
+      activity.state !== 'waiting' ||
+      activity.kind !== 'action' ||
+      activity.agentTask ||
+      activity.outboxId ||
+      activity.subworkstreamId ||
+      activity.actionVerification ||
+      work.assignment
+    )
+      throw new WorkstreamError('Only a waiting project action can resume with new documents.', 409)
+    if (!data.basis.citations.length) throw new WorkstreamError('Choose the pinned version that resolves the gap.')
+    await verifyPins(work.id, data.basis, true)
+    return c.json(
+      await save(
+        work,
+        {
+          activities: work.activities.map((a) =>
+            a !== activity
+              ? a
+              : {
+                  ...a,
+                  state: 'ready' as const,
+                  waitingFor: '',
+                  inputs: [...(a.inputs ?? []), data.basis],
+                },
+          ),
+        },
+        'Resumed “' + activity.title + '” with ' + data.basis.citations.map((ref) => ref.title).join(', ') + '.',
+      ),
+    )
+  })
   app.post('/:id/activities/:activityId/resolve', async (c) => {
-    const data = Revision.extend({ result: z.string().trim().min(1).max(20000) }).parse(await c.req.json())
+    const data = Revision.extend({
+      result: z.string().trim().min(1).max(20000),
+      basis: DecisionBasis.optional(),
+    }).parse(await c.req.json())
     const work = await required(c.req.param('id'), data.revision)
     const activity = work.activities.find((item) => item.id === c.req.param('activityId'))
     if (!activity) throw new WorkstreamError('This activity could not be found.', 404)
     if (activity.subworkstreamId) throw new WorkstreamError('Open the sub-project to record its result.')
+    const decisionBasis = activity.kind === 'decision' ? data.basis : undefined
+    if (decisionBasis?.citations.length) await verifyPins(work.id, decisionBasis)
     return c.json(
       await save(
         work,
@@ -536,6 +614,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
                   state: 'done' as const,
                   resolvedOn: today(),
                   result: data.result,
+                  ...(decisionBasis ? { decisionBasis } : {}),
                   waitingFor: '',
                 }
               : item,

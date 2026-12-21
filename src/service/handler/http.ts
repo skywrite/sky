@@ -520,7 +520,15 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.outbox) app.route('/outbox/_api', createOutboxRoutes(options.outbox))
   if (options.extensions) app.route('/extensions/_api', createExtensionRoutes(options.extensions))
   if (options.workstreams) {
-    app.route('/workstreams/_api', createWorkstreamRoutes(options.workstreams))
+    options.workstreams.store.readProjectEvidence = collectionService.reviewContext
+    app.route(
+      '/workstreams/_api',
+      createWorkstreamRoutes({
+        ...options.workstreams,
+        ensureProject: collectionService.ensureProject,
+        projectEvidence: collectionService.projectEvidence,
+      }),
+    )
     app.route('/', createWorkstreamFileRoutes(options.workstreams.store, contentTypeOf, keep, userDataDir))
   }
   if (options.tracking) app.route('/tracking/_api', createTrackingRoutes(options.tracking))

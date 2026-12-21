@@ -1,5 +1,6 @@
 import { Button, Checkbox, Textarea, TextInput } from '@mantine/core'
 import { fileHref } from '../explorer/explorer.tsx'
+import { ProjectDocumentsPicker } from './ProjectDocumentsPicker.tsx'
 import { ProjectGoals } from './ProjectGoals.tsx'
 import type { CaptureFlow } from './useCaptureFlow.ts'
 
@@ -74,6 +75,12 @@ export function CaptureReview({ flow }: { flow: CaptureFlow }) {
             description="Optional. This becomes the first action in Work."
             placeholder="What would move this forward?"
             onChange={(event) => flow.setFirstResult(event.currentTarget.value)}
+          />
+          <ProjectDocumentsPicker
+            project={flow.projectName}
+            value={flow.documents}
+            change={flow.setDocuments}
+            disabled={locked}
           />
           {(result?.understanding || !!result?.sources.length || result?.contextLimited) && (
             <details className="sky-workstream-capture-sources">

@@ -2,9 +2,11 @@ import { Button } from '@mantine/core'
 import { ActivitySchema, type Activity } from '#lib/workstreams/types.ts'
 import { ActionResultEvidence } from './ActionResultEvidence.tsx'
 import { DecisionReasoning } from './DecisionReasoning.tsx'
+import { DecisionSources } from './DecisionSources.tsx'
 import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
 import { requiredResultAvailable } from './relationshipModel.ts'
+import { ResumeAction } from './ResumeAction.tsx'
 import { complete, useWorkstreamDetail, type WorkstreamCommunication } from './WorkstreamDetailContext.ts'
 
 function communicationStatus(value: WorkstreamCommunication): string {
@@ -116,6 +118,11 @@ export function ActivityRow({ activity }: { activity: Activity }) {
           </p>
         )}
         {waitingFor && <p className="sky-workstream-hint">Waiting for {waitingFor}</p>}
+        {activity.inputs?.map((basis, i) => (
+          <DecisionSources key={i} value={basis} input />
+        ))}
+        <ResumeAction activity={activity} />
+        {activity.decisionBasis && <DecisionSources value={activity.decisionBasis} />}
         {activity.agentTask?.workId && (
           <Button
             size="xs"

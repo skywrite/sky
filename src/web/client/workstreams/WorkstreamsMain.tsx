@@ -599,8 +599,8 @@ export function WorkstreamsMain({
           navigate(`/week/${weekId}`, newProject)
         }}
         onCreate={async (input) => {
-          const { position, ...item } = await workstreamRequest<
-            WorkstreamRecord & { position?: WorkstreamReport['layout'][string] }
+          const { position, collectionIssue, ...item } = await workstreamRequest<
+            WorkstreamRecord & { position?: WorkstreamReport['layout'][string]; collectionIssue?: string }
           >('/create', 'POST', input)
           // Publish the durable result before navigation or any longer Sky run.
           // A status read started before creation must not hide it again.
@@ -628,7 +628,8 @@ export function WorkstreamsMain({
           setFilter('active')
           setCreating(false)
           navigate(`/projects/${item.id}`, newProject)
-          if (item.sky.mode !== 'off') {
+          if (collectionIssue) setError(collectionIssue)
+          else if (item.sky.mode !== 'off') {
             setNotice('Sky is starting with the context you shared.')
             void workstreamRequest(`/${item.id}/run`, 'POST', {})
               .then(() => refresh())

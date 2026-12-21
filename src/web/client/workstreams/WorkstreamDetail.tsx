@@ -1,12 +1,14 @@
 import { ActionIcon, Button, Modal, Tabs, Textarea } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { Activity, Artifact, Workstream, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+import { ProjectCollections } from '../collections/ProjectCollections.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ActionCompletionEditor } from './ActionCompletionEditor.tsx'
 import { ActivityEditor } from './ActivityEditor.tsx'
 import { BriefTab } from './BriefTab.tsx'
 import { CommunicationEditor } from './CommunicationEditor.tsx'
 import { DecisionAuthorityEditor } from './DecisionAuthorityEditor.tsx'
+import { DecisionSources } from './DecisionSources.tsx'
 import { DecisionsTab } from './DecisionsTab.tsx'
 import { DetailsEditor } from './DetailsEditor.tsx'
 import { DetailsTab } from './DetailsTab.tsx'
@@ -88,6 +90,7 @@ export function WorkstreamDetail({
   const [communication, setCommunication] = useState<Activity | null>(null)
   const [decisionAuthority, setDecisionAuthority] = useState<Activity | null>(null)
   const [actionCompletion, setActionCompletion] = useState<Activity | null>(null)
+  const [basis, setBasis] = useState<NonNullable<Activity['decisionBasis']>>({ rationale: '', citations: [] })
   const [result, setResult] = useState('')
   const [request, setRequest] = useState('')
   const [savedRequest, setSavedRequest] = useState('')
@@ -137,6 +140,7 @@ export function WorkstreamDetail({
   const openResolution = (activity: Activity) => {
     setEditBase(item)
     setResult(activity.result)
+    setBasis(activity.decisionBasis ?? { rationale: '', citations: [] })
     setResolution(activity)
   }
   const openDecisions = item.activities.filter(
@@ -321,6 +325,7 @@ export function WorkstreamDetail({
             <Tabs.Tab value="decisions">
               Decisions <span className="sky-workstream-tab-count">{openDecisions.length || ''}</span>
             </Tabs.Tab>
+            <Tabs.Tab value="collections">Documents</Tabs.Tab>
             <Tabs.Tab value="team">Team</Tabs.Tab>
             <Tabs.Tab value="details">Details</Tabs.Tab>
           </Tabs.List>
@@ -347,6 +352,9 @@ export function WorkstreamDetail({
             </Tabs.Panel>
             <Tabs.Panel value="team">
               <TeamTab patch={patch} />
+            </Tabs.Panel>
+            <Tabs.Panel value="collections">
+              <ProjectCollections key={item.id} project={item.id} name={item.title} />
             </Tabs.Panel>
             <Tabs.Panel value="details">
               <DetailsTab historyOpen={historyOpen} />
@@ -470,6 +478,8 @@ export function WorkstreamDetail({
           result={result}
           busy={busy}
           onResultChange={setResult}
+          basis={basis}
+          changeBasis={setBasis}
           onClose={() => setResolution(null)}
           onSave={() =>
             void act(async () => {
@@ -477,6 +487,7 @@ export function WorkstreamDetail({
               await workstreamRequest(`/${item.id}/activities/${resolution.id}/resolve`, 'POST', {
                 revision: editBase.revision,
                 result,
+                basis: resolution.kind === 'decision' ? basis : undefined,
               })
               setResolution(null)
             })
@@ -611,6 +622,8 @@ function ResolutionDialog({
   result,
   busy,
   onResultChange,
+  basis,
+  changeBasis,
   onClose,
   onSave,
 }: {
@@ -618,6 +631,8 @@ function ResolutionDialog({
   result: string
   busy: boolean
   onResultChange: (result: string) => void
+  basis: NonNullable<Activity['decisionBasis']>
+  changeBasis: (basis: NonNullable<Activity['decisionBasis']>) => void
   onClose: () => void
   onSave: () => void
 }) {
@@ -639,6 +654,7 @@ function ResolutionDialog({
           value={result}
           onChange={(event) => onResultChange(event.currentTarget.value)}
         />
+        {resolution?.kind === 'decision' && <DecisionSources value={basis} change={changeBasis} />}
         <Button variant="primary" disabled={busy || !result.trim()} onClick={() => onSave()}>
           Save {resolution?.kind === 'decision' ? 'decision' : 'result'}
         </Button>

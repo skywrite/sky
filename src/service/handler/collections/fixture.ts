@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { pressRelations, selfKey } from '#lib/agents/types.ts'
+import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import type { QueryModel } from './interpret.ts'
@@ -92,7 +93,27 @@ export async function fixture(queryModel: QueryModel = async () => 'NONE') {
     host,
     tailnet: async () => ({ host: 'sky.example.com', login: 'owner@example.com' }),
   })
+  const now = '2031-01-15 12:00'
+  const projects = new WorkstreamStore(
+    path.join(owner.base, 'workstreams'),
+    path.join(owner.data, 'state'),
+    owner.base,
+    () => now.slice(0, 10),
+  )
+  const unavailable = async (): Promise<never> => {
+    throw new Error('No model in this fixture')
+  }
   const app = createTestHttpApp(owner.roots, {
+    workstreams: {
+      store: projects,
+      now: () => now,
+      today: () => now.slice(0, 10),
+      setup: async () => ({}),
+      automation: async () => null,
+      draft: unavailable,
+      run: unavailable,
+      planDay: unavailable,
+    },
     agents: host,
     markdownStore: owner.store,
     userDataDir: owner.data,
@@ -108,6 +129,7 @@ export async function fixture(queryModel: QueryModel = async () => 'NONE') {
   const end = service.start()
   return {
     owner,
+    projects,
     agentRoots,
     guest,
     app,

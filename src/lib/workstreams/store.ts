@@ -30,6 +30,7 @@ import {
   type Artifact,
   type SkyGrant,
   type SkySettings,
+  type PinnedProjectSource,
   type Workstream,
   type WorkstreamRecord,
   type WorkstreamDeletionReceipt,
@@ -42,6 +43,15 @@ export type WorkstreamCreationOptions = { operationId?: string; identityTime?: s
 
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
+  /** Owner's private, pinned context for interactive project reviews. */
+  readProjectEvidence?: (id: string) => Promise<
+    | {
+        sources: PinnedProjectSource[]
+        gaps: string[]
+        omitted: number
+      }
+    | undefined
+  >
   sharedSources: (
     query: string,
     preferred?: string,

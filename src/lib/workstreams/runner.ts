@@ -254,6 +254,7 @@ function fingerprint(
   artifacts: ArtifactSnapshot[],
   communications: Record<string, unknown>[] = [],
   sharedVersions?: Record<string, string>,
+  pinnedVersion?: string,
 ): string {
   const { revision: _revision, path: _path, updated: _updated, history: _history, sky, ...work } = workstream
   const related = relatedContext(workstream, peers)
@@ -266,6 +267,7 @@ function fingerprint(
     JSON.stringify({
       work,
       sharedVersions,
+      pinnedVersion,
       sources: sources.map(({ id, version }) => ({ id, version })),
       artifacts: artifacts.map(({ id, version }) => ({ id, version })),
       communications: communications
@@ -595,6 +597,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         return nothing(id, now, trigger, limit)
       }
 
+      const readPinned = async () =>
+        !assigned && trigger === 'manual' && !options.reportingId ? store.readProjectEvidence?.(id) : undefined
+      const pinned = await readPinned()
       const sources = await sourcesFor(store, workstream)
       const previousArtifacts = await artifactsFor(store, workstream)
       const communications = readCommunications ? await readCommunications(id) : []
@@ -608,6 +613,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         previousArtifacts,
         communications,
         sharedVersions,
+        pinned && hash(JSON.stringify(pinned)),
       )
       const stateFile = path.join(store.stateDir, `${id}.review.json`)
       const saved = await readOptional(stateFile)
@@ -780,6 +786,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                     request: request ?? '',
                     workstream,
                     sources: sources.map((source) => reportingSource(source, workstream)),
+                    pinnedProjectDocuments: pinned,
                     previousArtifacts,
                     communications,
                     omittedSources: Math.max(0, workstream.sources.length - sources.length),
@@ -1034,6 +1041,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               409,
             )
         }
+        const freshPinned = await readPinned()
         const freshRecords = await store.list()
         const freshArtifacts = await artifactsFor(store, fresh)
         const freshCommunications = readCommunications ? await readCommunications(id) : []
@@ -1047,6 +1055,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             freshArtifacts,
             freshCommunications,
             sharedVersions,
+            freshPinned && hash(JSON.stringify(freshPinned)),
           ) !== inputFingerprint
         )
           throw new WorkstreamError(

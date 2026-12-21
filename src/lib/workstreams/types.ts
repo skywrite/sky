@@ -42,6 +42,20 @@ const agentKey = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(80)
 export type PinnedProjectSource = { title: string; revision: string; edition: string; text: string; partial: boolean }
+export const DecisionBasis = z.object({
+  rationale: z.string().trim().max(5000),
+  citations: z
+    .array(
+      z.object({
+        collection: z.string().min(1).max(240),
+        version: z.string().regex(/^[a-f0-9]{64}$/),
+        source: z.string().regex(/^[a-f0-9]{64}$/),
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        title: z.string().max(1000),
+      }),
+    )
+    .max(100),
+})
 export const ActivitySchema = z
   .object({
     id: Id,
@@ -54,6 +68,8 @@ export const ActivitySchema = z
     result: z.string().default(''),
     recommendation: z.string().default(''),
     resolvedOn: WorkDate.optional(),
+    decisionBasis: DecisionBasis.optional(),
+    inputs: z.array(DecisionBasis).optional(),
     agentTask: z
       .object({
         key: agentKey,

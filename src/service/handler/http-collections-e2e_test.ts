@@ -313,3 +313,277 @@ for (const width of [1440, 393])
       }
     },
   )
+
+test(
+  {
+    name: 'Project builder, pinned passage, document action and selective attachment review',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await fixture(async ({ query }) =>
+      query.includes('unresolved')
+        ? 'NONE'
+        : query.includes('Follow-up')
+          ? '{ meetings(where:{series:"Atlas Call",bodyContains:"trail signs"}) {path} }'
+          : '{ meetings(where:{series:"Atlas Call"}){path} }',
+    )
+    const server = serve({ fetch: f.app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('Missing local port')
+    const base = 'http://127.0.0.1:' + addr.port
+    let browser
+    try {
+      await f.projects.create(
+        { id: 'atlas', title: 'Atlas pilot', outcome: 'Review project evidence.' },
+        '2031-01-15 12:00',
+      )
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1220, height: 850 }, reducedMotion: 'reduce' })
+      page.setDefaultTimeout(6500)
+      const error: string[] = []
+      page.on('pageerror', (e) => error.push(e.message + ' ' + e.stack?.slice(0, 300)))
+      page.on('response', (res) => {
+        if (res.status() >= 500 || (res.status() >= 400 && res.url().includes('/collections/')))
+          error.push(res.status() + ' ' + res.url())
+      })
+      const button = (name: string) => page.getByRole('button', { name, exact: true }).last()
+      const capture = async (name: string) => {
+        const dir = env.get('SKY_COLLECTION_SCREENSHOTS')
+        if (dir) await page.screenshot({ path: path.join(dir, name + '.png'), animations: 'disabled' })
+      }
+      try {
+        await page.goto(base + '/projects/atlas')
+        const tab = page.getByRole('tab', { name: 'Documents' })
+        await tab.click()
+        await button('Create collection').click()
+        const search = page.getByRole('textbox', { name: 'Search documents' })
+        await search.fill('Atlas calls')
+        await page.getByText('2 documents', { exact: true }).waitFor()
+        await page.getByRole('textbox', { name: 'Refine this request' }).fill('only trail signs')
+        await button('Refine').click()
+        await page.getByText('1 document', { exact: true }).waitFor()
+        await page.getByRole('textbox', { name: 'Refine this request' }).fill('unresolved')
+        await button('Refine').click()
+        await page.getByText(/Couldn’t apply that refinement/).waitFor()
+        assert({
+          given: 'a follow-up without a valid interpretation',
+          should: 'keep the last results and block saving until resolved',
+          actual: [
+            await page.getByText('1 document', { exact: true }).isVisible(),
+            await button('Save collection').isDisabled(),
+          ],
+          expected: [true, true],
+        })
+        await button('Undo refinement').click()
+        await page.getByText('1 document', { exact: true }).waitFor()
+        await page.getByRole('textbox', { name: 'Refine this request' }).waitFor()
+        await capture('ProjectBuilder')
+        await button('Save collection').click()
+        await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Pilot material')
+        await button('Save and select').click()
+        await page.getByRole('link', { name: /Pilot material/ }).waitFor()
+        await page.getByText('Review changes and access history').click()
+        await button('Approve and pin versions').click()
+        await page.getByText(/Review 1 ·/).waitFor()
+        await page.getByText(/0 new · 0 revised/).waitFor()
+        await capture('ProjectReview')
+        await page.goto(base + '/projects/atlas')
+        await tab.click()
+        await page.getByRole('button', { name: /Atlas Call.*Summer roadmap/ }).click()
+        await button('Transcript · Notes.vtt').click()
+        await button('Mark inspected').click()
+        await page.getByText(/1 inspected/).waitFor()
+        await capture('Passage')
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+        await button('Copy citation').click()
+        await page.getByText('Citation copied').waitFor()
+        const citation = await page.evaluate(() => navigator.clipboard.readText())
+        await page.goto(citation)
+        await page
+          .getByText(/trail signs on Friday/)
+          .first()
+          .waitFor()
+        await page.getByRole('combobox', { name: 'Go to passage' }).waitFor()
+        assert({
+          given: 'a pinned project review reopened by its citation',
+          should: 'restore the inspected cue and specific title',
+          actual: [
+            new URL(citation).searchParams.get('revision')?.length,
+            await page.title(),
+            await button('Mark unread').isVisible(),
+          ],
+          expected: [64, 'sky · Atlas Call · Summer roadmap', true],
+        })
+        await button('Close document').click()
+        await page.getByText('Pilot material', { exact: true }).first().click()
+        await button('Share').click()
+        await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Jane Doe')
+        await page.getByRole('textbox', { name: 'Email address' }).fill('jane@example.com')
+        await button('Review access').click()
+        await page.getByRole('checkbox', { name: 'Notes.vtt' }).uncheck()
+        await page.getByText(/0 transcript files/).waitFor()
+        await button('Create invitation').click()
+        const link = await page.getByRole('textbox', { name: 'Invitation link' }).inputValue()
+        const result = await (
+          await f.app.request(link, { headers: { 'Tailscale-User-Login': 'jane@example.com' } })
+        ).text()
+        await button('Done').click()
+        await page.getByRole('button', { name: /Jane Doe.*jane@example.com/ }).click()
+        await button('Review changes').click()
+        await page.getByText(/0 transcript files/).waitFor()
+        const retained = !(await page.getByRole('checkbox', { name: 'Notes.vtt' }).isChecked())
+        await button('Update access').click()
+        await page.getByRole('dialog').waitFor({ state: 'hidden' })
+        await page.goto(base + '/collections?document=' + encodeURIComponent('library/Handbook.md'))
+        await button('Add').click()
+        await page.getByText('Employee handbook', { exact: true }).first().waitFor()
+        assert({
+          given: 'a withheld transcript and a manual addition from the document',
+          should: 'keep the notes and exclude the transcript from the invitation',
+          actual: [result.includes('Notes.vtt'), result.includes('Summer roadmap'), retained, error],
+          expected: [false, true, true, []],
+        })
+      } catch (e) {
+        await capture('ProjectFailure')
+        throw new Error(error.join('\n') + '\n' + String(e))
+      } finally {
+        await page.close()
+      }
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      server.close()
+      await f.close()
+    }
+  },
+)
+test(
+  {
+    name: 'A private project can start without a model, pin documents, record a decision and delegate only a reviewed brief',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await fixture()
+    const server = serve({ fetch: f.app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('Missing local port')
+    let browser
+    try {
+      const base = 'http://127.0.0.1:' + addr.port
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1350, height: 970 }, reducedMotion: 'reduce' })
+      page.setDefaultTimeout(6500)
+      const errors: string[] = []
+      const sent: Record<string, unknown>[] = []
+      page.on('pageerror', (e) => errors.push(e.message))
+      await page.route('**/agents/_api/*/assignments', async (route) => {
+        sent.push(route.request().postDataJSON())
+        await route.fulfill(
+          sent.length === 1
+            ? { status: 503, json: { message: 'Response unavailable' } }
+            : { json: { selected: { id: 'atlas-assignment' } } },
+        )
+      })
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      const tab = (name: string) => page.getByRole('tab', { name })
+      const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+      await page.goto(base + '/projects')
+      await button('＋ New project').click()
+      await button('Start with a blank project').waitFor()
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · New project')
+      await page.reload()
+      await button('Start with a blank project').click()
+      await input('Project name').fill('Atlas')
+      await input('Outcome').fill('Deliver the pilot to the first group of hikers.')
+      await button('＋ Add goal').click()
+      await input('Goal 1').fill('The first group completes the route')
+      await input('First result').fill('Compare the trail maps')
+      await button('Choose sources').click()
+      await button('Browse').click()
+      await page.getByRole('checkbox', { name: 'Employee handbook' }).check()
+      await button('Use selection').click()
+      await button('Start project').click()
+      await tab('Documents').click()
+      await page.getByText('Review changes and access history').click()
+      await button('Approve and pin versions').click()
+      await page.getByText(/Review 1 ·/).waitFor()
+      await tab('Decisions').click()
+      await button('＋ Add decision').click()
+      await input('What needs deciding?').fill('Which trail?')
+      await button('Save activity').click()
+      await button('Review decision').click()
+      await button('Complete Which trail?').click()
+      await input('What did you decide?').fill('Take the shorter route.')
+      await input('Why this choice?').fill('It meets the time limit.')
+      await button('Choose pinned sources').click()
+      await page.getByRole('checkbox', { name: /Employee handbook/ }).check()
+      await button('Save decision').click()
+      await page.getByText('Decision history', { exact: true }).waitFor()
+      await page.reload()
+      await tab('Team').click()
+      await page.getByRole('combobox', { name: 'Choose agent' }).selectOption({ index: 1 })
+      await page.getByRole('combobox', { name: 'Project role' }).selectOption('lead')
+      await button('Add to team').click()
+      await button('Assign to agent').click()
+      const project = (await f.projects.list())[0]!
+      const basis = project.activities.find((a) => a.kind === 'decision')?.decisionBasis
+      const overview = await (await page.request.get(base + '/collections/_api')).json()
+      assert({
+        given: 'an independently named project, a pinned document, and an agent role',
+        should: 'persist the decision basis without granting access or sending a task',
+        actual: [
+          project.title,
+          project.sky.mode,
+          project.goals?.[0]?.title,
+          project.team?.[0]?.role,
+          basis?.rationale,
+          basis?.citations[0]?.title,
+          overview.collections[0].access,
+          sent.length,
+        ],
+        expected: [
+          'Atlas',
+          'off',
+          'The first group completes the route',
+          'lead',
+          'It meets the time limit.',
+          'Employee handbook',
+          [],
+          0,
+        ],
+      })
+      await input('Brief to send').fill('Compare two paved routes.')
+      await button('Send assignment').click()
+      await button('Retry assignment').waitFor()
+      await page.reload()
+      await tab('Team').click()
+      await button('Retry assignment').click()
+      await page.getByRole('button', { name: /Review .*’s work/ }).waitFor()
+      const result = await f.projects.get(project.id)
+      await tab('Brief').click()
+      const dir = env.get('SKY_WORKSTREAM_CAPTURE_SCREENSHOTS')
+      if (dir) await page.screenshot({ path: path.join(dir, 'assigned-brief.png'), animations: 'disabled' })
+      await page.setViewportSize({ width: 393, height: 850 })
+      await tab('Decisions').click()
+      await button('View result').click()
+      await page.getByText('It meets the time limit.', { exact: false }).waitFor()
+      if (dir) await page.screenshot({ path: path.join(dir, 'decision-phone.png'), animations: 'disabled' })
+      assert({
+        given: 'a lost response and a reload',
+        should: 'reuse the confirmed brief and persist one assignment with no project documents in the payload',
+        actual: [sent.length, sent[0], Object.keys(sent[0]!).sort(), result?.activities[0]?.agentTask?.workId, errors],
+        expected: [2, sent[1], ['action', 'brief', 'requestId', 'title'], 'atlas-assignment', []],
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      server.close()
+      await f.close()
+    }
+  },
+)

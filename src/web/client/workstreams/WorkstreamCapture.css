@@ -266,6 +266,24 @@
   font-weight: 600;
   height: 52px;
 }
+.sky-project-documents {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.sky-project-documents summary {
+  cursor: pointer;
+  color: var(--sky-accent);
+}
+.sky-project-documents .skc-picks {
+  max-height: 42dvh;
+  overflow-y: auto;
+}
+.sky-project-documents button[aria-pressed='true'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
 @media (min-width: 760px) {
   .sky-project-builder .mantine-Modal-body {
     padding: 8px 38px 18px;

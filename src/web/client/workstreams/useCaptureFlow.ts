@@ -6,6 +6,7 @@ import {
   type CaptureResponse,
 } from '#lib/workstreams/captureTypes.ts'
 import type { Workstream } from '#lib/workstreams/types.ts'
+import { blank, type Filter } from '../../../service/handler/collections/types.ts'
 import { captureSteps, captureStepRequest, type CaptureStep } from './captureWizard.ts'
 import { workstreamRequest } from './request.ts'
 
@@ -52,6 +53,7 @@ export function useCaptureFlow({
   const [firstResult, setFirstResult] = useState<string>()
   const [understanding, setUnderstanding] = useState<string>()
   const [goals, setGoals] = useState<NonNullable<Workstream['goals']>>([])
+  const [documents, setDocuments] = useState<Filter>(blank)
   const [omit, setOmit] = useState<string[]>([])
   const [keepProject, setKeepProject] = useState(false)
   const resetDraft = () => {
@@ -59,6 +61,7 @@ export function useCaptureFlow({
     setUnderstanding(undefined)
     setFirstResult(undefined)
     setGoals([])
+    setDocuments(blank)
     setOmit([])
     setKeepProject(false)
   }
@@ -317,6 +320,7 @@ export function useCaptureFlow({
               activities: firstStep.trim()
                 ? [{ id: crypto.randomUUID(), title: firstStep.trim(), kind: 'action', state: 'ready' }]
                 : [],
+              documents: { include: documents.include, exclude: documents.exclude, children: documents.children },
               notes: [
                 'Timing: ' + result!.horizonLabel,
                 ...step.request.answers
@@ -324,7 +328,7 @@ export function useCaptureFlow({
                   .map((item) => item.question + '\n' + item.answer),
               ].join('\n\n'),
               sources: result!.sources
-                .filter((source) => !omit.includes(source.path))
+                .filter((source) => !omit.includes(source.path) && !documents.exclude.includes(source.path))
                 .map((source) => ({ ...source, sensitive: true })),
               ...(parentId ? { parentId } : {}),
               sky: { mode: assist ? 'assist' : 'off' },
@@ -393,6 +397,8 @@ export function useCaptureFlow({
     setFirstResult,
     goals,
     setGoals,
+    documents,
+    setDocuments,
     omit,
     setOmit,
     weekOnly,

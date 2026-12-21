@@ -347,7 +347,9 @@ the next item needing attention, Sky's actual work or prepared result, and its
 immediate relationships.
 The brief counts achieved goals when defined, otherwise completed steps.
 Neither fraction changes the project's lifecycle.
-**Work** lists activities and suggestions. **Decisions** keeps choices.
+**Work** lists activities and suggestions. **Decisions** keeps choices, rationales and pinned references.
+**Documents** uses the [project collection](../../../src/service/handler/collections/docs/README.md).
+An interactive owner review can use its pinned text, with gaps and partial coverage identified.
 **Team** records responsibilities. Sending a reviewed brief separately reserves a request ID before delivery
 so a lost response can be retried after restarting without creating a second assignment.
 **Details** contains sources, prepared

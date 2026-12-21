@@ -70,6 +70,128 @@ function api(env: Awaited<ReturnType<typeof fixture>>) {
   }
   return { read, share, send, overview: () => read<Overview>(''), sync: () => read('sync', {}) }
 }
+test('Project documents compose by identity and changes to included collections pause prior grants', async () => {
+  const env = await fixture()
+  try {
+    const { read, send, share, overview } = api(env)
+    const source = { ...blank, name: 'Field notes', description: '', include: [first, second] }
+    const child = await read<{ id: string }>('save', source)
+    const group = await read<{ id: string }>('save', {
+      ...blank,
+      name: 'Fieldwork',
+      description: '',
+      children: [child.id],
+    })
+    const create = async () => {
+      const response = await env.app.request('http://localhost/workstreams/_api/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          requestId: 'atlas-request',
+          title: 'Atlas',
+          activities: [
+            { id: 'check', title: 'Check the route', state: 'waiting', waitingFor: 'The map' },
+            { id: 'independent', title: 'Ask about bookings', state: 'ready' },
+            { id: 'blocked', title: 'Prepare timetable', state: 'waiting', waitingFor: 'The bus timetable' },
+          ],
+          documents: { children: [group.id, child.id], include: [first], exclude: [second] },
+        }),
+      })
+      if (!response.ok) throw new Error(await response.text())
+      return (await response.json()) as { id: string }
+    }
+    const project = await create()
+    const retry = await create()
+    const primary = (await overview()).collections.filter((c) => c.projectId === project.id)
+    const links = await read<Links>('project', { project: project.id })
+    const row = primary[0]!
+    assert({
+      given: 'retries, a shared descendant and a local exclusion',
+      should: 'create a single private collection and only count the included document once',
+      actual: [retry.id, primary.length, row.count, row.access, links.map((l) => l.id)],
+      expected: [project.id, 1, 1, [], [row.id]],
+    })
+    const unreviewed = await env.projects.readProjectEvidence?.(project.id)
+    const { current } = await read<History>('history', { id: row.id })
+    await read('history', { id: row.id, approve: current.version })
+    const reviewed = await env.projects.readProjectEvidence?.(project.id)
+    assert({
+      given: 'a private project review',
+      should: 'supply only pinned text including readable transcripts and no unreviewed notes',
+      actual: [
+        unreviewed,
+        reviewed?.sources.length,
+        reviewed?.sources[0]?.text.includes('Check the trail signs'),
+        reviewed?.sources[0]?.edition,
+      ],
+      expected: [undefined, 1, true, current.version],
+    })
+    const pinned = current.sources[0]!
+    const item = (await env.projects.get(project.id))!
+    const body = JSON.stringify({
+      revision: item.revision,
+      basis: {
+        rationale: 'The approved route is shown.',
+        citations: [
+          {
+            collection: row.id,
+            version: current.version,
+            source: pinned.sourceId,
+            revision: pinned.revision,
+            title: pinned.item.title,
+          },
+        ],
+      },
+    })
+    const resume = () =>
+      env.app.request('http://localhost/workstreams/_api/' + project.id + '/activities/check/resume', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      })
+    const response = await resume()
+    const duplicate = await resume()
+    const reloaded = await env.projects.get(project.id)
+    assert({
+      given: 'one pinned source that resolves a single gap and a retry',
+      should: 'resume only the selected action and persist its evidence once',
+      actual: [response.status, duplicate.status, reloaded?.activities.map((a) => [a.state, a.inputs?.length ?? 0])],
+      expected: [
+        200,
+        409,
+        [
+          ['ready', 1],
+          ['ready', 0],
+          ['waiting', 0],
+        ],
+      ],
+    })
+    const saved = (await overview()).collections.find((c) => c.id === child.id)!
+    const update = { ...source, id: child.id, revision: saved.revision }
+    const cycle = await send('save', { ...update, children: [row.id] })
+    const removal = await send('remove', { id: child.id, revision: saved.revision })
+    await share({ ids: [row.id], mode: 'live', recordings: false }, { name: 'Jane Doe', email: 'jane@example.com' })
+    await read('save', { ...update, include: [first, second, handbook] })
+    const changed = (await overview()).collections.find((c) => c.id === row.id)!
+    assert({
+      given: 'a proposed cycle, deletion of an included collection and later expansion of that collection',
+      should: 'reject the invalid edits and require a fresh sharing decision on the parent',
+      actual: [cycle.status, removal.status, changed.count, changed.access[0]?.paused, changed.access[0]?.count],
+      expected: [409, 409, 2, true, 0],
+    })
+    await env.owner.put(first, meeting('Changed wording'))
+    const changedContext = await env.projects.readProjectEvidence?.(project.id)
+    assert({
+      given: 'changed text and a newly linked document since the last pin',
+      should: 'flag the changed version and omit both sources until a new review',
+      actual: [changedContext?.sources.length, changedContext?.gaps.some((g) => g.includes('changed'))],
+      expected: [0, true],
+    })
+  } finally {
+    await env.close()
+  }
+})
+
 const terms = 'library/Atlas.md'
 const schedule = 'library/Schedule.md'
 const draft = {
