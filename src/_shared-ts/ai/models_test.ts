@@ -42,7 +42,7 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
     defineProfile({ provider: 'anthropic', model: 'claude-haiku-5-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-fable-5-2' }),
     defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }),
-    defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }),
+    defineProfile({ provider: 'subq', model: 'subq-savant-1.5' }),
   ]
   assert({
     given: 'roles assigned to reasoning presets without a thinking option',
@@ -146,7 +146,7 @@ test('preset effort is inherited, overridden per provider without mutating prese
     actual: [
       resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'xhigh', temperature: 0 })
         .providerOptions,
-      resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }), { effort: 'max', temperature: 0 })
+      resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.5' }), { effort: 'max', temperature: 0 })
         .providerOptions,
     ],
     expected: [{ google: { thinkingConfig: { thinkingLevel: 'xhigh' } } }, { openai: { reasoningEffort: 'max' } }],
@@ -154,7 +154,7 @@ test('preset effort is inherited, overridden per provider without mutating prese
   const rejected = [
     () => resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }), { effort: 'high' }),
     () => resolveProfile(defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }), { effort: 'max' }),
-    () => resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.4' }), { effort: 'medium' }),
+    () => resolveProfile(defineProfile({ provider: 'subq', model: 'subq-savant-1.5' }), { effort: 'medium' }),
   ].map((fn) => {
     try {
       fn()
@@ -501,7 +501,7 @@ test('custom tool effort stays local to the tool and follows provider-specific o
   })
 })
 
-test('retired Astra aliases redirect saved assignments unless explicitly customized', () => {
+test('retired Astra and Savant aliases redirect saved assignments unless explicitly customized', () => {
   const config: SkyConfig['ai'] = { models: { strong: '', fast: '', transcription: '' } }
   const current = 'default-gpt-6.3-astra'
   const fast = 'default-gpt-6.3-astra-fast'
@@ -517,10 +517,14 @@ test('retired Astra aliases redirect saved assignments unless explicitly customi
     return [roleProfile('reasoning', config), taskProfile('meeting-summary', config)]
   }
   assert({
-    given: 'roles and tasks saved with earlier Astra presets',
-    should: 'redirect standard aliases to current standard and fast alias to current fast',
-    actual: [...retired, 'default-gpt-6.2-astra-fast'].map(assignments),
-    expected: [...retired.map(() => [current, current]), [fast, fast]],
+    given: 'roles and tasks saved with earlier Astra and Savant presets',
+    should: 'redirect retired aliases to their current replacements',
+    actual: [...retired, 'default-gpt-6.2-astra-fast', 'default-subq-savant-1.4'].map(assignments),
+    expected: [
+      ...retired.map(() => [current, current]),
+      [fast, fast],
+      ['default-subq-savant-1.5', 'default-subq-savant-1.5'],
+    ],
   })
   const custom = 'default-gpt-6.2-astra'
   config.profiles = { [custom]: { provider: 'ollama', model: 'sample-model' } }

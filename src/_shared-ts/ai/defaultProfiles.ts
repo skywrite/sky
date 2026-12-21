@@ -156,12 +156,12 @@ export const PROFILES = {
     contextWindow: 262_144,
     options: { reasoningEffort: 'high' },
   }),
-  // SubQ Savant 1.4: 4M-token context window (shared input + output) served via Chat
+  // SubQ Savant 1.5: 4M-token context window (shared input + output) served via Chat
   // Completions, where prompt caching and inline files/images are supported. Always
   // reasons before answering (low, high, max; API default is high) and fixes temperature
   // at 1, so thinkingEnabled() drops caller sampling overrides. Key lives in subq/main
   // (or SUBQ_API_KEY in src/.env) — see llm/subqProvider.ts.
-  'default-subq-savant-1.4': defineProfile({
+  'default-subq-savant-1.5': defineProfile({
     provider: 'subq',
     model: SUBQ_SAVANT_MODEL,
     contextWindow: 4_000_000,
@@ -186,6 +186,7 @@ export const RETIRED_PROFILES = {
   'default-gpt-6.2-astra-fast': 'default-gpt-6.3-astra-fast',
   'default-fable-5.1': 'default-fable-5.2',
   'default-fable-5.1-high': 'default-fable-5.2-high',
+  'default-subq-savant-1.4': 'default-subq-savant-1.5',
 } satisfies Record<string, keyof typeof PROFILES>
 
 /**

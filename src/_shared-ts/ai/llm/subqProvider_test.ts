@@ -66,7 +66,7 @@ test('createSubQProvider signs Chat Completions requests, drops sampling overrid
     expected: [SUBQ_SAVANT_MODEL, 'subq.chat'],
   })
 
-  const profile = getProfile('default-subq-savant-1.4', { models: { strong: '', fast: '', transcription: '' } })
+  const profile = getProfile('default-subq-savant-1.5', { models: { strong: '', fast: '', transcription: '' } })
   const high = await generateText({
     ...resolveProfile(profile, { temperature: 0, maxOutputTokens: 2048 }),
     model,
@@ -81,7 +81,7 @@ test('createSubQProvider signs Chat Completions requests, drops sampling overrid
   })
 
   assert({
-    given: 'default-subq-savant-1.4 at default high and overridden to max with caller temperature',
+    given: 'default-subq-savant-1.5 at default high and overridden to max with caller temperature',
     should:
       'hit Chat Completions with Bearer auth, omit temperature, send max_tokens and reasoning_effort, and read cached usage',
     actual: {

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
+import { SUBQ_SAVANT_MODEL, SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
 import { JEV_MODEL } from '#shared/ai/typesafe/client.ts'
 import { assert, test } from '#test'
 import { ledger } from './manager.ts'
@@ -38,7 +38,7 @@ test('Shared providers use the exact operation and authentication for each SDK',
     call('https://api.cerebras.ai/v1/chat/completions', { model: 'inkling-2-small' }),
     call('https://api.typesafe.ai/v1/systemone', { model: JEV_MODEL }),
     call('https://api.subq.ai/v1/systemone', { model: SUBQ_SNAP_MODEL }),
-    call('https://api.subq.ai/v1/chat/completions', { model: 'subq-savant-1.4' }),
+    call('https://api.subq.ai/v1/chat/completions', { model: SUBQ_SAVANT_MODEL }),
   ]
   for (const input of calls) {
     const result = await forward(

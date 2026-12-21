@@ -28,7 +28,7 @@ export const SUBQ_BASE_URL = `${SUBQ_ORIGIN}/v1`
 export const SUBQ_SECRET = { category: 'subq', name: 'main', env: 'SUBQ_API_KEY' } as const
 
 /** Pinned SubQ Savant release (4M-token context window, always-on reasoning). */
-export const SUBQ_SAVANT_MODEL = 'subq-savant-1.4'
+export const SUBQ_SAVANT_MODEL = 'subq-savant-1.5'
 
 /**
  * Pinned SubQ Snap decision release (384K-token context window).

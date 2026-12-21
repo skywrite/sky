@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Model registry — roles, profiles, providers
@@ -158,7 +158,7 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
 - `subq` (`llm/subqProvider.ts`) reads its key from the OS keychain entry
   `subq/main` (Settings → Connections → SubQ, or `sky secrets:set subq main`)
   and falls back to `SUBQ_API_KEY` from `src/.env`. One key serves both
-  SubQ Savant (`default-subq-savant-1.4`, 4M-token context window, always-on
+  SubQ Savant (`default-subq-savant-1.5`, 4M-token context window, always-on
   reasoning at `low`/`high`/`max`) and SubQ Snap (`default-subq-snap`).
   Language calls use Chat Completions (`.chat()`) at `api.subq.ai/v1`, where
   prompt caching and inline files/images are supported; key validation calls
@@ -237,7 +237,7 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   named by profile so repointing the reasoning role does not move it.
 - Superseded profiles stay in the catalog unless explicitly retired: a
   person's config or a command flag may still name them. The retired
-  built-ins are GPT-6 Astra and GPT-6.2 Astra (2026-12-11), Fable 5.1 (2026-11-09),
+  built-ins are SubQ Savant 1.4 (2026-12-21), GPT-6 Astra and GPT-6.2 Astra (2026-12-11), Fable 5.1 (2026-11-09),
   Haiku 4.5 (2026-10-08), Sonnet 5 (2026-09-28),
   Opus 5 (2026-09-22), Opus 4.6/4.8,
   Sonnet 4.6, GPT-4o, and GPT-5.5. A chat saved under a retired profile, without a saved
