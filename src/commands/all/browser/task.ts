@@ -10,6 +10,7 @@ import { ExistingBrowserSettingsStore } from '#lib/browser/existing/settings.ts'
 import { askWith } from '#lib/browser/jev/decide.ts'
 import { runEpilogue } from '#lib/browser/jev/epilogue.ts'
 import { jevBrowserOutcome, runJevTask } from '#lib/browser/jev/runJevTask.ts'
+import { DownloadChecks, expectedDownload } from '#lib/browser/task/downloads.ts'
 import { browserTaskHost } from '#lib/browser/task/host.ts'
 import { browserOutcome, type BrowserReport, FINISH_TASK_TOOL } from '#lib/browser/task/outcome.ts'
 import { runBrowserTask, WAIT_FOR_PERSON_TOOL } from '#lib/browser/task/runTask.ts'
@@ -56,6 +57,10 @@ const jevLanguageModel = () => resolveProfile(getProfile(roleProfile('reasoning'
 
 const params = {
   objective: Arg.string('What to do in the browser, in plain words'),
+  downloadCheck: Flag.string(
+    'JSON check for one download including origin, documentId, revision, format and optional final destination',
+    { optional: true },
+  ),
   uploadFile: Flag.stringArray('Exact files to upload; repeat for multiple files', { optional: true }),
   uploadOrigin: Flag.string('Exact HTTPS destination origin for these uploads', { optional: true }),
 }
@@ -130,6 +135,17 @@ export default class BrowserTaskCommand extends Command {
     const now = context.notebookNow
     const objective = args.objective.trim()
     if (!objective) return CommandResult.fail('Say what to do in the browser, in plain words.', { outcome: 'failed' })
+    let expected = browserTaskHost.getStore()?.download
+    if (args.downloadCheck !== undefined) {
+      try {
+        expected = expectedDownload.parse(JSON.parse(args.downloadCheck))
+      } catch {
+        return CommandResult.fail(
+          'Check --download-check. Provide the HTTPS origin, documentId, revision, text or pdf format and optional exact destination.',
+          { outcome: 'blocked' },
+        )
+      }
+    }
     const uploadRequest =
       browserTaskHost.getStore()?.uploads ??
       (args.uploadFile?.length && args.uploadOrigin ? { paths: args.uploadFile, origin: args.uploadOrigin } : undefined)
@@ -172,6 +188,11 @@ export default class BrowserTaskCommand extends Command {
     // The streamed reply leaves the line open between deltas; a tool line
     // or a question closes it first.
     let midLine = false
+    const downloads = new DownloadChecks(task.filesDir, objective, expected, {
+      callId: browserTaskHost.getStore()?.callId ?? task.id,
+      planId: browserTaskHost.getStore()?.planId,
+      signal: context.signal,
+    })
     const savedFiles = new Map<string, string>()
     const savingSources = new Map<string, string>()
     const finalFiles = (files: string[]) => [
@@ -208,8 +229,10 @@ export default class BrowserTaskCommand extends Command {
           if (event.toolName === SAVE_FILE_TOOL && !event.error) {
             const result = event.output as { success?: boolean; savedTo?: string }
             const source = savingSources.get(event.toolCallId)
-            if (result?.success && result.savedTo && source)
+            if (result?.success && result.savedTo && source) {
               savedFiles.set(path.resolve(task.filesDir, source), result.savedTo)
+              downloads.saved(source, result.savedTo)
+            }
           }
           savingSources.delete(event.toolCallId)
           if (!event.error) return
@@ -254,9 +277,12 @@ export default class BrowserTaskCommand extends Command {
       error?: Error,
     ) => {
       closeLine()
-      const outcome = browserOutcome(result)
-      await trace.end(result)
-      const { report, server } = result
+      const checked = await downloads.verify({ outcome: browserOutcome(result), report: result.report })
+      const outcome = context.signal?.aborted && checked.outcome === 'completed' ? 'partial' : checked.outcome
+      if (downloads.disagreement) trace.unverifiedDownload()
+      await trace.end({ ...result, outcome })
+      const { report } = checked
+      const { server } = result
       const files = finalFiles(result.files)
       await writeFile(
         path.join(task.dir, 'report.md'),
@@ -282,6 +308,8 @@ export default class BrowserTaskCommand extends Command {
       }
       const data = {
         id: task.id,
+        ...(checked.verified && { verified: checked.verified }),
+        ...(checked.unresolved && { unresolved: checked.unresolved }),
         dir: task.dir,
         outcome,
         report,
@@ -315,7 +343,7 @@ export default class BrowserTaskCommand extends Command {
         allowedRoot: privateSignIn ? task.filesDir : undefined,
         onAttachments: (files) => attachments.push(...files),
       }),
-      ...createSaveFileTool({ filesDir: task.filesDir, cwd: process.cwd() }),
+      ...createSaveFileTool({ filesDir: task.filesDir, cwd: process.cwd(), downloads }),
     }
 
     const trace = new BrowserTaskTrace(task.dir, jev ? 'jev' : 'reasoning')
@@ -325,6 +353,7 @@ export default class BrowserTaskCommand extends Command {
       try {
         language = jevLanguageModel()
         jevResult = await runJevTask({
+          downloads,
           trace,
           objective,
           ask: askWith(decisionModel('default', { secrets: context.secrets })),
@@ -412,6 +441,7 @@ export default class BrowserTaskCommand extends Command {
         ? await prepareBrowserUploads(uploadRequest.paths, uploadRequest.origin, task.dir)
         : undefined
       result = await runBrowserTask({
+        downloads,
         trace,
         objective,
         uploads,

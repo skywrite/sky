@@ -9,6 +9,9 @@ export const browserTaskHost = new AsyncLocalStorage<{
   needsYou: (message: string, show?: () => Promise<void>) => Promise<boolean>
   nativeSignIn?: <T>(run: () => Promise<T>) => Promise<T>
   signInFailed?: (message: string) => Promise<void>
+  callId?: string
+  planId?: string
+  download?: import('./downloads.ts').ExpectedDownload
   uploads?: { paths: string[]; origin: string }
   browserRun?: PrivateBrowserRun
   runObjective?: string

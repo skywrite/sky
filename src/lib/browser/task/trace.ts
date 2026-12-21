@@ -135,6 +135,9 @@ export class BrowserTaskTrace {
     }
   }
 
+  unverifiedDownload() {
+    this.write({ kind: 'verification', check: 'download', claimed: 'completed', outcome: 'partial' })
+  }
   async end(result: Ending) {
     for (const done of this.active.values()) done('failed', 'interrupted')
     this.active.clear()

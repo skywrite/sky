@@ -4,6 +4,7 @@ import { copyFile, link, mkdir, readFile, stat, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { jsonSchema, tool } from 'ai'
 import { resolveFilePath } from '#commands/lib/chat/fileTools.ts'
+import { type DownloadChecks, missingDownload } from '#lib/browser/task/downloads.ts'
 
 // save_file — a checked download leaves the task folder for where the task
 // asked. The only file the model may move is one in that folder; the
@@ -13,6 +14,7 @@ import { resolveFilePath } from '#commands/lib/chat/fileTools.ts'
 export const SAVE_FILE_TOOL = 'save_file'
 
 export interface SaveFileOptions {
+  downloads?: DownloadChecks
   /** The task's files folder — the only source */
   filesDir: string
   /** Where a relative destination resolves from — the person's shell directory */
@@ -83,6 +85,8 @@ export async function saveFile(input: SaveFileInput, options: SaveFileOptions): 
   } catch {
     return { success: false, error: `No such file: ${from}` }
   }
+  if (options.downloads && !(await options.downloads.beforeSave(from)))
+    return { success: false, error: missingDownload }
   let to = resolveFilePath(input.to, options.cwd)
   const wantsDir =
     input.to.trim().endsWith('/') ||
@@ -90,16 +94,22 @@ export async function saveFile(input: SaveFileInput, options: SaveFileOptions): 
       .then((s) => s.isDirectory())
       .catch(() => false))
   if (wantsDir) to = path.join(to, path.basename(from))
+  if (options.downloads && !options.downloads.accepts(to))
+    return { success: false, error: 'This is not the agreed download destination. No file was moved.' }
   await mkdir(path.dirname(to), { recursive: true })
   // The same bytes already there, from an earlier run: nothing to add, and no "(2)" copy.
   if (await sameFile(from, to)) {
-    await unlink(from)
+    if (from !== to) await unlink(from)
+    options.downloads?.saved(from, to)
     return { success: true, savedTo: to, alreadyThere: true }
   }
   for (;;) {
     const savedTo = await freeName(to)
     try {
-      await move(from, savedTo)
+      if (options.downloads) {
+        const problem = await options.downloads.publish(from, savedTo, () => move(from, savedTo))
+        if (problem) return { success: false, error: problem }
+      } else await move(from, savedTo)
       return { success: true, savedTo }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error

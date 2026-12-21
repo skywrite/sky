@@ -36,7 +36,12 @@ test('browser:task agrees with the saved report and keeps downloads when work is
     const result = await command.run({
       context,
       tasks,
-      args: { objective: 'Check the Atlas documents.', uploadFile: undefined, uploadOrigin: undefined },
+      args: {
+        objective: 'Check the Atlas documents.',
+        uploadFile: undefined,
+        uploadOrigin: undefined,
+        downloadCheck: undefined,
+      },
       rawArgs: { _: [] },
     })
     const data = result.data as { dir: string; outcome: string; report: string; files: string[] }
