@@ -1,4 +1,11 @@
-import { assignedPreset, assignmentFor, TASK_GROUPS, TASK_ROLES, type ModelTask } from '#universal/ai/tasks.ts'
+import {
+  assignedPreset,
+  assignmentFor,
+  taskEffort,
+  TASK_GROUPS,
+  TASK_ROLES,
+  type ModelTask,
+} from '#universal/ai/tasks.ts'
 import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { AgentPriorityAssignment } from './AgentPriorityAssignment.tsx'
 import { ModelAssignmentRow } from './ModelAssignmentRow.tsx'
@@ -36,6 +43,7 @@ export function TaskAssignmentsPane({
           {tasks.map((task) => {
             const choice = assignmentFor(task, data.taskAssignments)
             const name = assignedPreset(choice, roles)
+            const preset = name ? profiles.get(name) : undefined
             return (
               <ModelAssignmentRow
                 key={task.id}
@@ -44,7 +52,8 @@ export function TaskAssignmentsPane({
                 icon={taskIcon[task.id]}
                 method={choice.kind === 'role' ? `Follows ${TASK_ROLES[choice.value]}` : 'Specific preset'}
                 methodIcon={choice.kind === 'role' ? 'assignments' : 'pin'}
-                preset={name ? profiles.get(name) : undefined}
+                preset={preset}
+                effort={taskEffort(task, choice, preset)}
               />
             )
           })}

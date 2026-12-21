@@ -28,7 +28,7 @@ import {
   validateEffort,
   type EffortOverride,
 } from '#universal/ai/effort.ts'
-import { assignmentFor, MODEL_TASKS, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
+import { assignmentFor, MODEL_TASKS, taskEffort, type TaskAssignments, type TaskId } from '#universal/ai/tasks.ts'
 import {
   isDefaultToolAssignment,
   MODEL_TOOLS,
@@ -432,6 +432,13 @@ export function taskProfile(id: TaskId, config = readSkyConfigFile()?.parsed.ai)
   return choice.kind === 'preset' ? choice.value : roleProfile(choice.value, config)
 }
 
+/** Resolve the same preset and task-specific effort shown in Settings for this call. */
+export function aiModelForTask(id: TaskId, config = readSkyConfigFile()?.parsed.ai): ResolvedModel {
+  const task = MODEL_TASKS.find((entry) => entry.id === id)!
+  const profile = getProfile(taskProfile(id, config), config)
+  return resolveProfile(profile, { effort: taskEffort(task, assignmentFor(task, config?.taskAssignments), profile) })
+}
+
 export function getToolAssignments(config: SkyConfig['ai'] | undefined): ToolAssignments {
   const assignments: ToolAssignments = {}
   for (const tool of MODEL_TOOLS) {
@@ -500,10 +507,9 @@ export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): Res
 export const SOL_ULTRAFAST_LOW: ModelChoice = { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'low' }
 
 /**
- * Opus 5.5 at the effort its profile sets. It does what a save or an import files: a chat's tags, every capture's
- * rel, a chat's references to dated records, memory updates and people-profile updates; and the notebook query
- * outside a voice call. Named by profile, not by the reasoning role, so repointing that role does not move this
- * work onto a model that takes minutes a call. Nobody waits on filing, so a speed tier buys nothing there
- * (Chat docs, 2026-11-30).
+ * Opus 5.5 handles tags, capture links, references to dated records, memory and people-profile updates.
+ * It also writes notebook queries outside voice calls and task-specific searches.
+ * Pinning this profile keeps background filing independent of changes to the Reasoning role.
+ * Nobody waits on filing, so a speed tier buys nothing there (Chat docs, 2026-11-30).
  */
 export const OPUS: ModelChoice = { profile: 'default-opus-5.5' }

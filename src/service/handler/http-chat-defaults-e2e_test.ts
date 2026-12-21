@@ -47,7 +47,7 @@ test(
           return {
             load: () => {
               const config = loadSkyConfig(file)
-              config.ai.roles = { chat: profile, reasoning: 'atlas' }
+              config.ai.roles = { chat: profile, reasoning: 'atlas', frontier: 'astra' }
               config.ai.chatEffort = effort
               return { config, home: root, path: file, file: null, env: {} }
             },
@@ -56,8 +56,12 @@ test(
               { role: 'reasoning', label: 'Reasoning', value: 'Atlas', profile: 'atlas' },
               { role: 'balanced', label: 'Balanced', value: 'Atlas', profile: 'atlas' },
               { role: 'vision', label: 'Vision', value: 'Sample', profile: 'sample' },
+              { role: 'frontier', label: 'Frontier', value: 'Astra', profile: 'astra' },
             ],
-            builtinProfiles: () => presets,
+            builtinProfiles: () => [
+              ...presets,
+              { name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'xhigh' } },
+            ],
             providers: () => presets.map((preset) => preset.provider),
             write: async (key, value, preset, chat) => {
               if (key !== 'ai.roles.chat' || !chat || preset) throw new Error('Unexpected shared setting')
@@ -219,6 +223,7 @@ test(
           actual: [await makeDefault.isVisible(), await picker.isDisabled(), profile, effort, writes, errors],
           expected: [true, true, 'atlas', undefined, 4, []],
         })
+        await checkDecisionAssignments(page, origin)
         await checkBuilderAssignment(page, origin)
         await checkToolAssignments(page, origin)
         assert({
@@ -231,6 +236,40 @@ test(
     )
   },
 )
+
+async function checkDecisionAssignments(page: Page, origin: string) {
+  const tasks = `${origin}/settings/ai/models/tasks`
+  const framing = page.getByRole('link', { name: 'Change model for Decision framing' })
+  const research = page.getByRole('link', { name: 'Change model for Decision research' })
+  const dialog = page.getByRole('dialog', { name: 'Decision research' })
+  const save = dialog.getByRole('button', { name: 'Save assignment' })
+  await page.goto(tasks)
+  await framing.getByText('High effort', { exact: true }).waitFor()
+  await research.getByText('Medium effort', { exact: true }).waitFor()
+  await research.click()
+  await dialog.getByText('Medium effort', { exact: true }).waitFor()
+  await dialog.getByRole('combobox', { name: 'Model role' }).click()
+  await page.getByRole('option', { name: 'Reasoning' }).click()
+  await save.click()
+  await research.getByText('Follows Reasoning').waitFor()
+  await research.getByText('Claude Opus 5.5').waitFor()
+  await page.goto(`${tasks}/decision-research`)
+  await dialog.getByRole('button', { name: 'Reset to default' }).click()
+  await dialog.getByText('Medium effort', { exact: true }).waitFor()
+  const title = await page.title()
+  await save.click()
+  await research.getByText('Follows Frontier').waitFor()
+  assert({
+    given: 'a role override and reset for decision research',
+    should: 'show the task title and each stage’s actual effort',
+    actual: [
+      title,
+      await framing.locator('.sky-model-effort').innerText(),
+      await research.locator('.sky-model-effort').innerText(),
+    ],
+    expected: ['sky · Decision research model', 'High effort', 'Medium effort'],
+  })
+}
 
 async function checkBuilderAssignment(page: Page, origin: string) {
   const tasks = `${origin}/settings/ai/models/tasks`

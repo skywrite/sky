@@ -3,7 +3,7 @@ import { writeWav } from '#lib/podcast/wav.ts'
 import { createSecret } from '#lib/secrets/marshal.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { taskProfile as decisionTaskProfile } from '#shared/ai/decisions.ts'
-import { newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/models.ts'
+import { aiModelForTask, newChatEffort, PROFILES, roleProfile, taskProfile } from '#shared/ai/models.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
@@ -211,6 +211,41 @@ test('agent priorities follow the decision role unless pinned to a decision pres
       config.ai.taskAssignments,
     ],
     expected: ['default-subq-snap', 400, 200, 'default-typesafe-jev', 200, 'default-subq-snap', {}],
+  })
+})
+
+test('decision tasks follow Frontier at different efforts and respect model changes on the next call', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { frontier: 'default-gpt-6.3-astra-xhigh', reasoning: 'default-opus-5.5' }
+  config.ai.profiles = { atlas: { provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'low' } } }
+  const app = await appWith(hostWith(config).host)
+  const assign = async (kind: string, value: string) => {
+    const response = await app.request('/settings/_api/tasks/decision-research', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, value }),
+    })
+    return response.status
+  }
+  const research = () => aiModelForTask('decision-research', config.ai).providerOptions
+  const framing = () => aiModelForTask('decision-framing', config.ai).providerOptions?.openai?.reasoningEffort
+  assert({
+    given: 'a custom preset, a different role, then a reset for decision research',
+    should: 'respect the selected preset effort without changing framing or other Frontier tasks',
+    actual: [
+      research()?.openai?.reasoningEffort,
+      await assign('preset', 'atlas'),
+      research()?.openai?.reasoningEffort,
+      framing(),
+      await assign('role', 'reasoning'),
+      research()?.anthropic?.effort,
+      await assign('role', 'frontier'),
+      research()?.openai?.reasoningEffort,
+      config.ai.taskAssignments,
+      framing(),
+      aiModelForTask('weekly-summary', config.ai).providerOptions?.openai?.reasoningEffort,
+    ],
+    expected: ['medium', 200, 'low', 'high', 200, 'xhigh', 200, 'medium', {}, 'high', 'xhigh'],
   })
 })
 

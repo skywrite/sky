@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Settings — the web's settings section
@@ -70,7 +70,8 @@ Pages:
   [New chats](../../chat/docs/README.md#text-chat-and-thread-controls) has its own starting effort.
   Other roles edit the preset’s shared effort.
   The preset library manages `ai.profiles`, including built-in overrides, restoration and advanced provider options.
-  By task lets the agent builder and each summary follow a model role or use a particular language preset.
+  By task lets summaries, the agent builder, decision framing and decision research follow a model role
+  or use a particular language preset.
   Tasks with an editable prompt link to their instructions.
   By tool lets Ghostwriter and Read Image use the current chat model, follow a role, or pick a preset.
   A custom assignment can override effort for that tool without changing the shared preset.

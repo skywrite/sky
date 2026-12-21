@@ -1,3 +1,5 @@
+import { effortLevels, type Effort, type EffortProfile } from './effort.ts'
+
 /** Settings and runtime model selection share the same task definitions. */
 export const SUMMARY_TASKS = [
   {
@@ -26,8 +28,30 @@ export const SUMMARY_TASKS = [
   },
 ] as const
 
+const DECISION_TASKS = [
+  {
+    id: 'decision-framing',
+    label: 'Decision framing',
+    description: 'Clarify options and challenge assumptions',
+    instructions: 'Frame the question, weigh tradeoffs and check assumptions that could change your decision.',
+    role: 'frontier',
+    effort: 'high',
+  },
+  {
+    id: 'decision-research',
+    label: 'Decision research',
+    description: 'Find evidence and ask follow-up questions',
+    instructions:
+      'Search your notebook, find decisions and ask what to check next. Frontier gives the final assessment separately.',
+    role: 'frontier',
+    effort: 'medium',
+  },
+] as const
+export type DecisionWizardTask = (typeof DECISION_TASKS)[number]['id']
+
 export const TASK_GROUPS = [
   { label: 'Summaries', tasks: SUMMARY_TASKS },
+  { label: 'Decisions', tasks: DECISION_TASKS },
   {
     label: 'Agents',
     tasks: [
@@ -72,4 +96,10 @@ export function assignmentFor(task: ModelTask, saved?: TaskAssignments): TaskAss
 
 export function assignedPreset(choice: TaskAssignment, roles: Partial<Record<TaskRole, string>>): string | undefined {
   return choice.kind === 'preset' ? choice.value : roles[choice.value]
+}
+
+/** Only the default assignment tunes effort. A different role or an explicit pin keeps its own settings. */
+export function taskEffort(task: ModelTask, choice: TaskAssignment, profile?: EffortProfile): Effort | undefined {
+  if (!profile || !('effort' in task) || choice.kind !== 'role' || choice.value !== task.role) return
+  return effortLevels(profile).includes(task.effort) ? task.effort : undefined
 }

@@ -34,7 +34,9 @@ A new provider operation also needs a host-side permission check before a shared
 
 Tasks in [the shared catalog](../../universal/ai/tasks.ts) use `taskProfile` to resolve `ai.taskAssignments` for each run.
 Agent builder and the daily and meeting summaries default to Reasoning.
-Weekly summary defaults to Frontier.
+Weekly summary, decision framing and decision research default to Frontier.
+For [Decisions](../../../lib/decisionWizard/docs/README.md), `aiModelForTask` and Settings use `taskEffort`
+to apply the stage's effort without editing the role's preset.
 A role assignment follows later role edits. A preset assignment follows changes to that named preset.
 An explicit command-line model or effort applies to that run.
 Meeting imports pass the resolved preset only to the write-up. Transcription, name checks and extraction keep

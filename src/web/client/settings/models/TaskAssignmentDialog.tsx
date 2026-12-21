@@ -2,6 +2,7 @@ import { Button, Modal, SegmentedControl, Select } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import {
   assignedPreset,
+  taskEffort,
   TASK_ROLES,
   type ModelTask,
   type TaskAssignment,
@@ -44,6 +45,7 @@ export function TaskAssignmentDialog({
   const [error, setError] = useState('')
   const name = assignedPreset(choice, roles)
   const preset = name ? profiles.get(name) : undefined
+  const effort = taskEffort(task, choice, preset)
   const prompt = 'prompt' in task ? task.prompt : undefined
   const follows = choice.kind === 'role'
   const canReset = !follows || choice.value !== task.role
@@ -131,11 +133,13 @@ export function TaskAssignmentDialog({
           />
         )}
         <p className="sky-model-caption">
-          {follows
-            ? 'This task follows future changes to the role.'
-            : 'This task keeps this preset when a role changes.'}
+          {effort
+            ? 'This task follows the role’s model and uses its own effort setting.'
+            : follows
+              ? 'This task follows future changes to the role.'
+              : 'This task keeps this preset when a role changes.'}
         </p>
-        <EffectiveModel preset={preset} unavailable="Choose an available role or preset to save." />
+        <EffectiveModel preset={preset} effort={effort} unavailable="Choose an available role or preset to save." />
         {(prompt || canReset) && (
           <div className="sky-task-links">
             {prompt && (
