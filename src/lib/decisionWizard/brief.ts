@@ -1,4 +1,5 @@
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
+import { assumptionLines } from './guidance.ts'
 import { BANDS, type DecidedPlan, type DecidingPlan } from './plan.ts'
 import {
   chosenOptions,
@@ -48,9 +49,11 @@ const STEP: Record<string, string> = {
 const stepName = (step: string | null): string =>
   !step
     ? 'at the first step'
-    : step.startsWith('out:')
-      ? 'going through what could happen with each option'
-      : (STEP[step] ?? step)
+    : step.startsWith('check:')
+      ? 'checking an assumption against the evidence'
+      : step.startsWith('out:')
+        ? 'going through what could happen with each option'
+        : (STEP[step] ?? step)
 
 function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, step: string | null): string {
   const chosen = chosenOptions(plan, answers)
@@ -83,11 +86,13 @@ function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, s
       option.why,
       `To undo: ${option.undo}.${option.breaks ? ` It would break a decision in force: ${option.breaks}.` : ''}`,
       `What could happen:\n${feels}`,
-      `Odds that the first one happens: ${
-        seen
-          ? `he said ${BANDS[mine]}${final !== mine && final !== undefined ? `, and settled on ${BANDS[final]}` : ''}`
-          : 'he has not said yet'
-      }. Sky’s: ${BANDS[option.odds]}${seen ? '' : ' (not shown to him yet)'}. ${option.oddsWhy}${option.outside ? ` ${option.outside}` : ''}`,
+      plan.guide && !seen
+        ? ''
+        : `Odds that the first one happens: ${
+            seen
+              ? `he said ${BANDS[mine]}${final !== mine && final !== undefined ? `, and settled on ${BANDS[final]}` : ''}`
+              : 'he has not said yet'
+          }. Sky’s: ${BANDS[option.odds]}${seen ? '' : ' (not shown to him yet)'}. ${option.oddsWhy}${option.outside ? ` ${option.outside}` : ''}`,
       answers.oddsNote?.[at] ? `What he told Sky it was missing: ${answers.oddsNote[at]}` : '',
       `Effect on what he wants: ${effects}.`,
       `For it: ${option.for}`,
@@ -103,7 +108,7 @@ function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, s
       .filter(Boolean)
       .join('\n\n')
   })
-  if (!pastCall) held.push('Sky’s own pick among the options')
+  if (!plan.guide && !pastCall) held.push('Sky’s own pick among the options')
   const sky = skyPick(plan, answers)
   const answered = [
     answers.care ? `Path: ${answers.care === 'fast' ? 'deciding fast' : 'the full path'}.` : '',
@@ -144,12 +149,21 @@ function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, s
     `Will it still matter in a year? ${plan.care.year}\nHow hard is it to undo? ${plan.care.undo}`,
     `## The options`,
     ...options,
-    `## Sky’s own order, best first`,
-    `${plan.rank.map((at, n) => `${n + 1}. ${plan.options[at]?.title ?? ''}`).join('\n')}${
-      plan.close
-        ? `\n“${plan.options[plan.close[0]]?.title}” and “${plan.options[plan.close[1]]?.title}” come out close.`
-        : ''
-    }\nAmong the options he is weighing, Sky would choose “${plan.options[sky]?.title}”${pastCall ? '' : ' (not shown to him yet)'}.`,
+    ...assumptionLines(plan, answers),
+    answers.urgency ? `Urgency — ${answers.urgency}` : '',
+    answers.reversibility ? `Reversibility — ${answers.reversibility}` : '',
+    answers.consequences ? `Consequences — ${answers.consequences}` : '',
+    answers.sacrifice ? `Willing to give up — ${answers.sacrifice}` : '',
+    plan.guide ? '' : `## Sky’s own order, best first`,
+    plan.guide
+      ? plan.guide.assessment
+        ? `Sky's assessment: ${plan.options[sky]?.title}. ${plan.guide.assessment.why}`
+        : 'No recommendation has been made.'
+      : `${plan.rank.map((at, n) => `${n + 1}. ${plan.options[at]?.title ?? ''}`).join('\n')}${
+          plan.close
+            ? `\n“${plan.options[plan.close[0]]?.title}” and “${plan.options[plan.close[1]]?.title}” come out close.`
+            : ''
+        }\nAmong the options he is weighing, Sky would choose “${plan.options[sky]?.title}”${pastCall ? '' : ' (not shown to him yet)'}.`,
     `## His answers so far`,
     answered.join('\n\n'),
     held.length

@@ -1,3 +1,4 @@
+import type { Check } from './guidance.ts'
 import type { Band, Effect, Feel } from './plan.ts'
 
 /**
@@ -5,6 +6,16 @@ import type { Band, Effect, Feel } from './plan.ts'
  * the plan; anything the person typed in is kept as their own words.
  */
 export interface DecidingAnswers {
+  /** Null means deliberately skipped. Never include it in a model request or open record. */
+  instinct?: number | null
+  sealed?: boolean
+  urgency?: string
+  reversibility?: string
+  consequences?: string
+  sacrifice?: string
+  checks?: Record<number, Check>
+  decidedAt?: string
+  reason?: string
   frame?: number
   care?: 'full' | 'fast'
   wants?: number[]

@@ -1,4 +1,5 @@
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
+import { assumptionLines, selected } from './guidance.ts'
 import { BANDS, type Category, type DecidedPlan, type DecidingPlan } from './plan.ts'
 import { chosenOptions, finalCall, finalOdds, orderedWants, skyPick } from './screens.ts'
 
@@ -52,8 +53,8 @@ export function decidingRecord(
   /** The decision in the person's own words, used until they choose a wording */
   statement?: string,
 ): DecisionRecord {
-  const fast = answers.care === 'fast'
-  const chosen = chosenOptions(plan, answers)
+  const fast = !plan.guide && answers.care === 'fast'
+  const chosen = plan.guide ? selected(plan, answers) : chosenOptions(plan, answers)
   const wants = orderedWants(plan, answers)
   // While it is open the pick is a leaning: it is written down, and it is not yet the call.
   const call = finalCall(plan, answers)
@@ -61,7 +62,7 @@ export function decidingRecord(
   const sky = skyPick(plan, answers)
   // Sky's own pick is said only once the wizard has shown it.
   const skyNote =
-    option && call !== sky && answers.final !== undefined && answers.final !== 'switch'
+    option && sky >= 0 && call !== sky && answers.final !== undefined && answers.final !== 'switch'
       ? `Sky would have chosen “${plan.options[sky]!.title}”.`
       : null
   const weighed = chosen.map((index) => {
@@ -69,29 +70,36 @@ export function decidingRecord(
     const note = answers.oddsNote?.[index]
     return (
       sentence(plan.options[index]!.title) +
+      (plan.guide && odds !== undefined && plan.options[index]?.outcomes[0]
+        ? ` Forecast — ${sentence(plan.options[index]!.outcomes[0]!.text)}`
+        : '') +
       (odds === undefined
         ? ''
         : ` My odds for the outcome I want: ${BANDS[odds]}. Sky’s: ${BANDS[plan.options[index]!.odds]}.`) +
       (note ? ` What I know that Sky did not: ${sentence(note)}` : '')
     )
   })
-  const rests = open
-    ? chosen.flatMap((index) =>
-        plan.options[index]!.hinges.map((hinge) => `${sentence(hinge.belief)} To check: ${sentence(hinge.cost)}`),
-      )
-    : (option?.hinges ?? []).map(
-        (hinge) =>
-          `${sentence(hinge.belief)} ${answers.hinge === 'checked' ? 'Set aside to check before deciding.' : 'Not checked.'}`,
-      )
+  const rests = plan.guide
+    ? assumptionLines(plan, answers)
+    : open
+      ? chosen.flatMap((index) =>
+          plan.options[index]!.hinges.map((hinge) => `${sentence(hinge.belief)} To check: ${sentence(hinge.cost)}`),
+        )
+      : (option?.hinges ?? []).map(
+          (hinge) =>
+            `${sentence(hinge.belief)} ${answers.hinge === 'checked' ? 'Set aside to check before deciding.' : 'Not checked.'}`,
+        )
   const expect = call === undefined ? undefined : answers.expect?.[call]
-  const because = call === undefined ? '' : (answers.because?.[call] ?? '').trim()
+  const because = call === undefined ? '' : (answers.reason ?? answers.because?.[call] ?? '').trim()
+  const assessment = plan.guide?.assessment
+  const instinct = answers.instinct == null ? undefined : plan.options[answers.instinct]
   const lookDays = [...new Set(answers.look ?? [])].sort()
   return {
     title:
       plan.frames[answers.frame ?? -1]?.title ?? statement ?? plan.frames[plan.frame]?.title ?? plan.frames[0]!.title,
-    category: answers.category ?? plan.category,
+    category: plan.guide ? plan.category : (answers.category ?? plan.category),
     context: plan.context,
-    when: null,
+    when: open ? null : answers.decidedAt || null,
     call: option && !open ? sentence(option.title) : null,
     callNote: open ? null : skyNote,
     because: because ? sentence(because) : null,
@@ -100,6 +108,24 @@ export function decidingRecord(
     wants: fast ? [] : wants.map((want) => plan.wants[want]!.title),
     wantsOrdered: !fast && wants.length > 1,
     sections: [
+      ...section(
+        'Priorities and timing',
+        [
+          answers.sacrifice && `Willing to give up — ${answers.sacrifice}`,
+          answers.urgency && `Urgency — ${answers.urgency}`,
+          answers.reversibility && `Reversibility — ${answers.reversibility}`,
+          answers.consequences && `Consequences — ${answers.consequences}`,
+        ].filter((v): v is string => !!v),
+      ),
+      ...(!open && instinct ? section('First instinct', [instinct.title], false) : []),
+      ...(!open && assessment
+        ? section('Independent assessment', [
+            `Before seeing Sky’s assessment I leaned toward “${plan.options[answers.call!]!.title}”.`,
+            `Sky recommended “${plan.options[assessment.pick]!.title}”. ${assessment.why}`,
+            `Main risk — ${assessment.risk}`,
+            `Reconsider if — ${assessment.reconsider}`,
+          ])
+        : []),
       ...(fast && !open ? [] : section(open ? 'Options being weighed' : 'Options weighed', weighed)),
       ...(open && option
         ? section(

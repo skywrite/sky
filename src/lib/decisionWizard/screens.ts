@@ -1,4 +1,5 @@
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
+import { checkReady, eligible, selected } from './guidance.ts'
 import type { Band, DecidedPlan, DecidingPlan } from './plan.ts'
 
 /**
@@ -15,6 +16,7 @@ export interface Screen {
 }
 
 export const STAGES = {
+  guided: ['Clarify', 'Priorities', 'Investigate', 'Decide', 'Follow through'],
   full: [
     'The decision',
     'What you want',
@@ -30,13 +32,16 @@ export const STAGES = {
 export type Path = keyof typeof STAGES
 
 export const pathOf = (plan: DecidingPlan | DecidedPlan, answers: DecidingAnswers | DecidedAnswers): Path =>
-  plan.kind === 'decided' ? 'decided' : (answers as DecidingAnswers).care === 'fast' ? 'fast' : 'full'
+  plan.kind === 'decided'
+    ? 'decided'
+    : plan.guide
+      ? 'guided'
+      : (answers as DecidingAnswers).care === 'fast'
+        ? 'fast'
+        : 'full'
 
 /** The options still on the table, in the plan's order. */
-export const chosenOptions = (plan: DecidingPlan, answers: DecidingAnswers): number[] =>
-  plan.options
-    .map((_, option) => option)
-    .filter((option) => (answers.options ?? plan.options.map((_, n) => n)).includes(option))
+export const chosenOptions = eligible
 
 /** The wants that matter here, the one that comes first at the top. */
 export function orderedWants(plan: DecidingPlan, answers: DecidingAnswers): number[] {
@@ -47,6 +52,7 @@ export function orderedWants(plan: DecidingPlan, answers: DecidingAnswers): numb
 
 /** Sky's first choice among the options still on the table. */
 export function skyPick(plan: DecidingPlan, answers: DecidingAnswers): number {
+  if (plan.guide) return plan.guide.assessment?.pick ?? -1
   const chosen = chosenOptions(plan, answers)
   return plan.rank.find((option) => chosen.includes(option)) ?? chosen[0] ?? 0
 }
@@ -73,6 +79,21 @@ export const finalCall = (plan: DecidingPlan, answers: DecidingAnswers): number 
   answers.call === undefined ? undefined : answers.final === 'switch' ? skyPick(plan, answers) : answers.call
 
 export function decidingScreens(plan: DecidingPlan, answers: DecidingAnswers): Screen[] {
+  if (plan.guide)
+    return [
+      { id: 'frame', stage: 0 },
+      { id: 'options', stage: 0 },
+      { id: 'instinct', stage: 0 },
+      { id: 'wants', stage: 1 },
+      ...((answers.wants?.length ?? 0) > 1 ? [{ id: 'top', stage: 1 }] : []),
+      { id: 'trade', stage: 1 },
+      ...plan.guide.questions.map((_, at) => ({ id: `check:${at}`, stage: 2 })),
+      { id: 'forecast', stage: 2 },
+      { id: 'call', stage: 3 },
+      { id: 'answer', stage: 3 },
+      { id: 'first', stage: 4 },
+      { id: 'record', stage: 4 },
+    ]
   if (answers.care === 'fast')
     return [
       { id: 'frame', stage: 0 },
@@ -129,6 +150,33 @@ export function decidedScreens(plan: DecidedPlan): Screen[] {
 /** Whether a screen has what it needs for the person to move on. */
 export function decidingReady(screen: string, plan: DecidingPlan, answers: DecidingAnswers): boolean {
   const call = finalCall(plan, answers)
+  if (plan.guide) {
+    if (screen.startsWith('check:')) {
+      const index = Number(screen.slice(6))
+      const q = plan.guide.questions[index]
+      return !!q && checkReady(q, answers.checks?.[index])
+    }
+    switch (screen) {
+      case 'frame':
+        return answers.frame !== undefined && !!plan.frames[answers.frame]
+      case 'options':
+        return selected(plan, answers).length >= 2
+      case 'instinct':
+        return (
+          !!answers.sealed ||
+          answers.instinct === null ||
+          (answers.instinct !== undefined && selected(plan, answers).includes(answers.instinct))
+        )
+      case 'trade':
+        return !!answers.sacrifice?.trim()
+      case 'forecast':
+        return eligible(plan, answers).length > 0
+      case 'answer':
+        return !!plan.guide.assessment && (answers.final === 'keep' || answers.final === 'switch')
+      case 'record':
+        return call !== undefined && eligible(plan, answers).includes(call)
+    }
+  }
   if (screen.startsWith('out:')) {
     const option = Number(screen.slice(4))
     // A decision typed in at the call was chosen before Sky worked it out: its odds can be given, and need not be.

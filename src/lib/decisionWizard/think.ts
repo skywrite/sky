@@ -25,7 +25,8 @@ import truncate from '#shared/strings/truncate.ts'
 import { effortLevels } from '#universal/ai/effort.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { withCategory } from './category.ts'
-import type { Evidence, OpenQuestion } from './evidence.ts'
+import type { Evidence, OpenQuestion, Passage } from './evidence.ts'
+import type { DecisionFacts, Inquiry } from './guidance.ts'
 import type { DecidingPlan, Find, WizardPlan } from './plan.ts'
 import type { ReadCounts, ThinkStage } from './session.ts'
 import {
@@ -200,6 +201,31 @@ async function recentDays(today: PlainDate): Promise<{ text: string | undefined;
     notes += journals.length + (narration ? 1 : 0)
   }
   return { text: sections.length ? formatSections(sections) : undefined, notes }
+}
+
+export function investigationPrompt(today: string, facts: DecisionFacts, evidence: Passage[], inquiry?: Inquiry) {
+  return render('decisions-investigate', {
+    context: { notebookDate: today },
+    notebook: {
+      known: JSON.stringify({ facts, inquiry }),
+      days: JSON.stringify(
+        evidence.map(({ kind, day, text, file }, source) => ({
+          source,
+          kind,
+          day,
+          text,
+          document: kind === 'Document' ? path.basename(file) : undefined,
+        })),
+      ),
+    },
+  })
+}
+
+export function assessmentPrompt(today: string, facts: DecisionFacts) {
+  return render('decisions-frontier', {
+    context: { notebookDate: today },
+    notebook: { known: JSON.stringify(facts) },
+  })
 }
 
 export function createDecisionThinking(tasks: () => CommandService): DecisionThinking {

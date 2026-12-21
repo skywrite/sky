@@ -1,6 +1,7 @@
+import type { Guidance } from './guidance.ts'
+
 /**
- * What Sky prepares for the decision wizard: one plan, thought through once,
- * that every step of the wizard then reads without another model call.
+ * The initial plan supplies a starting point for questions and forecasts.
  *
  * The shapes follow Annie Duke's method (How to Decide, Thinking in Bets). For
  * each option: what could happen, how much the person would like it, and how
@@ -93,6 +94,8 @@ export interface PlanWant {
 
 export interface DecidingPlan {
   kind: 'deciding'
+  /** Older runs have a precomputed ranking and no guided investigations. */
+  guide?: Guidance
   category: Category
   /** The situation in two or three sentences, for the top of the file */
   context: string
