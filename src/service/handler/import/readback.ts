@@ -68,6 +68,8 @@ export interface ReadBack {
   summary: string
   /** A second line when there is one: the speakers */
   detail: string | null
+  /** First ~200 characters of dialogue or text for quick confirmation in the dialog */
+  opening?: string
   durationMinutes: number | null
   /** The time of day the transcript began, in seconds since midnight, when its cues stamp the clock; null when they count from zero */
   clockStartSeconds: number | null
@@ -130,6 +132,20 @@ function refused(source: ImportSource, refusal: string): ReadBack {
   }
 }
 
+function counted(count: number, what: string): string {
+  return `${count} ${what}${count === 1 ? '' : 's'}`
+}
+
+/** The first words of parsed transcript turns, cut cleanly for previewing. */
+function turnsOpening(turns: ReadonlyArray<{ speaker: string | null; text: string }>): string | undefined {
+  const snippet = turns
+    .slice(0, 6)
+    .map((turn) => (turn.speaker ? `${turn.speaker}: ${turn.text}` : turn.text))
+    .join(' ')
+    .trim()
+  return snippet ? opening(snippet) : undefined
+}
+
 /**
  * VTT contents: Zoom's transcript, or a captioner's headerless one, in a .vtt
  * or .txt. A meeting's cues name who is talking; a Zoom Clip's name no one,
@@ -147,12 +163,14 @@ export function readTranscript(text: string, name: string): ReadBack {
   const speakers = vtt.speakers
   const length = minutes === null ? null : lengthLabel(minutes * 60)
   const zoom = vtt.hasHeader && vtt.looksLikeZoomDialect
-  const parts = [zoom ? 'Zoom transcript' : 'Transcript', length, `${vtt.turns.length} turns`]
+  const parts = [zoom ? 'Zoom transcript' : 'Transcript', length, counted(vtt.turns.length, 'turn')]
+  const preview = turnsOpening(vtt.turns)
   return {
     source: 'transcript',
     kinds: vtt.namesSpeakers ? ['meeting', 'video', 'journal'] : ['video', 'meeting', 'journal'],
     summary: parts.filter((p): p is string => Boolean(p)).join(' · '),
     detail: speakers.length > 0 ? speakers.join(', ') : null,
+    ...(preview ? { opening: preview } : {}),
     durationMinutes: minutes,
     clockStartSeconds: vtt.hasHeader ? null : vtt.startSeconds,
     speakers,
@@ -171,13 +189,16 @@ export function readSrt(text: string, name: string): ReadBack {
   const srt = SRT.parse(text)
   const minutes = srt.durationMinutes
   const speakers = srt.speakers
+  const turns = srt.turns()
   const length = minutes === null ? null : lengthLabel(minutes * 60)
-  const parts = ['Transcript', length, `${srt.turns().length} turns`]
+  const parts = ['Transcript', length, counted(turns.length, 'turn')]
+  const preview = turnsOpening(turns)
   return {
     source: 'srt',
     kinds: ['video'],
     summary: parts.filter((p): p is string => Boolean(p)).join(' · '),
     detail: speakers.length > 0 ? speakers.join(', ') : null,
+    ...(preview ? { opening: preview } : {}),
     durationMinutes: minutes,
     clockStartSeconds: null,
     speakers,
@@ -198,12 +219,13 @@ export function readText(text: string, name: string): ReadBack {
   const stamps = turnStamps(text)
   const minutes = stampedDurationMinutes(stamps)
   const length = minutes === null ? null : lengthLabel(minutes * 60)
-  const parts = ['Notetaker text', length, stamps.length > 0 ? `${stamps.length} stamped turns` : null]
+  const parts = ['Notetaker text', length, stamps.length > 0 ? counted(stamps.length, 'stamped turn') : null]
   return {
     source: 'text',
     kinds: ['meeting', 'message', 'video'],
     summary: parts.filter((p): p is string => Boolean(p)).join(' · '),
     detail: null,
+    opening: opening(text),
     durationMinutes: minutes,
     clockStartSeconds: null,
     speakers: [],
@@ -227,15 +249,17 @@ export function readSelection(text: string): ReadBack {
   const length = minutes === null ? null : lengthLabel(minutes * 60)
   const parts = [
     'Text',
-    `${lines} line${lines === 1 ? '' : 's'}`,
+    counted(lines, 'line'),
     length,
-    stamps.length > 0 ? `${stamps.length} stamped turns` : null,
+    stamps.length > 0 ? counted(stamps.length, 'stamped turn') : null,
   ]
+  const preview = opening(text)
   return {
     source: 'selection',
     kinds: stamps.length > 0 ? ['meeting', 'message'] : ['message', 'meeting'],
     summary: parts.filter((p): p is string => Boolean(p)).join(' · '),
-    detail: opening(text),
+    detail: preview,
+    opening: preview,
     durationMinutes: minutes,
     clockStartSeconds: null,
     speakers: [],

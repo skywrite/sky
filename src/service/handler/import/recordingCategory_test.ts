@@ -3,7 +3,7 @@ import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
 import type { AIUsageRecord } from '#shared/ai/usageLog.ts'
 import { assert, test } from '#test'
-import { recordingCategory } from './recordingCategory.ts'
+import { importCategory, recordingCategory } from './recordingCategory.ts'
 
 function answer(category: 'Professional' | 'Personal') {
   return {
@@ -23,7 +23,7 @@ function response(value: unknown) {
 }
 
 function fixture() {
-  const calls: Array<{ state: { opening: string }; questions: unknown }> = []
+  const calls: Array<{ state: { opening?: string; fileName?: string }; questions: unknown }> = []
   const usage: AIUsageRecord[] = []
   const control = {
     respond: (_signal?: AbortSignal | null): Response | Promise<Response> => response(answer('Personal')),
@@ -41,6 +41,7 @@ function fixture() {
     usage,
     control,
     secrets,
+    model,
     classify: (text: string) => recordingCategory(model, text, { sink: (record) => void usage.push(record) }),
   }
 }
@@ -96,6 +97,38 @@ test('unusable Jev answers leave the category unset', async () => {
     should: 'offer no automatic category',
     actual: categories,
     expected: invalid.map(() => undefined),
+  })
+})
+
+test('an import is judged with how sure sky is, and with the name of its file', async () => {
+  const f = fixture()
+  const judge = (probabilities: { Professional: number; Personal: number }, opening: string, fileName?: string) => {
+    f.control.respond = () => response({ ...answer('Personal'), probabilities })
+    return importCategory(f.model, opening, { fileName, sink: (record) => void f.usage.push(record) })
+  }
+  const guesses = [
+    await judge({ Professional: 0.38, Personal: 0.62 }, 'A recap of the weekend.', ' weekend.vtt '),
+    await judge({ Professional: 0.5, Personal: 0.5 }, 'A recap of the weekend.'),
+    await judge({ Professional: 0.03, Personal: 0.97 }, ' ', 'weekend.vtt'),
+    await judge({ Professional: 0.03, Personal: 0.97 }, ' ', ' '),
+  ]
+  assert({
+    given: 'a leaning answer, an exact tie, a file with a name but no words, and nothing at all',
+    should: 'keep the confidence, name neither side of a tie, judge by the name alone, and not ask about nothing',
+    actual: [guesses, f.calls.map((call) => call.state)],
+    expected: [
+      [
+        { category: 'Personal', confidence: 0.62 },
+        { category: null, confidence: 0.5 },
+        { category: 'Personal', confidence: 0.97 },
+        undefined,
+      ],
+      [
+        { opening: 'A recap of the weekend.', fileName: 'weekend.vtt' },
+        { opening: 'A recap of the weekend.' },
+        { fileName: 'weekend.vtt' },
+      ],
+    ],
   })
 })
 

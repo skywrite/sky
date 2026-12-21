@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-04
+updated: 2026-12-21
 ---
 
 # Meeting from a file — the import
@@ -271,7 +271,7 @@ Completed imports show what was trashed with a **Put back** action (`POST /impor
 
 ## Events
 
-`listen`, `calendar`, `plan` (the command's steps), `stage` (the step
+`listen`, `category`, `calendar`, `plan` (the command's steps), `stage` (the step
 running now, with its detail), `tick` (a real count), `line` (a log line —
 the terminal's words, uncolored), `text` (a streamed piece: the transcript,
 the write-up), `prompt`, `answered`, `source-trash`, `state`. Each carries `seq`; a

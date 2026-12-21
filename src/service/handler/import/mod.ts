@@ -33,6 +33,7 @@ import type { ImportLinksHost } from '../links/types.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from './copiesAttachment.ts'
 import {
   type CalendarMatch,
+  type CategoryGuess,
   type ImportJob,
   isSettled,
   type JobRecord,
@@ -45,7 +46,7 @@ import {
   type StartFields,
   summarize,
 } from './jobs.ts'
-import { KINDS, type ReadBack, readSelection } from './readback.ts'
+import { type ImportSource, KINDS, type ReadBack, readSelection } from './readback.ts'
 import type {
   FailedSourceTrash,
   ImportSourceFilesHost,
@@ -57,6 +58,7 @@ import type {
 
 export type {
   CalendarMatch,
+  CategoryGuess,
   ImportEvent,
   ImportJob,
   ImportState,
@@ -99,6 +101,12 @@ export interface ImportRoutesOptions {
   captureWhen?: () => string
   /** The first minute of a recording, heard; absent or null when it cannot be */
   listen?: (filePath: string, jobDir: string) => Promise<Listen | null>
+  /** Decision-model category judgment for text-bearing imports (transcripts, .srt, .txt, dragged text). */
+  categorize?: (input: {
+    opening: string
+    fileName?: string
+    source: ImportSource
+  }) => Promise<CategoryGuess | undefined>
   /** The opening words of one CAF clip, so the person can tell the clips apart before naming who speaks */
   opening?: (filePath: string, jobDir: string) => Promise<string | null>
   /** A calendar event near the suggested when; absent or null when there is none */
@@ -659,12 +667,21 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         }),
       )
     }
+    const willListen = Boolean(!readback.refusal && options.listen && readback.source === 'audio')
+    const willCategorize = Boolean(
+      !readback.refusal &&
+      options.categorize &&
+      readback.opening &&
+      readback.source !== 'audio' &&
+      readback.kinds.some((k) => k !== 'journal'),
+    )
     const job: ImportJob = {
       id,
       file,
       files,
       readback,
       listen: null,
+      ...(willListen || willCategorize ? { categoryPending: true } : {}),
       calendar: null,
       suggestedWhen,
       ...(captureWhen ? { captureWhen } : {}),
@@ -687,15 +704,38 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     }
     const record = await store.add(job)
 
+    // Said even when there is no answer, so the dialog stops waiting for one.
+    const settleCategory = async (suggestion: CategoryGuess | null) => {
+      record.job.categoryPending = false
+      record.job.categorySuggestion = suggestion
+      store.emit(record, { type: 'category', suggestion })
+      await store.persist(record.job)
+    }
+
     if (!readback.refusal) {
-      if (options.listen && readback.source === 'audio') {
-        void options
+      if (willListen && options.listen) {
+        record.categorized = options
           .listen(filePath, dir)
+          .catch(() => null)
           .then(async (listen) => {
-            if (!listen) return
-            record.job.listen = listen
-            store.emit(record, { type: 'listen', listen })
-            await store.persist(record.job)
+            if (listen) {
+              record.job.listen = listen
+              store.emit(record, { type: 'listen', listen })
+            }
+            const judged = listen && (listen.category || listen.categoryConfidence !== undefined)
+            await settleCategory(
+              judged ? { category: listen.category ?? null, confidence: listen.categoryConfidence ?? 1 } : null,
+            )
+          })
+          .catch(() => {})
+      }
+      if (willCategorize && options.categorize && readback.opening) {
+        const fileName = readback.source === 'selection' ? undefined : (file.originalName ?? file.name)
+        record.categorized = options
+          .categorize({ opening: readback.opening, fileName, source: readback.source })
+          .catch(() => undefined)
+          .then(async (suggestion) => {
+            await settleCategory(suggestion ?? null)
           })
           .catch(() => {})
       }
@@ -913,7 +953,9 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     if (!job.sourceTrash?.trashed.length) job.sourceTrash = undefined
     job.error = null
     job.line = 'Starting…'
-    record.events = record.events.filter((e) => e.type === 'listen' || e.type === 'opening' || e.type === 'calendar')
+    record.events = record.events.filter(
+      (e) => e.type === 'listen' || e.type === 'category' || e.type === 'opening' || e.type === 'calendar',
+    )
     await store.setState(record, 'running')
     // Named by its file: a restart waiting on the run says which one, even once its row is gone.
     const release = hold(`file import: ${job.file.name}`)
@@ -924,6 +966,12 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
 
     // The run is one stream; each event lands on the job and goes out to the page.
     void (async (): Promise<RunOutcome> => {
+      if (fields.categoryStated === false) {
+        // Start can be pressed before sky has judged the category: the run takes the judgment, not a placeholder.
+        await record.categorized
+        fields.category = job.categorySuggestion?.category ?? fields.category
+        if (abort.signal.aborted) return { ok: false, message: 'Cancelled.' }
+      }
       const run = options.run(job, store.filePaths(job), abort.signal)
       let step = await run.next()
       while (!step.done) {

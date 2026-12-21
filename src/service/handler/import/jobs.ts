@@ -26,6 +26,14 @@ export interface StagedFile {
   ambiguousSources?: LocatedSourceFile[]
 }
 
+/** Decision-model category judgment and calibrated confidence for an import preview. */
+export interface CategoryGuess {
+  /** Leaning category, or null on an exact 50/50 tie. */
+  category: StartFields['category'] | null
+  /** Calibrated probability of the leaning category (0.5–1.0). */
+  confidence: number
+}
+
 /** The first minute of a recording, heard: the opening words and suggested kind and category. */
 export interface Listen {
   kind: ImportKind
@@ -34,6 +42,8 @@ export interface Listen {
   guess: string
   /** Absent on older jobs or when the opening gives no usable category judgment. */
   category?: StartFields['category']
+  /** Calibrated probability of the suggested category when available. */
+  categoryConfidence?: number
 }
 
 /** A calendar event near the file's time. */
@@ -112,6 +122,10 @@ export interface ImportJob {
   files?: StagedFile[]
   readback: ReadBack
   listen: Listen | null
+  /** Decision-model category judgment when evaluated (null when unavailable/failed, undefined when not applicable). */
+  categorySuggestion?: CategoryGuess | null
+  /** True while sky is still judging the category: from the words, or for a recording once its first minute is heard. */
+  categoryPending?: boolean
   calendar: CalendarMatch | null
   /** The when sky proposes, from the file's time and length */
   suggestedWhen: string
@@ -160,6 +174,7 @@ export type ImportEventBody =
   | { type: 'links'; links: string[]; error: string | null }
   | { type: 'source-trash'; sourceTrash: SourceTrashState }
   | { type: 'listen'; listen: Listen }
+  | { type: 'category'; suggestion: CategoryGuess | null }
   | { type: 'opening'; file: string; opening: string }
   | { type: 'calendar'; calendar: CalendarMatch }
   | { type: 'plan'; steps: PlanStep[] }
@@ -228,6 +243,8 @@ export interface JobRecord {
   reply: ((answer: unknown) => void) | null
   /** The running command's cancel */
   abort: AbortController | null
+  /** Settles with the category judgment, for a Start pressed before it */
+  categorized?: Promise<void>
   listeners: Set<(event: ImportEvent) => void>
   seq: number
   /** Monotonic ordering for the list */
@@ -269,6 +286,8 @@ export class JobStore {
         job.readback.kinds = [...VIDEO_KINDS]
         job.title = path.parse(job.file.name).name
       }
+      // Whatever was judging the category stopped with the service, so nothing will settle it.
+      delete job.categoryPending
       if (job.state === 'running' || job.state === 'needs-you') {
         // A question the pipeline asked is answered through a resolver held in
         // memory, so a restart ends the run either way. The file stays, and the

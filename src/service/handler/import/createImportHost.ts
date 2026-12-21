@@ -55,7 +55,7 @@ import {
   type RecordingKind,
   sourceOf,
 } from './readback.ts'
-import { recordingCategory } from './recordingCategory.ts'
+import { importCategory } from './recordingCategory.ts'
 import { startArgs } from './startArgs.ts'
 import { startOnSavedDay } from './startOnSavedDay.ts'
 
@@ -195,12 +195,21 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
   const listen = async (filePath: string, jobDir: string): Promise<Listen | null> => {
     const heard = await hear(filePath, jobDir)
     if (!heard) return null
-    const [kind, category] = await Promise.all([
+    const [kind, guess] = await Promise.all([
       classify(heard),
-      recordingCategory(decisionModel('default', { secrets }), heard),
+      importCategory(decisionModel('default', { secrets }), heard),
     ])
-    return { kind, opening: opening(heard), guess: GUESS[kind], category }
+    return {
+      kind,
+      opening: opening(heard),
+      guess: GUESS[kind],
+      ...(guess?.category ? { category: guess.category } : {}),
+      ...(guess ? { categoryConfidence: guess.confidence } : {}),
+    }
   }
+
+  const categorize: ImportRoutesOptions['categorize'] = ({ opening: text, fileName }) =>
+    importCategory(decisionModel('default', { secrets }), text, { fileName })
 
   // A CAF clip: its opening words alone. It is a message; no kind to guess.
   const clipOpening = async (filePath: string, jobDir: string): Promise<string | null> => {
@@ -312,6 +321,7 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     suggestWhen,
     captureWhen: () => notebookWhen(ZonedDateTime.now(), config.DIR_TIME),
     listen,
+    categorize,
     opening: clipOpening,
     calendar,
     record,

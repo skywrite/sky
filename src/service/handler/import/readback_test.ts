@@ -200,6 +200,8 @@ test('readText', () => {
       kinds: ['meeting', 'video', 'journal'],
       summary: 'Zoom transcript · 47 minutes · 3 turns',
       detail: 'Jane Doe, Alex Chen',
+      opening:
+        'Jane Doe: Morning, everyone. Alex Chen: Morning. Shall we start with pricing? Jane Doe: Yes. The floor moves to the usage tier.',
       durationMinutes: 47,
       clockStartSeconds: null,
       speakers: ['Jane Doe', 'Alex Chen'],
@@ -228,11 +230,51 @@ test('readText', () => {
       kinds: ['meeting', 'message', 'video'],
       summary: 'Notetaker text',
       detail: null,
+      opening: 'Jane Doe: Let us review the Atlas plan.',
       durationMinutes: null,
       clockStartSeconds: null,
       speakers: [],
       refusal: null,
     },
+  })
+})
+
+test('a transcript, a text and a selection give their first words', () => {
+  const long = `WEBVTT\n\n1\n00:00:01.000 --> 00:01:04.000\nJane Doe: ${'The Atlas plan moves ahead. '.repeat(20)}\n`
+  const cut = readTranscript(long, 'atlas.vtt').opening ?? ''
+  assert({
+    given: 'an .srt, a clip that names nobody, a copied conversation and a transcript that begins with a long turn',
+    should: 'start with who spoke when the file says, and cut a long one at a word',
+    actual: [
+      readSrt(SRT, 'atlas.srt').opening,
+      readTranscript(CLIP, 'clip.vtt').opening,
+      readSelection('Jane: Lunch on Friday?\nAlex: Yes.').opening,
+      cut.length <= 201,
+      cut.endsWith(' …') || !cut.endsWith('…'),
+    ],
+    expected: [
+      'Jane Doe: Morning, everyone. Alex Chen: Morning. Shall we start with pricing? Jane Doe: Yes. The floor moves to the usage tier.',
+      "Hi everyone, here is this week's Atlas update. Pricing moved to the usage tier. That's it for now.",
+      'Jane: Lunch on Friday? Alex: Yes.',
+      true,
+      false,
+    ],
+  })
+  assert({
+    given: 'a single turn, a single line and a single stamped line',
+    should: 'count one of each as one',
+    actual: [
+      readTranscript('WEBVTT\n\n00:00:01.000 --> 00:02:01.000\nJane Doe: Morning.\n', 'one.vtt').summary,
+      readSelection('Lunch on Friday?').summary,
+      readText('[12:00] Jane: Morning.', 'one.txt').summary,
+    ],
+    expected: ['Zoom transcript · 2 minutes · 1 turn', 'Text · 1 line', 'Notetaker text · 12 minutes · 1 stamped turn'],
+  })
+  assert({
+    given: 'a file sky cannot take',
+    should: 'give no first words',
+    actual: readSrt('hello there', 'x.srt').opening,
+    expected: undefined,
   })
 })
 

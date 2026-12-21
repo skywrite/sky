@@ -750,6 +750,12 @@ async function events(response: Response, until: (e: ImportEvent) => boolean): P
   return seen
 }
 
+/** Stop reading once each of these has been said, in whatever order the answers come. */
+function every(...types: ImportEvent['type'][]): (e: ImportEvent) => boolean {
+  const left = new Set(types)
+  return (event) => left.delete(event.type) && left.size === 0
+}
+
 async function postJson(app: ReturnType<typeof createTestHttpApp>, url: string, body: unknown): Promise<Response> {
   return app.request(url, {
     method: 'POST',
@@ -1023,11 +1029,11 @@ test('a recording is heard and matched to the calendar before it starts', async 
   const app = createTestHttpApp([path.join(w.notebook, 'time')], { imports: w.options })
   const response = await app.request('/import', { method: 'POST', body: upload('memo.m4a', new Uint8Array(1000)) })
   const { job } = (await response.json()) as { job: ImportJob }
-  const seen = await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'calendar')
+  const seen = await events(await app.request(`/import/${job.id}/events`), every('calendar', 'category'))
   const snapshot = (await (await app.request(`/import/${job.id}`)).json()) as { job: ImportJob }
   assert({
     given: 'an audio file',
-    should: 'offer every kind, then say what it heard and what the calendar says',
+    should: 'offer every kind, then say what it heard, what the calendar says and that no category was judged',
     actual: {
       kinds: job.readback.kinds.length,
       title: job.title,
@@ -1038,7 +1044,7 @@ test('a recording is heard and matched to the calendar before it starts', async 
     expected: {
       kinds: 5,
       title: 'Voice memo 9:31',
-      types: ['calendar', 'listen'],
+      types: ['calendar', 'category', 'listen'],
       listen: 'Sounds like a meeting recap.',
       calendar: 'Atlas pricing sync',
     },
@@ -1706,6 +1712,93 @@ test('voice memo category suggestions stream over SSE and preserve manual choice
       },
     })
   }
+})
+
+test('a transcript is categorized from its first words while the dialog is open', async () => {
+  const answers = [{ category: 'Personal' as const, confidence: 0.62 }, undefined, new Error('Unavailable')]
+  const asked: unknown[] = []
+  const seen: unknown[] = []
+  for (const answer of answers) {
+    const w = await world()
+    const judged = Promise.withResolvers<void>()
+    w.options.categorize = async (input) => {
+      asked.push(input)
+      await judged.promise
+      if (answer instanceof Error) throw answer
+      return answer
+    }
+    const app = new Hono().route('/import', createImportRoutes(w.options))
+    const { job } = (await (
+      await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })
+    ).json()) as { job: ImportJob }
+    judged.resolve()
+    const said = await events(await app.request(`/import/${job.id}/events`), (event) => event.type === 'category')
+    const event = said.find((e) => e.type === 'category')
+    const after = ((await (await app.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+    seen.push([job.categoryPending, event?.type === 'category' && event.suggestion, after.categoryPending])
+  }
+  assert({
+    given: 'an unsure answer, no answer and a judge that fails',
+    should: 'open waiting for one, then say what came back, so the dialog never waits forever',
+    actual: [seen, asked[0]],
+    expected: [
+      [
+        [true, { category: 'Personal', confidence: 0.62 }, false],
+        [true, null, false],
+        [true, null, false],
+      ],
+      {
+        opening: 'Jane Doe: Morning, everyone. Alex Chen: Shall we start with pricing?',
+        fileName: 'atlas.vtt',
+        source: 'transcript',
+      },
+    ],
+  })
+})
+
+test("Import pressed before sky has judged the category files under sky's answer, or the person's own", async () => {
+  const filed: unknown[] = []
+  for (const categoryStated of [false, true]) {
+    const w = await world()
+    const judged = Promise.withResolvers<{ category: 'Personal'; confidence: number }>()
+    w.options.categorize = () => judged.promise
+    const app = new Hono().route('/import', createImportRoutes(w.options))
+    const { job } = (await (
+      await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })
+    ).json()) as { job: ImportJob }
+    await postJson(app, `/import/${job.id}/start`, {
+      kind: 'meeting',
+      when: '2026-01-27 09:31',
+      category: 'Professional',
+      categoryStated,
+    })
+    judged.resolve({ category: 'Personal', confidence: 0.97 })
+    await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'state' && e.state === 'done')
+    filed.push(w.runs.map((run) => run.fields?.category))
+  }
+  assert({
+    given: 'a start before the answer, with the category untouched and with it picked',
+    should: 'wait for the answer only where nobody picked one',
+    actual: filed,
+    expected: [['Personal'], ['Professional']],
+  })
+})
+
+test('a restart stops waiting for a category that will never come', async () => {
+  const w = await world()
+  w.options.categorize = () => new Promise(() => {})
+  const app = new Hono().route('/import', createImportRoutes(w.options))
+  const { job } = (await (await app.request('/import', { method: 'POST', body: upload('atlas.vtt', VTT) })).json()) as {
+    job: ImportJob
+  }
+  const reopened = new Hono().route('/import', createImportRoutes(w.options))
+  const loaded = ((await (await reopened.request(`/import/${job.id}`)).json()) as { job: ImportJob }).job
+  assert({
+    given: 'an import opened again after sky restarted while judging it',
+    should: 'show no wait',
+    actual: [job.categoryPending, loaded.state, loaded.categoryPending],
+    expected: [true, 'new', undefined],
+  })
 })
 
 test('a waiting text import strips prompt hints in its status line and deduplicates identical re-dropped text', async () => {
