@@ -118,7 +118,7 @@ export interface ReloadGate {
   close(): void
 }
 
-const DEBOUNCE_MS = 500
+const DEBOUNCE_MS = 30_000
 const GRACE_MS = 1500
 const REMIND_MS = 30 * 60_000
 
