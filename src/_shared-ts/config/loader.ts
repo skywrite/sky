@@ -170,6 +170,11 @@ export function openSavedIn(config?: Pick<SkyConfig, 'openSavedIn'>): OpenSavedT
   return config?.openSavedIn ?? DEFAULT_OPEN_SAVED_IN
 }
 
+/** Whether dropped local originals move to Trash after verified import, defaulting to true until changed. */
+export function trashImportedOriginals(config?: Pick<SkyConfig, 'trashImportedOriginals'>): boolean {
+  return config?.trashImportedOriginals ?? true
+}
+
 /** The For you rules, whole, whatever the file left out. */
 export function slackForYou(config: Pick<SkyConfig, 'slack'>): SlackForYou {
   return { ...SLACK_FOR_YOU_DEFAULTS, ...config.slack.forYou }
@@ -245,6 +250,9 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
       (OPEN_SAVED_TARGETS as readonly string[]).includes(parsed.openSavedIn)
     ) {
       config.openSavedIn = parsed.openSavedIn as OpenSavedTarget
+    }
+    if (typeof parsed.trashImportedOriginals === 'boolean') {
+      config.trashImportedOriginals = parsed.trashImportedOriginals
     }
     if (parsed.categories) config.categories = parsed.categories
     if (parsed.commands?.dirs) config.commands.dirs = parsed.commands.dirs.map(expandTilde)

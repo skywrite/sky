@@ -104,6 +104,26 @@ test('settings view - contracts ~, applies env precedence over file/default, and
   })
 })
 
+test('settings view - lists the answer about imported originals with the notebook, saved or not', () => {
+  const rows = (saved?: boolean) => {
+    const answer = saved === undefined ? {} : { trashImportedOriginals: saved }
+    const file = { text: FILE.text, parsed: { ...FILE.parsed, ...answer } }
+    const view = describeConfig(snapshotWith({ config: configWith(answer), file }))
+    return view.sections.flatMap((section) =>
+      section.rows.filter((row) => row.key === 'trashImportedOriginals').map((row) => [section.id, row]),
+    )
+  }
+  assert({
+    given: 'nobody asked yet, and an answer saved from the import dialog',
+    should: 'show it once in the notebook section, with where it came from',
+    actual: [rows(), rows(false)],
+    expected: [
+      [['notebook', { key: 'trashImportedOriginals', value: null, source: 'default' }]],
+      [['notebook', { key: 'trashImportedOriginals', value: false, source: 'file' }]],
+    ],
+  })
+})
+
 test('settings view - keeps unknown keys in Other and preserves dotted Google account keys', () => {
   const accountCategories = { 'jane.doe@example.com': 'Personal' as const }
   const config = configWith({

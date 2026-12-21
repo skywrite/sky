@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { parse } from 'jsonc-parser'
 import { assert, test } from '#test'
-import { loadSkyConfig } from './loader.ts'
+import { loadSkyConfig, trashImportedOriginals } from './loader.ts'
 import { setConfigValue } from './write.ts'
 
 test('agent mode requires a display identity and is independent of headless operation', async () => {
@@ -351,6 +351,40 @@ test('openSavedIn defaults to browser, validates allowed targets, and preserves 
         text.includes('// Keep my editor.'),
       ],
       expected: [['browser', 'browser', 'code', 'none', 'browser', 'browser', 'browser'], 'none', 'code', true],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('whether imported originals go to Trash stays unanswered until saved, and takes only true or false', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-trash-originals-config-'))
+  const file = path.join(dir, 'config.jsonc')
+  try {
+    const values: unknown[] = [loadSkyConfig(file).trashImportedOriginals]
+    for (const value of [true, false, 'false', 0, null]) {
+      await writeFile(file, JSON.stringify({ trashImportedOriginals: value }))
+      values.push(loadSkyConfig(file).trashImportedOriginals)
+    }
+    await writeFile(file, '{\n  // Keep my editor.\n  "editor": "code"\n}\n')
+    setConfigValue(['trashImportedOriginals'], false, file)
+    const saved = loadSkyConfig(file)
+    assert({
+      given: 'no answer, both answers and values that are neither, then an answer saved from the import dialog',
+      should: 'tell no answer from an answer, and keep the other settings and comments',
+      actual: [
+        values,
+        saved.trashImportedOriginals,
+        saved.editor,
+        (await readFile(file, 'utf8')).includes('// Keep my editor.'),
+      ],
+      expected: [[undefined, true, false, undefined, undefined, undefined], false, 'code', true],
+    })
+    assert({
+      given: 'the same answers read as a rule',
+      should: 'move originals to Trash unless the answer was no',
+      actual: [trashImportedOriginals({}), trashImportedOriginals(saved)],
+      expected: [true, false],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

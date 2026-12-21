@@ -420,6 +420,8 @@ function dayHosts(
   userDataDir: string,
   imports: Partial<ImportRoutesOptions> = {},
 ): { chat: ChatRoutesOptions; imports: ImportRoutesOptions } {
+  // Whether imported originals go to Trash lives in the person's own config. A test starts unasked, with its own.
+  let trashOriginals: boolean | undefined
   return {
     chat: {
       createSession: () => Promise.reject(new Error('a test never opens a chat')),
@@ -448,6 +450,12 @@ function dayHosts(
       suggestWhen: () => '2026-08-05 10:00',
       run: async function* () {
         throw new Error('a test never starts an import')
+      },
+      trashOriginals: {
+        read: () => trashOriginals,
+        write: (enabled) => {
+          trashOriginals = enabled
+        },
       },
       ...imports,
     },

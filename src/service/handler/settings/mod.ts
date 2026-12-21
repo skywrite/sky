@@ -38,6 +38,7 @@ import {
   openSavedIn,
   proofreadConfig,
   remindersConfig,
+  trashImportedOriginals,
 } from '#shared/config/loader.ts'
 import type {
   DayReviewConfig,
@@ -153,6 +154,7 @@ const SECTIONS: ReadonlyArray<{ id: string; title: string; keys: string[]; group
       'codeDir',
       'editor',
       'openSavedIn',
+      'trashImportedOriginals',
       'categories',
       'nbfs.layout',
     ],
@@ -392,6 +394,8 @@ export interface SettingsData {
     editors: string[]
     /** Where saved items from email (Sky/Follow) and Slack saved open after capture */
     openSavedIn?: OpenSavedTarget
+    /** Move local source files dropped into Sky to the OS Trash after verified import */
+    trashImportedOriginals?: boolean
   }
   about: AboutBuild
   advanced: ConfigView
@@ -484,6 +488,7 @@ export const SETTABLE_KEYS = {
   'ai.decisionRoles.default': ['ai', 'decisionRoles', 'default'],
   editor: ['editor'],
   openSavedIn: ['openSavedIn'],
+  trashImportedOriginals: ['trashImportedOriginals'],
   'experimental.contextPreflight': ['experimental', 'contextPreflight'],
   'experimental.outbox': ['experimental', 'outbox'],
   'experimental.jevBrowser': ['experimental', 'jevBrowser'],
@@ -509,6 +514,7 @@ export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
   'slack.forYou.dms',
   'slack.forYou.mentions',
   'slack.forYou.own',
+  'trashImportedOriginals',
 ])
 
 /** Keys written as JSON numbers rather than text. */
@@ -600,6 +606,7 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
     case 'slack.forYou.dms':
     case 'slack.forYou.mentions':
     case 'slack.forYou.own':
+    case 'trashImportedOriginals':
       return value === 'true' || value === 'false' ? null : 'on is true, off is false'
   }
 }
@@ -675,6 +682,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
       editor: config.editor ?? null,
       editors,
       openSavedIn: openSavedIn(config),
+      trashImportedOriginals: trashImportedOriginals(config),
     },
     about,
     advanced: describeConfig(snapshot),

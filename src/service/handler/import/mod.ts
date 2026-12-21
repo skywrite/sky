@@ -89,6 +89,11 @@ export interface ImportRoutesOptions {
   links?: ImportLinksHost
   /** Locating, verifying, trashing, and restoring source files copied into attachments. */
   sourceFiles?: ImportSourceFilesHost
+  /** Saved user preference for moving imported originals to Trash (undefined = not confirmed yet). */
+  trashOriginals?: {
+    read: () => boolean | undefined
+    write: (enabled: boolean) => void | Promise<void>
+  }
   /** The clock the sweep of finished imports reads — a test seam; the wall clock otherwise */
   now?: () => number
   /** Where uploads and their job files live */
@@ -356,6 +361,14 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
   const app = new Hono()
   const linkWrites = new Map<string, Promise<void>>()
   const openingJournals = new Map<string, Promise<void>>()
+  /** What the dialog needs besides the job. An unsaved Trash choice is one the person has not been asked for yet. */
+  const dialogOptions = () => {
+    const saved = options.trashOriginals?.read()
+    return {
+      journalTypes: options.journalTypes,
+      trashOriginals: { configured: saved !== undefined, enabled: saved ?? true },
+    }
+  }
   // A selection arriving as the command finishes must land before or after filing, never between reads.
   const withLinks = (id: string, action: () => Promise<void>): Promise<void> => {
     const work = (linkWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(action)
@@ -773,7 +786,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       }
     }
 
-    return c.json({ job: summarize(job), options: { journalTypes: options.journalTypes } }, 201)
+    return c.json({ job: summarize(job), options: dialogOptions() }, 201)
   })
 
   app.get('/', async (c) => {
@@ -821,7 +834,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         job.resume = kept.resume
       }
     }
-    return c.json({ job: summarize(job), options: { journalTypes: options.journalTypes } })
+    return c.json({ job: summarize(job), options: dialogOptions() })
   })
 
   // Everything the job has said, then everything it says until it settles.
@@ -941,6 +954,14 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       // A retry finishes the capture already saved, even after a restart or cancellation.
       if (JSON.stringify({ ...fields, fresh: false }) !== JSON.stringify({ ...job.fields, fresh: false })) {
         return c.json({ message: 'Retry with the saved details, then edit the note after it finishes.' }, 400)
+      }
+    }
+    if (body?.rememberTrashSource === true && typeof fields.trashSource === 'boolean') {
+      try {
+        await options.trashOriginals?.write(fields.trashSource)
+      } catch (error) {
+        // The import goes ahead; unsaved, the dialog asks again next time.
+        console.warn('Could not save whether imported originals go to Trash', error)
       }
     }
     job.fields = fields

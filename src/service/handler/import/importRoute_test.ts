@@ -1864,6 +1864,51 @@ test('a restart stops waiting for a category that will never come', async () => 
   })
 })
 
+test('whether originals go to Trash is asked once, saved with the import, and never stops one', async () => {
+  const w = await world()
+  let saved: boolean | undefined
+  let broken = true
+  w.options.trashOriginals = {
+    read: () => saved,
+    write: async (enabled) => {
+      if (broken) throw new Error('config.jsonc is not writable')
+      saved = enabled
+    },
+  }
+  const app = new Hono().route('/import', createImportRoutes(w.options))
+  const fields = { kind: 'meeting', when: '2026-01-27 09:31' }
+  const drop = async (name: string, answer: object) => {
+    const { job, options } = (await (
+      await app.request('/import', { method: 'POST', body: upload(name, VTT) })
+    ).json()) as { job: ImportJob; options: { trashOriginals: unknown } }
+    const reopened = (await (await app.request(`/import/${job.id}`)).json()) as typeof options & { options: unknown }
+    const { status } = await postJson(app, `/import/${job.id}/start`, { ...fields, ...answer })
+    await events(await app.request(`/import/${job.id}/events`), (e) => e.type === 'state' && e.state === 'done')
+    return {
+      options: options.trashOriginals,
+      same: JSON.stringify(reopened.options) === JSON.stringify(options),
+      status,
+    }
+  }
+  const first = await drop('one.vtt', { trashSource: false, rememberTrashSource: true })
+  const savedAfterFailure = saved
+  broken = false
+  const second = await drop('two.vtt', { trashSource: false, rememberTrashSource: true })
+  const third = await drop('three.vtt', { trashSource: true })
+  assert({
+    given: 'a first answer that cannot be saved, the same answer again, and a one-off answer after it',
+    should: 'import every time, ask until it is saved, and leave the saved answer alone after that',
+    actual: [first, savedAfterFailure, second, third, saved],
+    expected: [
+      { options: { configured: false, enabled: true }, same: true, status: 200 },
+      undefined,
+      { options: { configured: false, enabled: true }, same: true, status: 200 },
+      { options: { configured: true, enabled: false }, same: true, status: 200 },
+      false,
+    ],
+  })
+})
+
 test('a waiting text import strips prompt hints in its status line and deduplicates identical re-dropped text', async () => {
   const w = await world()
   const chat = 'Jane Doe 10:32 AM\nAre we still on for Thursday?\n\nAlex Chen 10:34 AM\nYes, 7 at the usual place.\n'

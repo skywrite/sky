@@ -647,6 +647,8 @@ test('settings validation table covers scalar, boolean, numeric, decision, Googl
     ['openSavedIn', 'code', 200],
     ['openSavedIn', 'none', 200],
     ['openSavedIn', 'terminal', 400],
+    ['trashImportedOriginals', 'false', 200],
+    ['trashImportedOriginals', 'off', 400],
     ['calendar.classifyEvents', 'true', 200],
     ['calendar.classifyEvents', 'yes', 400],
     ['calendar.classifyEvents', true, 400],

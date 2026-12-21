@@ -82,6 +82,8 @@ export interface SkyConfig {
   editor: string | undefined
   /** Where saved items from email (Sky/Follow) and Slack saved open after capture (default: 'browser'). */
   openSavedIn?: OpenSavedTarget
+  /** Move local source files dropped into Sky to the OS Trash once safely imported (default: true; absent until confirmed). */
+  trashImportedOriginals?: boolean
   categories: string[]
   commands: {
     dirs: string[]

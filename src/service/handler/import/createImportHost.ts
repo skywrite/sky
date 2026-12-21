@@ -31,6 +31,7 @@ import { decisionModel } from '#shared/ai/decisions.ts'
 import { aiModel } from '#shared/ai/models.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
+import { setConfigValue } from '#shared/config/write.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { JournalTypes } from '#shared/models/Journal/mod.ts'
 import { dayDir, fetchNowSync } from '#shared/nbfs/mod.ts'
@@ -324,6 +325,10 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     categorize,
     opening: clipOpening,
     calendar,
+    trashOriginals: {
+      read: () => loadSkyConfig().trashImportedOriginals,
+      write: (enabled) => setConfigValue(['trashImportedOriginals'], enabled),
+    },
     record,
     run,
     journalTypes: [...JournalTypes],
