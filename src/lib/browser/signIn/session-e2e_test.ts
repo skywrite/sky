@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { Item } from '@1password/sdk'
 import type { Page } from 'playwright'
+import { digest } from '#lib/computerUse/files.ts'
 import {
   OnePasswordCredentialProvider,
   type OnePasswordClient,
@@ -308,7 +309,19 @@ test('private browser signs in with 1Password and exposes only redacted page out
     const clicked = await f.browser.callTool('browser_click', { target: downloadRef })
     if (clicked.isError) throw new Error(`Click ${downloadRef}: ${text(clicked)}`)
     await download // the worker disposes the native download once it has checked and saved it
-    await f.browser.callTool('browser_snapshot', {})
+    const receipt = await f.browser.callTool('browser_snapshot', {})
+    assert({
+      given: 'a completed download after authentication',
+      should: 'emit exactly one worker receipt with only the origin, staged name and content digest',
+      actual: [clicked.structuredContent, receipt.structuredContent].filter(Boolean),
+      expected: [
+        {
+          downloads: [
+            { name: 'statement.txt', origin: 'https://atlas.example', digest: digest('Atlas synthetic statement') },
+          ],
+        },
+      ],
+    })
     assert({
       given: 'a task-owned download after sign-in',
       should: 'save the document without provider logs or snapshots',

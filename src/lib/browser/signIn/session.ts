@@ -12,6 +12,7 @@ import {
   type Page,
 } from 'playwright'
 import { z } from 'zod'
+import { digest } from '#lib/computerUse/files.ts'
 import { secureOrigin, type LoginValues } from '#lib/credentials/login.ts'
 import { readProfileEvidence } from '#lib/linkedin/evidence.ts'
 import { captureLinkedInSignIn } from '#lib/linkedin/login.ts'
@@ -165,6 +166,7 @@ export class PrivateBrowserSession {
   private requestedOrigin: string | undefined
   private readonly downloads = new Set<Promise<void>>()
   private downloadMessages: string[] = []
+  private downloadReceipts: { name: string; origin: string; digest: string }[] = []
   private nativeDownloads?: NativeDownloads
   private busy = false
   private chooser?: FileChooser
@@ -309,7 +311,7 @@ export class PrivateBrowserSession {
       if (options.attached) {
         session.nativeDownloads = await NativeDownloads.create({
           directories: [...(options.attached.downloadDirectories ?? []), options.filesDir],
-          save: (name, bytes) => session.saveDownload(name, bytes),
+          save: (name, bytes, source) => session.saveDownload(name, bytes, source),
           notice: (message) => session.downloadMessages.push(message),
           track: (work) => session.trackDownload(work),
         })
@@ -321,12 +323,12 @@ export class PrivateBrowserSession {
               protocol: options.attached.protocol,
               captureResponse: (protocol, event) =>
                 session.trackDownload(
-                  captureDownloadResponse(protocol, event, (name, bytes) => session.saveDownload(name, bytes)).catch(
-                    () => {
-                      session.downloadMessages.push('A download could not be saved.')
-                      return true
-                    },
-                  ),
+                  captureDownloadResponse(protocol, event, (name, bytes, source) =>
+                    session.saveDownload(name, bytes, source),
+                  ).catch(() => {
+                    session.downloadMessages.push('A download could not be saved.')
+                    return true
+                  }),
                 ),
             }
           : {}),
@@ -349,7 +351,7 @@ export class PrivateBrowserSession {
       if (options.attached)
         await captureInlineDownloads(
           page,
-          (name, bytes) => session.saveDownload(name, bytes),
+          (name, bytes, source) => session.saveDownload(name, bytes, source),
           () => session.downloadMessages.push('A download could not be saved.'),
           (work) => session.trackDownload(work),
         )
@@ -364,7 +366,7 @@ export class PrivateBrowserSession {
             await attach(opened)
             await captureInlineDownloads(
               opened,
-              (name, bytes) => session.saveDownload(name, bytes),
+              (name, bytes, source) => session.saveDownload(name, bytes, source),
               () => session.downloadMessages.push('A download could not be saved.'),
               (work) => session.trackDownload(work),
             )
@@ -398,11 +400,13 @@ export class PrivateBrowserSession {
           void download.cancel().catch(() => {})
           return
         }
+        // Keep the event's source, even if the task navigates before the bytes arrive.
+        const sourceURL = download.url().startsWith('data:') ? page.url() : download.url()
         const work = (async () => {
           const source = await download.path()
           if (!source || session.closed) return
           const bytes = await readFile(source)
-          await session.saveDownload(download.suggestedFilename(), bytes)
+          await session.saveDownload(download.suggestedFilename(), bytes, sourceURL)
         })()
           .catch(() => {
             session.downloadMessages.push('A download could not be saved.')
@@ -470,8 +474,9 @@ export class PrivateBrowserSession {
     return work
   }
 
-  private async saveDownload(suggestedName: string, bytes: Buffer): Promise<void> {
+  private async saveDownload(suggestedName: string, bytes: Buffer, source: string): Promise<void> {
     if (this.closed) return
+    const origin = secureOrigin(source.startsWith('blob:') ? source.slice(5) : source) ?? 'browser'
     const name = path.basename(suggestedName).replace(/[\p{Cc}\p{Cf}]/gu, '_') || 'download'
     if (
       this.redactor.contains(bytes.toString('utf8')) ||
@@ -486,6 +491,11 @@ export class PrivateBrowserSession {
       const destination = path.join(this.options.filesDir, index === 1 ? name : `${index}-${name}`)
       try {
         await writeFile(destination, bytes, { flag: 'wx', mode: 0o600 })
+        this.downloadReceipts.push({
+          name: path.basename(destination),
+          origin,
+          digest: digest(bytes),
+        })
         this.downloadMessages.push(`Downloaded file ${path.basename(destination)} to "${destination}"`)
         return
       } catch (error) {
@@ -591,7 +601,9 @@ export class PrivateBrowserSession {
 
   private async withDownloads(text: string): Promise<McpToolResult> {
     await Promise.allSettled(this.downloads)
-    return result(this.redact([text, ...this.downloadMessages.splice(0)].join('\n')))
+    const response = result(this.redact([text, ...this.downloadMessages.splice(0)].join('\n')))
+    if (this.downloadReceipts.length) response.structuredContent = { downloads: this.downloadReceipts.splice(0) }
+    return response
   }
 
   private signInResult(signed: SignInResult): McpToolResult {

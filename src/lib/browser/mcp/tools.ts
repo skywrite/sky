@@ -1,4 +1,4 @@
-import { rename, stat } from 'node:fs/promises'
+import { link, lstat, stat, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { jsonSchema, type Tool, tool } from 'ai'
 import { readSignInResult, signInFailed, signInProblem } from '../signIn/outcome.ts'
@@ -60,6 +60,7 @@ export interface BrowserToolsOptions {
   onSignInFailure?: (message: string) => void
   /** A task's own folder for downloads, when the driver puts them somewhere shared */
   downloads?: DownloadClaim
+  onDownloads?: (structured: unknown, claimed?: string[]) => Promise<void>
 }
 
 export interface DownloadClaim {
@@ -97,9 +98,12 @@ export async function claimDownloads(text: string, claim: DownloadClaim): Promis
   for (const match of text.matchAll(DOWNLOADED)) {
     const [line, name, where] = match
     const source = path.isAbsolute(where) ? where : path.resolve(claim.from, where)
+    if (path.dirname(path.resolve(source)) !== path.resolve(claim.from) || path.basename(source) !== name) continue
     const destination = await freeName(path.join(claim.to, path.basename(name)))
     try {
-      await rename(source, destination)
+      if (!(await lstat(source)).isFile()) continue
+      await link(source, destination)
+      await unlink(source)
     } catch {
       continue // already moved, or not there yet
     }
@@ -204,7 +208,9 @@ export function browserToolsFrom(
             }
           }
           remember(toolCallId, split.images)
-          if (options.downloads) split.output.text = (await claimDownloads(split.output.text, options.downloads)).text
+          const collected = options.downloads ? await claimDownloads(split.output.text, options.downloads) : undefined
+          if (collected) split.output.text = collected.text
+          await options.onDownloads?.(options.downloads ? undefined : result.structuredContent, collected?.moved)
           return split.output
         } catch (error) {
           if (definition.name === 'sign_in' && options.onSignInFailure) {

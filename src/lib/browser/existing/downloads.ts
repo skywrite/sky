@@ -3,7 +3,7 @@ import type { Page } from 'playwright'
 import type { PageProtocol } from './connection.ts'
 
 const MAX_BYTES = 100 * 1024 * 1024
-type SaveDownload = (name: string, bytes: Buffer) => Promise<void>
+type SaveDownload = (name: string, bytes: Buffer, source: string) => Promise<void>
 export interface DownloadResponse {
   requestId: string
   request: { url: string }
@@ -57,7 +57,7 @@ export async function captureDownloadResponse(
     name ||=
       path.basename(new URL(event.request.url).pathname) || (type === 'application/pdf' ? 'document.pdf' : 'download')
     if (type === 'application/pdf' && !path.extname(name)) name += '.pdf'
-    await save(name, Buffer.concat(chunks))
+    await save(name, Buffer.concat(chunks), event.request.url)
   } finally {
     if (stream) await protocol.send('IO.close', { handle: stream }).catch(() => {})
     await protocol.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' }).catch(() => {})
@@ -83,6 +83,7 @@ export async function captureInlineDownloads(
         if (typeof address !== 'string' || typeof name !== 'string' || name.length > 1000) return
         if (!address.startsWith('blob:') && !address.startsWith('data:')) return
         try {
+          const source = frame.url()
           const encoded = await frame.evaluate(
             async ({ address, max }) => {
               const response = await fetch(address)
@@ -96,7 +97,7 @@ export async function captureInlineDownloads(
             },
             { address, max: MAX_BYTES },
           )
-          await save(name || 'download', Buffer.from(encoded, 'base64'))
+          await save(name || 'download', Buffer.from(encoded, 'base64'), source)
         } catch {
           failed()
         }

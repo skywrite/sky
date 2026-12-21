@@ -20,7 +20,7 @@ function downloadName(actual: string, suggested: string): boolean {
 
 interface NativeDownloadOptions {
   directories: readonly string[]
-  save(name: string, bytes: Buffer): Promise<void>
+  save(name: string, bytes: Buffer, source: string): Promise<void>
   notice(message: string): void
   track(work: Promise<void>): Promise<void>
   timeoutMs?: number
@@ -58,7 +58,7 @@ export class NativeDownloads {
   }
 
   attach(protocol: PageProtocol): void {
-    const begin = (event: { guid: string; suggestedFilename: string }) => {
+    const begin = (event: { guid: string; suggestedFilename: string; url?: string }) => {
       if (this.closed || this.pending.has(event.guid)) return
       const name = path.basename(event.suggestedFilename)
       if (!name || name !== event.suggestedFilename) return
@@ -77,7 +77,7 @@ export class NativeDownloads {
               return
             }
             try {
-              await this.collect(name, bytes)
+              await this.collect(name, bytes, event.url ?? '')
             } catch {
               const locations = [...this.directories]
                 .map(([directory, state]) => `"${directory}"${state.error ? ` (${state.error})` : ''}`)
@@ -111,7 +111,7 @@ export class NativeDownloads {
     for (const done of this.pending.values()) done(null)
   }
 
-  private async collect(name: string, bytes: number): Promise<void> {
+  private async collect(name: string, bytes: number, source: string): Promise<void> {
     if (!this.directories.size || bytes <= 0 || bytes > MAX_BYTES) throw new Error('Download unavailable')
     // Chromium can emit completion just before the final filename appears on disk.
     for (let attempt = 0; attempt < 10 && !this.closed; attempt++) {
@@ -147,7 +147,7 @@ export class NativeDownloads {
             offset += read.bytesRead
           }
           if (!sameFile(candidate.info, await file.stat())) throw new Error('Download changed')
-          if (!this.closed) await this.options.save(candidate.name, body)
+          if (!this.closed) await this.options.save(candidate.name, body, source)
         } finally {
           await file.close()
         }
