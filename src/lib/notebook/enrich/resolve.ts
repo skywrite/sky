@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import * as stringSimilarity from 'string-similarity'
 import { DIR_DECISIONS, DIR_ORGS, DIR_PEOPLE, DIR_PEOPLE_OLD, DIR_PLACES, DIR_PROJECTS } from '#config'
+import { projectIdentity } from '#lib/notebook/projectFolders.ts'
 import {
   matchPlace,
   placeChoiceForRef,
@@ -9,7 +10,6 @@ import {
   type PlaceMatch,
   type PlaceMention,
 } from '#lib/places/catalog.ts'
-import { walkToArray } from '#shared/fs/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import type PersonDocument from '#shared/models/Person/mod.ts'
 import { altNames } from '#shared/models/Store/OrgStore/mod.ts'
@@ -104,11 +104,8 @@ export function candidatesFromProfiles(
 }
 
 /**
- * Enumerate entity candidates from file paths (relative to the notebook base).
- * Pure so conventions are testable; `buildEntityIndex` validates every ref
- * through MarkdownStore.canResolve afterwards, so a wrongly-derived candidate
- * is dropped rather than ever written. The notebook's index takes only its
- * projects from here; people and organizations come from their names.
+ * Derive candidates from notebook-relative paths for callers without a store.
+ * The live index uses the names on the profiles and project overviews.
  */
 export function candidatesFromPaths(relPaths: string[]): EntityCandidate[] {
   const byNorm = new Map<string, EntityCandidate>()
@@ -193,13 +190,17 @@ export async function buildEntityIndex(): Promise<EntityIndex> {
   ]
   const candidates = candidatesFromProfiles(profiles).filter((candidate) => canResolve(candidate.ref))
 
-  // Projects are named by their folders
-  const projectPaths = (await walkToArray(DIR_PROJECTS, { exts: ['.md'] })).map((entry) =>
-    path.join('projects', path.relative(DIR_PROJECTS, entry.path)),
-  )
-  for (const candidate of candidatesFromPaths(projectPaths)) {
-    if (canResolve(candidate.ref)) candidates.push(candidate)
+  // Keep archived names for disambiguation. A duplicate name cannot be verified as open.
+  const projects = new Map<string, EntityCandidate>()
+  for (const { doc, path: file } of store.projects.getAll().toArray()) {
+    const identity = projectIdentity(doc, path.relative(DIR_PROJECTS, file).split(path.sep)[0])
+    if (!identity || !canResolve(identity.ref)) continue
+    const norm = normalizeEntityName(doc.name)
+    const prior = projects.get(norm)
+    if (prior) prior.projectStatus = undefined
+    else projects.set(norm, { ...identity, kind: 'project', norm })
   }
+  candidates.push(...projects.values())
 
   const choices = placeChoices(store.places)
   for (const choice of choices)

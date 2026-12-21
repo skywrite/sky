@@ -4,6 +4,53 @@ import { mergeRel, proposeRel, subsetOf, textWindows, unionSubjects } from './au
 import { normalizeEntityName } from './resolve.ts'
 import { selectRel } from './select.ts'
 
+test('capture filters closed projects from mentions, conversation history and examples', async () => {
+  const projects = [
+    ['Atlas', 'completed'],
+    ['Atlas-Two', 'open'],
+    ['Birch', 'open'],
+    ['Maple', 'canceled'],
+    ['Amber', 'hold'],
+    ['Jade', 'whiteboard'],
+  ]
+  const old = ['projects/Atlas', 'projects/Maple', 'projects/Amber', 'projects/Jade', 'projects/Unknown']
+  const kept = ['projects/Birch', 'Jane Doe']
+  const rel = [...old, ...kept]
+  let offered: string[] = []
+  let examples: string[][] = []
+  const result = await proposeRel(
+    { body: 'Atlas, Birch and Jane Doe', to: 'pilot' },
+    { mediums: ['slack'] },
+    {
+      buildIndex: async () => ({
+        candidates: projects.map(([name, projectStatus]) => ({
+          ref: 'projects/' + name,
+          norm: normalizeEntityName(name),
+          kind: 'project' as const,
+          projectStatus,
+        })),
+        canResolve: () => true,
+      }),
+      fetchScores: async () => new Map(),
+      loadCorpus: async () => ({
+        records: [{ path: 'old.md', date: '2031-03-01', medium: 'slack', to: 'pilot', tags: [], rel, body: '' }],
+      }),
+      extract: async () => ({ subjects: { people: [], orgs: [], projects: ['Atlas', 'Birch'], places: [] } }),
+      select: async (req) => {
+        offered = req.candidates.map((c) => c.ref)
+        examples = req.exemplars.map((e) => e.rel)
+        return { rel: [...rel, 'projects/Atlas-Two'] }
+      },
+    },
+  )
+  assert({
+    given: 'a closed project, a similarly named open successor, and history containing ineligible refs',
+    should: 'avoid redirecting the mention, exclude ineligible refs on every route and leave the original links alone',
+    actual: [offered, examples, result.rel, rel],
+    expected: [kept, [kept], kept, [...old, ...kept]],
+  })
+})
+
 test('comprehensive rel reads past twelve windows and retains more than twelve subjects and two links', async () => {
   const refs = Array.from({ length: 20 }, (_, i) => `Atlas Partner ${String(i).padStart(2, '0')}`)
   const body = 'Opening context. '.repeat(6500) + refs.join('\n')

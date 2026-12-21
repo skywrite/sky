@@ -144,7 +144,7 @@ export interface AutoRelProposal {
 /**
  * Propose rel entries for a new capture: extract every subject the whole
  * text discusses (never its parties), resolve them against the entity graph
- * (projects of any status), then a selection pass reads the whole text and
+ * (only open projects can become new links), then a selection pass reads the whole text and
  * picks the refs its owner would look it up under — as many as it is really
  * about, with no count limit — guided by the conversation's own past choices
  * in the given mediums' archives. Digests link every substantive entity.
@@ -203,15 +203,25 @@ export async function proposeRel(
       services.loadCorpus(opts.mediums),
       services.owner?.() ?? new Set<string>(),
     ])
-    const records = corpus.records.filter((r) => r.date >= REL_SINCE)
+    // Resolve against the full index before checking status. Otherwise a closed project's
+    // exact name can fuzzy-match a different open project. Old links can also arrive via history.
+    const open = new Set(
+      index.candidates
+        .filter((c) => c.kind === 'project' && c.projectStatus === 'open')
+        .map((c) => c.ref.toLowerCase()),
+    )
+    const eligible = (ref: string) => !/^projects\//i.test(ref.trim()) || open.has(ref.trim().toLowerCase())
     const conversation = input.conversation ?? input.to
+    const records = corpus.records
+      .filter((r) => r.date >= REL_SINCE && r.to === conversation)
+      .map((r) => ({ ...r, rel: r.rel.filter(eligible) }))
     const relHistory = relHistoryFor(records, conversation)
     // Identity-less media (journals, chats) have `to` unset on records and
     // input alike, so the whole medium is one conversation: its most recent
     // rel'd files serve as the exemplars, and the per-conversation prior
     // stays empty.
     const exemplars = records
-      .filter((r) => r.to === conversation && r.rel.length > 0)
+      .filter((r) => r.rel.length > 0)
       .slice(-MAX_EXEMPLARS)
       .map((r) => ({ summary: r.summary ?? '(no summary)', rel: r.rel }))
 
@@ -245,7 +255,7 @@ export async function proposeRel(
     for (const name of owner) parties.add(name)
     // Keep competing subjects visible to the selector. Places-only limits what
     // we write, not what the entry can actually be about.
-    const subjectRefs = excludeParties(resolved.refs, parties)
+    const subjectRefs = excludeParties(resolved.refs, parties).filter(eligible)
 
     const usesOf = new Map(relHistory.map((h) => [normalizeEntityName(h.tag), h.count]))
     const candidates: RelCandidate[] = subjectRefs.map((ref) => {

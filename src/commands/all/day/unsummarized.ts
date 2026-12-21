@@ -1,10 +1,9 @@
-import { readdir } from 'node:fs/promises'
-import * as path from 'node:path'
 import colors from 'picocolors'
 import { Command, CommandResult } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription } from '#commands/mod.ts'
+import { notebookDays } from '#shared/nbfs/dayFiles.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
-import { configured, FILE_DAY, layoutByPattern } from '#shared/nbfs/layout/mod.ts'
+import { configured, layoutByPattern } from '#shared/nbfs/layout/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 type Result = { days: string[]; currentDay: string }
@@ -12,22 +11,6 @@ type Result = { days: string[]; currentDay: string }
 declare module '#commands/lib/core/CommandTypesRegistry.ts' {
   interface CommandTypesRegistry {
     'day:unsummarized': { params: Record<string, never>; result: Result }
-  }
-}
-
-/** Stop at day directories instead of descending into their chats, meetings, and attachments. */
-async function* dayFiles(dir: string, depth: number): AsyncGenerator<string> {
-  let entries
-  try {
-    entries = await readdir(dir, { withFileTypes: true })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw error
-  }
-  for (const entry of entries) {
-    const file = path.join(dir, entry.name)
-    if (depth === 0 && entry.isFile() && entry.name === FILE_DAY) yield file
-    else if (depth > 0 && entry.isDirectory()) yield* dayFiles(file, depth - 1)
   }
 }
 
@@ -51,13 +34,8 @@ export default class DayUnsummarizedTask extends Command {
       currentDay = context.systemNow.plainDateTime.plainDate
     }
     const layout = layoutByPattern(config.NBFS_LAYOUT) ?? configured
-    const depth = layout.dayFile(currentDay).split(path.sep).length - 1
     const missing = new Set<string>()
-    for await (const file of dayFiles(config.DIR_TIME, depth)) {
-      // Parse relative to a synthetic time root, even when DIR_TIME has a custom name.
-      const relative = path.join('time', path.relative(config.DIR_TIME, file))
-      if (layout.parseTimePath(relative)?.kind !== 'day') continue
-      const date = layout.parseDateFromDayPath(relative)
+    for await (const { file, date } of notebookDays(config.DIR_TIME, layout)) {
       if (PlainDate.compare(date, currentDay) < 0 && !(await hasDaySummary(file))) missing.add(date.ymd)
     }
     const days = [...missing].sort()
