@@ -1612,6 +1612,17 @@ test(
       await page.locator('.sky-decision-settled').waitFor()
       const text = await page.locator('.sky-decision').innerText()
       await shot('guided-complete')
+      await click('Review outcome')
+      await page.getByLabel('What actually happened?').fill('The handoff took a week.')
+      await page.getByLabel('Which assumptions held up?', { exact: false }).fill('July was possible.')
+      await click('Save review')
+      await page.getByText('The handoff took a week.', { exact: true }).waitFor()
+      await click('Add a follow-up')
+      await click('Cancel')
+      await page.getByText('The handoff took a week.', { exact: true }).scrollIntoViewIfNeeded()
+      await shot('guided-reviewed')
+      await page.reload()
+      await page.getByText('The handoff took a week.', { exact: true }).waitFor()
       assert({
         given: 'a resumed decision with an independent forecast and a different provisional answer',
         should: 'hold back the forecast, keep the record and fit a phone',

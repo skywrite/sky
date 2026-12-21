@@ -1,0 +1,31 @@
+.sky-outcome {
+  margin-top: 20px;
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 14px;
+}
+.sky-outcome label,
+.sky-outcome form > div {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  font-weight: 560;
+}
+.sky-outcome p {
+  font-weight: 400;
+}
+.sky-outcome :is(input, textarea) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 10px;
+  padding: 11px;
+}
+.sky-outcome input {
+  max-width: 220px;
+}

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
 import type { DecisionFacts } from '#lib/decisionWizard/guidance.ts'
+import { SAMPLE_TODAY } from '#lib/decisionWizard/testHelpers.ts'
 import { assert, test } from '#test'
 import { futureFixture } from './testHelpers.ts'
 
@@ -128,6 +129,35 @@ test('A guided decision keeps the person’s independent estimates and only sett
         record.includes('## Independent assessment'),
       ],
       expected: [409, 409, 3, 'No openings until December.', '2030-06-18 07:45', true, true, true, true],
+    })
+
+    const endpoint = `/decision/${saved.name}/outcome`
+    const review = {
+      revision: decision.revision,
+      date: SAMPLE_TODAY,
+      actual: 'Launch went ahead.',
+      learned: 'The schedule held.',
+      lesson: 'Ask earlier.',
+    }
+    const added = await f.post(endpoint, review)
+    if (!added.ok) throw new Error(await added.text())
+    const twice = await f.post(endpoint, review)
+    const latest = await f.store.decision(saved.name)
+    const more = await f.post(endpoint, { ...review, revision: latest.decision.revision, actual: 'Sales increased.' })
+    const reviewed = await readFile(path.join(f.root, decision.file), 'utf8')
+    assert({
+      given: 'two outcomes and a repeated stale request',
+      should: 'append both dated reviews under one heading, preserving the original decision',
+      actual: [
+        added.status,
+        twice.status,
+        more.status,
+        reviewed.match(/^## Outcome$/gm)?.length,
+        reviewed.match(/Launch went ahead\./g)?.length,
+        reviewed.includes('Sales increased.'),
+        reviewed.includes('75%'),
+      ],
+      expected: [200, 409, 200, 1, 1, true, true],
     })
   } finally {
     await f.dispose()

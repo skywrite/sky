@@ -26,7 +26,7 @@ export interface FutureDecisionTie {
 /** A decision as the Decisions list shows it */
 export interface FutureDecision extends FutureDecisionTie {
   state: 'open' | 'inForce' | 'decided'
-  /** A direct save must still be for the open record the person saw. */
+  /** A direct save or outcome review must still be for the record the person saw. */
   revision?: string
   /** The day an open decision should be made by, when it has one */
   target: string | null
@@ -52,6 +52,7 @@ export interface FutureDecisionDetail extends FutureDecision {
   firstStep: string | null
   /** The day that first step was done, YYYY-MM-DD; null until then */
   actioned: string | null
+  minutesToAction?: number
 }
 
 /**

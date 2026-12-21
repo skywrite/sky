@@ -5,6 +5,7 @@ import { hold } from '../../activity.ts'
 import type { DecisionReview } from './decisionReview.ts'
 import { visibleRun } from './guidance.ts'
 import { recordDecision } from './recordDecision.ts'
+import { recordOutcome } from './recordOutcome.ts'
 import type { FutureStore } from './store.ts'
 import { FutureError } from './types.ts'
 import type { DecisionWizard } from './wizard.ts'
@@ -82,6 +83,9 @@ export function createFutureRoutes({ store, wizard, review }: FutureRoutesOption
   })
   app.post('/decision/:name/decide', async (c) =>
     c.json(await recordDecision(store, wizard, c.req.param('name'), await c.req.json())),
+  )
+  app.post('/decision/:name/outcome', async (c) =>
+    c.json(await recordOutcome(store, c.req.param('name'), await c.req.json())),
   )
 
   // The decision wizard: a run thinks in the background, and the page reads it to see where it stands.

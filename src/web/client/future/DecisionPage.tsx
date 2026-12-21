@@ -6,6 +6,7 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { niceDate } from './dates.ts'
 import { FutureLink } from './FutureLink.tsx'
 import type { DecisionActions } from './FutureMain.tsx'
+import { OutcomeReview } from './OutcomeReview.tsx'
 import { decisionHref, wizardHref } from './routes.ts'
 import { weighingSummary } from './tally.ts'
 import { TieLink } from './TieLink.tsx'
@@ -35,7 +36,7 @@ export function DecisionPage({
   /** The tab names the decision that is open */
   onTitle: (title: string) => void
 }) {
-  const { view, missing } = useDecision(name, latest?.revision ?? latest?.state)
+  const { view, missing, refresh } = useDecision(name, latest?.revision ?? latest?.state)
   const title = view?.decision.title
   useEffect(() => {
     onTitle(title ?? 'Decision')
@@ -77,7 +78,11 @@ export function DecisionPage({
     decision.state === 'open'
       ? undefined
       : decision.sections.find((section) => section.heading.toLowerCase() === 'decision')
-  const rest = decision.sections.filter((section) => section !== call)
+  const outcome =
+    decision.state === 'open'
+      ? undefined
+      : decision.sections.find((section) => section.heading.toLowerCase() === 'outcome')
+  const rest = decision.sections.filter((section) => section !== call && section !== outcome)
   const since = decision.since ? niceDate(decision.since, today) : null
   const stands =
     decision.state === 'open'
@@ -159,6 +164,14 @@ export function DecisionPage({
             {call ? 'What you decided' : decision.state === 'inForce' ? 'Still in force' : 'This one is settled.'}
           </h2>
           {call && <RenderedHtml className="sky-future-document" html={call.html} />}
+          <OutcomeReview
+            key={name}
+            decision={decision}
+            today={today}
+            weighing={weighing}
+            outcome={outcome}
+            refresh={refresh}
+          />
           {decision.state === 'inForce' ? (
             <p>Sky keeps this in view in every chat and says so when a plan cuts against it.</p>
           ) : (

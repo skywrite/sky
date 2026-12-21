@@ -197,6 +197,14 @@ Suggestions live in local state until the person confirms or edits one.
 Confirmation checks the quote against the source again and the decision against the version reviewed.
 Still deciding suppresses suggestions based on the same or earlier days.
 
+## Reviewing outcomes
+
+The recorded expectation and earlier estimates remain available when reviewing the outcome.
+A review appends a dated entry to the decision's Outcome section.
+The handler checks the revision of the record the person reviewed before writing.
+Elapsed time to action comes from the decision and first-step completion timestamps.
+Adding an outcome never counts as taking that action.
+
 ## Notes
 
 - 2026-11-23: on a small made-up notebook, the plan for an open decision took 650 s and for a made one 356 s;
@@ -205,6 +213,5 @@ Still deciding suppresses suggestions based on the same or earlier days.
 
 ## Not here yet
 
-- Looking back: the to-do only asks; nothing walks the person through what they expected against what happened.
 - Ending or retiring a decision in force from its page: no command ends one yet.
 - Decisions that wait on each other.

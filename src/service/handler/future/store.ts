@@ -342,7 +342,7 @@ export class FutureStore {
       today: today.ymd,
       decision: {
         ...mine.tie,
-        revision: mine.revision,
+        revision: mine.revision ?? decisionRevision(found.doc),
         state: mine.state === 'pending' ? 'open' : mine.state,
         target: mine.target,
         goals: active
@@ -355,6 +355,15 @@ export class FutureStore {
           .map((other) => ({ ...other.tie, state: other.state === 'pending' ? ('open' as const) : other.state })),
         firstStep: found.doc.firstStep ?? null,
         actioned: found.doc.actioned?.plainDateTime.plainDate.ymd ?? null,
+        ...(found.doc.actioned &&
+        found.doc.decided &&
+        found.doc.actioned.epochMilliseconds >= found.doc.decided.epochMilliseconds
+          ? {
+              minutesToAction: Math.floor(
+                (found.doc.actioned.epochMilliseconds - found.doc.decided.epochMilliseconds) / 60000,
+              ),
+            }
+          : {}),
       },
     }
   }
