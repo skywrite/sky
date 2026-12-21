@@ -18,7 +18,9 @@ export default class AgentHeartbeat extends Command {
   async run({ context }: CommandArgs): Promise<CommandResult<HeartbeatResult>> {
     try {
       const now = context.systemNow.toUTC().normalize().plainDateTime.toString()
-      const result = await runHeartbeat(context.config, now, context.automation)
+      const { maintainGuest } = await import('#lib/agents/maintenance/runtime.ts')
+      const result =
+        (await maintainGuest(context.automation?.name)) ?? (await runHeartbeat(context.config, now, context.automation))
       context.output.log(result.message)
       return CommandResult.success(result, result.message)
     } catch (error) {

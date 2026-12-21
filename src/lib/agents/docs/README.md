@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Agent setup
@@ -176,6 +176,30 @@ It cannot grant the go-ahead for a proposal or replace a draft awaiting approval
 Before accepting a proposal the agent rechecks its identity, role, Heartbeat charter, sources and assignments.
 Saving the decision before creating the project lets a later run finish an interrupted handoff without
 creating a second project or restoring a revoked grant.
+
+### Recovering from a failed app update
+
+Inside a managed VM, `sky agent:maintenance --enable` allows an active Heartbeat to investigate failed app updates.
+Use `sky agent:maintenance` to inspect the latest result and `--disable` to revoke the permission.
+This duty requires automatic updates between assignments with notebook migrations off.
+Only an actual updater failure for the current CI-approved target can start it.
+A shared document, chat message or ordinary Heartbeat proposal cannot trigger a repair.
+
+The guest’s Reasoning model reads the failure and commissions a read-only investigation from its terminal agent.
+It can then delegate a reversible user-level prerequisite repair or ask the owner for a decision.
+The terminal runs with the guest user’s shell access.
+The VM provides isolation from the host. The inspection and repair limits are instructions to the terminal agent.
+Heartbeat grants no extra privileges, notebook access or authority to approve changes to Sky.
+
+The guest records each mission in its local upgrade state before launching it.
+If a mission is interrupted or needs a decision, inspect the evidence before answering with
+`sky agent:maintenance --target <full-commit> --reply "your decision"`.
+An answer allows a fresh investigation of that target under the same permission and update policy.
+It cannot release a rollback hold.
+
+After a verified repair, Heartbeat requests a retry and exits so the regular updater can wait for idle time,
+recheck the release, apply it and restart the service.
+A later Heartbeat checks the running service, installed revision, runtime and health endpoint before reporting success.
 
 ### How an agent chooses its next assignment
 

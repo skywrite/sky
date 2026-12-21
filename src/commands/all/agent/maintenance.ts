@@ -1,0 +1,59 @@
+import {
+  Command,
+  CommandResult,
+  Flag,
+  type CommandArgs,
+  type CommandDescription,
+  type InferParams,
+} from '#commands/mod.ts'
+import { grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
+import { terminalGuest } from '#lib/agents/terminal/mod.ts'
+import { currentInstallation } from '#lib/upgrade/current.ts'
+
+const params = {
+  enable: Flag.bool(
+    'Let Heartbeat investigate failed app updates and repair user-level tools in this VM using the terminal agent.',
+    { default: false },
+  ),
+  disable: Flag.bool('Revoke the guest’s self-maintenance permission.', { default: false }),
+  target: Flag.string('Full commit of the failed update awaiting your answer.', { optional: true }),
+  reply: Flag.string('Answer the agent’s question and allow a fresh investigation of this update.', { optional: true }),
+}
+export default class AgentMaintenance extends Command {
+  static override description: CommandDescription = {
+    name: 'agent:maintenance',
+    description: 'Review or authorize this guest’s operational maintenance duty.',
+    params,
+  }
+  async run({ context, args }: CommandArgs<InferParams<typeof params>>): Promise<CommandResult> {
+    if (!terminalGuest()) return CommandResult.fail('Maintenance is available only inside a managed Sky agent VM.')
+    const replying = args.reply !== undefined || args.target !== undefined
+    if ((args.enable && args.disable) || (replying && (args.enable || args.disable)))
+      return CommandResult.fail('Choose --enable, --disable or --target with --reply.')
+    const install = currentInstallation()
+    if (args.enable || args.disable || replying) {
+      if (context.automation) return CommandResult.fail('An automation cannot change its own maintenance permission.')
+      if (replying) {
+        if (!args.target || !args.reply) return CommandResult.fail('Supply both --target and --reply.')
+        try {
+          await replyToDuty(install, args.target, args.reply)
+        } catch (error) {
+          return CommandResult.fail(error instanceof Error ? error.message : 'Could not save your reply.')
+        }
+      } else await setDuty(install, args.enable)
+    }
+    const latest = await readDuty(install)
+    const access = await grant(install)
+    context.output.log('Update maintenance is ' + (access ? 'enabled.' : 'disabled.'))
+    if (latest) {
+      context.output.log(`${latest.target} · ${latest.phase} · ${latest.summary}`)
+      if (latest.phase === 'owner' && access)
+        context.output.log(
+          latest.reply?.access === access
+            ? 'Reply saved for the next eligible Heartbeat.'
+            : `Answer with sky agent:maintenance --target ${latest.target} --reply "your decision".`,
+        )
+    }
+    return CommandResult.success()
+  }
+}
