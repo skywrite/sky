@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import type { GmailAddress } from './gmail.ts'
 
-// RFC 5322 / MIME message builder for Gmail: a single text/html part.
+// RFC 5322 / MIME message builder for Gmail. A reviewed export reply can include one checked PDF.
 // HTML (not text/plain) so Gmail opens the draft in its normal rich compose,
 // where paragraphs flow — a text/plain draft opens in plain-text mode, which
 // hard-wraps lines at ~76 columns on send.
@@ -18,6 +18,7 @@ export interface MimeMessageInput {
   references?: string
   /** HTML body (see emailHtml.ts); any line-ending style, normalized to CRLF. */
   html: string
+  pdf?: { filename: string; data: Uint8Array }
 }
 
 const CRLF = '\r\n'
@@ -47,6 +48,30 @@ export function buildMimeMessage(input: MimeMessageInput): string {
   headers.push('MIME-Version: 1.0', 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64')
 
   const body = Buffer.from(input.html.replace(/\r\n?|\n/g, CRLF), 'utf-8').toString('base64')
+  if (input.pdf) {
+    const { filename, data } = input.pdf
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\.pdf$/i.test(filename) || !data.byteLength || data.byteLength > 9_000_000)
+      throw new Error('Invalid PDF attachment.')
+    const boundary = 'sky-' + crypto.randomUUID()
+    const part = headers.splice(-2)
+    return [
+      ...headers,
+      'Content-Type: multipart/mixed; boundary="' + boundary + '"',
+      '',
+      '--' + boundary,
+      ...part,
+      '',
+      ...chunk(body, BASE64_LINE),
+      '--' + boundary,
+      'Content-Type: application/pdf',
+      'Content-Disposition: attachment; filename="' + filename + '"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      ...chunk(Buffer.from(data).toString('base64'), BASE64_LINE),
+      '--' + boundary + '--',
+      '',
+    ].join(CRLF)
+  }
   return [...headers, '', ...chunk(body, BASE64_LINE)].join(CRLF) + CRLF
 }
 

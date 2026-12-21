@@ -99,7 +99,7 @@ export async function reviewEmail(
   }
 }
 
-async function verifiedMailbox(host: MessageHost, purpose: 'send' | 'draft', account: string) {
+export async function verifiedMailbox(host: MessageHost, purpose: 'send' | 'draft', account: string) {
   const client = await mailboxClient(host, purpose, account)
   try {
     if (!(await matchesGmailAccount(client))) throw new Error('Wrong account')
