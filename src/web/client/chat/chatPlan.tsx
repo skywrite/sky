@@ -171,11 +171,13 @@ export function ChatPlanPanel({
                   loading={pending}
                   onClick={() => void act('continue', plan.attention!.id)}
                 >
-                  {plan.attention.native
-                    ? 'Waiting for sign-in…'
-                    : plan.attention.kind === 'browser'
-                      ? 'I’ve finished — continue'
-                      : 'I’m ready — continue'}
+                  {plan.attention.kind === 'computer'
+                    ? 'Waiting on this Mac…'
+                    : plan.attention.native
+                      ? 'Waiting for sign-in…'
+                      : plan.attention.kind === 'browser'
+                        ? 'I’ve finished — continue'
+                        : 'I’m ready — continue'}
                 </Button>
               </>
             )}

@@ -20,6 +20,8 @@ export interface ChatPlanArtifact {
 }
 
 export interface ChatPlan {
+  /** Opaque host identity shared across revisions, never supplied by the model. */
+  planId?: string
   version: 1
   revision: number
   title: string
@@ -31,7 +33,7 @@ export interface ChatPlan {
   finalCheck: string
   /** Conversation position, so deleting later turns cannot preserve their claims. */
   at: number
-  attention: { id: string; kind: 'browser' | 'question'; message: string; native?: boolean } | null
+  attention: { id: string; kind: 'browser' | 'question' | 'computer'; message: string; native?: boolean } | null
 }
 
 export interface QueuedChatInstruction {

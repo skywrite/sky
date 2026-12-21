@@ -1,6 +1,7 @@
 import { tool } from 'ai'
 import { z } from 'zod'
 import { PrivateBrowserRun } from '#lib/browser/signIn/run.ts'
+import { artifactSchema, type TaskResult } from '#lib/computerUse/result.ts'
 import type { ChatPlan, ChatPlanItem, QueuedChatInstruction } from '#universal/ai/chatPlan.ts'
 import type { ToolRun } from './mod.ts'
 
@@ -28,10 +29,16 @@ const updateSchema = z.object({
 })
 const storedSchema = updateSchema.extend({
   version: z.literal(1),
+  planId: z.uuid().optional(),
   status: z.enum(['draft', 'working', 'needs-you', 'paused', 'complete']),
   at: z.number().int().min(0),
   attention: z
-    .object({ id: text, kind: z.enum(['browser', 'question']), message: text, native: z.boolean().optional() })
+    .object({
+      id: text,
+      kind: z.enum(['browser', 'question', 'computer']),
+      message: text,
+      native: z.boolean().optional(),
+    })
     .nullable(),
 })
 const queueSchema = z
@@ -57,18 +64,47 @@ export function restoreInstructions(value: unknown): QueuedChatInstruction[] {
   return queueSchema.safeParse(value).data ?? []
 }
 
+function nativeReceipt(tool: string, output: unknown) {
+  const result = output as TaskResult & { url?: string; draftId?: string }
+  if (result?.success !== true || !Array.isArray(result.verified)) return false
+  return result.verified.some((item) => {
+    if (!item || typeof item.source !== 'string' || !item.source) return false
+    if (tool === 'prepare_export_reply') return item.check === 'draft' && item.source === result.url && !!result.draftId
+    if (item.check !== 'export') return ['window', 'control', 'preview', 'selection'].includes(item.check)
+    const file = artifactSchema.safeParse(item.artifact).data
+    return file?.kind === 'pdf' && Array.isArray(result.files) && result.files.includes(file.path)
+  })
+}
+
 function succeeded(run: ToolRun): boolean {
   const output = run.output as Record<string, unknown> | undefined
+  if (['computer_task', 'prepare_export_reply', 'browser_task'].includes(run.tool) && output?.outcome !== 'completed')
+    return false
+  if (['computer_task', 'prepare_export_reply'].includes(run.tool) && !nativeReceipt(run.tool, output)) return false
   return (
     run.status === 'success' &&
     !run.error &&
     output?.success !== false &&
+    !(Array.isArray(output?.unresolved) && output.unresolved.length) &&
     !output?.stopped &&
     !output?.cutShort &&
     !['blocked', 'failed', 'stopped', 'partial', 'out_of_steps'].includes(String(output?.outcome))
   )
 }
 
+function artifactLocations(run: ToolRun): unknown {
+  const result = run.output as
+    | { files?: string[]; verified?: { artifact?: { path: string } }[]; url?: string }
+    | undefined
+  if (run.tool === 'computer_task' || (run.tool === 'browser_task' && Array.isArray(result?.verified)))
+    return (
+      result?.verified?.flatMap((v) =>
+        v?.artifact && result.files?.includes(v.artifact.path) ? [v.artifact.path] : [],
+      ) ?? []
+    )
+  if (run.tool === 'prepare_export_reply') return result?.url
+  return run.output
+}
 function containsLocation(value: unknown, location: string): boolean {
   if (typeof value === 'string') return value === location || value.split(/\s+/).includes(location)
   if (Array.isArray(value)) return value.some((entry) => containsLocation(entry, location))
@@ -95,6 +131,7 @@ export class ChatPlanController {
   plan: ChatPlan | null
   queue: QueuedChatInstruction[]
   delivered: string[]
+  private computer?: AbortController
   private waiting?: { id: string; resolve: (continued: boolean) => void }
 
   constructor(
@@ -148,7 +185,7 @@ export class ChatPlanController {
     }
     for (const artifact of input.artifacts) {
       const run = runs.get(artifact.evidence)
-      if (!run || !succeeded(run) || !containsLocation(run.output, artifact.location)) {
+      if (!run || !succeeded(run) || !containsLocation(artifactLocations(run), artifact.location)) {
         throw new Error(`“${artifact.label}” must cite its exact location in a successful tool result.`)
       }
       if (!artifact.location.startsWith('/') && !/^https:\/\//i.test(artifact.location)) {
@@ -168,13 +205,18 @@ export class ChatPlanController {
     if (input.status === 'draft' && input.steps.some((step) => step.status !== 'pending')) {
       throw new Error('A draft plan has pending steps; it does not claim execution.')
     }
-    this.plan = { ...input, version: 1, revision: input.revision + 1, at: this.host.at(), attention: null }
+    const planId =
+      this.plan?.status === 'complete' && input.status !== 'complete'
+        ? crypto.randomUUID()
+        : (this.plan?.planId ?? crypto.randomUUID())
+    this.plan = { ...input, planId, version: 1, revision: input.revision + 1, at: this.host.at(), attention: null }
     if (input.status === 'complete' || input.status === 'draft') await this.browserRun.close()
     await this.host.changed()
     return this.plan
   }
 
   async pause(note = 'Paused. Resume to check the last action and continue.'): Promise<void> {
+    this.computer?.abort()
     this.waiting?.resolve(false)
     this.waiting = undefined
     await this.browserRun.close()
@@ -298,9 +340,68 @@ export class ChatPlanController {
     this.waiting.resolve(true)
   }
 
+  verifiedOutput(tool: string, callId: string) {
+    const runs = this.host.runs()
+    const matches = runs.filter((r) => r.callId === callId)
+    const run = matches[0]
+    if (matches.length !== 1 || !run || run.tool !== tool || !succeeded(run)) return
+    const owner = (run.output as { planId?: string })?.planId
+    if (owner !== this.plan?.planId) return
+    // A correction keeps old links available for review but invalidates the old attachment.
+    const documents = (r: ToolRun) => {
+      const task = r.output as TaskResult | undefined
+      if (task?.planId !== owner || !Array.isArray(task?.verified)) return []
+      return task.verified.flatMap((item) => (item?.artifact?.document ? [item.artifact.document] : []))
+    }
+    const previous = documents(run)
+    for (const newer of runs.slice(runs.indexOf(run) + 1)) {
+      if (!['computer_task', 'browser_task'].includes(newer.tool) || !succeeded(newer)) continue
+      if (documents(newer).some((doc) => previous.some((old) => old.id === doc.id && old.revision !== doc.revision)))
+        return
+    }
+    return run.output
+  }
+
+  async nativeComputer<T>(
+    run: (signal: AbortSignal) => Promise<T>,
+    tracked: boolean,
+    signal?: AbortSignal,
+    delegated = false,
+  ): Promise<T> {
+    if (this.computer || this.plan?.attention) throw new Error('Finish the current local review first.')
+    const controller = new AbortController()
+    this.computer = controller
+    const active = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    try {
+      const start = () => {
+        active.throwIfAborted()
+        return run(active)
+      }
+      return await (tracked && !delegated ? this.computerReview(start) : start())
+    } finally {
+      this.computer = undefined
+    }
+  }
+
+  computerReview<T>(run: () => Promise<T>) {
+    return this.nativeAttention(
+      'computer',
+      'Review the task on the Mac running Sky. Select a window or confirm the exact action there. Cancel there to decline.',
+      run,
+    )
+  }
+
   async nativeSignIn<T>(run: () => Promise<T>): Promise<T> {
-    if (!this.plan || this.plan.status === 'paused') throw new Error('The browser task is paused.')
-    if (this.plan.attention) throw new Error('Finish the current browser handoff first.')
+    return this.nativeAttention(
+      'browser',
+      'Sky is signing in with 1Password. If prompted, choose Allow this run in the “Sky · 1Password for this run” dialog on the Mac running Sky. Unlock or approve 1Password there if it asks. Matching logins are then used automatically across this run.',
+      run,
+    )
+  }
+
+  private async nativeAttention<T>(kind: 'browser' | 'computer', message: string, run: () => Promise<T>) {
+    if (!this.plan || this.plan.status === 'paused') throw new Error('The task is paused.')
+    if (this.plan.attention) throw new Error('Finish the current handoff first.')
     const id = crypto.randomUUID()
     this.plan = {
       ...this.plan,
@@ -308,10 +409,9 @@ export class ChatPlanController {
       revision: this.plan.revision + 1,
       attention: {
         id,
-        kind: 'browser',
+        kind,
         native: true,
-        message:
-          'Sky is signing in with 1Password. If prompted, choose Allow this run in the “Sky · 1Password for this run” dialog on the Mac running Sky. Unlock or approve 1Password there if it asks. Matching logins are then used automatically across this run.',
+        message,
       },
     }
     await this.host.changed()
@@ -373,7 +473,7 @@ export class ChatPlanController {
           callId: run.callId,
           tool: run.tool,
           summary: run.summary ?? run.subject,
-          locations: locations(run.output),
+          locations: locations(artifactLocations(run)),
         })),
     }
   }
