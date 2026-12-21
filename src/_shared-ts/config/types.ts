@@ -128,6 +128,10 @@ export interface SkyConfig {
     contextPreflight?: boolean
     /** `sky browser:task`: TypeSafe's Jev picks each move in the browser (the default); false hands the browser to the reasoning model. */
     jevBrowser?: boolean
+    /** Supervised local Mac operations, independently disabled by default. */
+    computerUse?: Partial<
+      Record<'inspect' | 'operator' | 'background' | 'visual' | 'foreground' | 'procedures' | 'drafts', boolean>
+    >
   }
   ai: {
     models: {

@@ -326,6 +326,7 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (typeof parsed.experimental?.outbox === 'boolean') {
       config.experimental.outbox = parsed.experimental.outbox
     }
+    if (parsed.experimental?.computerUse) config.experimental.computerUse = parsed.experimental.computerUse
     if (typeof parsed.experimental?.jevBrowser === 'boolean') {
       config.experimental.jevBrowser = parsed.experimental.jevBrowser
     }
