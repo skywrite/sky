@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Open work
@@ -9,6 +9,8 @@ One file per item: what is wrong or missing, the shape of the fix, and what it t
 Written when the item is named, not when it is built.
 When an item ships, its file goes, and the subsystem's own docs carry the story from there.
 
+- [Browser tasks for account creation and checkout](../todos/browser-signup-and-checkout.md) — create and verify
+  accounts, review purchases and recover interrupted submissions without repeating them.
 - [Updating Sky without Git](automatic-updates.md) — distribute signed builds with enough source history to review
   migrations for a notebook that skipped releases.
 - [Roles and agents](roles-and-agents.md) — isolated SmolVM agents, host model sharing, shared collections, and direct
