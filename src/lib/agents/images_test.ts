@@ -103,6 +103,7 @@ esac
       timeout: 10_000,
     })
     const calls = (await readFile(join(home, 'creates'), 'utf8')).trim().split('\n')
+    const pin = (await readFile(new URL('../../../.bun-version', import.meta.url), 'utf8')).trim()
     assert({
       given: 'an interrupted build, a warmup, two concurrent requests and later reuse',
       should: 'publish complete artifacts only, with no mounts, ports, workspace or agent data in either builder',
@@ -110,12 +111,14 @@ esac
         JSON.parse(stdout),
         calls.map((args) => args.includes('--image ubuntu:24.04')),
         calls[2]?.includes('--from ') && calls[2].includes('sky.smolmachine'),
+        calls[2]?.includes(`-bun-${pin}/sky.smolmachine`),
         calls.every((args) => args.includes('--block-private') && args.includes('--no-workspace')),
         calls.some((args) => /--volume|--port|--ssh-agent|atlas|studio/.test(args)),
       ],
       expected: [
         ['interrupted', 'software', 'software', 'chromium', 'chromium', 'software', 'chromium'],
         [true, true, false],
+        true,
         true,
         true,
         false,

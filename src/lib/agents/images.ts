@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import { missing } from '#lib/jobs/files.ts'
@@ -26,11 +26,14 @@ async function prepared(target: string) {
   }
 }
 
-// A guest keeps its own updatable Git checkout. Bump the recipe when a bootstrap change
-// requires a new base. The browser archive must come from the very same Linux image.
+// Older packs can predate the in-guest Bun updater. Keep the browser archive paired
+// with its base and never start a new agent on a pack made for a previous pin.
 async function prepare(local: string, part: Part, wait: boolean) {
   const parent = path.join(local, 'agent-images')
-  const dir = path.join(parent, 'ubuntu-24.04-v1-' + process.arch + '-' + uid)
+  const pin = (await readFile(new URL('../../../.bun-version', import.meta.url), 'utf8')).trim()
+  if (!/^\d+\.\d+\.\d+$/.test(pin))
+    throw new Error('Check the Bun version in the Sky checkout before preparing an agent.')
+  const dir = path.join(parent, `ubuntu-24.04-v1-${process.arch}-${uid}-bun-${pin}`)
   for (const folder of [parent, dir]) {
     await mkdir(folder, { recursive: true, mode: 0o700 })
     await checkFolder(folder)
