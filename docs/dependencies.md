@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 # Dependencies
@@ -17,7 +17,7 @@ Setup instructions are in [INSTALL.md](INSTALL.md).
 | Requirement | Why | Check |
 |---|---|---|
 | macOS or Linux | Desktop integrations on macOS, [headless operation](INSTALL.md#headless-linux) on Linux | `uname` → `Darwin` or `Linux` |
-| [Bun](https://bun.sh) 1.4.4 | Runtime, package manager, test runner | `bun --version` |
+| [Bun](https://bun.sh) 1.5.0 | Runtime, package manager, test runner | `bun --version` |
 | git | Cloning and updating the repo. On macOS it arrives with Apple's Command Line Tools; [INSTALL.md step 2](INSTALL.md#2-install-git) walks through the install dialog | `xcode-select -p` on macOS, then `git --version` |
 
 AI features such as journaling questions, `ai:chat` and summaries need a provider key.

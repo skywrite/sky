@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 # Installing Sky
@@ -34,7 +34,7 @@ If you already have the source, use that checkout in place of the clone.
 ```bash
 sudo apt-get update
 sudo apt-get install -y curl git unzip
-curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"
 export PATH="$HOME/.bun/bin:$HOME/sky-app/bin:$PATH"
 if [ ! -d ~/sky-app ]; then git clone https://github.com/skywrite/sky.git ~/sky-app; fi
 cd ~/sky-app
@@ -93,7 +93,7 @@ never had them, which is the one slow part.
 | Requirement | Why | Check |
 |---|---|---|
 | macOS | Desktop integrations and launchd | `uname` → `Darwin` |
-| [Bun](https://bun.sh) 1.4.4 (pinned) | Runtime, package manager, test runner | `bun --version` → `1.4.4` |
+| [Bun](https://bun.sh) 1.5.0 (pinned) | Runtime, package manager, test runner | `bun --version` → `1.5.0` |
 | git | Cloning and updating the repo | step 2 — on a fresh Mac, do not run `git` blind |
 | API keys for AI features | Chat, drafting, journal questions, and summaries | see steps 6 and 9 |
 
@@ -106,16 +106,16 @@ unlocks and what happens without it.
 
 ## 1. Install Bun
 
-Sky's exact tested/default Bun version is **1.4.4**.
+Sky's exact tested/default Bun version is **1.5.0**.
 The root [`.bun-version`](../.bun-version) pins the runtime, and the root
-[`package.json`](../package.json) mirrors it with `"packageManager": "bun@1.4.4"`.
+[`package.json`](../package.json) mirrors it with `"packageManager": "bun@1.5.0"`.
 CI reads `.bun-version`; local installs should use the same version.
 These declarations do not switch the installed runtime: Sky's launchers use `bun` on `PATH`.
 Version bumps must keep both declarations and these install instructions in sync, after comparing startup performance
 against the current pin.
 
 ```bash
-curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+curl -fsSL https://bun.sh/install | bash -s "bun-v1.5.0"
 ```
 
 Restart your shell, then verify:
@@ -124,7 +124,7 @@ Restart your shell, then verify:
 bun --version
 ```
 
-**Must print** `1.4.4`, matching the repository pin.
+**Must print** `1.5.0`, matching the repository pin.
 Sky's date layer uses the standard `Temporal` API, which Bun ships enabled from 1.4.
 If `bun: command not found`, add `~/.bun/bin` to your `PATH` and re-check.
 
