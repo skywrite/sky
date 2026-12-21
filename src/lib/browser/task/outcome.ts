@@ -1,11 +1,12 @@
 import { type StopCondition, tool, type ToolSet } from 'ai'
 import { z } from 'zod'
+import { outcomeSchema, taskOutcome } from '#lib/computerUse/result.ts'
 import type { TurnResult } from '#shared/models/Chat/ChatEngine/mod.ts'
 import { turnLimitText } from '#universal/ai/turnLimit.ts'
 
 export const FINISH_TASK_TOOL = 'finish_task'
 export const browserReportSchema = z.object({
-  outcome: z.enum(['completed', 'partial', 'blocked', 'failed']),
+  outcome: outcomeSchema,
   report: z.string().trim().min(1),
 })
 export type BrowserReport = z.infer<typeof browserReportSchema>
@@ -17,9 +18,7 @@ export function browserOutcome(result: {
   stopped?: unknown
   cutShort?: unknown
 }): BrowserReport['outcome'] {
-  if (result.signInFailure || result.outcome === 'blocked') return 'blocked'
-  if (result.stopped || result.cutShort || result.outcome === 'partial') return 'partial'
-  return result.outcome === 'completed' ? 'completed' : 'failed'
+  return taskOutcome(result)
 }
 
 export const OUTCOME_INSTRUCTION = `Use completed only when you have verified every requested result. Use partial for some verified results with work remaining,

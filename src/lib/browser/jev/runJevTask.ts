@@ -4,6 +4,7 @@ import { type McpClient, McpError } from '../mcp/client.ts'
 import { claimDownloads, type DownloadClaim, splitResult, type ToolCaller } from '../mcp/tools.ts'
 import { launchPrivateBrowser } from '../signIn/launch.ts'
 import { readSignInResult, signInProblem } from '../signIn/outcome.ts'
+import { DownloadChecks } from '../task/downloads.ts'
 import { withNativeSignIn } from '../task/host.ts'
 import type { BrowserReport } from '../task/outcome.ts'
 import { taskFiles } from '../task/taskDir.ts'
@@ -87,6 +88,7 @@ export interface JevTaskResult {
 export type BrowserSession = ToolCaller & { close(): Promise<void>; serverInfo?: McpClient['serverInfo'] }
 
 export interface JevTaskOptions {
+  downloads?: DownloadChecks
   objective: string
   /** Where to start; otherwise the first address in the objective */
   startUrl?: string
@@ -229,7 +231,8 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
   /** The page the task ended on, for the reading, or why the browser did not return it */
   let finalPage: string | undefined
   let unreadPage: string | undefined
-  const expectsDownload = /\bdownload/i.test(options.objective)
+  const checks = options.downloads ?? new DownloadChecks(options.filesDir, options.objective)
+  const expectsDownload = checks.required
   /** The control whose click last produced a download — by what it is, since refs change with every snapshot */
   let downloadedFrom: string | undefined
   const attemptedSignIn = new Set<string>()
@@ -248,7 +251,9 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
   const call = async (name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> => {
     let result
     try {
-      result = splitResult(await browser.callTool(name, args, { signal: options.abortSignal }))
+      const reply = await browser.callTool(name, args, { signal: options.abortSignal })
+      result = splitResult(reply)
+      if (!claim) await checks.observe(reply.structuredContent)
     } catch (error) {
       // The server died under this call. The profile keeps the session, so a
       // fresh server back on the same page can go on; the call itself is a
@@ -274,7 +279,11 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
       if (!visited.includes(url)) visited.push(url)
     }
     // A download goes straight from the driver's shared folder into this task's own.
-    if (claim) result.output.text = (await claimDownloads(result.output.text, claim)).text
+    if (claim) {
+      const collected = await claimDownloads(result.output.text, claim)
+      result.output.text = collected.text
+      await checks.observe(undefined, collected.moved)
+    }
     for (const match of result.output.text.matchAll(/Downloaded file (.+?) to "/g)) {
       downloads.push(match[1])
       remember(`Downloaded file ${match[1]}`)
@@ -620,6 +629,12 @@ async function drive(options: JevTaskOptions, trace: BrowserTaskTrace): Promise<
           remember('Not done yet: no downloaded file is in the task folder; the browser may have saved it elsewhere.')
           say('Jev: done — but no file is in the task folder yet, so looking again')
           continue
+        }
+        const check = await checks.verify({ outcome: 'completed', report: '' }, 'collected')
+        if (check.outcome !== 'completed') {
+          outcome = 'blocked'
+          reason = check.report
+          break
         }
         outcome = 'done'
         // Jev's choice ends a run as surely as its judgment: on real downloads

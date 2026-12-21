@@ -1,10 +1,12 @@
 import { jsonSchema, tool } from 'ai'
+import type { Evidence } from '#lib/computerUse/result.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import ChatEngine, { type ChatEngineEvent, type TurnCut, type TurnResult } from '#shared/models/Chat/ChatEngine/mod.ts'
 import { attachBrowserDriver, closeTab } from '../mcp/browserDriver.ts'
 import { BROWSER_TOOL_NAMES, browserToolsFrom } from '../mcp/tools.ts'
 import { launchPrivateBrowser } from '../signIn/launch.ts'
 import type { PrivateBrowserClient } from '../signIn/run.ts'
+import { DownloadChecks } from './downloads.ts'
 import { browserTaskEnding, type BrowserReport } from './outcome.ts'
 import { browserTaskInstructions } from './prompt.ts'
 import { taskFiles } from './taskDir.ts'
@@ -22,6 +24,7 @@ const DEFAULT_MAX_STEPS = 80
 
 export interface BrowserTaskOptions {
   objective: string
+  downloads?: DownloadChecks
   uploads?: BrowserUploads
   model: ResolvedModel
   /** The task's folder; the browser server logs here and files land in files/ */
@@ -54,6 +57,7 @@ export interface BrowserTaskOptions {
 }
 
 export interface BrowserTaskResult extends BrowserReport {
+  verified?: Evidence[]
   signInFailure?: string
   cutShort?: TurnCut
   stopped?: boolean
@@ -71,6 +75,7 @@ export async function runBrowserTask(options: BrowserTaskOptions): Promise<Brows
 }
 
 async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Promise<BrowserTaskResult> {
+  const checks = options.downloads ?? new DownloadChecks(options.filesDir, options.objective)
   const privateBrowser = !!(options.privateSignIn || options.uploads || options.browser)
   const connection = options.browser
     ? { client: options.browser, driver: undefined }
@@ -103,6 +108,7 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
   try {
     const definitions = await client.listTools()
     const browserTools = browserToolsFrom(browser, definitions, {
+      onDownloads: (structured, moved) => checks.observe(structured, moved),
       downloads: driver ? { from: driver.downloadsDir, to: options.filesDir } : undefined,
       allow: privateBrowser ? [...BROWSER_TOOL_NAMES, 'sign_in'] : BROWSER_TOOL_NAMES,
       timeoutMs: privateBrowser ? 300000 : undefined,
@@ -158,7 +164,9 @@ async function drive(options: BrowserTaskOptions, trace: BrowserTaskTrace): Prom
     })
     const files = await taskFiles(options.filesDir)
     const blocked = signInFailure ?? handoff
-    const report: BrowserReport = blocked ? { outcome: 'blocked', report: blocked } : ending.result(result)
+    const report = blocked
+      ? { outcome: 'blocked' as const, report: blocked }
+      : await checks.verify(ending.result(result))
     finished = report.outcome === 'completed'
     return {
       ...report,

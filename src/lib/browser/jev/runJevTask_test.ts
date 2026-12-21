@@ -1,6 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { digest } from '#lib/computerUse/files.ts'
+import { agreementPdf } from '#lib/legalReview/testHelpers.ts'
 import { assert, test } from '#test'
 import type { McpToolResult } from '../mcp/client.ts'
 import { McpError } from '../mcp/client.ts'
@@ -41,7 +43,18 @@ const DOCUMENTS = `### Page
       - link "Download" [ref=e10] [box=120,80,60,20]
 \`\`\``
 
-const text = (t: string): McpToolResult => ({ content: [{ type: 'text', text: t }], isError: false })
+const pdf = agreementPdf('Atlas 2025')
+const text = (t: string): McpToolResult => ({
+  content: [{ type: 'text', text: t }],
+  isError: false,
+  structuredContent: {
+    downloads: [...t.matchAll(/Downloaded file (.+?) to "/g)].map((m) => ({
+      name: m[1],
+      digest: digest(pdf),
+      origin: 'https://atlas.test',
+    })),
+  },
+})
 const pick = (choice: string, others: string[] = []): LooseAnswer => ({
   choice,
   probabilities:
@@ -200,7 +213,7 @@ test('the loop asks the person on a sign-in page, then clicks the 2025 form and 
       calls.push(`${name}${args.target ? ` ${args.target}` : ''}`)
       if (name === 'browser_snapshot') return text(signedIn ? DOCUMENTS : SIGN_IN)
       if (name === 'browser_click' && args.target === 'e10') {
-        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
         return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
       }
       return text('ok')
@@ -477,7 +490,7 @@ test('once the person has answered a page, Jev asking again on that same page ru
       if (name === 'browser_wait_for') waits.push(Number(args.time))
       if (name === 'browser_click') {
         clicked.push(String(args.target))
-        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
         return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
       }
       return text('ok')
@@ -565,7 +578,7 @@ test('the adviser overrules a needless ask and turns a blocked click into a dire
         return text('ok')
       }
       if (name === 'browser_click' && args.target === 'e10') {
-        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
         return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
       }
       return text('ok')
@@ -663,7 +676,7 @@ test('a browser server that dies mid-move is started again on the same page, onc
       if (tool === 'browser_snapshot') return text(DOCUMENTS)
       if (tool === 'browser_click' && dies) throw new McpError('The browser server stopped (exit code 1)')
       if (tool === 'browser_click' && args.target === 'e10') {
-        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
         return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
       }
       return text('ok')
@@ -740,7 +753,7 @@ test('a page that changes during adviser reasoning is inspected again before any
         if (args.target === 'e99') staleClicks++
         else {
           downloaded = true
-          await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+          await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
           return text('Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
         }
       }
@@ -788,83 +801,91 @@ test('a page that changes during adviser reasoning is inspected again before any
 })
 
 test('a view that goes blank after a move is recovered: the task’s tab is selected again, or its last page reopened', async () => {
-  const { root, filesDir, cleanup } = await fixture()
   const TABS_WITH_OURS =
     '### Open tabs\n- 0: (current) [](about:blank)\n- 1: [Atlas Brokerage](http://atlas.test/documents)\n'
   const BLANK =
     '### Page\n- Page URL: about:blank\n- Page Title: \n### Snapshot\n```yaml\n- generic [ref=e1] [box=0,0,1280,900]\n```'
   for (const ourTabStillOpen of [true, false]) {
-    const calls: string[] = []
-    let blankNext = false
-    let selected = false
-    let reopened = false
-    const browser: BrowserSession = {
-      async callTool(name, args) {
-        calls.push(
-          `${name}${args.action ? ` ${args.action}` : ''}${args.index !== undefined ? ` ${args.index}` : ''}${args.url ? ` ${args.url}` : ''}`,
-        )
-        if (name === 'browser_snapshot') {
-          if (blankNext && !selected && !reopened) return text(BLANK)
-          return text(DOCUMENTS)
-        }
-        if (name === 'browser_tabs' && args.action === 'list')
-          return text(ourTabStillOpen ? TABS_WITH_OURS : '### Open tabs\n- 0: (current) [](about:blank)\n')
-        if (name === 'browser_tabs' && args.action === 'select') {
-          selected = true
+    const { root, filesDir, cleanup } = await fixture()
+    try {
+      const calls: string[] = []
+      let blankNext = false
+      let selected = false
+      let reopened = false
+      const browser: BrowserSession = {
+        async callTool(name, args) {
+          calls.push(
+            `${name}${args.action ? ` ${args.action}` : ''}${args.index !== undefined ? ` ${args.index}` : ''}${args.url ? ` ${args.url}` : ''}`,
+          )
+          if (name === 'browser_snapshot') {
+            if (blankNext && !selected && !reopened) return text(BLANK)
+            return text(DOCUMENTS)
+          }
+          if (name === 'browser_tabs' && args.action === 'list')
+            return text(ourTabStillOpen ? TABS_WITH_OURS : '### Open tabs\n- 0: (current) [](about:blank)\n')
+          if (name === 'browser_tabs' && args.action === 'select') {
+            selected = true
+            return text('ok')
+          }
+          if (name === 'browser_navigate') {
+            if (blankNext) reopened = true
+            return text('ok')
+          }
+          if (name === 'browser_click' && args.target === 'e10') {
+            blankNext = true // the click starts a download in a popup; our view goes blank
+            if (!selected && !reopened) return text('ok')
+            await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
+            return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
+          }
           return text('ok')
-        }
-        if (name === 'browser_navigate') {
-          if (blankNext) reopened = true
-          return text('ok')
-        }
-        if (name === 'browser_click' && args.target === 'e10') {
-          blankNext = true // the click starts a download in a popup; our view goes blank
-          if (!selected && !reopened) return text('ok')
-          await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
-          return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
-        }
-        return text('ok')
-      },
-      async close() {},
+        },
+        async close() {},
+      }
+      const answers: AskJev = async ({ state }) => {
+        const s = state as { history: string[] }
+        if (s.history.some((line) => line.startsWith('Downloaded')))
+          return reply({
+            operation: pick('done', ['click']),
+            click_target: pick('none'),
+            ...quiet,
+            done: { noul: 0.95 },
+          })
+        return reply({ operation: pick('click', ['done']), click_target: pick('t1', ['t0']), ...quiet })
+      }
+      const result = await runJevTask({
+        objective: 'Go to http://atlas.test/documents and download my 2025 tax form.',
+        ask: answers,
+        taskDir: root,
+        filesDir,
+        browser,
+        onNeedsYou: async () => true,
+      })
+      assert({
+        given: ourTabStillOpen
+          ? 'a blank view while the task’s tab is still open elsewhere'
+          : 'a blank view with the task’s tab gone',
+        should: ourTabStillOpen
+          ? 'select the task’s tab, click again, and finish'
+          : 'reopen the last page in the tab at hand, click again, and finish',
+        actual: {
+          outcome: result.outcome,
+          recovered: result.history.find((line) => line.startsWith('The view went blank')),
+          tabMoves: calls.filter((c) => c.startsWith('browser_tabs')),
+          reopened: calls.filter((c) => c === 'browser_navigate http://atlas.test/documents').length,
+        },
+        expected: {
+          outcome: 'done',
+          recovered: ourTabStillOpen
+            ? 'The view went blank after the last move; went back to the task’s tab.'
+            : 'The view went blank after the last move; opened http://atlas.test/documents again.',
+          tabMoves: ourTabStillOpen ? ['browser_tabs list', 'browser_tabs select 1'] : ['browser_tabs list'],
+          reopened: ourTabStillOpen ? 1 : 2,
+        },
+      })
+    } finally {
+      await cleanup()
     }
-    const answers: AskJev = async ({ state }) => {
-      const s = state as { history: string[] }
-      if (s.history.some((line) => line.startsWith('Downloaded')))
-        return reply({ operation: pick('done', ['click']), click_target: pick('none'), ...quiet, done: { noul: 0.95 } })
-      return reply({ operation: pick('click', ['done']), click_target: pick('t1', ['t0']), ...quiet })
-    }
-    const result = await runJevTask({
-      objective: 'Go to http://atlas.test/documents and download my 2025 tax form.',
-      ask: answers,
-      taskDir: root,
-      filesDir,
-      browser,
-      onNeedsYou: async () => true,
-    })
-    assert({
-      given: ourTabStillOpen
-        ? 'a blank view while the task’s tab is still open elsewhere'
-        : 'a blank view with the task’s tab gone',
-      should: ourTabStillOpen
-        ? 'select the task’s tab, click again, and finish'
-        : 'reopen the last page in the tab at hand, click again, and finish',
-      actual: {
-        outcome: result.outcome,
-        recovered: result.history.find((line) => line.startsWith('The view went blank')),
-        tabMoves: calls.filter((c) => c.startsWith('browser_tabs')),
-        reopened: calls.filter((c) => c === 'browser_navigate http://atlas.test/documents').length,
-      },
-      expected: {
-        outcome: 'done',
-        recovered: ourTabStillOpen
-          ? 'The view went blank after the last move; went back to the task’s tab.'
-          : 'The view went blank after the last move; opened http://atlas.test/documents again.',
-        tabMoves: ourTabStillOpen ? ['browser_tabs list', 'browser_tabs select 1'] : ['browser_tabs list'],
-        reopened: ourTabStillOpen ? 1 : 2,
-      },
-    })
   }
-  await cleanup()
 })
 
 test('when the adviser cannot be reached, Jev’s own judgment stands: the person is asked on a sign-in page', async () => {
@@ -874,7 +895,7 @@ test('when the adviser cannot be reached, Jev’s own judgment stands: the perso
     async callTool(name, args) {
       if (name === 'browser_snapshot') return text(signedIn ? DOCUMENTS : SIGN_IN)
       if (name === 'browser_click' && args.target === 'e10') {
-        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), '%PDF')
+        await writeFile(path.join(filesDir, 'Atlas-2025.pdf'), pdf)
         return text('### Events\n- Downloaded file Atlas-2025.pdf to "./Atlas-2025.pdf"')
       }
       return text('ok')
@@ -967,7 +988,7 @@ test('four download links sharing one script address are four downloads, not one
       if (name === 'browser_click') {
         clicked.push(String(args.target))
         const file = args.target === 'e8' ? 'First-1099.pdf' : 'Second-1099.pdf'
-        await writeFile(path.join(filesDir, file), '%PDF')
+        await writeFile(path.join(filesDir, file), pdf)
         return text(`### Events\n- Downloaded file ${file} to "./${file}"`)
       }
       return text('ok')
