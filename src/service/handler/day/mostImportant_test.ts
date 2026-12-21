@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -8,6 +9,7 @@ import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { frames, type Frame } from '../../../web/client/chat/turnStream.ts'
 import { holding } from '../../activity.ts'
+import { eventually } from '../../MarkdownWatcher/test-helpers.ts'
 import { createReloadGate, RELOAD_EXIT_CODE } from '../../reload.ts'
 import { createDayRoutes } from './mod.ts'
 import type { MISessionView } from './mostImportantSession.ts'
@@ -404,6 +406,15 @@ test('persisted MI sessions survive service restarts and surface active creation
   const userDataDir = path.join(root, 'state')
   const otherDay = DAY.addDays(-1)
   const holdSuggest = Promise.withResolvers<void>()
+  /** Whether the session saved for `day` holds `text`, or, for null, whether none is saved */
+  const holds = (day: PlainDate, text: string | null) => {
+    const file = path.join(userDataDir, 'day-planning', 'most-important-sessions', `${day.ymd}.json`)
+    return text === null ? !existsSync(file) : existsSync(file) && readFileSync(file, 'utf8').includes(text)
+  }
+  // A session is saved after its request has answered, so each restart below waits for the save to land.
+  const saved = async (day: PlainDate, text: string | null) => {
+    if (!(await eventually(() => holds(day, text)))) throw new Error(`The session for ${day.ymd} was never saved`)
+  }
   const makeApp = (ai: MostImportantAI) =>
     createDayRoutes({
       markdownBaseDir: root,
@@ -431,7 +442,7 @@ test('persisted MI sessions survive service restarts and surface active creation
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     })
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await saved(DAY, 'Send Atlas proposal for feedback')
     const app2 = makeApp(firstAi)
     const afterRestart = (await (await app2.request(`/${DAY.ymd}/mi/session`)).json()) as MISessionView
 
@@ -445,7 +456,7 @@ test('persisted MI sessions survive service restarts and surface active creation
     await reader.read()
     const todaySeeingOther = (await (await app2.request(`/${DAY.ymd}/mi/session`)).json()) as MISessionView
     await reader.cancel()
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await saved(otherDay, 'Review Widget scope')
 
     const app3 = makeApp(firstAi)
     const interruptedAfterRestart = (await (await app3.request(`/${otherDay.ymd}/mi/session`)).json()) as MISessionView
@@ -456,7 +467,7 @@ test('persisted MI sessions survive service restarts and surface active creation
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     })
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await saved(DAY, null)
     const app4 = makeApp(firstAi)
     const afterDiscardRestart = (await (await app4.request(`/${DAY.ymd}/mi/session`)).json()) as MISessionView
 
@@ -485,7 +496,8 @@ test('persisted MI sessions survive service restarts and surface active creation
     })
   } finally {
     holdSuggest.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The draft held above finishes now, and its save lands before the folder goes.
+    await eventually(() => holds(otherDay, DRAFT.summary))
     await rm(root, { recursive: true, force: true })
   }
 })
