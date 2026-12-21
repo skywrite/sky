@@ -176,6 +176,26 @@
   cursor: default;
 }
 
+/* An on-screen keyboard is up: the dialog ends where the keys begin (shell/useKeyboardFrame.ts) */
+:root[data-keyboard] .sky-import-dialog-frame {
+  height: var(--sky-visible-height);
+}
+
+:root[data-keyboard] .sky-import-dialog {
+  max-height: 100%;
+}
+
+/* An iPhone zooms the page into a field whose text is smaller than this, and the sheet slides away */
+.sky-dialog-sheet .sky-import-dialog :is(input, textarea) {
+  font-size: 16px;
+  scroll-margin-block: 12px;
+}
+
+/* What the time comes from, or what is wrong with it, reads on under the field */
+.sky-dialog-sheet .sky-import-dialog .sky-when-input {
+  scroll-margin-block-end: 60px;
+}
+
 .sky-import-dialog-body {
   flex: 1 1 auto;
   overflow: hidden;

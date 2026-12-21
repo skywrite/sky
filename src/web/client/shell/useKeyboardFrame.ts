@@ -72,12 +72,13 @@ export function expectKeyboard(): void {
  * A phone's keyboard covers the foot of the page without resizing it, so a message box that sits there ends
  * up behind the keys, and the browser shoves the whole page up once typing starts. While a screen that calls
  * this is open, the app's frame ends where the keyboard begins: `--sky-visible-height` on the root element
- * holds that height and `data-keyboard` marks it, for the stylesheets (layout.css, BottomBar.css).
+ * holds that height and `data-keyboard` marks it, for the stylesheets (layout.css, BottomBar.css). `on` is
+ * false while something that does not fit itself to that height is over the screen.
  */
-export function useKeyboardFrame(): void {
+export function useKeyboardFrame(on = true): void {
   useEffect(() => {
     const visual = window.visualViewport
-    if (!visual) return
+    if (!visual || !on) return
     const root = document.documentElement
     let holding = 0
     // The browser also pans the page to bring the caret above the keys. It may do so a moment after the
@@ -121,5 +122,5 @@ export function useKeyboardFrame(): void {
       expecting = 0
       release()
     }
-  }, [])
+  }, [on])
 }

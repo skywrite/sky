@@ -77,6 +77,7 @@ import { DocumentSummaryDialog } from './documentImport.tsx'
 import { SourceTrashNotice } from './SourceTrashNotice.tsx'
 import { SourceTrashOption } from './SourceTrashOption.tsx'
 import { subtitle } from './subtitle.ts'
+import { useFieldInView } from './useFieldInView.ts'
 import { useScrollOverflow } from './useScrollOverflow.ts'
 import { WhenRow } from './WhenRow.tsx'
 import { isWhen, whenText } from './whenText.ts'
@@ -1160,6 +1161,8 @@ function ConfirmBody({
   const [whenProblem, setWhenProblem] = useState<string | null>(null)
   const whenInput = useRef<HTMLInputElement>(null)
   const { box, more } = useScrollOverflow()
+  // The link picker is a sheet of its own, and taller than what a keyboard leaves.
+  useFieldInView(!linking)
   const documentInput = documentSource || isAttachmentNote(live?.readback.source ?? '', fields.kind)
   const retryDocument = documentInput && Boolean(job?.fields)
   const [tagSearch, setTagSearch] = useState('')
@@ -1957,7 +1960,7 @@ export function ImportDialog({
     withCloseButton: false,
     // Escape in the link picker closes the picker. Every open dialog hears it, and this one would drop the import.
     closeOnEscape: !linking,
-    classNames: { content: 'sky-import-dialog', body: 'sky-import-dialog-body' },
+    classNames: { inner: 'sky-import-dialog-frame', content: 'sky-import-dialog', body: 'sky-import-dialog-body' },
   }
 
   if (phone) {

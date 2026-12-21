@@ -15,7 +15,7 @@ import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { dispatchFileDrop, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 import type { ImportJob } from './import/jobs.ts'
 import { openJournals } from './import/openJournals.ts'
-import { readAudio, readSrt, readText, readVideo } from './import/readback.ts'
+import { readAudio, readDocument, readSrt, readText, readVideo } from './import/readback.ts'
 import { startArgs } from './import/startArgs.ts'
 
 const ACTION_FILE = 'time/2026/W05/01-27/actions/meetings/0930_Atlas-planning.md'
@@ -1045,6 +1045,100 @@ test(
           actual: [refused, waiting, started, errors],
           expected: ['Enter a date and time, such as 2031-04-05 08:43.', [], ['2031-04-04 07:30'], []],
         })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'on a phone, an import ends where the keyboard begins, with its buttons and the field being typed in above it',
+    timeout: 45000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: `---\ncreated: ${VIDEO_DAY.ymd} 07:00\n---\n\n# Day\n`,
+        file: VIDEO_DAY_DOC,
+        day: true,
+        tempPrefix: 'import-keyboard-',
+        now: new ZonedDateTime(`${VIDEO_DAY.ymd} 10:00`, 'UTC'),
+        imports: { read: async (file) => readDocument(file.name) },
+      },
+      async ({ page: desk, origin }) => {
+        // A phone as a browser describes one: a finger for a pointer, on a small screen.
+        const context = await desk
+          .context()
+          .browser()!
+          .newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+        try {
+          const page = await context.newPage()
+          page.setDefaultTimeout(8000)
+          const errors: string[] = []
+          page.on('pageerror', (error) => errors.push(error.message))
+          /** A phone's keyboard shortens what shows without resizing the page; the page hears of it this way. */
+          const keyboard = (cover: number) =>
+            page.evaluate((cover) => {
+              const visual = window.visualViewport!
+              const height = () => document.documentElement.clientHeight - cover
+              Object.defineProperty(visual, 'height', { configurable: true, get: height })
+              visual.dispatchEvent(new Event('resize'))
+            }, cover)
+          const shape = () =>
+            page.evaluate(() => {
+              const at = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+              const field = document.activeElement!.getBoundingClientRect()
+              const scroll = at('.sky-confirm-scroll')
+              return {
+                ends: Math.round(at('.sky-import-dialog').bottom),
+                buttons: at('.sky-confirm-footer-actions').bottom <= window.visualViewport!.height,
+                field: field.top >= scroll.top && field.bottom <= scroll.bottom,
+              }
+            })
+
+          await page.goto(`${origin}/${VIDEO_DAY.ymd}`)
+          await page.locator('.sky-day .sky-title').waitFor()
+          await dispatchFileDrop(page, '.sky-day .sky-col', {
+            name: 'Atlas plan.pdf',
+            type: 'application/pdf',
+            text: 'synthetic document bytes',
+          })
+          const notes = page.getByRole('textbox', { name: /^Additional notes/ })
+          await notes.tap()
+          await keyboard(424)
+          const typing = await shape()
+          const text = await notes.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+          await keyboard(0)
+          assert({
+            given: 'the notes of a document tapped on a phone, its keyboard up and then down again',
+            should: 'fit the import above the keys with the notes and both buttons in view, then give the room back',
+            actual: [typing, (await shape()).ends],
+            expected: [{ ends: 420, buttons: true, field: true }, 844],
+          })
+          assert({
+            given: 'the text size of a field there',
+            should: 'be at least 16px, as an iPhone zooms the page into smaller fields',
+            actual: text >= 16,
+            expected: true,
+          })
+
+          await keyboard(424)
+          await page.getByRole('button', { name: '+ Add link', exact: true }).tap()
+          const picker = page.locator('.sky-link-dialog-content')
+          await picker.waitFor()
+          const held = await page.evaluate(() => document.documentElement.dataset.keyboard !== undefined)
+          await picker.getByRole('button', { name: 'Cancel', exact: true }).tap()
+          await picker.waitFor({ state: 'detached' })
+          assert({
+            given: 'the link picker opened from there with the keyboard up, then closed',
+            should: 'let the phone move the page to the results behind its keys, then fit the import above them again',
+            actual: [held, (await shape()).ends, errors],
+            expected: [false, 420, []],
+          })
+        } finally {
+          await context.close()
+        }
       },
     )
   },
