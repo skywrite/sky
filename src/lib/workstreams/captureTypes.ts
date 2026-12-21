@@ -35,6 +35,8 @@ export const CaptureSourceSchema = z.object({
 export const CaptureResponseSchema = z.object({
   title: z.string().trim().min(1).max(160),
   outcome: z.string().trim().min(1).max(20000),
+  suggestedTitle: z.string().trim().min(1).max(160).optional(),
+  firstResult: z.string().trim().max(500).nullable().optional(),
   suggestedOutcome: z.string().trim().min(1).max(500).nullable().optional(),
   understanding: z.string().trim().max(500),
   horizon: CaptureHorizonSchema.nullable(),

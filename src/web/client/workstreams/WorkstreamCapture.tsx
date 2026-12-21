@@ -1,6 +1,8 @@
-import { Loader, Modal, Textarea } from '@mantine/core'
+import { Loader, Modal } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useRef, type TouchEvent } from 'react'
+import { DictationInput } from '../day/DictationInput.tsx'
+import { useEntryDictation } from '../day/useEntryDictation.ts'
 import { CaptureNavigation } from './CaptureNavigation.tsx'
 import { CaptureProgress } from './CaptureProgress.tsx'
 import { CaptureQuestion } from './CaptureQuestion.tsx'
@@ -28,6 +30,7 @@ export function WorkstreamCapture({
   const touch = useMediaQuery('(pointer: coarse)') ?? false
   const flow = useCaptureFlow({ opened, initialIntent, parentId, busy, touch, onClose, onCreate, onOpenWeek })
   const { intent, steps, cursor, thinking, saving, error, locked, question, ready, answerInput } = flow
+  const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, opened && !cursor && !thinking)
   const swipe = useRef<{ x: number; y: number } | null>(null)
   const touchStart = (event: TouchEvent) => {
     swipe.current = null
@@ -65,7 +68,8 @@ export function WorkstreamCapture({
       opened={opened}
       onClose={flow.close}
       title={flow.title}
-      size="md"
+      size="min(850px, 96vw)"
+      classNames={{ content: 'sky-project-builder' }}
       withCloseButton={!saving}
       closeOnEscape={!saving}
       closeOnClickOutside={!thinking && !saving}
@@ -79,7 +83,14 @@ export function WorkstreamCapture({
           swipe.current = null
         }}
       >
-        <CaptureProgress labels={flow.labels} cursor={cursor} locked={locked} onMove={flow.move} />
+        {!!steps.length && (
+          <CaptureProgress
+            labels={flow.labels}
+            cursor={cursor}
+            locked={locked || dictation.active}
+            onMove={flow.move}
+          />
+        )}
         {thinking ? (
           <div className="sky-workstream-capture-reading" role="status">
             <p className="sky-workstream-capture-intent">{intent}</p>
@@ -96,26 +107,30 @@ export function WorkstreamCapture({
               </p>
             )}
             {!cursor && (
-              <Textarea
-                ref={answerInput}
-                aria-label="What do you want to get done?"
-                placeholder="Tell Sky what you have in mind…"
-                autosize
-                minRows={3}
-                maxRows={7}
-                maxLength={20000}
-                value={intent}
-                onChange={(event) => flow.changeIntent(event.currentTarget.value)}
-                onKeyDown={flow.keySubmit}
-                enterKeyHint={touch ? 'enter' : 'send'}
-                disabled={locked}
-              />
+              <>
+                <p className="sky-workstream-capture-understanding">
+                  Start with a sentence. Sky will draft a project brief you can edit.
+                </p>
+                <DictationInput
+                  dictation={dictation}
+                  field={{ name: 'project description', text: intent, setText: flow.changeIntent, limit: 20000 }}
+                  inputRef={answerInput}
+                  aria-label="What do you want to get done?"
+                  placeholder="Tell Sky what you have in mind…"
+                  autosize
+                  minRows={3}
+                  maxRows={7}
+                  onKeyDown={flow.keySubmit}
+                  enterKeyHint={touch ? 'enter' : 'send'}
+                  disabled={locked}
+                />
+              </>
             )}
             {question && <CaptureQuestion flow={flow} touch={touch} />}
             {ready && <CaptureReview flow={flow} />}
           </>
         )}
-        <CaptureNavigation flow={flow} busy={busy} />
+        {!dictation.active && <CaptureNavigation flow={flow} busy={busy} />}
         {touch && steps.length > 0 && <p className="sky-workstream-capture-swipe-hint">Swipe to revisit a step.</p>}
       </div>
     </Modal>

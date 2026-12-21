@@ -5,6 +5,7 @@ import {
   type CaptureRequest,
   type CaptureResponse,
 } from '#lib/workstreams/captureTypes.ts'
+import type { Workstream } from '#lib/workstreams/types.ts'
 import { captureSteps, captureStepRequest, type CaptureStep } from './captureWizard.ts'
 import { workstreamRequest } from './request.ts'
 
@@ -47,6 +48,20 @@ export function useCaptureFlow({
 }) {
   const [intent, setIntent] = useState(initialIntent)
   const [outcome, setOutcome] = useState(initialIntent.trim())
+  const [name, rename] = useState<string>()
+  const [firstResult, setFirstResult] = useState<string>()
+  const [understanding, setUnderstanding] = useState<string>()
+  const [goals, setGoals] = useState<NonNullable<Workstream['goals']>>([])
+  const [omit, setOmit] = useState<string[]>([])
+  const [keepProject, setKeepProject] = useState(false)
+  const resetDraft = () => {
+    rename(undefined)
+    setUnderstanding(undefined)
+    setFirstResult(undefined)
+    setGoals([])
+    setOmit([])
+    setKeepProject(false)
+  }
   const [steps, setSteps] = useState<CaptureStep[]>([])
   const [cursor, setCursor] = useState(0)
   const [thinking, setThinking] = useState(false)
@@ -66,6 +81,10 @@ export function useCaptureFlow({
   const step = cursor ? steps[cursor - 1] : undefined
   const result = step?.response
   const question = result?.question
+  const weekOnly = result?.horizon === 'this-week' && !keepProject
+  const projectName = name ?? result?.suggestedTitle ?? intent.trim().split('\n')[0]!.slice(0, 160)
+  const situation = understanding ?? (omit.length ? '' : (result?.understanding ?? ''))
+  const firstStep = firstResult ?? (omit.length ? '' : (result?.firstResult ?? ''))
   const locked = busy || saving || saveLocked
 
   const cancel = useCallback(() => {
@@ -108,6 +127,7 @@ export function useCaptureFlow({
 
   useEffect(() => {
     if (opened) {
+      resetDraft()
       setIntent(initialIntent)
       setOutcome(initialIntent.trim())
       setSteps([])
@@ -148,6 +168,7 @@ export function useCaptureFlow({
   const changeIntent = (value: string) => {
     if (locked || value === intent) return
     cancel()
+    resetDraft()
     setIntent(value)
     setOutcome(value.trim())
     setSteps([])
@@ -169,10 +190,34 @@ export function useCaptureFlow({
     understanding: '',
     horizon: request.horizon ?? null,
     horizonLabel: horizons.find((item) => item.value === request.horizon)?.label ?? 'Timing not set',
-    question: request.horizon ? null : timingQuestion,
+    question: null,
     sources: [],
     contextLimited: false,
   })
+  const startManually = () => {
+    if (locked) return
+    cancel()
+    setManual(true)
+    setAssist(false)
+    setError('')
+    const request = { intent, answers: [] }
+    accept(request, localResult(request), [])
+    setEditing(!intent.trim())
+  }
+  const reviewNow = () => {
+    if (!step || locked || thinking) return
+    const request = step.answer.trim() ? captureStepRequest(step) : step.request
+    accept(
+      request,
+      {
+        ...step.response,
+        question: null,
+        horizon: request.horizon ?? step.response.horizon,
+        horizonLabel: horizons.find((h) => h.value === request.horizon)?.label ?? step.response.horizonLabel,
+      },
+      steps.slice(0, cursor),
+    )
+  }
   const next = () => {
     if (locked || thinking) return
     if (cursor < steps.length) {
@@ -194,7 +239,9 @@ export function useCaptureFlow({
         request,
         {
           ...result!,
-          ...localResult(request),
+          horizon: request.horizon ?? null,
+          horizonLabel: localResult(request).horizonLabel,
+          question: null,
           understanding: result!.understanding,
           sources: result!.sources,
           contextLimited: result!.contextLimited,
@@ -244,26 +291,41 @@ export function useCaptureFlow({
     }
   }
   const save = async () => {
-    if (!step || question || !outcome.trim() || outcome.trim().length > 2400 || savePending.current || busy) return
+    if (
+      !step ||
+      question ||
+      (!weekOnly && (!projectName.trim() || goals.some((g) => !g.title.trim()))) ||
+      !outcome.trim() ||
+      outcome.trim().length > 2400 ||
+      savePending.current ||
+      busy
+    )
+      return
     if (!saveAttempt.current) {
-      const forWeek = result!.horizon === 'this-week'
+      const forWeek = weekOnly
       saveAttempt.current = {
         forWeek,
         payload: forWeek
           ? { requestId: requestId.current, text: outcome.trim() }
           : {
               requestId: requestId.current,
-              intent,
-              title: Array.from(outcome.trim().split('\n')[0]!).slice(0, 160).join(''),
+              intent: intent.trim() || outcome.trim(),
+              title: projectName.trim(),
+              goals,
               outcome: outcome.trim(),
-              understanding: result!.understanding,
+              understanding: situation.trim(),
+              activities: firstStep.trim()
+                ? [{ id: crypto.randomUUID(), title: firstStep.trim(), kind: 'action', state: 'ready' }]
+                : [],
               notes: [
                 'Timing: ' + result!.horizonLabel,
                 ...step.request.answers
                   .filter((item) => item.field !== 'timing')
                   .map((item) => item.question + '\n' + item.answer),
               ].join('\n\n'),
-              sources: result!.sources.map((source) => ({ ...source, sensitive: true })),
+              sources: result!.sources
+                .filter((source) => !omit.includes(source.path))
+                .map((source) => ({ ...source, sensitive: true })),
               ...(parentId ? { parentId } : {}),
               sky: { mode: assist ? 'assist' : 'off' },
             },
@@ -304,11 +366,11 @@ export function useCaptureFlow({
         ? timingQuestion.prompt
         : question
           ? 'A little clarity'
-          : result?.horizon === 'this-week'
+          : weekOnly
             ? 'Add this to your week'
             : parentId
               ? 'Start a sub-project'
-              : 'Your starting point'
+              : 'Project brief'
   const labels = ['Intention', ...steps.map(stepLabel)]
   const ready = Boolean(step && !question && !thinking)
   const canContinue = !cursor
@@ -321,6 +383,20 @@ export function useCaptureFlow({
     intent,
     outcome,
     setOutcome,
+    startManually,
+    reviewNow,
+    projectName,
+    rename,
+    situation,
+    setUnderstanding,
+    firstStep,
+    setFirstResult,
+    goals,
+    setGoals,
+    omit,
+    setOmit,
+    weekOnly,
+    setKeepProject,
     steps,
     cursor,
     step,

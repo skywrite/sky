@@ -233,3 +233,48 @@
     max-height: 48px;
   }
 }
+.sky-project-builder .mantine-Modal-title {
+  font-size: clamp(23px, 3vw, 32px);
+  font-weight: 650;
+  line-height: 1.22;
+  letter-spacing: -0.035em;
+}
+.sky-project-builder .sky-workstream-capture-navigation {
+  padding-block: 14px;
+  position: sticky;
+  bottom: 0;
+  background: var(--sky-bg);
+  border-top: 1px solid var(--sky-border-soft);
+  z-index: 2;
+}
+.sky-project-builder .sky-workstream-capture-actions {
+  margin-left: auto;
+}
+.sky-project-builder .sky-workstream-capture-navigation button {
+  white-space: normal;
+  height: auto;
+  min-height: 40px;
+}
+.sky-project-builder .sky-workstream-capture-review-label > span,
+.sky-project-builder .sky-workstream-capture-review .mantine-InputWrapper-label {
+  font-weight: 600;
+  color: var(--sky-text);
+  font-size: 17px;
+}
+.sky-project-name input {
+  font-size: 24px;
+  font-weight: 600;
+  height: 52px;
+}
+@media (min-width: 760px) {
+  .sky-project-builder .mantine-Modal-body {
+    padding: 8px 38px 18px;
+  }
+  .sky-project-builder .mantine-Modal-header {
+    padding: 32px 38px 18px;
+  }
+  .sky-project-builder .sky-entry-writing textarea {
+    font-size: 19px;
+    min-height: 150px;
+  }
+}

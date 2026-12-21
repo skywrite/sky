@@ -13,12 +13,7 @@ import { WorkstreamReviewSchema } from './ai.ts'
 import { captureWorkstream, resolveCapture, type CaptureContext } from './capture.ts'
 import { loadCaptureContext } from './captureContext.ts'
 import { resolveCaptureHorizon } from './captureTiming.ts'
-import {
-  CAPTURE_HORIZON_CHOICES,
-  CaptureResponseSchema,
-  type CaptureHorizon,
-  type CaptureRequest,
-} from './captureTypes.ts'
+import { CaptureResponseSchema, type CaptureHorizon, type CaptureRequest } from './captureTypes.ts'
 import { workstreamGenerationSchema } from './generationSchema.ts'
 
 const today = new PlainDate('2025-03-15')
@@ -72,7 +67,7 @@ test('capture preserves broad owner wording and title scope even when the model 
       result.question?.field,
       result.understanding,
     ],
-    expected: [original.trim(), 'Raise funding for Atlas.', model.outcome, null, 'timing', model.understanding],
+    expected: [original.trim(), 'Raise funding for Atlas.', model.outcome, null, undefined, model.understanding],
   })
 })
 
@@ -143,7 +138,7 @@ test('long owner intentions remain intact through intake and older response fixt
 })
 const timedRequest: CaptureRequest = { intent, horizon: 'few-weeks', answers: [] }
 
-test('known context skips repetitive status questions while missing timing comes first', () => {
+test('known context skips repetitive status questions and leaves timing optional', () => {
   const known = resolveCapture(timedRequest, { ...proposal, question: situationQuestion }, context)
   const unknown = resolveCapture(
     { intent, answers: [] },
@@ -152,14 +147,9 @@ test('known context skips repetitive status questions while missing timing comes
   )
   assert({
     given: 'useful current notebook context and an intention whose timing is sometimes unspecified',
-    should: 'acknowledge known facts and ask only timing first when it is missing',
+    should: 'acknowledge known facts and ask about the situation only when it is unknown',
     actual: [known.question, known.understanding, unknown.horizon, unknown.question],
-    expected: [
-      null,
-      proposal.understanding,
-      null,
-      { field: 'timing', prompt: 'What time frame do you have in mind?', choices: CAPTURE_HORIZON_CHOICES },
-    ],
+    expected: [null, proposal.understanding, null, publicSituationQuestion],
   })
 })
 
@@ -172,9 +162,9 @@ test('notebook completion dates cannot select timing or route an untimed intenti
   )
   assert({
     given: 'an untimed user intention and a model treating a current week plan as a completion deadline',
-    should: 'leave timing unset and ask the owner instead of offering weekly capture',
+    should: 'leave timing unset without forcing a scheduling question',
     actual: [result.horizon, result.horizonLabel, result.question?.field],
-    expected: [null, 'Timing not set', 'timing'],
+    expected: [null, 'Timing not set', undefined],
   })
 })
 

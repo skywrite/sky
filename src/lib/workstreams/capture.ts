@@ -23,6 +23,7 @@ export type CaptureContext = { sources: (CaptureSource & { content: string })[];
 const CaptureModelSchema = z
   .object({
     title: z.string().trim().min(1).max(160),
+    firstResult: z.string().trim().max(500).nullable().optional(),
     outcome: z.string().trim().min(1).max(500).nullable(),
     understanding: z.string().trim().max(280),
     horizon: CaptureHorizonSchema.nullable(),
@@ -62,8 +63,6 @@ export function resolveCapture(input: CaptureRequest, value: unknown, context: C
       (question.field === 'situation' && model.situationKnown && model.question!.basis === 'missing-context'))
   )
     question = null
-  if (horizon === null && !answered.has('timing'))
-    question = { field: 'timing', prompt: 'What time frame do you have in mind?', choices: CAPTURE_HORIZON_CHOICES }
   if (horizon === 'this-week' || request.answers.length >= 3) question = null
   // Capture preserves the owner's scope. Model wording is a separate suggestion requiring an explicit choice.
   let title = ''
@@ -76,6 +75,8 @@ export function resolveCapture(input: CaptureRequest, value: unknown, context: C
     model.outcome && normalizeWords(model.outcome) !== normalizeWords(request.intent) ? model.outcome : null
   return CaptureResponseSchema.parse({
     title,
+    suggestedTitle: model.title,
+    firstResult: model.firstResult,
     outcome: request.intent,
     suggestedOutcome,
     understanding: model.understanding,

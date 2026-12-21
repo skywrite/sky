@@ -230,8 +230,9 @@ Outcome, timing, and current situation are three things to understand, not three
 required questions. The intention and notes may already establish the outcome
 and current situation. Completion timing comes only from the owner's current
 intention, answer, or explicit choice; notebook dates and weekly priorities
-never select a horizon or create a completion commitment. When the owner has
-not supplied timing, ask instead of defaulting. Ask one
+never select a horizon or create a completion commitment.
+Leave unspecified timing open. The owner can change it from the draft.
+Ask one
 consequential missing question at a time, at most three, without repeating an
 answered field. Broad outcomes and uncertainty are valid. Known context avoids
 a generic status interview; a specific gap or conflicting evidence can still
@@ -246,8 +247,9 @@ wording, which is applied only when the owner chooses it. Amounts, people, and
 commitments mentioned in notes do not become part of the owner's goal. Source
 context stays in an expandable disclosure, separate from the outcome and timing.
 
-“This week” goes directly to the week plan through its capture route and creates
-no workstream. Longer or uncertain horizons can start ongoing work; broad timing
+“This week” offers a week plan entry or a project.
+Only the week plan option uses the week capture route and creates no project.
+Longer or uncertain horizons can start ongoing work. Broad timing
 is preserved in notes without inventing an exact deadline. Creation saves the
 outcome, understanding, and cited sources, with private notebook sources marked
 sensitive for future reporting. The optional Sky assistance control remains

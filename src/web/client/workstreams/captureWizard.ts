@@ -24,8 +24,8 @@ export function captureSteps(request: CaptureRequest, response: CaptureResponse,
         : (request.answers.findLast((answer) => answer.field === response.question?.field)?.answer ?? ''),
     horizon,
   }
-  if (!initial || !horizon || response.question?.field === 'timing') return [step]
-  // Timing supplied in the intention is still a visited, editable step in the wizard.
+  if (!initial || response.question?.field === 'timing') return [step]
+  // Timing stays editable from the draft, even when the owner gave no deadline.
   return [
     {
       request,

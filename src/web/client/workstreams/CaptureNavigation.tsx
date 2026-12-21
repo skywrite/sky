@@ -11,7 +11,8 @@ export function CaptureNavigation({ flow, busy }: { flow: CaptureFlow; busy: boo
     ready,
     saving,
     outcome,
-    result,
+    weekOnly,
+    projectName,
     question,
     canContinue,
     move,
@@ -44,16 +45,27 @@ export function CaptureNavigation({ flow, busy }: { flow: CaptureFlow; busy: boo
             variant="primary"
             loading={saving}
             onClick={() => void save()}
-            disabled={busy || !outcome.trim() || outcome.trim().length > 2400}
+            disabled={
+              busy ||
+              (!weekOnly && (!projectName.trim() || flow.goals.some((g) => !g.title.trim()))) ||
+              !outcome.trim() ||
+              outcome.trim().length > 2400
+            }
           >
-            {saveLocked && error
-              ? 'Retry saving'
-              : result?.horizon === 'this-week'
-                ? 'Add to this week'
-                : 'Start project'}
+            {saveLocked && error ? 'Retry saving' : weekOnly ? 'Add to this week' : 'Start project'}
           </Button>
         ) : (
           <>
+            {!cursor && (
+              <Button disabled={locked} onClick={flow.startManually}>
+                {flow.intent.trim() ? 'Continue without Sky' : 'Start with a blank project'}
+              </Button>
+            )}
+            {question && (
+              <Button disabled={locked} onClick={flow.reviewNow}>
+                Review draft
+              </Button>
+            )}
             {question && question.field !== 'timing' && (
               <Button disabled={locked} onClick={skip}>
                 {question.field === 'outcome' ? 'Keep it broad' : 'Nothing to add'}
