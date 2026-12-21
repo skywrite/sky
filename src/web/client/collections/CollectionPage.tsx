@@ -11,6 +11,7 @@ import {
 import { AccessPanel } from './AccessPanel.tsx'
 import { request, errorText, filterOf, library, sharing, type Go } from './api.ts'
 import { DocumentRows } from './DocumentRows.tsx'
+import { EvidenceReview } from './EvidenceReview.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
 import { QueryDetails } from './QueryDetails.tsx'
 import { useMatches } from './useMatches.ts'
@@ -67,7 +68,7 @@ export function CollectionPage({
           <small>{row.join === 'any' ? 'Match any' : 'Match all'}</small>
           {row.rules.map((r) =>
             r[0] === 'query' ? (
-              <QueryDetails key={JSON.stringify(r)} rule={r} label={r[1]} />
+              <QueryDetails key={JSON.stringify(r)} rule={r} label={r[1].replaceAll(' · Follow-up: ', ' · ')} />
             ) : (
               <span className="skc-chip" key={JSON.stringify(r)} title={fields[r[0]]}>
                 <FilterIcon name={r[0]} size={16} />
@@ -113,14 +114,16 @@ export function CollectionPage({
           )}
         </>
       )}
+      {!guest && <EvidenceReview row={row} />}
       <div className="skc-head">
         <h2>{count(data?.count ?? row.count)}</h2>
       </div>
-      {issue ? (
+      {issue && (
         <p role="alert">
-          {issue} <Button onClick={retry}>Retry</Button>
+          {issue} {data ? 'Showing the last successful result.' : ''} <Button onClick={retry}>Retry</Button>
         </p>
-      ) : data ? (
+      )}
+      {data ? (
         <>
           <DocumentRows rows={data.rows.filter((d) => !row.exclude.includes(d.id))} term={data.highlight} />
           {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
@@ -132,12 +135,18 @@ export function CollectionPage({
           ))}
         </>
       ) : (
-        <p>Loading documents…</p>
+        !issue && <p>Loading documents…</p>
       )}
       {error && !remove && <p role="alert">{error}</p>}
-      <button className="skc-link skc-trash" onClick={() => ask(true)}>
-        Move collection to Trash
-      </button>
+      {row.projectId ? (
+        <button className="skc-link" onClick={() => navigate('/projects/' + encodeURIComponent(row.projectId!))}>
+          Open project ↗
+        </button>
+      ) : (
+        <button className="skc-link skc-trash" onClick={() => ask(true)}>
+          Move collection to Trash
+        </button>
+      )}
       <Modal centered opened={remove} onClose={() => ask(false)} title="Move collection to Trash?">
         <div className="skc-dialog">
           <p>Sharing will stop for {row.name}. All original documents will stay in your notebook.</p>

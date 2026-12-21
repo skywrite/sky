@@ -1,8 +1,15 @@
-import type { Filter, Item, Summary } from '../../../service/handler/collections/types.ts'
+import type { Access, Filter, Item, Summary, Restrictions } from '../../../service/handler/collections/types.ts'
 export const library = '/collections'
 export const view = (id: string) => library + '/view/' + encodeURIComponent(id)
 export const sharing = (id?: string) => library + '/share' + (id ? '?id=' + encodeURIComponent(id) : '')
-export const filterOf = ({ rules, join, include, exclude }: Filter): Filter => ({ rules, join, include, exclude })
+export const filterOf = ({ rules, join, include, exclude, searchFiles, children }: Filter): Filter => ({
+  rules,
+  join,
+  include,
+  exclude,
+  searchFiles,
+  children,
+})
 export type Go = (to: string) => void
 export type Recipients = { tailnet?: string; agents: { key: string; name: string; role: string }[] }
 export function errorText(e: unknown) {
@@ -23,10 +30,25 @@ export async function request<T>(action = '', input?: unknown, signal?: AbortSig
 }
 export function meta(item: Item) {
   const files = [
+    ...(item.files ?? []),
+    item.warnings?.length ? 'Check files' : '',
     item.transcripts.length ? 'Transcript' : '',
     item.recordings.length ? 'Recording' : '',
     item.missing.length ? 'File unavailable' : '',
   ]
   return [...files, item.date].filter(Boolean).join(' · ')
+}
+// Preserve pending decisions and file restrictions when reopening an existing share.
+// For a combined selection, leave disputed permissions off until explicitly selected.
+export function priorChoices(grants: Access[]): Restrictions {
+  if (!grants.length) return {}
+  const withheld = new Set(
+    grants.flatMap((g) => [...(g.withheld ?? []), ...(g.inactive ?? []), ...g.pending.map((i) => i.id)]),
+  )
+  return {
+    withheld: [...withheld],
+    hideFiles: grants.flatMap((g) => g.hideFiles ?? []),
+    allowFiles: grants.length === 1 ? grants[0].allowFiles : [],
+  }
 }
 export const getAccess = (cols: Summary[], key: string) => cols.filter((c) => c.access.some((g) => g.agent === key))

@@ -41,6 +41,7 @@ const agentKey = z
   .string()
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(80)
+export type PinnedProjectSource = { title: string; revision: string; edition: string; text: string; partial: boolean }
 export const ActivitySchema = z
   .object({
     id: Id,

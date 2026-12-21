@@ -10,7 +10,9 @@ import { CollectionError, hash, type Source } from './catalog.ts'
 import { must, type Setup } from './store.ts'
 
 export { digest }
-export const revisionOf = (s: Source, play: boolean) => hash(s.revision + String(play))
+const incomplete = (s: Source) => Boolean(s.item.missing.length || s.item.warnings?.length)
+export const revisionOf = (s: Source, play: boolean) =>
+  hash(s.revision + String(play) + (incomplete(s) ? ':partial' : ''))
 export const mediaKey = (s: Source, name: string) => hash(JSON.stringify([s.item.id, name]))
 export const packet = z.strictObject({
   id: digest,
@@ -19,11 +21,19 @@ export const packet = z.strictObject({
   kind: z.string(),
   date: z.string().optional(),
   body: z.string(),
+  partial: z.boolean().optional(),
   tags: z.array(z.string()),
-  files: z.array(z.object({ name: z.string(), content: z.string() })),
+  files: z.array(
+    z.object({
+      name: z.string().regex(/\.(?:txt|vtt|srt|pdf|xlsx?|csv|md|docx)$/i),
+      content: z.string(),
+      extracted: z.string().optional(),
+      partial: z.boolean().optional(),
+    }),
+  ),
   media: z.array(z.object({ name: z.string(), key: digest })),
 })
-export function pack(source: Source, play: boolean): z.infer<typeof packet> {
+export async function pack(source: Source, play: boolean): Promise<z.infer<typeof packet>> {
   const { item, entry, values, files } = source
   return {
     id: hash(item.id),
@@ -32,8 +42,23 @@ export function pack(source: Source, play: boolean): z.infer<typeof packet> {
     kind: item.kind,
     date: item.date,
     body: entry.doc.markdown,
+    ...(incomplete(source) && { partial: true }),
     tags: values.tag,
-    files: files.map((f) => ({ name: f.name, content: f.data.toString('base64') })),
+    files: [
+      ...files.map((f) => ({ name: f.name, content: f.data.toString('base64') })),
+      ...(await Promise.all(
+        source.originals.map(async (f) => {
+          const doc = await f.inspect()
+          const extracted = doc.parts.map((p) => [p.label, p.text, p.issue].filter(Boolean).join('\n')).join('\n\n')
+          return {
+            name: f.name,
+            content: (await f.read()).toString('base64'),
+            extracted,
+            partial: doc.parts.some((p) => p.issue),
+          }
+        }),
+      )),
+    ],
     media: play ? item.recordings.map((name) => ({ name, key: mediaKey(source, name) })) : [],
   }
 }
@@ -117,11 +142,17 @@ export function replica({ base, data, store, trashDir }: Setup) {
             '[Play recording' + (input.media.length > 1 ? ' ' + (i + 1) : '') + '](/collections/_api/play/' + key + ')',
         )
         const transcript = attachments
-          .map((a) => a.bytes.toString('utf8'))
-          .filter((t) => !input.body.includes(t.trim()))
-          .map((t) => '## Transcript\n\n' + t)
+          .map((a, i) => {
+            const original = input.files[i]
+            if (original.extracted !== undefined) return '## ' + original.name + '\n\n' + original.extracted
+            const t = a.bytes.toString('utf8')
+            return input.body.includes(t.trim()) ? '' : '## Transcript\n\n' + t
+          })
           .join('\n\n')
-        const body = [input.body, ...recordingLinks, transcript].filter(Boolean).join('\n\n')
+        const coverage = input.partial
+          ? 'Partial coverage. Some source material is unavailable. Ask the owner to check the original.'
+          : ''
+        const body = [input.body, coverage, ...recordingLinks, transcript].filter(Boolean).join('\n\n')
         const doc = new Document(
           {
             title: input.title,
@@ -139,6 +170,7 @@ export function replica({ base, data, store, trashDir }: Setup) {
           title: input.title,
           file: stem + '.md',
           fingerprint: hash(doc),
+          partial: !!input.partial || input.files.some((f) => f.partial),
           playback: input.media.map((m) => m.key),
           attachments: attachments.map((a) => ({ file: a.file, fingerprint: hash(a.bytes) })),
         })

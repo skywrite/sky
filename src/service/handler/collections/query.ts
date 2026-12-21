@@ -104,19 +104,19 @@ export async function prepareQuery(source: string) {
   }
 }
 
-type Result = { paths: Set<string>; highlight?: string }
+type Result = { paths: Set<string>; highlight?: string; label: string }
 
 export function queryRunner(store: MarkdownStore, options: DomainResolverOptions) {
   // Scope the cache to one catalog snapshot, including its attachment versions.
   const cache = new Map<string, Promise<Result>>()
   async function run(source: string): Promise<Result> {
-    const { executable, highlight } = await prepareQuery(source)
+    const { executable, highlight, label } = await prepareQuery(source)
     const result = await executeQuery<Record<string, { path: string }[]>>(executable, store, options)
     if (!result.data || result.errors?.length || result.truncations?.length)
       throw new QueryError('Sky could not run the complete notebook query. Check the search and retry.')
     const paths = new Set<string>()
     for (const rows of Object.values(result.data)) for (const row of rows) paths.add(row.path)
-    return { paths, highlight }
+    return { paths, highlight, label }
   }
   return (source: string) => {
     let result = cache.get(source)

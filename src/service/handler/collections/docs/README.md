@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # Collections
@@ -14,8 +14,12 @@ Renaming keeps the original filename and moving the definition to Trash leaves e
 
 While the owner types, Sky previews a local text search.
 After a short pause the fast model translates the request into a GraphQL query against the notebook schema.
-It receives the search text, today's date and the schema's filter vocabulary.
-Documents, transcripts, previous searches, manual selections and recipients stay local.
+It receives the request and its follow-ups, today's date, schema vocabulary and up to twelve ranked hints.
+The local catalog matches names and aliases, using people, organization and tag scores to break close ties.
+Hints contain opaque keys, kinds, counts and matching request terms.
+Only Sky resolves keys to notebook labels, before validating the query.
+Documents, unrelated searches, manual selections and recipients stay local.
+Suggestions from a project or agent brief require explicit selection.
 A failed interpretation leaves the literal search available.
 
 Each notebook query rule stores the original request and the validated GraphQL in the collection's Markdown file.
@@ -42,6 +46,41 @@ Review the filenames before sharing.
 A missing attachment, a symbolic link or a transcript larger than 16 MiB is flagged and omitted.
 Sky never scans neighboring files to find a transcript or recording.
 
+Searching inside other supported attachments is opt-in per definition.
+This preserves membership for existing live grants.
+The reader can extract text without enabling file search, and enabling search never grants the original file.
+Extraction reports unreadable pages, missing text, omitted ranges and incomplete Word coverage.
+It does not perform OCR or recalculate spreadsheets.
+
+## Evidence and projects
+
+The collection filename supplies its stable ID.
+A source ID derives from its notebook-relative path, so a move appears as a removal and an addition.
+A revision includes the Markdown, metadata and attachment versions.
+Review changes compare the latest successful result with the last approved list by source ID and revision.
+A failed refresh can display a stale result but cannot approve it or use it for delivery.
+
+Approving a review or copying a citation archives the exact notes, extracted passages and readable original files
+under the owner's collection state.
+Citations select a source, revision and passage index in that archive.
+Inspection marks are separate, revision-specific records and are never inferred from search hits.
+Recordings stay live and are never archived.
+Guests cannot create an archive of delivered material.
+
+Each project created in the builder owns one initially private collection, identified by the project ID.
+Older projects can set up that collection on demand and retain their independent links and pinned histories.
+The optional children field lists other collection IDs.
+Membership is the union of direct matches, explicit additions and recursively included documents.
+Exclusions apply last at each level, so removing a document from a project leaves its source collection intact.
+Cycles and missing links invalidate the affected parent.
+Its effective sharing revision includes the child revisions, so changing a child definition pauses prior parent grants.
+Live additions under an unchanged definition still follow the recipient's existing policy.
+
+A project reads the approved lists, gaps and changes.
+Removing a link leaves the collection, other links, permissions and original documents intact.
+Project membership and group membership never grant access.
+Collections supply evidence, while decisions and outcomes belong to the project.
+
 ## Access
 
 Permissions live under `state/collections/` in the data directory, separate from the editable definitions.
@@ -51,11 +90,21 @@ Editing a definition outside Sky pauses its grants until the owner reviews and s
 
 - **Current documents only** limits membership to the paths approved when sharing.
 - **Ask before sharing additions** keeps new matches private until the owner approves them.
-- **Share new matches automatically** includes future matches, including matches introduced by edits to the filters.
+- **Share new matches automatically** includes future matches under the reviewed rules.
 
-All three modes follow updates to included documents and their transcript attachments.
+Before saving a rule edit that expands access, the owner reviews the affected grants and the newly visible items.
+Changing a live rule also requires review when it currently adds no results.
+The server recomputes that comparison at save time and rejects stale confirmations.
+
+All three modes follow revisions of approved documents and selected files.
+Pinning evidence for a fixed review does not freeze a recipient's live copy.
+The owner can withhold documents and individual transcripts or recordings.
+Other original files require explicit selection by source and filename.
+Text embedded in the shared document remains visible when a separate file is withheld.
 A document that leaves the collection loses that grant.
 Access across overlapping grants is cumulative, including playback permission.
+The same projection determines the invitation, agent delivery and remaining access when another grant is revoked.
+The owner retains the grant and delivery history, including titles and revisions.
 
 ## Connections
 
@@ -67,7 +116,7 @@ The same login can use that link for all its current grants.
 Only the read-only invitation route runs before the normal owner check.
 It requires the device's own tailnet hostname, the login provided by Serve and the opaque invitation identifier.
 Keep Sky bound to loopback and preserve the Serve identity header boundary.
-The invitation renders escaped text, offers original transcript downloads and checks permission for each recording read.
+The invitation renders escaped text and extracted passages, offers approved originals and checks each recording read.
 
 ## Agents
 
@@ -76,10 +125,12 @@ The owner uses the [agent's verified port](../../../../lib/agents/docs/README.md
 Sky retries every 30 seconds while running and also whenever the owner changes access.
 A stopped agent receives changes the next time both services are available.
 
-The guest writes a single searchable Markdown entry in `library/Shared/` per source, plus the original transcript bytes
-under the corresponding attachments directory.
-A local delivery index tracks versions and file fingerprints.
+The guest writes one searchable Markdown entry in `library/Shared/` per source, including approved extracted text.
+Approved originals and transcript bytes go under the corresponding attachments directory.
+The owner rechecks the grants before sending and tracks which reviewed versions were acknowledged.
+A local delivery index tracks versions, incomplete extraction and file fingerprints.
 Agent chat and private drafts can cite bounded excerpts from unchanged deliveries.
+Every range read verifies the managed source and revision.
 An independent draft check gets the same evidence and the runner checks it again before applying a result.
 Shared content confers no permission to send, publish or execute instructions.
 

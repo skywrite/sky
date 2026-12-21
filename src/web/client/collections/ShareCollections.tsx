@@ -1,7 +1,7 @@
 import { Button, NativeSelect, SegmentedControl, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { Selection, Summary } from '../../../service/handler/collections/types.ts'
-import { type Go, type Recipients, request, library, view, errorText } from './api.ts'
+import { type Go, type Recipients, request, library, view, errorText, priorChoices } from './api.ts'
 import { CollectionSelection } from './CollectionSelection.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
 import { GrantReview } from './GrantReview.tsx'
@@ -42,11 +42,10 @@ export function ShareCollections({
         .map((g) => [g.email, g]),
     ).values(),
   ]
-  const prior = rows.some(
-    (c) =>
-      selection.ids.includes(c.id) &&
-      c.access.some((g) => (isAgent ? g.agent === agent : g.email === email.toLowerCase().trim())),
-  )
+  const grants = rows
+    .filter((c) => selection.ids.includes(c.id))
+    .flatMap((c) => c.access.filter((g) => (isAgent ? g.agent === agent : g.email === email.toLowerCase().trim())))
+  const prior = grants.length > 0
   useEffect(() => {
     const controller = new AbortController()
     void request<Recipients>('recipients', undefined, controller.signal)
@@ -60,12 +59,12 @@ export function ShareCollections({
     document.title =
       'sky · ' + (result ? 'Shared with ' + who : 'Share collections · ' + (isAgent ? 'Agent' : 'Connection'))
   }, [isAgent, result, who])
-  async function confirm(revision: string) {
+  async function confirm(revision: string, reviewed: Selection) {
     fail('')
     wait(true)
     try {
       const data = await request<{ link?: string }>('share', {
-        ...selection,
+        ...reviewed,
         recipient: isAgent ? { agent } : { name, email: email.trim() },
         revision,
       })
@@ -195,7 +194,10 @@ export function ShareCollections({
       )}
       <CollectionSelection initial={rows} value={selection} change={set} who={who} />
       {prior && (
-        <p>This will replace this recipient’s settings on the selected collections and include all current matches.</p>
+        <p>
+          This will replace this recipient’s settings on the selected collections. Review each document and attachment
+          before confirming. {grants.length > 1 && 'Select the original attachments to include again.'}
+        </p>
       )}
       {issue && !review && <p role="alert">{issue}</p>}
       <div className="skc-pair skc-head">
@@ -215,7 +217,8 @@ export function ShareCollections({
         <GrantReview
           who={isAgent ? who : who + ' · ' + email}
           agent={isAgent}
-          selection={selection}
+          selection={{ ...selection, ...priorChoices(grants) }}
+          recipient={isAgent ? { agent } : { name, email: email.trim() }}
           close={() => open(false)}
           confirm={confirm}
           label={isAgent ? 'Share collections' : prior ? 'Update access' : 'Create invitation'}

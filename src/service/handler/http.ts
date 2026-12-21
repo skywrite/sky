@@ -239,6 +239,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       roots: markdownDirs,
       store: markdownStore,
       scoreFor: createScoreLookup(options.store),
+      scores: () =>
+        scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), store.getTagsWithScores()),
       data: userDataDir,
       host: options.agents,
       trashDir,

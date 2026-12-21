@@ -58,6 +58,7 @@ import { warmSearchIndex } from './handler/search/notebook.ts'
 import type { SettingsRoutesOptions } from './handler/settings/mod.ts'
 import type { StreaksRoutesOptions } from './handler/streaks/mod.ts'
 import type { TrackingRoutesOptions } from './handler/tracking/mod.ts'
+import { scoresFrom } from './handler/vocabulary/mod.ts'
 import type { VoiceRoutesOptions } from './handler/voice/mod.ts'
 import { createWebSocketHandler } from './handler/websocket.ts'
 import type { WeekCommands } from './handler/week/mod.ts'
@@ -299,6 +300,8 @@ export function createServer(options: ServerOptions): Server {
       data: options.userDataDir ?? DIR_USER_DATA,
       store: markdownStore,
       scoreFor: createScoreLookup(store),
+      scores: () =>
+        scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), store.getTagsWithScores()),
       host: options.agents,
       tailnet: options.tailnet,
     })

@@ -122,7 +122,8 @@ export function CollectionSelection({
             color="var(--sky-action-primary)"
           />
           <small>
-            Includes notes and .vtt, .srt and .txt files attached to meetings and videos. Recordings stay on your Sky.
+            Review documents and attached files before sharing. Recordings stay on your Sky. Current documents can
+            receive revisions in every mode.
           </small>
         </div>
       )}

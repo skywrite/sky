@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react'
 import type { Field, Filter, Matches } from '../../../service/handler/collections/types.ts'
 import { errorText, request } from './api.ts'
 
-export function useMatches(filter: Filter, q: string, field?: Field, browse = false, refresh?: Filter) {
+export function useMatches(
+  filter: Filter,
+  q: string,
+  field?: Field,
+  browse = false,
+  refresh?: Filter,
+  project?: string,
+) {
   const [limit, more] = useState(60)
   const [attempt, retry] = useState(0)
   const key = JSON.stringify({
@@ -11,6 +18,7 @@ export function useMatches(filter: Filter, q: string, field?: Field, browse = fa
     limit,
     field: field === 'date' || field === 'until' ? undefined : field,
     browse,
+    project,
   })
   const [result, set] = useState<{ key: string; value?: Matches; issue?: string }>()
   useEffect(() => {
@@ -22,7 +30,8 @@ export function useMatches(filter: Filter, q: string, field?: Field, browse = fa
             if (!controller.signal.aborted) set({ key, value })
           })
           .catch((e) => {
-            if (!controller.signal.aborted) set({ key, issue: errorText(e) })
+            if (!controller.signal.aborted)
+              set((old) => ({ key, issue: errorText(e), value: old?.key === key ? old.value : undefined }))
           })
       },
       q ? 85 : 0,

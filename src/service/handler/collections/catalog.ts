@@ -6,12 +6,19 @@ import ZoomVTT from '#commands/all/audio/transcript/lib/ZoomVTT/mod.ts'
 import { attachmentDestination } from '#lib/notebook/attachmentPaths.ts'
 import { isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import { parseSlackConversation } from '#shared/models/Message/slack/parse.ts'
 import { kindOf } from '../attachments/keep.ts'
 import { isPathWithinRoots } from '../markdown-preview/request.ts'
 import { type Entry, entriesOf, normalize } from '../search/notebook.ts'
+import { relatedRank } from './discovery.ts'
+import { extract, supported } from './extraction.ts'
 import { queryRunner } from './query.ts'
 import {
   type Filter,
+  type Saved,
+  type Extract,
+  fields,
+  ruleLabel,
   type Item,
   type ManualRule,
   type Matches,
@@ -30,6 +37,8 @@ export interface Source {
   values: Record<Facet, string[]>
   files: { name: string; text: string; data: Buffer; normalized: string }[]
   revision: string
+  originals: { name: string; read: () => Promise<Buffer>; inspect: () => Promise<Extract> }[]
+  indexed?: { name: string; normalized: string; text: string }[]
 }
 function strings(raw: unknown): string[] {
   return Array.isArray(raw) ? raw.flatMap(strings) : typeof raw === 'string' && raw.trim() ? [raw.trim()] : []
@@ -52,6 +61,7 @@ export async function resolveFile(data: string, id: string, name: string) {
 export interface Catalog {
   sources: Source[]
   query: ReturnType<typeof queryRunner>
+  withFiles: () => Promise<ReturnType<typeof queryRunner>>
 }
 export function createCatalog(
   store: MarkdownStore | null,
@@ -68,6 +78,7 @@ export function createCatalog(
   let projectNames = ''
   const versions = new WeakMap<Entry, string>()
   const cache = new Map<string, { key: string; file: Source['files'][number]; revision: string }>()
+  const extracted = new Map<string, Promise<Extract>>()
   async function build(entries: Entry[]) {
     const projects = new Set(
       entries
@@ -92,6 +103,8 @@ export function createCatalog(
       const { relativePath: id, kind, title, date, href } = r
       const item: Item = { id, kind, title, date, href, transcripts: [], recordings: [], missing: [] }
       const files: Source['files'] = []
+      const originals: Source['originals'] = []
+      const warnings: string[] = []
       const revisions: string[] = []
       const y = doc.yaml
       const series = [...strings(y['series']), ...strings(y['meetingSeries']), ...strings(y['meeting_series'])]
@@ -130,10 +143,45 @@ export function createCatalog(
       const attachments = unique(doc.attachments.map((a) => a.file))
       for (const name of attachments) {
         const transcript = (kind === 'meeting' || kind === 'video') && /\.(txt|vtt|srt)$/i.test(name)
-        if (!transcript && !['video', 'audio'].includes(kindOf(name))) continue
+        const media = ['video', 'audio'].includes(kindOf(name))
+        if (!transcript && !media && !supported.test(name)) {
+          warnings.push(name + ' · Unsupported format. Attach a PDF, Word, Excel or text copy.')
+          continue
+        }
         try {
           const { file, info } = await resolveFile(data, id, name)
           const key = [info.ino, info.mtimeMs, info.ctimeMs, info.size].join('-')
+          if (!media && !transcript) {
+            revisions.push(name, key)
+            if (info.size > 16 * 1024 * 1024) {
+              warnings.push(name + ' · Over 16 MiB. Split the file and retry.')
+              continue
+            }
+            const read = async () => {
+              const checked = await resolveFile(data, id, name)
+              const current = checked.info
+              if (key !== [current.ino, current.mtimeMs, current.ctimeMs, current.size].join('-'))
+                throw new CollectionError(name + ' changed. Refresh the document.')
+              return readFile(checked.file)
+            }
+            const inspect = async () => {
+              const cacheKey = file + '|' + key
+              let pending = extracted.get(cacheKey)
+              if (!pending) {
+                if (extracted.size >= 128) extracted.delete(extracted.keys().next().value!)
+                pending = read()
+                  .then((bytes) => extract(name, bytes))
+                  .catch((e) => {
+                    extracted.delete(cacheKey)
+                    throw e
+                  })
+                extracted.set(cacheKey, pending)
+              }
+              return pending
+            }
+            originals.push({ name, read, inspect })
+            continue
+          }
           if (!transcript) {
             revisions.push(name, key)
             item.recordings.push(name)
@@ -161,13 +209,21 @@ export function createCatalog(
         version = hash(JSON.stringify([id, doc.yaml, doc.markdown]))
         versions.set(entry, version)
       }
-      const row = {
+      if (warnings.length) item.warnings = warnings
+      if (originals.length) item.files = originals.map((f) => f.name)
+      const row: Source = {
         item,
+        originals,
         entry,
         values,
         files,
         revision: revisions.length ? hash(JSON.stringify([version, revisions])) : version,
       }
+      item.revision = row.revision
+      if (!attachments.length && doc.markdown.trim())
+        item.copyGroup = hash(JSON.stringify([kind, title, date, doc.yaml, doc.markdown]))
+      const edition = strings(y['revision'] ?? y['version'])[0]
+      if (edition) item.edition = edition
       if (!attachments.length) reusable.set(entry, row)
       result.push(row)
     }
@@ -187,6 +243,7 @@ export function createCatalog(
   }
   return async (force = false) => {
     if (!store) throw new CollectionError('Notebook search is still loading. Try again shortly.')
+    if (force) extracted.clear()
     if (force || !loading || store.version !== version || performance.now() - refreshed > 30000) {
       version = store.version
       refreshed = performance.now()
@@ -202,7 +259,33 @@ export function createCatalog(
                 row.entry.absolute,
                 row.files.map((f) => f.normalized),
               )
-          return { sources, query: queryRunner(store, { transcripts, scoreFor }) }
+          let expanded: Promise<ReturnType<typeof queryRunner>> | undefined
+          const indexFiles = async () => {
+            const texts = new Map(transcripts)
+            for (const row of sources) {
+              if (!row.originals.length) continue
+              const files: NonNullable<Source['indexed']> = []
+              for (const original of row.originals) {
+                const { name, text } = await original.inspect()
+                files.push({ name, text, normalized: normalize(text) })
+              }
+              row.indexed = files
+              texts.set(row.entry.absolute, [
+                ...(texts.get(row.entry.absolute) ?? []),
+                ...files.map((f) => f.normalized),
+              ])
+            }
+            return queryRunner(store, { transcripts: texts, scoreFor })
+          }
+          return {
+            sources,
+            query: queryRunner(store, { transcripts, scoreFor }),
+            withFiles: () =>
+              (expanded ??= indexFiles().catch((err) => {
+                expanded = undefined
+                throw err
+              })),
+          }
         })
         .catch((e) => {
           loading = undefined
@@ -213,9 +296,10 @@ export function createCatalog(
   }
 }
 
-function predicate([key, value]: ManualRule) {
+function predicate([key, value]: ManualRule, files = false) {
   if (key === 'date') return (s: Source) => !!s.item.date && s.item.date >= value
   if (key === 'until') return (s: Source) => !!s.item.date && s.item.date <= value
+  if (key === 'kind' && value === 'more') return (s: Source) => !['person', 'org', 'place', 'day'].includes(s.item.kind)
   if (key !== 'text') return (s: Source) => s.values[key].includes(value)
   const terms = normalize(value).split(' ').filter(Boolean)
   return (s: Source) =>
@@ -225,34 +309,74 @@ function predicate([key, value]: ManualRule) {
         s.entry.metadata.includes(t) ||
         s.entry.normalizedBody.includes(t) ||
         s.entry.names.some((n) => n.includes(t)) ||
-        s.files.some((f) => f.normalized.includes(t)),
+        s.files.some((f) => f.normalized.includes(t)) ||
+        (files && s.indexed?.some((f) => f.normalized.includes(t) || normalize(f.name).includes(t))),
     )
 }
 async function ruleMatch(catalog: Catalog, filter: Filter) {
   let highlight: string | undefined
+  const query =
+    filter.searchFiles &&
+    filter.rules.some((r) => r[0] === 'text' || (r[0] === 'query' && r[2].includes('bodyContains')))
+      ? await catalog.withFiles()
+      : catalog.query
+  const labels: string[] = []
   const tests: Array<(s: Source) => boolean> = []
   for (const rule of filter.rules) {
     if (rule[0] === 'query') {
-      const result = await catalog.query(rule[2])
+      const result = await query(rule[2])
+      labels.push(result.label)
       // GraphQL can see more of the notebook than the owner can share. Only test paths
       // already in this catalog, never open paths returned by the query.
       tests.push((s) => result.paths.has(s.entry.absolute))
       highlight ??= result.highlight
     } else {
-      tests.push(predicate(rule))
+      tests.push(predicate(rule, filter.searchFiles))
+      labels.push(fields[rule[0]] + ' · ' + ruleLabel(rule))
       if (rule[0] === 'text') highlight ??= rule[1]
     }
   }
   const test = (s: Source) =>
     tests.length > 0 && (filter.join === 'all' ? tests.every((test) => test(s)) : tests.some((test) => test(s)))
-  return { test, highlight }
+  const reason = (s: Source) => labels.filter((_, i) => tests[i](s)).join(' · ')
+  return { test, highlight, reason, labels }
 }
-export async function members(catalog: Catalog, filter: Filter) {
-  const all = catalog.sources
-  const { test } = await ruleMatch(catalog, filter),
-    included = new Set(filter.include),
-    excluded = new Set(filter.exclude)
-  return all.filter((s) => !excluded.has(s.item.id) && (included.has(s.item.id) || test(s)))
+// Resolve once per query. Each level applies its own exclusions after the union.
+async function nested(catalog: Catalog, filter: Filter, collections: Saved[]) {
+  const byId = new Map(collections.map((c) => [c.id, c]))
+  const cache = new Map<string, Set<Source>>()
+  const visiting = new Set<string>()
+  async function gather(parent: Filter): Promise<Map<Source, string>> {
+    const result = new Map<Source, string>()
+    for (const id of parent.children ?? []) {
+      const child = byId.get(id)
+      if (!child || visiting.has(id))
+        throw new CollectionError('Review the included collections. A link is missing or circular.')
+      let rows = cache.get(id)
+      if (!rows) {
+        visiting.add(id)
+        const descendants = await gather(child)
+        visiting.delete(id)
+        rows = new Set(await select(catalog, child, descendants))
+        cache.set(id, rows)
+      }
+      for (const row of rows) if (!result.has(row)) result.set(row, child.name)
+    }
+    return result
+  }
+  return gather(filter)
+}
+
+async function select(catalog: Catalog, filter: Filter, inherited: Map<Source, string>) {
+  const { test } = await ruleMatch(catalog, filter)
+  const included = new Set(filter.include)
+  const excluded = new Set(filter.exclude)
+  return catalog.sources.filter(
+    (s) => !excluded.has(s.item.id) && (included.has(s.item.id) || inherited.has(s) || test(s)),
+  )
+}
+export async function members(catalog: Catalog, filter: Filter, collections: Saved[] = []) {
+  return select(catalog, filter, await nested(catalog, filter, collections))
 }
 const spoken = new WeakMap<Source['files'][number], string>()
 function dialogue(file: Source['files'][number]) {
@@ -264,16 +388,33 @@ function dialogue(file: Source['files'][number]) {
   spoken.set(file, words)
   return words
 }
-function excerpt(s: Source, q: string) {
+function excerpt(s: Source, q: string, files = false) {
   const parts = q.trim().toLowerCase().split(/\s+/)
   const full = q && !contains(s.entry.body, q) && s.files.find((f) => f.normalized.includes(normalize(q)))
   const phrase = !full && parts.find((t) => t && contains(s.entry.body, t))
   const found = full || (!phrase && q && s.files.find((f) => parts.some((t) => f.normalized.includes(t))))
-  const text = found ? dialogue(found) : s.entry.body || s.entry.result.subtitle || ''
+  const file = files && q && !found && !phrase && s.indexed?.find((f) => parts.some((t) => f.normalized.includes(t)))
+  let text = found
+    ? dialogue(found)
+    : file
+      ? file.text.replace(/\s+/g, ' ')
+      : s.entry.body || s.entry.result.subtitle || ''
+  if (s.item.kind === 'message' && !file && !found) {
+    const { messages } = parseSlackConversation(s.entry.doc.markdown)
+    const message = messages.find((m) => q && contains(m.body, q)) ?? messages[0]
+    const channel = String(s.entry.doc.yaml['to'] ?? '')
+    if (message) text = message.author + ' · ' + message.body
+    text =
+      (channel.startsWith('#') ? channel + ' · ' : '') +
+      text
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+  }
   const term = (q && contains(text, q) && q) || phrase || parts.find((t) => contains(text, t)) || ''
   const start = Math.max(0, text.toLowerCase().indexOf(term) - 45)
   return (
-    (found ? 'Transcript · ' : '') +
+    (found ? 'Transcript · ' : file ? file.name + ' · ' : '') +
     (start ? '…' : '') +
     text.slice(start, start + 188) +
     (text.length > start + 188 ? '…' : '')
@@ -305,14 +446,17 @@ export async function matches(
   limit: number,
   field?: Facet,
   browse = false,
+  project?: string,
+  collections: Saved[] = [],
 ): Promise<Matches> {
   const all = catalog.sources
   const rules: Rule[] = q ? [...filter.rules, ['text', q]] : filter.rules
   const draft = { ...filter, rules }
-  const { test: match, highlight } = await ruleMatch(catalog, draft)
+  const { test: match, highlight, reason, labels } = await ruleMatch(catalog, draft)
   const pinned = new Set(filter.include),
     excluded = new Set(filter.exclude)
-  const hits = browse && !rules.length ? all : all.filter(match)
+  const inherited = await nested(catalog, filter, collections)
+  const hits = browse && !rules.length ? all : all.filter((s) => match(s) || (!browse && inherited.has(s)))
   const rows = browse
     ? hits
     : [...all.filter((s) => pinned.has(s.item.id)), ...hits.filter((s) => !pinned.has(s.item.id))]
@@ -349,8 +493,47 @@ export async function matches(
       if (key && !direct && options.some((o) => o.rule[0] === k)) continue
       const rule: Rule = [k, v]
       const next = [...(direct ? filter.rules : rules), rule]
-      const size = (await members(catalog, { ...filter, rules: next })).length
+      const size = (await members(catalog, { ...filter, rules: next }, collections)).length
       if (size) options.push({ rule, rules: next, count: size })
+    }
+  }
+  const related: Item[] = []
+  if (!browse && !field && (rules.length || pinned.size || project)) {
+    const seen = new Set([...rows.map((s) => s.item.id), ...excluded])
+    const topic =
+      rules
+        .filter(([k]) => ['series', 'tag', 'project', 'query', 'text'].includes(k))
+        .map((r) => r[1])
+        .join(' ') ||
+      project ||
+      ''
+    const projects = new Set(rows.flatMap((s) => s.values.project))
+    if (project) projects.add(project)
+    if (topic || projects.size) {
+      const compare = relatedRank(topic)
+      const candidates = all
+        .flatMap((s) => {
+          if (seen.has(s.item.id)) return []
+          const link = s.values.project.find((p) => projects.has(p))
+          const names = [
+            ...s.values.series,
+            ...s.values.project,
+            ...s.values.tag,
+            s.item.title,
+            ...(s.item.files ?? []),
+          ]
+          const ranked = compare(s, names)
+          if (!link && ranked.score < 0.24) return []
+          return [
+            {
+              s,
+              score: ranked.score + (link ? 0.3 : 0),
+              reason: link ? 'Same project · ' + link : 'Related · ' + ranked.label,
+            },
+          ]
+        })
+        .sort((a, b) => b.score - a.score)
+      for (const { s, reason } of candidates.slice(0, 6)) related.push({ ...s.item, reason })
     }
   }
   const paths = new Set(filter.include.length ? all.map((s) => s.item.id) : [])
@@ -358,7 +541,13 @@ export async function matches(
     count,
     total: rows.length,
     highlight: q || highlight,
-    rows: rows.slice(0, limit).map((s) => ({ ...s.item, text: excerpt(s, q || highlight || '') })),
+    rows: rows.slice(0, limit).map((s) => ({
+      ...s.item,
+      reason: pinned.has(s.item.id) ? 'Added manually' : (inherited.get(s) ?? reason(s)),
+      text: excerpt(s, q || highlight || '', filter.searchFiles),
+    })),
+    related,
+    labels,
     options,
     facets: values,
     missing: filter.include.filter((id) => !paths.has(id)),

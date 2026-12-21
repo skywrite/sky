@@ -20,6 +20,8 @@ export interface Filter {
   join: 'all' | 'any'
   include: string[]
   exclude: string[]
+  children?: string[]
+  searchFiles?: boolean
 }
 export type QueryPlan = { rule: QueryRule; label: string }
 export type Interpretation = { plan: QueryPlan | null }
@@ -31,7 +33,7 @@ export const modes = {
 }
 export type Mode = keyof typeof modes
 export type Definition = Filter & { name: string; description: string }
-export type Saved = Definition & { id: string; revision: string }
+export type Saved = Definition & { id: string; revision: string; projectId?: string }
 export interface Item {
   id: string
   title: string
@@ -39,11 +41,23 @@ export interface Item {
   date?: string
   href: string
   text?: string
+  reason?: string
+  revision?: string
+  files?: string[]
+  warnings?: string[]
+  copyGroup?: string
+  edition?: string
   transcripts: string[]
   recordings: string[]
   missing: string[]
 }
-export type Selection = { ids: string[]; mode: Mode; recordings: boolean }
+export interface Restrictions {
+  withheld?: string[]
+  // Pairs of source id and filename. Original document attachments are opt-in.
+  allowFiles?: [string, string][]
+  hideFiles?: [string, string][]
+}
+export type Selection = Restrictions & { ids: string[]; mode: Mode; recordings: boolean }
 export interface Suggestion {
   rule: Rule
   rules: Rule[]
@@ -55,10 +69,12 @@ export interface Matches {
   rows: Item[]
   total: number
   options: Suggestion[]
+  related?: Item[]
+  labels?: string[]
   facets: [string, number][]
   missing: string[]
 }
-export interface Grant {
+export interface Grant extends Restrictions {
   id: string
   invite?: string
   collection: string
@@ -74,14 +90,64 @@ export interface Grant {
 export type Access = Omit<Grant, 'approved' | 'skipped' | 'scope'> & {
   count: number
   pending: Item[]
+  inactive?: string[]
   link?: string
   paused: boolean
   status?: string
 }
 export type Summary = Saved & { count: number; access: Access[] }
 export type Overview = { collections: Summary[]; problems: string[]; guest: boolean }
-export type Review = { items: Item[]; revision: string; groups: { name: string; count: number }[] }
-export type Detail = { item: Item; body: string; files: { name: string; text: string }[] }
+export type Review = {
+  items: Item[]
+  available: Item[]
+  overlap?: { item: Item; collections: string[] }[]
+  revision: string
+  groups: { name: string; count: number }[]
+}
+export interface Passage {
+  label: string
+  text: string
+  issue?: string
+}
+export type Extract = { name: string; text: string; parts: Passage[] }
+export type Detail = {
+  item: Item
+  body: string
+  files: Extract[]
+  sections: Passage[]
+  inspected: number[]
+  revision: string
+}
+export type Evidence = {
+  item: Item
+  sourceId: string
+  revision: string
+  locations: string[]
+  coverage: 'partial' | 'available'
+  issues: string[]
+  inspected: number[]
+}
+export type Edition = { version: string; created: string; sources: Evidence[]; collection: string }
+export type Changes = { added: Evidence[]; removed: Evidence[]; changed: { before: Evidence; after: Evidence }[] }
+export type History = { editions: Edition[]; current: Edition; changes: Changes; gaps: string[]; stale?: string }
+export type Links = {
+  id: string
+  name: string
+  approved?: Edition
+  changes?: Changes
+  gaps: string[]
+  stale?: string
+}[]
+export type Audit = {
+  collection: string
+  name: string
+  at: string
+  action: string
+  titles: string[]
+  revisions: string[]
+}
+export type Expansion = { token: string; grants: { id: string; name: string; items: Item[] }[] }
+
 export type Recipient = { agent: string } | { name: string; email: string }
 export const count = (n: number, what = 'document') => n + ' ' + what + (n === 1 ? '' : 's')
 export const kindLabel = (kind: string) =>

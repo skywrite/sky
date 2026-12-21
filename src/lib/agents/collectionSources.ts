@@ -11,8 +11,14 @@ export const receivedDocument = z.object({
   title: z.string(),
   file: z.string().regex(/^[a-zA-Z0-9_-]+\.md$/),
   fingerprint: digest,
+  partial: z.boolean().optional(),
   playback: digest.array().default([]),
-  attachments: z.array(z.object({ file: z.string().regex(/^[a-zA-Z0-9_-]+\.(?:vtt|srt|txt)$/i), fingerprint: digest })),
+  attachments: z.array(
+    z.object({
+      file: z.string().regex(/^[a-zA-Z0-9_-]+\.(?:vtt|srt|txt|md|pdf|xlsx?|csv|docx)$/i),
+      fingerprint: digest,
+    }),
+  ),
 })
 export const receivedIndex = (stateDir: string) => path.join(stateDir, 'collections', 'received.json')
 export interface SharedSource {
@@ -21,6 +27,7 @@ export interface SharedSource {
   content: string
   version: string
   truncated: boolean
+  partial?: boolean
 }
 const stop = new Set(
   'the and for what did have last our you all about three these with from please them they how can would could should before after were that this when latest first recent'.split(
@@ -60,7 +67,14 @@ export async function changedDocuments(base: string, stateDir: string, seen: Rec
     const text = await managedText(root, row)
     if (!text) continue
     const content = text.slice(0, 4800)
-    sources.push({ id, version: row.fingerprint, title: row.title, content, truncated: text.length > content.length })
+    sources.push({
+      id,
+      version: row.fingerprint,
+      title: row.title,
+      content,
+      truncated: text.length > content.length || !!row.partial,
+      ...(row.partial && { partial: true }),
+    })
     if (sources.length === 6) break
   }
   return sources
@@ -101,7 +115,8 @@ export async function collectionSources(
       version: row.fingerprint,
       title: row.title,
       content: excerpt,
-      truncated: contents.length > excerpt.length,
+      truncated: contents.length > excerpt.length || !!row.partial,
+      ...(row.partial && { partial: true }),
     }
     best.push({ score, date: row.file.slice(0, 10), source })
   }
@@ -109,4 +124,37 @@ export async function collectionSources(
     .sort((a, b) => b.score - a.score || b.date.localeCompare(a.date) || a.source.id.localeCompare(b.source.id))
     .slice(0, 6)
     .map((row) => row.source)
+}
+
+export type SharedPassage = SharedSource & { offset: number; next?: number; total: number; partial: boolean }
+export type ReadShared = (id: string, version: string, offset: number) => Promise<SharedPassage | undefined>
+
+// A reference from the search results only identifies a delivery. Each read independently checks
+// that it is still managed, unchanged and at the revision that supplied the excerpt.
+export async function readShared(
+  base: string,
+  stateDir: string,
+  id: string,
+  version: string,
+  offset: number,
+): Promise<SharedPassage | undefined> {
+  if (!Number.isSafeInteger(offset) || offset < 0) return
+  const row = (await deliveries(stateDir)).find((r) => sourceId(r) === id && r.fingerprint === version)
+  if (!row) return
+  const text = await managedText(await realpath(base), row)
+  if (!text || offset >= text.length) return
+  const content = text.slice(offset, offset + 16000)
+  const end = offset + content.length
+  if (!(await deliveries(stateDir)).some((r) => r.id === row.id && r.fingerprint === version)) return
+  return {
+    id,
+    version,
+    title: row.title,
+    offset,
+    content,
+    total: text.length,
+    next: end < text.length ? end : undefined,
+    truncated: offset > 0 || end < text.length,
+    partial: !!row.partial,
+  }
 }

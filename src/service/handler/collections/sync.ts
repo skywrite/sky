@@ -69,10 +69,12 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
     const { inventory } = await send('hello', null)
     const known = new Map(must(inventory).map((r) => [r.id, r.revision]))
     const state = await store.read()
-    const rows = await projected(state, await store.catalog(), (g) => g.agent === key)
+    const catalog = await store.catalog()
+    const rows = await projected(state, catalog, (g) => g.agent === key)
     const ids = new Set(rows.map((r) => hash(r.source.item.id)))
     if ([...known.keys()].some((k) => !ids.has(k))) await send('prune', [...ids])
     const failures: string[] = []
+    const delivered: import('./catalog.ts').Source[] = []
     const scope = (s: typeof state) =>
       JSON.stringify([s.grants.filter((g) => g.agent === key), s.collections.map((c) => [c.id, c.revision])])
     const initial = scope(state)
@@ -85,13 +87,21 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
         return
       }
       try {
-        await send('put', pack(source, play))
+        const packet = await pack(source, play)
+        if (scope(await store.read()) !== initial) {
+          again = true
+          return
+        }
+        await send('put', packet)
+        delivered.push(source)
       } catch (e) {
         if (!(e instanceof CollectionError)) throw e
         failures.push(source.item.title)
       }
     }
     signal.throwIfAborted()
+    await store.delivered(key, delivered, state)
+    if (!failures.length) await store.acknowledge(key, state, catalog)
     if (rows.some((r) => r.play && r.source.item.recordings.length)) {
       if (!players.has(key)) {
         const controller = new AbortController()
@@ -133,9 +143,11 @@ export function agentSync(store: CollectionStore, host?: AgentsHost) {
             if (transfer.signal.aborted) return
             store.status.set(
               key,
-              (e instanceof AgentError || e instanceof CollectionError
-                ? e.message
-                : 'Check the agent’s Sky version and Shared folder.') + ' Sync will retry.',
+              (e instanceof AgentError ? 'Offline · ' : 'Needs attention · ') +
+                (e instanceof AgentError || e instanceof CollectionError
+                  ? e.message
+                  : 'Check the agent’s Sky version and Shared folder.') +
+                ' Sync will retry.',
             )
           } finally {
             transfers.delete(key)

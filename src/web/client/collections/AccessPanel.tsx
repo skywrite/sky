@@ -1,8 +1,9 @@
 import { Button, Modal, Checkbox } from '@mantine/core'
 import { useState, useEffect } from 'react'
 import { count, type Item, modes, type Access, type Mode } from '../../../service/handler/collections/types.ts'
-import { request, errorText } from './api.ts'
+import { request, errorText, priorChoices } from './api.ts'
 import { DocumentRows } from './DocumentRows.tsx'
+import { GrantReview } from './GrantReview.tsx'
 
 export function AccessPanel({
   access,
@@ -15,15 +16,22 @@ export function AccessPanel({
   close: () => void
   refresh: () => void
 }) {
+  const [edit, select] = useState(false)
   const [mode, set] = useState(access.mode)
   const [allow, play] = useState(access.recordings)
   const [busy, wait] = useState(false)
   const [issue, fail] = useState('')
   const [remove, ask] = useState(false)
+  const [overlap, other] = useState<{ name: string; items: Item[] }[]>([])
   const [items, show] = useState<Item[]>()
   useEffect(() => {
     if (access.paused) return
     const controller = new AbortController()
+    void request<typeof overlap>('overlap', { id: access.id }, controller.signal)
+      .then(other)
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(errorText(e))
+      })
     void request<Item[]>('shared-documents', { id: access.id }, controller.signal)
       .then(show)
       .catch((e) => {
@@ -31,11 +39,21 @@ export function AccessPanel({
       })
     return () => controller.abort()
   }, [access.id, access.paused])
-  async function apply(action: string, document?: string) {
+  async function apply(action: string, document?: string, bulk = false) {
     wait(true)
     fail('')
     try {
-      await request('access', { id: access.id, action, document, mode, recordings: allow })
+      await request('access', {
+        id: access.id,
+        action,
+        document,
+        documents:
+          bulk || document
+            ? access.pending.filter((d) => bulk || d.id === document).map(({ id, revision }) => ({ id, revision }))
+            : undefined,
+        mode,
+        recordings: allow,
+      })
       refresh()
       close()
     } catch (e) {
@@ -44,17 +62,56 @@ export function AccessPanel({
       wait(false)
     }
   }
+  const recipient = access.agent ? { agent: access.agent } : { email: access.email!, name: access.name }
+  if (edit && items)
+    return (
+      <GrantReview
+        who={access.email ?? access.name}
+        agent={!!access.agent}
+        recipient={recipient}
+        label="Update access"
+        busy={busy}
+        error={issue}
+        selection={{
+          ids: [access.collection],
+          mode,
+          recordings: allow,
+          ...priorChoices([access]),
+        }}
+        close={() => select(false)}
+        confirm={async (revision, choices) => {
+          wait(true)
+          try {
+            await request('share', { ...choices, revision, recipient })
+            refresh()
+            close()
+          } catch (e) {
+            fail(errorText(e))
+          } finally {
+            wait(false)
+          }
+        }}
+      />
+    )
   return (
     <Modal centered opened onClose={close} title={access.name} size={640}>
       <div className="skc-dialog">
         <p>
           <strong>{collection}</strong> · {access.email ?? 'Agent'} · Read only
         </p>
+        {overlap.map((g) => (
+          <details key={g.name} open={remove}>
+            <summary>
+              Also shared through {g.name} · {count(g.items.length)}
+            </summary>
+            <DocumentRows rows={g.items} sharing={{ recordings: true }} />
+          </details>
+        ))}
         {remove ? (
           <p>
             Remove access to this collection? Documents shared through other collections stay available.
-            {access.agent ? ' Sky moves unchanged copies to Trash on the next sync.' : ''} Copies saved elsewhere will
-            remain.
+            {access.agent ? ' Sky moves unchanged copies to Trash on the next sync.' : ''} Downloaded copies and
+            quotations may remain.
           </p>
         ) : (
           <>
@@ -69,7 +126,20 @@ export function AccessPanel({
                     {items ? <DocumentRows rows={items} sharing={access} /> : <p>Loading documents…</p>}
                   </div>
                 </details>
+                <button className="skc-link" disabled={!items || busy} onClick={() => select(true)}>
+                  Edit documents and files
+                </button>
                 {access.pending.length > 0 && <strong>Review additions</strong>}
+                {access.pending.length > 1 && (
+                  <div className="skc-actions">
+                    <Button disabled={busy} onClick={() => apply('allow', undefined, true)}>
+                      Approve all {access.pending.length}
+                    </Button>
+                    <Button disabled={busy} onClick={() => apply('skip', undefined, true)}>
+                      Keep all private
+                    </Button>
+                  </div>
+                )}
                 {access.pending.map((d) => (
                   <div key={d.id}>
                     <DocumentRows rows={[d]} sharing={access} />
@@ -100,7 +170,7 @@ export function AccessPanel({
                     onChange={(e) => play(e.target.checked)}
                   />
                   {mode === 'live' && access.mode !== 'live' && (
-                    <p>All current matches, including previously skipped documents, will be shared immediately.</p>
+                    <p>New matches will be shared automatically. Review the current selection first.</p>
                   )}
                 </div>
               </>
@@ -121,8 +191,8 @@ export function AccessPanel({
               <Button color="red" variant="subtle" onClick={() => ask(true)}>
                 Remove access
               </Button>
-              <Button loading={busy} disabled={access.paused} variant="primary" onClick={() => apply('change')}>
-                Save changes
+              <Button loading={busy} disabled={access.paused || !items} variant="primary" onClick={() => select(true)}>
+                Review changes
               </Button>
             </>
           )}

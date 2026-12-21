@@ -20,49 +20,92 @@ export function DocumentRows({
   checked,
   toggle,
   sharing,
+  permissions,
 }: {
   rows: Item[]
   term?: string
   checked?: (id: string) => boolean
   toggle?: (id: string) => void
   sharing?: { recordings: boolean }
+  permissions?: (item: Item) => import('react').ReactNode
 }) {
   const [preview, set] = useState<Item>()
-  return (
-    <div className="skc-rows">
-      {rows.map((d) => (
-        <div className="skc-row" key={d.id}>
-          {checked && (
-            <Checkbox
-              color="var(--sky-action-primary)"
-              radius={6}
-              aria-label={d.title}
-              checked={checked(d.id)}
-              onChange={() => toggle?.(d.id)}
-            />
-          )}
-          <button className="skc-doc" type="button" onClick={() => set(d)}>
-            <span>
-              <strong>
-                <Highlight text={d.title} q={term} />
-              </strong>
-              {sharing && (d.transcripts.length > 0 || (sharing.recordings && d.recordings.length > 0)) && (
-                <small>{[...d.transcripts, ...(sharing.recordings ? d.recordings : [])].join(' · ')}</small>
-              )}
-              {d.text && (
+  const groups = new Map<string, Item[]>()
+  const repeats = new Map<string, number>()
+  for (const row of rows) {
+    const key = row.copyGroup ?? row.id
+    const group = groups.get(key) ?? []
+    group.push(row)
+    groups.set(key, group)
+    repeats.set(row.title, (repeats.get(row.title) ?? 0) + 1)
+  }
+  const render = (d: Item) => (
+    <div key={d.id}>
+      <div className="skc-row">
+        {checked && (
+          <Checkbox
+            color="var(--sky-action-primary)"
+            radius={6}
+            aria-label={d.title}
+            checked={checked(d.id)}
+            onChange={() => toggle?.(d.id)}
+          />
+        )}
+        <button className="skc-doc" type="button" onClick={() => set(d)}>
+          <span>
+            <strong>
+              <Highlight text={d.title} q={term} />
+            </strong>
+            {(d.edition || (repeats.get(d.title) ?? 0) > 1) && (
+              <small>
+                {d.edition ? 'Version ' + d.edition : 'Revision ' + d.revision?.slice(0, 10)} · {d.id.split('/').at(-1)}
+              </small>
+            )}
+            {d.reason && !sharing && <small className="skc-reason">{d.reason}</small>}
+            {sharing &&
+              !permissions &&
+              (!!d.files?.length || d.transcripts.length > 0 || (sharing.recordings && d.recordings.length > 0)) && (
                 <small>
-                  <Highlight text={d.text} q={term} />
+                  {[...(d.files ?? []), ...d.transcripts, ...(sharing.recordings ? d.recordings : [])].join(' · ')}
                 </small>
               )}
-            </span>
-            <span className="skc-meta">
-              {kindLabel(d.kind)}
-              <small>{sharing ? d.date : meta(d)}</small>
-            </span>
-          </button>
-        </div>
-      ))}
-      {preview && <DocumentPreview item={preview} term={term} close={() => set(undefined)} />}
+            {d.text && (
+              <small>
+                <Highlight text={d.text} q={term} />
+              </small>
+            )}
+          </span>
+          <span className="skc-meta">
+            {kindLabel(d.kind)}
+            <small>{sharing ? d.date : meta(d)}</small>
+          </span>
+        </button>
+      </div>
+      {permissions?.(d)}
+    </div>
+  )
+  return (
+    <div className="skc-rows">
+      {[...groups].map(([key, group]) =>
+        group.length === 1 ? (
+          render(group[0])
+        ) : (
+          <details key={key} open={!!sharing}>
+            <summary>
+              {group[0].title} · {group.length} identical copies
+            </summary>
+            {group.map(render)}
+          </details>
+        ),
+      )}
+      {preview && (
+        <DocumentPreview
+          permissions={sharing ? preview : undefined}
+          item={preview}
+          term={term}
+          close={() => set(undefined)}
+        />
+      )}
     </div>
   )
 }

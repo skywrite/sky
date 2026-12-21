@@ -676,3 +676,99 @@ button.skc-chip:hover {
     gap: 6px;
   }
 }
+
+.skc-modes,
+.skc-follow,
+.skc-reader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.skc-modes button {
+  color: var(--sky-text-2);
+  background: transparent;
+  border: 0;
+  padding: 6px 0;
+  font: inherit;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+.skc-modes button[aria-pressed='true'] {
+  color: var(--sky-action-primary);
+  border-color: currentColor;
+}
+.skc-modes button:hover {
+  color: var(--sky-text);
+}
+.skc-follow > div:first-child,
+.skc-reader > * {
+  flex: 1 1 185px;
+  min-width: 0;
+}
+.skc-reader select {
+  max-width: 100%;
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  padding: 7px;
+  border-radius: 8px;
+}
+.skc-query-tools,
+.skc-reason {
+  color: var(--sky-text-2);
+  font-size: 15px;
+  margin: 10px 0;
+}
+.skc-query-tools input {
+  accent-color: var(--sky-action-primary);
+}
+.skc-doc .skc-reason {
+  margin: 2px 0;
+  color: var(--sky-action-primary);
+}
+.skc-related,
+.skc-history,
+.skc-permissions {
+  margin: 16px 0;
+}
+.skc-related summary,
+.skc-history summary,
+.skc-dialog summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.skc-dialog pre,
+.skc-history pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.skc-warning {
+  color: var(--sky-action-danger);
+}
+.skc-permissions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-left: 36px;
+}
+.skc-history .skc-line {
+  flex-wrap: wrap;
+}
+.skc-history .skc-line > span {
+  min-width: 0;
+  flex: 1;
+}
+.skc-history .skc-line small {
+  display: block;
+}
+.skc-history > summary {
+  padding-block: 8px;
+}
+.skc-history .skc-actions {
+  margin: 10px 0;
+}
+.skc-inner .skc-changes {
+  margin: 14px 0;
+}

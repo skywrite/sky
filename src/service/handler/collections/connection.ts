@@ -47,6 +47,17 @@ export function connectionPage(store: CollectionStore, identity: () => Promise<T
         return readPart(store.options.data, rows, request)
       })
     }
+    const file = c.req.query('file')
+    if (file) {
+      const rows = await projected(state, all, (g) => grants.includes(g))
+      for (const { source } of rows)
+        for (const original of source.originals)
+          if (hash(JSON.stringify([source.item.id, source.revision, original.name])) === file) {
+            c.header('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(original.name))
+            return c.body(new Uint8Array(await original.read()), 200, { 'Content-Type': 'application/octet-stream' })
+          }
+      return denied()
+    }
     const transcript = c.req.query('transcript')
     if (transcript) {
       const rows = await projected(state, all, (g) => grants.includes(g))
@@ -61,7 +72,15 @@ export function connectionPage(store: CollectionStore, identity: () => Promise<T
     const selected = c.req.query('collection')
     const groups = state.collections.filter((col) => grants.some((g) => g.collection === col.id))
     const current = groups.find((g) => hash(g.id) === selected) ?? groups[0]
-    const list = await projected(state, all, (g) => grants.includes(g) && g.collection === current.id)
+    const selectedSources = await projected(state, all, (g) => grants.includes(g) && g.collection === current.id)
+    const ids = new Set(selectedSources.map((r) => r.source.item.id))
+    const list =
+      grants.length === 1
+        ? selectedSources
+        : (await projected(state, all, (g) => grants.includes(g))).filter((r) => ids.has(r.source.item.id))
+    const documents = await Promise.all(
+      list.map(async ({ source }) => Promise.all(source.originals.map((f) => f.inspect()))),
+    )
     return c.html(html`<!doctype html>
       <html lang="en">
         <head>
@@ -119,9 +138,31 @@ export function connectionPage(store: CollectionStore, identity: () => Promise<T
           ${
             list.length
               ? list.map(
-                  ({ source, play }) => html`<details>
+                  ({ source, play }, index) => html`<details>
                     <summary>${source.item.title}<small>${source.item.date ?? ''}</small></summary>
+                    <small>Revision ${source.item.revision?.slice(0, 12)}</small>
+                    ${source.item.missing.length || source.item.warnings?.length ? html`<p>Partial coverage. Ask the owner to check the original for missing or unreadable material.</p>` : ''}
                     <pre>${source.entry.doc.markdown}</pre>
+                    ${documents[index].map(
+                      (f) => html`<a href="?file=${hash(JSON.stringify([source.item.id, source.revision, f.name]))}"
+                          >Download ${f.name}</a
+                        >
+                        ${f.parts.map(
+                          (p) =>
+                            html`<details>
+                              <summary>${p.label}</summary>
+                              <pre>${p.text}</pre>
+                              <small>${p.issue ?? ''}</small>
+                            </details>`,
+                        )}`,
+                    )}
+                    ${source.files.map(
+                      (f) =>
+                        html`<details>
+                          <summary>${f.name}</summary>
+                          <pre>${f.text}</pre>
+                        </details>`,
+                    )}
                     ${source.files.map((f) => html`<a href="?transcript=${hash(JSON.stringify([source.item.id, f.name]))}">Download ${f.name}</a>`)}
                     ${play ? source.item.recordings.map((f) => html`<video aria-label="${f}" controls preload="none" src="?recording=${mediaKey(source, f)}"></video>`) : ''}
                   </details>`,

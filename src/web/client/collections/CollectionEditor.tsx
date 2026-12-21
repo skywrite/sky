@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Modal, Textarea, TextInput } from '@mantine/core'
+import { ActionIcon, Button, Checkbox, Modal, Textarea, TextInput } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from 'react'
 import {
   blank,
@@ -6,14 +6,17 @@ import {
   fields,
   ruleLabel,
   type Field,
+  type Expansion,
   type Filter,
   type Rule,
+  type QueryPlan,
   type Summary,
 } from '../../../service/handler/collections/types.ts'
 import { SEARCH_KINDS, type SearchKind } from '../../../service/handler/search/types.ts'
 import { errorText, filterOf, request } from './api.ts'
 import { DocumentRows } from './DocumentRows.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
+import { IncludedCollections } from './IncludedCollections.tsx'
 import { QueryDetails } from './QueryDetails.tsx'
 import { useCollectionQuery } from './useCollectionQuery.ts'
 import { useMatches } from './useMatches.ts'
@@ -63,6 +66,7 @@ function ManualPicker({ filter, apply, close }: { filter: Filter; apply: (ids: s
   )
 }
 
+const followUpSeparator = ' · Follow-up: '
 const categories: Field[] = ['series', 'tag', 'kind', 'project', 'date']
 export function CollectionEditor({
   collection,
@@ -70,19 +74,51 @@ export function CollectionEditor({
   back,
   done,
   origin,
+  project,
 }: {
   collection?: Summary
   params?: URLSearchParams
   back: () => void
   done: (id: string) => void
   origin?: string
+  project?: string
 }) {
   const kind = params?.get('kind') as SearchKind
-  const [base, set] = useState<Filter>(() =>
-    collection ? filterOf(collection) : { ...blank, rules: SEARCH_KINDS.includes(kind) ? [['kind', kind]] : [] },
-  )
-  const [value, type] = useState(params?.get('q') ?? '')
-  const [interpret, allowAI] = useState(false)
+  const [base, set] = useState<Filter>(() => {
+    const initial: Filter = collection
+      ? filterOf(collection)
+      : {
+          ...blank,
+          rules:
+            params?.get('kind') === 'more' ? [['kind', 'more']] : SEARCH_KINDS.includes(kind) ? [['kind', kind]] : [],
+        }
+    if (!collection)
+      for (const field of ['tag', 'project', 'series'] as const) {
+        const label = params?.get(field)
+        if (label) initial.rules.push([field, label])
+      }
+    const add = params?.get('include'),
+      remove = params?.get('exclude')
+    if (add)
+      return {
+        ...initial,
+        include: [...new Set([...initial.include, add])],
+        exclude: initial.exclude.filter((id) => id !== add),
+      }
+    if (remove)
+      return {
+        ...initial,
+        exclude: [...new Set([...initial.exclude, remove])],
+        include: initial.include.filter((id) => id !== remove),
+      }
+    return initial
+  })
+  const [turn, follow] = useState('')
+  const [conversation, converse] = useState<{ text: string; previous?: QueryPlan }[]>([])
+  const [expansion, confirm] = useState<Expansion>()
+  const [direct, exact] = useState(false)
+  const [value, type] = useState(params?.get('q') ?? params?.get('describe') ?? '')
+  const [interpret, allowAI] = useState(!!params?.get('describe'))
   const [commit, commitWhenReady] = useState(false)
   const [browse, show] = useState(false)
   const [field, pick] = useState<Field>()
@@ -100,18 +136,27 @@ export function CollectionEditor({
   useEffect(() => {
     input.current?.focus({ preventScroll: true })
   }, [])
-  const term = value.trim()
+  const term = [value.trim(), ...conversation.map((turn) => turn.text)].filter(Boolean).join(followUpSeparator)
   const query = useCollectionQuery(interpret ? term : '')
   const inferred = query.plan
+  const unresolved = !!conversation.length && !inferred
+  const prior = unresolved ? conversation.at(-1)?.previous : undefined
   const join = base.join
   const rules: Rule[] = term ? [...base.rules, inferred?.rule ?? ['text', term]] : base.rules
-  const preview = inferred ? { ...base, rules } : base
-  const { data, issue: problem, retry, more } = useMatches(preview, inferred ? '' : term, field)
+  const preview = inferred ? { ...base, rules } : prior ? { ...base, rules: [...base.rules, prior.rule] } : base
+  const {
+    data,
+    issue: problem,
+    retry,
+    more,
+  } = useMatches(preview, inferred || unresolved ? '' : term, field, false, undefined, project)
   const options = data?.options ?? []
-  const visible = !inferred && !browse && !!term && hints && options.length > 0
+  const visible = !inferred && !unresolved && !browse && !!term && hints && options.length > 0
   const update = (v: string) => {
     type(v)
-    allowAI(!!v)
+    converse([])
+    follow('')
+    allowAI(!!v && !direct)
     commitWhenReady(false)
     select(-1)
     suggest(true)
@@ -136,10 +181,11 @@ export function CollectionEditor({
   }
   const finish = useEffectEvent(() => accept(rules))
   useEffect(() => {
-    if (commit && !query.pending && !query.failed) finish()
-  }, [commit, query.pending, query.failed])
+    if (commit && !unresolved && !query.pending && !query.failed) finish()
+  }, [commit, query.pending, query.failed, unresolved])
   function literal() {
     allowAI(false)
+    converse([])
     commitWhenReady(false)
     focus()
   }
@@ -168,7 +214,7 @@ export function CollectionEditor({
     }
     if (e.key === 'Enter') {
       e.preventDefault()
-      if (!term) return
+      if (!term || unresolved) return
       const selected = visible && options[active]
       if (!selected && query.pending) commitWhenReady(true)
       else accept(selected ? selected.rules : rules)
@@ -182,17 +228,17 @@ export function CollectionEditor({
       include: base.include.filter((v) => v !== id),
       exclude: excluded
         ? base.exclude.filter((v) => v !== id)
-        : included && !rules.length
+        : included && !rules.length && !base.children?.length
           ? base.exclude
           : [...base.exclude, id],
     })
   }
   async function submit() {
-    if (busy || !name.trim()) return
+    if (busy || unresolved || !name.trim()) return
     wait(true)
     fail('')
     try {
-      const { id } = await request<{ id: string }>('save', {
+      const input = {
         ...base,
         rules,
         join,
@@ -200,16 +246,25 @@ export function CollectionEditor({
         description,
         id: collection?.id,
         revision: collection?.revision,
-      })
+      }
+      if (collection && !expansion) {
+        const impact = await request<Expansion>('impact', input)
+        if (impact.grants.length) {
+          confirm(impact)
+          return
+        }
+      }
+      const { id } = await request<{ id: string }>('save', { ...input, confirmation: expansion?.token })
       done(id)
     } catch (e) {
+      confirm(undefined)
       fail(errorText(e))
     } finally {
       wait(false)
     }
   }
   const label = collection ? 'Save changes' : 'Save collection'
-  const valid = rules.length > 0 || base.include.length > 0
+  const valid = !!collection?.projectId || rules.length > 0 || base.include.length > 0 || !!base.children?.length
   const choices = data?.facets.filter(([v]) => v.toLowerCase().includes(find.toLowerCase())) ?? []
   const live = collection?.access.filter((g) => g.mode === 'live' && !g.paused).map((g) => g.name)
   const remaining = base.exclude.filter((id) => !data?.rows.some((row) => row.id === id))
@@ -223,12 +278,22 @@ export function CollectionEditor({
         <h1>{collection ? 'Edit ' + collection.name : 'New collection'}</h1>
         <Button
           variant="primary"
-          disabled={!data || !valid || query.pending}
+          disabled={!data || !valid || query.pending || unresolved || !!problem}
           onClick={() => {
             fail('')
+            confirm(undefined)
+            if (!collection && !description)
+              describe(
+                (rules.length
+                  ? (data?.labels ?? rules.map(ruleLabel)).join(join === 'any' ? ' or ' : ' and ')
+                  : (data?.rows.map((d) => d.title).join(', ') ?? '')
+                ).slice(0, 500),
+              )
+            if (!name && !rules.length) rename(data?.rows[0]?.title.slice(0, 90) ?? '')
             if (!name && rules[0])
               rename(
                 ruleLabel(rules[0])
+                  .split(' · Follow-up: ')[0]
                   .replace(/[“”]/g, '')
                   .slice(0, 90),
               )
@@ -237,6 +302,32 @@ export function CollectionEditor({
         >
           {label}
         </Button>
+      </div>
+      <div className="skc-modes" aria-label="Build a collection">
+        <button
+          type="button"
+          aria-pressed={!direct}
+          onClick={() => {
+            exact(false)
+            allowAI(true)
+            focus()
+          }}
+        >
+          Describe
+        </button>
+        <button
+          type="button"
+          aria-pressed={direct}
+          onClick={() => {
+            exact(true)
+            literal()
+          }}
+        >
+          Search directly
+        </button>
+        <button type="button" onClick={() => add(true)}>
+          Pick documents
+        </button>
       </div>
       <div
         className="sky-search-field skc-field"
@@ -257,7 +348,7 @@ export function CollectionEditor({
                 onClick={() => drop(i)}
               >
                 <FilterIcon name={k} size={16} />
-                <span>{ruleLabel(rule)}</span>
+                <span>{ruleLabel(rule).replaceAll(' · Follow-up: ', ' · ')}</span>
                 <FilterIcon name="close" size={15} />
               </button>
             )
@@ -276,7 +367,13 @@ export function CollectionEditor({
             aria-controls={visible ? 'skc-options' : undefined}
             aria-activedescendant={visible && options[active] ? 'skc-' + active : undefined}
             autoComplete="off"
-            placeholder={base.rules.length ? 'Refine search…' : 'Try “meetings about a launch”'}
+            placeholder={
+              direct
+                ? 'Search words in the notebook…'
+                : base.rules.length
+                  ? 'Refine search…'
+                  : 'Try “meetings about a launch”'
+            }
             maxLength={500}
             value={value}
             onKeyDown={onKey}
@@ -303,6 +400,7 @@ export function CollectionEditor({
           <ActionIcon
             aria-label="Browse filters"
             title="Browse filters"
+            disabled={unresolved}
             aria-expanded={browse}
             onClick={() => {
               if (browse) close()
@@ -320,13 +418,17 @@ export function CollectionEditor({
         (rule, i) =>
           rule[0] === 'query' && (
             <div key={JSON.stringify(rule)} className="skc-refine">
-              <QueryDetails rule={rule}>
+              <QueryDetails rule={rule} label={data?.labels?.[i] ?? rule[1]}>
                 {!term && (
                   <button
                     className="skc-link"
                     onClick={() => {
                       drop(i)
-                      update(rule[1])
+                      const [request, ...turns] = rule[1].split(followUpSeparator)
+                      update(request)
+                      exact(false)
+                      allowAI(true)
+                      converse(turns.map((text) => ({ text })))
                     }}
                   >
                     Edit search
@@ -360,6 +462,16 @@ export function CollectionEditor({
             </button>
           </QueryDetails>
         </div>
+      ) : unresolved ? (
+        <div className="skc-refine">
+          <small role="alert">
+            Couldn’t apply that refinement. {prior ? 'Showing your previous results. ' : ''}Retry or undo it before
+            saving.
+          </small>
+          <button className="skc-link" onClick={query.retry}>
+            Retry
+          </button>
+        </div>
       ) : query.failed ? (
         <div className="skc-refine">
           <small role="status">Couldn’t build a notebook query. Searching as typed.</small>
@@ -368,6 +480,57 @@ export function CollectionEditor({
           </button>
         </div>
       ) : null}
+      {!browse && (
+        <div className="skc-actions skc-query-tools">
+          <Checkbox
+            size="sm"
+            color="var(--sky-action-primary)"
+            label="Include file contents in search"
+            checked={!!base.searchFiles}
+            onChange={(e) => set({ ...base, searchFiles: e.target.checked })}
+          />
+          {conversation.map(({ text }, i) => (
+            <span className="skc-chip" key={i}>
+              {text}
+            </span>
+          ))}
+          {!!conversation.length && (
+            <button
+              className="skc-link"
+              onClick={() => {
+                converse(conversation.slice(0, -1))
+                follow('')
+              }}
+            >
+              Undo refinement
+            </button>
+          )}
+        </div>
+      )}
+      {inferred && !direct && !browse && term.length < 486 && (
+        <form
+          className="skc-follow"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!turn.trim() || term.length + turn.trim().length + 14 > 500) return
+            converse([...conversation, { text: turn.trim(), previous: inferred }])
+            allowAI(true)
+            commitWhenReady(false)
+            follow('')
+          }}
+        >
+          <TextInput
+            aria-label="Refine this request"
+            placeholder="Refine, e.g. only last quarter"
+            value={turn}
+            maxLength={Math.max(0, 500 - term.length - 14)}
+            onChange={(e) => follow(e.target.value)}
+          />
+          <Button type="submit" disabled={!turn.trim()}>
+            Refine
+          </Button>
+        </form>
+      )}
       {browse ? (
         <section
           className="skc-suggestions"
@@ -497,7 +660,7 @@ export function CollectionEditor({
           </div>
         )
       )}
-      {!inferred && rules.length > 1 && (
+      {!inferred && !unresolved && rules.length > 1 && (
         <div className="skc-refine">
           Match{' '}
           <select
@@ -516,6 +679,12 @@ export function CollectionEditor({
           </button>
         </div>
       )}
+      <IncludedCollections
+        parent={collection?.id}
+        value={base.children ?? []}
+        disabled={busy}
+        change={(children) => set({ ...base, children })}
+      />
       <div className="skc-pair skc-head">
         <div>
           <h2 role="status">
@@ -539,7 +708,7 @@ export function CollectionEditor({
       )}
       {data && (
         <>
-          {!valid && !browse && (
+          {!valid && !browse && !data.related?.length && (
             <div className="skc-empty">
               <h2>What should this collection include?</h2>
               <p>Type to see matches, pick a filter or add individual documents.</p>
@@ -559,6 +728,19 @@ export function CollectionEditor({
             toggle={toggle}
           />
           {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
+          {!!data.related?.length && !query.pending && (
+            <details className="skc-related" open={!!project && !valid}>
+              <summary>
+                {project ? 'Suggested project material' : 'Other sources to consider'} · {data.related.length}
+              </summary>
+              <p>Only the ones you select will be added.</p>
+              <DocumentRows
+                rows={data.related}
+                checked={() => false}
+                toggle={(id) => set({ ...base, include: [...new Set([...base.include, id])] })}
+              />
+            </details>
+          )}
           {remaining.length > 0 && (
             <details>
               <summary>{count(remaining.length, 'other exclusion')}</summary>
@@ -624,12 +806,26 @@ export function CollectionEditor({
             {count(data?.count ?? 0)}
             {!collection ? ' · Private until shared' : ''}
           </p>
-          {!!live?.length && <p>New matches will be shared immediately with {live.join(', ')}.</p>}
+          {!!live?.length && <p>Future matches go to {live.join(', ')} automatically.</p>}
+          {expansion && (
+            <section>
+              <strong>Review expanded access</strong>
+              {expansion.grants.map((g, i) => (
+                <div key={i}>
+                  <p>
+                    {g.name} · {count(g.items.length)} added now
+                  </p>
+                  <DocumentRows rows={g.items} sharing={{ recordings: true }} />
+                </div>
+              ))}
+              <p>Saving approves this change and future matches under the updated rules.</p>
+            </section>
+          )}
           {issue && <p role="alert">{issue}</p>}
           <div className="sky-dialog-actions">
             <Button onClick={() => save(false)}>Cancel</Button>
             <Button loading={busy} disabled={!name.trim()} variant="primary" type="submit">
-              {origin ? 'Save and select' : label}
+              {expansion ? 'Approve and save' : origin ? 'Save and select' : label}
             </Button>
           </div>
         </form>

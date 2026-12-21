@@ -6,13 +6,19 @@ import { agentKey } from '#lib/agents/types.ts'
 import type { Tailnet } from '#lib/tailscale/identity.ts'
 import { CollectionError, facets, matches } from './catalog.ts'
 import { connectionPage } from './connection.ts'
+import { candidates } from './discovery.ts'
+import { evidenceStore } from './evidence.ts'
 import { interpret, type QueryModel } from './interpret.ts'
 import { QueryError } from './query.ts'
-import { mediaResponse, part, playback, player } from './recordings.ts'
-import { digest, packet, replica } from './replica.ts'
+import { mediaResponse, part, playback, player, readPart } from './recordings.ts'
+import { digest, packet, replica, mediaKey } from './replica.ts'
 import {
   CollectionStore,
   filterSchema,
+  type ProjectDocuments,
+  impact,
+  recipient,
+  sameRecipient,
   must,
   projected,
   review,
@@ -28,6 +34,7 @@ const query = filterSchema.extend({
   limit: z.number().int().min(1).max(50000),
   field: z.enum(facets).optional(),
   browse: z.boolean().optional(),
+  project: z.string().max(500).optional(),
 })
 const searchText = z.strictObject({ q: z.string().trim().min(3).max(500) })
 const action = z.strictObject({
@@ -36,6 +43,11 @@ const action = z.strictObject({
   mode: selection.shape.mode.optional(),
   recordings: z.boolean().optional(),
   document: z.string().optional(),
+  documents: z
+    .array(z.strictObject({ id: z.string(), revision: digest }))
+    .min(1)
+    .max(100000)
+    .optional(),
 })
 export function collections(
   options: Setup & { host?: AgentsHost; queryModel?: QueryModel; tailnet?: () => Promise<Tailnet | null> },
@@ -48,6 +60,7 @@ export function collections(
   const routes = new Hono()
   const inbox = replica(options)
   const relay = player()
+  const evidence = evidenceStore(store, guest)
   routes.onError((err, c) => {
     if (err instanceof z.ZodError || err instanceof SyntaxError)
       return c.json({ message: 'Check the collection name, filters and sharing options, then retry.' }, 400)
@@ -90,29 +103,127 @@ export function collections(
     })
   })
   routes.post('/search', async (c) => {
-    const { q, field, browse, limit, ...filter } = query.parse(await c.req.json())
-    return c.json(await matches(await store.catalog(), filter, q, limit, field, browse))
+    const { q, field, browse, limit, project, ...filter } = query.parse(await c.req.json())
+    const children = filter.children?.length ? (await store.read()).collections : []
+    return c.json(await matches(await store.catalog(), filter, q, limit, field, browse, project, children))
+  })
+  routes.post('/suggest', async (c) => {
+    const { q } = z.strictObject({ q: z.string().max(16000) }).parse(await c.req.json())
+    const { hints, keys } = candidates((await store.catalog()).sources, q, options.scores)
+    return c.json(
+      hints
+        .filter((h) => ['project', 'tag', 'series', 'channel'].includes(h.kind))
+        .slice(0, 3)
+        .map((h) => ({ kind: h.kind, label: keys.get(h.key), count: h.count })),
+    )
   })
   routes.post('/interpret', async (c) => {
     const { q } = searchText.parse(await c.req.json())
     try {
-      const plan = await interpret(q, c.req.raw.signal, options.queryModel)
+      const plan = await interpret(
+        q,
+        c.req.raw.signal,
+        options.queryModel,
+        candidates((await store.catalog()).sources, q, options.scores),
+      )
       return c.json({ plan })
     } catch {
       return c.json({ message: 'Sky could not build a notebook query. Search as typed or retry.' }, 503)
     }
   })
-  routes.post('/document', async (c) => {
-    const { id } = z.object({ id: z.string() }).parse(await c.req.json())
+  const id = z.string().min(1).max(4096)
+  const doc = z.strictObject({ id, revision: digest.optional(), reprocess: z.boolean().optional() })
+  routes.post('/document', async (c) => c.json(await evidence.open(doc.parse(await c.req.json()))))
+  routes.post('/inspect', async (c) =>
+    c.json(
+      await evidence.inspect(
+        doc
+          .extend({ revision: digest, index: z.number().int().nonnegative(), read: z.boolean() })
+          .parse(await c.req.json()),
+      ),
+    ),
+  )
+  routes.post('/cite', async (c) => {
+    await evidence.cite(doc.extend({ revision: digest }).parse(await c.req.json()))
+    return c.json({ ok: true })
+  })
+  routes.get('/recording', async (c) => {
+    const input = z.strictObject({ id, revision: digest, name: id }).parse(c.req.query())
     const row = must(
-      (await store.catalog()).sources.find((s) => s.item.id === id),
-      'This document moved or was removed. Refresh the list and try again.',
+      (await store.catalog(true)).sources.find(
+        (s) => s.item.id === input.id && s.revision === input.revision && s.item.recordings.includes(input.name),
+      ),
+      'Recording changed or unavailable. Open the latest source.',
     )
-    return c.json({
-      item: row.item,
-      body: row.entry.doc.markdown,
-      files: row.files.map(({ name, text }) => ({ name, text })),
+    const key = mediaKey(row, input.name)
+    return mediaResponse(playback(key, c.req.header('range')), async (part) => {
+      const current = (await store.catalog()).sources.find(
+        (s) => s.item.id === input.id && s.revision === input.revision,
+      )
+      return current ? readPart(store.options.data, [{ source: current, play: true }], part) : null
     })
+  })
+  routes.get('/original', async (c) => {
+    const input = z.strictObject({ id, revision: digest, name: id }).parse(c.req.query())
+    const bytes = await evidence.original(input.id, input.revision, input.name)
+    c.header('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(input.name))
+    c.header('X-Content-Type-Options', 'nosniff')
+    return c.body(new Uint8Array(bytes), 200, { 'Content-Type': 'application/octet-stream' })
+  })
+  routes.post('/history', async (c) => {
+    if (guest()) return c.notFound()
+    const input = z
+      .strictObject({ id, approve: digest.optional(), refresh: z.boolean().optional() })
+      .parse(await c.req.json())
+    return c.json(await evidence.history(input.id, input.approve, input.refresh))
+  })
+  routes.post('/gap', async (c) => {
+    if (guest()) return c.notFound()
+    const input = z
+      .strictObject({ id, label: z.string().trim().min(1).max(240), remove: z.boolean() })
+      .parse(await c.req.json())
+    await evidence.gap(input.id, input.label, input.remove)
+    return c.json({ ok: true })
+  })
+  routes.post('/project/setup', async (c) => {
+    if (guest()) return c.notFound()
+    const input = z
+      .strictObject({ project: id.max(96).regex(/^[a-zA-Z0-9_-]+$/), name: id.max(200) })
+      .parse(await c.req.json())
+    return c.json(await store.ensureProject(input.project, input.name))
+  })
+  routes.post('/project', async (c) => {
+    if (guest()) return c.notFound()
+    const input = z
+      .strictObject({ project: id, id: id.optional(), remove: z.boolean().optional() })
+      .parse(await c.req.json())
+    return c.json(await evidence.project(input.project, input.id, input.remove))
+  })
+  routes.post('/impact', async (c) => {
+    const input = saveSchema.parse(await c.req.json())
+    const state = await store.read()
+    const old = must(state.collections.find((r) => r.id === input.id && r.revision === input.revision))
+    return c.json(await impact(state, await store.catalog(true), old, input))
+  })
+  routes.post('/audit', async (c) => {
+    if (guest()) return c.notFound()
+    const { id: key } = z.strictObject({ id }).parse(await c.req.json())
+    return c.json((await store.read()).history.filter((e) => e.collection === key).reverse())
+  })
+  routes.post('/overlap', async (c) => {
+    if (guest()) return c.notFound()
+    const { id: key } = z.strictObject({ id }).parse(await c.req.json())
+    const state = await store.read()
+    const grant = must(state.grants.find((g) => g.id === key))
+    const who = grant.agent ? { agent: grant.agent } : { name: grant.name, email: must(grant.email) }
+    const all = await store.catalog()
+    const ids = new Set((await projected(state, all, (g) => g === grant)).map((r) => r.source.item.id))
+    const remaining: { name?: string; items: import('./types.ts').Item[] }[] = []
+    for (const g of state.grants.filter((g) => g !== grant && sameRecipient(g, who))) {
+      const items = (await projected(state, all, (o) => o === g)).map((r) => r.source.item).filter((i) => ids.has(i.id))
+      if (items.length) remaining.push({ name: state.collections.find((c) => c.id === g.collection)?.name, items })
+    }
+    return c.json(remaining)
   })
   routes.post('/save', async (c) => {
     const result = await store.save(saveSchema.parse(await c.req.json()))
@@ -126,8 +237,8 @@ export function collections(
     return c.json({ ok: true })
   })
   routes.post('/review', async (c) => {
-    const input = selection.parse(await c.req.json())
-    return c.json(await review(await store.read(), await store.catalog(), input))
+    const { who, ...input } = selection.extend({ who: recipient.optional() }).parse(await c.req.json())
+    return c.json(await review(await store.read(), await store.catalog(), input, who))
   })
   routes.post('/share', async (c) => {
     if (guest()) return c.notFound()
@@ -202,6 +313,13 @@ export function collections(
   })
   return {
     routes,
+    reviewContext: evidence.reviewContext,
+    async projectEvidence(project: string) {
+      return guest() ? [] : evidence.project(project)
+    },
+    async ensureProject(project: string, title: string, documents?: ProjectDocuments) {
+      if (!guest()) await store.ensureProject(project, title, documents)
+    },
     connections: connectionPage(store, async () => (await tailnet()) ?? null),
     start: sync.start,
     removeAgent: sync.removeAgent,

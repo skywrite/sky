@@ -5,6 +5,9 @@ import { request, errorText, library, sharing, view, type Go } from './api.ts'
 import { CollectionEditor } from './CollectionEditor.tsx'
 import { CollectionPage } from './CollectionPage.tsx'
 import { Connections } from './Connections.tsx'
+import { DocumentCollections } from './DocumentCollections.tsx'
+import { DocumentPreview } from './DocumentPreview.tsx'
+import { EvidenceReview } from './EvidenceReview.tsx'
 import { ShareCollections } from './ShareCollections.tsx'
 import './CollectionsMain.css'
 
@@ -16,6 +19,7 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
   const [, , mode, key] = path.split('/')
   const row = report?.collections.find((c) => encodeURIComponent(c.id) === key)
   const params = new URLSearchParams(search)
+  const missingId = key ? new URLSearchParams('id=' + key).get('id') : null
   const title =
     mode === 'new'
       ? 'New collection'
@@ -76,8 +80,29 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
               {message}
             </p>
           ))}
-          {mode === 'new' ? (
-            <CollectionEditor params={params} back={() => navigate(library)} done={(id) => navigate(view(id))} />
+          {!mode && params.get('source') && (
+            <DocumentPreview
+              key={search}
+              item={{ id: params.get('source')!, title: 'Collection citation' }}
+              revision={params.get('revision') ?? undefined}
+              location={Number(params.get('part') ?? 0)}
+              close={() => navigate(library)}
+            />
+          )}
+          {!mode && params.get('document') && report ? (
+            <DocumentCollections
+              key={search}
+              id={params.get('document')!}
+              rows={report.collections}
+              navigate={navigate}
+            />
+          ) : mode === 'new' ? (
+            <CollectionEditor
+              key={search}
+              params={params}
+              back={() => navigate(library)}
+              done={(id) => navigate(view(id))}
+            />
           ) : !report ? (
             !issue && <p role="status">Loading collections…</p>
           ) : mode === 'connections' && !report.guest ? (
@@ -86,15 +111,19 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
             <ShareCollections rows={report.collections} params={params} navigate={navigate} />
           ) : mode && mode !== 'share' ? (
             !row ? (
-              <p>
-                Collection unavailable.{' '}
-                <button className="skc-link" onClick={() => navigate(library)}>
-                  All collections
-                </button>
-              </p>
+              <>
+                <p>
+                  Collection unavailable.{' '}
+                  <button className="skc-link" onClick={() => navigate(library)}>
+                    All collections
+                  </button>
+                </p>
+                {!report.guest && missingId && report.problems.length > 0 && <EvidenceReview row={{ id: missingId }} />}
+              </>
             ) : mode === 'edit' ? (
               <CollectionEditor
                 collection={row}
+                params={params}
                 back={() => navigate(view(row.id))}
                 done={(id) => navigate(view(id))}
               />

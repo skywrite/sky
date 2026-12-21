@@ -241,7 +241,7 @@ export function ReviewStep({
           busy={busy}
           error={error}
           close={() => show(false)}
-          confirm={(revision) => void save(brief, { ...access, revision }, setup)}
+          confirm={(revision, reviewed) => void save(brief, { ...reviewed, revision }, setup)}
         />
       )}
     </div>

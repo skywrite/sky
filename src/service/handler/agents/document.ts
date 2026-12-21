@@ -4,7 +4,7 @@ import { AgentError } from '#lib/agents/host.ts'
 const tooLong = 'The document exceeds 60,000 characters. Attach a shorter version or paste the relevant section.'
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-async function wordText(bytes: Uint8Array) {
+export async function wordText(bytes: Uint8Array) {
   const [{ unzipSync }, { SaxesParser }] = await Promise.all([import('fflate'), import('saxes')])
   const part = 'word/document.xml'
   let found = false
