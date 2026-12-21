@@ -171,27 +171,22 @@ test('default-subq-snap resolves through SubQ Decisions API, checks subq/main, a
   }) as typeof fetch
 
   const model = decisionModelByProfile('default-subq-snap', { secrets, fetch: fetchFn })
+  const request = { state: { text: 'Atlas update.\n'.repeat(100) }, questions: { ok: noul('Is this an update?') } }
   const beforeKey = await model.hasKey()
   let missingError: unknown
   try {
-    await model.ask(
-      { state: { text: 'Atlas update' }, questions: { ok: noul('Is this an update?') } },
-      { sink: () => {} },
-    )
+    await model.ask(request, { sink: () => {} })
   } catch (error) {
     missingError = error
   }
 
   await secrets.set('subq', 'main', createSecret('sk-atlas-subq'))
   const afterKey = await model.hasKey()
-  const answer = await model.ask(
-    { state: { text: 'Atlas update' }, questions: { ok: noul('Is this an update?') } },
-    { sink: (record) => void usage.push(record) },
-  )
+  const answer = await model.ask(request, { sink: (record) => void usage.push(record) })
 
   assert({
-    given: 'the built-in default-subq-snap profile before and after storing subq/main',
-    should: 'surface missing-key auth errors, send subq-snap-1.2 to api.subq.ai/v1/systemone, and log usage under subq',
+    given: 'a SubQ decision request over 1 KiB before and after storing subq/main',
+    should: 'surface missing-key auth errors, send plain JSON to the SubQ Decisions API, and log usage under subq',
     actual: [
       model.provider,
       model.model,

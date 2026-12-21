@@ -23,10 +23,10 @@ export async function askSystemOne<const Q extends Questions>(
     source: currentUsageSource(),
     provider,
     model: result.model,
-    input: result.usage.input_tokens,
+    input: result.usage.input_tokens ?? 0,
     cacheRead: 0,
     cacheWrite: 0,
-    output: result.usage.output_tokens,
+    output: result.usage.output_tokens ?? 0,
   })
   return result
 }

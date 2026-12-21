@@ -89,6 +89,8 @@ export function createSubQDecisionClient(options: {
     apiKey: 'keychain',
     baseURL: options.baseURL ?? SUBQ_ORIGIN,
     defaultModel: options.model ?? SUBQ_SNAP_MODEL,
+    // The shared inference relay validates the uncompressed JSON body.
+    compression: false,
     fetch: keychainAuthFetch(options.secrets, SUBQ_SECRET, MISSING_SUBQ_KEY, options.fetch),
     logLevel: 'off',
     timeout: DECISION_TIMEOUT_MS,

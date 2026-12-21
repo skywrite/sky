@@ -63,3 +63,26 @@ test('askTypeSafe asks with the keychain key and records the request in the usag
     ],
   })
 })
+
+test('askTypeSafe records numeric usage when the provider reports null token counts', async () => {
+  const secrets = new TestSecretsProvider({ 'typesafe/main': createSecret('tsk-test-key') })
+  const fetchFn = (async (_input: RequestInfo | URL) =>
+    Response.json({
+      model: JEV_MODEL,
+      answers: { ready: { type: 'noul', noul: 0.93 } },
+      usage: { input_tokens: null, output_tokens: null },
+    })) as typeof fetch
+  const records: AIUsageRecord[] = []
+  const result = await askTypeSafe(
+    createTypeSafeClient({ secrets, fetch: fetchFn }),
+    { state: 'Atlas is ready for review.', questions: { ready: noul('Is Atlas ready for review?') } },
+    { sink: (record) => void records.push(record) },
+  )
+
+  assert({
+    given: 'a successful decision response with null token counts',
+    should: 'return the answer and record zero input and output tokens',
+    actual: { answer: result.answers.ready.noul, usage: records.map(({ input, output }) => [input, output]) },
+    expected: { answer: 0.93, usage: [[0, 0]] },
+  })
+})

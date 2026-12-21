@@ -53,39 +53,50 @@ const pick = (choice: string, others: string[] = []): LooseAnswer => ({
   confidence: 0.9,
 })
 const scripted =
-  (answers: Record<string, LooseAnswer>): AskJev =>
-  async () => ({ model: 'jev-test', answers, usage: { input_tokens: 500, output_tokens: 0 } })
+  (answers: Record<string, LooseAnswer>, inputTokens: number | null = 500): AskJev =>
+  async () => ({ model: 'jev-test', answers, usage: { input_tokens: inputTokens, output_tokens: 0 } })
 
 test('a click decision names the row Jev picked and carries the gates', async () => {
   const decision = await decide({
     goal: 'download the 2025 form',
     table,
     history: [],
-    ask: scripted({
-      operation: pick('click', ['done']),
-      click_target: pick('t1', ['t0']),
-      select_target: pick('none'),
-      option_t2: pick('2025'),
-      needs_person: { noul: 0.05 },
-      done: { noul: 0.02 },
-      risky: { noul: 0.1 },
-    }),
+    ask: scripted(
+      {
+        operation: pick('click', ['done']),
+        click_target: pick('t1', ['t0']),
+        select_target: pick('none'),
+        option_t2: pick('2025'),
+        needs_person: { noul: 0.05 },
+        done: { noul: 0.02 },
+        risky: { noul: 0.1 },
+      },
+      null,
+    ),
     now: (() => {
       let t = 0
       return () => (t += 120)
     })(),
   })
   assert({
-    given: 'operation click with target t1',
-    should: 'resolve to the 2025 row with its probabilities',
+    given: 'operation click with target t1 and a null input token count',
+    should: 'resolve to the 2025 row with its probabilities and zero input tokens',
     actual: {
       operation: decision.operation,
       target: decision.target?.near,
       p: decision.targetProbability,
       gates: [decision.needsPerson, decision.done, decision.risky],
+      inputTokens: decision.inputTokens,
       ms: decision.ms,
     },
-    expected: { operation: 'click', target: 'Tax year 2025:', p: 0.9, gates: [0.05, 0.02, 0.1], ms: 120 },
+    expected: {
+      operation: 'click',
+      target: 'Tax year 2025:',
+      p: 0.9,
+      gates: [0.05, 0.02, 0.1],
+      inputTokens: 0,
+      ms: 120,
+    },
   })
 })
 

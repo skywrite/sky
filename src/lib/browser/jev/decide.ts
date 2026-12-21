@@ -1,4 +1,4 @@
-import type { DecisionModel } from '#shared/ai/decisions.ts'
+import type { DecisionModel, DecisionResult } from '#shared/ai/decisions.ts'
 import { jevQuestions, type Operation, TARGET_QUESTION } from './questions.ts'
 import { type ActionRow, type ActionTable, describeRow } from './table.ts'
 
@@ -41,7 +41,7 @@ export interface LooseAnswer {
 export interface LooseResult {
   model: string
   answers: Record<string, LooseAnswer>
-  usage: { input_tokens: number; output_tokens: number }
+  usage: DecisionResult['usage']
 }
 
 /** The request as it goes out — a test scripts the answers instead. */
@@ -124,7 +124,7 @@ export async function decide(options: DecideOptions): Promise<Decision> {
     done: nouls(answers.done),
     risky: nouls(answers.risky),
     model: result.model,
-    inputTokens: result.usage.input_tokens,
+    inputTokens: result.usage.input_tokens ?? 0,
     ms,
     operations: answers.operation?.probabilities ?? {},
     raw: { answers, questions },

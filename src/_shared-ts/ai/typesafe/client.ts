@@ -52,6 +52,8 @@ export function createTypeSafeClient(options: {
     apiKey: 'keychain',
     baseURL: options.baseURL ?? TYPESAFE_BASE_URL,
     defaultModel: options.model ?? JEV_MODEL,
+    // The shared inference relay validates the uncompressed JSON body.
+    compression: false,
     fetch: keychainAuthFetch(options.secrets, TYPESAFE_SECRET, MISSING_TYPESAFE_KEY, options.fetch),
     logLevel: 'off',
     timeout: TIMEOUT_MS,
