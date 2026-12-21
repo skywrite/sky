@@ -1,8 +1,11 @@
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { writePlanningChanges } from '#lib/nbfs/planningChanges.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { syncNotebookProjects } from './notebookProjects.ts'
+import { moveProject } from './projectLifecycle.ts'
 import { WorkstreamStore } from './store.ts'
 
 const NOW = '2025-03-15 12:00'
@@ -57,6 +60,94 @@ const ATLAS = [
   'Send the outline to Jane Doe.',
   '',
 ].join('\n')
+
+test('an interrupted status change restores the original project folder and overview before releasing the writer', async () => {
+  const f = await fixture()
+  try {
+    await f.write('open', 'Atlas', ATLAS, 'name: Atlas\nstatus: open\n# Keep this comment.')
+    await f.sync()
+    const current = (await f.store.list())[0]!
+    const file = f.overview('open', 'Atlas')
+    const before = await readFile(file, 'utf8')
+    const notebook = {
+      projectsDir: f.projectsDir,
+      timeDir: path.join(f.notebook, 'time'),
+      when: () => new PlainDateTime(NOW),
+    }
+    let destination: string | undefined
+    const failure = await moveProject(
+      f.store,
+      notebook,
+      current,
+      { ...current, state: 'completed' },
+      'Finished',
+      async (work, changes) => {
+        destination = work.projectFolder
+        const record = path.join(f.store.contentRoot, current.path)
+        await writePlanningChanges(
+          [...changes, { file: record, before: await readFile(record, 'utf8'), after: 'new record' }],
+          async (target, text) => {
+            if (target === record) throw new Error('Interrupted record write')
+            await mkdir(path.dirname(target), { recursive: true })
+            await writeFile(target, text)
+          },
+        )
+        throw new Error('Expected the record write to fail')
+      },
+    ).catch((error: Error) => error.message)
+    await f.sync()
+    assert({
+      given: 'a record write failure after updating both the moved overview and the day file',
+      should: 'return the original bytes and leave no day entry or archived copy',
+      actual: [
+        destination,
+        failure,
+        await readFile(file, 'utf8'),
+        (await f.store.get(current.id))?.revision,
+        await tree(f.notebook),
+      ],
+      expected: [
+        'projects/completed/2025/Atlas',
+        'Interrupted record write',
+        before,
+        current.revision,
+        ['projects/open/Atlas/_project/overview.md'],
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('a new closure follows the selected folder even when a previous year holds the same name', async () => {
+  const f = await fixture()
+  try {
+    await f.write('completed/2024', 'Atlas', 'Older unrelated notes.')
+    await f.write('open', 'Atlas', ATLAS)
+    await f.sync()
+    const item = (await f.store.list())[0]!
+    const result = await f.store.changeStatus(
+      item.id,
+      item.revision,
+      { state: 'completed', at: NOW },
+      {
+        projectsDir: f.projectsDir,
+        timeDir: path.join(f.notebook, 'time'),
+        when: () => new PlainDateTime(NOW),
+      },
+    )
+    await f.sync()
+    const current = (await f.store.get(item.id))!
+    assert({
+      given: 'an archived namesake from last year',
+      should: 'retain the new archive and the correct outcome on refresh',
+      actual: [current.projectFolder, current.revision, current.outcome],
+      expected: ['projects/completed/2025/Atlas', result.workstream.revision, item.outcome],
+    })
+  } finally {
+    await f.clean()
+  }
+})
 
 async function tree(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { recursive: true, withFileTypes: true })

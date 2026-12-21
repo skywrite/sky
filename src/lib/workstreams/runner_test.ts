@@ -60,6 +60,36 @@ async function enable(store: WorkstreamStore, work: WorkstreamRecord, settings =
   return store.configureSky(work.id, SkySchema.parse({ mode: 'assist', ...settings }), work.revision)
 }
 
+test('closed and paused projects keep their settings but stop Sky until explicitly reactivated', async () => {
+  await fixture(async (store, work) => {
+    let item = await enable(store, work)
+    let calls = 0
+    const run = (trigger: 'manual' | 'scheduled') =>
+      runWorkstream({
+        store,
+        id: work.id,
+        now: NOW,
+        trigger,
+        propose: async () => {
+          calls++
+          return review({})
+        },
+      })
+    const results: string[] = []
+    for (const state of ['paused', 'completed', 'canceled'] as const) {
+      const stopped = await store.changeStatus(work.id, item.revision, { state, at: NOW })
+      results.push((await run('scheduled')).status, (await run('manual')).status)
+      item = (await store.changeStatus(work.id, stopped.workstream.revision, { state: 'active', at: NOW })).workstream
+    }
+    assert({
+      given: 'a project with existing Sky permissions in each inactive state',
+      should: 'skip scheduled and manual reviews and keep the original settings on reactivation',
+      actual: [results, calls, item.sky.mode, (await store.getGrant(work.id)).mode],
+      expected: [Array(6).fill('nothing'), 0, 'assist', 'assist'],
+    })
+  })
+})
+
 test('manual assistance prepares real local work without creating standing authority', async () => {
   await fixture(async (store, work) => {
     const result = await runWorkstream({

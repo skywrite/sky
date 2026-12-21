@@ -1,13 +1,16 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { Locator, Page } from 'playwright'
 import type { CaptureRequest, CaptureResponse } from '#lib/workstreams/captureTypes.ts'
+import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { ActivitySchema, type WorkstreamRecord, type WorkstreamReport } from '#lib/workstreams/types.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -105,6 +108,13 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
     },
     workstreams: {
       store,
+      projectNotebook: {
+        projectsDir: path.join(root, 'projects'),
+        timeDir: path.join(root, 'time'),
+        when: () => new PlainDateTime(NOW),
+      },
+      syncProjects: (place) =>
+        syncNotebookProjects({ store, projectsDir: path.join(root, 'projects'), now: () => NOW, place }),
       now: () => NOW,
       today: () => NOW.slice(0, 10),
       setup: async () => ({}),
@@ -507,6 +517,18 @@ test(
         should: 'send the identical payload and request ID and retain exactly one project with the accepted wording',
         actual: [payloads.length, payloads[1], items.length, items[0]?.outcome, items[0]?.sky.mode, f.errors],
         expected: [2, payloads[0], 1, SUGGESTION, 'off', []],
+      })
+      const project = items[0]!
+      const overview = await readFile(
+        path.join(f.store.notebookRoot, project.projectFolder!, '_project', 'overview.md'),
+        'utf8',
+      )
+      const day = await readFile(path.join(f.store.notebookRoot, 'time', dayFile(NOW.slice(0, 10))), 'utf8')
+      assert({
+        given: 'a save retried from the web builder',
+        should: 'persist the chosen outcome and log creation once',
+        actual: [overview.includes(SUGGESTION), day.split(`projects/${project.project} -> Created`).length - 1],
+        expected: [true, 1],
       })
     } finally {
       await f.cleanup()

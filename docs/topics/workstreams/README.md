@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -27,12 +27,20 @@ Slack reports need both report authorization and the Slack connection's
 
 ## Projects in the notebook
 
-A project folder in the notebook defines its project: the folder's name is the name, the overview's "done" section
-is the outcome, and the status folder it sits in is the state.
-The record described below holds the rest, and follows the folder one way.
-`lib/workstreams/notebookProjects.ts` owns that rule.
-The page will not change or delete what a folder defines; it says where to change it instead.
-Work started on the page has no folder yet.
+A project’s folder name is its stable `projects/<name>` reference.
+The status folder defines its state and the overview’s “done” section describes the outcome.
+The web builder creates `_project/overview.md` with a `workstream` ID and uses the first heading for the display title.
+Editing that title keeps existing notebook references intact.
+`lib/workstreams/notebookProjects.ts` follows changes on disk and leaves independently authored overviews in their
+original format.
+
+`lib/workstreams/projectLifecycle.ts` coordinates the overview, project record and timed day entry under the project
+and day writer locks.
+Closing moves the whole folder into the archive for that notebook year.
+The project ID, history, collection links and Sky settings survive the move.
+When an older web project first gets a folder, its recorded events go on the notebook days open at those times.
+These entries also establish when the project was open for historical link enrichment.
+Paused and closed projects stay out of active work until resumed or reopened.
 
 ## The experience we are building
 

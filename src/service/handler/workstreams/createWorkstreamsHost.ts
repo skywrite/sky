@@ -16,7 +16,7 @@ import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from './mod.ts'
 
 export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesOptions {
@@ -30,6 +30,17 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
     now: workstreamNow,
     identityTime: workstreamIdentityTime,
     today: store.today,
+    projectNotebook: {
+      projectsDir: config.DIR_PROJECTS,
+      timeDir: config.DIR_TIME,
+      when: () => {
+        try {
+          return fetchNowSync({ timeDir: config.DIR_TIME, headless: config.HEADLESS }).plainDateTime
+        } catch {
+          return new PlainDateTime()
+        }
+      },
+    },
     syncProjects: (place) =>
       syncNotebookProjects({ store, projectsDir: config.DIR_PROJECTS, now: workstreamNow, place }),
     automation: runtime.automation,

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
-import { readOptional } from '#lib/outbox/files.ts'
+import { projectFolders, projectScope } from '#lib/notebook/projectFolders.ts'
+import { hash, readOptional } from '#lib/outbox/files.ts'
 import ProjectDocument, { type ProjectStatus } from '#shared/models/Project/mod.ts'
-import openProjectNames from '#shared/nbfs/openProjectNames.ts'
-import { PROJECT_OVERVIEW_SOURCE } from './projectOverview.ts'
+import { overviewSources } from './notebookOverview.ts'
+import { projectState } from './projectLifecycle.ts'
 import { type WorkstreamStore, workstreamNow } from './store.ts'
-import { Id, WorkstreamError, type Workstream, type WorkstreamRecord } from './types.ts'
+import { Id, WorkstreamError, type WorkstreamRecord } from './types.ts'
 
 /** A project as its folder in the notebook defines it. */
 export type NotebookProject = {
@@ -16,36 +17,17 @@ export type NotebookProject = {
   folder: string
   /** Its overview, relative to the notebook, when it has one. A folder alone is already a project. */
   overview: string | null
+  web?: { id: string; title?: string; revision: string }
   intent: string
   outcome: string
 }
 
 export type ProjectSyncProblem = { path: string; message: string }
 
-/** The folder a project sits in is its status; the page shows the matching state. */
-const STATE: Record<ProjectStatus, Workstream['state']> = {
-  open: 'active',
-  hold: 'paused',
-  whiteboard: 'proposed',
-  completed: 'completed',
-  canceled: 'canceled',
-}
 /** Where the same name appears twice, the folder still being worked on is the project. */
 const LIVE: ProjectStatus[] = ['open', 'hold', 'whiteboard']
 const CLOSED: ProjectStatus[] = ['completed', 'canceled']
-const PROSE_LIMIT = 6000
-
-/** The prose under the first second-level heading that matches. */
-function section(markdown: string, heading: RegExp): string {
-  const lines = markdown.split('\n')
-  const start = lines.findIndex((line) => /^##\s+/.test(line) && heading.test(line))
-  if (start < 0) return ''
-  const rest = lines.slice(start + 1)
-  const end = rest.findIndex((line) => /^#{1,2}\s+/.test(line))
-  return (end < 0 ? rest : rest.slice(0, end)).join('\n').trim().slice(0, PROSE_LIMIT)
-}
-
-type Parsed = { text: string; intent: string; outcome: string; problem?: string }
+type Parsed = { web?: NotebookProject['web']; text: string; intent: string; outcome: string; problem?: string }
 /** The page asks every few seconds. An overview is parsed again only when its text changes. */
 const parsed = new Map<string, Parsed>()
 
@@ -55,25 +37,20 @@ function parse(file: string, text: string): Parsed {
   const doc = ProjectDocument.fromMarkdown(text)
   const next: Parsed = doc.yamlError
     ? { text, intent: '', outcome: '', problem: 'This project’s overview has invalid YAML frontmatter.' }
-    : { text, intent: section(doc.markdown, /what is the project/i), outcome: section(doc.markdown, /\bdone\b/i) }
+    : {
+        text,
+        ...projectScope(doc.markdown),
+        web:
+          typeof doc.yaml.workstream === 'string'
+            ? {
+                id: doc.yaml.workstream,
+                title: /^# (.+)$/m.exec(doc.markdown)?.[1]?.trim().slice(0, 200),
+                revision: hash(text),
+              }
+            : undefined,
+      }
   parsed.set(file, next)
   return next
-}
-
-/**
- * Project folders in one status folder. The rule is the one project completion already follows
- * (service/handler/explorer/docs): a visible folder directly inside is a project, named by the folder, with or
- * without an overview. Closed projects are filed by year, so a year folder there holds projects.
- */
-async function projectFolders(statusDir: string, byYear: boolean): Promise<string[]> {
-  const folders: string[] = []
-  for (const name of (await openProjectNames(statusDir)).sort()) {
-    const folder = path.join(statusDir, name)
-    if (byYear && /^\d{4}$/.test(name))
-      folders.push(...(await openProjectNames(folder)).sort().map((project) => path.join(folder, project)))
-    else folders.push(folder)
-  }
-  return folders
 }
 
 /** Read the projects in the given status folders. An overview that cannot be parsed is reported, never guessed at. */
@@ -81,13 +58,18 @@ export async function readNotebookProjects(
   projectsDir: string,
   notebookRoot: string,
   statuses: ProjectStatus[],
+  preferred?: ReadonlySet<string>,
 ): Promise<{ projects: NotebookProject[]; problems: ProjectSyncProblem[] }> {
   const projects: NotebookProject[] = []
   const problems: ProjectSyncProblem[] = []
   for (const status of statuses) {
     for (const folder of await projectFolders(path.join(projectsDir, status), CLOSED.includes(status))) {
       const name = path.basename(folder)
-      if (projects.some((project) => project.name === name)) continue
+      const duplicate = projects.findIndex((project) => project.name === name)
+      if (duplicate !== -1) {
+        if (!preferred?.has(path.relative(notebookRoot, folder))) continue
+        projects.splice(duplicate, 1)
+      }
       const file = path.join(folder, '_project', 'overview.md')
       const text = await readOptional(file)
       const overview = text === undefined ? null : path.relative(notebookRoot, file)
@@ -98,6 +80,7 @@ export async function readNotebookProjects(
         status,
         folder: path.relative(notebookRoot, folder),
         overview,
+        ...('web' in result && result.web ? { web: result.web } : {}),
         intent: result.intent,
         outcome: result.outcome,
       })
@@ -106,23 +89,18 @@ export async function readNotebookProjects(
   return { projects, problems }
 }
 
-/** The overview is the one source a project's folder contributes; it comes and goes with the file. */
-function withOverview(sources: Workstream['sources'], project: NotebookProject): Workstream['sources'] {
-  const others = sources.filter((source) => source.id !== PROJECT_OVERVIEW_SOURCE)
-  return project.overview
-    ? [{ id: PROJECT_OVERVIEW_SOURCE, path: project.overview, label: 'Project overview', sensitive: true }, ...others]
-    : others
-}
-
-/** What the folder says, in the record's terms. */
-function fromFolder(record: Pick<WorkstreamRecord, 'sources'>, project: NotebookProject) {
+/** The slug stays stable across title edits. Never truncate the saved brief to the enrichment excerpt on a poll. */
+function fromFolder(record: WorkstreamRecord | null, project: NotebookProject) {
+  const managed = project.web && project.web.id === record?.id ? project.web : undefined
+  const unchanged = managed && record?.overviewRevision === managed.revision
   return {
-    title: project.name,
-    intent: project.intent,
-    outcome: project.outcome,
-    state: STATE[project.status],
+    title: unchanged ? record.title : project.web?.title || project.name,
+    intent: unchanged ? record.intent : project.intent,
+    outcome: unchanged ? record.outcome : project.outcome,
+    state: projectState[project.status],
     projectFolder: project.folder,
-    sources: withOverview(record.sources, project),
+    overviewRevision: managed?.revision,
+    sources: overviewSources(record?.sources ?? [], project.overview),
   }
 }
 
@@ -153,13 +131,16 @@ export function syncNotebookProjects(options: SyncOptions): Promise<ProjectSyncP
 }
 
 async function sync({ store, projectsDir, now = workstreamNow, place }: SyncOptions): Promise<ProjectSyncProblem[]> {
+  // Take revisions before looking at folders. A concurrent status change then invalidates a stale scan.
+  const records = (await store.list()).filter((record) => record.project)
   const live = await readNotebookProjects(projectsDir, store.notebookRoot, LIVE)
   const problems = [...live.problems]
   const byName = new Map(live.projects.map((project) => [project.name, project]))
-  const records = (await store.list()).filter((record) => record.project)
   // Closed folders hold years of history. Read them only to find a project the page already knows.
   if (records.some((record) => !byName.has(record.project!))) {
-    const closed = await readNotebookProjects(projectsDir, store.notebookRoot, CLOSED)
+    // The same name may have been archived in a previous year.
+    const preferred = new Set(records.map((record) => record.projectFolder ?? ''))
+    const closed = await readNotebookProjects(projectsDir, store.notebookRoot, CLOSED, preferred)
     for (const project of closed.projects) if (!byName.has(project.name)) byName.set(project.name, project)
   }
   const known = new Set(records.map((record) => record.project))
@@ -172,7 +153,7 @@ async function sync({ store, projectsDir, now = workstreamNow, place }: SyncOpti
           // The name is the project's identity everywhere else in the notebook, so it is the identity here too.
           ...(Id.safeParse(project.name).success ? { id: project.name } : {}),
           project: project.name,
-          ...fromFolder({ sources: [] }, project),
+          ...fromFolder(null, project),
           history: [
             {
               id: randomUUID(),
@@ -203,6 +184,7 @@ async function sync({ store, projectsDir, now = workstreamNow, place }: SyncOpti
       record.outcome === next.outcome &&
       record.state === next.state &&
       record.projectFolder === next.projectFolder &&
+      record.overviewRevision === next.overviewRevision &&
       JSON.stringify(record.sources) === JSON.stringify(next.sources)
     if (same) continue
     const at = now()

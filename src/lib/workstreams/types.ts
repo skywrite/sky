@@ -194,10 +194,12 @@ export const WorkstreamSchema = z
       .optional(),
     deletion: z.object({ id: Id, at: z.string(), previousRevision: z.string() }).optional(),
     parentId: Id.optional(),
-    /** The notebook project this work belongs to, by its folder's name. The folder defines name, outcome and status. */
+    /** Stable folder name in notebook references, independent of a web project's display title. */
     project: z.string().trim().min(1).max(200).optional(),
     /** Where that folder is now, relative to the notebook. It moves when the project is paused or closed. */
     projectFolder: z.string().min(1).max(2000).optional(),
+    /** Content hash of an overview authored in Projects. Used for checked edits to its sections. */
+    overviewRevision: z.string().optional(),
     start: WorkDate.optional(),
     due: WorkDate.optional(),
     activities: z.array(ActivitySchema).default([]),
@@ -211,6 +213,17 @@ export const WorkstreamSchema = z
         }),
       )
       .default([]),
+    goals: z
+      .array(
+        z.object({
+          id: Id,
+          title: z.string().trim().min(1).max(500),
+          done: z.boolean().default(false),
+          evidence: z.string().trim().max(2400).default(''),
+        }),
+      )
+      .max(100)
+      .optional(),
     stakeholders: z
       .array(z.object({ id: Id, name: z.string(), role: z.string().default(''), contact: z.string().default('') }))
       .default([]),

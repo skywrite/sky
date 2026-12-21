@@ -20,6 +20,7 @@ import {
 } from '#lib/workstreams/delivery.ts'
 import { workstreamIdentityTime } from '#lib/workstreams/identities.ts'
 import { defaultWorkstreamPosition, nextWorkstreamPosition } from '#lib/workstreams/layout.ts'
+import type { ProjectNotebook } from '#lib/workstreams/projectLifecycle.ts'
 import { acceptRelationship, RelationshipEditSchema } from '#lib/workstreams/relationships.ts'
 import { type WorkstreamStore, workstreamNow } from '#lib/workstreams/store.ts'
 import {
@@ -36,6 +37,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
 export type WorkstreamsRoutesOptions = {
   store: WorkstreamStore
+  projectNotebook?: ProjectNotebook
   wakeAssignments?: () => Promise<unknown>
   now?: () => string
   identityTime?: () => string
@@ -80,6 +82,7 @@ const PatchFields = WorkstreamSchema.pick({
   activities: true,
   sources: true,
   relations: true,
+  goals: true,
   stakeholders: true,
   metrics: true,
   reporting: true,
@@ -148,6 +151,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
         history: history(work, summary, kind, undefined, operationId),
       },
       work.revision,
+      host.projectNotebook,
     )
   }
   const layoutFile = path.join(host.store.stateDir, 'layout.json')
@@ -207,7 +211,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
               ],
             },
             now(),
-            { operationId, identityTime: identityTime() },
+            { operationId, identityTime: identityTime(), notebook: host.projectNotebook },
           ),
       )
     ).work
@@ -302,7 +306,11 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const create = async () => {
       const existing = operationId ? await host.store.getByCreationOperation(operationId) : null
       if (existing) {
-        const placed = await createPlaced(async () => existing)
+        const placed = await createPlaced(async () =>
+          host.projectNotebook && !existing.project
+            ? host.store.linkNotebookProject(existing.id, existing.revision, host.projectNotebook)
+            : existing,
+        )
         return c.json({ ...placed.work, position: placed.position })
       }
       const title = data.title?.trim() || data.intent?.trim().split('\n')[0]?.slice(0, 160)
@@ -318,7 +326,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
             ],
           },
           now(),
-          { operationId, identityTime: identityTime() },
+          { operationId, identityTime: identityTime(), notebook: host.projectNotebook },
         ),
       )
       let work = placed.work
@@ -339,12 +347,30 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       communications: (await host.communications?.(c.req.param('id'))) ?? [],
     }),
   )
+  app.post('/:id/status', async (c) => {
+    const { revision, state, note } = Revision.extend({
+      state: z.enum(['completed', 'canceled', 'paused', 'active']),
+      note: z.string().trim().max(2000).optional(),
+    })
+      .strict()
+      .parse(await c.req.json())
+    return c.json(
+      await host.store.changeStatus(
+        c.req.param('id'),
+        revision,
+        { state, note: note || undefined, at: now() },
+        host.projectNotebook,
+      ),
+    )
+  })
   app.put('/:id', async (c) => {
     const data = Revision.extend({ patch: Patch }).parse(await c.req.json())
     const work = await required(c.req.param('id'), data.revision)
-    // A project's folder in the notebook defines these. A different value here would be undone by the next read.
-    if (work.project)
-      for (const key of ['title', 'intent', 'outcome', 'state'] as const)
+    // Moving a folder and logging the change are one operation, never a metadata patch.
+    if ((work.project || host.projectNotebook) && data.patch.state && data.patch.state !== work.state)
+      throw new WorkstreamError('Use the project menu to close, pause or reopen this project.')
+    if (work.project && !(work.overviewRevision && host.projectNotebook))
+      for (const key of ['title', 'intent', 'outcome'] as const)
         if (data.patch[key] !== undefined && data.patch[key] !== work[key]) throw folderDefined()
     // A promoted activity is a reference. Its independent work belongs to the child.
     for (const activity of data.patch.activities ?? []) {
@@ -523,7 +549,8 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     if (!proposal) throw new WorkstreamError('This suggestion is no longer available.', 404)
     if (data.relation && proposal.kind !== 'relation')
       throw new WorkstreamError('Only a relationship suggestion can be accepted as a relationship.')
-    if (work.project && proposal.kind === 'outcome') throw folderDefined()
+    if (work.project && !(work.overviewRevision && host.projectNotebook) && proposal.kind === 'outcome')
+      throw folderDefined()
     const relationPatch = proposal.kind === 'relation' ? acceptRelationship(work, proposal, data.relation) : {}
     let created: WorkstreamRecord | undefined
     if (proposal.kind === 'subworkstream') {
@@ -535,6 +562,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
             host.store.create({ title: proposal.title, outcome: proposal.outcome ?? '', parentId: work.id }, now(), {
               operationId,
               identityTime: identityTime(),
+              notebook: host.projectNotebook,
             }),
         )
       ).work
@@ -553,6 +581,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
         history: history(work, `Accepted Sky’s suggestion: ${proposal.title}`),
       },
       work.revision,
+      host.projectNotebook,
     )
     return c.json({ workstream: work, created })
   })

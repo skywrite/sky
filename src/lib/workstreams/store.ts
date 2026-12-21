@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
+import { writePlanningChanges, type PlanningChange } from '#lib/nbfs/planningChanges.ts'
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -8,6 +9,15 @@ import type { DecisionAssumption } from './decisionPolicy.ts'
 import { readDecisions, writeDecisions } from './decisions.ts'
 import { resolveWorkstreamFile, workstreamFile, workstreamPathRoot } from './files.ts'
 import { collidingWorkstreamId, readableWorkstreamId, workstreamIdentityTime } from './identities.ts'
+import { overviewEdit } from './notebookOverview.ts'
+import { previousProjectEvents } from './projectEvents.ts'
+import {
+  moveProject,
+  publishProject,
+  type ProjectNotebook,
+  type StatusChange,
+  type StatusResult,
+} from './projectLifecycle.ts'
 import { finishWorkstreamPurge, planWorkstreamPurge, readWorkstreamPurges, writeWorkstreamPurge } from './purge.ts'
 import {
   ArtifactSchema,
@@ -28,7 +38,7 @@ import {
 
 export const workstreamNow = (): string => ZonedDateTime.now().toUTC().normalize().plainDateTime.toString()
 
-export type WorkstreamCreationOptions = { operationId?: string; identityTime?: string }
+export type WorkstreamCreationOptions = { operationId?: string; identityTime?: string; notebook?: ProjectNotebook }
 
 /** Files remain authoritative; discovery also handles folders renamed outside Sky. */
 export class WorkstreamStore {
@@ -292,12 +302,23 @@ export class WorkstreamStore {
     for (const item of work.activities) visit(work.id, item.id)
   }
 
-  private async save(file: string, work: Workstream, updateDecisions = true): Promise<WorkstreamRecord> {
+  private async save(
+    file: string,
+    work: Workstream,
+    updateDecisions = true,
+    changes: PlanningChange[] = [],
+  ): Promise<WorkstreamRecord> {
     await workstreamFile(this.contentRoot, file)
     // Strip transport fields while retaining unknown notebook frontmatter and human prose.
     const document = updateDecisions ? await writeDecisions(this.contentRoot, file, work) : work
     const { notes, revision: _revision, path: _path, ...yaml } = document
-    await atomicWrite(file, new Document(yaml, notes).toMarkdown())
+    const after = new Document(yaml, notes).toMarkdown()
+    if (changes.length) {
+      const before = await readOptional(file)
+      if (before !== undefined && !work.revision)
+        throw new WorkstreamError('This project was created elsewhere. Reload before trying again.', 409)
+      await writePlanningChanges([...changes, { file, before, after }])
+    } else await atomicWrite(file, after)
     return this.read(file)
   }
 
@@ -318,6 +339,11 @@ export class WorkstreamStore {
       }
       const report = await this.records()
       const purged = new Set((await readWorkstreamPurges(this.contentRoot, this.dir)).map((entry) => entry.id))
+      // A status scan may have seen a new folder while its web creation held this same lock.
+      if (input.project) {
+        const existing = report.items.find((record) => record.project === input.project && !record.deletion)
+        if (existing) return existing
+      }
       const base = input.id ?? readableWorkstreamId(input, options.identityTime ?? now ?? workstreamIdentityTime())
       Id.parse(base)
       let id = base
@@ -351,12 +377,23 @@ export class WorkstreamStore {
         sky: SkySchema.parse({}),
       })
       await this.validate(work, report.items)
-      const folder = path.join(this.dir, work.id)
-      return this.save(path.join(folder, 'workstream.md'), work)
+      const file = path.join(this.dir, work.id, 'workstream.md')
+      if (options.notebook) {
+        const when = options.notebook.when()
+        return publishProject(
+          this,
+          options.notebook,
+          work,
+          report.items,
+          [{ kind: 'Created', when, detail: work.title }],
+          (linked, changes) => this.save(file, linked, true, changes),
+        )
+      }
+      return this.save(file, work)
     })
   }
 
-  async put(input: Workstream, revision: string): Promise<WorkstreamRecord> {
+  async put(input: Workstream, revision: string, notebook?: ProjectNotebook): Promise<WorkstreamRecord> {
     await this.initialize()
     return withLock(path.join(this.stateDir, 'write.lock'), async () => {
       if (input.deletion !== undefined)
@@ -378,7 +415,72 @@ export class WorkstreamStore {
         current,
       )
       await this.validate(work, (await this.records()).items, current)
-      return this.save(path.join(this.contentRoot, current.path), work)
+      const edit = notebook ? await overviewEdit(this.notebookRoot, current, work, this.today()) : undefined
+      return this.save(path.join(this.contentRoot, current.path), work, true, edit ? [edit] : [])
+    })
+  }
+
+  /** Repair an earlier web capture without replaying setup, starting Sky or creating another record. */
+  async linkNotebookProject(id: string, revision: string, notebook: ProjectNotebook): Promise<WorkstreamRecord> {
+    await this.initialize()
+    return withLock(path.join(this.stateDir, 'write.lock'), async () => {
+      const records = await this.list()
+      const item = records.find((record) => record.id === id)
+      if (!item) throw new WorkstreamError('This project could not be found.', 404)
+      if (item.project) return item
+      if (item.revision !== revision)
+        throw new WorkstreamError('This project changed. Review it before trying again.', 409)
+      if (item.assignment) throw new WorkstreamError('Agent assignments do not create notebook projects.')
+      const events = await previousProjectEvents(item, notebook.timeDir)
+      return publishProject(this, notebook, item, records, events, (linked, changes) =>
+        this.save(path.join(this.contentRoot, item.path), linked, false, changes),
+      )
+    })
+  }
+
+  /** The revision check, physical move and saved status share the writer lock with folder sync and edits. */
+  async changeStatus(
+    id: string,
+    revision: string,
+    change: StatusChange,
+    notebook?: ProjectNotebook,
+  ): Promise<StatusResult> {
+    await this.initialize()
+    return withLock(path.join(this.stateDir, 'write.lock'), async () => {
+      const current = await this.get(id)
+      if (!current) throw new WorkstreamError('The project could not be found.', 404)
+      if (current.revision !== revision)
+        throw new WorkstreamError('This project changed. Review its latest version before trying again.', 409)
+      const { state, at, note } = change
+      const closed = current.state === 'completed' || current.state === 'canceled'
+      if (
+        state === current.state ||
+        (closed && state !== 'active') ||
+        (state === 'active' && !closed && current.state !== 'paused')
+      )
+        throw new WorkstreamError(
+          'This change is unavailable for the current status. Check the project and try again.',
+          409,
+        )
+      const event = state === 'active' ? (closed ? 'reopened' : 'resumed') : state
+      const summary = `Project ${event}.${note ? ' ' + note : ''}`
+      const next: Workstream = {
+        ...current,
+        state,
+        updated: at,
+        history: [...current.history, { id: randomUUID(), at, actor: 'human', kind: event, summary }],
+      }
+      // A status change does not edit the linked decision documents.
+      const save = (work: Workstream, changes?: PlanningChange[]) =>
+        this.save(path.join(this.contentRoot, current.path), work, false, changes)
+      if (!current.project) {
+        if (!notebook || current.assignment) return { workstream: await save(next) }
+        const events = await previousProjectEvents(current, notebook.timeDir)
+        events.push({ kind: event, when: notebook.when(), detail: note })
+        return { workstream: await publishProject(this, notebook, next, await this.list(), events, save) }
+      }
+      if (!notebook) throw new WorkstreamError('Connect the project notebook before changing its status.')
+      return moveProject(this, notebook, current, next, note, save)
     })
   }
 

@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { ProjectHistory } from '#lib/notebook/enrich/projectHistory.ts'
 import type { CaptureRequest, CaptureResponse } from '#lib/workstreams/captureTypes.ts'
 import { CARD_HEIGHT, CARD_WIDTH, defaultWorkstreamPosition } from '#lib/workstreams/layout.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
@@ -12,7 +13,11 @@ import {
   type WorkstreamRecord,
   type WorkstreamReport,
 } from '#lib/workstreams/types.ts'
+import DayDocument from '#shared/models/Day/mod.ts'
+import ProjectDocument from '#shared/models/Project/mod.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createWorkstreamRoutes, type WorkstreamsRoutesOptions } from './mod.ts'
 
 const NOW = '2025-03-15 12:00'
@@ -38,6 +43,7 @@ async function fixture(options: FixtureOptions = {}) {
       )
     : new WorkstreamStore(path.join(root, 'workstreams'), path.join(root, 'state'), root)
 
+  let when = new PlainDateTime(NOW)
   const makeApp = () =>
     createWorkstreamRoutes({
       store,
@@ -59,6 +65,7 @@ async function fixture(options: FixtureOptions = {}) {
       planDay: async (id) => (await store.get(id))!,
       ...(options.withProjectsDir
         ? {
+            projectNotebook: { projectsDir, timeDir: path.join(notebook, 'time'), when: () => when },
             syncProjects: (place) =>
               options.syncProjects
                 ? options.syncProjects(store, projectsDir)
@@ -95,6 +102,9 @@ async function fixture(options: FixtureOptions = {}) {
   return {
     root,
     projectsDir,
+    setTime: (time: string) => {
+      when = new PlainDateTime(time)
+    },
     store,
     app,
     send,
@@ -103,6 +113,404 @@ async function fixture(options: FixtureOptions = {}) {
     clean: () => rm(root, { recursive: true, force: true }),
   }
 }
+
+test('a web project has one editable notebook overview, one stable ref and a day timeline across retries', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    const input = {
+      title: 'Atlas Pilot',
+      intent: 'Learn about the pilot.',
+      outcome: 'Finish the launch.',
+      understanding: 'A team is ready.',
+      goals: [{ id: 'pilot', title: 'Invite a partner', done: false }],
+      activities: [{ id: 'invite', title: 'Send an invitation', kind: 'action' }],
+      requestId: 'first-capture',
+    }
+    const first = await f.create(input)
+    const replayed = await f.create(input)
+    const open = path.join(f.projectsDir, 'open', 'Atlas-Pilot', '_project', 'overview.md')
+    const created = ProjectDocument.fromMarkdown(await readFile(open, 'utf8'))
+    const afterRefresh = (await f.report()).items
+    const change = await f.send(
+      '/' + first.id,
+      {
+        revision: first.revision,
+        patch: {
+          title: 'Atlas Beta',
+          outcome: 'Two launches.',
+          goals: [{ ...input.goals[0], done: true }],
+        },
+      },
+      { method: 'PUT' },
+    )
+    if (!change.ok) throw new Error(await change.text())
+    const edited = (await change.json()) as WorkstreamRecord
+    const text = await readFile(open, 'utf8')
+    await writeFile(open, text + '\n## Owner notes\n\nKeep these notes.\n')
+    f.setTime('2025-03-15 15:30')
+    const close = (revision: string) =>
+      f.send('/' + first.id + '/status', { revision, state: 'completed', note: 'Both pilots shipped.' })
+    const stale = await close(edited.revision)
+    const latest = (await f.report()).items[0]!
+    const closed = await close(latest.revision)
+    if (!closed.ok) throw new Error(await closed.text())
+    const archived = ProjectDocument.fromMarkdown(
+      await readFile(path.join(f.projectsDir, 'completed', '2025', 'Atlas-Pilot', '_project', 'overview.md'), 'utf8'),
+    )
+    const day = DayDocument.fromMarkdown(
+      await readFile(path.join(f.store.notebookRoot, 'time', dayFile('2025-03-15')), 'utf8'),
+    )
+    const final = (await f.report()).items
+    assert({
+      given: 'a web project with goals, an ambiguous create retry, a rename and an external note before closure',
+      should: 'keep the title, one ID, original slug, user content and a single day entry at each transition',
+      actual: [
+        first.project,
+        replayed.id,
+        afterRefresh.map((i) => [i.title, i.revision]),
+        created.status,
+        created.name,
+        created.markdown.includes(input.intent),
+        created.markdown.includes(input.activities[0].title),
+        text.includes('[x] Invite a partner'),
+        text.includes('Two launches.'),
+        stale.status,
+        final.map((i) => [i.id, i.title, i.outcome, i.state]),
+        archived.status,
+        archived.closedReason,
+        archived.markdown.includes('Keep these notes.'),
+        day.projectRefs.map((r) => [r.time, r.path, r.title]),
+      ],
+      expected: [
+        'Atlas-Pilot',
+        first.id,
+        [[input.title, first.revision]],
+        'open',
+        'Atlas-Pilot',
+        true,
+        true,
+        true,
+        true,
+        409,
+        [[first.id, 'Atlas Beta', 'Two launches.', 'completed']],
+        'completed',
+        'Both pilots shipped.',
+        true,
+        [
+          ['12:00', 'projects/Atlas-Pilot', 'Created | Atlas Pilot'],
+          ['15:30', 'projects/Atlas-Pilot', 'completed | Both pilots shipped.'],
+        ],
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('new project slugs avoid archived and live names, including case variants and concurrent requests', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    await mkdir(path.join(f.projectsDir, 'open', 'ORION'), { recursive: true })
+    await mkdir(path.join(f.projectsDir, 'completed', '2024', 'Orion_2'), { recursive: true })
+    const projects = await Promise.all(['one', 'two'].map((requestId) => f.create({ requestId, title: 'Orion' })))
+    const refs = DayDocument.fromMarkdown(
+      await readFile(path.join(f.store.notebookRoot, 'time', dayFile('2025-03-15')), 'utf8'),
+    ).projectRefs
+    assert({
+      given: 'two projects with the same display title and two occupied names',
+      should: 'allocate new folders and record both creations without overwriting anything',
+      actual: [projects.map((p) => p.project).sort(), refs.map((r) => r.path).sort(), (await f.report()).items.length],
+      expected: [['Orion-3', 'Orion-4'], ['projects/Orion-3', 'projects/Orion-4'], 3],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('a broken day file never leaves an unlinked folder or a partly moved project', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    const first = await f.create({ title: 'Atlas' })
+    const day = path.join(f.store.notebookRoot, 'time', dayFile('2025-03-15'))
+    const previous = await readFile(day, 'utf8')
+    const broken = previous + '\n## Professional Complete\n\n- Check this list.\n'
+    await writeFile(day, broken)
+    const create = await f.send('/create', { title: 'Orion', requestId: 'second-capture' })
+    const close = await f.send('/' + first.id + '/status', { revision: first.revision, state: 'canceled' })
+    const records = (await f.report()).items
+    assert({
+      given: 'a day with ambiguous Complete headings',
+      should: 'refuse both writes, leave the file alone and keep the project active',
+      actual: [
+        create.status,
+        close.status,
+        records.map((item) => [item.projectFolder, item.revision]),
+        await readFile(day, 'utf8'),
+      ],
+      expected: [409, 409, [['projects/open/Atlas', first.revision]], broken],
+    })
+    await writeFile(day, previous)
+    const retried = await f.create({ title: 'Orion', requestId: 'second-capture' })
+    assert({
+      given: 'a corrected day file',
+      should: 'let the original request claim its folder',
+      actual: retried.project,
+      expected: 'Orion',
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('earlier web records are linked in place with the original notebook day, closure time and reason', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    const timeDir = path.join(f.store.notebookRoot, 'time')
+    const file = path.join(timeDir, dayFile('2025-03-13'))
+    await mkdir(path.dirname(file), { recursive: true })
+    const before =
+      '---\ncreated: 2025-03-13\nstarted: "07:00"\ntz: UTC\n---\n\n# **2025-03-13**\n\n## Professional Complete\n\n- 15:30 > Earlier task\n  - Keep **all** of this.\n\n## Notes\n\nAn unrelated note.\n'
+    await writeFile(file, before)
+    const created = await f.store.create({ title: 'Atlas Pilot', outcome: 'Finish training.' }, '2025-03-13 16:01', {
+      operationId: 'capture:old',
+    })
+    const { workstream: closed } = await f.store.changeStatus(created.id, created.revision, {
+      state: 'canceled',
+      note: 'Partner changed.',
+      at: '2025-03-14 01:02',
+    })
+    const first = await f.create({ requestId: 'old', title: 'Ignored on retry' })
+    const retry = await f.create({ requestId: 'old', title: 'Ignored again' })
+    const doc = ProjectDocument.fromMarkdown(
+      await readFile(path.join(f.store.notebookRoot, first.projectFolder!, '_project/overview.md'), 'utf8'),
+    )
+    const day = await readFile(file, 'utf8')
+    const other = await f.store.create({ title: 'Orion Pilot' }, '2025-03-13 18:00')
+    const result = await f.send('/' + other.id + '/status', {
+      revision: other.revision,
+      state: 'completed',
+      note: 'Delivered.',
+    })
+    if (!result.ok) throw new Error(await result.text())
+    const moved = (await f.store.get(other.id))!
+    const restored = await f.report()
+    assert({
+      given: 'a canceled old capture retried twice and an older active project closed for the first time',
+      should: 'keep IDs and history, write the actual events once and preserve unrelated text exactly',
+      actual: [
+        retry.id,
+        first.revision === retry.revision,
+        first.history,
+        first.projectFolder,
+        doc.status,
+        doc.closedReason,
+        doc.yaml.created,
+        day,
+        moved.projectFolder,
+        restored.items.length,
+      ],
+      expected: [
+        created.id,
+        true,
+        closed.history,
+        'projects/canceled/2025/Atlas-Pilot',
+        'canceled',
+        'Partner changed.',
+        '2025-03-13',
+        before.replace(
+          '\n\n## Notes',
+          '\n- 16:01 > projects/Atlas-Pilot -> Created | Atlas Pilot\n- 25:02 > projects/Atlas-Pilot -> canceled | Partner changed.\n\n## Notes',
+        ),
+        'projects/completed/2025/Orion-Pilot',
+        2,
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('closing or pausing keeps the same project, its decisions and relationships and checks the reviewed revision', async () => {
+  const f = await fixture()
+  try {
+    const peer = await f.store.create({ title: 'Orion' }, NOW)
+    const item = await f.store.create(
+      {
+        title: 'Atlas',
+        notes: 'Keep this context.',
+        activities: [ActivitySchema.parse({ id: 'choice', kind: 'decision', title: 'Select a venue' })],
+        relations: [{ targetId: peer.id, kind: 'related', reason: 'Same team' }],
+      },
+      NOW,
+    )
+    const change = (state: string, revision = item.revision) =>
+      f.send('/' + item.id + '/status', { state, revision, note: '  Pilot complete.  ' })
+    const response = await change('completed')
+    const closed = (await f.store.get(item.id))!
+    const stale = await change('active')
+    const invalid = await change('paused', closed.revision)
+    const reopen = await change('active', closed.revision)
+    const active = (await f.store.get(item.id))!
+    assert({
+      given: 'a project closed with a note and reopened after two rejected changes',
+      should: 'leave the content, links and deletion list alone while recording both transitions',
+      actual: [
+        response.status,
+        closed.state,
+        closed.history.at(-1)?.summary,
+        stale.status,
+        invalid.status,
+        reopen.status,
+        active.state,
+        active.history.at(-1)?.kind,
+        active.path,
+        active.notes,
+        active.relations,
+        active.activities,
+        (await f.report()).deleted,
+      ],
+      expected: [
+        200,
+        'completed',
+        'Project completed. Pilot complete.',
+        409,
+        409,
+        200,
+        'active',
+        'reopened',
+        item.path,
+        item.notes,
+        item.relations,
+        item.activities,
+        [],
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('notebook status changes move the whole folder, survive sync and keep historical enrichment out of gaps', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    const atlas = path.join(f.projectsDir, 'open', 'Atlas')
+    const overview = path.join('_project', 'overview.md')
+    await mkdir(path.join(atlas, '_project'), { recursive: true })
+    const body = '\n[outline]: https://example.com/plan\n\n## What does done look like?\n\nLaunch.\n'
+    await writeFile(
+      path.join(atlas, overview),
+      '---\nname: Atlas\n# Keep this note.\nstatus: open\ncreated: 2025-03-01\nrel: [projects/Orion]\n---\n' + body,
+    )
+    await writeFile(path.join(atlas, 'plan.md'), 'Original plan')
+    const first = (await f.report()).items[0]!
+    const source = { id: 'plan', path: 'projects/open/Atlas/plan.md', label: 'Plan', sensitive: false }
+    let current = await f.store.put({ ...first, sources: [...first.sources, source] }, first.revision)
+    const change = async (state: string, time: string, note?: string) => {
+      f.setTime('2025-03-15 ' + time)
+      const response = await f.send('/' + first.id + '/status', { state, note, revision: current.revision })
+      if (!response.ok) throw new Error(await response.text())
+      const report = await f.report()
+      current = report.items.find((item) => item.id === first.id)!
+      return [current.state, current.projectFolder, report.items.length]
+    }
+    const paused = await change('paused', '12:00', 'Awaiting approval')
+    const resumed = await change('active', '13:00')
+    const canceled = await change('canceled', '14:00', 'Replaced by Orion')
+    const archived = path.join(f.projectsDir, 'canceled', '2025', 'Atlas')
+    const doc = ProjectDocument.fromMarkdown(await readFile(path.join(archived, overview), 'utf8'))
+    const moved = current.sources.map((entry) => entry.path)
+    const reopened = await change('active', '15:00')
+    const restoredText = await readFile(path.join(atlas, overview), 'utf8')
+    const restored = ProjectDocument.fromMarkdown(restoredText)
+    const history = await ProjectHistory.load({
+      DIR_PROJECTS: f.projectsDir,
+      DIR_TIME: path.join(f.store.notebookRoot, 'time'),
+    })
+    assert({
+      given: 'one folder paused, resumed, canceled and reopened on the same day',
+      should: 'retain one identity, move sources, preserve links and include the project only during open intervals',
+      actual: [
+        paused,
+        resumed,
+        canceled,
+        doc.status,
+        doc.closedReason,
+        moved,
+        reopened,
+        restored.status,
+        restored.closedReason ?? null,
+        restored.yaml.rel,
+        restoredText.includes('# Keep this note.'),
+        restoredText.endsWith(body),
+        await readFile(path.join(atlas, 'plan.md'), 'utf8'),
+        current.sources.at(-1)?.path,
+        ['11:59', '12:00', '13:00', '14:30', '15:00'].map(
+          (time) => history.openProjectsAt(new PlainDateTime('2025-03-15 ' + time)).length,
+        ),
+      ],
+      expected: [
+        ['paused', 'projects/hold/Atlas', 1],
+        ['active', 'projects/open/Atlas', 1],
+        ['canceled', 'projects/canceled/2025/Atlas', 1],
+        'canceled',
+        'Replaced by Orion',
+        ['projects/canceled/2025/Atlas/_project/overview.md', 'projects/canceled/2025/Atlas/plan.md'],
+        ['active', 'projects/open/Atlas', 1],
+        'open',
+        null,
+        ['projects/Orion'],
+        true,
+        true,
+        'Original plan',
+        source.path,
+        [1, 0, 1, 0, 1],
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('folder closure refuses collisions and symbolic links and works without an overview', async () => {
+  const f = await fixture({ withProjectsDir: true })
+  try {
+    for (const name of ['Atlas', 'Orion', 'Birch'])
+      await mkdir(path.join(f.projectsDir, 'open', name), { recursive: true })
+    const target = path.join(f.projectsDir, 'completed', '2025', 'Atlas')
+    await mkdir(target, { recursive: true })
+    await writeFile(path.join(target, 'plan.md'), 'Previous project')
+    const items = (await f.report()).items
+    await symlink(f.root, path.join(f.projectsDir, 'open', 'Orion', '_project'))
+    const results: [number, WorkstreamRecord['state']][] = []
+    for (const title of ['Atlas', 'Orion', 'Birch']) {
+      const item = items.find((work) => work.title === title)!
+      const response = await f.send('/' + item.id + '/status', { revision: item.revision, state: 'completed' })
+      results.push([response.status, (await f.store.get(item.id))!.state])
+    }
+    assert({
+      given: 'an archive conflict, a linked overview directory and a plain folder',
+      should: 'preserve both conflicting projects and close only the safe folder',
+      actual: [
+        results,
+        await readFile(path.join(target, 'plan.md'), 'utf8'),
+        ProjectDocument.fromMarkdown(
+          await readFile(path.join(f.projectsDir, 'completed', '2025', 'Birch', '_project', 'overview.md'), 'utf8'),
+        ).yaml.created,
+      ],
+      expected: [
+        [
+          [409, 'active'],
+          [400, 'active'],
+          [200, 'completed'],
+        ],
+        'Previous project',
+        undefined,
+      ],
+    })
+  } finally {
+    await f.clean()
+  }
+})
 
 test('partial edits retain activities and layout/color updates validate input without changing work revision', async () => {
   const f = await fixture()
