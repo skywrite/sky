@@ -53,6 +53,7 @@
     "chokidar": "5.0.0",
     "cross-keychain": "1.1.0",
     "diff": "5.2.2",
+    "emoji-datasource": "16.0.0",
     "execa": "7.1.1",
     "fflate": "0.8.4",
     "graphql": "16.12.0",
