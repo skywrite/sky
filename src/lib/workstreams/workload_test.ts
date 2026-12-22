@@ -15,7 +15,7 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
 import { planWorkstreamDay, resolveWorkstreamDayItems } from './day.ts'
 import { acceptAssignment } from './handoff.ts'
-import { scanWorkstreams, type RunWorkstreamOptions } from './runner.ts'
+import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from './runner.ts'
 import { createWorkstreamsRuntime } from './runtime.ts'
 import { setupWorkstreams } from './setup.ts'
 import type { Candidate } from './workloadPriority.ts'
@@ -352,6 +352,93 @@ test('failed attempts and missing decision keys cannot make the queue spin or st
     await f.close()
   }
 })
+test('work that is cut off continues by itself, asks after four times in a row and never holds up the rest', async () => {
+  const f = await fixture()
+  const limits = new Map<AbortSignal, AbortController>()
+  const timer = spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+    const limit = new AbortController()
+    limits.set(limit.signal, limit)
+    return limit.signal
+  })
+  const draft = f.execution.draft!
+  const verify = spyOn(ai, 'assessAssignment').mockImplementation(f.execution.verifyAction!)
+  let long = true
+  const work = async (...[input, signal, checks]: Parameters<typeof draft>) => {
+    if (input.title === third && long) {
+      f.calls.push(third)
+      limits.get(signal)!.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+      signal.throwIfAborted()
+    }
+    return draft(input, signal, checks)
+  }
+  f.execution.draft = work
+  const woken = spyOn(ai, 'draftAssignment').mockImplementation(work)
+  try {
+    const id = await f.assign(third, today)
+    await f.assign(second)
+    const host = createWorkstreamsHost(f.local)
+    spyOn(host.store, 'today').mockReturnValue(today)
+    let pass: Promise<unknown> | undefined
+    const guest = guestAssignments({ ...host, wakeAssignments: () => (pass = host.wakeAssignments!()) })
+    const seen: unknown[] = []
+    const look = async () => {
+      const { status, summary } = (await guest.details(id))!
+      seen.push([status, summary.includes('Time ran out'), summary.includes('4 times in a row')])
+    }
+    const scans = [await f.scan()]
+    await look()
+    scans.push(await f.scan(), await f.scan())
+    f.changeDay('2026-01-13')
+    scans.push(await f.scan())
+    await look()
+    scans.push(await f.scan())
+    const unattended = f.calls.filter((title) => title === third).length
+    const plan = await f.plan()
+    const byHand = await runWorkstream({ ...f.runtime(), ...f.execution, id, now: '2026-01-13 09:00' })
+    long = false
+    await guest.submit('atlas', { action: 'retry', id, revision: (await guest.details(id))!.revision })
+    await pass
+    await look()
+    assert({
+      given: 'an assignment that runs out of time in four scans, over two days, before the owner runs it and retries',
+      should: 'finish the other work first, continue three times, then wait for the owner and start a new count',
+      actual: [
+        f.calls,
+        unattended,
+        plan.includes('4 times in a row'),
+        byHand.status,
+        scans.map((scan) => [scan.failed, scan.reviewed]),
+        (await host.store.runs(id)).filter((run) => run.status === 'interrupted').length,
+        seen,
+      ],
+      expected: [
+        [third, second, third, third, third, third, third],
+        4,
+        true,
+        'interrupted',
+        [
+          [0, 2],
+          [0, 1],
+          [0, 1],
+          [0, 1],
+          [0, 0],
+        ],
+        5,
+        [
+          ['queued', true, false],
+          ['failed', true, true],
+          ['review', false, false],
+        ],
+      ],
+    })
+  } finally {
+    woken.mockRestore()
+    verify.mockRestore()
+    timer.mockRestore()
+    await f.close()
+  }
+})
+
 test('the ranking cache follows material context and the current typed decision preset', async () => {
   const f = await fixture()
   try {

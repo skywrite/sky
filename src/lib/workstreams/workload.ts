@@ -8,6 +8,8 @@ import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import {
   assignmentEvidence,
   assignmentHold,
+  continueLimit,
+  cutOff,
   draftActivity,
   effortLimit,
   isAssignment,
@@ -92,7 +94,8 @@ async function inspect(
   if (start && start > today) return 'Starts ' + start
   const shared = await assignmentEvidence(store, work, task)
   if (task.state === 'waiting' && !shared.changed.length) return 'Waiting for input · ' + task.waitingFor
-  const limit = effortLimit(grant, await store.runs(work), now)
+  const runs = await store.runs(work)
+  const limit = effortLimit(grant, runs, now) ?? continueLimit(work, runs)
   if (limit) {
     if (work.sky.error !== limit) await options.attention(work.id, limit)
     return limit
@@ -271,7 +274,8 @@ async function drain(options: Options) {
       })
       if (run.status === 'nothing') continue
       finished.add(work.id)
-      if (run.status === 'completed') result.reviewed++
+      // The next scan continues an attempt that was cut off, after the other assignments had their turn.
+      if (run.status === 'completed' || cutOff(run)) result.reviewed++
       else {
         problem(options, work.id, run.error ?? run.summary)
         state.entries[work.id].failed = input

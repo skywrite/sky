@@ -219,6 +219,7 @@ One ready assignment needs no scoring call.
 After each attempt, reread Projects so new evidence, cancellations, approvals and dependencies take effect.
 The guest saves scores, input fingerprints and waiting reasons under its project state directory.
 An unchanged wait costs no model calls. A failed attempt needs new inputs or an explicit retry.
+The next scan continues an attempt that was cut off.
 An independent check can request one immediate revision before the agent asks for help.
 
 Today links up to three current priorities under **Most Important**, with actionable work above waiting work.
@@ -280,7 +281,7 @@ By default Sky records new public TCP flows and allows them.
 Restrictions match exact destination IPv4 addresses and optional ports.
 Reported hostnames are untrusted hints. DNS uses SmolVM's resolver and existing connections can stay open.
 **Pause broker** blocks messaging, browser actions and new mediated TCP connections.
-Use **Stop agent** to interrupt running work.
+Use **Stop agent** to interrupt running work. Assignments continue after the next start. Cancel one to end it.
 General internet access still permits activity outside the broker.
 
 The root observer runs a fixed host-supplied script in Ubuntu over a separate SmolVM stream.
@@ -376,17 +377,19 @@ Plain prose is partial. A restriction stops further terminal delegation.
 Each additional mission should settle a specific gap that could change the answer.
 The project saves a pending mission before starting Pi and its result before asking Sky to continue.
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
-If the guest stopped without a result, select **Retry** to continue the mission.
+A crash, a restart, the 20-minute limit or a model out of reach cuts an attempt off.
+The next project check continues the mission. After four in a row Sky stops and asks for **Retry**.
+Any other failure waits for **Retry** right away.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
 
 Pi saves an assignment's session as it works, in `~/.sky/terminal/` on the VM's own disk.
 Transcripts hold command output, so they stay out of the folders shared with the host.
-**Retry** reopens the session with a warning that the disk may differ from the record.
+The next attempt reopens the session with a warning that the disk may differ from the record.
 A power cut can lose a file that the record shows as written, so earlier steps are never proof of completion.
 Each command is synced to disk before it runs. Without that, a power cut loses the whole session.
 A session that gets no answer three times in a row is left behind and the mission starts over.
-Sky deletes the session once the result is recorded, and clears any that nobody retried for 30 days.
-Missions started from chat have no **Retry** to return to, so their sessions stay in memory.
+Sky deletes the session once the result is recorded, and clears any left for 30 days.
+Missions started from chat are not continued, so their sessions stay in memory.
 
 A separate call to the agent’s **Reasoning** model checks the exact draft against the brief, owner feedback
 and cited evidence.

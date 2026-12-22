@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { verifyActionArtifact, type ActionAssessment, type ActionVerification } from './actionOutcome.ts'
 import {
@@ -25,9 +26,13 @@ import {
   assignmentHold,
   assignmentReview,
   awaitingEvidence,
+  continueLimit,
+  cutOff,
   draftActivity,
   effortLimit,
   isAssignment,
+  lastOwnerAction,
+  latestFirst,
   prerequisitesMet,
 } from './assignment.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
@@ -431,7 +436,9 @@ async function reconcile(
       finished: now,
       summary: applied
         ? 'Recovered the recorded result after interruption.'
-        : 'The previous attempt stopped before its result was confirmed. Review its local artifacts, then run Sky again to continue.',
+        : isAssignment(workstream)
+          ? 'A crash or restart cut this attempt off.'
+          : 'The previous attempt stopped before its result was confirmed. Review its local artifacts, then run Sky again to continue.',
     })
     interrupted ||= !applied
   }
@@ -574,6 +581,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         return recoveredDeliveryRun
       }
       const recovered = await reconcile(store, workstream, runs, now)
+      if (recovered) runs = await store.runs(id)
+      const previous = assigned ? latestFirst(runs).at(0) : undefined
       const latest = [...runs].sort(
         (a, b) => stamp(b.started).localeCompare(stamp(a.started)) || Number(b.sequence ?? 0) - Number(a.sequence ?? 0),
       )[0]
@@ -591,7 +600,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const recheckDraft = draft?.state === 'waiting'
       if (recheckDraft && !evidence?.changed.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')
-      const limit = effortLimit(grant, runs, now)
+      const limit =
+        effortLimit(grant, runs, now) ??
+        (assigned && trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
       if (limit) {
         await attention(store, id, now, limit)
         return nothing(id, now, trigger, limit)
@@ -630,6 +641,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         trigger !== 'manual' &&
         checkpoint &&
         !selection?.revise &&
+        !cutOff(previous) &&
         checkpoint.fingerprint === inputFingerprint &&
         !due(checkpoint.nextCheckAt, now) &&
         (!reporting || latest?.status === 'failed')
@@ -650,6 +662,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         inputRevision: workstream.revision,
         grantRevision: grant.revision,
         fingerprint: inputFingerprint,
+        ...(assigned && {
+          ownerAction: lastOwnerAction(workstream),
+          // Still true while the owner's Sky is away, so that an attempt made without its models is one more cut-off.
+          sharedModels: sharingModels() || (cutOff(previous) && previous?.sharedModels),
+        }),
       }
       await store.putRun(run)
       // Heartbeat suggestions and untrusted collection excerpts alone cannot start shell work.
@@ -658,12 +675,22 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         guest &&
         grant.actionPolicies[draftActivity] &&
         (!preferred || workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
-          ? assignmentTerminal(store, workstream, grant.revision, async (mission, active, progress, job) => {
-              await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
-              const report = await delegateToTerminalAgent(mission, active, progress, job)
-              await store.putRun({ ...run, phase: 'terminal_review', summary: 'Checking the terminal agent’s report.' })
-              return report
-            })
+          ? assignmentTerminal(
+              store,
+              workstream,
+              grant.revision,
+              async (mission, active, progress, job) => {
+                await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
+                const report = await delegateToTerminalAgent(mission, active, progress, job)
+                await store.putRun({
+                  ...run,
+                  phase: 'terminal_review',
+                  summary: 'Checking the terminal agent’s report.',
+                })
+                return report
+              },
+              cutOff(previous) || previous?.status === 'completed',
+            )
           : undefined
       const signal = AbortSignal.timeout(guest ? 20 * 60_000 : 75_000)
       const checks =
@@ -1261,18 +1288,28 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           current?.history.some((entry) => entry.operationId === run.id) &&
           (run.phase !== 'awaiting_outbox' ||
             current.activities.some((activity) => activity.id === run.communicationActivityId && activity.outboxId))
+        // Neither says that something is wrong with the work. The next scan continues an assignment.
+        const cut =
+          !assigned || applied
+            ? undefined
+            : signal.aborted
+              ? 'Time ran out before this attempt finished.'
+              : (error as { isRetryable?: boolean } | undefined)?.isRetryable === true ||
+                  (run.sharedModels && !(await modelsConnected()))
+                ? 'The model was temporarily unavailable during this attempt.'
+                : undefined
         run = {
           ...run,
           status: applied
             ? 'completed'
-            : run.artifactIds.length || run.phase === 'awaiting_outbox'
+            : cut || run.artifactIds.length || run.phase === 'awaiting_outbox'
               ? 'interrupted'
               : 'failed',
           finished: now,
           summary: applied
             ? 'The project result was recorded; later bookkeeping needs reconciliation.'
-            : 'Sky could not complete this attempt.',
-          error: message,
+            : (cut ?? 'Sky could not complete this attempt.'),
+          error: cut ? undefined : message,
         }
         await store.putRun(run)
         // A failure backs off; an owner/source edit still wakes the next pass immediately.
@@ -1304,7 +1341,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               .catch(() => {})
           }
         }
-        if (run.status === 'failed' || run.status === 'interrupted')
+        if (!cut && (run.status === 'failed' || run.status === 'interrupted'))
           await attention(store, id, now, `${run.summary} ${message}`)
         await atomicWrite(
           stateFile,

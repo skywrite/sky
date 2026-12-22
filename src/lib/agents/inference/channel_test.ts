@@ -1,5 +1,7 @@
 import { spyOn } from 'bun:test'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -8,7 +10,7 @@ import OpenAI from 'openai'
 import { renderImages } from '#commands/all/ai/image/lib/render.ts'
 import { createModelFetch } from '#shared/ai/llm/modelFetch.ts'
 import * as transport from '#shared/ai/sharedInference.ts'
-import { sharedFetch } from '#shared/ai/sharedInference.ts'
+import { modelsConnected, sharedFetch } from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { serveChannel } from './channel.ts'
 import { forward } from './policy.ts'
@@ -116,5 +118,29 @@ test('Local models stay on the guest while a shared connection is available', as
     })
   } finally {
     route.mockRestore()
+  }
+})
+
+test('The guest can tell a live relay from the socket a crash leaves behind', async () => {
+  const home = await mkdtemp('/tmp/sky-relay-')
+  const socket = join(home, '.sky/inference.sock')
+  await mkdir(join(home, '.sky'))
+  const script = await readFile(new URL('./guestRelay.ts', import.meta.url), 'utf8')
+  const child = spawn(process.execPath, ['--no-env-file', '-e', script], { env: { HOME: home } })
+  try {
+    const missing = await modelsConnected(socket)
+    await once(child.stdout, 'data')
+    const live = await modelsConnected(socket)
+    child.kill('SIGKILL')
+    await once(child, 'exit')
+    assert({
+      given: 'a relay that has not started, is running, and was killed',
+      should: 'only call it connected while something answers, even though the socket is still there',
+      actual: [missing, live, existsSync(socket), await modelsConnected(socket)],
+      expected: [false, true, true, false],
+    })
+  } finally {
+    child.kill('SIGKILL')
+    await rm(home, { recursive: true, force: true })
   }
 })

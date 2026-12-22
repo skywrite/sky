@@ -15,6 +15,15 @@ export function sharingModels(category?: string) {
   )
 }
 
+/** Whether the relay is there right now. A crash leaves its socket behind, so ask. It answers this itself, for free. */
+export const modelsConnected = (unix = socket) => {
+  const options: RequestInit & { unix: string } = { unix, signal: AbortSignal.timeout(2000) }
+  return fetch('http://localhost/', options).then(
+    () => true,
+    () => false,
+  )
+}
+
 /** Below the SDK's cache, streaming and token-count wrappers. Never send the guest's credentials. */
 export function sharedFetch(unix: string): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {

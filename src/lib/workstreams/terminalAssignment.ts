@@ -42,12 +42,14 @@ const normalize = (text: string) =>
 export type AssignmentTerminal = ReturnType<typeof assignmentTerminal>
 
 /** The project run lock serializes this journal. Only a new owner brief resets the budget.
- * Write the pending mission before starting it. Generation retries recover its result, never its effects. */
+ * Write the pending mission before starting it. Generation retries recover its result, never its effects.
+ * A mission without a result waits for the owner's Retry unless the last attempt was cut off and can resume. */
 export function assignmentTerminal(
   store: Pick<WorkstreamStore, 'stateDir' | 'get' | 'getGrant'>,
   work: WorkstreamRecord,
   grantRevision: string,
   run: TerminalHarness = delegateToTerminalAgent,
+  resume = false,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
@@ -92,7 +94,7 @@ export function assignmentTerminal(
       loaded = true
     }
     const last = data.missions.at(-1)
-    if (last && !last.result && last.attempt >= retries) throw new WorkstreamError(stopped)
+    if (!resume && last && !last.result && last.attempt >= retries) throw new WorkstreamError(stopped)
     return data
   }
 
@@ -153,8 +155,8 @@ export function assignmentTerminal(
         if (existing?.result) return existing.result
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
-        if (last && !last.result) missions.pop() // the owner explicitly retried an interrupted attempt
-        const job = key + '-' + missions.length // the same place in the journal, so that retry continues its work
+        if (last && !last.result) missions.pop() // cut off, or retried by the owner
+        const job = key + '-' + missions.length // the same place in the journal, so this continues its work
         const entry: Receipt['missions'][number] = { mission: terminalMission.parse(mission), attempt: retries }
         missions.push(entry)
         await save()

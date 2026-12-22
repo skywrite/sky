@@ -9,7 +9,7 @@ import type {
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
-import { draftActivity, isAssignment } from '#lib/workstreams/assignment.ts'
+import { cutOff, draftActivity, isAssignment, latestFirst } from '#lib/workstreams/assignment.ts'
 import { acceptAssignment, agentProfile } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
@@ -36,8 +36,9 @@ export function guestAssignments(projects: Projects) {
       : ''
     const approved = work.assignment?.approvedDigest
     const revision = hash(JSON.stringify([work.revision, draftId, draft]))
-    const activeRun =
-      running && task.state === 'ready' ? (await store.runs(work)).find((run) => run.status === 'running') : undefined
+    const runs = running && task.state === 'ready' ? await store.runs(work) : []
+    const activeRun = runs.find((run) => run.status === 'running')
+    const previous = latestFirst(runs).at(0)
     let status: AssignmentSummary['status']
     let summary = work.sky.lastSummary || 'Waiting to start.'
     if (work.state === 'canceled') {
@@ -76,10 +77,16 @@ export function guestAssignments(projects: Projects) {
         ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
         : work.sky.error.includes('effort limit')
           ? 'The project reached its effort limit. Review its limits in Projects.'
-          : 'Drafting failed. Check the agent’s Reasoning model connection and project history, then retry.'
+          : work.sky.error.includes('times in a row')
+            ? work.sky.error
+            : 'Drafting failed. Check the agent’s Reasoning model connection and project history, then retry.'
     } else {
       status = 'queued'
-      summary = draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.'
+      summary = cutOff(previous)
+        ? previous!.summary + ' Sky continues it at the next project check.'
+        : draft
+          ? 'A revision is queued for the next project check.'
+          : 'Queued in the agent’s notebook.'
     }
     return {
       id: work.id,

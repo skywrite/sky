@@ -2,19 +2,20 @@ import { spyOn } from 'bun:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
-import { simulateReadableStream } from 'ai'
+import { APICallError, simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as models from '#shared/ai/models.ts'
+import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
-import type { WorkstreamRecord } from './types.ts'
+import type { WorkstreamRecord, WorkstreamRun } from './types.ts'
 
 const mission = {
   objective: 'Inspect the committed readers and compare the notebook formats.',
@@ -245,6 +246,168 @@ test('Only a retry of the interrupted mission continues its saved work', async (
     } finally {
       close.mockRestore()
     }
+  })
+})
+
+test('An unattended run continues a mission that was cut off, but not one that failed', async () => {
+  const error = 'Model access is off.'
+  const crashed = { status: 'running' } as const
+  const cutOff = { status: 'interrupted' } as const
+  const failed = { status: 'failed', error } as const
+  const attempts = {
+    'the VM lost power': [failed, crashed],
+    'time ran out': [failed, cutOff],
+    'the last attempt moved on without it': [failed, { status: 'completed' }],
+    'the last attempt failed': [cutOff, failed],
+    'it failed after saving a draft': [cutOff, { status: 'interrupted', error }],
+    'the VM lost power four times in a row': [cutOff, cutOff, cutOff, crashed],
+  } as const
+  const outcomes: Record<string, unknown> = {}
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  try {
+    for (const [name, endings] of Object.entries(attempts)) {
+      await fixture(async (store, work, grant) => {
+        const started: string[] = []
+        await assignmentTerminal(store, work, grant, async (_mission, _signal, _progress, job) => {
+          started.push(job!)
+          throw new Error('Interrupted')
+        })
+          .delegate(mission, new AbortController().signal)
+          .catch(() => {})
+        for (const [n, ending] of endings.entries())
+          await store.putRun({
+            id: 'attempt-' + n,
+            workstreamId: work.id,
+            trigger: 'scheduled',
+            started: now,
+            sequence: n + 1,
+            ownerAction: work.history[0]!.id,
+            summary: '',
+            artifactIds: [],
+            ...ending,
+          })
+        const run = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (...args) => {
+          started.push(args[3]!)
+          return done
+        })
+        const select = spyOn(models, 'aiModel').mockReturnValue({
+          model: new MockLanguageModelV4({
+            doStream: [
+              step('a', 'delegate_to_terminal_agent', mission),
+              step('b', 'ask_owner', { summary: 'Inspected.', draft: report, question: 'Is this enough?' }),
+            ],
+          }),
+        })
+        try {
+          const result = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+          outcomes[name] = [result.status, started.length === 2 && started[0] === started[1]]
+        } finally {
+          select.mockRestore()
+          run.mockRestore()
+        }
+      })
+    }
+    assert({
+      given: 'a mission without a result, no Retry, and the ways earlier attempts can have ended',
+      should: 'continue the same saved work unless something failed or it is cut off every time',
+      actual: outcomes,
+      expected: {
+        'the VM lost power': ['completed', true],
+        'time ran out': ['completed', true],
+        'the last attempt moved on without it': ['completed', true],
+        'the last attempt failed': ['failed', false],
+        'it failed after saving a draft': ['failed', false],
+        'the VM lost power four times in a row': ['nothing', false],
+      },
+    })
+  } finally {
+    guest.mockRestore()
+  }
+})
+
+test('A model out of reach cuts an attempt off, and anything else that goes wrong is a failure', async () => {
+  const call = { url: 'https://api.anthropic.com/v1/messages', requestBodyValues: {} }
+  const noKey = new Error('No Anthropic API key.')
+  const overloaded = new APICallError({ ...call, message: 'Overloaded', statusCode: 529, isRetryable: true })
+  const refused = new APICallError({ ...call, message: 'Forbidden', statusCode: 403, isRetryable: false })
+  const brokenOff = new APICallError({ ...call, message: 'Broken off', statusCode: 200, isRetryable: true })
+  const before = { status: 'interrupted', sharedModels: true } as const
+  const cases = {
+    'the shared connection went away': { sharing: true, connected: false, error: noKey },
+    'the answer broke off': { sharing: true, connected: true, error: brokenOff, streaming: true },
+    'the provider had no room': { sharing: true, connected: true, error: overloaded },
+    'still away at the next check': { sharing: false, connected: false, error: noKey, before },
+    'the provider refused': { sharing: true, connected: true, error: refused },
+    'the agent has no model at all': { sharing: false, connected: false, error: noKey },
+    'away, after a failure': {
+      sharing: false,
+      connected: false,
+      error: noKey,
+      before: { ...before, error: 'Failed.' },
+    },
+  }
+  const outcomes: Record<string, unknown> = {}
+  for (const [name, { sharing, connected, error, streaming, before }] of Object.entries(cases) as [
+    string,
+    { sharing: boolean; connected: boolean; error: Error; streaming?: boolean; before?: Partial<WorkstreamRun> },
+  ][])
+    await fixture(async (store, work) => {
+      if (before)
+        await store.putRun({
+          id: 'before',
+          workstreamId: work.id,
+          status: 'interrupted',
+          trigger: 'scheduled',
+          started: now,
+          sequence: 1,
+          summary: '',
+          artifactIds: [],
+          ...before,
+        })
+      const mocks = [
+        spyOn(terminal, 'terminalGuest').mockReturnValue(true),
+        spyOn(shared, 'sharingModels').mockReturnValue(sharing),
+        spyOn(shared, 'modelsConnected').mockResolvedValue(connected),
+        spyOn(models, 'aiModel').mockReturnValue({
+          maxRetries: 0,
+          model: new MockLanguageModelV4({
+            doStream: async () => {
+              if (!streaming) throw error
+              return {
+                stream: new ReadableStream<LanguageModelV4StreamPart>({
+                  start(answer) {
+                    answer.enqueue({ type: 'stream-start', warnings: [] })
+                    setTimeout(() => answer.error(error), 1)
+                  },
+                }),
+              }
+            },
+          }),
+        }),
+      ]
+      try {
+        const { status, summary } = await runWorkstream({ store, id: work.id, now, trigger: 'scheduled' })
+        const { sky } = (await store.get(work.id))!
+        outcomes[name] = [status, summary.includes('temporarily unavailable'), Boolean(sky.error)]
+      } finally {
+        for (const mock of mocks) mock.mockRestore()
+      }
+    })
+  const continues = ['interrupted', true, false]
+  const asks = ['failed', false, true]
+  assert({
+    given: 'the ways a model request can end without an answer',
+    should: 'ask the owner only when waiting would not help',
+    actual: outcomes,
+    expected: {
+      'the shared connection went away': continues,
+      'the answer broke off': continues,
+      'the provider had no room': continues,
+      'still away at the next check': continues,
+      'the provider refused': asks,
+      'the agent has no model at all': asks,
+      'away, after a failure': asks,
+    },
   })
 })
 

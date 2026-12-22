@@ -46,6 +46,23 @@ export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], now: string)
     return 'Sky has reached today’s effort limit. Scheduled work can continue after the daily limit resets at 00:00 UTC.'
 }
 
+/** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which
+ * the owner may have to fix. */
+export const cutOff = (run?: WorkstreamRun) => run?.status === 'interrupted' && !run.error
+export const latestFirst = (runs: WorkstreamRun[]) =>
+  [...runs].sort((a, b) => Number(b.sequence ?? 0) - Number(a.sequence ?? 0))
+export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
+
+/** Sky continues an assignment by itself, but one that is always cut off would cost a full attempt every time.
+ * Retry, an answer or new feedback starts a new count. */
+const attempts = 4
+export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
+  const latest = latestFirst(runs).slice(0, attempts)
+  const action = lastOwnerAction(work)
+  if (latest.length === attempts && latest.every((run) => cutOff(run) && run.ownerAction === action))
+    return `${latest[0].summary} This assignment has now been cut off ${attempts} times in a row. Retry to continue where it left off, or cancel it and assign a smaller part.`
+}
+
 export function assignmentHold(work: Workstream, draft: Activity | undefined, grant: SkyGrant) {
   if (grant.mode === 'off' || work.state !== 'active') return 'Paused in Projects.'
   if (work.assignment?.awaitingGoAhead) return 'Waiting for permission to start.'

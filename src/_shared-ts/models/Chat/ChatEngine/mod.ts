@@ -141,6 +141,8 @@ export class TurnError extends Error {
     message: string,
     toolRecords: ToolCallRecord[],
     readonly partialText = '',
+    /** The provider's answer broke off or it had no room. The same request can succeed later. */
+    readonly isRetryable = false,
   ) {
     super(message)
     this.name = 'TurnError'
@@ -1094,7 +1096,8 @@ export default class ChatEngine {
       )
       for (const [id, messages] of completedExecutions) if (!recorded.has(id)) completed.push(...messages)
       this.messages.push(...completed)
-      throw new TurnError(truncate(apiErrorMessage(err), MAX_TURN_ERROR_CHARS), turnTools, reply)
+      const retryable = (err as { isRetryable?: boolean } | undefined)?.isRetryable === true
+      throw new TurnError(truncate(apiErrorMessage(err), MAX_TURN_ERROR_CHARS), turnTools, reply, retryable)
     }
   }
 }
