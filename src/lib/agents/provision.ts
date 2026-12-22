@@ -5,6 +5,7 @@ import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { browserFile, browserMode, copyPortrait, installFile, launch } from './background.ts'
 import { startMediated } from './broker/start.ts'
 import { skyImage } from './images.ts'
+import { releaseNumber } from './restarts.ts'
 import {
   checkFolder,
   createArgs,
@@ -63,6 +64,8 @@ export default async function provision(
   if (current?.state !== 'running') {
     await stage('Starting Ubuntu')
     if (!operation.registration) throw new Error('Restart setup from the agent profile to verify this registration.')
+    // A SmolVM that keeps its records elsewhere may not need this, so leave the last word to its start.
+    if (current) await releaseNumber(roots, current, vm.command).catch(() => {})
     await runtime.start(binary, roots, operation.registration)
   }
   if (installed < 2) {

@@ -519,6 +519,10 @@ Sky checks the saved port and both folder mappings before restarting a machine.
 The host checks the guest's `/health` endpoint before offering **Open notebook**.
 Stopping an agent preserves its files and disk. Keep all three roots when moving an installation.
 
+After a restart of the Mac, the VM's old process number can belong to another program.
+SmolVM (up to 1.45) reports the VM as stopped, yet refuses to start it, and none of its commands clears the number.
+`releaseNumber` in [`restarts.ts`](../restarts.ts) handles that before each start.
+
 **Profile → Delete agent → Move to Trash** stops the verified VM and ends sharing.
 The host groups the three original folders under **Sky agent - atlas** in Trash, inside **Notebook**, **Data**
 and **Runtime** respectively. The owner's originals and shared software cache stay in place.

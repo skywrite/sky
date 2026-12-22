@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -705,6 +706,75 @@ test('old install checkpoints keep the original disk and defer only missing brow
         ['identity', 'service', 'exec', 'browser'],
         ['identity', 'service', 'exec'],
         ['identity'],
+      ],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('A start works again after another program took the old process number of the VM', async () => {
+  const { config, host, operations, runtime, close } = await fixture()
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const roots = config.agentRoots(key)
+    const folder = path.join(machines.stateDir(roots), 'machine')
+    const file = path.join(machines.stateDir(roots), 'Library/Application Support/smolvm/server/smolvm.db')
+    await Promise.all([folder, path.dirname(file)].map((dir) => mkdir(dir, { recursive: true })))
+    await writeJson(installFile(roots), 4)
+    await writeJson(browserFile(roots), 'ready')
+    const start = (state: string, pid: number, run: () => Promise<void>) =>
+      provision(operations[0], {
+        ...runtime,
+        machine: () => ({
+          inspect: async () => ({
+            name: vmName,
+            state,
+            pid,
+            port_mappings: [{ host: operations[0].port, guest: guestPort }],
+            shared_folders: [
+              { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
+              { host: roots.DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
+            ],
+          }),
+          command: async ([name]) => (name === 'data-dir' ? folder + '\n' : ''),
+          install: async () => {},
+        }),
+        health: async () => 'running',
+        skyImage: async () => '',
+        launch: async () => {},
+        start: run,
+      })
+    // The layout of SmolVM 1.41. This test's own process stands in for the other program.
+    const records = new Database(file, { create: true })
+    records.run('CREATE TABLE vms (name TEXT PRIMARY KEY NOT NULL, data BLOB NOT NULL)')
+    const seen: unknown[] = []
+    for (const [state, pid] of [
+      ['stopped', process.pid],
+      ['unreachable', process.pid],
+      ['stopped', 2 ** 30],
+    ] as const) {
+      const record = JSON.stringify({ state: 'running', pid, cpus: 2 })
+      records.run('INSERT OR REPLACE INTO vms VALUES (?, CAST(? AS BLOB))', [vmName, record])
+      await writeFile(path.join(folder, 'agent.pid'), pid + '\n1')
+      await start(state, pid, async () => {
+        const [row] = records.query<{ data: string }, []>('SELECT CAST(data AS TEXT) data FROM vms').all()
+        const { state: written, pid: number, cpus } = JSON.parse(row.data)
+        seen.push([written, number === pid, cpus, (await readdir(folder)).length])
+      })
+    }
+    records.close()
+    await rm(path.dirname(file), { recursive: true })
+    await start('stopped', process.pid, async () => void seen.push('started without the records'))
+    assert({
+      given: 'a VM whose number is taken, one whose process still lives, one whose number is free, and missing records',
+      should: 'write down that the VM is stopped only before a start that SmolVM would refuse, and always start it',
+      actual: seen,
+      expected: [
+        ['stopped', true, 2, 0],
+        ['running', true, 2, 1],
+        ['running', true, 2, 1],
+        'started without the records',
       ],
     })
   } finally {
