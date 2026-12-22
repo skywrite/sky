@@ -65,7 +65,13 @@ import ChatDocument, {
 } from '../document/mod.ts'
 import { universeOf, verifyResumeCandidate } from '../document/resume.ts'
 import { chatStatistics } from '../document/statistics.ts'
-import { buildChatTranscript, buildPersonTranscript, CHAT_ENRICH, visibleTurnText } from '../enrich.ts'
+import {
+  buildChatTranscript,
+  buildPersonTranscript,
+  CHAT_ENRICH,
+  MEMORY_TRANSCRIPT_CHARS,
+  visibleTurnText,
+} from '../enrich.ts'
 import { writeChatSummary } from '../summarySection.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, writeChatLog } from './logFile.ts'
@@ -166,14 +172,6 @@ export const corpusEnricher: SaveEnricher = {
   writeSummary: (input) => writeChatSummary({ ...input, userLabel: userSpeakerLabel() }),
   chooseDayCategory: (subject) => chatDayCategory({ summary: subject.summary, transcript: subject.body }),
 }
-
-/**
- * Memory reads a wider packing than the 8k classifier budget: a
- * remember-request, a correction, or the one biographical aside can sit
- * mid-conversation, exactly where the head+tail clip cuts. Still bounded —
- * the save path must stay a save, not a second context assembly.
- */
-const MEMORY_TRANSCRIPT_CHARS = 48_000
 
 /** The time refs of the documents a session created, in rel's extensionless form. */
 function createdRefs(paths: readonly string[] | undefined, baseDir: string): string[] | undefined {

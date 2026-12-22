@@ -19,6 +19,8 @@ export const CHAT_ENRICH: { mediums: string[]; kind: string } = { mediums: ['cha
 // overflows, keep the opening and the ending — the topic is set early and
 // concluded late — over the middle.
 const MAX_TRANSCRIPT_CHARS = 8000
+// Filing gives corrections in the middle of a chat more room than classification does.
+export const MEMORY_TRANSCRIPT_CHARS = 48_000
 const USER_TURN_CHARS = 2000
 const ASSISTANT_TURN_CHARS = 1200
 const CLIP_MARK = ' […]'
@@ -58,17 +60,36 @@ export function visibleTurnText(message: ConversationMessage): string {
  * raises the total budget via maxChars; the per-turn clips stay.
  */
 export function buildChatTranscript(messages: ConversationMessage[], opts: { maxChars?: number } = {}): string {
-  const maxChars = opts.maxChars ?? MAX_TRANSCRIPT_CHARS
-  const parts: string[] = []
-  for (const message of messages) {
-    // HTML comments are markup plumbing (pasted content, legacy markers), not conversation.
+  return keepHeadAndTail(transcriptParts(messages).filter(Boolean).join('\n\n'), opts.maxChars ?? MAX_TRANSCRIPT_CHARS)
+}
+
+function transcriptParts(messages: ConversationMessage[]) {
+  return messages.map((message) => {
     const text = visibleTurnText(message)
-    if (!text) continue
+    if (!text) return ''
     const cap = message.role === 'user' ? USER_TURN_CHARS : ASSISTANT_TURN_CHARS
     const label = message.role === 'user' ? 'User' : 'AI'
-    parts.push(`${label}: ${truncate(text, cap, CLIP_MARK)}`)
-  }
-  return keepHeadAndTail(parts.join('\n\n'), maxChars)
+    return `${label}: ${truncate(text, cap, CLIP_MARK)}`
+  })
+}
+
+/**
+ * Attribute the retained text to its original turns. Looking up a quote in the joined string
+ * credits omitted text when the assistant happens to repeat it elsewhere.
+ */
+export function packedMemoryTurns(messages: ConversationMessage[]) {
+  const parts = transcriptParts(messages)
+  const transcript = parts.filter(Boolean).join('\n\n')
+  const { head, tail } = transcriptEdges(transcript, MEMORY_TRANSCRIPT_CHARS)
+  const tailStart = transcript.length - tail.length
+  let offset = 0
+  return parts.map((part) => {
+    if (!part) return ''
+    const start = offset
+    offset += part.length + 2
+    if (start >= tailStart || start + part.length <= head.length) return part
+    return part.slice(0, Math.max(0, head.length - start)) + OMISSION_MARK + part.slice(Math.max(0, tailStart - start))
+  })
 }
 
 /**
@@ -76,7 +97,12 @@ export function buildChatTranscript(messages: ConversationMessage[], opts: { max
  * early and concluded late. Shorter text comes back as it was.
  */
 export function keepHeadAndTail(transcript: string, maxChars: number): string {
-  if (transcript.length <= maxChars) return transcript
+  const { head, tail } = transcriptEdges(transcript, maxChars)
+  return transcript.length <= maxChars ? head : head + OMISSION_MARK + tail
+}
+
+function transcriptEdges(transcript: string, maxChars: number) {
+  if (transcript.length <= maxChars) return { head: transcript, tail: '' }
 
   const budget = maxChars - OMISSION_MARK.length
   const headChars = Math.floor(budget * HEAD_SHARE)
@@ -87,5 +113,5 @@ export function keepHeadAndTail(transcript: string, maxChars: number): string {
   // tail and the model API rejects the request body.
   const first = tail.charCodeAt(0)
   if (first >= 0xdc00 && first <= 0xdfff) tail = tail.slice(1)
-  return head + OMISSION_MARK + tail
+  return { head, tail }
 }

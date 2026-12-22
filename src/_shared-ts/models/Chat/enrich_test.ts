@@ -1,6 +1,6 @@
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { assert, test } from '#test'
-import { buildChatTranscript, buildPersonTranscript, CHAT_ENRICH } from './enrich.ts'
+import { buildChatTranscript, buildPersonTranscript, CHAT_ENRICH, packedMemoryTurns } from './enrich.ts'
 
 const msg = (role: 'user' | 'assistant', content: string): ConversationMessage => ({ role, content })
 
@@ -142,5 +142,22 @@ test('buildPersonTranscript preserves complete dated evidence beyond the classif
       `AI [2026-01-20 09:01]: ${detail}That changes my earlier suggestion.`,
       'User [2026-01-21 25:30]: Keep her current role.',
     ].join('\n\n'),
+  })
+})
+
+test('packedMemoryTurns - attribute clipping to the original turn even when Sky echoes its contents', () => {
+  const text = 'Please include a worked example.'
+  const messages = [
+    msg('user', '<!-- hidden -->'),
+    msg('user', 'x'.repeat(2500) + text),
+    ...Array.from({ length: 40 }, () => msg('user', 'y'.repeat(1900))),
+    msg('assistant', text),
+  ]
+  const parts = packedMemoryTurns(messages)
+  assert({
+    given: 'a skipped comment, a long turn, omitted middle turns and an assistant echo at the end',
+    should: 'keep turn indices aligned and give no credit to a clipped or omitted user span',
+    actual: [parts.length, parts[0], parts[1].includes(text), parts[21].includes('y'), parts.at(-1)],
+    expected: [messages.length, '', false, false, 'AI: ' + text],
   })
 })
