@@ -4,12 +4,13 @@ import { slackSourceUrl } from '#shared/models/Message/slack/files.ts'
 import { slackConnection } from '../../lib/agentSlack.ts'
 import { SlackConnectionError, type SlackCredentials } from '../../lib/connection.ts'
 import { requestSlackApi, SlackApiError } from '../../lib/slack-api.ts'
+import { matchesSlackDocument, slackDocumentExtension } from './slackDocuments.ts'
 
 const SLACK_FILE_ID = /^F[A-Z0-9]{6,}$/
 const FILES_PATH_ID = /^[A-Z0-9]+-(F[A-Z0-9]{6,})(?:-|$)/
 const MAX_REDIRECTS = 2
 const DOWNLOAD_TIMEOUT_MS = 30_000
-const DEFAULT_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+const DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024
 
 const SUPPORTED_RASTER_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const FILETYPE_TO_MIME: Record<string, string> = {
@@ -33,7 +34,7 @@ const EXT_TO_MIME: Record<string, string> = {
 }
 const PREVIEW_THUMB_KEYS = ['thumb_1024', 'thumb_960', 'thumb_800', 'thumb_720', 'thumb_480'] as const
 
-export type SlackImageReadInput = {
+export type SlackFileReadInput = {
   slackFile: string
   workspace?: string
 }
@@ -47,10 +48,11 @@ export type SlackReadAttachment = {
   width?: number
   height?: number
   link?: string
-  read_image?: SlackImageReadInput
+  read_image?: SlackFileReadInput
+  read_file?: SlackFileReadInput
 }
 
-export type SlackImageTarget = {
+export type SlackFileTarget = {
   fileId?: string
   directUrl?: string
   workspace?: string
@@ -58,22 +60,20 @@ export type SlackImageTarget = {
   label: string
 }
 
-export type FetchedSlackImage = {
+export type FetchedSlackFile = {
   data: Uint8Array
-  mediaType: string
-  ext: string
   name: string
   title?: string
   fileId?: string
   link?: string
   workspace: string
   preview?: boolean
-}
+} & ({ kind: 'image'; mediaType: string; ext: string } | { kind: 'document' })
 
-export class SlackImageReadError extends Error {
+export class SlackFileReadError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'SlackImageReadError'
+    this.name = 'SlackFileReadError'
   }
 }
 
@@ -137,11 +137,11 @@ export function isSlackFileUrl(value: string): boolean {
 }
 
 /** Parse a Slack file ID, file permalink, or files.slack.com URL into a fetch target. */
-export function parseSlackImageTarget(input: {
+export function parseSlackFileTarget(input: {
   slackFile?: string
   path?: string
   workspace?: string
-}): SlackImageTarget | undefined {
+}): SlackFileTarget | undefined {
   const explicit = input.slackFile?.trim()
   const raw = explicit || input.path?.trim()
   if (!raw) return undefined
@@ -295,10 +295,14 @@ function attachmentFromSlackFile(raw: unknown, workspace: string): SlackReadAtta
   const title = cleanLabel(rawTitle, name)
   const inferredMime = mimetype ?? inferImageMediaType(rawName ?? name, filetype, privateUrl ?? permalink)
   const image = isReadableImageMime(inferredMime)
-  const resolvedId = id ?? (image && link ? extractSlackFileId(link) : undefined)
+  const resolvedId = id ?? (link ? extractSlackFileId(link) : undefined)
   const downloadUrl = privateUrl && isSlackFileDownloadUrl(privateUrl) ? privateUrl : undefined
   const unavailable = mode === 'tombstone' || fileAccess === 'file_not_found' || fileAccess === 'access_denied'
   const readImageTarget = image && !isExternal && !unavailable ? (resolvedId ?? downloadUrl) : undefined
+  const readFileTarget =
+    !image && !isExternal && !unavailable && resolvedId && slackDocumentExtension(name, filetype)
+      ? { slackFile: resolvedId, workspace }
+      : undefined
   const bytes = asPositiveInt(file.size)
   const width = asPositiveInt(file.original_w)
   const height = asPositiveInt(file.original_h)
@@ -312,6 +316,7 @@ function attachmentFromSlackFile(raw: unknown, workspace: string): SlackReadAtta
     ...(width ? { width } : {}),
     ...(height ? { height } : {}),
     ...(link ? { link } : {}),
+    ...(readFileTarget ? { read_file: readFileTarget } : {}),
     ...(readImageTarget ? { read_image: { slackFile: readImageTarget, workspace } } : {}),
   }
 }
@@ -436,6 +441,7 @@ function mergeAttachment(base: SlackReadAttachment, extra: SlackReadAttachment):
     ...((base.width ?? extra.width) ? { width: base.width ?? extra.width } : {}),
     ...((base.height ?? extra.height) ? { height: base.height ?? extra.height } : {}),
     ...((base.link ?? extra.link) ? { link: base.link ?? extra.link } : {}),
+    ...((base.read_file ?? extra.read_file) ? { read_file: base.read_file ?? extra.read_file } : {}),
     ...((base.read_image ?? extra.read_image) ? { read_image: base.read_image ?? extra.read_image } : {}),
   }
 }
@@ -488,15 +494,15 @@ async function readResponseBytesWithLimit(
   const contentLength = Number(response.headers.get('content-length'))
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     await response.body?.cancel().catch(() => {})
-    throw new SlackImageReadError(
-      `Slack image is ${formatByteCount(contentLength)}; the largest image Sky can read is ${formatByteCount(maxBytes)}.`,
+    throw new SlackFileReadError(
+      `Slack file is ${formatByteCount(contentLength)}. The file size limit is ${formatByteCount(maxBytes)}.`,
     )
   }
   if (!response.body) {
     const data = new Uint8Array(await response.arrayBuffer())
     if (data.byteLength > maxBytes) {
-      throw new SlackImageReadError(
-        `Slack image is ${formatByteCount(data.byteLength)}; the largest image Sky can read is ${formatByteCount(maxBytes)}.`,
+      throw new SlackFileReadError(
+        `Slack file is ${formatByteCount(data.byteLength)}. The file size limit is ${formatByteCount(maxBytes)}.`,
       )
     }
     return data
@@ -514,9 +520,7 @@ async function readResponseBytesWithLimit(
       total += value.byteLength
       if (total > maxBytes) {
         await reader.cancel().catch(() => {})
-        throw new SlackImageReadError(
-          `Slack image exceeds the ${formatByteCount(maxBytes)} limit and could not be read.`,
-        )
+        throw new SlackFileReadError(`Slack file exceeds the ${formatByteCount(maxBytes)} limit and could not be read.`)
       }
       chunks.push(value)
     }
@@ -538,10 +542,11 @@ async function downloadSlackFileBytes(
   credentials: SlackCredentials,
   maxBytes: number,
   signal?: AbortSignal,
+  fileId?: string,
 ): Promise<Uint8Array> {
   let currentUrl = parseTrustedHttpsUrl(downloadUrl)
   if (!currentUrl || !isSlackFileDownloadHost(currentUrl.hostname)) {
-    throw new SlackImageReadError('Refused to send Slack credentials to a non-Slack file host.')
+    throw new SlackFileReadError('Refused to send Slack credentials to a non-Slack file host.')
   }
 
   const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
@@ -549,6 +554,11 @@ async function downloadSlackFileBytes(
 
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
     signal?.throwIfAborted()
+    const downloadId = extractSlackFileId(currentUrl.href)
+    if (fileId && downloadId && fileId !== downloadId)
+      throw new SlackFileReadError(
+        `Slack's download link points to a different file. Check the original link for ${fileId}.`,
+      )
     let response: Response
     try {
       response = await fetch(currentUrl.href, {
@@ -562,12 +572,10 @@ async function downloadSlackFileBytes(
         redirect: 'manual',
         signal: requestSignal,
       })
-    } catch (error) {
+    } catch {
       signal?.throwIfAborted()
       await slackConnection.reportFailure(credentials, 'network').catch(() => {})
-      throw new SlackImageReadError(
-        `Could not download the Slack image (${error instanceof Error ? error.message : 'network error'}).`,
-      )
+      throw new SlackFileReadError('Could not download the Slack file. Check your network connection and try again.')
     }
     signal?.throwIfAborted()
 
@@ -575,15 +583,15 @@ async function downloadSlackFileBytes(
       const location = response.headers.get('location')
       await response.body?.cancel().catch(() => {})
       if (!location || redirects === MAX_REDIRECTS) {
-        throw new SlackImageReadError(
-          'Slack redirected the image download instead of returning image bytes. Check your connection in Settings → Connections → Slack.',
+        throw new SlackFileReadError(
+          'Slack redirected the file download instead of returning the file. Check your connection in Settings → Connections → Slack.',
         )
       }
       let nextUrl: URL
       try {
         nextUrl = new URL(location, currentUrl)
       } catch {
-        throw new SlackImageReadError('Slack returned an invalid redirect for this image.')
+        throw new SlackFileReadError('Slack returned an invalid redirect for this file.')
       }
       if (
         nextUrl.protocol !== 'https:' ||
@@ -592,8 +600,8 @@ async function downloadSlackFileBytes(
         nextUrl.port ||
         !isSlackFileDownloadHost(nextUrl.hostname)
       ) {
-        throw new SlackImageReadError(
-          'Slack rejected access to this image (sign-in redirect). Check your connection in Settings → Connections → Slack.',
+        throw new SlackFileReadError(
+          'Slack rejected access to this file (sign-in redirect). Check your connection in Settings → Connections → Slack.',
         )
       }
       currentUrl = nextUrl
@@ -603,38 +611,44 @@ async function downloadSlackFileBytes(
     if (response.status === 429) {
       await response.body?.cancel().catch(() => {})
       await slackConnection.reportFailure(credentials, 'network').catch(() => {})
-      throw new SlackImageReadError('Slack is limiting requests. Try again shortly.')
+      throw new SlackFileReadError('Slack is limiting requests. Try again shortly.')
     }
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => {})
-      throw new SlackImageReadError(
-        'Slack rejected access to this image. Check your connection in Settings → Connections → Slack.',
+      throw new SlackFileReadError(
+        'Slack rejected access to this file. Check your connection in Settings → Connections → Slack.',
       )
     }
     if (response.status === 404) {
       await response.body?.cancel().catch(() => {})
-      throw new SlackImageReadError('Slack could not find this image for the connected account.')
+      throw new SlackFileReadError('Slack could not find this file for the connected account.')
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
-      throw new SlackImageReadError(`Slack returned HTTP ${response.status} while downloading this image.`)
+      throw new SlackFileReadError(`Slack returned HTTP ${response.status} while downloading this file.`)
     }
     const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
-    if (contentType.includes('text/html')) {
+    if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
       await response.body?.cancel().catch(() => {})
-      throw new SlackImageReadError(
-        'Slack returned an HTML page instead of image bytes. Check your connection in Settings → Connections → Slack.',
+      throw new SlackFileReadError(
+        'Slack returned an HTML page instead of the file. Check your connection in Settings → Connections → Slack.',
       )
     }
 
-    return readResponseBytesWithLimit(response, maxBytes, signal)
+    try {
+      return await readResponseBytesWithLimit(response, maxBytes, requestSignal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof SlackFileReadError) throw error
+      throw new SlackFileReadError('The download was interrupted. Check your network connection and try again.')
+    }
   }
 
-  throw new SlackImageReadError('Slack redirected the image download too many times.')
+  throw new SlackFileReadError('Slack redirected the file download too many times.')
 }
 
 function formatSlackFileApiError(error: unknown, label: string): string {
-  if (error instanceof SlackImageReadError) return error.message
+  if (error instanceof SlackFileReadError) return error.message
   if (error instanceof SlackConnectionError) return error.message
   if (!(error instanceof SlackApiError)) return 'Check your connection in Settings → Connections → Slack.'
   switch (error.code) {
@@ -659,16 +673,12 @@ function ensureRasterExtension(name: string, ext: string): string {
   return `${cleaned}${ext}`
 }
 
-/**
- * Fetch a Slack-hosted image using Sky's saved Slack session.
- * Verifies metadata through `files.info` when a Slack file ID is known, enforces
- * strict host checks and byte caps, and verifies actual raster magic bytes.
- */
-export async function fetchSlackImage(
-  target: SlackImageTarget,
-  options: { maxBytes?: number; signal?: AbortSignal } = {},
-): Promise<FetchedSlackImage> {
-  const { maxBytes = DEFAULT_MAX_IMAGE_BYTES, signal } = options
+/** Retrieve originals through the selected workspace. Only images can use a raster preview. */
+export async function fetchSlackFile(
+  target: SlackFileTarget,
+  options: { maxBytes?: number; signal?: AbortSignal; imagesOnly?: boolean } = {},
+): Promise<FetchedSlackFile> {
+  const { maxBytes = DEFAULT_MAX_FILE_BYTES, signal } = options
   signal?.throwIfAborted()
 
   const credentials = await readSlackCredentials(target.workspace, target.linkWorkspace)
@@ -679,6 +689,8 @@ export async function fetchSlackImage(
   let title: string | undefined
   let link = target.directUrl
   let preview = false
+  let documentExt: string | undefined
+  let size: number | undefined
 
   if (target.fileId) {
     let infoPayload: Record<string, unknown>
@@ -686,10 +698,11 @@ export async function fetchSlackImage(
       infoPayload = await requestSlackApi(credentials, 'files.info', { file: target.fileId }, signal)
     } catch (error) {
       signal?.throwIfAborted()
-      throw new SlackImageReadError(formatSlackFileApiError(error, target.label))
+      throw new SlackFileReadError(formatSlackFileApiError(error, target.label))
     }
     const file = asRecord(infoPayload.file)
-    if (!file) throw new SlackImageReadError(`Slack returned incomplete metadata for ${target.label}.`)
+    if (!file || file.id !== target.fileId)
+      throw new SlackFileReadError(`Slack did not confirm file ${target.fileId}. Check its link and workspace.`)
 
     const rawName = asNonEmptyString(file.name)
     const rawTitle = asNonEmptyString(file.title)
@@ -701,72 +714,92 @@ export async function fetchSlackImage(
     const mode = asNonEmptyString(file.mode)?.toLowerCase()
     const fileAccess = asNonEmptyString(file.file_access)?.toLowerCase()
     if (mode === 'tombstone' || fileAccess === 'file_not_found') {
-      throw new SlackImageReadError(`Slack file "${name}" is no longer available.`)
+      throw new SlackFileReadError(`Slack file "${name}" is no longer available.`)
     }
     if (fileAccess === 'access_denied') {
-      throw new SlackImageReadError(`The connected Slack account does not have access to "${name}".`)
+      throw new SlackFileReadError(`The connected Slack account does not have access to "${name}".`)
     }
     if (file.is_external === true || mode === 'external') {
       const externalUrl = slackSourceUrl(asNonEmptyString(file.external_url))
-      throw new SlackImageReadError(
-        `"${name}" is an external Slack link${externalUrl ? ` (${externalUrl})` : ''}, not a Slack-hosted image.`,
+      throw new SlackFileReadError(
+        `"${name}" is an external Slack link${externalUrl ? ` (${externalUrl})` : ''}, not a Slack-hosted file.`,
       )
     }
 
     const mimetype = asNonEmptyString(file.mimetype)?.toLowerCase()
     const filetype = asNonEmptyString(file.filetype)?.toLowerCase()
     const resolvedMime = mimetype ?? inferImageMediaType(name, filetype, link)
-    if (resolvedMime && !resolvedMime.startsWith('image/')) {
-      throw new SlackImageReadError(
-        `"${name}" is a Slack ${resolvedMime} file, not a supported image (PNG, JPEG, GIF, WebP).`,
-      )
+    if (!isReadableImageMime(resolvedMime)) {
+      documentExt = slackDocumentExtension(name, filetype)
+      if (options.imagesOnly && (documentExt || resolvedMime))
+        throw new SlackFileReadError(
+          `"${name}" (${resolvedMime ?? documentExt}) cannot be read as an image. Use read_file for documents.`,
+        )
+      if (!documentExt && resolvedMime && resolvedMime !== 'application/octet-stream')
+        throw new SlackFileReadError(`Sky cannot read "${name}" (${resolvedMime}). Ask for a PDF or text copy.`)
     }
 
-    const privateUrl =
-      asNonEmptyString(file.url_private) ?? asNonEmptyString(file.url_private_download) ?? target.directUrl
-    if (resolvedMime && !SUPPORTED_RASTER_MIME.has(resolvedMime)) {
+    if (documentExt) {
+      if (!path.extname(name)) name += documentExt
+      downloadUrl = asNonEmptyString(file.url_private_download) ?? asNonEmptyString(file.url_private)
+    } else if (resolvedMime?.startsWith('image/') && !SUPPORTED_RASTER_MIME.has(resolvedMime)) {
       const thumbUrl = PREVIEW_THUMB_KEYS.map((key) => asNonEmptyString(file[key])).find(
         (candidate) => candidate && isSlackFileDownloadUrl(candidate),
       )
       if (!thumbUrl) {
-        throw new SlackImageReadError(
+        throw new SlackFileReadError(
           `"${name}" (${resolvedMime}) is not a supported image format (PNG, JPEG, GIF, WebP).`,
         )
       }
       downloadUrl = thumbUrl
       preview = true
     } else {
-      const size = asPositiveInt(file.size)
-      if (size && size > maxBytes) {
-        throw new SlackImageReadError(
-          `"${name}" is ${formatByteCount(size)}; the largest image Sky can read is ${formatByteCount(maxBytes)}.`,
-        )
-      }
-      downloadUrl = privateUrl
+      downloadUrl =
+        asNonEmptyString(file.url_private) ?? asNonEmptyString(file.url_private_download) ?? target.directUrl
+    }
+    size = asPositiveInt(file.size)
+    if (!preview && size && size > maxBytes) {
+      throw new SlackFileReadError(
+        `"${name}" is ${formatByteCount(size)}. The file size limit is ${formatByteCount(maxBytes)}.`,
+      )
     }
   } else {
     downloadUrl = target.directUrl
   }
 
   if (!downloadUrl || !isSlackFileDownloadUrl(downloadUrl)) {
-    throw new SlackImageReadError(`Slack did not provide a downloadable private image URL for "${name}".`)
+    throw new SlackFileReadError(
+      `Slack did not provide a valid download link for "${name}". Check access to the original in Slack.`,
+    )
   }
 
-  const data = await downloadSlackFileBytes(downloadUrl, credentials, maxBytes, signal)
-  const detected = detectRasterImageType(data)
-  if (!detected) {
-    throw new SlackImageReadError(`"${name}" is not a supported raster image (PNG, JPEG, GIF, WebP).`)
-  }
-
-  return {
+  const data = await downloadSlackFileBytes(downloadUrl, credentials, maxBytes, signal, target.fileId)
+  signal?.throwIfAborted()
+  const source = {
     data,
-    mediaType: detected.mediaType,
-    ext: detected.ext,
-    name: ensureRasterExtension(name, detected.ext),
     ...(title ? { title } : {}),
     ...(target.fileId ? { fileId: target.fileId } : {}),
     ...(link ? { link } : {}),
     workspace,
+  }
+  if (documentExt) {
+    if ((size && size !== data.byteLength) || !(await matchesSlackDocument(data, documentExt))) {
+      throw new SlackFileReadError(
+        `Slack returned incomplete or unexpected data for "${name}". Check the original in Slack before retrying.`,
+      )
+    }
+    signal?.throwIfAborted()
+    return { ...source, kind: 'document', name }
+  }
+  const detected = detectRasterImageType(data)
+  if (!detected) {
+    throw new SlackFileReadError(`"${name}" is not a supported raster image (PNG, JPEG, GIF, WebP).`)
+  }
+  return {
+    ...source,
+    kind: 'image',
+    ...detected,
+    name: ensureRasterExtension(name, detected.ext),
     ...(preview ? { preview: true } : {}),
   }
 }

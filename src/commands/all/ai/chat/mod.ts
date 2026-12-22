@@ -486,8 +486,8 @@ export default class AiChatTask extends Command {
             const input = event.input as { url: string }
             output.log(colors.dim(`Reading: ${input.url}`))
           } else if (event.toolName === READ_FILE_TOOL) {
-            const input = event.input as { path: string }
-            output.log(colors.dim(`Reading file: ${input.path}`))
+            const input = event.input as { path?: string; slackFile?: string }
+            output.log(colors.dim(`Reading file: ${input.slackFile ?? input.path ?? ''}`))
           } else if (event.toolName === READ_CHAT_TOOL) {
             const input = event.input as { path: string }
             output.log(colors.dim(`Reading chat: ${input.path}`))

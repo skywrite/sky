@@ -10,7 +10,6 @@
 
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import * as XLSX from 'xlsx'
 import { isCommandAvailable, runCommand } from '#lib/sys/command.ts'
 
 /** Sent as a native PDF file part */
@@ -162,6 +161,7 @@ async function convertWithPandoc(filePath: string): Promise<TextResult> {
 /** Convert xlsx, xls, numbers to CSV text via SheetJS */
 async function convertSpreadsheet(filePath: string): Promise<TextResult> {
   try {
+    const XLSX = await import('xlsx')
     const data = await readFile(filePath)
     const workbook =
       path.extname(filePath).toLowerCase() === '.xlsx'

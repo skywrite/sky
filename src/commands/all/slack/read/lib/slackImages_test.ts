@@ -1,5 +1,6 @@
 import { spyOn } from 'bun:test'
 import { Buffer } from 'node:buffer'
+import { strToU8, zipSync } from 'fflate'
 import sharp from 'sharp'
 import { assert, test } from '#test'
 import { slackConnection } from '../../lib/agentSlack.ts'
@@ -7,10 +8,10 @@ import { SlackConnectionError } from '../../lib/connection.ts'
 import {
   extractSlackFileId,
   extractSlackMessageAttachments,
-  fetchSlackImage,
+  fetchSlackFile,
   isSlackFileUrl,
-  parseSlackImageTarget,
-  SlackImageReadError,
+  parseSlackFileTarget,
+  SlackFileReadError,
 } from './slackImages.ts'
 
 const workspace = 'https://atlas.slack.com'
@@ -33,7 +34,7 @@ const jpegFixture = () =>
     .jpeg()
     .toBuffer()
 
-test('parseSlackImageTarget recognizes Slack file IDs, permalinks, and files.slack.com URLs while rejecting unsafe hosts', () => {
+test('parseSlackFileTarget recognizes Slack file IDs, permalinks, and files.slack.com URLs while rejecting unsafe hosts', () => {
   const priUrl = 'https://files.slack.com/files-pri/T0ATLAS0001-F0ATLAS0001/daily-chart.png'
   const tmbUrl = 'https://files.slack.com/files-tmb/T0ATLAS0001-F0ATLAS0002-deadbeef/preview.jpg'
   const permalink = `${workspace}/files/U0JANE0001/F0ATLAS0003/roadmap.png`
@@ -62,11 +63,11 @@ test('parseSlackImageTarget recognizes Slack file IDs, permalinks, and files.sla
         isSlackFileUrl('/tmp/chart.png'),
       ],
       targets: [
-        parseSlackImageTarget({ slackFile: 'F0ATLAS0001', workspace }),
-        parseSlackImageTarget({ path: priUrl }),
-        parseSlackImageTarget({ path: permalink }),
-        parseSlackImageTarget({ slackFile: 'https://example.com/chart.png' }),
-        parseSlackImageTarget({ path: 'F0ATLAS0001' }),
+        parseSlackFileTarget({ slackFile: 'F0ATLAS0001', workspace }),
+        parseSlackFileTarget({ path: priUrl }),
+        parseSlackFileTarget({ path: permalink }),
+        parseSlackFileTarget({ slackFile: 'https://example.com/chart.png' }),
+        parseSlackFileTarget({ path: 'F0ATLAS0001' }),
       ],
     },
     expected: {
@@ -186,6 +187,7 @@ test('extractSlackMessageAttachments surfaces Block Kit, file, and legacy images
         mediaType: 'application/pdf',
         bytes: 5000,
         link: `${workspace}/files/U0JANE0001/F0ATLASPDF1/brief.pdf`,
+        read_file: { slackFile: 'F0ATLASPDF1', workspace },
       },
       {
         id: 'F0ATLASEXT1',
@@ -231,7 +233,7 @@ test('extractSlackMessageAttachments surfaces Block Kit, file, and legacy images
   })
 })
 
-test('fetchSlackImage verifies metadata, downloads private raster bytes, handles HEIC previews, and falls back on Enterprise Grid permalinks', async () => {
+test('fetchSlackFile verifies metadata, downloads private raster bytes, handles HEIC previews, and falls back on Enterprise Grid permalinks', async () => {
   const png = await pngFixture()
   const jpg = await jpegFixture()
   const requests: { url: string; headers: Headers }[] = []
@@ -292,10 +294,11 @@ test('fetchSlackImage verifies metadata, downloads private raster bytes, handles
   }) as typeof fetch)
 
   try {
-    const teamTarget = parseSlackImageTarget({ path: `${teamWorkspace}/files/U0JANE0001/F0ATLASPNG1/chart` })!
-    const fetchedPng = await fetchSlackImage(teamTarget)
-    const heicTarget = parseSlackImageTarget({ slackFile: 'F0ATLASHEIC', workspace })!
-    const fetchedHeic = await fetchSlackImage(heicTarget)
+    const teamTarget = parseSlackFileTarget({ path: `${teamWorkspace}/files/U0JANE0001/F0ATLASPNG1/chart` })!
+    const fetchedPng = await fetchSlackFile(teamTarget)
+    const heicTarget = parseSlackFileTarget({ slackFile: 'F0ATLASHEIC', workspace })!
+    const fetchedHeic = await fetchSlackFile(heicTarget)
+    if (fetchedPng.kind !== 'image' || fetchedHeic.kind !== 'image') throw new Error('Expected Slack images')
     const downloadReq = requests.find((r) => r.url.endsWith('/final.png'))!
 
     assert({
@@ -352,7 +355,67 @@ test('fetchSlackImage verifies metadata, downloads private raster bytes, handles
   }
 })
 
-test('fetchSlackImage rejects non-images, cross-host redirects, HTML login pages, oversized responses, and aborts', async () => {
+test('Slack document reads reject substitutions, sign-in pages and incomplete files', async () => {
+  const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({ workspace, token: 'mock-token' })
+  const file = (id: string) => `https://files.slack.com/files-pri/T0ATLAS0001-${id}/Atlas.docx`
+  const downloads: string[] = []
+  const fetchMock = spyOn(globalThis, 'fetch').mockImplementation((async (input: unknown, init?: RequestInit) => {
+    if (input === workspace + '/api/files.info') {
+      const id = init?.body instanceof URLSearchParams ? init.body.get('file')! : ''
+      return Response.json({
+        ok: true,
+        file: {
+          id: id === 'F0WRONGID' ? 'F0OTHER01' : id,
+          name: id === 'F0LOGIN01' ? 'Atlas.txt' : id === 'F0SHORT01' ? 'Atlas.pdf' : 'Atlas.docx',
+          url_private: file(id),
+          size: id === 'F0LARGE01' ? 300 : id === 'F0SHORT01' ? 50 : undefined,
+          is_external: id === 'F0EXTERN1',
+          file_access: id === 'F0DENIED1' ? 'access_denied' : undefined,
+        },
+      })
+    }
+    const id = extractSlackFileId(String(input))!
+    downloads.push(id)
+    if (id === 'F0WRONG02') return Response.redirect(file('F0OTHER01'))
+    if (id === 'F0LOGIN01') return new Response('<html><body>Sign in to Slack</body></html>')
+    if (id === 'F0SHORT01') return new Response('%PDF-1.7')
+    return new Response(zipSync({ 'xl/workbook.xml': strToU8('Atlas') }))
+  }) as typeof fetch)
+  try {
+    for (const [id, problem] of [
+      ['F0WRONGID', 'did not confirm'],
+      ['F0EXTERN1', 'external'],
+      ['F0DENIED1', 'access'],
+      ['F0LARGE01', 'size limit'],
+      ['F0WRONG02', 'different file'],
+      ['F0LOGIN01', 'unexpected data'],
+      ['F0SHORT01', 'incomplete'],
+      ['F0SHEET01', 'unexpected data'],
+    ]) {
+      const error = await fetchSlackFile({ fileId: id, workspace, label: id }, { maxBytes: 256 }).then(
+        () => '',
+        (e: unknown) => (e instanceof SlackFileReadError ? e.message : ''),
+      )
+      assert({
+        given: `a Slack file with ${problem} (${id})`,
+        should: 'explain the failure without returning a document',
+        actual: error.includes(problem),
+        expected: true,
+      })
+    }
+    assert({
+      given: 'unavailable metadata, an oversized document and a redirect to another file',
+      should: 'avoid downloading blocked files and refuse to follow a changed file ID',
+      actual: downloads,
+      expected: ['F0WRONG02', 'F0LOGIN01', 'F0SHORT01', 'F0SHEET01'],
+    })
+  } finally {
+    fetchMock.mockRestore()
+    creds.mockRestore()
+  }
+})
+
+test('fetchSlackFile rejects unsupported files, cross-host redirects, HTML login pages, oversized responses, and aborts', async () => {
   const png = await pngFixture()
   const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({
     workspace,
@@ -432,18 +495,18 @@ test('fetchSlackImage rejects non-images, cross-host redirects, HTML login pages
       await work()
       return 'unexpected-success'
     } catch (error) {
-      return error instanceof SlackImageReadError ? error.message : String(error)
+      return error instanceof SlackFileReadError ? error.message : String(error)
     }
   }
 
   try {
-    const videoErr = await failMessage(() => fetchSlackImage({ fileId: 'F0VIDEO0001', workspace, label: 'clip.mp4' }))
-    const redirErr = await failMessage(() => fetchSlackImage({ fileId: 'F0REDIR0001', workspace, label: 'leak.png' }))
-    const htmlErr = await failMessage(() => fetchSlackImage({ fileId: 'F0HTML00001', workspace, label: 'login.png' }))
+    const videoErr = await failMessage(() => fetchSlackFile({ fileId: 'F0VIDEO0001', workspace, label: 'clip.mp4' }))
+    const redirErr = await failMessage(() => fetchSlackFile({ fileId: 'F0REDIR0001', workspace, label: 'leak.png' }))
+    const htmlErr = await failMessage(() => fetchSlackFile({ fileId: 'F0HTML00001', workspace, label: 'login.png' }))
     const hugeErr = await failMessage(() =>
-      fetchSlackImage({ fileId: 'F0HUGE00001', workspace, label: 'huge.png' }, { maxBytes: 100 }),
+      fetchSlackFile({ fileId: 'F0HUGE00001', workspace, label: 'huge.png' }, { maxBytes: 100 }),
     )
-    const aborted = await fetchSlackImage(
+    const aborted = await fetchSlackFile(
       { fileId: 'F0VIDEO0001', workspace, label: 'clip.mp4' },
       { signal: AbortSignal.abort() },
     ).then(
@@ -460,7 +523,7 @@ test('fetchSlackImage rejects non-images, cross-host redirects, HTML login pages
         redirectRejected: redirErr.includes('sign-in redirect'),
         neverHitExternalHost: visited.every((href) => !href.includes('evil.example')),
         htmlRejected: htmlErr.includes('HTML page'),
-        hugeRejected: hugeErr.includes('limit') || hugeErr.includes('largest image'),
+        hugeRejected: hugeErr.includes('limit'),
         aborted,
       },
       expected: {

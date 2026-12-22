@@ -10,11 +10,11 @@ import type { ConversationType } from '../../lib/types.ts'
 import {
   extractSlackMessageAttachments,
   readSlackCredentials,
-  type SlackImageReadInput,
+  type SlackFileReadInput,
   type SlackReadAttachment,
 } from './slackImages.ts'
 
-export { readSlackCredentials, type SlackImageReadInput, type SlackReadAttachment }
+export { readSlackCredentials, type SlackFileReadInput, type SlackReadAttachment }
 
 export const DEFAULT_CONVERSATION_LIMIT = 5
 export const MAX_CONVERSATION_LIMIT = 50

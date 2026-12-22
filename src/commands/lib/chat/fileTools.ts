@@ -1,5 +1,5 @@
 /**
- * read_file — the chat tool that brings a local document into the conversation.
+ * read_file — the chat tool that brings a local or Slack document into the conversation.
  *
  * The model names a path; the tool loads it (PDFs and images as bytes, Office,
  * Apple, spreadsheet and text formats as text — see lib/documents), copies it
@@ -19,19 +19,15 @@ import { realpath } from 'node:fs/promises'
 import * as path from 'node:path'
 import { jsonSchema, type Tool, tool, type UserContent } from 'ai'
 import {
-  fetchSlackImage,
+  fetchSlackFile,
   isSlackFileUrl,
-  parseSlackImageTarget,
-  type SlackImageTarget,
+  parseSlackFileTarget,
+  type SlackFileTarget,
 } from '#commands/all/slack/read/lib/slackImages.ts'
 import { IMAGE_EXTENSIONS, loadDocument, type LoadedDocument, PDF_EXTENSIONS } from '#lib/documents/loadDocument.ts'
 import { copyToDayAttachments, safeAttachmentName, writeBytesToDayAttachments } from '#lib/notebook/attachments.ts'
 import { slugify } from '#lib/string/mod.ts'
-import {
-  type AttachmentRead,
-  documentAttachmentReads,
-  type ReadFileInput,
-} from '#shared/models/Chat/attachmentReads.ts'
+import { type AttachmentRead, documentAttachmentReads } from '#shared/models/Chat/attachmentReads.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -75,14 +71,14 @@ export interface FileToolsOptions {
   }
 }
 
-export type ReadChatFileInput =
-  | ReadFileInput
-  | {
-      path?: string
-      document?: string
-      slackFile?: string
-      workspace?: string
-    }
+export type ReadChatFileInput = {
+  path?: string
+  document?: string
+  slackFile?: string
+  workspace?: string
+}
+
+type ImageOptions = { reader?: ImageReader; only?: boolean; question?: string; signal?: AbortSignal }
 
 export type ReadFileOutput =
   | ({
@@ -257,20 +253,25 @@ async function notebookRecord(file: string, options: FileToolsOptions) {
   }
 }
 
-async function readSlackImageFile(
-  target: SlackImageTarget,
+async function readSlackFile(
+  target: SlackFileTarget,
   options: FileToolsOptions,
-  images?: { reader?: ImageReader; only?: boolean; question?: string; signal?: AbortSignal },
+  images?: ImageOptions,
 ): Promise<{ output: ReadFileOutput; document?: LoadedDocument }> {
   const fail = (error: string) => ({ output: { success: false, error } as ReadFileOutput })
   let fetched
   try {
-    fetched = await fetchSlackImage(target, { maxBytes: MAX_FILE_BYTES, signal: images?.signal })
+    fetched = await fetchSlackFile(target, {
+      maxBytes: MAX_FILE_BYTES,
+      signal: images?.signal,
+      imagesOnly: images?.only,
+    })
   } catch (error) {
     images?.signal?.throwIfAborted()
-    return fail(error instanceof Error ? error.message : `Could not read Slack image "${target.label}".`)
+    return fail(
+      `Could not read Slack file "${target.label}". ${error instanceof Error ? error.message : 'Check your Slack connection.'}`,
+    )
   }
-  const document: LoadedDocument = { kind: 'image', data: fetched.data, mediaType: fetched.mediaType }
   const saved = await writeBytesToDayAttachments({
     data: fetched.data,
     attachmentsRoot: options.attachmentsRoot,
@@ -278,14 +279,25 @@ async function readSlackImageFile(
     fileName: attachmentFileName(options.today, safeAttachmentName(fetched.name)),
   })
   options.onAttachments([saved.attachment])
+  images?.signal?.throwIfAborted()
+  const result =
+    fetched.kind === 'image'
+      ? {
+          success: true as const,
+          document: { kind: 'image' as const, data: fetched.data, mediaType: fetched.mediaType },
+        }
+      : await loadDocument(saved.path)
+  images?.signal?.throwIfAborted()
+  if (!result.success)
+    return fail(`Saved "${fetched.name}" to ${saved.path} but could not read its contents. ${result.error}`)
+  const { document, totalChars } = fitText(result.document)
   const output: ReadFileSuccess = {
     success: true,
     path: saved.path,
     source: 'attachment',
     attachment: saved.attachment.file,
     attachmentPath: saved.path,
-    kind: 'image',
-    mediaType: fetched.mediaType,
+    kind: document.kind,
     bytes: fetched.data.byteLength,
     slack: {
       ...(fetched.fileId ? { fileId: fetched.fileId } : {}),
@@ -296,30 +308,26 @@ async function readSlackImageFile(
       ...(fetched.preview ? { preview: true } : {}),
     },
   }
-  if (images?.reader && !options.allowedRoot) {
-    try {
-      output.reading = await images.reader.read(document, images.signal, images.question)
-    } catch (error) {
-      images.signal?.throwIfAborted()
-      return fail(imageReadError(fetched.name, saved.path, error))
-    }
-  }
-  return { output, document }
+  return finishRead(output, document, totalChars, images)
 }
 
 /** Load and record the source; only imported files need a copy in attachments. */
 export async function readFile(
   input: ReadChatFileInput,
   options: FileToolsOptions,
-  images?: { reader?: ImageReader; only?: boolean; question?: string; signal?: AbortSignal },
+  images?: ImageOptions,
 ): Promise<{ output: ReadFileOutput; document?: LoadedDocument }> {
   images?.signal?.throwIfAborted()
   const fail = (error: string) => ({ output: { success: false, error } as ReadFileOutput })
-  const slackFile = 'slackFile' in input ? input.slackFile?.trim() : undefined
-  const workspace = 'workspace' in input ? input.workspace?.trim() : undefined
+  const slackFile = input.slackFile?.trim()
+  const workspace = input.workspace?.trim()
   const rawPath = input.path?.trim()
   if (!slackFile && !rawPath) {
-    return fail('Provide a file path or a Slack image reference (slackFile).')
+    return fail(
+      options.allowedRoot
+        ? 'Provide the path of a downloaded file.'
+        : 'Provide a path or a Slack file ID or link in slackFile.',
+    )
   }
 
   const slackInput = Boolean(slackFile) || (input.document === undefined && Boolean(rawPath && isSlackFileUrl(rawPath)))
@@ -327,11 +335,15 @@ export async function readFile(
     if (options.allowedRoot) {
       return fail('This browser task can read only its downloaded files.')
     }
-    const target = parseSlackImageTarget({ slackFile, path: rawPath, workspace })
+    if (input.document !== undefined || (slackFile && rawPath))
+      return fail(
+        'Pass the Slack file reference by itself, with its optional workspace. Omit the local path and source document.',
+      )
+    const target = parseSlackFileTarget({ slackFile, path: rawPath, workspace })
     if (!target) {
       return fail('Pass a Slack file ID (F…), a Slack file link, or a files.slack.com URL in slackFile.')
     }
-    return readSlackImageFile(target, options, images)
+    return readSlackFile(target, options, images)
   }
 
   const found = await resolveReadFile({ path: rawPath!, document: input.document }, options)
@@ -376,18 +388,32 @@ export async function readFile(
     ...(found.sourceDocument ? { sourceDocument: found.sourceDocument } : {}),
     ...(attachmentReads.length ? { attachmentReads } : {}),
   }
+  return finishRead(output, document, totalChars, options.allowedRoot ? undefined : images)
+}
+
+async function finishRead(
+  output: ReadFileSuccess,
+  document: LoadedDocument,
+  totalChars: number | undefined,
+  images?: ImageOptions,
+): Promise<{ output: ReadFileOutput; document?: LoadedDocument }> {
   if (document.kind === 'text') {
     output.chars = document.text.length
     if (totalChars !== undefined) output.totalChars = totalChars
   } else {
     output.mediaType = document.mediaType
   }
-  if (document.kind === 'image' && images?.reader && !options.allowedRoot) {
+  if (document.kind === 'image' && images?.reader) {
     try {
       output.reading = await images.reader.read(document, images.signal, images.question)
     } catch (error) {
       images.signal?.throwIfAborted()
-      return fail(imageReadError(source, output.attachmentPath ?? source, error))
+      return {
+        output: {
+          success: false,
+          error: imageReadError(output.slack?.name ?? output.path, output.attachmentPath ?? output.path, error),
+        },
+      }
     }
   }
   return { output, document }
@@ -408,7 +434,10 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
       description: [
         'Read a local file by path: PDF, image (png, jpg, gif, webp), Word/Pages, PowerPoint/Keynote, Excel/Numbers, CSV, markdown, or plain text.',
         ...(!options.allowedRoot
-          ? ['For XLSX formulas, stored results and references use inspect_workbook on the saved copy.']
+          ? [
+              'For a Slack document use the read_file input from slack_read_* (slackFile and workspace) or its Slack file link. Supply either path or slackFile. Downloads the original up to 20 MB and returns its saved path for follow-up tools.',
+              'For XLSX formulas, stored results and references use inspect_workbook on the saved copy.',
+            ]
           : []),
         reader
           ? 'Returns images as a transcription and description, PDFs attached, and other documents as text. For related screenshots, pass their inputs together to read_image.'
@@ -423,9 +452,21 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
           : []),
         'Record task-relevant findings before reading the next document. Earlier binary contents become file references; reopen the saved copy when details are needed. Inspect large files one at a time. Call it whenever the user points at a file on disk to read, summarize, review, or discuss.',
       ].join(' '),
-      inputSchema: jsonSchema<ReadFileInput>({
+      inputSchema: jsonSchema<ReadChatFileInput>({
         type: 'object',
         properties: {
+          ...(!options.allowedRoot
+            ? {
+                slackFile: {
+                  type: 'string' as const,
+                  description: 'Slack file ID (F…) or Slack file link from slack_read_*. Omit path and document.',
+                },
+                workspace: {
+                  type: 'string' as const,
+                  description: 'Saved Slack workspace URL or name returned with slackFile.',
+                },
+              }
+            : {}),
           ...(notebookReads
             ? {
                 document: {
@@ -441,9 +482,9 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
               "Absolute path, ~/path, a path relative to the user's shell directory, or a filename from a note's attachments: list",
           },
         },
-        required: ['path'],
+        ...(options.allowedRoot ? { required: ['path'] } : {}),
       }),
-      execute: async (input: ReadFileInput, execution): Promise<ReadFileOutput> => {
+      execute: async (input: ReadChatFileInput, execution): Promise<ReadFileOutput> => {
         const { output, document } = await readFile(input, options, { reader, signal: execution.abortSignal })
         if (document && output.success && !output.reading) remember(execution.toolCallId, document)
         return output

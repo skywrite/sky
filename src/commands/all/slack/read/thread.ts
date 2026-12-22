@@ -28,8 +28,8 @@ export default class SlackReadThread extends Command {
       'Read one specific thread live from Slack, including already-read messages and new replies. Accepts a Slack ' +
       'message link, a Sky Slack message ID, or a thread timestamp with its channel or DM ID. Returns the opening ' +
       'message and replies in time order with authors and Slack source links. When complete is false, call again ' +
-      'with the arguments in next before claiming a full read. Image attachments (uploads, image blocks, and shared ' +
-      'attachments) include read_image inputs (slackFile and workspace) to inspect them directly with read_image. ' +
+      'with the arguments in next before claiming a full read. Open Slack documents with the returned read_file ' +
+      'inputs and images with read_image (slackFile and workspace). ' +
       'To browse recent messages in a channel or DM without a message link, use slack:read:channel or slack:read:dm ' +
       'instead. Read-only; uses the connected Slack account and never marks anything read.',
     usage: [

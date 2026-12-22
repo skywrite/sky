@@ -5,11 +5,16 @@
  * SDK's own tool-message schema, the validator production runs.
  */
 
+import { spyOn } from 'bun:test'
 import { Buffer } from 'node:buffer'
-import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile as readBytes, realpath, symlink, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { toolModelMessageSchema } from 'ai'
+import { strToU8, zipSync } from 'fflate'
+import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
+import { extractSlackMessageAttachments } from '#commands/all/slack/read/lib/slackImages.ts'
+import { isCommandAvailable } from '#lib/sys/command.ts'
 import { exists, makeTempDir, readDir, readTextFile } from '#shared/fs/mod.ts'
 import { type AttachmentRead, conversationAttachmentReads } from '#shared/models/Chat/attachmentReads.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -22,7 +27,9 @@ import {
   type FileToolsOptions,
   MAX_TEXT_CHARS,
   READ_FILE_TOOL,
+  type ReadChatFileInput,
   readFile,
+  type ReadFileOutput,
   resolveFilePath,
   toModelContent,
 } from './fileTools.ts'
@@ -85,6 +92,121 @@ function asToolMessage(output: unknown) {
     content: [{ type: 'tool-result', toolCallId: 'tc1', toolName: READ_FILE_TOOL, output }],
   }
 }
+
+test('read_file opens exact Slack originals and retains separate copies of namesakes', async () => {
+  const { options, recorded, dayDir, cwd } = await setup()
+  const workspace = 'https://atlas.slack.com'
+  const word = zipSync({
+    '[Content_Types].xml': strToU8(
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    ),
+    '_rels/.rels': strToU8(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    ),
+    'word/document.xml': strToU8(
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Atlas revised agreement</w:t></w:r></w:p></w:body></w:document>',
+    ),
+  })
+  const files = [
+    { id: 'F0ATLASDOC1', name: 'Agreement.docx', bytes: word },
+    { id: 'F0ATLASPDF1', name: 'Terms.pdf', bytes: strToU8('%PDF-1.7 Atlas old') },
+    { id: 'F0ATLASPDF2', name: 'Terms.pdf', bytes: strToU8('%PDF-1.7 Atlas new') },
+    { id: 'F0ATLASTXT1', name: 'Notes.txt', bytes: strToU8('Read the current terms.') },
+  ].map((file) => ({
+    ...file,
+    size: file.bytes.length,
+    permalink: `${workspace}/files/U0JANE0001/${file.id}/${file.name}`,
+    url_private_download: `https://files.slack.com/files-pri/T0ATLAS0001-${file.id}/download/${file.name}`,
+  }))
+  const inputs = extractSlackMessageAttachments({ files }, workspace).map((attachment) => attachment.read_file!)
+  const creds = spyOn(slackConnection, 'credentials').mockResolvedValue({ workspace, token: 'mock-token' })
+  const fetchMock = spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown, init?: RequestInit) => {
+    if (String(url) === workspace + '/api/files.info') {
+      const id = init?.body instanceof URLSearchParams ? init.body.get('file') : undefined
+      return Response.json({ ok: true, file: files.find((f) => f.id === id) })
+    }
+    const file = files.find((f) => f.url_private_download === String(url))
+    if (!file) throw new Error('Unexpected download')
+    return new Response(file.bytes)
+  }) as typeof fetch)
+  try {
+    const chat = createFileTools(options)[READ_FILE_TOOL] as {
+      inputSchema: { jsonSchema: { properties: Record<string, unknown>; required?: string[] } }
+      execute(input: ReadChatFileInput, opts: { toolCallId: string }): Promise<ReadFileOutput>
+      toModelOutput(opts: { toolCallId: string; output: ReadFileOutput }): Promise<unknown>
+    }
+    const schema = chat.inputSchema.jsonSchema
+    const restricted = createFileTools({ ...options, allowedRoot: cwd })[READ_FILE_TOOL] as typeof chat
+    const browserSchema = restricted.inputSchema.jsonSchema
+    assert({
+      given: 'a Slack message with documents and a private browser task',
+      should: 'expose direct file IDs and workspace only to the full chat reader',
+      actual: [
+        inputs,
+        'slackFile' in schema.properties,
+        'workspace' in schema.properties,
+        !!schema.required?.includes('path'),
+        'slackFile' in browserSchema.properties,
+        browserSchema.required,
+      ],
+      expected: [files.map(({ id }) => ({ slackFile: id, workspace })), true, true, false, false, ['path']],
+    })
+    const image = await readFile(inputs[0], options, { only: true })
+    assert({
+      given: 'a Word document sent to the image-only reader',
+      should: 'refuse before downloading or saving any bytes',
+      actual: [image.output.success, fetchMock.mock.calls.length, recorded.length],
+      expected: [false, 1, 0],
+    })
+    const doc = await chat.execute(inputs[0], { toolCallId: 'word' })
+    const model = await chat.toModelOutput({ toolCallId: 'word', output: doc })
+    const canConvert = await isCommandAvailable('textutil')
+    assert({
+      given: 'a Slack DOCX with no local path',
+      should: 'keep the exact original and hand converted text and provenance to the model when textutil is available',
+      actual: [
+        (await readBytes(path.join(dayDir, recorded[0].file))).equals(word),
+        doc.success,
+        doc.success && doc.path === doc.attachmentPath && doc.slack?.fileId === inputs[0].slackFile,
+        JSON.stringify(model).includes('Atlas revised agreement'),
+      ],
+      expected: [true, canConvert, canConvert, canConvert],
+    })
+    const old = await readFile(inputs[1], options)
+    const current = await readFile({ path: files[2].permalink }, options)
+    const repeat = await readFile(inputs[2], options)
+    const notes = await readFile(inputs[3], options)
+    if (!old.output.success || !current.output.success || !repeat.output.success || !current.document)
+      throw new Error('Expected Slack PDF reads to succeed')
+    assert({
+      given: 'two different PDFs with one name, a repeat by ID and a text attachment',
+      should: 'deduplicate by content, deliver the requested PDF and preserve original Slack links',
+      actual: [
+        old.output.path !== current.output.path,
+        current.output.path === repeat.output.path,
+        current.output.slack?.link,
+        (await readBytes(current.output.path)).equals(files[2].bytes),
+        toolModelMessageSchema.safeParse(asToolMessage(toModelContent(current.output, current.document))).success,
+        notes.document,
+        (await names(dayDir)).length,
+        creds.mock.calls.every(([selector]) => selector === workspace),
+      ],
+      expected: [
+        true,
+        true,
+        files[2].permalink,
+        true,
+        true,
+        { kind: 'text', text: 'Read the current terms.' },
+        4,
+        true,
+      ],
+    })
+  } finally {
+    fetchMock.mockRestore()
+    creds.mockRestore()
+  }
+})
 
 test('readFile - a text file: content inline, copy in the day attachments, hook fired', async () => {
   const { cwd, recorded, options, dayDir } = await setup()

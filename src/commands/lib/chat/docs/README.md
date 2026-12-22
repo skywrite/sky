@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-19
+updated: 2026-12-22
 ---
 
 # Chat prompt and tools
@@ -42,6 +42,12 @@ Notebook attachments in model context carry a ready-to-use `read_file` input wit
 Chat and the document viewer share the same lookup, including grouped files under the capture day and older media paths.
 A filename alone resolves against admitted records, explicitly read notes and conversation clips.
 Several versions return dated source references. A missing original reports its source and the locations checked.
+
+For a live Slack document, use the `read_file` input (`slackFile` and `workspace`) or the Slack file link.
+The filename alone does not identify a Slack upload.
+Chat verifies the file ID through `files.info`, checks the download host, size and format, and saves the original in
+the day's attachments before running the local document reader.
+Follow-up tools use the saved path. A conversion failure reports where the original was saved.
 
 For XLSX attachments, `inspect_workbook` uses the same file lookup and the
 [spreadsheet inspection contract](../../../all/google/agent/docs/README.md#spreadsheet-inspection).

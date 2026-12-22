@@ -157,7 +157,14 @@ test('slack_read_thread fetches fresh replies and resolves mentions on every cha
               `${workspace}/archives/${channel}/p1700000020000100?thread_ts=${rootTs}&cid=${channel}`,
             ],
           ],
-          attachments: [{ name: 'Atlas.txt', link: latest.files[0].permalink }],
+          attachments: [
+            {
+              id: 'F0ATLAS0001',
+              name: 'Atlas.txt',
+              link: latest.files[0].permalink,
+              read_file: { slackFile: 'F0ATLAS0001', workspace },
+            },
+          ],
           queried: [
             [channel, rootTs],
             [channel, rootTs],
