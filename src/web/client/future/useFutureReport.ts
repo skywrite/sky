@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FutureReport } from '../../../service/handler/future/types.ts'
 import { futureRequest } from './request.ts'
 
-/** The area's data, read again every few seconds and whenever the tab comes back into view. */
-export function useFutureReport() {
+/**
+ * The area's data, read again every few seconds, whenever the tab comes back into view, and on opening or leaving
+ * a decision's wizard: the wizard changes the run the list shows.
+ */
+export function useFutureReport(run: string | null) {
   const [report, setReport] = useState<FutureReport | null>(null)
   const [error, setError] = useState('')
   const sequence = useRef(0)
@@ -35,6 +38,6 @@ export function useFutureReport() {
       clearInterval(timer)
       window.removeEventListener('focus', focus)
     }
-  }, [refresh, checking])
+  }, [refresh, checking, run])
   return { report, error, refresh }
 }

@@ -1462,7 +1462,7 @@ test(
       await page.getByRole('link', { name: 'Decisions', exact: true }).click()
       await waitForTitle('sky · Decisions')
       const working = page.getByRole('region', { name: 'Being worked through' }).locator('.sky-future-row')
-      await working.waitFor()
+      await working.getByText('Sky could not finish thinking').waitFor()
       await shot('23-decisions-being-worked-through')
       const row = flat(await working.innerText())
       const tab = flat(

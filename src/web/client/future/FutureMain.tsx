@@ -61,7 +61,7 @@ function InForce({ report, navigate }: { report: FutureReport; navigate: (to: st
  * toward it. `/future` lists them; `/future/goals/<name>` is one goal's page.
  */
 export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: (to: string) => void }) {
-  const { report, error, refresh } = useFutureReport()
+  const { report, error, refresh } = useFutureReport(route.run)
   const [adding, setAdding] = useState(false)
   const [recording, setRecording] = useState<{ item: FutureDecision; suggestion?: DecisionSuggestion } | null>(null)
   const [notice, setNotice] = useState<{ title: string; result: RecordDecisionResult } | null>(null)
