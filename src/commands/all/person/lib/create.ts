@@ -59,6 +59,7 @@ export interface NewPerson {
   phone?: { personal?: string[]; business?: string[] }
   sites?: string[]
   tags?: string[]
+  groups?: string[]
   attachments?: Attachment[]
   /** A first note, filed under `## Notes` with the created date */
   notes?: string
@@ -81,6 +82,7 @@ export function newPersonMarkdown(person: NewPerson): string {
   if (person.title) yaml.title = person.title
   const orgs = lists(person.orgs)
   if (orgs) yaml.orgs = orgs
+  if (person.groups?.length) yaml.groups = person.groups
   yaml.email = { personal: list(person.email?.personal), business: list(person.email?.business) }
   const phone = lists(person.phone)
   if (phone) yaml.phone = phone

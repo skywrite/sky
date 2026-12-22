@@ -12,6 +12,7 @@ import { isAIChatPath, isActionPath } from '#shared/nbfs/mod.ts'
 /** Entity type for collection items */
 export type CollectionEntityType =
   | 'org'
+  | 'group'
   | 'person'
   | 'project'
   | 'decision'
@@ -51,6 +52,7 @@ export interface CollectionItem<T = unknown> {
  */
 export const ENTITY_TYPE_PRIORITY: Record<CollectionEntityType, number> = {
   org: 0,
+  group: 0,
   person: 1,
   project: 2,
   decision: 3,
@@ -91,6 +93,7 @@ const PATH_PATTERNS: Array<{ pattern: RegExp | ((path: string) => boolean); type
   // subdir names like .../meetings/ or .../slides/.
   { pattern: (p) => p.includes('/projects/') && p.endsWith('/_project/overview.md'), type: 'project' },
   { pattern: (p) => p.includes('/projects/'), type: 'document' },
+  { pattern: (p) => p.includes('/groups/'), type: 'group' },
   { pattern: (p) => p.includes('/decisions/'), type: 'decision' },
   { pattern: (p) => p.includes('/goals/'), type: 'goal' },
   { pattern: (p) => p.includes('/streaks/'), type: 'streak' },

@@ -1,4 +1,5 @@
 import { slugify } from '#lib/string/mod.ts'
+import { groupNames } from '#shared/models/Group/names.ts'
 import ImmutableSet from '#shared/models/ImmutableSet/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PRIORITIES_SECTION } from '#shared/models/Person/format.ts'
@@ -93,6 +94,10 @@ export default class PersonDocument extends Document {
    */
   get phone(): unknown {
     return this.yaml['phone']
+  }
+
+  get groups(): string[] {
+    return groupNames(this.yaml['groups'])
   }
 
   get title(): string | undefined {
@@ -238,6 +243,7 @@ export default class PersonDocument extends Document {
     'location',
     'org',
     'orgs',
+    'groups',
     'title',
     'email',
     'phone',

@@ -62,6 +62,8 @@ export interface TextFilter {
 
 /** Person-mention predicates, matched through name aliases. */
 export interface InvolvesFilter {
+  involvesGroup?: string
+  aboutGroup?: string
   involves?: string
   involvesAny?: string[]
   involvesAll?: string[]
@@ -292,6 +294,7 @@ export function sortByDateDesc(
 export interface ResolverContext {
   readonly domain: DomainCollection
   readonly transcripts?: ReadonlyMap<string, readonly string[]>
+  groupPredicate(involved?: string, about?: string): (doc: Document) => boolean
   readonly resolveNames: NameResolver
   /** The Day row for a dated document, for the nested `day` field. */
   dayFor(doc: Document, path: string): MappedDay | null
@@ -410,6 +413,11 @@ export function listResolver<F, R>(spec: EntitySpec<F, R>, ctx: ResolverContext)
     const total = results.length
     if (args.where) {
       const where = args.where
+      const { involvesGroup, aboutGroup } = where as InvolvesFilter
+      if (involvesGroup != null || aboutGroup != null) {
+        const matches = ctx.groupPredicate(involvesGroup, aboutGroup)
+        results = results.filter(({ doc }) => matches(doc))
+      }
       results = results.filter(({ doc, path }) => spec.matches(doc, where, path, ctx))
     }
     // A count-only request needs the match count but no scores or document rows.
@@ -424,7 +432,8 @@ export function listResolver<F, R>(spec: EntitySpec<F, R>, ctx: ResolverContext)
   }
 }
 
-function limitResults<T>(
+/** Group results also cover names without a file, so they share the limit but not the document mapper. */
+export function limitResults<T>(
   results: T[],
   args: { limit?: number; offset?: number; where?: unknown },
   type: string,

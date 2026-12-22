@@ -27,6 +27,7 @@ const CONTENT_DIRS = [
   'projects',
   'projects/open',
   'orgs',
+  'groups',
   'data',
   'journal',
 ]

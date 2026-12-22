@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import { beeperSyncNotice } from '#commands/all/beeper/inbox/sync.ts'
@@ -844,6 +845,11 @@ function scheduleEntityRebuild() {
 
 async function watchFiles() {
   logWatcher.info('Starting file watcher')
+  // Existing notebooks predate groups/. The watcher subscribes only to directories present at startup.
+  await mkdir(config.DIR_GROUPS).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST')
+      logWatcher.warn('Could not prepare the groups folder for watching: {error}', { error: error.message })
+  })
   const watcher = MarkdownWatcher.getInstance()
   for await (const ret of watcher.run()) {
     if (ret.error) {

@@ -203,6 +203,7 @@ export function createResolvers(
     videos: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.videos(args, ctx, info) ?? [],
     recaps: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.recaps(args, ctx, info) ?? [],
     people: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.people(args, ctx, info) ?? [],
+    groups: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.groups(args, ctx, info) ?? [],
     orgs: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.orgs(args, ctx, info) ?? [],
     projects: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.projects(args, ctx, info) ?? [],
     decisions: (_: unknown, args: any, ctx: any, info: any) => liveDc()?.decisions(args, ctx, info) ?? [],

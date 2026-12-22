@@ -3,6 +3,8 @@ import * as path from 'node:path'
 import * as config from '#config'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
 import GoalDocument from '#shared/models/Goal/mod.ts'
+import { groupDirectory } from '#shared/models/Group/mod.ts'
+import { groupKey } from '#shared/models/Group/names.ts'
 import IdeaDocument from '#shared/models/Idea/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import OrganizationDocument from '#shared/models/Organization/mod.ts'
@@ -25,6 +27,7 @@ import TrackingDocument from '#shared/models/Tracking/mod.ts'
 export type EntityType =
   | 'person'
   | 'org'
+  | 'group'
   | 'project'
   | 'decision'
   | 'goal'
@@ -37,6 +40,7 @@ export type EntityType =
 
 export type ResolvedRef =
   | { type: 'person'; value: PersonDocument; path: string; raw: string }
+  | { type: 'group'; value: Document; path: string; raw: string }
   | { type: 'org'; value: OrganizationDocument; path: string; raw: string }
   | { type: 'project'; value: ProjectDocument; path: string; raw: string }
   | { type: 'decision'; value: DecisionDocument; path: string; raw: string }
@@ -69,6 +73,7 @@ export interface MarkdownStoreConfig {
   trackingDir?: string
   ideasDir?: string
   placesDir?: string
+  groupsDir?: string
   libraryDir?: string
   /** The AI-owned ai/ dir (ai/memory/ and future ai/ spaces) */
   aiDir?: string
@@ -99,6 +104,7 @@ function otherNotebookDirs(dirs: MarkdownStoreConfig): string[] {
     dirs.trackingDir,
     dirs.ideasDir,
     dirs.placesDir,
+    dirs.groupsDir,
     dirs.libraryDir,
     dirs.aiDir,
   ])
@@ -117,6 +123,7 @@ export default class MarkdownStore {
   readonly ideas: IdeaStore
   readonly places: PlaceStore
   readonly time: DocumentStore
+  readonly groups: DocumentStore
   readonly library: DocumentStore
   readonly ai: DocumentStore
   /** Notebook folders no typed store models, read as plain documents */
@@ -136,6 +143,7 @@ export default class MarkdownStore {
     ideas: IdeaStore,
     places: PlaceStore,
     time: DocumentStore,
+    groups: DocumentStore,
     library: DocumentStore,
     ai: DocumentStore,
     other: DocumentStore,
@@ -151,6 +159,7 @@ export default class MarkdownStore {
     this.ideas = ideas
     this.places = places
     this.time = time
+    this.groups = groups
     this.library = library
     this.ai = ai
     this.other = other
@@ -158,22 +167,37 @@ export default class MarkdownStore {
   }
 
   static async build(cfg: MarkdownStoreConfig): Promise<MarkdownStore> {
-    const [people, orgs, projects, decisions, goals, streaks, tracking, ideas, places, time, library, ai, other] =
-      await Promise.all([
-        PeopleStore.build(cfg.peopleDirs),
-        OrgStore.build(cfg.orgDirs),
-        cfg.projectsDir ? ProjectStore.build(cfg.projectsDir) : Promise.resolve(ProjectStore.empty()),
-        cfg.decisionsDir ? DecisionStore.build(cfg.decisionsDir) : Promise.resolve(DecisionStore.empty()),
-        cfg.goalsDir ? GoalStore.build(cfg.goalsDir) : Promise.resolve(GoalStore.empty()),
-        cfg.streaksDir ? StreakStore.build(cfg.streaksDir) : Promise.resolve(StreakStore.empty()),
-        cfg.trackingDir ? TrackingStore.build(cfg.trackingDir) : Promise.resolve(TrackingStore.empty()),
-        cfg.ideasDir ? IdeaStore.build(cfg.ideasDir) : Promise.resolve(IdeaStore.empty()),
-        cfg.placesDir ? PlaceStore.build(cfg.placesDir) : Promise.resolve(PlaceStore.empty()),
-        DocumentStore.build(cfg.timeDirs ?? []),
-        DocumentStore.build(cfg.libraryDir ? [cfg.libraryDir] : []),
-        DocumentStore.build(cfg.aiDir ? [cfg.aiDir] : []),
-        DocumentStore.build(cfg.otherDirs ?? []),
-      ])
+    const [
+      people,
+      orgs,
+      projects,
+      decisions,
+      goals,
+      streaks,
+      tracking,
+      ideas,
+      places,
+      time,
+      groups,
+      library,
+      ai,
+      other,
+    ] = await Promise.all([
+      PeopleStore.build(cfg.peopleDirs),
+      OrgStore.build(cfg.orgDirs),
+      cfg.projectsDir ? ProjectStore.build(cfg.projectsDir) : Promise.resolve(ProjectStore.empty()),
+      cfg.decisionsDir ? DecisionStore.build(cfg.decisionsDir) : Promise.resolve(DecisionStore.empty()),
+      cfg.goalsDir ? GoalStore.build(cfg.goalsDir) : Promise.resolve(GoalStore.empty()),
+      cfg.streaksDir ? StreakStore.build(cfg.streaksDir) : Promise.resolve(StreakStore.empty()),
+      cfg.trackingDir ? TrackingStore.build(cfg.trackingDir) : Promise.resolve(TrackingStore.empty()),
+      cfg.ideasDir ? IdeaStore.build(cfg.ideasDir) : Promise.resolve(IdeaStore.empty()),
+      cfg.placesDir ? PlaceStore.build(cfg.placesDir) : Promise.resolve(PlaceStore.empty()),
+      DocumentStore.build(cfg.timeDirs ?? []),
+      DocumentStore.build(cfg.groupsDir ? [cfg.groupsDir] : []),
+      DocumentStore.build(cfg.libraryDir ? [cfg.libraryDir] : []),
+      DocumentStore.build(cfg.aiDir ? [cfg.aiDir] : []),
+      DocumentStore.build(cfg.otherDirs ?? []),
+    ])
 
     return new MarkdownStore(
       people,
@@ -186,6 +210,7 @@ export default class MarkdownStore {
       ideas,
       places,
       time,
+      groups,
       library,
       ai,
       other,
@@ -195,7 +220,7 @@ export default class MarkdownStore {
 
   /**
    * Build a MarkdownStore with all entity directories from config.
-   * Loads people, orgs, projects, decisions, goals, ideas, places, time,
+   * Loads people, orgs, groups, projects, decisions, goals, ideas, places, time,
    * the library, and every other notebook folder as plain documents.
    */
   static buildFromAll(): Promise<MarkdownStore> {
@@ -209,6 +234,7 @@ export default class MarkdownStore {
       trackingDir: config.DIR_TRACKING,
       ideasDir: config.DIR_IDEAS,
       placesDir: config.DIR_PLACES,
+      groupsDir: config.DIR_GROUPS,
       libraryDir: config.DIR_LIBRARY,
       aiDir: config.DIR_AI,
       timeDirs: [config.DIR_TIME],
@@ -236,6 +262,10 @@ export default class MarkdownStore {
    */
   private _version = 0
 
+  get groupsDir(): string | undefined {
+    return this.dirs.groupsDir
+  }
+
   get version(): number {
     return this._version
   }
@@ -257,6 +287,7 @@ export default class MarkdownStore {
     if (this.dirs.trackingDir && isInside(filePath, this.dirs.trackingDir)) return this.tracking
     if (this.dirs.ideasDir && isInside(filePath, this.dirs.ideasDir)) return this.ideas
     if (this.dirs.placesDir && isInside(filePath, this.dirs.placesDir)) return this.places
+    if (this.dirs.groupsDir && isInside(filePath, this.dirs.groupsDir)) return this.groups
     if (this.dirs.libraryDir && isInside(filePath, this.dirs.libraryDir)) return this.library
     if (this.dirs.aiDir && isInside(filePath, this.dirs.aiDir)) return this.ai
     for (const dir of this.dirs.timeDirs ?? []) {
@@ -291,7 +322,7 @@ export default class MarkdownStore {
   }
 
   /**
-   * Resolution order: URL, projects/, decisions/, goals/, streaks/, tracking/, ideas/, places/, library/, person, org, time doc, unresolved
+   * Resolution order: URL, projects/, decisions/, goals/, streaks/, tracking/, ideas/, places/, groups/, library/, person, org, time doc, unresolved
    */
   resolve(raw: string, context?: ResolveContext): ResolvedRef {
     // Guard against null/undefined/non-string values
@@ -376,6 +407,20 @@ export default class MarkdownStore {
       return { type: 'unresolved', value: null, raw }
     }
 
+    if (raw.startsWith('groups/') && this.dirs.groupsDir) {
+      const name = raw.slice('groups/'.length)
+      const group = groupDirectory(this).get(groupKey(name))
+      if (group?.file) return { type: 'group', value: group.file.doc, path: group.file.path, raw }
+      // A membership-only or ambiguous name must never fall through to another group's filename.
+      if (group) return { type: 'unresolved', value: null, raw }
+      for (const candidate of [name, `${name}.md`]) {
+        const file = path.join(this.dirs.groupsDir, candidate)
+        const doc = this.groups.findByPath(file)
+        if (doc) return { type: 'group', value: doc, path: file, raw }
+      }
+      return { type: 'unresolved', value: null, raw }
+    }
+
     if (raw.startsWith('library/') && this.dirs.libraryDir) {
       const subpath = raw.slice('library/'.length)
       for (const candidate of [
@@ -446,6 +491,9 @@ export default class MarkdownStore {
 
     const timeDoc = this.time.findByPath(filePath)
     if (timeDoc) return { doc: timeDoc, type: 'document' }
+
+    const group = this.groups.findByPath(filePath)
+    if (group) return { doc: group, type: 'group' }
 
     const libraryDoc = this.library.findByPath(filePath)
     if (libraryDoc) return { doc: libraryDoc, type: 'document' }

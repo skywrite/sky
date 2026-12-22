@@ -1,3 +1,4 @@
+import { groupKey, groupNames } from '#shared/models/Group/names.ts'
 import type { Document } from '#shared/models/Markdown/mod.ts'
 import { orgsFromYaml } from '#shared/models/Person/document/mod.ts'
 import { normalizeName } from '#shared/models/Store/normalize.ts'
@@ -20,6 +21,7 @@ import {
 export interface PersonFilter extends TagFilter, TextFilter, ActivityFilter {
   name?: string
   nameContains?: string
+  group?: string
   org?: string
   orgContains?: string
   currentOrg?: string
@@ -37,8 +39,16 @@ function hasOrg(names: string[], org: string): boolean {
 
 export function matchesPersonFilter(doc: Document, filter: PersonFilter, ctx?: ResolverContext): boolean {
   if (filter.locatedIn && !ctx?.isLocatedIn(doc.yaml['location'], filter.locatedIn)) return false
-  if (filter.name && !matchesExact(doc, 'name', filter.name)) return false
+  if (
+    filter.name &&
+    !(Array.isArray(doc.yaml.name) ? doc.yaml.name.includes(filter.name) : matchesExact(doc, 'name', filter.name))
+  )
+    return false
   if (filter.nameContains && !matchesContains(doc, 'name', filter.nameContains)) return false
+  if (filter.group != null) {
+    const key = groupKey(filter.group)
+    if (!groupNames(doc.yaml.groups).some((name) => groupKey(name) === key)) return false
+  }
   if (filter.org && !matchesExact(doc, 'org', filter.org)) return false
   if (filter.orgContains && !matchesContains(doc, 'org', filter.orgContains)) return false
   if (filter.currentOrg != null || filter.pastOrg != null || filter.anyOrg != null) {
@@ -76,6 +86,7 @@ export function docToPerson(doc: Document, path: string) {
     names,
     org: getOptionalStringField(doc, 'org'),
     orgs: orgsFromYaml(doc.yaml),
+    groups: groupNames(doc.yaml.groups),
     title: getOptionalStringField(doc, 'title'),
     location: getOptionalStringField(doc, 'location'),
     met: met != null ? String(met) : null,

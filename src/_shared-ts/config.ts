@@ -130,6 +130,7 @@ export const DIR_PROJECTS_OPEN = path.join(DIR_PROJECTS, 'open')
 export const DIR_STREAKS = path.join(DIR_BASE, 'streaks')
 export const DIR_TIME = path.join(DIR_BASE, 'time')
 export const DIR_TRACKING = path.join(DIR_BASE, 'tracking')
+export const DIR_GROUPS = path.join(DIR_BASE, 'groups')
 export const DIR_ORGS = path.join(DIR_BASE, 'orgs')
 
 // Walk order matters: DIR_ORGS before DIR_PROJECTS so orgs are loaded when tracking project references.
@@ -138,6 +139,7 @@ export const DIRS_MARKDOWN = notebookDirs(DIR_BASE, [
   DIR_AI,
   DIR_DECISIONS,
   DIR_GOALS,
+  DIR_GROUPS,
   DIR_IDEAS,
   DIR_LIBRARY,
   DIR_ME,

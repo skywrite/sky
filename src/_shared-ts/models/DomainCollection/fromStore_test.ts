@@ -67,6 +67,7 @@ function createFullMockStore(config: {
     time: {
       getAll: () => Collection.from(config.time ?? [], 'document'),
     },
+    groups: { getAll: () => Collection.empty() },
     library: {
       getAll: () => Collection.from(config.library ?? [], 'document'),
     },

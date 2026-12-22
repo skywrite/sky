@@ -1,4 +1,5 @@
 import type GoalDocument from '#shared/models/Goal/mod.ts'
+import { groupNames } from '#shared/models/Group/names.ts'
 import type IdeaDocument from '#shared/models/Idea/mod.ts'
 import { detectTypeFromPath } from '#shared/models/Markdown/Collection/entityTypes.ts'
 import {
@@ -121,6 +122,7 @@ export default class DomainCollection {
       if (
         ref.type === 'person' ||
         ref.type === 'org' ||
+        ref.type === 'group' ||
         ref.type === 'project' ||
         ref.type === 'goal' ||
         ref.type === 'idea' ||
@@ -157,6 +159,7 @@ export default class DomainCollection {
 
     addAll(store.people.getAll())
     addAll(store.orgs.getAll())
+    addAll(store.groups.getAll())
     addAll(store.projects.getAll())
     addAll(store.projects.getDocuments())
     addAll(store.decisions.getAll())
@@ -369,6 +372,7 @@ export default class DomainCollection {
     const typeMap: Record<string, CollectionEntityType> = {
       person: 'person',
       org: 'org',
+      group: 'group',
       project: 'project',
       goal: 'goal',
       idea: 'idea',
@@ -391,7 +395,7 @@ export default class DomainCollection {
     if (remainingDepth <= 0) return
 
     // Get all relationship fields from the document
-    const relStrings = this.extractRelStrings(doc)
+    const relStrings = this.extractRelStrings(doc, path)
 
     // Resolve each and add to collection
     const resolved = this.store.resolveAll(relStrings)
@@ -447,7 +451,7 @@ export default class DomainCollection {
     }
   }
 
-  private extractRelStrings(doc: Document): string[] {
+  private extractRelStrings(doc: Document, path: string): string[] {
     const strings: string[] = []
     const yaml = doc.yaml
 
@@ -479,6 +483,10 @@ export default class DomainCollection {
       strings.push(...to)
     } else if (typeof to === 'string') {
       strings.push(to)
+    }
+
+    if (yaml.groups && detectTypeFromPath(path) === 'person') {
+      for (const group of groupNames(yaml.groups)) strings.push(`groups/${group}`)
     }
 
     // org: field (people)

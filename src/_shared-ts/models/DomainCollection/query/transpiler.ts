@@ -258,6 +258,8 @@ function pluralize(type: string): string {
       return 'recaps'
     case 'person':
       return 'people'
+    case 'group':
+      return 'groups'
     case 'org':
       return 'orgs'
     case 'project':

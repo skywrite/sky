@@ -86,6 +86,7 @@ function createMockStore(): MarkdownStore {
     ideas: createMockCollection([]),
     places: createMockCollection([]),
     time: createMockCollection([...meetingsData, ...daysData, ...journalsData]),
+    groups: createMockCollection([]),
     library: createMockCollection([]),
     ai: createMockCollection([]),
     other: createMockCollection([]),

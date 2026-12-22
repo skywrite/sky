@@ -73,6 +73,14 @@ const relationshipFilters = {
   relReasonContains: 'String',
 }
 
+const involvementFilters = {
+  involves: 'String',
+  involvesGroup: 'String # Any current member, including unique aliases',
+  aboutGroup: 'String # Explicit groups/Name link',
+  involvesAny: '[String!]',
+  involvesAll: '[String!]',
+}
+
 // Document types derived from _shared-ts/models/*/document/mod.ts
 const DOCUMENT_TYPES: Record<string, TypeDef> = {
   Meeting: {
@@ -153,6 +161,7 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       name: { type: 'String!', description: 'Primary name' },
       names: { type: '[String!]!', description: 'All known names/aliases' },
       org: { type: 'String', description: 'Primary current organization', nullable: true },
+      groups: { type: '[String!]!', description: 'Current memberships by group name' },
       orgs: { type: 'PersonOrgs!', description: 'Current and past organizations' },
       title: { type: 'String', description: 'Job title', nullable: true },
       location: { type: 'String', description: 'Location', nullable: true },
@@ -161,6 +170,18 @@ const DOCUMENT_TYPES: Record<string, TypeDef> = {
       ...relationshipFields,
       markdown: { type: 'String!', description: 'Full document content' },
       path: { type: 'String!', description: 'File path' },
+    },
+  },
+  Group: {
+    description: 'A named set of people. Notes and a path exist only when the group has its own file.',
+    fields: {
+      name: { type: 'String!' },
+      org: { type: 'String', nullable: true },
+      memberCount: { type: 'Int!' },
+      'members(offset: Int, limit: Int)': { type: '[Person!]!' },
+      path: { type: 'String', nullable: true },
+      markdown: { type: 'String', nullable: true },
+      conflict: { type: 'Boolean!' },
     },
   },
   Org: {
@@ -434,9 +455,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsStartsWith: 'String',
       tagsNotContains: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
@@ -460,9 +479,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
@@ -501,14 +518,16 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
+  GroupFilter: {
+    fields: { name: 'String', nameContains: 'String', org: 'String' },
+  },
   PersonFilter: {
     fields: {
+      group: 'String',
       name: 'String',
       nameContains: 'String',
       org: 'String',
@@ -555,9 +574,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
@@ -579,9 +596,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
@@ -599,9 +614,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
@@ -617,9 +630,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
       bodyContains: 'String',
       recent: 'String',
@@ -701,9 +712,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
@@ -719,9 +728,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
@@ -737,9 +744,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       tagsContainsAll: '[String!]',
       tagsStartsWith: 'String',
       bodyContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       ...relationshipFilters,
     },
   },
@@ -751,9 +756,7 @@ const FILTER_TYPES: Record<string, FilterDef> = {
       dateLte: 'String',
       type: 'String',
       pathContains: 'String',
-      involves: 'String',
-      involvesAny: '[String!]',
-      involvesAll: '[String!]',
+      ...involvementFilters,
       tagsContains: 'String',
       tagsContainsAny: '[String!]',
       tagsContainsAll: '[String!]',
@@ -792,7 +795,8 @@ function generateSchema(): string {
     const pluralName = pluralize(typeName)
     const filterName = `${typeName}Filter`
     const paging = typeName === 'Person' ? ', offset: Int' : ''
-    lines.push(`  ${pluralName}(where: ${filterName}, limit: Int${paging}, orderBy: OrderBy): [${typeName}!]!`)
+    const ordering = typeName === 'Group' ? '' : ', orderBy: OrderBy'
+    lines.push(`  ${pluralName}(where: ${filterName}, limit: Int${paging}${ordering}): [${typeName}!]!`)
   }
   lines.push('')
   lines.push('  # Generic query across all document types')

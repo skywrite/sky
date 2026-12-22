@@ -21,6 +21,7 @@ export type DocumentType =
   | 'recap'
   | 'person'
   | 'org'
+  | 'group'
   | 'project'
   | 'decision'
   | 'goal'
@@ -222,6 +223,7 @@ function mapType(type: string): DocumentType | '*' {
     case 'recap':
     case 'person':
     case 'org':
+    case 'group':
     case 'project':
     case 'decision':
     case 'goal':

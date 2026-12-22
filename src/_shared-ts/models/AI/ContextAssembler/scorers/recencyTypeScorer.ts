@@ -12,6 +12,7 @@ const TYPE_SCORES: Record<CollectionEntityType, number> = {
   project: 4,
   person: 3,
   org: 3,
+  group: 3,
   journal: 3,
   day: 3,
   idea: 2,

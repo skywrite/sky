@@ -10,6 +10,7 @@
 export interface MarkdownStoreConfig {
   peopleDirs: string[]
   orgDirs: string[]
+  groupsDir?: string
   projectsDir?: string
   decisionsDir?: string
   goalsDir?: string

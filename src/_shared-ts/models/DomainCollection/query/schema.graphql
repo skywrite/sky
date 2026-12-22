@@ -16,6 +16,7 @@ type Query {
   recaps(where: RecapFilter, limit: Int, orderBy: OrderBy): [Recap!]!
   messages(where: MessageFilter, limit: Int, orderBy: OrderBy): [Message!]!
   people(where: PersonFilter, limit: Int, offset: Int, orderBy: OrderBy): [Person!]!
+  groups(where: GroupFilter, limit: Int): [Group!]!
   orgs(where: OrgFilter, limit: Int, orderBy: OrderBy): [Org!]!
   projects(where: ProjectFilter, limit: Int, orderBy: OrderBy): [Project!]!
   decisions(where: DecisionFilter, limit: Int, orderBy: OrderBy): [Decision!]!
@@ -155,6 +156,7 @@ type Person {
   name: String! # Primary name
   names: [String!]! # All known names/aliases
   org: String # Primary current organization
+  groups: [String!]! # Current memberships by group name
   orgs: PersonOrgs! # Current and past organizations
   title: String # Job title
   location: String # Location
@@ -164,6 +166,19 @@ type Person {
   relationships: [Relationship!]! # The same links with optional reasons
   markdown: String! # Full document content
   path: String! # File path
+}
+
+"""
+A named set of people. Notes and a path exist only when the group has its own file.
+"""
+type Group {
+  name: String!
+  org: String
+  memberCount: Int!
+  members(offset: Int, limit: Int): [Person!]!
+  path: String
+  markdown: String
+  conflict: Boolean!
 }
 
 """
@@ -438,6 +453,8 @@ input MeetingFilter {
   tagsNotContains: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -464,6 +481,8 @@ input VideoFilter {
   tagsStartsWith: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -505,13 +524,22 @@ input MessageFilter {
   tagsStartsWith: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
   relReasonContains: String
 }
 
+input GroupFilter {
+  name: String
+  nameContains: String
+  org: String
+}
+
 input PersonFilter {
+  group: String
   name: String
   nameContains: String
   org: String
@@ -559,6 +587,8 @@ input ProjectFilter {
   tagsContainsAll: [String!]
   tagsStartsWith: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -583,6 +613,8 @@ input DecisionFilter {
   tagsContainsAll: [String!]
   tagsStartsWith: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -603,6 +635,8 @@ input GoalFilter {
   tagsContainsAll: [String!]
   tagsStartsWith: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -621,6 +655,8 @@ input IdeaFilter {
   tagsContainsAll: [String!]
   tagsStartsWith: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -705,6 +741,8 @@ input JournalFilter {
   tagsStartsWith: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -723,6 +761,8 @@ input ChatFilter {
   tagsStartsWith: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -741,6 +781,8 @@ input NoteFilter {
   tagsStartsWith: String
   bodyContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   relContains: String
@@ -757,6 +799,8 @@ input DocumentFilter {
   type: String
   pathContains: String
   involves: String
+  involvesGroup: String # Any current member, including unique aliases
+  aboutGroup: String # Explicit groups/Name link
   involvesAny: [String!]
   involvesAll: [String!]
   tagsContains: String

@@ -21,6 +21,7 @@ import day from './day.ts'
 import decision from './decision.ts'
 import document from './document.ts'
 import goal from './goal.ts'
+import { groupPredicate, groupsResolver } from './group.ts'
 import idea from './idea.ts'
 import journal from './journal.ts'
 import meeting from './meeting.ts'
@@ -43,6 +44,7 @@ export type { DayFilter } from './day.ts'
 export type { DecisionFilter } from './decision.ts'
 export type { DocumentFilter } from './document.ts'
 export type { GoalFilter } from './goal.ts'
+export type { GroupFilter } from './group.ts'
 export type { IdeaFilter } from './idea.ts'
 export type { JournalFilter } from './journal.ts'
 export type { MeetingFilter } from './meeting.ts'
@@ -84,6 +86,7 @@ export function createDomainResolvers(store: MarkdownStore, options: DomainResol
   const ctx: ResolverContext = {
     domain,
     transcripts: options.transcripts,
+    groupPredicate: (involved, about) => groupPredicate(store, involved, about),
     // Resolve a name to all known aliases via PeopleStore, with token + score
     // fallback for informal references. e.g., "JW" → ["James Robert Wheeler",
     // "JW", "Jim Wheeler"]; "James" → the highest-scored James's names.
@@ -117,6 +120,7 @@ export function createDomainResolvers(store: MarkdownStore, options: DomainResol
     videos: listResolver(video, ctx),
     recaps: listResolver(recap, ctx),
     people: listResolver(person, ctx),
+    groups: groupsResolver(store),
     orgs: listResolver(org, ctx),
     projects: listResolver(project, ctx),
     decisions: listResolver(decision, ctx),

@@ -28,6 +28,7 @@ const TYPE_SCORES: Record<CollectionEntityType, number> = {
   document: 5,
   project: 3,
   person: 3,
+  group: 3,
   idea: 2,
   memory: 2, // AI chat memory (answer preferences, glossary) — rarely journal material
   place: 1,
