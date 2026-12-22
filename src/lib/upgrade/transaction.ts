@@ -1,8 +1,8 @@
 import { unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { isProcessAlive, missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { recheck } from './discovery.ts'
-import { checkService, closeGate, drain, freeze, openGate, readPause, type Pause } from './gate.ts'
+import { checkService, closeGate, drain, freeze, openGate, ownerRunning, readPause, type Pause } from './gate.ts'
 import { switchBun, verifyServiceBun } from './guestBun.ts'
 import { fingerprint, scan } from './notebook.ts'
 import { watchUpgrade } from './safety.ts'
@@ -139,8 +139,7 @@ export async function reconcile(root: string, own = false) {
   return withProcessLock(path.join(root, 'recovery-lock'), async () => {
     const pause = await readPause(root)
     if (!pause) return false
-    if (isProcessAlive(pause.owner) && !(own && pause.owner === process.pid))
-      throw new Error('The upgrade is still running.')
+    if (ownerRunning(pause) && !(own && pause.owner === process.pid)) throw new Error('The upgrade is still running.')
     const log = await journal(root)
     if (log && (log.pause.id !== pause.id || log.install.root !== root))
       throw new Error('Upgrade recovery ownership does not match.')

@@ -15,7 +15,13 @@ export function shouldSyncWrites(override?: boolean): boolean {
   return process.env.NODE_ENV !== 'test'
 }
 
-export function isProcessAlive(pid: number): boolean {
+/** A VM counts processes from 1 again on every boot, so after a crash the new service can have the number of the old one.
+ * Linux names each boot: save it with the number and pass it as `startedIn`. On a Mac the number has to do. */
+const bootFile = '/proc/sys/kernel/random/boot_id'
+export const boot = existsSync(bootFile) ? readFileSync(bootFile, 'utf8').trim() : undefined
+
+export function isProcessAlive(pid: number, startedIn?: string): boolean {
+  if (startedIn && startedIn !== boot) return false
   try {
     process.kill(pid, 0)
     return true
@@ -24,16 +30,11 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** A VM counts processes from 1 again on every boot, so after a crash the new service can have the number of the old one.
- * Linux names each boot. On a Mac the number has to do. */
-const bootFile = '/proc/sys/kernel/random/boot_id'
-export const boot = existsSync(bootFile) ? readFileSync(bootFile, 'utf8').trim() : undefined
 export const ownerToken = (): string => `${process.pid}:${boot ? boot + '-' : ''}${randomUUID()}`
 
 export function ownerAlive(token: string): boolean {
   const [pid, id] = token.split(':')
-  const startedIn = id.slice(0, -37) // Whatever precedes the dash and the UUID.
-  return (!startedIn || startedIn === boot) && isProcessAlive(Number(pid))
+  return isProcessAlive(Number(pid), id.slice(0, -37)) // Whatever precedes the dash and the UUID.
 }
 
 export async function readJson<T>(file: string): Promise<T | null> {

@@ -1,7 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { isProcessAlive } from '#lib/jobs/files.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
-import { participate, paused, readPause, serviceReady } from '#lib/upgrade/gate.ts'
+import { ownerRunning, participate, paused, readPause, serviceReady } from '#lib/upgrade/gate.ts'
 import { gitText } from '#lib/upgrade/git.ts'
 import { exit } from '#shared/sys/mod.ts'
 import { holding } from './activity.ts'
@@ -15,9 +14,9 @@ export const upgrading = () => paused(root)
  * again after the pause so the new server and all its modules come from the same build. */
 export async function enterService() {
   const pause = await readPause(root)
-  if (pause && (!pause.test || !isProcessAlive(pause.owner))) {
+  if (pause && (!pause.test || !ownerRunning(pause))) {
     if (process.env.SKY_SUPERVISED !== '1') throw new Error('Check sky upgrade:status before starting the service.')
-    while (upgrading() && isProcessAlive(pause.owner) && !(await readPause(root))?.test) await delay(250)
+    while (upgrading() && ownerRunning(pause) && !(await readPause(root))?.test) await delay(250)
     exit(RELOAD_EXIT_CODE)
   }
   process.env.SKY_UPGRADE_ROOT = root
@@ -58,7 +57,7 @@ export async function confirmService() {
   await serviceReady(root, head)
   while (upgrading()) {
     const pause = await readPause(root)
-    if (pause && (pause.test !== head || !isProcessAlive(pause.owner))) exit(RELOAD_EXIT_CODE)
+    if (pause && (pause.test !== head || !ownerRunning(pause))) exit(RELOAD_EXIT_CODE)
     await delay(200)
   }
 }
@@ -68,6 +67,6 @@ export async function failedService() {
   const pause = await readPause(root)
   if (!pause?.test) return
   await serviceReady(root, pause.test, true)
-  while (isProcessAlive(pause.owner) && (await readPause(root))?.test === pause.test) await delay(250)
+  while (ownerRunning(pause) && (await readPause(root))?.test === pause.test) await delay(250)
   exit(RELOAD_EXIT_CODE)
 }

@@ -135,6 +135,8 @@ Resolve machine-local paths from the OS home and defer loading notebook settings
 A service under test binds with requests still paused and reports its actual SHA.
 Sky rechecks the checkout, branch and prior checkpoint after startup before advancing the checkpoint.
 Recovery rolls back an incomplete transaction or reopens the gate for an already committed one.
+Records of a running process also name the boot it runs in.
+A VM counts processes from 1 on every boot, so after a crash a leftover number is usually in use again.
 An explicit rollback protects unrelated edits and suppresses automatic reinstallation of the same target.
 
 ## Scheduling

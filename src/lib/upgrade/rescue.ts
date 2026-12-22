@@ -2,8 +2,7 @@
 // switch. It must keep working with no checkout dependencies and a broken candidate CLI.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isProcessAlive } from '#lib/jobs/files.ts'
-import { readPause } from './gate.ts'
+import { ownerRunning, readPause } from './gate.ts'
 import { report } from './status.ts'
 import { journal, reconcile } from './transaction.ts'
 import { reclaim } from './workspace.ts'
@@ -16,7 +15,7 @@ async function beforeBoot(root: string) {
   for (;;) {
     const pause = await readPause(root)
     if (!pause) return
-    if (!isProcessAlive(pause.owner)) {
+    if (!ownerRunning(pause)) {
       if (!rescue) {
         rescue = spawn(process.execPath, ['--no-env-file', import.meta.path], {
           cwd: root,
@@ -44,7 +43,7 @@ if (import.meta.main) {
     for (;;) {
       const pause = await readPause(root)
       if (!pause || pause.id !== id) process.exit(0)
-      if (!isProcessAlive(pause.owner)) break
+      if (!ownerRunning(pause)) break
       await delay(500)
     }
   }

@@ -38,7 +38,7 @@ export const errorMessage = (error: unknown): string => (error instanceof Error 
 
 async function readRun<TResult, TInput>(dir: string, id: string): Promise<JobRecord<TResult, TInput> | null> {
   const record = await readJson<JobRecord<TResult, TInput>>(jobFile(dir, id))
-  if (record?.status === 'running' && ((record.boot && record.boot !== boot) || !isProcessAlive(record.owner))) {
+  if (record?.status === 'running' && !isProcessAlive(record.owner, record.boot)) {
     record.status = 'failed'
     record.error = 'The background worker stopped before this job finished. Start it again to retry.'
     await writeJson(jobFile(dir, id), record)

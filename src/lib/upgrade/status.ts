@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
-import { isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { CIError, validRunUrl, type CIGate } from './ci.ts'
 import { connectivity } from './connectivity.ts'
-import { readPause } from './gate.ts'
+import { ownerRunning, readPause } from './gate.ts'
 import { RemoteHeadError, revision } from './git.ts'
 import { rescueFile } from './safety.ts'
 import { checkpoint, ensurePrivateState, nowMs, policy, type Installation } from './state.ts'
@@ -81,7 +81,7 @@ export async function status(install: Installation) {
   const pause = await readPause(install.root)
   const transaction = await journal(install.root)
   const event = await latestEvent(install)
-  const recovery = pause && !isProcessAlive(pause.owner) ? rescueFile(install.root) : null
+  const recovery = pause && !ownerRunning(pause) ? rescueFile(install.root) : null
   return {
     policy: await policy(install),
     connectivity: await connectivity(install),

@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import * as path from 'node:path'
-import { isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
+import { boot, isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
 import { git } from './git.ts'
 import { ensurePrivateState, type Installation } from './state.ts'
 
@@ -10,7 +10,7 @@ export async function temporary<T>(install: Installation, run: (dir: string) => 
   await ensurePrivateState(install)
   const scratch = await mkdtemp(path.join(install.state, 'rehearsal-'))
   try {
-    await writeJson(path.join(scratch, marker), { pid: process.pid, scratch })
+    await writeJson(path.join(scratch, marker), { pid: process.pid, boot, scratch })
     return await run(scratch)
   } finally {
     await rm(scratch, { recursive: true, force: true })
@@ -24,13 +24,15 @@ export async function reclaim(install: Installation) {
   for (const entry of await readdir(install.state, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^rehearsal-[a-zA-Z0-9_-]+$/.test(entry.name)) continue
     const scratch = path.join(install.state, entry.name)
-    const record = await readJson<{ pid: number; scratch: string }>(path.join(scratch, marker)).catch(() => null)
+    const record = await readJson<{ pid: number; boot?: string; scratch: string }>(path.join(scratch, marker)).catch(
+      () => null,
+    )
     if (
       !record ||
       record.scratch !== scratch ||
       !Number.isSafeInteger(record.pid) ||
       record.pid < 1 ||
-      isProcessAlive(record.pid)
+      isProcessAlive(record.pid, record.boot)
     )
       continue
     const candidate = path.join(scratch, 'candidate')

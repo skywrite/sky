@@ -3,20 +3,22 @@ import { existsSync, unlinkSync } from 'node:fs'
 import { readdir, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isProcessAlive, missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { boot, isProcessAlive, missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 
 interface Participant {
   pid: number
+  boot?: string
   kind: 'command' | 'worker' | 'service' | 'service-work'
   supervised?: boolean
 }
 export interface Pause {
   id: string
   owner: number
+  boot?: string
   service: boolean
   test: string | null
 }
-interface Boot {
+interface Started {
   id: string
   pid: number
   head: string
@@ -28,6 +30,7 @@ const bootPath = (root: string) => path.join(root, 'boot.json')
 const admission = (root: string) => path.join(root, 'admission')
 export const paused = (root: string) => existsSync(pausePath(root))
 export const readPause = (root: string) => readJson<Pause>(pausePath(root))
+export const ownerRunning = (pause: Pause) => isProcessAlive(pause.owner, pause.boot)
 const busyMessage =
   'Sky is upgrading. Your changes have not been applied. Try again after sky upgrade:status reports completion.'
 
@@ -37,9 +40,9 @@ export async function participate(root: string, kind: Participant['kind'], super
   const file = path.join(root, 'active', `${process.pid}-${randomUUID()}.json`)
   await withProcessLock(admission(root), async () => {
     const pause = await readPause(root)
-    if (pause && !(kind === 'service' && supervised && pause.service && pause.test && isProcessAlive(pause.owner)))
+    if (pause && !(kind === 'service' && supervised && pause.service && pause.test && ownerRunning(pause)))
       throw new Error(busyMessage)
-    await writeJson(file, { pid: process.pid, kind, supervised } satisfies Participant)
+    await writeJson(file, { pid: process.pid, boot, kind, supervised } satisfies Participant)
   })
   const leave = () => {
     process.off('exit', leave)
@@ -65,7 +68,7 @@ export async function participants(root: string) {
     const file = path.join(dir, name)
     const entry = await readJson<Participant>(file)
     if (!entry) continue
-    if (isProcessAlive(entry.pid)) list.push(entry)
+    if (isProcessAlive(entry.pid, entry.boot)) list.push(entry)
     else
       await unlink(file).catch((error: unknown) => {
         if (!missing(error)) throw error
@@ -84,6 +87,7 @@ export async function closeGate(root: string, automatic = false) {
     const pause: Pause = {
       id: randomUUID(),
       owner: process.pid,
+      boot,
       service: active.some((p) => p.kind === 'service'),
       test: null,
     }
@@ -108,7 +112,7 @@ export async function drain(root: string, timeoutMs = 120_000, signal?: AbortSig
 
 export async function freeze(root: string, pause: Pause) {
   await withProcessLock(admission(root), async () => {
-    await writeJson(pausePath(root), { ...pause, owner: process.pid, test: null })
+    await writeJson(pausePath(root), { ...pause, owner: process.pid, boot, test: null })
   })
   await drain(root)
 }
@@ -122,7 +126,7 @@ export async function openGate(root: string, pause: Pause) {
 
 export async function serviceReady(root: string, head: string, error = false) {
   const pause = await readPause(root)
-  if (pause?.test) await writeJson(bootPath(root), { id: pause.id, pid: process.pid, head, error } satisfies Boot)
+  if (pause?.test) await writeJson(bootPath(root), { id: pause.id, pid: process.pid, head, error } satisfies Started)
 }
 
 /** Start only a previously running service. It binds and reads the real notebook while requests
@@ -134,13 +138,13 @@ export async function checkService(root: string, pause: Pause, head: string, tim
   await unlink(bootPath(root)).catch((error: unknown) => {
     if (!missing(error)) throw error
   })
-  await writeJson(pausePath(root), { ...pause, owner: process.pid, test: head })
+  await writeJson(pausePath(root), { ...pause, owner: process.pid, boot, test: head })
   const start = performance.now()
   while (performance.now() - start < timeoutMs) {
-    const boot = await readJson<Boot>(bootPath(root))
-    if (boot?.id === pause.id && boot.head === head) {
-      if (boot.error) throw new Error('The new Sky service could not start.')
-      if (isProcessAlive(boot.pid)) return boot.pid
+    const started = await readJson<Started>(bootPath(root))
+    if (started?.id === pause.id && started.head === head) {
+      if (started.error) throw new Error('The new Sky service could not start.')
+      if (isProcessAlive(started.pid)) return started.pid
     }
     await delay(200)
   }
