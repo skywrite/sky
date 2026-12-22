@@ -4,6 +4,7 @@ import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { withOpenAITokenCount } from '#shared/ai/inputTokenLimit.ts'
 import { keychainAuthFetch, readKey } from '#shared/ai/keychainAuthFetch.ts'
 import { modelTransport, sharingModels } from '../sharedInference.ts'
+import { guardStreams } from './idleGuardFetch.ts'
 import { createModelFetch } from './modelFetch.ts'
 import { withOpenAIStreaming } from './openaiStreamFetch.ts'
 
@@ -22,8 +23,9 @@ export const openai = createOpenAI({
     keychain,
     OPENAI_SECRET,
     MISSING_OPENAI_KEY,
-    // A plain request goes out streamed (`openaiStreamFetch.ts`), so its connection is never quiet for long.
-    withOpenAITokenCount(withOpenAIStreaming(createModelFetch())),
+    // A plain request goes out streamed (`openaiStreamFetch.ts`), so its connection is never quiet for long,
+    // and the guard can tell a lost one.
+    withOpenAITokenCount(withOpenAIStreaming(guardStreams(createModelFetch(), 'openai-provider'))),
   ),
 })
 

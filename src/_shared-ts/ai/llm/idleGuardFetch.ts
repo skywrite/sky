@@ -13,6 +13,8 @@
  * silent for many minutes while the full response is generated server-side.
  */
 
+import { logAIError } from '#shared/ai/errorLog.ts'
+
 export interface IdleEvent {
   /** Where the silence happened: awaiting the response, or mid-body. */
   phase: 'response' | 'body'
@@ -32,8 +34,29 @@ export interface IdleGuardOptions {
   onIdle?: (event: IdleEvent) => void
 }
 
-/** Streaming requests declare themselves in their JSON body. */
-const STREAM_BODY_MARKER = '"stream":true'
+/** Nobody answered, several times over. A later attempt can work, but this one has already waited for minutes. */
+export class NoAnswerError extends Error {}
+
+/** Streaming requests declare themselves in their JSON body, and Gemini's in their address. */
+const streams = (input: RequestInfo | URL, body: string) =>
+  body.includes('"stream":true') ||
+  (input instanceof Request ? input.url : String(input)).includes(':streamGenerateContent')
+
+/** The guard around a provider's requests. Every stall it finds lands in the AI error log. */
+export function guardStreams(base: typeof fetch, source: string, idleMs = 90_000): typeof fetch {
+  return withStreamIdleGuard(base, {
+    idleMs,
+    onIdle: ({ phase, attempt, retrying }) =>
+      void logAIError({
+        source,
+        stage: 'stream-idle',
+        message:
+          phase === 'response'
+            ? `no response for ${Math.round(idleMs / 1000)}s (attempt ${attempt}) — ${retrying ? 'retrying' : 'giving up'}`
+            : `stream went silent for ${Math.round(idleMs / 1000)}s mid-response — aborted`,
+      }),
+  })
+}
 
 export function withStreamIdleGuard(base: typeof fetch, options: IdleGuardOptions): typeof fetch {
   const { idleMs, attempts = 3, onIdle } = options
@@ -42,7 +65,7 @@ export function withStreamIdleGuard(base: typeof fetch, options: IdleGuardOption
   const guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     // Only guard streaming requests with a re-sendable (string) body.
     const body = init?.body
-    if (typeof body !== 'string' || !body.includes(STREAM_BODY_MARKER)) return base(input, init)
+    if (typeof body !== 'string' || !streams(input, body)) return base(input, init)
 
     const outer = init?.signal ?? undefined
     for (let attempt = 1; ; attempt++) {
@@ -87,9 +110,13 @@ export function withStreamIdleGuard(base: typeof fetch, options: IdleGuardOption
               outer?.removeEventListener('abort', onOuterAbort)
               if (idle && !outer?.aborted) {
                 onIdle?.({ phase: 'body', attempt, retrying: false, idleMs })
+                // The code of a connection that timed out, so the SDK marks the error as one worth another try.
                 controller.error(
-                  new Error(
-                    `AI stream went silent for ${Math.round(idleMs / 1000)}s mid-response — connection aborted`,
+                  Object.assign(
+                    new Error(
+                      `AI stream went silent for ${Math.round(idleMs / 1000)}s mid-response — connection aborted`,
+                    ),
+                    { code: 'ETIMEDOUT' },
                   ),
                 )
               } else {
@@ -115,7 +142,7 @@ export function withStreamIdleGuard(base: typeof fetch, options: IdleGuardOption
         const retrying = attempt < maxAttempts
         onIdle?.({ phase: 'response', attempt, retrying, idleMs })
         if (!retrying) {
-          throw new Error(
+          throw new NoAnswerError(
             `No response from the AI provider after ${maxAttempts} attempt(s), each idle for ${Math.round(idleMs / 1000)}s — gave up`,
           )
         }

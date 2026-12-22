@@ -5,6 +5,7 @@ import { withGeminiTokenCount } from '#shared/ai/inputTokenLimit.ts'
 import { loggedRefreshes, withGeminiKeepWarm } from '#shared/ai/keepWarm.ts'
 import { keychainAuthFetch, readKey } from '#shared/ai/keychainAuthFetch.ts'
 import { withGeminiStreaming } from './geminiStreamFetch.ts'
+import { guardStreams } from './idleGuardFetch.ts'
 import { createModelFetch } from './modelFetch.ts'
 
 /**
@@ -32,6 +33,9 @@ export const MISSING_GEMINI_KEY =
   'No Gemini API key. Add one under Settings › Connections › Gemini, or run ' +
   `\`sky secrets:set ${GEMINI_SECRET.category} ${GEMINI_SECRET.name}\`.`
 
+/** Gemini sends a tool call whole, so a stream is quiet for as long as the model writes a large one. */
+const STREAM_IDLE_MS = 5 * 60_000
+
 export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?: typeof fetch }): GoogleProvider {
   return createGoogle({
     name: 'gemini',
@@ -47,7 +51,12 @@ export function createGeminiProvider(options: { secrets: SecretsProvider; fetch?
       // Streaming is innermost: the count and the kept request see what the caller sent, and a refresh
       // goes out the way the request it refreshes did.
       withGeminiTokenCount(
-        withGeminiKeepWarm(withGeminiStreaming(createModelFetch({ fetch: options.fetch })), loggedRefreshes('gemini')),
+        withGeminiKeepWarm(
+          withGeminiStreaming(
+            guardStreams(createModelFetch({ fetch: options.fetch }), 'gemini-provider', STREAM_IDLE_MS),
+          ),
+          loggedRefreshes('gemini'),
+        ),
       ),
     ),
   })

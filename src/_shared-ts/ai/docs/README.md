@@ -175,7 +175,10 @@ Late completion of a cancelled read cannot start that caller's request.
 All seven language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
 generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
-Anthropic disables Bun's timer and keeps its own SSE stall guard and retry policy because Claude sends heartbeat pings.
+Claude, OpenAI and Gemini also share a guard (`llm/idleGuardFetch.ts`) that gives up on a stream gone silent, since a
+connection that vanished while the Mac slept can take 11 minutes to report anything.
+Claude and OpenAI send something every few seconds, so 90 seconds is enough for them.
+Gemini gets five minutes, because it sends a tool call whole and is silent while it writes a large one.
 
 A network that drops a quiet connection cuts a long request at the same minute on every retry, so no request to
 Claude, OpenAI or Gemini waits in silence.
