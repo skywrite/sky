@@ -4,7 +4,7 @@
  * the page's life, so what the notebook learns reaches the panel.
  */
 
-export type EntityType = 'person' | 'org' | 'project' | 'place' | 'library' | 'day'
+export type EntityType = 'person' | 'org' | 'group' | 'project' | 'place' | 'library' | 'day'
 
 export interface Completion {
   value: string

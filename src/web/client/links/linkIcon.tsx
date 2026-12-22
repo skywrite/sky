@@ -11,6 +11,12 @@ const ICONS: Record<LinkIconKind, ReactNode> = {
       <path d="M5 21v-2a7 7 0 0 1 14 0v2" />
     </>
   ),
+  group: (
+    <>
+      <circle cx="12" cy="8" r="3" />
+      <path d="M6 20v-1a6 6 0 0 1 12 0v1M6 5a3 3 0 0 0 0 6m-1 2a5 5 0 0 0-3 5m16-13a3 3 0 0 1 0 6m1 2a5 5 0 0 1 3 5" />
+    </>
+  ),
   org: (
     <>
       <rect x="5" y="3" width="14" height="18" rx="1" />

@@ -74,6 +74,7 @@ export const ENTITY_KINDS: Partial<Record<RowKind, 'people' | 'tags' | 'rel' | '
 export function kindOf(key: string, shape: 'scalar' | 'seq' | 'map' | 'missing'): RowKind {
   const named = KINDS[key]
   if (shape === 'map') return 'map'
+  if (key === 'groups' && shape === 'missing') return 'list'
   if (named) return named
   if (shape === 'seq') return 'list'
   return 'text'
@@ -82,7 +83,8 @@ export function kindOf(key: string, shape: 'scalar' | 'seq' | 'map' | 'missing')
 /** The keys a document in a directory usually has, in the order the panel suggests them. */
 const SUGGESTED: Record<string, string[]> = {
   time: ['when', 'who', 'from', 'to', 'cc', 'medium', 'where', 'tags', 'rel', 'attachments', 'summary', 'context'],
-  people: ['name', 'alt', 'org', 'title', 'email', 'phone', 'location', 'met', 'sites', 'tags', 'rel'],
+  people: ['name', 'alt', 'org', 'groups', 'title', 'email', 'phone', 'location', 'met', 'sites', 'tags', 'rel'],
+  groups: ['name', 'org', 'tags', 'rel'],
   orgs: ['name', 'sector', 'subcategory', 'site', 'tags', 'rel', 'summary'],
   projects: ['name', 'status', 'who', 'tags', 'rel', 'summary', 'context'],
   places: ['name', 'address', 'site', 'phone', 'firstVisited', 'type', 'tags'],
@@ -100,6 +102,7 @@ export const TYPE_MARKS: Record<string, string> = {
   person: '◉',
   project: '◆',
   org: '▣',
+  group: '◉',
   place: '⌂',
   library: '▤',
   day: '▦',

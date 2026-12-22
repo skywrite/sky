@@ -8,11 +8,12 @@ export type LinkKind =
   | 'day'
   | 'person'
   | 'org'
+  | 'group'
   | 'project'
   | 'place'
   | 'library'
 
-export const PRIMARY_LINK_KINDS: readonly LinkKind[] = ['person', 'org', 'project']
+export const PRIMARY_LINK_KINDS: readonly LinkKind[] = ['person', 'org', 'group', 'project']
 
 /** A notebook reference, with enough context to choose the right record. */
 export interface LinkItem {
@@ -27,7 +28,7 @@ export interface LinkItem {
   date?: string
   people?: string
   summary?: string
-  /** Distinct indexed records linking to this person, org, or project. */
+  /** Distinct indexed records linking to this person, group, org, or project. */
   linkCount?: number
   /** The notebook's interaction score for a person or org: what Sky ranks people by everywhere. */
   interactionScore?: number

@@ -7,6 +7,7 @@ type LinkType = { value: LinkKind; label: string }
 const PRIMARY_TYPES: LinkType[] = [
   { value: 'person', label: 'People' },
   { value: 'org', label: 'Orgs' },
+  { value: 'group', label: 'Groups' },
   { value: 'project', label: 'Projects' },
   { value: 'place', label: 'Places' },
 ]

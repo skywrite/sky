@@ -27,8 +27,11 @@ import { describePlace } from '#lib/places/describe.ts'
 import { countryPlace, ensurePlaceRef } from '#lib/places/geography.ts'
 import { matchLocation } from '#lib/places/locations.ts'
 import { detectSocialNetwork, SOCIAL_NETWORK_LABEL, socialProfileUrl, type SocialNetwork } from '#lib/social/types.ts'
+import slugify from '#lib/string/slugify.ts'
+import { groupDirectory } from '#shared/models/Group/mod.ts'
+import { groupKey, groupNames } from '#shared/models/Group/names.ts'
 import { parseAttachments, type Attachment } from '#shared/models/Markdown/Document/attachment.ts'
-import type Document from '#shared/models/Markdown/Document/mod.ts'
+import Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import addDatedNote from '#shared/models/Markdown/util/addDatedNote.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
@@ -51,6 +54,7 @@ import {
   companyLink,
   organizationMatches,
   ProfileError,
+  type GroupDetail,
   type OrganizationChoice,
   type PeopleIndex,
   type PeopleOptions,
@@ -146,6 +150,7 @@ function fields(type: ProfileType, doc: Document): ProfileFields {
     phoneBusiness: strings(phone.business),
     sites: unique([...strings(yaml.sites), ...strings(yaml.site), ...strings(yaml.linkedin)]),
     met: typeof yaml.met === 'number' ? String(yaml.met) : string(yaml.met),
+    ...(person ? { groups: person.groups } : {}),
     current: choices(current),
     past: choices(person?.orgs.past ?? []),
     kind: org?.kind ?? 'unknown',
@@ -272,8 +277,13 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       score: 0,
     })
     const orgs = orgRecords.map(routed)
+    const directory = groupDirectory(store)
+    const groups = [...directory.values()]
+      .map(({ name, org, members }) => ({ name, org, memberCount: members.filter(({ path }) => allowed(path)).length }))
+      .sort((a, b) => a.name.localeCompare(b.name))
     const people = personRecords.map((person) => ({
       ...routed(person),
+      groups: person.groups?.map((name) => directory.get(groupKey(name))?.name ?? name),
       current: resolveChoices(person.current, orgs),
       past: resolveChoices(person.past, orgs),
     }))
@@ -286,6 +296,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     return {
       people,
       orgs,
+      groups,
       linkedInAvailable,
       socialNetworks,
       cardScanAvailable: true,
@@ -513,6 +524,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       phone: { personal: input.phonePersonal, business: input.phoneBusiness },
       sites: input.sites,
       tags: input.tags,
+      groups: groupNames(input.groups),
       notes: input.notes,
     }
     // Filed under the year they met; `Never` files under the year they were added
@@ -613,6 +625,90 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     },
   })
   lookups.start()
+
+  function findGroup(name: string) {
+    const group = groupDirectory(store).get(groupKey(name))
+    if (!group) throw new ProfileError(`The group “${name}” could not be found. Check the Groups list.`, 404)
+    return group
+  }
+
+  async function groupDetail(name: string): Promise<GroupDetail> {
+    const all = await index()
+    const group = findGroup(name)
+    const ids = new Set(group.members.map(({ path }) => relative(path)))
+    const members = all.people.filter((person) => ids.has(person.id)).sort((a, b) => a.name.localeCompare(b.name))
+    const file = group.file && allowed(group.file.path) ? group.file : undefined
+    return {
+      name: group.name,
+      org: group.org,
+      conflict: group.conflict,
+      id: file && relative(file.path),
+      html: file ? renderProfileNotes(file.doc.markdown) : '',
+      memberCount: members.length,
+      members,
+    }
+  }
+
+  async function createGroup(input: { name: string; org?: string; notes?: string }) {
+    return withProcessLock(lock, async () => {
+      const [name] = groupNames(input.name)
+      if (!name) throw new ProfileError('Enter a group name.')
+      const dir = store.groupsDir
+      if (!dir) throw new ProfileError('The groups folder is unavailable. Reload Sky and try again.', 503)
+      const existing = groupDirectory(store).get(groupKey(name))
+      if (existing)
+        throw new ProfileError(`“${existing.name}” already exists. Open it from Groups or choose another name.`, 409)
+      const date = today()
+      // Profiles and links identify groups by name. Keep the dates in frontmatter.
+      const stem = slugify(name, { preserveCase: true }).slice(0, 100) || 'Group'
+      const doc = new Document(
+        { name, ...(input.org ? { org: input.org } : {}), created: date, updated: date },
+        input.notes ?? '',
+      )
+      await createFile(dir, stem, doc.toMarkdown())
+      return { name }
+    })
+  }
+
+  type Snapshot = Awaited<ReturnType<typeof snapshot>>
+  function writeMemberships(current: Snapshot, names: string[]) {
+    const raw = current.doc.yaml.groups
+    if (
+      raw != null &&
+      typeof raw !== 'string' &&
+      !(Array.isArray(raw) && raw.every((value) => typeof value === 'string'))
+    )
+      throw new ProfileError(
+        'This profile has an invalid groups field. Fix its list of names before changing membership.',
+        409,
+      )
+    if (names.length) current.yaml.set('groups', names)
+    else current.yaml.delete('groups')
+  }
+
+  async function setMembership(name: string, id: string, member: boolean) {
+    return withProcessLock(lock, async () => {
+      const group = findGroup(name)
+      const current = await snapshot('person', id)
+      const names = groupNames(current.doc.yaml.groups)
+      const others = names.filter((value) => groupKey(value) !== groupKey(group.name))
+      const alreadyMember = others.length < names.length
+      if (member !== alreadyMember) {
+        writeMemberships(current, member ? [...names, group.name] : others)
+        current.yaml.set('updated', today())
+        await publishProfile(current)
+      }
+      return { name: group.name, exists: groupDirectory(store).has(groupKey(group.name)) }
+    })
+  }
+
+  async function publishProfile(current: Snapshot) {
+    const contents = `---\n${current.yaml.toString()}---${current.gap}${current.body}`
+    if (hash(await readFile(current.file, 'utf8')) !== current.revision)
+      throw new ProfileError('This profile changed while saving. Reload it before trying again.', 409)
+    await atomicWrite(current.file, contents)
+    store.set(current.file, contents)
+  }
 
   async function save(input: SaveProfile): Promise<ProfileDetail> {
     const saved = await withProcessLock(lock, async () => {
@@ -749,6 +845,10 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       }
       for (const key of ['title', 'location', 'sector'] as const) if (next[key] !== previous[key]) set(key, next[key])
       if (input.met !== previous.met) set('met', input.met ? metValue(input.met) : undefined)
+      if (input.type === 'person' && input.groups !== undefined) {
+        const names = groupNames(input.groups)
+        if (!same(names.map(groupKey), (previous.groups ?? []).map(groupKey))) writeMemberships(current, names)
+      }
       if (input.type === 'person' && input.tags !== undefined) {
         const tags = TagSet.fromArray(input.tags)
         if (!same([...tags], [...current.doc.tags])) set('tags', tags.toString())
@@ -817,12 +917,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         set('tags', org.yaml.tags)
       }
       set('updated', date)
-      const contents = `---\n${yaml.toString()}---${current.gap}${current.body}`
-      // Recheck the file in case it changed during the save.
-      if (hash(await readFile(current.file, 'utf8')) !== current.revision)
-        throw new ProfileError('This profile changed while saving. Reload it before trying again.', 409)
-      await atomicWrite(current.file, contents)
-      store.set(current.file, contents)
+      await publishProfile(current)
       return finish(input.id!)
     })
     if (saved.organizationLookups?.some((job) => !job.error)) lookups.start()
@@ -844,6 +939,9 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
   }
   return {
     index,
+    groupDetail,
+    createGroup,
+    setMembership,
     detail,
     resolveRoute,
     save,

@@ -21,7 +21,7 @@ import {
   type SocialImportHost,
 } from '#lib/social/types.ts'
 import { hold } from '../../activity.ts'
-import { SaveProfileSchema } from './schema.ts'
+import { CreateGroupSchema, MembershipSchema, SaveProfileSchema } from './schema.ts'
 import type { createPeopleStore } from './store.ts'
 import { ProfileError, type PeopleOptions } from './types.ts'
 
@@ -91,6 +91,15 @@ export function createPeopleRoutes(
   )
   app.get('/', async (c) => c.json(await profiles!.index()))
   const type = z.enum(['person', 'org'])
+  app.get('/group', async (c) => c.json(await profiles!.groupDetail(c.req.query('name') ?? '')))
+  app.post('/group', async (c) => {
+    const input = CreateGroupSchema.parse(await c.req.json())
+    return c.json(await profiles!.createGroup(input))
+  })
+  app.post('/membership', async (c) => {
+    const { name, id, member } = MembershipSchema.parse(await c.req.json())
+    return c.json(await profiles!.setMembership(name, id, member))
+  })
   app.get('/profile', async (c) => {
     const kind = type.parse(c.req.query('type'))
     const slug = c.req.query('slug')

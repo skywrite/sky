@@ -73,6 +73,20 @@
   gap: 14px;
   margin-bottom: 26px;
 }
+.sky-group-members {
+  margin: 36px 0;
+}
+.sky-group-member {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-group-member .sky-people-row {
+  flex: 1;
+  min-width: 0;
+  border-top: none;
+}
 .sky-people-list-label {
   display: flex;
   justify-content: space-between;
@@ -119,6 +133,7 @@
   flex: 1;
 }
 .sky-people-row-text strong {
+  overflow-wrap: anywhere;
   display: block;
   color: var(--sky-text);
   font-size: 19px;
@@ -1181,8 +1196,12 @@
   .sky-people-heading p {
     font-size: 16px;
   }
+  .sky-people-tabs span {
+    display: none;
+  }
   .sky-people-tabs {
-    gap: 26px;
+    flex-wrap: wrap;
+    gap: 6px 18px;
     margin-top: 25px;
   }
   .sky-people-row {

@@ -7,6 +7,8 @@
 import * as path from 'node:path'
 import { describePlace } from '#lib/places/describe.ts'
 import { matchScore, normalizeMatchText as plain } from '#lib/string/matchScore.ts'
+import { groupDirectory } from '#shared/models/Group/mod.ts'
+import { groupNames } from '#shared/models/Group/names.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import openProjectNames from '#shared/nbfs/openProjectNames.ts'
@@ -16,7 +18,7 @@ import { toNotebookRelativePath } from '../markdown-preview/request.ts'
 
 export { matchScore } from '#lib/string/matchScore.ts'
 
-export type EntityType = 'person' | 'org' | 'project' | 'place' | 'library' | 'day'
+export type EntityType = 'person' | 'org' | 'group' | 'project' | 'place' | 'library' | 'day'
 export type CompletionKind = 'people' | 'orgs' | 'projects' | 'places' | 'library' | 'rel' | 'tags' | 'values' | 'keys'
 
 export const COMPLETION_KINDS: ReadonlySet<string> = new Set([
@@ -120,7 +122,15 @@ export interface Vocabulary {
   values: Map<string, Map<string, number>>
 }
 
-const ENTITY_ORDER: Record<EntityType, number> = { person: 0, project: 1, org: 2, place: 3, library: 4, day: 5 }
+const ENTITY_ORDER: Record<EntityType, number> = {
+  person: 0,
+  project: 1,
+  org: 2,
+  group: 3,
+  place: 4,
+  library: 5,
+  day: 6,
+}
 const DEFAULT_LIMIT = 20
 
 function asString(value: unknown): string | undefined {
@@ -190,7 +200,7 @@ export function documentsOf(store: MarkdownStore, base: string): Array<{ path: s
     for (const { path, doc } of profilesOf(s)) add(path, doc)
   }
   for (const entry of store.places.getEntries()) add(entry.path, entry.value)
-  for (const s of [store.library, store.time, store.ai]) {
+  for (const s of [store.groups, store.library, store.time, store.ai]) {
     for (const absolute of s.paths) add(absolute, s.findByPath(absolute))
   }
   return out
@@ -250,6 +260,17 @@ export function buildVocabulary(store: MarkdownStore, base: string): Vocabulary 
   }
   for (const profile of profilesOf(store.people)) entities.push(named('person', profile))
   for (const profile of profilesOf(store.orgs)) entities.push(named('org', profile))
+  for (const group of groupDirectory(store).values()) {
+    if (!group.file) continue
+    entities.push({
+      type: 'group',
+      value: `groups/${group.name}`,
+      label: group.name,
+      aliases: [],
+      path: toNotebookRelativePath(base, group.file.path),
+      hint: group.org,
+    })
+  }
   for (const { placePath, path: absolute, value: doc } of store.places.getEntries()) {
     // A colliding ref cannot be selected safely until the records are repaired.
     if (store.places.findByPlacePath(placePath)?.path !== absolute) continue
@@ -372,7 +393,7 @@ const KINDS_TO_TYPES: Partial<Record<CompletionKind, EntityType[]>> = {
   projects: ['project'],
   places: ['place'],
   library: ['library'],
-  rel: ['person', 'project', 'org', 'place', 'library', 'day'],
+  rel: ['person', 'project', 'org', 'group', 'place', 'library', 'day'],
 }
 
 /**
@@ -442,6 +463,7 @@ function typeOfResolved(type: string, path: string): EntityType | null {
   switch (type) {
     case 'person':
     case 'org':
+    case 'group':
     case 'project':
     case 'place':
       return type
@@ -587,8 +609,11 @@ export interface Backlink {
 const LINK_KEYS = ['rel', 'who', 'from', 'to', 'cc', 'org', 'where', 'location', 'parent'] as const
 
 /** The names a document points at, by the key that carries them. */
-function namesOf(doc: Document): Array<{ via: string; name: string }> {
+function namesOf(doc: Document, dir: string): Array<{ via: string; name: string }> {
   const out: Array<{ via: string; name: string }> = []
+  if (dir === 'people' || dir === 'people-old') {
+    for (const name of groupNames(doc.yaml.groups)) out.push({ via: 'groups', name: `groups/${name}` })
+  }
   for (const key of LINK_KEYS) {
     const raw = doc.yaml[key]
     if (key === 'rel' && (Array.isArray(raw) || (typeof raw === 'string' && raw.includes(';')))) {
@@ -616,6 +641,8 @@ function typeOfDir(dir: string): EntityType {
       return 'person'
     case 'orgs':
       return 'org'
+    case 'groups':
+      return 'group'
     case 'projects':
       return 'project'
     case 'places':
@@ -642,7 +669,7 @@ export function backlinkIndex(store: MarkdownStore, base: string): Map<string, B
   const resolvedNames = new Map<string, string | null>()
   for (const { path, dir, doc } of documentsOf(store, base)) {
     const seen = new Set<string>()
-    for (const { via, name } of namesOf(doc)) {
+    for (const { via, name } of namesOf(doc, dir)) {
       let target = resolvedNames.get(name)
       if (target === undefined) {
         const ref = store.resolve(name)

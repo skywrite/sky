@@ -131,6 +131,7 @@ function DirectProfileEditor({
             }}
           >
             <ProfileFormFields
+              groups={index.groups.map((group) => group.name)}
               type={type}
               profile={profile}
               organizations={organizations}

@@ -1077,6 +1077,7 @@ export function AddPersonWizard({
                 )}
 
                 <ProfileFormFields
+                  groups={index.groups.map((group) => group.name)}
                   type="person"
                   organizations={organizations}
                   draft={draft}

@@ -974,6 +974,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       : c.html(renderAppHtml('sky · Places')),
   )
 
+  app.get('/groups', (c) => c.html(renderAppHtml('sky · Groups')))
+  app.get('/groups/*', (c) => c.html(renderAppHtml('sky · Groups')))
+
   for (const root of ['/people', '/orgs']) {
     const title = root === '/people' ? 'sky · People' : 'sky · Organizations'
     app.get(root, (c) => c.html(renderAppHtml(title)))

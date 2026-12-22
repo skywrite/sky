@@ -1,4 +1,4 @@
-import { Button, Checkbox, Select, TagsInput, Textarea, TextInput } from '@mantine/core'
+import { Button, Checkbox, MultiSelect, Select, TagsInput, Textarea, TextInput } from '@mantine/core'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   profileHref,
@@ -25,6 +25,7 @@ export function ProfileFormFields({
   type,
   profile,
   organizations,
+  groups,
   draft,
   notes,
   more,
@@ -43,6 +44,7 @@ export function ProfileFormFields({
   type: ProfileType
   profile?: ProfileDetail
   organizations: OrganizationEditor
+  groups: string[]
   draft: ProfileFields
   notes: string
   more: boolean
@@ -207,6 +209,16 @@ export function ProfileFormFields({
             {showPersonal && personal}
             {reviewing?.website && websites}
           </div>
+          {groups.length > 0 && (
+            <MultiSelect
+              label="Groups"
+              placeholder={draft.groups?.length ? undefined : 'Choose groups'}
+              searchable
+              data={groups}
+              value={draft.groups ?? []}
+              onChange={(names) => onFieldChange('groups', names)}
+            />
+          )}
           <PersonTags value={draft.tags ?? []} onChange={(value) => onFieldChange('tags', value)} />
         </>
       ) : (

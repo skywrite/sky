@@ -34,10 +34,23 @@ const met = text.refine((value) => {
   return false
 }, 'Use YYYY, YYYY-MM, YYYY-MM-DD, or Never for when you met.')
 
+export const CreateGroupSchema = z.object({
+  name: text.min(1, 'Enter a group name.'),
+  org: text.optional(),
+  notes: z.string().trim().max(80_000).optional(),
+})
+
+export const MembershipSchema = z.object({
+  name: text.min(1),
+  id: z.string().min(1).max(2048),
+  member: z.boolean(),
+})
+
 export const SaveProfileSchema = z.object({
   type: z.enum(['person', 'org']),
   name: text.min(1),
   aliases: texts,
+  groups: z.array(text.min(1)).optional(),
   title: text,
   location: text,
   emailPersonal: z.array(z.string().trim().email('Check the personal email addresses and try again.')).max(30),

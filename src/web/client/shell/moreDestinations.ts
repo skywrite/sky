@@ -14,6 +14,7 @@ const records: MoreLink[] = [
   { href: '/collections', label: 'Collections', icon: 'collections' },
   { href: '/people', label: 'People', icon: 'people' },
   { href: '/orgs', label: 'Organizations', icon: 'orgs' },
+  { href: '/groups', label: 'Groups', icon: 'groups' },
   { href: '/places', label: 'Places', icon: 'places' },
 ]
 

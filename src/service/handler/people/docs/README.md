@@ -3,10 +3,9 @@ created: 2026-09-23
 updated: 2026-12-17
 ---
 
-# People & Orgs
+# People, Organizations and Groups
 
-More has separate People and Organizations entries at `/people` and `/orgs`.
-Both lists also link to each other through their tabs.
+More and the directory tabs link to People, Organizations and Groups at `/people`, `/orgs` and `/groups`.
 Profiles use flat name slugs, such as `/people/jane-doe` and `/orgs/atlas`.
 Notebook-relative filenames remain the edit/source identifiers, including `.md`;
 old profile URLs redirect to the clean route. Local URL reservations under
@@ -28,6 +27,20 @@ name, not as an alternate name, and not apart from case, spacing or punctuation
 organization is created, renamed or given an alternate name, and `org:new` refuses
 it too, with no override. If an imported company URL has no match, a unique name or
 alias links the person to the existing organization.
+
+A person’s `groups` list holds their current memberships by group name.
+Group files in `groups/` carry a unique `name`, an optional `org` and Markdown notes.
+The group page updates only the selected person when someone joins or leaves.
+A group file keeps a group discoverable even with no members. A name on a person also works without a group file.
+A name matches across case and spacing differences.
+Keep names unique across organizations and update the people and links together when renaming a group by hand.
+
+The directory indexes people by path so namesakes count separately and people without recent interactions still appear.
+A profile can bring group notes into chat context without loading other profiles.
+Chat can retrieve the current roster on demand with `group_lookup`.
+A `groups/Atlas Leads` reference in `rel` links a document to that group explicitly (`aboutGroup`).
+`involvesGroup` finds records naming a current member or an unambiguous alias.
+A match alone says nothing about the membership at the time of the record.
 
 Search results rank by the existing service person/organization scores, with
 alphabetical ties. Without a search, the selected alphabetical or recent ordering

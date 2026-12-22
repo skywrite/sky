@@ -1,6 +1,6 @@
 ---
 created: 2026-09-06
-updated: 2026-11-30
+updated: 2026-12-16
 ---
 
 # Links between notebook records
@@ -25,7 +25,7 @@ Record previews follow the
 
 `GET /docs/_api/links` searches the existing markdown index by title,
 aliases, summary, people, tags, date and path. Direct name or alias matches
-on people, orgs and projects lead. Within these, exact matches precede
+on people, groups, orgs and projects lead. Within these, exact matches precede
 prefixes, word prefixes and substrings. Equally good matches follow the
 notebook's interaction score, as global search, front matter completions
 and meeting invites do, then the latest direct contact. Projects have no
@@ -43,12 +43,12 @@ Type checkboxes combine inclusively; repeated `kind` parameters (or a
 comma-separated value) select any of those types. All types clears that
 selection, as does unchecking the last type. Search, date and self-exclusion
 still apply before pagination; each page has forty records. Date filtering
-appears for time records and clears when a person, org or project joins the
+appears for time records and clears when a person, group, org or project joins the
 selection. Pending link choices survive filtering and pagination.
 
-Empty search suggests up to six people, orgs and projects before recent
+Empty search suggests up to six people, groups, orgs and projects before recent
 records, taking the best of each type in turn: people and orgs by
-interaction score, projects by link frequency. A score and a link count
+interaction score, groups and projects by link frequency. A score and a link count
 share no scale, so neither type crowds out the others. The owner named in
 About me is never suggested; a search still finds them. A selection
 containing only those entity types suggests every scored or linked entity

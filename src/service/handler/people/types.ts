@@ -29,6 +29,8 @@ export interface ProfileFields {
   emailBusiness: string[]
   /** Only loaded with the full profile. Omit on save to leave existing tags untouched. */
   tags?: string[]
+  /** Omit on save to preserve memberships. */
+  groups?: string[]
   phonePersonal: string[]
   phoneBusiness: string[]
   sites: string[]
@@ -115,7 +117,27 @@ export interface ReferenceResult {
   skipped: Array<{ id: string; label: string; reason: string }>
 }
 
+export interface GroupSummary {
+  name: string
+  org?: string
+  memberCount: number
+}
+
+export interface GroupDetail extends GroupSummary {
+  id?: string
+  html: string
+  conflict?: boolean
+  members: ProfileSummary[]
+}
+
+export function groupHref(name: string): string {
+  // A literal dot segment in a URL would navigate out of the group.
+  const slug = name === '.' || name === '..' || name.startsWith('~') ? '~' + name : name
+  return `/groups/${encodeURIComponent(slug)}`
+}
+
 export interface PeopleIndex {
+  groups: GroupSummary[]
   people: ProfileSummary[]
   orgs: ProfileSummary[]
   linkedInAvailable: boolean

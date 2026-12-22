@@ -50,6 +50,93 @@ async function withPeopleServer(
 }
 
 test(
+  { name: 'Groups: add a person, follow both links, edit membership and revisit the group', timeout: 60_000 },
+  async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-groups-browser-'))
+    try {
+      const peopleDir = path.join(root, 'people')
+      const orgsDir = path.join(root, 'orgs')
+      const groupsDir = path.join(root, 'groups')
+      await Promise.all([mkdir(peopleDir), mkdir(orgsDir)])
+      await writeFile(path.join(peopleDir, 'Jane-Doe.md'), '---\nname: Jane Doe\ntitle: Designer\n---\n')
+      await writeFile(path.join(peopleDir, 'Jamie-Example.md'), '---\nname: Jamie Example\ntitle: Engineer\n---\n')
+      const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir], groupsDir })
+      const app = createTestHttpApp([peopleDir, orgsDir, groupsDir], {
+        markdownStore: store,
+        people: { peopleDir, orgsDir, stateDir: path.join(root, '.state') },
+      })
+      await withPeopleServer(t, app, { width: 1280, height: 900 }, async ({ base, page, capture, errors }) => {
+        page.setDefaultTimeout(6000)
+        const main = page.locator('.sky-people-main')
+        const dialog = page.getByRole('dialog')
+        const title = async (value: string) =>
+          page.waitForFunction((value) => document.title === value, 'sky · ' + value)
+        await page.goto(base + '/people')
+        await main.getByRole('link', { name: /Groups 0/ }).click()
+        await title('Groups')
+        await main.getByRole('heading', { name: 'No groups yet' }).waitFor()
+        await main.getByRole('button', { name: /Create group/ }).click()
+        await dialog.getByLabel('Group name').fill('Atlas Leads')
+        await dialog.getByLabel('Notes (optional)').fill('Product and design leads.')
+        await dialog.getByRole('button', { name: 'Create group' }).click()
+        await title('Atlas Leads')
+        await main.getByText('No members yet').waitFor()
+        await main.getByRole('button', { name: /Add person/ }).click()
+        await dialog.getByPlaceholder('Search people').fill('Jane')
+        await page.getByRole('option', { name: /Jane Doe/ }).click()
+        await dialog.getByRole('button', { name: 'Add to group' }).click()
+        const jane = main.getByRole('link', { name: /Jane Doe/ })
+        await jane.waitFor()
+        await capture('groups-roster')
+        await jane.click()
+        await title('Jane Doe')
+        const group = main.getByRole('link', { name: 'Atlas Leads', exact: true })
+        await group.waitFor()
+        await page.goBack()
+        await title('Atlas Leads')
+        await page.goForward()
+        await title('Jane Doe')
+        await group.click()
+        await title('Atlas Leads')
+        await page.reload()
+        await title('Atlas Leads')
+        await jane.waitFor()
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await waitForSettle(page)
+        await main.getByRole('button', { name: /Remove Jane/ }).click()
+        await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+        await main.getByText('No members yet').waitFor()
+        await main.getByRole('link', { name: /Groups/ }).click()
+        await title('Groups')
+        await main.getByText('0 members').waitFor()
+        await main.getByRole('link', { name: /People 2/ }).click()
+        await jane.click()
+        await title('Jane Doe')
+        await main.getByRole('button', { name: 'Edit', exact: true }).click()
+        await dialog.getByPlaceholder('Choose groups').click()
+        await page.getByRole('option', { name: 'Atlas Leads' }).click()
+        await dialog.getByRole('button', { name: 'Save changes' }).click()
+        await group.click()
+        await jane.waitFor()
+        await page.setViewportSize({ width: 375, height: 780 })
+        await main.getByRole('link', { name: /Groups/ }).click()
+        await title('Groups')
+        await main.getByText('1 member', { exact: true }).waitFor()
+        await capture('groups-mobile')
+        assert({
+          given: 'a group revisited after both an edit and a direct load',
+          should: 'keep membership current and the narrow list within the viewport',
+          actual: [await main.evaluate((el) => el.scrollWidth <= el.clientWidth), errors],
+          expected: [true, []],
+        })
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
   {
     name: 'People & Orgs: create, import review, edit, source notes, real routes, mobile and selection preservation',
     timeout: 90_000,

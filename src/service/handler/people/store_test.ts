@@ -9,6 +9,7 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
+import { linkCatalog } from '../links/catalog.ts'
 import { createPeopleStore } from './store.ts'
 import { blankProfile, profileHref, type PeopleOptions, type ProfileDetail } from './types.ts'
 
@@ -25,9 +26,15 @@ async function fixture(beforeDraft?: (request: OrganizationRequest) => Promise<v
   const peopleDir = path.join(root, 'people')
   const orgsDir = path.join(root, 'orgs')
   const timeDir = path.join(root, 'time')
-  const dirs = [peopleDir, orgsDir, timeDir]
+  const groupsDir = path.join(root, 'groups')
+  const dirs = [peopleDir, orgsDir, timeDir, groupsDir]
   await Promise.all(dirs.map((dir) => mkdir(dir)))
-  const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir], timeDirs: [timeDir] })
+  const store = await MarkdownStore.build({
+    peopleDirs: [peopleDir],
+    orgDirs: [orgsDir],
+    timeDirs: [timeDir],
+    groupsDir,
+  })
   const drafted: OrganizationRequest[] = []
   const options: PeopleOptions = {
     peopleDir,
@@ -66,6 +73,89 @@ async function fixture(beforeDraft?: (request: OrganizationRequest) => Promise<v
     close: () => rm(root, { recursive: true, force: true }),
   }
 }
+
+test('Groups keep the only membership list on each person and publish changes immediately', async () => {
+  const f = await fixture()
+  try {
+    await f.seed(
+      'people/Jane.md',
+      '---\nname: Jane Doe\ncustom: keep # comment\ngroups: [Board, board]\n---\n\nKeep this note.\n',
+    )
+    await f.seed('people/Another.md', '---\nname: Jane Doe\n---\n')
+    const post = (route: string, body: unknown) =>
+      f.app.request(`/people/_api/${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const created = await post('group', { name: 'Atlas Leads', org: 'Atlas', notes: 'Product **strategy**.' })
+    const duplicate = await post('group', { name: 'atlas  leads' })
+    const initial = await f.profiles.groupDetail('Atlas Leads')
+    const groupFile = path.join(f.root, initial.id!)
+    const groupMarkdown = await readFile(groupFile, 'utf8')
+    const links = await linkCatalog(f.store, f.root, [path.join(f.root, 'groups')])
+    assert({
+      given: 'a group with its own file',
+      should: 'link the group by name and use a case-preserving filename without a timestamp',
+      actual: links.map((item) => [item.kind, item.title, item.value, item.path]),
+      expected: [['group', 'Atlas Leads', 'groups/Atlas Leads', 'groups/Atlas-Leads.md']],
+    })
+    const result = await post('membership', { name: 'Atlas Leads', id: 'people/Jane.md', member: true })
+    await f.profiles.setMembership('Atlas Leads', 'people/Jane.md', true)
+    const person = await f.profiles.detail('person', 'people/Jane.md')
+    const roster = await f.profiles.groupDetail('ATLAS LEADS')
+    const updated = await readFile(path.join(f.root, person.id), 'utf8')
+    assert({
+      given: 'a new group, two namesakes and one membership added twice',
+      should: 'reserve a unique name, display notes, link just that profile and leave unrelated content intact',
+      actual: [
+        created.status,
+        duplicate.status,
+        result.status,
+        initial.memberCount,
+        initial.org,
+        initial.html.includes('<strong>strategy</strong>'),
+        roster.members.map((p) => p.id),
+        person.groups,
+        updated.includes('custom: keep # comment'),
+        updated.endsWith('Keep this note.\n'),
+        (await readFile(groupFile, 'utf8')) === groupMarkdown,
+        !groupMarkdown.includes('members:'),
+      ],
+      expected: [200, 409, 200, 0, 'Atlas', true, ['people/Jane.md'], ['Board', 'Atlas Leads'], true, true, true, true],
+    })
+    const second = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Jamie Example',
+      groups: ['Atlas Leads', 'Atlas Leads'],
+    })
+    const saved = await f.profiles.save({ ...person, allowNamesake: true, groups: ['Board'] })
+    const before = await f.profiles.groupDetail('Atlas Leads')
+    await f.profiles.setMembership('Atlas Leads', second.id, false)
+    const after = await f.profiles.index()
+    assert({
+      given: 'creation and edits from both sides, including the last member leaving',
+      should: 'retain empty group files, derive groups without files, and keep the two views in sync',
+      actual: [
+        saved.groups,
+        before.members.map((p) => p.id),
+        after.groups.map((g) => [g.name, g.memberCount]),
+        (await f.profiles.detail('person', second.id)).groups,
+      ],
+      expected: [
+        ['Board'],
+        [second.id],
+        [
+          ['Atlas Leads', 0],
+          ['Board', 1],
+        ],
+        [],
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
 
 test('People save into notebook stores, link current and past organizations, and retain comments and unknown metadata', async () => {
   const f = await fixture()

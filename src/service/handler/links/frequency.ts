@@ -28,6 +28,7 @@ export function linkFrequency(
   for (const source of [
     store.people,
     store.orgs,
+    store.groups,
     store.projects,
     store.decisions,
     store.goals,

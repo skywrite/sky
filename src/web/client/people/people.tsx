@@ -3,7 +3,9 @@ import { ActionIcon, Button, Modal, Select, Textarea, TextInput } from '@mantine
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { SOCIAL_NETWORK_LABEL, type SocialImport } from '#lib/social/types.ts'
 import {
+  groupHref,
   profileHref,
+  type GroupDetail,
   type PeopleIndex,
   type ProfileDetail,
   type ProfileSummary,
@@ -14,22 +16,26 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { ExtensionProfileCards } from '../extensions/extensions.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
+import { GroupDialog, type GroupAction } from './GroupDialog.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
 
 interface PeopleRoute {
-  type: ProfileType
+  type: ProfileType | 'group'
   slug: string
 }
 export function peopleRouteOf(path: string): PeopleRoute | null {
-  const match = /^\/(people|orgs)(?:\/(.*))?$/.exec(path)
+  const match = /^\/(people|orgs|groups)(?:\/(.*))?$/.exec(path)
   if (!match) return null
+  const type = match[1] === 'people' ? 'person' : match[1] === 'orgs' ? 'org' : 'group'
+  let slug = match[2] ?? ''
   try {
-    return { type: match[1] === 'people' ? 'person' : 'org', slug: decodeURIComponent(match[2] ?? '') }
+    slug = decodeURIComponent(slug)
   } catch {
-    return { type: match[1] === 'people' ? 'person' : 'org', slug: match[2] ?? '' }
+    // A literal percent sign can appear in a manually entered name.
   }
+  return { type, slug: type === 'group' ? slug.replace(/^~/, '') : slug }
 }
 
 function AppLink({
@@ -380,6 +386,20 @@ function ProfilePage({
               <ul>{orgs(profile.past)}</ul>
             </section>
           )}
+          {profile.type === 'person' && Boolean(profile.groups?.length) && (
+            <section>
+              <h3>Groups</h3>
+              <ul>
+                {profile.groups?.map((name) => (
+                  <li key={name}>
+                    <AppLink href={groupHref(name)} navigate={navigate}>
+                      {name}
+                    </AppLink>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {profile.tags.length > 0 && (
             <section>
               <h3>Tags</h3>
@@ -404,6 +424,8 @@ function ProfilePage({
 export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: (path: string) => void }) {
   const [index, setIndex] = useState<PeopleIndex | null>(null)
   const [profile, setProfile] = useState<ProfileDetail | null>(null)
+  const [group, setGroup] = useState<GroupDetail | null>(null)
+  const [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<string | null>(null)
@@ -425,16 +447,21 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   const load = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const [next, detail] = await Promise.all([
+        const [next, detail, groupDetail] = await Promise.all([
           peopleApi<PeopleIndex>('', undefined, signal),
-          route.slug
+          route.slug && route.type !== 'group'
             ? peopleApi<ProfileDetail>(
                 `/profile?type=${route.type}&slug=${encodeURIComponent(route.slug)}`,
                 undefined,
                 signal,
               )
             : Promise.resolve(null),
+          route.slug && route.type === 'group'
+            ? peopleApi<GroupDetail>(`/group?name=${encodeURIComponent(route.slug)}`, undefined, signal)
+            : Promise.resolve(null),
         ])
+        if (signal?.aborted) return
+        setGroup(groupDetail)
         setIndex(next)
         setProfile(detail)
         setError('')
@@ -449,11 +476,12 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
     void load(abort.signal)
     return () => abort.abort()
   }, [load])
-  const section = route.type === 'person' ? 'People' : 'Organizations'
+  const section = route.type === 'person' ? 'People' : route.type === 'org' ? 'Organizations' : 'Groups'
   useEffect(() => {
-    document.title = `sky · ${profile?.name || section}`
-  }, [profile?.name, section])
+    document.title = `sky · ${profile?.name || group?.name || section}`
+  }, [profile?.name, group?.name, section])
   const socialAvailable = Boolean(
+    route.type !== 'group' &&
     index &&
     (index.linkedInAvailable ||
       index.socialNetworks?.linkedin ||
@@ -477,7 +505,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   }, [socialAvailable, editing, job?.status])
   const lookups = profile?.organizationLookups
   useEffect(() => {
-    if (editing || noteOpen || referencesOpen || unlinking !== null) return
+    if (editing || groupAction || noteOpen || referencesOpen || unlinking !== null) return
     const abort = new AbortController()
     const refresh = () => {
       if (!document.hidden) void load(abort.signal)
@@ -502,7 +530,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       clearInterval(lookupTimer)
       window.removeEventListener('focus', refresh)
     }
-  }, [load, editing, noteOpen, referencesOpen, unlinking, lookups])
+  }, [load, editing, groupAction, noteOpen, referencesOpen, unlinking, lookups])
   const saved = (next: ProfileDetail) => {
     // A new name leaves the old one in other files: offer to update them, as a rename does
     if (profile && profile.id === next.id && profile.name !== next.name)
@@ -557,6 +585,173 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       setUnlinking(null)
     }
   }
+  const tabs = index && (
+    <nav className="sky-people-tabs" aria-label="People, organizations and groups">
+      <AppLink href="/people" navigate={navigate} className={route.type === 'person' ? 'active' : ''}>
+        People <span>{index.people.length}</span>
+      </AppLink>
+      <AppLink href="/orgs" navigate={navigate} className={route.type === 'org' ? 'active' : ''}>
+        Organizations <span>{index.orgs.length}</span>
+      </AppLink>
+      <AppLink href="/groups" navigate={navigate} className={route.type === 'group' ? 'active' : ''}>
+        Groups <span>{index.groups.length}</span>
+      </AppLink>
+    </nav>
+  )
+  const status = error ? (
+    <div className="sky-people-error" role="alert">
+      {error} <Button onClick={() => void load()}>Try again</Button>
+    </div>
+  ) : (
+    !index && (
+      <p role="status" className="sky-people-muted">
+        Loading {section}…
+      </p>
+    )
+  )
+
+  if (route.type === 'group') {
+    const needle = query.trim().toLowerCase()
+    const visible = index?.groups.filter((item) => [item.name, item.org].join(' ').toLowerCase().includes(needle)) ?? []
+    return (
+      <main className="sky-main sky-people-main">
+        {route.slug && (
+          <div className="sky-people-breadcrumb">
+            <AppLink href="/groups" navigate={navigate}>
+              ‹ Groups
+            </AppLink>
+          </div>
+        )}
+        {status}
+        {index && !route.slug && (
+          <>
+            <header className="sky-people-heading">
+              <div>
+                <h1>Groups</h1>
+                <p>Keep track of teams, boards, and other groups of people.</p>
+              </div>
+              <Button variant="primary" onClick={() => setGroupAction({ kind: 'create' })}>
+                ＋ Create group
+              </Button>
+            </header>
+            {tabs}
+            {index.groups.length > 0 && (
+              <TextInput
+                aria-label="Search groups"
+                placeholder="Search groups…"
+                mb="lg"
+                value={query}
+                onChange={(e) => setQuery(e.currentTarget.value)}
+              />
+            )}
+            {visible.length > 0 ? (
+              <div className="sky-people-list">
+                {visible.map((item) => (
+                  <AppLink key={item.name} href={groupHref(item.name)} navigate={navigate} className="sky-people-row">
+                    <span className="sky-people-row-text">
+                      <strong>{item.name}</strong>
+                      <span>
+                        {[item.org, `${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                    <span className="sky-people-row-arrow" aria-hidden="true">
+                      ›
+                    </span>
+                  </AppLink>
+                ))}
+              </div>
+            ) : (
+              <div className="sky-people-empty">
+                <h2>{needle ? 'No matching groups' : 'No groups yet'}</h2>
+                <p>
+                  {needle
+                    ? 'Try a different group or organization name.'
+                    : 'Create a group, then add people from your notebook. A person can belong to several groups.'}
+                </p>
+                {needle && <Button onClick={() => setQuery('')}>Clear search</Button>}
+              </div>
+            )}
+          </>
+        )}
+        {index && group && (
+          <>
+            <header className="sky-people-heading">
+              <div>
+                <h1>{group.name}</h1>
+                {group.org && <p>{group.org}</p>}
+              </div>
+              {index.people.length > group.memberCount && (
+                <Button variant="primary" onClick={() => setGroupAction({ kind: 'add', group })}>
+                  ＋ Add person
+                </Button>
+              )}
+            </header>
+            {group.conflict && (
+              <p className="sky-people-error" role="alert">
+                Several group files use “{group.name}”. Give each a unique name in the notebook to see its notes.
+              </p>
+            )}
+            {group.html && <RenderedHtml className="sky-people-prose" html={group.html} />}
+            <section className="sky-group-members">
+              <h2>
+                Members <span className="sky-people-count">{group.memberCount}</span>
+              </h2>
+              {!group.memberCount && (
+                <div className="sky-people-empty">
+                  <h2>No members yet</h2>
+                  {index.people.length ? (
+                    <p>Choose Add person to select someone from People.</p>
+                  ) : (
+                    <p>
+                      <AppLink href="/people" navigate={navigate}>
+                        Add your first person
+                      </AppLink>{' '}
+                      and choose this group on their profile.
+                    </p>
+                  )}
+                </div>
+              )}
+              {group.members.map((person) => (
+                <div className="sky-group-member" key={person.id}>
+                  <ProfileRow profile={person} navigate={navigate} />
+                  <Button
+                    size="compact-sm"
+                    variant="subtle"
+                    color="gray"
+                    aria-label={`Remove ${person.name} from ${group.name}`}
+                    onClick={() => setGroupAction({ kind: 'remove', group, person })}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+            </section>
+            {group.id && (
+              <AppLink href={fileHref(group.id)} navigate={navigate} className="sky-people-source">
+                Open notebook file ↗
+              </AppLink>
+            )}
+          </>
+        )}
+        {index && groupAction && (
+          <GroupDialog
+            action={groupAction}
+            index={index}
+            close={() => setGroupAction(null)}
+            saved={(name, exists) => {
+              setGroupAction(null)
+              if (!exists) navigate('/groups')
+              else if (!route.slug) navigate(groupHref(name))
+              else void load()
+            }}
+          />
+        )}
+      </main>
+    )
+  }
+
   const rows = index ? (route.type === 'person' ? index.people : index.orgs) : []
   const needle = query.trim().toLowerCase()
   const visible = rows
@@ -566,6 +761,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
           [
             item.name,
             ...item.aliases,
+            ...(item.groups ?? []),
             item.title,
             item.locationLabel,
             ...item.sites,
@@ -601,23 +797,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
 
   return (
     <main className="sky-main sky-people-main">
-      {error && (
-        <div className="sky-people-error" role="alert">
-          {error}{' '}
-          <Button
-            onClick={() => {
-              void load()
-            }}
-          >
-            Try again
-          </Button>
-        </div>
-      )}
-      {!index && !error && (
-        <p role="status" className="sky-people-muted">
-          Loading {section}…
-        </p>
-      )}
+      {status}
       {index &&
         (route.slug ? (
           profile && (
@@ -639,20 +819,13 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
             <header className="sky-people-heading">
               <div>
                 <h1>{section}</h1>
-                <p>People, organizations, and your shared history.</p>
+                <p>People, organizations, groups, and your shared history.</p>
               </div>
               <Button variant="primary" onClick={() => setEditing(true)}>
                 ＋ {route.type === 'person' ? 'Add person' : 'Add org'}
               </Button>
             </header>
-            <nav className="sky-people-tabs" aria-label="People and organizations">
-              <AppLink href="/people" navigate={navigate} className={route.type === 'person' ? 'active' : ''}>
-                People <span>{index.people.length}</span>
-              </AppLink>
-              <AppLink href="/orgs" navigate={navigate} className={route.type === 'org' ? 'active' : ''}>
-                Organizations <span>{index.orgs.length}</span>
-              </AppLink>
-            </nav>
+            {tabs}
             {job && (
               <div className="sky-people-resume">
                 <span>
