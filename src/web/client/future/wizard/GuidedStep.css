@@ -170,12 +170,21 @@
 .sky-wizard[data-guided] details[open] > summary {
   margin-bottom: 10px;
 }
-.sky-guide-finding {
-  font-size: 16px;
+.sky-guide-readiness {
+  margin-block: 18px;
+  border-inline-start: 3px solid var(--sky-wizard-pick);
+  padding-inline-start: 16px;
   color: var(--sky-text-2);
-  border-bottom: 1px solid var(--sky-border-soft);
-  margin-bottom: 22px;
-  padding-bottom: 16px;
+  font-size: 16px;
+}
+.sky-guide-readiness:first-child {
+  margin-block: 0 24px;
+}
+.sky-guide-readiness strong {
+  color: var(--sky-text);
+}
+.sky-guide-readiness[data-state='waiting'] {
+  border-color: var(--sky-workstream-violet-accent);
 }
 .sky-guide-estimates,
 .sky-guide-option {

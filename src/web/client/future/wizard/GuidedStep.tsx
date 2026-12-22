@@ -18,6 +18,7 @@ import {
   type Inquiry,
 } from '#lib/decisionWizard/guidance.ts'
 import { BANDS, type Band, type DecidingPlan } from '#lib/decisionWizard/plan.ts'
+import { READINESS_LABEL, type Readiness } from '#lib/decisionWizard/readiness.ts'
 import { finalCall } from '#lib/decisionWizard/screens.ts'
 import { AssumptionStep } from './AssumptionStep.tsx'
 import { Chips } from './Chips.tsx'
@@ -34,6 +35,7 @@ type Props = {
   ask: (inquiry?: Inquiry, manual?: boolean) => void
   go: (id: string) => void
   ready: boolean
+  readiness?: Readiness
   children: ReactNode
 }
 
@@ -144,6 +146,33 @@ function Tradeoffs({ plan, answers: a, set }: Pick<Props, 'plan' | 'answers' | '
   )
 }
 
+function ReadinessNote({ status, current, go }: { status: Readiness; current: number; go: Props['go'] }) {
+  const waiting = status.state === 'waiting'
+  return (
+    <div className="sky-guide-readiness" data-state={status.state} role="status">
+      <strong>{READINESS_LABEL[status.state]}</strong>
+      {status.state === 'ready' ? (
+        <p>You can weigh the options with the evidence you have.</p>
+      ) : (
+        <>
+          {current !== status.at && <p>{status.belief}</p>}
+          {(!waiting || current !== status.at) && <p>{status.next}</p>}
+          {waiting ? (
+            <p>Verify this before asking Frontier.</p>
+          ) : (
+            <p>If the answer is worth the delay, check now. You can also decide with this uncertainty.</p>
+          )}
+          {current !== status.at && !waiting && (
+            <button type="button" className="sky-wizard-link" onClick={() => go(`check:${status.at}`)}>
+              Review this assumption
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function Forecast({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'plan' | 'set' | 'go'>) {
   const options = eligible(plan, a)
   const missing = selected(plan, a).filter((n) => excluded(plan, a, n))
@@ -224,11 +253,10 @@ function Provisional({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'pla
       </p>
       {plan.guide?.questions.map((q, n) => {
         const check = a.checks?.[n]
-        if (deferred(check) || (check?.result !== 'open' && !check?.exclude)) return null
+        if (deferred(check) || !check?.exclude) return null
         return (
           <p className="sky-wizard-note" key={n}>
-            {check.result === 'open' ? 'Still uncertain' : `Set aside “${plan.options[q.option ?? -1]?.title}”`}
-            {' · '}
+            Set aside “{plan.options[q.option ?? -1]?.title}”{' · '}
             {q.belief} {followUp(q, check)}{' '}
             <button className="sky-wizard-link" onClick={() => go(`check:${n}`)}>
               Review evidence
@@ -413,13 +441,13 @@ function Confirmation({ answers: a, plan, set, today }: Pick<Props, 'answers' | 
 }
 
 export function GuidedStep(props: Props) {
-  const { plan, answers: a, set, screen, today, ready, ask, go, children } = props
+  const { plan, answers: a, set, screen, today, ready, readiness, ask, go, children } = props
   const guide = plan.guide
   if (!guide) return children
   const index = screen.startsWith('check:') ? Number(screen.slice(6)) : -1
   const q = guide.questions[index]
-  const previous = guide.questions[index >= 0 ? index - 1 : guide.questions.length - 1]
-  const previousCheck = a.checks?.[index >= 0 ? index - 1 : guide.questions.length - 1]
+  const last = index === guide.questions.length - 1
+  const notice = readiness && <ReadinessNote status={readiness} current={index} go={go} />
   const later = screen === 'forecast' || screen === 'call' || screen === 'answer'
   const investigate = (ready && (q || screen === 'trade')) || later
   const action =
@@ -467,12 +495,7 @@ export function GuidedStep(props: Props) {
     )
   return (
     <>
-      {previous && previousCheck && !deferred(previousCheck) && screen === 'forecast' && (
-        <div className="sky-guide-finding">
-          <b>{checkStatus(previousCheck)}</b> · {previous.belief}{' '}
-          {previousCheck.evidence !== previous.belief && previousCheck.evidence}
-        </div>
-      )}
+      {!q && notice}
       {!q && (
         <div className="sky-guide-label">
           {screen === 'answer'
@@ -491,9 +514,10 @@ export function GuidedStep(props: Props) {
         </div>
       )}
       {action}
+      {q && notice}
       {investigate && (
         <div className="sky-guide-more">
-          {q && deferred(a.checks?.[index]) && index === guide.questions.length - 1 && (
+          {q && deferred(a.checks?.[index]) && last && readiness?.state !== 'waiting' && (
             <button className="sky-wizard-link" onClick={() => go('forecast')}>
               Review outcomes
             </button>

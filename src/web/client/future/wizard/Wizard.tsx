@@ -4,6 +4,7 @@ import type { DecidedAnswers, DecidingAnswers, WizardAnswers } from '#lib/decisi
 import { decidedDefaults, decidingDefaults } from '#lib/decisionWizard/defaults.ts'
 import { deferred, needsEstimate, needsRelevance, type Inquiry } from '#lib/decisionWizard/guidance.ts'
 import type { DecidingPlan } from '#lib/decisionWizard/plan.ts'
+import { readinessForStep, evidenceStep } from '#lib/decisionWizard/readiness.ts'
 import {
   decidedReady,
   decidedScreens,
@@ -168,6 +169,8 @@ export function Wizard({
     screens.findIndex((screen) => screen.id === at),
   )
   const screen = screens[index]
+  const readiness =
+    plan?.kind === 'deciding' ? readinessForStep(plan, answers as DecidingAnswers, screen?.id) : undefined
   const ready =
     !plan || !screen
       ? false
@@ -240,19 +243,20 @@ export function Wizard({
     setAnswers((current) => ({ ...current, ...patch }) as WizardAnswers)
   }
   const go = (to: number) => {
-    const target = screens[to]
-    if (!target || !plan || working || busy) return
+    const requested = screens[to]
+    if (!requested || !plan || working || busy) return
+    const targetId = readiness ? (evidenceStep(requested.id, readiness) ?? requested.id) : requested.id
     setProblem('')
     const nextAnswers =
       plan.kind === 'deciding'
-        ? decidingDefaults(target.id, plan, answers as DecidingAnswers)
-        : decidedDefaults(target.id, plan, answers as DecidedAnswers)
+        ? decidingDefaults(targetId, plan, answers as DecidingAnswers)
+        : decidedDefaults(targetId, plan, answers as DecidedAnswers)
     if (guide) {
       clearTimeout(pending.current)
-      void keep(nextAnswers, target.id).catch((failure: Error) => setProblem(failure.message))
+      void keep(nextAnswers, targetId).catch((failure: Error) => setProblem(failure.message))
     }
     setAnswers(nextAnswers)
-    setAt(target.id)
+    setAt(targetId)
     document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
   }
   const guarded = async (work: () => Promise<void>) => {
@@ -278,7 +282,9 @@ export function Wizard({
   const question = guide?.questions[checkAt]
   const check = (answers as DecidingAnswers).checks?.[checkAt]
   const lastCheck = !!question && checkAt === (guide?.questions.length ?? 0) - 1
-  const continueInvestigation = lastCheck && deferred(check)
+  const waiting = lastCheck && readiness?.state === 'waiting'
+  const pauseHere = waiting && readiness.at === checkAt
+  const continueInvestigation = lastCheck && !waiting && deferred(check)
   const next = () => {
     if (!plan || !screen || !ready || busy || adding || working || saved) return
     if (guide) {
@@ -296,6 +302,10 @@ export function Wizard({
           setAt('wants')
           document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
         })
+        return
+      }
+      if (pauseHere) {
+        later()
         return
       }
       if (continueInvestigation || (screen.id === 'trade' && !guide.questions.length)) {
@@ -409,24 +419,27 @@ export function Wizard({
       await onChanged()
       navigate('/future/decisions')
     })
-  const guidedNext =
-    screen.id === 'instinct' && !(answers as DecidingAnswers).sealed
-      ? 'Seal first instinct'
-      : screen.id === 'trade' && !guide?.questions.length
-        ? 'Investigate with Sky'
-        : screen.id === 'call'
-          ? 'Get Frontier assessment'
-          : screen.id === 'answer'
-            ? 'Plan first action'
-            : screen.id === 'record'
-              ? 'Mark as decided'
-              : screen.id === 'forecast'
-                ? 'Compare options'
-                : continueInvestigation
-                  ? 'Find the next question'
-                  : lastCheck
-                    ? 'Review outcomes'
-                    : 'Continue'
+  const guidedNext = pauseHere
+    ? 'Save and finish later'
+    : waiting
+      ? 'Review missing evidence'
+      : screen.id === 'instinct' && !(answers as DecidingAnswers).sealed
+        ? 'Seal first instinct'
+        : screen.id === 'trade' && !guide?.questions.length
+          ? 'Investigate with Sky'
+          : screen.id === 'call'
+            ? 'Get Frontier assessment'
+            : screen.id === 'answer'
+              ? 'Plan first action'
+              : screen.id === 'record'
+                ? 'Mark as decided'
+                : screen.id === 'forecast'
+                  ? 'Compare options'
+                  : continueInvestigation
+                    ? 'Find the next question'
+                    : lastCheck
+                      ? 'Review outcomes'
+                      : 'Continue'
   return (
     <div className="sky-wizard" data-view="steps" data-guided={!!guide || undefined}>
       {crumbs}
@@ -536,6 +549,7 @@ export function Wizard({
                   set={set}
                   today={today}
                   ready={ready}
+                  readiness={readiness}
                   ask={(inquiry, manual) => work({ kind: manual ? 'manual' : 'investigate', inquiry })}
                   go={(key) => go(screens.findIndex((s) => s.id === key))}
                 >

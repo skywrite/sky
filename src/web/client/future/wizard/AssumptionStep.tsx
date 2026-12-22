@@ -3,6 +3,7 @@ import { useState } from 'react'
 import {
   CHECK_KINDS,
   CHECK_LABEL,
+  OPEN_RELEVANCE,
   RELEVANCE,
   RELEVANCE_LABEL,
   checkKind,
@@ -272,6 +273,17 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
             onPick={(n) => change({ ...check, result: (['confirmed', 'refuted', 'open'] as const)[n], exclude: false })}
           />
           {kind === 'fact' && check.result === 'open' && <FollowUp question={q} check={check} change={change} />}
+          {!prediction && check.result === 'open' && !relevance && (
+            <>
+              <p className="sky-wizard-group">{OPEN_RELEVANCE}</p>
+              <Chips
+                label={OPEN_RELEVANCE}
+                labels={RELEVANCE.map((id) => RELEVANCE_LABEL[id])}
+                picked={[]}
+                onPick={(n) => change({ ...check, relevance: RELEVANCE[n] })}
+              />
+            </>
+          )}
           {check.result && check.result !== 'open' && !check.evidence?.trim() && (
             <p className="sky-wizard-note">Add the evidence above to record this finding.</p>
           )}

@@ -15,6 +15,7 @@ import {
   type Inquiry,
 } from '#lib/decisionWizard/guidance.ts'
 import { BANDS, type DecidingPlan } from '#lib/decisionWizard/plan.ts'
+import { decisionReadiness, evidenceStep, readinessForStep, READINESS_LABEL } from '#lib/decisionWizard/readiness.ts'
 import { decidingReady, decidingScreens } from '#lib/decisionWizard/screens.ts'
 import type { WizardSession, WizardView } from '#lib/decisionWizard/session.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
@@ -112,8 +113,11 @@ export function visibleAnswers(answers: DecidingAnswers): DecidingAnswers {
 
 export function visibleRun(session: WizardSession): WizardView {
   const view: WizardView = { ...session }
-  if (session.plan?.kind === 'deciding' && session.plan.guide)
-    view.answers = visibleAnswers(session.answers as DecidingAnswers)
+  if (session.plan?.kind === 'deciding' && session.plan.guide) {
+    const answers = session.answers as DecidingAnswers
+    view.answers = visibleAnswers(answers)
+    view.step = evidenceStep(session.step, decisionReadiness(session.plan, answers))
+  }
   const job = session.work ?? session.adding
   const start = session.status === 'thinking' ? session.since : job && !job.error ? job.since : null
   if (start != null) view.elapsedMs = Math.max(0, epochMillisecondsNow() - start)
@@ -179,6 +183,14 @@ export function guideProgress(
 }
 
 export function requireEvidence(plan: DecidingPlan, answers: DecidingAnswers, deciding: boolean) {
+  if (deciding) {
+    const readiness = decisionReadiness(plan, answers)
+    if (readiness.state === 'waiting')
+      throw new FutureError(
+        `You said “${readiness.belief}” could change your decision. ${readiness.next} Review this assumption before deciding.`,
+        409,
+      )
+  }
   const stop = deciding ? 'answer' : 'forecast'
   for (const screen of decidingScreens(plan, answers)) {
     if (screen.id === stop) break
@@ -194,11 +206,18 @@ export function nextQuestion({ plan, step, work, answers }: WizardSession): { ne
     return { next: work.kind === 'frontier' ? 'Retry the Frontier assessment' : 'Review the interrupted investigation' }
   if (work)
     return { next: work.kind === 'frontier' ? 'Frontier is weighing the alternatives' : 'Sky is checking the evidence' }
+  const mine = answers as DecidingAnswers
+  const status = readinessForStep(plan, mine, step)
+  if (status) {
+    const next = status.state !== 'ready' ? status.next : step === 'call' ? 'What would you do now?' : 'Review outcomes'
+    return { next: `${READINESS_LABEL[status.state]} · ${next}` }
+  }
+  if (step === 'forecast' && !eligible(plan, mine).length) return { next: 'Review the options you set aside' }
   if (step?.startsWith('check:')) {
     const at = Number(step.slice(6))
     const q = plan.guide.questions[at]
     if (q) {
-      const check = (answers as DecidingAnswers).checks?.[at]
+      const check = mine.checks?.[at]
       const relevance = relevanceQuestion(q, check)
       if (relevance && !check?.relevance) return { next: relevance }
       if (deferred(check))
@@ -221,8 +240,6 @@ export function nextQuestion({ plan, step, work, answers }: WizardSession): { ne
     wants: 'What do you want from it?',
     top: 'Which priority comes first?',
     trade: 'What are you willing to sacrifice?',
-    forecast: 'What do you expect to happen?',
-    call: 'What would you do now?',
     answer: 'Review the Frontier assessment',
     first: 'What’s the first step?',
     record: 'Review and record your decision',

@@ -92,9 +92,12 @@ export const deferred = (check?: Check) => check?.relevance === 'execution' || c
 
 export const hasTimingConstraint = (q: Question) => /\b(deadline|timing|on or before)\b/i.test(q.belief)
 
+export const OPEN_RELEVANCE = 'Would knowing the answer change your decision?'
+
 /** An older, unanswered check may bundle several claims. Establish its relevance before asking for evidence. */
 export function relevanceQuestion(q: Question, check?: Check) {
-  if (q.kind || q.mine || (check?.estimates.length && !check.relevance && !check.kind)) return q.relevance
+  if (q.kind || q.mine || (check?.estimates.length && !check.relevance && !check.kind))
+    return q.relevance ?? (check?.relevance ? OPEN_RELEVANCE : undefined)
   return hasTimingConstraint(q)
     ? 'If timing weren’t a factor, what would change about your decision?'
     : 'What would change if this assumption turned out to be wrong?'

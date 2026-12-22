@@ -38,6 +38,14 @@ Only predictions ask for odds. Keep the person's first estimate alongside revisi
 This is separate from forecasting the outcome of each alternative.
 Older unanswered questions begin with relevance. Preserve estimates that were already recorded.
 
+Completing a check and having enough evidence to decide are separate questions.
+An open check can be saved, revisited and followed by more research.
+`readiness.ts` looks across the remaining alternatives for missing facts the person says could change the decision.
+Those facts pause both Frontier and the guided save until the person resolves the check or revises its relevance.
+Other open facts and uncertain forecasts suggest further research without requiring proof of a future event.
+The wizard, the list and the server use the same rule.
+Recording a decision made elsewhere remains available.
+
 The first instinct stays in the server's run until the decision is recorded.
 Keep it out of the open Markdown, chat brief and responses sent back to the wizard.
 Both model requests use the explicit fields from `decisionFacts`, which also omit the provisional pick and earlier advice.

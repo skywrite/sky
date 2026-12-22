@@ -184,6 +184,89 @@ test('A guided decision keeps the person’s independent estimates and only sett
   }
 })
 
+test('an unresolved deciding fact pauses Frontier and the final save while further investigation remains available', async () => {
+  let assessments = 0
+  const f = await futureFixture({
+    guidance: {
+      async investigate() {
+        throw new Error('Unexpected investigation')
+      },
+      async assess() {
+        assessments++
+        return { pick: 1, why: 'Wait.', risk: 'Delay', reconsider: 'If funded', firstStep: 'Ask the team.' }
+      },
+    },
+  })
+  try {
+    const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+    await f.settled(id)
+    const url = `/decisions/wizard/${id}`
+    const answers: DecidingAnswers = {
+      frame: 1,
+      options: [0, 1],
+      wants: [0],
+      sealed: true,
+      instinct: null,
+      sacrifice: 'Delay hiring.',
+      call: 0,
+    }
+    const progress = (step: string) => f.post(url + '/progress', { step, answers })
+    await progress('trade')
+    const add = (belief: string) =>
+      f.post(url + '/work', {
+        kind: 'manual',
+        inquiry: { kind: 'verification', belief, option: null, impact: 'We would wait.' },
+      })
+    await add('Funding is approved.')
+    answers.checks = { 0: { estimates: [], relevance: 'decision', result: 'open', followUp: 'Read the budget.' } }
+    await progress('check:0')
+    const another = await add('The team has a lead.')
+    answers.checks[1] = { estimates: [], result: 'confirmed', evidence: 'The org chart lists a lead.' }
+    const resumed = await (await progress('call')).json()
+    const run = await f.wizard.get(id)
+    const blocked = await f.post(url + '/work', { kind: 'frontier' })
+    const refused = await f.post(url + '/save', {})
+    assert({
+      given: 'an earlier open fact that could change the decision, followed by a confirmed fact',
+      should: 'direct the person to the missing evidence and refuse both operations before requesting a model',
+      actual: [
+        another.status,
+        resumed.step,
+        (await f.wizard.list()).find((item) => item.id === id)?.next,
+        blocked.status,
+        (await blocked.json()).message.includes('Read the budget.'),
+        refused.status,
+        assessments,
+        run.work,
+        f.made.length,
+      ],
+      expected: [
+        200,
+        'check:0',
+        'Waiting for critical information · Read the budget.',
+        409,
+        true,
+        409,
+        0,
+        undefined,
+        0,
+      ],
+    })
+    answers.checks[0] = { ...answers.checks[0]!, result: 'refuted', evidence: 'The budget excludes hiring.' }
+    await progress('call')
+    const accepted = await f.post(url + '/work', { kind: 'frontier' })
+    const after = await f.settled(id)
+    assert({
+      given: 'the person verifies the deciding fact',
+      should: 'allow the independent assessment to proceed',
+      actual: [accepted.status, assessments, after.step],
+      expected: [200, 1, 'answer'],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
 test('a run that already showed advice before snapshots existed never invents an independent answer', () => {
   const plan = sampleDecidingPlan()
   const assessment = { pick: 0, why: 'Launch', risk: 'Delay', reconsider: 'New dates', firstStep: 'Ask the team.' }

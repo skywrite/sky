@@ -1567,7 +1567,7 @@ test(
       await chip('Confirmed').click()
       await click('Finish later')
       await waitForTitle('sky · Decisions')
-      await page.getByText('When can the contractor start?', { exact: true }).waitFor()
+      await page.getByText('Ready to decide · Review outcomes', { exact: true }).first().waitFor()
       await page.getByRole('link', { name: 'Continue deciding' }).first().click()
       await step('A contractor can start in July.').waitFor()
       await waitForTitle(`sky · ${title}`)
@@ -1753,8 +1753,26 @@ test(
       await page.setViewportSize({ width: 390, height: 844 })
       await page.getByLabel('What would settle this?').fill('Ask the project lead for written confirmation.')
       await chip('Still open').click()
+      await page.getByText('Worth investigating further', { exact: true }).waitFor()
       await shot('verification')
       odds.push(await hasOdds())
+      await chip('I might decide differently').click()
+      await page.getByText('Waiting for critical information', { exact: true }).waitFor()
+      await shot('waiting')
+      const waitingFits = await page.locator('.sky-wizard').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      const canAdvance = await page.getByRole('button', { name: 'Review outcomes' }).count()
+      await click('Save and finish later')
+      await waitForTitle('sky · Decisions')
+      await page
+        .getByText(/Waiting for critical information · Ask the project lead/)
+        .first()
+        .waitFor()
+      await page.getByRole('link', { name: 'Continue deciding' }).first().click()
+      await step('A second team can cover the transition.').waitFor()
+      await page.getByLabel('What have you verified, and where?').fill('The project lead confirmed coverage.')
+      await chip('Confirmed').click()
+      await page.getByText('Ready to decide', { exact: true }).waitFor()
+      await shot('ready')
       await click('Review outcomes')
       await step('What do you expect to happen?').waitFor()
       await click('Finish later')
@@ -1770,11 +1788,13 @@ test(
           /option \d/i.test(prose),
           record.includes('Confirm the launch date with the team.'),
           record.includes('Send a report every Friday.'),
-          record.includes('Ask the project lead for written confirmation.'),
+          waitingFits,
+          canAdvance,
+          record.includes('The project lead confirmed coverage.'),
           record.includes('90%'),
           errors,
         ],
-        expected: [[0, 0, 0, 0], ['execution'], false, true, true, true, false, []],
+        expected: [[0, 0, 0, 0], ['execution'], false, true, true, true, 0, true, false, []],
       })
     } finally {
       await close()
