@@ -8,6 +8,77 @@ const timeout: McpToolResult = {
   content: [{ type: 'text', text: 'The browser stopped responding.' }],
   structuredContent: { kind: 'browser_timeout' },
 }
+const disconnected: McpToolResult = {
+  isError: true,
+  content: [{ type: 'text', text: 'Lost the task tab.' }],
+  structuredContent: { kind: 'browser_unavailable', reason: 'target_lost' },
+}
+
+test('browser recovery never repeats uncertain input or retries sign-in', async () => {
+  const calls: string[] = []
+  const initial: RecoverableBrowserSession = {
+    listTools: async () => [],
+    recoveryUrl: () => 'https://atlas.example/documents',
+    close: async () => {},
+    callTool: async () => disconnected,
+  }
+  const browser = new RecoveringBrowserSession(initial, async () => ({
+    ...initial,
+    callTool: async (name) => {
+      calls.push(name)
+      return result('Opened')
+    },
+  }))
+  await browser.callTool('sign_in', {})
+  await browser.callTool('browser_snapshot', {}, { signal: AbortSignal.abort() })
+  const upload = await browser.callTool('browser_file_upload', { paths: ['Atlas.pdf'] })
+  await browser.callTool('browser_snapshot', {})
+  assert({
+    given: 'a failed sign-in, an aborted read and an upload interrupted by a lost debugger',
+    should: 'reconnect only for the upload, preserve uncertainty and let the next read inspect the replacement',
+    actual: [calls, upload.isError, upload.structuredContent],
+    expected: [
+      ['browser_navigate', 'browser_snapshot'],
+      true,
+      { kind: 'browser_recovered', interruption: 'target_lost' },
+    ],
+  })
+})
+
+test('browser recovery on a blank tab leaves a failed navigation for the caller to check', async () => {
+  const calls: string[] = []
+  const initial: RecoverableBrowserSession = {
+    listTools: async () => [],
+    recoveryUrl: () => undefined,
+    close: async () => {},
+    callTool: async () => disconnected,
+  }
+  const browser = new RecoveringBrowserSession(initial, async () => ({
+    ...initial,
+    callTool: async (name) => {
+      calls.push(name)
+      return result('Blank')
+    },
+  }))
+  const reply = await browser.callTool('browser_navigate', { url: 'https://atlas.example/download?token=mock' })
+  await browser.callTool('browser_snapshot', {})
+  const unavailable = new RecoveringBrowserSession(initial, async () => {
+    throw new Error('mock private connection details')
+  })
+  const failed = await unavailable.callTool('browser_snapshot', {})
+  assert({
+    given: 'no previously visited website and a separate failed reconnect',
+    should: 'never replay the requested URL or leak the underlying exception',
+    actual: [
+      calls,
+      reply.isError,
+      failed.isError,
+      JSON.stringify(failed).includes('mock'),
+      JSON.stringify(failed).includes('could not reconnect'),
+    ],
+    expected: [['browser_snapshot'], true, true, false, true],
+  })
+})
 
 test('browser recovery checks the resulting page without repeating an uncertain click', async () => {
   const calls: string[] = []

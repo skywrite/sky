@@ -168,6 +168,7 @@ export class PrivateBrowserSession {
   private downloadMessages: string[] = []
   private downloadReceipts: { name: string; origin: string; digest: string }[] = []
   private nativeDownloads?: NativeDownloads
+  private crashed = false
   private busy = false
   private chooser?: FileChooser
   private uploadOrigin?: string
@@ -250,6 +251,9 @@ export class PrivateBrowserSession {
       }
       await options.prepare?.(page)
       const session = new PrivateBrowserSession(context, page, temporary, options, cookies, releaseProfile)
+      page.on('crash', () => {
+        session.crashed = true
+      })
       page.on('framenavigated', (frame) => {
         if (frame === page.mainFrame() || frame === session.credentialFrame) session.credentialApi = undefined
         if (frame === page.mainFrame() && secureOrigin(frame.url())) {
@@ -442,13 +446,27 @@ export class PrivateBrowserSession {
     return (this.closing ??= this.finish())
   }
 
+  private disconnected(): boolean {
+    return this.context.isClosed() || this.context.browser()?.isConnected() === false
+  }
+
+  private async checkpoint(): Promise<void> {
+    // A dead context cannot supply cookies. Keep the last good checkpoint for the replacement.
+    if (!this.cookies || this.disconnected()) return
+    try {
+      await this.cookies.save(this.context)
+    } catch (error) {
+      if (!this.disconnected()) throw error
+    }
+  }
+
   private async finish(): Promise<void> {
     this.closed = true
     this.nativeDownloads?.close()
     this.nativeAuth?.stop()
     this.options.broker.revoke()
     try {
-      await this.cookies?.save(this.context)
+      await this.checkpoint()
     } finally {
       if (this.options.attached) {
         for (const popup of this.popups) await popup.close().catch(() => {})
@@ -710,6 +728,41 @@ export class PrivateBrowserSession {
     return this.lastPageUrl
   }
 
+  private connectionLoss(error?: unknown) {
+    if (this.crashed) return 'page_crashed'
+    if (this.disconnected()) return 'browser_disconnected'
+    if (this.page.isClosed()) return 'page_closed'
+    // An extension debugger can lose its target while the tab still exists. A detached
+    // element or a replaced execution context is an ordinary page change, not a lost tab.
+    if (!(error instanceof Error)) return
+    const message = error.message.split('\n', 1)[0]!
+    if (/page crashed|target crashed/i.test(message)) return 'page_crashed'
+    if (/browser (?:has been |is )?disconnected|connection (?:is |was )?closed/i.test(message))
+      return 'browser_disconnected'
+    if (
+      error.name === 'TargetClosedError' ||
+      /(?:page, context or browser|target|session|page|browser) (?:has been |is |was )?closed/i.test(message)
+    )
+      return 'page_closed'
+    if (
+      /debugger (?:is not attached|detached)|no (?:tab|target) with|target .*not found|session with given id not found/i.test(
+        message,
+      )
+    )
+      return 'target_lost'
+  }
+
+  private async unavailable(reason: string): Promise<McpToolResult> {
+    const interrupted = await this.withDownloads(
+      'Sky lost control of the task tab. Check any changes or downloads before retrying.',
+    )
+    return {
+      ...interrupted,
+      isError: true,
+      structuredContent: { ...(interrupted.structuredContent as object), kind: 'browser_unavailable', reason },
+    }
+  }
+
   async callTool(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<McpToolResult> {
     // Native authentication has its own approval deadline. Ordinary browser
     // input (notably Playwright's mouse wheel) otherwise has no timeout at all.
@@ -768,6 +821,11 @@ export class PrivateBrowserSession {
     options.signal?.addEventListener('abort', abort, { once: true })
     let signInOperation: SignInResult['operation'] = 'inspect'
     try {
+      const lost = this.connectionLoss()
+      if (lost)
+        return name === 'sign_in'
+          ? this.signInResult({ status: 'unavailable', reason: 'browser_unavailable', operation: signInOperation })
+          : await this.unavailable(lost)
       if (name === 'sky_show_browser') {
         await this.options.attached?.showTaskWindow?.()
         await this.page.bringToFront()
@@ -973,7 +1031,7 @@ export class PrivateBrowserSession {
           operation: signInOperation,
           reason: options.signal?.aborted
             ? 'cancelled'
-            : /closed|disconnected|Target.*not found|No target/i.test(message)
+            : this.connectionLoss(error) || /closed|disconnected|Target.*not found|No target/i.test(message)
               ? 'browser_unavailable'
               : /Timeout|timed out/i.test(message)
                 ? 'browser_timeout'
@@ -982,6 +1040,9 @@ export class PrivateBrowserSession {
                   : 'inspection_failed',
         })
       }
+      if (this.closed || options.signal?.aborted) return result('The browser task was stopped.', true)
+      const lost = this.connectionLoss(error)
+      if (lost) return await this.unavailable(lost)
       if (this.downloads.size || this.downloadMessages.length)
         return this.withDownloads('Download request handled. Check the saved file before continuing.')
       // Playwright's raw errors can include page text and entered values. Keep
@@ -992,7 +1053,7 @@ export class PrivateBrowserSession {
           'Another page element is covering this control. Inspect the current page for a dialog or overlay before trying again.',
           true,
         )
-      if (/detached|not attached|No element|not found/i.test(message))
+      if (/detached|not attached|No element|not found|execution context was destroyed/i.test(message))
         return result(
           'The selected control changed or disappeared. Take a fresh snapshot before choosing the next action.',
           true,
@@ -1006,7 +1067,7 @@ export class PrivateBrowserSession {
     } finally {
       this.busy = false
       options.signal?.removeEventListener('abort', abort)
-      if (!this.closed) await this.cookies?.save(this.context)
+      if (!this.closed) await this.checkpoint()
     }
   }
 }

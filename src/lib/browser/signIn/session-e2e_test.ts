@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Item } from '@1password/sdk'
 import type { Page } from 'playwright'
 import { digest } from '#lib/computerUse/files.ts'
@@ -17,6 +18,7 @@ import { launchPrivateBrowser } from './launch.ts'
 import { NativeApprovalError } from './nativeApproval.ts'
 import type { NativeAuthenticationApproval } from './nativeAuthentication.ts'
 import { readSignInResult } from './outcome.ts'
+import { RecoveringBrowserSession } from './recovery.ts'
 import { PrivateBrowserSession } from './session.ts'
 
 const PASSWORD = 'mock-Atlas-password-497!'
@@ -523,6 +525,86 @@ test(
         ],
         expected: [true, true, 'Export', false, 'Exported'],
       })
+    }),
+)
+
+test(
+  'a disconnected task recovers its last observed page and sanitizes debugger failures',
+  { timeout: 30000 },
+  async () =>
+    fixture(async (f) => {
+      const addresses: string[] = []
+      const browser = new RecoveringBrowserSession(f.browser, async () =>
+        PrivateBrowserSession.launch({
+          filesDir: f.dir,
+          profileDir: path.join(path.dirname(f.dir), 'profile'),
+          sharedBrowser: await getBrowser(),
+          broker: new SignInBroker(f.options),
+          prepare: async (page) => {
+            await page.context().route('**/*', async (route) => {
+              addresses.push(route.request().url())
+              await route.fulfill({ contentType: 'text/html', body: '<h1>Atlas documents</h1>' })
+            })
+          },
+        }),
+      )
+      try {
+        await browser.callTool('browser_navigate', { url: `https://atlas.example/documents?code=${PASSWORD}#private` })
+        const frames = f.page.frames.bind(f.page)
+        for (const [message, kind] of [
+          [`Protocol error: Debugger is not attached to the tab with id: 42. ${PASSWORD}`, 'browser_unavailable'],
+          [`Target page, context or browser has been closed: ${PASSWORD}`, 'browser_unavailable'],
+          [`Frame was detached: ${PASSWORD}`, undefined],
+          [`Execution context was destroyed: ${PASSWORD}`, undefined],
+        ] as const) {
+          f.page.frames = () => {
+            throw new Error(message)
+          }
+          const reply = await f.browser.callTool('browser_snapshot', {})
+          assert({
+            given: 'a browser exception containing private page data',
+            should: 'distinguish a lost target from an ordinary frame change and disclose no raw message',
+            actual: [
+              (reply.structuredContent as { kind?: string } | undefined)?.kind,
+              reply.isError,
+              text(reply).includes(PASSWORD),
+            ],
+            expected: [kind, true, false],
+          })
+        }
+        f.page.frames = frames
+        // Finish a download between actions, before the worker can deliver its receipt.
+        await f.page.setContent('<a href="data:text/plain,Atlas" download="Atlas.txt">Download</a>')
+        await Promise.all([f.page.waitForEvent('download'), f.page.getByText('Download').click()])
+        for (let attempt = 0; attempt < 100 && !(await readdir(f.dir)).includes('Atlas.txt'); attempt++) await delay(25)
+        await f.page.context().close()
+        const snapshot = await browser.callTool('browser_snapshot', {})
+        assert({
+          given: 'a real Chromium context disappears between navigation and inspection',
+          should: 'release its profile, open only the observed path and return a new snapshot with a fixed diagnostic',
+          actual: [
+            addresses,
+            snapshot.isError,
+            text(snapshot).includes('Atlas documents'),
+            text(snapshot).includes(PASSWORD),
+            snapshot.structuredContent,
+            f.counts.lookup,
+          ],
+          expected: [
+            ['https://atlas.example/documents'],
+            false,
+            true,
+            false,
+            {
+              interruption: 'browser_disconnected',
+              downloads: [{ name: 'Atlas.txt', origin: 'https://atlas.example', digest: digest('Atlas') }],
+            },
+            0,
+          ],
+        })
+      } finally {
+        await browser.close()
+      }
     }),
 )
 

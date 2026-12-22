@@ -69,6 +69,43 @@ test('browser trace pairs overlapping calls, excludes free text and flushes on e
   }
 })
 
+test('browser trace preserves only known connection failure categories across recovery', async () => {
+  const taskDir = await mkdtemp(path.join(tmpdir(), 'sky-browser-trace-'))
+  try {
+    await withBrowserTrace({ taskDir }, 'reasoning', async (trace) => {
+      for (const state of [
+        { interruption: 'target_lost' },
+        { kind: 'browser_recovered', interruption: 'page_closed' },
+        { kind: 'browser_unavailable', reason: 'private error text' },
+      ]) {
+        const browser = trace.browser({
+          callTool: async () => ({ isError: !!state.kind, content: [], structuredContent: state }),
+        })
+        await browser.callTool('browser_snapshot', {})
+      }
+      return { outcome: 'blocked' }
+    })
+    const rows = (await readFile(path.join(taskDir, 'trace.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s))
+    assert({
+      given: 'a recovered snapshot, an uncertain action, and an unknown error containing private text',
+      should: 'preserve the interruption separately from the final status without serializing free text',
+      actual: rows
+        .filter((entry) => entry.kind === 'result')
+        .map((entry) => [entry.status, entry.reason, entry.interruption]),
+      expected: [
+        ['ok', undefined, 'target_lost'],
+        ['failed', 'browser_recovered', 'page_closed'],
+        ['failed', 'browser_unavailable', undefined],
+      ],
+    })
+  } finally {
+    await rm(taskDir, { recursive: true, force: true })
+  }
+})
+
 test('an unavailable trace cannot prevent browser work or overwrite an existing file', async () => {
   const taskDir = await mkdtemp(path.join(tmpdir(), 'sky-browser-trace-'))
   const file = path.join(taskDir, 'trace.jsonl')

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-25
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Sky's browser
@@ -147,12 +147,14 @@ If the editor rejects the change or replaces the block, inspect a fresh snapshot
 With the official
 extension, a background tab can time out on a click and then leave Chromium's
 wheel-event acknowledgment pending indefinitely; Playwright's wheel API has no
-action timeout. A browser-action deadline retires an unresponsive page, and
-`signIn/recovery.ts` reconnects inside the same credential worker. It preserves
-the run's native grant and downloaded files, reopens the last observed HTTPS
-origin/path, and requires a fresh inspection before any uncertain input is
-repeated. Only a read-only snapshot is retried automatically. Recovery is bounded
-to two connections per task; native authentication keeps its own approval deadline.
+action timeout. A browser-action deadline retires an unresponsive page.
+A disconnected browser, closed or crashed tab, or detached debugger can fail immediately.
+Both paths use `signIn/recovery.ts` to reconnect inside the same credential worker, preserving the run's native grant
+and downloaded files. A detached element only needs a new snapshot.
+Recovery reopens the last observed HTTPS origin and path, omitting query and fragment.
+Without an observed address, the new tab stays blank.
+Only a read-only snapshot is retried automatically. Check the page and files before repeating any uncertain input.
+Recovery is bounded to two connections per task. Native authentication keeps its own approval deadline.
 The Jev runner rechecks the page after model reasoning and before sending input.
 A delayed SPA navigation or replacement of the controls invalidates the old
 decision before the input is sent.
@@ -461,6 +463,7 @@ Only `completed` counts as success. The command and chat keep the report and ava
 Match an `action` to its `result` by step number, including when calls overlap.
 An action without a result may have taken effect before interruption. Check the page before repeating it.
 The trace contains tool names, timestamps, durations, fixed result categories and the final task outcome.
+An `interruption` records the original failure category even when the replacement tab returns a successful snapshot.
 It excludes arguments, page content, addresses, filenames, model replies and raw errors.
 The separate report and downloads can contain task content.
 

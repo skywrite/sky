@@ -11,7 +11,7 @@ import { browserOutcome, FINISH_TASK_TOOL } from './outcome.ts'
 type Driver = 'reasoning' | 'jev'
 type Ending = Parameters<typeof browserOutcome>[0]
 type Status = 'ok' | 'failed' | 'blocked'
-type Complete = (status: Status, reason?: string) => void
+type Complete = (status: Status, reason?: string, interruption?: string) => void
 
 const browserTools = new Set([
   ...BROWSER_TOOL_NAMES,
@@ -34,11 +34,27 @@ function failure(message: string) {
   return 'action_failed'
 }
 
-function completeCall(done: Complete, name: string, result: McpToolResult) {
-  const kind = (result.structuredContent as { kind?: unknown } | undefined)?.kind
+function completeCall(complete: Complete, name: string, result: McpToolResult) {
+  const state = result.structuredContent as { kind?: unknown; reason?: unknown; interruption?: unknown } | undefined
+  const kind = state?.kind
+  const cause = state?.interruption ?? (kind === 'browser_unavailable' ? state?.reason : undefined)
+  const interruption =
+    typeof cause === 'string' &&
+    [
+      'browser_timeout',
+      'browser_unavailable',
+      'browser_disconnected',
+      'page_crashed',
+      'page_closed',
+      'target_lost',
+    ].includes(cause)
+      ? cause
+      : undefined
+  const done = (status: Status, reason?: string) => complete(status, reason, interruption)
   if (kind === 'authentication_required' || kind === 'protected_field') return done('blocked', kind)
   if (
     kind === 'browser_timeout' ||
+    kind === 'browser_unavailable' ||
     kind === 'browser_recovered' ||
     kind === 'not_editable' ||
     kind === 'text_not_confirmed'
@@ -83,8 +99,16 @@ export class BrowserTaskTrace {
     const step = ++this.step
     const start = performance.now()
     this.write({ kind: 'action', step, tool })
-    return (status, reason) => {
-      this.write({ kind: 'result', step, tool, status, reason, ms: Math.round(performance.now() - start) })
+    return (status, reason, interruption) => {
+      this.write({
+        kind: 'result',
+        step,
+        tool,
+        status,
+        reason,
+        interruption,
+        ms: Math.round(performance.now() - start),
+      })
     }
   }
 
