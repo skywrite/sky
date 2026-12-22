@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Recap commands
@@ -104,7 +104,7 @@ it that way ([summary notes](../../summary/docs/README.md)). Its rules:
   several days names its root on the later days. `dropCapturedThreads`
   leaves those threads to the capture, so the model reads one conversation
   once.
-- **Opus 5.5 at high effort writes it**, under a 750k reading budget in the
+- **Opus 5.6 at high effort writes it**, under a 750k reading budget in the
   model's tokens, the fit and ratio the day summary uses; over budget it
   refuses rather than trims. The model writes the Channels block (an activity
   summary for every input channel under alphabetical `### #channel` headings
@@ -145,7 +145,7 @@ the day's existing file. Its rules:
   GitHub's, so a Slack day could only be filed under those.
   The model reads the recap against every tag used since 2025, ranked by the service's tag score, where recent files
   weigh more.
-  It runs on the reasoning role (Opus 5.5): uncapped, the fast role returned most of the menu for a busy day.
+  It runs on the reasoning role (Opus 5.6): uncapped, the fast role returned most of the menu for a busy day.
 - **Rel comes from the body and the prior.**
   Subjects extracted from the recap body resolve against the entity index (projects of any status); this app's earlier
   refs are candidates too.

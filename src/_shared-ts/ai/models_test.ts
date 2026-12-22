@@ -6,6 +6,7 @@ import { createSecret } from '#lib/secrets/marshal.ts'
 import type { SkyConfig } from '#shared/config/types.ts'
 import { assert, test } from '#test'
 import { withShippedConfig } from '#test/shippedConfig.ts'
+import { effectiveEffort } from '#universal/ai/effort.ts'
 import { forgetKey } from './keychainAuthFetch.ts'
 import { PROVIDER_KEYS } from './llm/providerKeys.ts'
 import {
@@ -16,6 +17,7 @@ import {
   getAllProfiles,
   getProfile,
   getRoles,
+  getToolAssignments,
   KNOWN_PROVIDERS,
   resolveProfile,
   roleProfile,
@@ -39,6 +41,8 @@ test('custom reasoning presets suppress unsupported sampling without an explicit
     defineProfile({ provider: 'openai', model: 'gpt-6.3-astra' }),
     defineProfile({ provider: 'anthropic', model: 'claude-sonnet-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-sonnet-5-5' }),
+    defineProfile({ provider: 'anthropic', model: 'claude-sonnet-5-6' }),
+    defineProfile({ provider: 'anthropic', model: 'claude-opus-5-6' }),
     defineProfile({ provider: 'anthropic', model: 'claude-haiku-5-5' }),
     defineProfile({ provider: 'anthropic', model: 'claude-fable-5-2' }),
     defineProfile({ provider: 'gemini', model: 'gemini-4-neon' }),
@@ -207,7 +211,7 @@ test('role assignments resolve the current preset, including overridden built-in
     roles: { reasoning: 'deep-work' },
     profiles: {
       'deep-work': { provider: 'openai', model: 'gpt-6-astra', options: { reasoningEffort: 'high' } },
-      'default-sonnet-5.5': { provider: 'anthropic', model: 'claude-sonnet-5-5', options: { effort: 'low' } },
+      'default-sonnet-5.6': { provider: 'anthropic', model: 'claude-sonnet-5-6', options: { effort: 'low' } },
       'default-gpt-6.1-sol-ultrafast': {
         provider: 'openai',
         model: 'gpt-6.1-sol',
@@ -216,7 +220,7 @@ test('role assignments resolve the current preset, including overridden built-in
     },
   }
   const before = getProfile(getRoles(config).reasoning, config)
-  config.roles!.reasoning = 'default-sonnet-5.5'
+  config.roles!.reasoning = 'default-sonnet-5.6'
   const after = getProfile(getRoles(config).reasoning, config)
   assert({
     given: 'a role reassigned to a customized built-in preset',
@@ -228,7 +232,7 @@ test('role assignments resolve the current preset, including overridden built-in
       after.contextWindow,
       getProfile('default-gpt-6.1-sol-ultrafast', config).label === getProfile('default-gpt-6.1-sol-ultrafast').label,
     ],
-    expected: ['gpt-6-astra', 'claude-sonnet-5-5', { effort: 'low' }, 1_000_000, true],
+    expected: ['gpt-6-astra', 'claude-sonnet-5-6', { effort: 'low' }, 1_000_000, true],
   })
 })
 
@@ -256,9 +260,9 @@ test('resolveProfile demuxes generic settings from provider-specific options and
     temperature: 0,
   })
   const optionless = resolveProfile(defineProfile({ provider: 'lm-studio', model: 'google/gemma-4-e4b' }))
-  // Guarded on a thinking profile: Opus 5.5 rejects temperature/topP/topK outright,
+  // Guarded on a thinking profile: Opus 5.6 rejects temperature/topP/topK outright,
   // so a leak here is a 400 in production, not a quality nudge.
-  const thinking = aiModelByProfile('default-opus-5.5', { temperature: 0, maxOutputTokens: 4096 })
+  const thinking = aiModelByProfile('default-opus-5.6', { temperature: 0, maxOutputTokens: 4096 })
   assert({
     given: 'non-thinking vs thinking profiles with temperature overrides',
     should: 'keep temperature on non-thinking, omit providerOptions when optionless, and drop sampling on thinking',
@@ -279,10 +283,10 @@ test('default-haiku-5.5 runs without thinking at low effort and still drops samp
   })
 })
 
-/** Adaptive thinking as Fable 5.2 receives it: reasoning that no longer matches is dropped, not refused. */
+/** Adaptive thinking as the models that refuse a changed history receive it: reasoning that no longer matches is dropped, not refused. */
 const STALE_REASONING_SET_ASIDE = { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } }
 
-test('Fable 5.2 presets serialize adaptive thinking and native structured output', async () => {
+test('Fable 5.2, Opus 5.6 and Sonnet 5.6 presets serialize adaptive thinking and native structured output', async () => {
   const requests: unknown[][] = []
   const provider = createAnthropic({
     apiKey: 'test-api-key',
@@ -311,7 +315,13 @@ test('Fable 5.2 presets serialize adaptive thinking and native structured output
     }) as typeof fetch,
   })
   const summaries: string[] = []
-  for (const name of ['default-fable-5.2', 'default-fable-5.2-high']) {
+  for (const name of [
+    'default-fable-5.2',
+    'default-fable-5.2-high',
+    'default-opus-5.6',
+    'default-opus-5.6-medium',
+    'default-sonnet-5.6',
+  ]) {
     const profile = getProfile(name, { models: { strong: '', fast: '', transcription: '' } })
     const result = await generateText({
       ...resolveProfile(profile, { temperature: 0, topP: 1, topK: 1 }),
@@ -331,15 +341,18 @@ test('Fable 5.2 presets serialize adaptive thinking and native structured output
     summaries.push(result.output.summary)
   }
   assert({
-    given: 'both Fable 5.2 presets generating structured output through the installed Anthropic adapter',
+    given: 'Fable 5.2, Opus 5.6 and Sonnet 5.6 presets generating structured output through the installed adapter',
     should: 'use the new model and requested effort without sampling parameters or forced tool calls',
     actual: { requests, summaries },
     expected: {
       requests: [
         ['claude-fable-5-2', 'xhigh', STALE_REASONING_SET_ASIDE, 'json_schema', null, null, null, null],
         ['claude-fable-5-2', 'high', STALE_REASONING_SET_ASIDE, 'json_schema', null, null, null, null],
+        ['claude-opus-5-6', 'xhigh', STALE_REASONING_SET_ASIDE, 'json_schema', null, null, null, null],
+        ['claude-opus-5-6', 'medium', STALE_REASONING_SET_ASIDE, 'json_schema', null, null, null, null],
+        ['claude-sonnet-5-6', 'high', STALE_REASONING_SET_ASIDE, 'json_schema', null, null, null, null],
       ],
-      summaries: ['Atlas is ready.', 'Atlas is ready.'],
+      summaries: Array(5).fill('Atlas is ready.'),
     },
   })
 })
@@ -418,7 +431,7 @@ test('a Fable 5.2 request carries the beta header its stale-reasoning setting ne
 test('tool selection uses the active caller, a live model role, or a pinned language preset', () => {
   const config: SkyConfig['ai'] = {
     models: { strong: '', fast: '', transcription: '' },
-    roles: { chat: 'default-opus-5.5', vision: 'atlas', balanced: 'atlas' },
+    roles: { chat: 'default-opus-5.6', vision: 'atlas', balanced: 'atlas' },
     profiles: { atlas: { provider: 'ollama', model: 'sample-image' } },
     writingVoiceProfile: 'default-fable-5.2-high',
   }
@@ -433,7 +446,7 @@ test('tool selection uses the active caller, a live model role, or a pinned lang
     toolModel('read_image', second, config) === second,
     modelId(toolModel('me_voice', parent, config).model),
   ]
-  config.roles = { ...config.roles, balanced: 'default-sonnet-5.5' }
+  config.roles = { ...config.roles, balanced: 'default-sonnet-5.6' }
   config.toolAssignments.read_image = { kind: 'preset', value: 'atlas' }
   const pinned = modelId(toolModel('read_image', parent, config).model)
   config.profiles = { atlas: { provider: 'ollama', model: 'sample-revised' } }
@@ -447,7 +460,7 @@ test('tool selection uses the active caller, a live model role, or a pinned lang
       pinned,
       modelId(toolModel('read_image', second, config).model),
     ],
-    expected: [[true, 'sample-image'], [true, 'sample-image'], 'claude-sonnet-5-5', 'sample-image', 'sample-revised'],
+    expected: [[true, 'sample-image'], [true, 'sample-image'], 'claude-sonnet-5-6', 'sample-image', 'sample-revised'],
   })
   config.toolAssignments.me_voice = { kind: 'preset', value: 'missing' }
   let message = ''
@@ -477,7 +490,7 @@ test('custom tool effort stays local to the tool and follows provider-specific o
     },
     toolAssignments: { me_voice: { kind: 'preset', value: 'atlas', effort: 'low' } },
   }
-  const chat = aiModelByProfile('default-opus-5.5')
+  const chat = aiModelByProfile('default-opus-5.6')
   const writer = () => toolModel('me_voice', chat, config).providerOptions
   const low = writer()
   const vision = toolModel('read_image', chat, config).providerOptions
@@ -533,6 +546,68 @@ test('retired Astra and Savant aliases redirect saved assignments unless explici
     should: 'keep the explicit assignment',
     actual: assignments(custom),
     expected: [custom, custom],
+  })
+})
+
+test('choices saved on the 5.5 presets run 5.6, whether the preset was edited or left alone', () => {
+  const opus = { provider: 'anthropic', model: 'claude-opus-5-5' }
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5' }
+  const saved = (profiles: NonNullable<SkyConfig['ai']['profiles']>): SkyConfig['ai'] => ({
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { reasoning: 'default-opus-5.5', balanced: 'default-sonnet-5.5' },
+    taskAssignments: { 'daily-summary': { kind: 'preset', value: 'default-opus-5.5-medium' } },
+    toolAssignments: { me_voice: { kind: 'preset', value: 'default-sonnet-5.5' } },
+    profiles,
+  })
+  const runs = (config: SkyConfig['ai']) =>
+    [
+      roleProfile('reasoning', config),
+      roleProfile('balanced', config),
+      taskProfile('daily-summary', config),
+      getToolAssignments(config).me_voice,
+    ].map((choice) => {
+      const name = typeof choice === 'string' ? choice : choice?.kind === 'preset' ? choice.value : ''
+      const profile = getProfile(name, config)
+      return [name, profile.model, effectiveEffort(profile)].join(' ')
+    })
+  assert({
+    given: 'a role, a task and a tool saved on the 5.5 presets, unedited',
+    should: 'run each 5.6 preset at the effort the old one ran at',
+    actual: runs(saved({})),
+    expected: [
+      'default-opus-5.6 claude-opus-5-6 xhigh',
+      'default-sonnet-5.6 claude-sonnet-5-6 high',
+      'default-opus-5.6-medium claude-opus-5-6 medium',
+      'default-sonnet-5.6 claude-sonnet-5-6 high',
+    ],
+  })
+  assert({
+    given: 'the same choices with an Opus preset edited to low and a Sonnet copy that states no effort',
+    should: 'carry the edit to 5.6 and keep the effort Sonnet 5.5 defaulted to',
+    actual: runs(
+      saved({
+        'default-opus-5.5': { ...opus, options: { effort: 'low', thinking: { type: 'adaptive' } } },
+        'default-sonnet-5.5': { ...sonnet, contextWindow: 500_000 },
+      }),
+    ),
+    expected: [
+      'default-opus-5.6 claude-opus-5-6 low',
+      'default-sonnet-5.6 claude-sonnet-5-6 high',
+      'default-opus-5.6-medium claude-opus-5-6 medium',
+      'default-sonnet-5.6 claude-sonnet-5-6 high',
+    ],
+  })
+  const newer = saved({
+    'default-opus-5.5': { ...opus, options: { effort: 'low' } },
+    'default-opus-5.6': { provider: 'anthropic', model: 'claude-opus-5-6', options: { effort: 'max' } },
+    'default-sonnet-5.5': { provider: 'ollama', model: 'sample-model' },
+    'deep-work': { ...opus, options: { effort: 'high' } },
+  })
+  assert({
+    given: 'an edit of the 5.6 preset itself, another model under a retired name, and a named preset on Opus 5.5',
+    should: 'prefer the newer edit and leave the person’s own presets on the models they chose',
+    actual: [...runs(newer).slice(0, 2), getProfile('deep-work', newer).model],
+    expected: ['default-opus-5.6 claude-opus-5-6 max', 'default-sonnet-5.5 sample-model ', 'claude-opus-5-5'],
   })
 })
 

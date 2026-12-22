@@ -3,9 +3,9 @@ import type { ChatSettingsHost, ThreadRestore } from './mod.ts'
 import { restoredModelPrefs } from './modelSettings.ts'
 
 const catalog = {
-  defaultModel: 'default-opus-5.5',
+  defaultModel: 'default-opus-5.6',
   readingBudget: () => 100_000,
-  choices: () => [{ name: 'default-opus-5.5' }, { name: 'default-sonnet-5.5' }],
+  choices: () => [{ name: 'default-opus-5.6' }, { name: 'default-sonnet-5.6' }],
 } as unknown as ChatSettingsHost
 
 /** A saved chat with one exchange, whose recovery record names a profile and an effort. */
@@ -30,20 +30,30 @@ test('restoredModelPrefs - a chat saved under a retired profile opens on the def
       given: 'a saved chat set to a profile the catalog no longer has, with no configuration of its own',
       should: 'open on the default model at its default effort, still locked to the conversation',
       actual: [prefs.profile, prefs.effort, prefs.modelSettingsLocked],
-      expected: ['default-opus-5.5', 'default', true],
+      expected: ['default-opus-5.6', 'default', true],
     })
   }
 })
 
+test('restoredModelPrefs - a chat saved under a replaced profile opens on the one that replaced it', () => {
+  const prefs = restoredModelPrefs({}, savedUnder('default-sonnet-5.5', 'max'), catalog)
+  assert({
+    given: 'a saved chat on Sonnet 5.5, whose replacement the catalog has',
+    should: 'open on Sonnet 5.6 at the effort it was saved with',
+    actual: [prefs.profile, prefs.effort, prefs.modelSettingsLocked],
+    expected: ['default-sonnet-5.6', 'max', true],
+  })
+})
+
 test('restoredModelPrefs - known profiles and saved configurations stay as they were', () => {
-  const known = restoredModelPrefs({}, savedUnder('default-sonnet-5.5'), catalog)
+  const known = restoredModelPrefs({}, savedUnder('default-sonnet-5.6'), catalog)
   const config = { provider: 'anthropic', model: 'claude-haiku-4-5' }
   const configured = restoredModelPrefs({}, savedUnder('default-haiku-4.5', 'default', config), catalog)
   assert({
     given: 'a chat on a profile the catalog has, and one on a retired profile that kept its configuration',
     should: 'keep both as saved',
     actual: [known.profile, known.effort, configured.profile, configured.modelConfig],
-    expected: ['default-sonnet-5.5', 'high', 'default-haiku-4.5', config],
+    expected: ['default-sonnet-5.6', 'high', 'default-haiku-4.5', config],
   })
 })
 
@@ -52,22 +62,22 @@ test('restoredModelPrefs - a new chat asked for a retired profile starts on the 
     given: 'a new chat whose pending settings name a retired profile',
     should: 'start on the default model',
     actual: restoredModelPrefs({ profile: 'default-haiku-4.5', effort: 'low' }, undefined, catalog),
-    expected: { profile: 'default-opus-5.5', effort: 'default' },
+    expected: { profile: 'default-opus-5.6', effort: 'default' },
   })
 })
 
 test('restoredModelPrefs - a budget a chat was saved with is not restored', () => {
   const saved = {
-    ...savedUnder('default-opus-5.5'),
+    ...savedUnder('default-opus-5.6'),
     resume: {
-      recovery: { version: 1, contextTokens: 277_315, host: { profile: 'default-opus-5.5', contextTokens: 500_000 } },
+      recovery: { version: 1, contextTokens: 277_315, host: { profile: 'default-opus-5.6', contextTokens: 500_000 } },
     },
   } as unknown as ThreadRestore
   assert({
     given: 'a chat saved while it had a budget of its own, in its snapshot and in its saved file',
     should: 'open with its model and effort alone: what it reads is what that model holds',
     actual: restoredModelPrefs({}, saved, catalog),
-    expected: { modelSettingsLocked: true, modelConfig: undefined, profile: 'default-opus-5.5', effort: 'default' },
+    expected: { modelSettingsLocked: true, modelConfig: undefined, profile: 'default-opus-5.6', effort: 'default' },
   })
 })
 

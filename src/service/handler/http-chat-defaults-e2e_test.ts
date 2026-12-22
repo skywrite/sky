@@ -16,7 +16,7 @@ test(
   async (t) => {
     const presets = [
       { name: 'starter', label: 'Starter', provider: 'openai', model: 'gpt-6.1-sol' },
-      { name: 'atlas', label: 'Atlas', provider: 'anthropic', model: 'claude-opus-5-5' },
+      { name: 'atlas', label: 'Atlas', provider: 'anthropic', model: 'claude-opus-5-6' },
       { name: 'sample', label: 'Sample', provider: 'gemini', model: 'gemini-4-neon' },
     ]
     let profile = 'starter'
@@ -252,7 +252,7 @@ async function checkDecisionAssignments(page: Page, origin: string) {
   await page.getByRole('option', { name: 'Reasoning' }).click()
   await save.click()
   await research.getByText('Follows Reasoning').waitFor()
-  await research.getByText('Claude Opus 5.5').waitFor()
+  await research.getByText('Claude Opus 5.6').waitFor()
   await page.goto(`${tasks}/decision-research`)
   await dialog.getByRole('button', { name: 'Reset to default' }).click()
   await dialog.getByText('Medium effort', { exact: true }).waitFor()
@@ -306,14 +306,14 @@ async function checkBuilderAssignment(page: Page, origin: string) {
   await builder.getByText('Specific preset').waitFor()
   await page.reload()
   await builder.getByText('Gemini 4 Neon').waitFor()
-  await daily.getByText('Claude Opus 5.5').waitFor()
+  await daily.getByText('Claude Opus 5.6').waitFor()
   await maybeScreenshot(page.locator('.sky-models'), 'models-by-task.png')
   await page.goto(`${tasks}/agent-builder`)
   await dialog.getByRole('button', { name: 'Reset to default' }).click()
   titles.push(await page.title())
   await save.click()
   await builder.getByText('Follows Reasoning').waitFor()
-  await builder.getByText('Claude Opus 5.5').waitFor()
+  await builder.getByText('Claude Opus 5.6').waitFor()
   const overview = 'sky · Models by task'
   const assignment = 'sky · Agent builder model'
   assert({
@@ -376,7 +376,7 @@ async function checkToolAssignments(page: Page, origin: string) {
   await dialog.getByText('Follow a role', { exact: true }).click()
   await dialog.getByLabel('Model role', { exact: true }).click()
   await page.getByRole('option', { name: 'Balanced' }).click()
-  await modelTitle.getByText('Claude Opus 5.5').waitFor()
+  await modelTitle.getByText('Claude Opus 5.6').waitFor()
   await maybeScreenshot(dialog, 'tool-assignment-role.png')
   await save()
   await ghost.getByText('Follows Balanced').waitFor()
@@ -405,9 +405,9 @@ async function checkToolAssignments(page: Page, origin: string) {
   await image.click()
   await dialog.getByText('Custom', { exact: true }).click()
   await dialog.getByPlaceholder('Choose a preset').click()
-  await page.getByRole('option', { name: /Claude Opus 5.5/ }).click()
+  await page.getByRole('option', { name: /Claude Opus 5.6/ }).click()
   await dialog.getByRole('radio', { name: 'Max' }).click()
-  await modelTitle.getByText('Claude Opus 5.5 · Max effort').waitFor()
+  await modelTitle.getByText('Claude Opus 5.6 · Max effort').waitFor()
   await maybeScreenshot(page, 'tool-effort-phone.png')
   await dialog.getByPlaceholder('Choose a preset').click()
   await page.getByRole('option', { name: /Gemini 4 Neon/i }).click()

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ModelProfile } from '#shared/ai/models.ts'
+import { currentProfileName, type ModelProfile } from '#shared/ai/models.ts'
 import { isEffortOverride, optionsWithoutEffort } from '#universal/ai/effort.ts'
 import type { ChatSettingsHost, ThreadPrefs, ThreadRestore } from './mod.ts'
 
@@ -31,14 +31,16 @@ export function restoredModelPrefs(
 }
 
 /**
- * A chat set to a profile since retired from the catalog opens on the default model, at
- * that model's default effort; looking the old name up would fail the open. A chat that
- * kept its own configuration still runs as saved.
+ * A chat set to a profile since retired from the catalog opens on the one that replaced it.
+ * With no replacement it opens on the default model, at that model's default effort; looking
+ * the old name up would fail the open. A chat that kept its own configuration still runs as saved.
  */
 function knownProfile(prefs: ThreadPrefs, catalog: ChatSettingsHost | undefined): ThreadPrefs {
   if (!catalog || !prefs.profile || prefs.modelConfig) return prefs
-  if (catalog.choices().some((choice) => choice.name === prefs.profile)) return prefs
-  return { ...prefs, profile: catalog.defaultModel, effort: 'default' }
+  const known = Object.fromEntries(catalog.choices().map((choice) => [choice.name, choice]))
+  const profile = currentProfileName(prefs.profile, known)
+  if (!Object.hasOwn(known, profile)) return { ...prefs, profile: catalog.defaultModel, effort: 'default' }
+  return profile === prefs.profile ? prefs : { ...prefs, profile }
 }
 
 function fromRestore(prefs: ThreadPrefs, restore: ThreadRestore, catalog: ChatSettingsHost | undefined): ThreadPrefs {

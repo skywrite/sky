@@ -1,6 +1,6 @@
 ---
 created: 2026-08-15
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # ai:context — how a question becomes a bounded notebook query
@@ -11,7 +11,7 @@ Each stage is its own command, composable from the CLI:
    duration (`since`), a stated end (`until`), and any explicit `dates`
    from the message, then enforces the coverage invariant below in code.
 2. **`ai:context:sel`** (`sel.ts`) writes GraphQL against the DomainCollection schema.
-   It uses Opus 5.5 by default and Sol Ultrafast at low effort when a voice call is waiting.
+   It uses Opus 5.6 by default and Sol Ultrafast at low effort when a voice call is waiting.
    A caller such as Decisions can supply a model task through `ai:context:files` for the query and any repairs.
    A stated `since` becomes `recent:` on every
    dated root with `limit` omitted (the period is the bound); a stated end

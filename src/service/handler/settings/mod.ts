@@ -30,7 +30,13 @@ import {
   type DecisionProvider,
 } from '#shared/ai/decisions.ts'
 import { GEMINI_SECRET } from '#shared/ai/llm/geminiProvider.ts'
-import { currentProfileName, getTaskAssignments, getToolAssignments, type ModelProfile } from '#shared/ai/models.ts'
+import {
+  currentProfileName,
+  currentProfiles,
+  getTaskAssignments,
+  getToolAssignments,
+  type ModelProfile,
+} from '#shared/ai/models.ts'
 import {
   dayReviewConfig,
   ENV_OVERRIDES,
@@ -300,7 +306,7 @@ export interface ModelRow {
   role: string
   /** The role in plain words: Thinking, Quick, … */
   label: string
-  /** `Claude Opus 5.5 · Anthropic` */
+  /** `Claude Opus 5.6 · Anthropic` */
   value: string
   /** The configuration the role points at, by name */
   profile: string
@@ -1022,6 +1028,8 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   app.delete('/profile/:name', async (c) => {
     const name = c.req.param('name')
     const config = options.load().config
+    const saved = config.ai.profiles ?? {}
+    const yours = currentProfiles(saved)
     const using = [
       ...modelRows(options, config)
         .filter((role) => role.profile === name)
@@ -1046,13 +1054,16 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
         409,
       )
     if (options.builtinProfiles().some((profile) => profile.name === name)) {
-      const yours = options.load().config.ai.profiles ?? {}
-      if (!(name in yours)) return c.json({ message: 'that configuration is built in — it lives in code' }, 400)
-    } else if (!(options.load().config.ai.profiles ?? {})[name]) {
+      if (!Object.hasOwn(yours, name))
+        return c.json({ message: 'that configuration is built in — it lives in code' }, 400)
+    } else if (!Object.hasOwn(yours, name)) {
       return c.json({ message: `no such configuration: ${name}` }, 404)
     }
     try {
-      await options.deleteProfile(name)
+      // An edit saved under a retired built-in shows here as an edit of its replacement, and goes with it.
+      for (const key of Object.keys(saved)) {
+        if (Object.hasOwn(currentProfiles({ [key]: saved[key]! }), name)) await options.deleteProfile(key)
+      }
       return c.json({ ok: true })
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
@@ -1080,8 +1091,9 @@ const ACCOUNT_EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/
 /** Editing effort creates an override. Keep the preset label while its model and service tier match. */
 function settingsProfiles(host: SettingsHost, config: SkyConfig): Record<string, ModelProfile> {
   const builtins = Object.fromEntries(host.builtinProfiles().map((profile) => [profile.name, profile]))
-  const all = { ...builtins, ...config.ai.profiles }
-  for (const [name, profile] of Object.entries(config.ai.profiles ?? {})) {
+  const yours = currentProfiles(config.ai.profiles)
+  const all = { ...builtins, ...yours }
+  for (const [name, profile] of Object.entries(yours)) {
     const builtin = builtins[name]
     if (
       builtin?.label &&
@@ -1143,7 +1155,7 @@ function profileRows(host: SettingsHost, config: SkyConfig): ProfileRow[] {
   }
   const builtins = host.builtinProfiles()
   const builtinNames = new Set(builtins.map((profile) => profile.name))
-  const yours = Object.entries(config.ai.profiles ?? {}).map(
+  const yours = Object.entries(currentProfiles(config.ai.profiles)).map(
     ([name, profile]): ProfileRow => ({
       name,
       builtin: false,

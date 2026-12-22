@@ -48,7 +48,7 @@ const TAG_ROLE: Role = 'reasoning'
 // The digest reads a whole day of channels at once and the day summary
 // reads the digest: the reasoning model at high effort here, and the
 // summary keeps its own model.
-const DEFAULT_PROFILE = 'default-opus-5.5'
+const DEFAULT_PROFILE = 'default-opus-5.6'
 const DEFAULT_EFFORT: EffortOverride = 'high'
 
 // A day's channels and the earlier threads they reply to, in the model's

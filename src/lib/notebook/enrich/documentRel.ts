@@ -504,7 +504,7 @@ export const documentRelServicesFor = (meeting?: FiledMeeting): DocumentRelServi
   async extract(transcript, today) {
     // Reading references is judgment, not lookup: the fast role found the
     // same two explicit references in one run of three (2026-10-06). It runs
-    // on Opus 5.5, as the match below does: nobody waits on a save.
+    // on Opus 5.6, as the match below does: nobody waits on a save.
     const { output } = await generateText({
       ...aiModelFor(OPUS),
       abortSignal: AbortSignal.timeout(60_000),

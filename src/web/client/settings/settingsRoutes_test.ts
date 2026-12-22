@@ -76,9 +76,9 @@ test('settings routes resolve canonical paths, legacy redirects, speech pages, c
 
 test('models routes and preset helpers resolve roles, tasks, library edits, and custom effort preservation', () => {
   const builtin: ProfileRow = {
-    name: 'default-opus-5.5',
+    name: 'default-opus-5.6',
     provider: 'anthropic',
-    model: 'claude-opus-5-5',
+    model: 'claude-opus-5-6',
     builtin: true,
     roles: ['Reasoning'],
     options: { effort: 'xhigh' },
@@ -108,7 +108,7 @@ test('models routes and preset helpers resolve roles, tasks, library edits, and 
         modelsRoute('/settings/decisions'),
         modelsRoute('/settings/ai/models/presets/decisions'),
         modelsRoute('/settings/ai/models/presets/new'),
-        modelsRoute(presetHref('default-sonnet-5.5')),
+        modelsRoute(presetHref('default-sonnet-5.6')),
         modelsRoute(roleHref('reasoning')),
         modelsRoute(taskHref('meeting-summary')),
         modelsRoute(toolsHref),
@@ -127,14 +127,14 @@ test('models routes and preset helpers resolve roles, tasks, library edits, and 
         { view: 'assignments', detail: { kind: 'decisions' } },
         { view: 'library', detail: { kind: 'decisions' } },
         { view: 'library', detail: { kind: 'new' } },
-        { view: 'library', detail: { kind: 'preset', name: 'default-sonnet-5.5' } },
+        { view: 'library', detail: { kind: 'preset', name: 'default-sonnet-5.6' } },
         { view: 'assignments', detail: { kind: 'role', name: 'reasoning' } },
         { view: 'tasks', detail: { kind: 'task', name: 'meeting-summary' } },
         { view: 'tools', detail: null },
         { view: 'tools', detail: { kind: 'tool', name: 'read_image' } },
         { view: 'library', detail: null },
       ],
-      titles: ['Claude Opus 5.5', 'custom-effort', 'GPT 6.3 Astra · Fast'],
+      titles: ['Claude Opus 5.6', 'custom-effort', 'GPT 6.3 Astra · Fast'],
       efforts: [
         ['X-high effort', 'xhigh'],
         ['Custom effort', undefined],

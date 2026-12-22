@@ -37,14 +37,14 @@ import {
   type ModelToolId,
   type ToolAssignments,
 } from '#universal/ai/toolAssignments.ts'
-import { currentProfileName, PROFILES } from './defaultProfiles.ts'
+import { currentProfileName, currentProfiles, PROFILES } from './defaultProfiles.ts'
 
 /**
  * Central registry for AI model selection.
  *
  * Three tiers:
  *   call site -> role      `aiModel('reasoning')`      semantic, stable, model-agnostic
- *   role      -> profile   `reasoning: 'opus-5.5'`     the swap point
+ *   role      -> profile   `reasoning: 'opus-5.6'`     the swap point
  *   profile   -> provider + model + options            the tuned, comparable unit
  *
  * `provider` + `model` are the uniform identity;
@@ -126,7 +126,7 @@ export function defineProfile<P extends Provider>(profile: ModelProfile<P>): Mod
 }
 
 /** Built-in model profiles live in ./defaultProfiles.ts; re-exported here as part of the registry's public surface. */
-export { currentProfileName, PROFILES }
+export { currentProfileName, currentProfiles, PROFILES }
 export { ASTRA_PROFILE, RETIRED_PROFILES } from './defaultProfiles.ts'
 
 export type ProfileName = keyof typeof PROFILES
@@ -144,10 +144,10 @@ export type ProfileName = keyof typeof PROFILES
 export const ROLES = {
   chat: 'default-gpt-6.1-sol-ultrafast',
   frontier: 'default-gpt-6.3-astra-xhigh',
-  reasoning: 'default-opus-5.5',
+  reasoning: 'default-opus-5.6',
   fast: 'default-haiku-5.5',
-  balanced: 'default-sonnet-5.5',
-  vision: 'default-sonnet-5.5',
+  balanced: 'default-sonnet-5.6',
+  vision: 'default-sonnet-5.6',
 } satisfies Record<Role, ProfileName>
 
 const COMMON_KEYS = new Set<string>(['temperature', 'maxOutputTokens', 'topP', 'topK', 'maxRetries'])
@@ -231,7 +231,7 @@ function thinkingEnabled(profile: ModelProfile): boolean {
     return true
   if (
     profile.provider === 'anthropic' &&
-    /^claude-(?:opus-5(?:-5)?|sonnet-5(?:-5)?|fable-5(?:-[12])?|haiku-5-5)(?:$|-\d{8}$)/.test(profile.model)
+    /^claude-(?:opus-5(?:-[56])?|sonnet-5(?:-[56])?|fable-5(?:-[12])?|haiku-5-5)(?:$|-\d{8}$)/.test(profile.model)
   )
     return true
   const thinking = (profile.options as { thinking?: { type?: string } } | undefined)?.thinking
@@ -317,8 +317,9 @@ export function resolveProfile(profile: ModelProfile, overrides?: ModelOverrides
  * Fable 5.2 and Mythos 5.2 tie a reply's reasoning to everything sent before it: the system
  * prompt, the tool list and the earlier messages. When that reasoning comes back after any of
  * those changed, they answer 400 on every account, and a retry sends the same thing again.
- * So they are asked up front to set that reasoning aside. The other Claude models refuse only
- * on newer accounts and are asked after a refusal (staleReasoning.ts).
+ * So they are asked up front to set that reasoning aside. Opus 5.6 and Sonnet 5.6 refuse on
+ * every account too, and the AI SDK already asks them. The other Claude models refuse only on
+ * newer accounts and are asked after a refusal (staleReasoning.ts).
  */
 function refusesChangedHistory(profile: ModelProfile): boolean {
   return profile.provider === 'anthropic' && /^claude-(?:fable|mythos)-5-2(?:$|-\d{8}$)/.test(profile.model)
@@ -332,7 +333,7 @@ export function aiModel(role: Role, overrides?: ModelOverrides): ResolvedModel {
 
 /**
  * The model id a role currently resolves to, in canonical API form
- * (e.g. "claude-opus-5-5") — for call sites that record the model identity
+ * (e.g. "claude-opus-5-6") — for call sites that record the model identity
  * in their output (summary headings, logs, provenance notes). Mirrors
  * aiModel's resolution: configured role -> effective preset.
  */
@@ -366,7 +367,7 @@ const PROVIDERS = new Set<string>(KNOWN_PROVIDERS)
 /** User-defined profiles from ~/.sky/config.jsonc (ai.profiles), validated and converted. */
 function configProfiles(config: SkyConfig['ai'] | undefined): Record<string, ModelProfile> {
   const out: Record<string, ModelProfile> = {}
-  for (const [name, def] of Object.entries(config?.profiles ?? {})) {
+  for (const [name, def] of Object.entries(currentProfiles(config?.profiles))) {
     if (!def || typeof def.model !== 'string' || !PROVIDERS.has(def.provider)) {
       console.warn(`Skipping invalid AI profile "${name}" in ~/.sky/config.jsonc (needs a known provider + a model)`)
       continue
@@ -392,7 +393,7 @@ export function getRoles(config = readSkyConfigFile()?.parsed.ai): Record<Role, 
   return Object.fromEntries(
     Object.entries(ROLES).map(([role, fallback]) => [
       role,
-      currentProfileName(config?.roles?.[role as Role] ?? fallback, config?.profiles ?? {}),
+      currentProfileName(config?.roles?.[role as Role] ?? fallback, currentProfiles(config?.profiles)),
     ]),
   ) as Record<Role, string>
 }
@@ -417,7 +418,7 @@ export function getTaskAssignments(config: SkyConfig['ai'] | undefined): TaskAss
   for (const { id } of MODEL_TASKS) {
     const choice = assignments[id]
     if (choice?.kind === 'preset') {
-      assignments[id] = { kind: 'preset', value: currentProfileName(choice.value, config?.profiles ?? {}) }
+      assignments[id] = { kind: 'preset', value: currentProfileName(choice.value, currentProfiles(config?.profiles)) }
     }
   }
   return assignments
@@ -445,7 +446,9 @@ export function getToolAssignments(config: SkyConfig['ai'] | undefined): ToolAss
     const choice = toolAssignmentFor(tool, config?.toolAssignments)
     if (isDefaultToolAssignment(tool, choice)) continue
     assignments[tool.id] =
-      choice.kind === 'preset' ? { ...choice, value: currentProfileName(choice.value, config?.profiles ?? {}) } : choice
+      choice.kind === 'preset'
+        ? { ...choice, value: currentProfileName(choice.value, currentProfiles(config?.profiles)) }
+        : choice
   }
   return assignments
 }
@@ -475,10 +478,10 @@ export function getAllProfiles(config = readSkyConfigFile()?.parsed.ai): Record<
   return { ...PROFILES, ...configProfiles(config) }
 }
 
-/** Look up a model profile by name; throws if unknown. */
+/** Look up a model profile by name. A retired built-in runs as its replacement; any other unknown name throws. */
 export function getProfile(name: string, config = readSkyConfigFile()?.parsed.ai): ModelProfile {
   const all = getAllProfiles(config)
-  const profile = all[name]
+  const profile = all[currentProfileName(name, all)]
   if (!profile) {
     throw new Error(`Unknown model profile: "${name}". Known profiles: ${Object.keys(all).sort().join(', ')}`)
   }
@@ -507,9 +510,9 @@ export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): Res
 export const SOL_ULTRAFAST_LOW: ModelChoice = { profile: 'default-gpt-6.1-sol-ultrafast', effort: 'low' }
 
 /**
- * Opus 5.5 handles tags, capture links, references to dated records, memory and people-profile updates.
+ * Opus 5.6 handles tags, capture links, references to dated records, memory and people-profile updates.
  * It also writes notebook queries outside voice calls and task-specific searches.
  * Pinning this profile keeps background filing independent of changes to the Reasoning role.
  * Nobody waits on filing, so a speed tier buys nothing there (Chat docs, 2026-11-30).
  */
-export const OPUS: ModelChoice = { profile: 'default-opus-5.5' }
+export const OPUS: ModelChoice = { profile: 'default-opus-5.6' }

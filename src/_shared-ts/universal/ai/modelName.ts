@@ -8,7 +8,7 @@ export const PROVIDER_LABEL: Record<string, string> = {
   subq: 'SubQ',
 }
 
-/** claude-opus-5-5 → Claude Opus 5.5 · gpt-5.5 → GPT 5.5 · subq-savant-1.5 → SubQ Savant 1.5 */
+/** claude-opus-5-6 → Claude Opus 5.6 · gpt-5.5 → GPT 5.5 · subq-savant-1.5 → SubQ Savant 1.5 */
 export function prettyModel(id: string): string {
   const joined = id
     .split(/[-/]/)

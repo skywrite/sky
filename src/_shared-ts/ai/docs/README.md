@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Model registry — roles, profiles, providers
@@ -14,7 +14,7 @@ updated: 2026-12-21
   `frontier` ships on `default-gpt-6.3-astra-xhigh` for weekly summaries, weekly grading and final decision assessments.
   [Decisions](../../../lib/decisionWizard/docs/README.md#investigate-before-recommending) requests the model's
   highest supported effort for the final assessment.
-- **profile** — `default-opus-5.5`. A named provider + model + options tuple; an optional `label` names it
+- **profile** — `default-opus-5.6`. A named provider + model + options tuple; an optional `label` names it
   in pickers and Settings (else the model's name). The shipped set is `defaultProfiles.ts`; a person's own come from
   `ai.profiles` in `~/.sky/config.jsonc` (config wins on a name clash).
 - **provider** — the AI-SDK provider the profile resolves through
@@ -69,6 +69,7 @@ overrides are dropped on thinking profiles because those models reject them
 with a 400.
 For Fable 5.2 and Mythos 5.2 it also asks the API to drop reasoning that no longer matches the request,
 instead of refusing the turn ([2026-11-09](2026-11-09-fable-5-2-refuses-a-reopened-chat.md)).
+Opus 5.6 and Sonnet 5.6 refuse on every account too; the AI SDK makes the same request for them by default.
 The other Claude models refuse the same way only on accounts created on or after 2026-08-31.
 Asking them up front would opt an older account into the check and drop reasoning that reaches the model today,
 so every Claude model is asked only after the API has refused a turn, and that turn is sent once more
@@ -235,19 +236,32 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   a voice call. The voice route runs a call's tools in `duringVoiceCall`
   (`voiceCall.ts`), and a step someone on the line is waiting for asks
   `inVoiceCall()`; the notebook query `ai:context:sel` writes is the one that
-  does. What a save or an import files runs on `OPUS`, the Opus 5.5 profile,
+  does. What a save or an import files runs on `OPUS`, the Opus 5.6 profile,
   named by profile so repointing the reasoning role does not move it.
 - Superseded profiles stay in the catalog unless explicitly retired: a
   person's config or a command flag may still name them. The retired
-  built-ins are SubQ Savant 1.4 (2026-12-21), GPT-6 Astra and GPT-6.2 Astra (2026-12-11), Fable 5.1 (2026-11-09),
+  built-ins are Opus 5.5 and Sonnet 5.5 (2026-12-22), SubQ Savant 1.4 (2026-12-21),
+  GPT-6 Astra and GPT-6.2 Astra (2026-12-11), Fable 5.1 (2026-11-09),
   Haiku 4.5 (2026-10-08), Sonnet 5 (2026-09-28),
   Opus 5 (2026-09-22), Opus 4.6/4.8,
   Sonnet 4.6, GPT-4o, and GPT-5.5. A chat saved under a retired profile, without a saved
-  configuration of its own, opens on the chat default model (`chat/modelSettings.ts`).
+  configuration of its own, opens on the replacement, or on the chat default model when there is none
+  (`chat/modelSettings.ts`). A chat that kept its configuration stays on the model it started with.
 - Removing a built-in strands every saved choice that names it.
   Add the old name and its replacement to `RETIRED_PROFILES` in `defaultProfiles.ts` in the same change.
-  Roles, pinned tasks and Writing Voice follow the replacement through `currentProfileName`.
-  A custom preset under the old name still takes precedence.
+  Roles, pinned tasks and tools, Writing Voice and command flags follow the replacement through `currentProfileName`.
+- Add its model to `RETIRED_MODELS` too. Two things depend on it:
+  - Editing a built-in in Settings saves a full copy under its name, old model included.
+    `currentProfiles` moves that copy to the replacement and keeps its settings. Without the entry, the copy counts
+    as a custom preset and holds every role that names it on the old model.
+    A preset under the old name that runs any other model is the person’s own and still takes precedence.
+  - An agent’s machine updates from GitHub, after the owner’s checkout. Its
+    [relay](../../../lib/agents/docs/README.md) refuses models it does not know, so removing one here would cut
+    off every agent until its machine catches up.
+- Compare the two models’ default effort before replacing a preset that states none.
+  Sonnet went from high on 5.5 to medium on 5.6, so `default-sonnet-5.6` states high.
+- Pi has its own model list and runs on the Reasoning role. Moving that role to a new model needs a Pi release that
+  knows it, or every terminal job an agent delegates stops with “Pi does not recognize”.
 - [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has standard and Fast presets
   (`default-gpt-6.3-astra` and `default-gpt-6.3-astra-fast`) at high effort.
   Frontier uses a separate standard-tier preset at xhigh effort. Changing effort preserves the selected service tier.

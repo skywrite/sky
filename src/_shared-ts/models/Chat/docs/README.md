@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-19
+updated: 2026-12-22
 ---
 
 # Chat model — the pieces under every chat host
@@ -113,7 +113,7 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
   evening's Loom", "Jane's deck from yesterday" become dated mentions by rule;
   the matcher still decides what they refer to, and a dated mention also
   offers the context documents from that day as candidates. The model's own
-  extraction runs on Opus 5.5, as the match does.
+  extraction runs on Opus 5.6, as the match does.
 - **The chat's own products are facts.** Notebook documents a writing tool
   created during the session arrive through the session's created-documents
   hook and join rel directly, without a chooser, even with auto-rel off.
@@ -140,8 +140,8 @@ Tag choice runs on a stronger model than the fast role: run twice over the
 same fifty chats, the fast role picked the same tag set for 42% of them, the
 balanced role for 61%
 ([narrative](2026-10-10-enrichment-stability-before-accuracy.md)). Since
-2026-11-30 it runs on Opus 5.5, as every capture's tags and rel do since
-2026-12-15 (`OPUS` in `ai/models.ts`): of seven models run over the same chats it tied for the most
+2026-11-30 it runs on Opus, as every capture's tags and rel do since
+2026-12-15 (`OPUS` in `ai/models.ts`): of seven models run over the same chats Opus 5.5 tied for the most
 accurate tag pick and repeated its rel pick on every chat
 ([narrative](2026-11-30-nobody-waits-on-filing.md)).
 The choice names the Opus profile, not the reasoning role, so repointing that

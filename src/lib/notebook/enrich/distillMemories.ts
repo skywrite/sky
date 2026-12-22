@@ -62,7 +62,7 @@ function indexLine(m: MemoryEntry): string {
  * Returns undefined on model error — the save proceeds without memory ops,
  * mirroring the other enrichers' abstain behavior.
  *
- * It runs on Opus 5.5 by default, not the fast role: telling what the user
+ * It runs on Opus 5.6 by default, not the fast role: telling what the user
  * taught apart from what the assistant said is a judgment call the fast model
  * did not hold in its first live week. Nobody waits on a save, so it does not
  * run on a speed tier.

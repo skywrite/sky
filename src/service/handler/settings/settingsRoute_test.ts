@@ -68,10 +68,10 @@ function hostWith(config: SkyConfig = CONFIG) {
     load: () => snapshot,
     voices: () => ({ current: config.voice.voice ?? 'marin', groups: GROUPS }),
     models: () => [
-      { role: 'reasoning', label: 'Reasoning', value: 'Claude Opus 5.5 · Anthropic', profile: 'default-opus-5.5' },
+      { role: 'reasoning', label: 'Reasoning', value: 'Claude Opus 5.6 · Anthropic', profile: 'default-opus-5.6' },
     ],
     builtinProfiles: () => [
-      { name: 'default-opus-5.5', provider: 'anthropic', model: 'claude-opus-5-5', options: { effort: 'xhigh' } },
+      { name: 'default-opus-5.6', provider: 'anthropic', model: 'claude-opus-5-6', options: { effort: 'xhigh' } },
     ],
     providers: () => ['anthropic', 'openai', 'ollama', 'lm-studio'],
     writeProfile: async (name, profile) => {
@@ -122,7 +122,7 @@ test('a new chat default and Undo leave shared presets alone and refuse stale ch
   const config = structuredClone(CONFIG)
   const { host } = hostWith(config)
   const starter = roleProfile('chat', config.ai)
-  const shared = 'default-opus-5.5'
+  const shared = 'default-opus-5.6'
   host.models = () => [
     { role: 'chat', label: 'Chat', profile: starter, value: 'Starter' },
     { role: 'reasoning', label: 'Reasoning', profile: shared, value: 'Shared' },
@@ -203,7 +203,7 @@ test('agent priorities follow the decision role unless pinned to a decision pres
     should: 'reject the language model and pick up each valid change on the next run',
     actual: [
       current(),
-      await assign('preset', 'default-opus-5.5'),
+      await assign('preset', 'default-opus-5.6'),
       await assign('preset', 'default-typesafe-jev'),
       current(),
       await assign('role', 'default'),
@@ -216,7 +216,7 @@ test('agent priorities follow the decision role unless pinned to a decision pres
 
 test('decision tasks follow Frontier at different efforts and respect model changes on the next call', async () => {
   const config = structuredClone(CONFIG)
-  config.ai.roles = { frontier: 'default-gpt-6.3-astra-xhigh', reasoning: 'default-opus-5.5' }
+  config.ai.roles = { frontier: 'default-gpt-6.3-astra-xhigh', reasoning: 'default-opus-5.6' }
   config.ai.profiles = { atlas: { provider: 'openai', model: 'gpt-6.3-astra', options: { reasoningEffort: 'low' } } }
   const app = await appWith(hostWith(config).host)
   const assign = async (kind: string, value: string) => {
@@ -251,7 +251,7 @@ test('decision tasks follow Frontier at different efforts and respect model chan
 
 test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {
   const config = structuredClone(CONFIG)
-  config.ai.roles = { reasoning: 'default-opus-5.5' }
+  config.ai.roles = { reasoning: 'default-opus-5.6' }
   config.ai.profiles = { atlas: { provider: 'gemini', model: 'gemini-4-neon' } }
   const { host } = hostWith(config)
   host.providers = () => ['gemini', 'anthropic']
@@ -266,7 +266,7 @@ test('agent builder follows Reasoning unless the owner assigns a specific preset
   const initial = builder()
   const pin = await assign('preset', 'atlas')
   const blocked = await app.request('/settings/_api/profile/atlas', { method: 'DELETE' })
-  config.ai.roles.reasoning = 'default-sonnet-5.5'
+  config.ai.roles.reasoning = 'default-sonnet-5.6'
   const pinned = builder()
   const reset = await assign('role', 'reasoning')
   assert({
@@ -284,15 +284,15 @@ test('agent builder follows Reasoning unless the owner assigns a specific preset
       taskProfile('daily-summary', config.ai),
     ],
     expected: [
-      'default-opus-5.5',
+      'default-opus-5.6',
       200,
       409,
       'Choose another preset for Agent builder before deleting this one.',
       'atlas',
       200,
       {},
-      'default-sonnet-5.5',
-      'default-sonnet-5.5',
+      'default-sonnet-5.6',
+      'default-sonnet-5.6',
     ],
   })
 })
@@ -300,7 +300,7 @@ test('agent builder follows Reasoning unless the owner assigns a specific preset
 test('summary assignments follow roles, pin a preset, block pinned deletion with 409, and reset cleanly', async () => {
   const config = structuredClone(CONFIG)
   config.ai.profiles = { 'quick-notes': { provider: 'ollama', model: 'sample-notes' } }
-  config.ai.roles = { reasoning: 'default-opus-5.5', balanced: 'quick-notes', frontier: 'weekly-model' }
+  config.ai.roles = { reasoning: 'default-opus-5.6', balanced: 'quick-notes', frontier: 'weekly-model' }
   const { host } = hostWith(config)
   const app = await appWith(host)
   const assign = (task: string, choice: unknown) =>
@@ -348,7 +348,7 @@ test('summary assignments follow roles, pin a preset, block pinned deletion with
       'Choose another preset for Meeting summary before deleting this one.',
       [404, 400, 409, 409],
       { 'daily-summary': { kind: 'role', value: 'balanced' } },
-      ['changed-balanced', 'default-opus-5.5', 'weekly-model'],
+      ['changed-balanced', 'default-opus-5.6', 'weekly-model'],
       200,
     ],
   })
@@ -420,7 +420,7 @@ test('a tool can override a preset effort without editing the preset, and an old
   const read = async () =>
     ((await (await app.request('/settings/_api/settings')).json()) as SettingsData).toolAssignments
   const before = await read()
-  const choice = { kind: 'preset', value: 'default-opus-5.5', effort: 'medium' }
+  const choice = { kind: 'preset', value: 'default-opus-5.6', effort: 'medium' }
   const save = await app.request('/settings/_api/tools/me_voice', { method: 'PUT', body: JSON.stringify(choice) })
   assert({
     given: 'a saved Vision selection followed by a custom preset with its own effort',
@@ -480,6 +480,33 @@ test('Settings migrates retired Astra and Writing Voice built-ins without rewrit
       'default-fable-5.2-high',
       'default-fable-5.1-high',
     ],
+  })
+})
+
+test('An edited Opus 5.5 preset shows in Settings as an edit of Opus 5.6, and resetting it clears the old copy', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { reasoning: 'default-opus-5.5' }
+  config.ai.writingVoiceProfile = 'default-opus-5.5'
+  config.ai.profiles = {
+    'default-opus-5.5': { provider: 'anthropic', model: 'claude-opus-5-5', options: { effort: 'low' } },
+  }
+  const { host, profileDeletes } = hostWith(config)
+  const name = 'default-opus-5.6'
+  host.builtinProfiles = () => [{ name, ...PROFILES[name], options: { ...PROFILES[name].options } }]
+  const app = await appWith(host)
+  const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
+  const yours = data.profiles.filter((row) => !row.builtin)
+  const reset = await app.request(`/settings/_api/profile/${name}`, { method: 'DELETE' })
+  assert({
+    given: 'the Reasoning role and Writing Voice on an Opus 5.5 preset edited to low effort',
+    should: 'show both on the edited Opus 5.6 preset, and remove the saved copy when that preset is reset',
+    actual: [
+      data.models[0]?.profile,
+      data.writingVoice.profile,
+      yours.map((row) => [row.name, row.model, row.options?.effort, row.overrides, row.roles]),
+      [reset.status, profileDeletes],
+    ],
+    expected: [name, name, [[name, 'claude-opus-5-6', 'low', true, ['Reasoning']]], [200, ['default-opus-5.5']]],
   })
 })
 
@@ -559,8 +586,8 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
     {
       role: 'reasoning',
       label: ROLE_LABEL.reasoning,
-      value: 'Claude Opus 5.5 · Anthropic',
-      profile: 'default-opus-5.5',
+      value: 'Claude Opus 5.6 · Anthropic',
+      profile: 'default-opus-5.6',
     },
     {
       role: 'frontier',
@@ -570,7 +597,7 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
     },
   ]
   host.builtinProfiles = () => [
-    { name: 'default-opus-5.5', provider: 'anthropic', model: 'claude-opus-5-5', options: { effort: 'xhigh' } },
+    { name: 'default-opus-5.6', provider: 'anthropic', model: 'claude-opus-5-6', options: { effort: 'xhigh' } },
     { name: 'default-fable-5.2', provider: 'anthropic', model: 'claude-fable-5-2', options: { effort: 'xhigh' } },
   ]
   host.write = async (key, value, rolePreset) => {
@@ -587,7 +614,7 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
   const assignReasoning = await post(app, '/settings/_api/set', { key: 'ai.roles.reasoning', value: 'deep-work' })
   const assignFrontier = await post(app, '/settings/_api/set', {
     key: 'ai.roles.frontier',
-    value: 'default-opus-5.5',
+    value: 'default-opus-5.6',
     effort: 'high',
   })
   const badEffort = await post(app, '/settings/_api/set', {
@@ -601,7 +628,7 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
     effort: 'medium',
   })
   const dupCreate = await post(app, '/settings/_api/profile', {
-    name: 'default-opus-5.5',
+    name: 'default-opus-5.6',
     provider: 'ollama',
     model: 'sample',
     createOnly: true,
@@ -619,12 +646,12 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
   const delWvPin = await app.request('/settings/_api/profile/my-writer', { method: 'DELETE' })
   const delBuiltin = await app.request('/settings/_api/profile/default-fable-5.2', { method: 'DELETE' })
   const delUnknown = await app.request('/settings/_api/profile/nope', { method: 'DELETE' })
-  config.ai.writingVoiceProfile = 'default-opus-5.5'
+  config.ai.writingVoiceProfile = 'default-opus-5.6'
   const delFreed = await app.request('/settings/_api/profile/my-writer', { method: 'DELETE' })
 
   // Custom profiles list before built-ins, with shadowing marked
   const data = (await (await app.request('/settings/_api/settings')).json()) as SettingsData
-  const shadow = data.profiles.find((p) => p.name === 'default-opus-5.5' && !p.builtin)
+  const shadow = data.profiles.find((p) => p.name === 'default-opus-5.6' && !p.builtin)
 
   assert({
     given: 'role/effort updates, profile validation, Writing Voice assignment, and preset deletion guards',
@@ -632,7 +659,7 @@ test('roles, effort edits, profile CRUD, and Writing Voice protect assigned pres
     actual: [
       [assignReasoning.status, assignFrontier.status, badEffort.status, edited.status, dupCreate.status],
       config.ai.profiles['deep-work'],
-      config.ai.profiles['default-opus-5.5']?.options?.effort,
+      config.ai.profiles['default-opus-5.6']?.options?.effort,
       badProfiles.map((r) => r.status),
       [wvGood.status, wvProto.status],
       [delRolePin.status, delWvPin.status, delBuiltin.status, delUnknown.status, delFreed.status],
@@ -714,10 +741,10 @@ test('settings validation table covers scalar, boolean, numeric, decision, Googl
     ['reminders.expireDays', '0', 200],
     ['reminders.expireDays', '5', 200],
     ['reminders.expireDays', '366', 400],
-    ['ai.roles.chat', 'default-opus-5.5', 200],
+    ['ai.roles.chat', 'default-opus-5.6', 200],
     ['ai.roles.chat', 'missing-preset', 400],
     ['ai.decisionRoles.default', 'default-subq-snap', 200],
-    ['ai.decisionRoles.default', 'default-opus-5.5', 400],
+    ['ai.decisionRoles.default', 'default-opus-5.6', 400],
     ['ai.decisions.provider', 'openai', 400],
     ['proofread.grammar', 'false', 200],
     ['proofread.spelling', 'maybe', 400],
@@ -864,7 +891,7 @@ test('choiceLabel distinguishes twin presets by label or effort and leaves lone 
     },
     'default-fable-5.2': { provider: 'anthropic', model: 'claude-fable-5-2', options: { effort: 'xhigh' } },
     'default-fable-5.2-high': { provider: 'anthropic', model: 'claude-fable-5-2', options: { effort: 'high' } },
-    'default-opus-5.5': { provider: 'anthropic', model: 'claude-opus-5-5', options: { effort: 'xhigh' } },
+    'default-opus-5.6': { provider: 'anthropic', model: 'claude-opus-5-6', options: { effort: 'xhigh' } },
     mine: { provider: 'openai', model: 'gpt-5.5' },
     'default-gpt-5.5': { provider: 'openai', model: 'gpt-5.5', options: { reasoningEffort: 'xhigh' } },
   } as unknown as Parameters<typeof choiceLabel>[1]
@@ -878,7 +905,7 @@ test('choiceLabel distinguishes twin presets by label or effort and leaves lone 
       'GPT 6.1 Sol (Ultrafast)',
       'Claude Fable 5.2 · xhigh',
       'Claude Fable 5.2 · high',
-      'Claude Opus 5.5',
+      'Claude Opus 5.6',
       'GPT 5.5 · mine',
       'GPT 5.5 · xhigh',
     ],

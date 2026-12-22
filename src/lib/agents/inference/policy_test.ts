@@ -76,6 +76,31 @@ test('Shared providers use the exact operation and authentication for each SDK',
   })
 })
 
+test('An agent still on the previous Sky keeps its models while its machine catches up', async () => {
+  const models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-8']
+  const statuses = await Promise.all(
+    models.map(async (name) => {
+      const network = (async () => new Response('{}')) as unknown as typeof fetch
+      const input = call(messages, { model: name })
+      return (
+        await forward(
+          input,
+          new AbortController().signal,
+          async () => true,
+          network,
+          async () => 'mock',
+        )
+      ).ok
+    }),
+  )
+  assert({
+    given: 'the shipped Claude models, the two they just replaced and one Sky no longer uses',
+    should: 'forward the current and replaced models, and refuse the other',
+    actual: statuses,
+    expected: [true, true, true, true, false],
+  })
+})
+
 test('No arbitrary forwarding or retrieval of owner account resources', async () => {
   let secrets = 0
   const examples = [

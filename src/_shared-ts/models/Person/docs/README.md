@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-08
+updated: 2026-12-22
 ---
 
 # Person profiles — what the AI may write, and how it must read
@@ -22,7 +22,7 @@ Pieces:
 
 ## Model and source evidence
 
-Person curation runs on Opus 5.5 (`OPUS` in `ai/models.ts`), independently of
+Person curation runs on Opus 5.6 (`OPUS` in `ai/models.ts`), independently of
 the `fast` role used by other extractors.
 Nobody waits on a save or an import, so it does not run on a speed tier.
 Its request timeout is three minutes.

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Agent setup
@@ -103,7 +103,8 @@ The guest SDKs keep their native request formats, streaming, token counting and 
 The provider key stays on the host. The relay has no interface to the owner’s notebook, tools or chat.
 
 Treat the VM as an untrusted caller, even when its agent prompt says to stay within a role.
-The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, Cerebras, SubQ and Jev models.
+The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, Cerebras, SubQ and Jev models,
+and for the built-in models it just replaced, because an agent’s machine updates after the owner’s.
 It also accepts OpenAI image creation and edits, and transcription with inline files.
 It rejects arbitrary destinations, redirects, saved response references, hosted file retrieval and server tools.
 Live voice and account management require separate access.

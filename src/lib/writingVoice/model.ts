@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   currentProfileName,
+  currentProfiles,
   KNOWN_PROVIDERS,
   PROFILES,
   resolveProfile,
@@ -51,7 +52,7 @@ export function createWritingVoiceModel(
     const { ai } = load()
     const parent = caller.getStore()?.parent
     if (parent) return toolModel('me_voice', parent, ai)
-    const profiles = { ...PROFILES, ...ai.profiles }
+    const profiles = { ...PROFILES, ...currentProfiles(ai.profiles) }
     // A selection saved on a built-in that was since retired runs on its replacement.
     const name = currentProfileName(ai.writingVoiceProfile ?? DEFAULT_WRITING_VOICE_PROFILE, profiles)
     const profile = Object.hasOwn(profiles, name) ? profiles[name as keyof typeof profiles] : undefined

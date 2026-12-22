@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-12-08
+updated: 2026-12-22
 ---
 
 # Summaries
@@ -36,7 +36,7 @@ The [week page](../../../../service/handler/week/docs/README.md) reads these sec
 
 ## The Slack recap
 
-Slack channels reach the summary through the Slack recap, `actions/recaps/<time>_slack.md`, which `recap:slack` writes from the channel cache with Opus 5.5 at high effort ([recap notes](../../recap/docs/README.md)): every channel the owner is a member of, digested into a Channels block, What moved, Asked of you and Where things stand, each line tagged with its channel and time. The service writes it once the next day has started; `summary:day` writes it first when a day with channel messages has none, and `--dry-run` only says so.
+Slack channels reach the summary through the Slack recap, `actions/recaps/<time>_slack.md`, which `recap:slack` writes from the channel cache with Opus 5.6 at high effort ([recap notes](../../recap/docs/README.md)): every channel the owner is a member of, digested into a Channels block, What moved, Asked of you and Where things stand, each line tagged with its channel and time. The service writes it once the next day has started; `summary:day` writes it first when a day with channel messages has none, and `--dry-run` only says so.
 To the prompt the recap is the room the owner was in: a line in it is filed material unless it starts with `You:`, a
 noteworthy development can surface as a Signal, and the matters go to Where Things Stand.
 The recap is context for the summary and is never copied into it, so the summary has no Channels section.

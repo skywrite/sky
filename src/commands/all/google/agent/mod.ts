@@ -91,7 +91,7 @@ const params = {
     { short: 'a' },
   ),
   reasoning: Flag.string(
-    'Model profile that runs the mission (e.g. default-gpt-6.1-sol-ultrafast, default-sonnet-5.5)',
+    'Model profile that runs the mission (e.g. default-gpt-6.1-sol-ultrafast, default-sonnet-5.6)',
     {
       long: 'ai-reasoning',
       short: 'r',

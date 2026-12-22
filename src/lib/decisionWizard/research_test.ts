@@ -39,7 +39,7 @@ test('the decision workflow reserves maximum effort for the independent assessme
       ['gpt-6.3-astra', 'high'],
       ['gpt-6.3-astra', 'max'],
       'xhigh',
-      'claude-opus-5-5',
+      'claude-opus-5-6',
     ],
   })
 })

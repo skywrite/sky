@@ -11,7 +11,8 @@ import { APICallError, type JSONValue, type LanguageModelMiddleware } from 'ai'
  * renders its prompt again), so a refused turn stayed refused.
  *
  * Who is refused differs by model and by account. Fable 5.2 and Mythos 5.2 refuse on every
- * account, so `resolveProfile` names the behavior up front for them. Opus 5.5, Sonnet 5.5,
+ * account, so `resolveProfile` names the behavior up front for them. Opus 5.6 and Sonnet 5.6
+ * do too, and the AI SDK names it for them. Opus 5.5, Sonnet 5.5,
  * Haiku 5.5 and Fable 5.1 refuse only on accounts created on or after 2026-08-31. Naming the
  * behavior up front there would opt an older account into the check and drop reasoning that
  * reaches the model today. So for every other Claude model the setting is added only once the

@@ -20,7 +20,7 @@ const baseAI: SkyConfig['ai'] = {
 }
 
 test('Ghostwriter records the effort actually passed to each provider', () => {
-  const models = ['default-gemini-4-neon', 'default-gpt-6.1-sol-ultrafast', 'default-opus-5.5'] as const
+  const models = ['default-gemini-4-neon', 'default-gpt-6.1-sol-ultrafast', 'default-opus-5.6'] as const
   assert({
     given: 'Gemini, OpenAI and Anthropic presets with per-tool overrides',
     should: 'read the override from each adapter and leave unrelated settings out of the draft',
@@ -28,13 +28,13 @@ test('Ghostwriter records the effort actually passed to each provider', () => {
     expected: [
       { model: 'gemini-4-neon', effort: 'low' },
       { model: 'gpt-6.1-sol', effort: 'low' },
-      { model: 'claude-opus-5-5', effort: 'low' },
+      { model: 'claude-opus-5-6', effort: 'low' },
     ],
   })
 })
 
 test('simultaneous Ghostwriter calls inherit their own chats while a standalone draft keeps its writing preset', async () => {
-  const ai: SkyConfig['ai'] = { ...baseAI, writingVoiceProfile: 'default-opus-5.5' }
+  const ai: SkyConfig['ai'] = { ...baseAI, writingVoiceProfile: 'default-opus-5.6' }
   const resolve = createWritingVoiceModel(() => ({ ai }))
   const fixture = await voiceFixture({
     draft: async () => {
@@ -59,15 +59,15 @@ test('simultaneous Ghostwriter calls inherit their own chats while a standalone 
     const first = draft('first-chat')
     const second = draft('second-chat')
     const calls = await Promise.all([first('a'), second('b'), fixture.voice.draft({ meaning: 'Write an update.' })])
-    ai.toolAssignments = { me_voice: { kind: 'preset', value: 'default-sonnet-5.5' } }
+    ai.toolAssignments = { me_voice: { kind: 'preset', value: 'default-sonnet-5.6' } }
     const changed = await first('c')
     assert({
       given: 'two chats sharing the same writer with a standalone call, then an assignment change',
       should: 'isolate callers and pick up the new tool preset without rebuilding the writer',
       actual: [[...calls, changed].map((call) => call.agentModel?.model), ['a', 'b', 'c'].map((id) => reports.get(id))],
       expected: [
-        ['first-chat', 'second-chat', 'claude-opus-5-5', 'claude-sonnet-5-5'],
-        ['first-chat', 'second-chat', 'claude-sonnet-5-5'],
+        ['first-chat', 'second-chat', 'claude-opus-5-6', 'claude-sonnet-5-6'],
+        ['first-chat', 'second-chat', 'claude-sonnet-5-6'],
       ],
     })
   } finally {

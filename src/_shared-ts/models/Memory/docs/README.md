@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # The memory store — what the assistant carries between chats
@@ -157,7 +157,7 @@ Live chat does not populate it yet.
   A matching title or suggested slug cannot authorize a replacement.
   Corrections supply the exact ID and revision.
 - `lib/notebook/enrich/distillMemories.ts` runs at chat save
-  (`Chat/ChatStore/save.ts`) on Opus 5.5: the packed transcript
+  (`Chat/ChatStore/save.ts`) on Opus 5.6: the packed transcript
   against the store's index → ops `create` / `confirm` / `update` /
   `delete`. No `propose` from the distiller — a proposal printed at chat
   exit had no consumer.

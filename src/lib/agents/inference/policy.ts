@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { IMAGE_MODELS } from '#commands/all/ai/image/lib/options.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
-import { PROFILES } from '#shared/ai/defaultProfiles.ts'
+import { PROFILES, RETIRED_MODELS } from '#shared/ai/defaultProfiles.ts'
 import { findKey } from '#shared/ai/keychainAuthFetch.ts'
 import { PROVIDER_KEYS, type ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
 import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
@@ -33,6 +33,8 @@ const routes = new Map<string, Provider>([
 ])
 const gemini =
   /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/([a-z0-9.-]+):(?:generateContent|streamGenerateContent\?alt=sse|countTokens)$/
+// An agent's machine can run an older Sky than this one, so models it was just moved off still pass.
+const languageModels = [...Object.values(PROFILES), ...Object.values(RETIRED_MODELS)]
 const keys = new KeychainSecretsProvider()
 async function credential(provider: Provider) {
   const secret = provider === 'typesafe' ? TYPESAFE_SECRET : PROVIDER_KEYS[provider].secret
@@ -147,8 +149,7 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
       return null
   } else if (call.url.endsWith('/systemone')) {
     if (model !== (provider === 'typesafe' ? JEV_MODEL : SUBQ_SNAP_MODEL)) return null
-  } else if (!Object.values(PROFILES).some((profile) => profile.provider === provider && profile.model === model))
-    return null
+  } else if (!languageModels.some((profile) => profile.provider === provider && profile.model === model)) return null
   if (provider === 'openai' && !image) {
     if (data.prompt || data.service_tier === 'priority') return null
     if (!call.url.endsWith('/input_tokens')) data.store = false
