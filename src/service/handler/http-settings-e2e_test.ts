@@ -168,7 +168,7 @@ test(
         return (await (await saved).json()).policy
       }
       const overnightPolicy = await enableUpdateOption('Update overnight')
-      await page.getByText(/update only the app without calling a model/).waitFor()
+      await page.getByText(/Leave off to update only the app/).waitFor()
       await page.getByText('No successful automatic checks yet.').waitFor()
       await connected(install, Instant.from('2020-01-15T08:14:12Z').epochMilliseconds)
       await page.clock.fastForward(5100)
