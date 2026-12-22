@@ -633,7 +633,7 @@ export function SettingsMain({
           ) : section === 'about-me' ? (
             <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
           ) : section === 'about' ? (
-            <AboutPane about={data?.about} />
+            <AboutPane about={data?.about} agent={!!agent} navigate={navigate} />
           ) : section === 'updates' ? (
             <UpdatesPane navigate={navigate} />
           ) : (

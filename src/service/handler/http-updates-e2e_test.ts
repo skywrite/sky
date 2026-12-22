@@ -139,6 +139,16 @@ test(
         ],
       })
 
+      await page.goto(`${base}/settings/about`)
+      await main.getByRole('link', { name: 'See updates' }).click()
+      await main.getByText('Shared PDF and Word files').waitFor()
+      assert({
+        given: 'the link to the updates in an agent’s About Sky',
+        should: 'open the list',
+        actual: [await page.title(), new URL(page.url()).pathname],
+        expected: ['sky · Updates', '/settings/updates'],
+      })
+
       // A new update appears by itself: first while a model reads it, then with its description.
       updates = [update('2030-01-16T18:29:00Z', { files: 7, migration: 'off' }), ...finished]
       await page.clock.runFor(61_000)
@@ -183,9 +193,10 @@ test(
           wide,
           new URL(page.url()).pathname,
           await nav.getByRole('button', { name: 'Updates', exact: true }).count(),
+          await main.getByRole('link', { name: 'See updates' }).count(),
           errors,
         ],
-        expected: [false, '/settings/about', 0, []],
+        expected: [false, '/settings/about', 0, 0, []],
       })
     } finally {
       await browser?.close()

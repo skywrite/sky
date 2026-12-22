@@ -1,8 +1,10 @@
 import { Button } from '@mantine/core'
 import type { AboutBuild, BuildCheck } from '../../../service/handler/settings/build.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { AboutTime } from './AboutTime.tsx'
 import { AutomaticUpdates } from './AutomaticUpdates.tsx'
 import { Block, mono, plural, Row } from './settingsBlocks.tsx'
+import { SETTINGS_PAGES } from './settingsRoutes.ts'
 import { useAbout } from './useAbout.ts'
 
 function distance({ behind, ahead }: NonNullable<BuildCheck['counts']>, cached: boolean) {
@@ -62,7 +64,14 @@ const serviceLabels = {
   unavailable: 'Status unavailable',
 }
 
-export function AboutPane({ about }: { about?: AboutBuild }) {
+type Props = {
+  about?: AboutBuild
+  /** Only an agent's own Sky lists what its updates brought. */
+  agent: boolean
+  navigate: (to: string) => void
+}
+
+export function AboutPane({ about, agent, navigate }: Props) {
   const { service, build, checking, failed, checkAgain, updates } = useAbout()
   const head = build ? build.head : about
   const disconnected = service === 'restarting' || service === 'offline'
@@ -106,6 +115,18 @@ export function AboutPane({ about }: { about?: AboutBuild }) {
             Check again
           </Button>
         </Row>
+        {agent && (
+          <Row label="Updates" sub="What each update brought.">
+            <Button
+              size="sm"
+              component="a"
+              href={SETTINGS_PAGES.updates.href}
+              onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.updates.href))}
+            >
+              See updates
+            </Button>
+          </Row>
+        )}
         <Row
           label="Service"
           sub={
