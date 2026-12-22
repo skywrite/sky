@@ -500,6 +500,7 @@ function stateAfter(event: ChatSessionEvent): ThreadState | null {
     case 'queries-changed':
       return 'reading'
     case 'model-start':
+    case 'retrying':
       return 'thinking'
     case 'text-delta':
       return 'streaming'
@@ -856,6 +857,7 @@ export function createChatRoutes(
             if (next) thread.state = next
             if (event.type === 'model-start') thread.partial = ''
             if (event.type === 'text-delta') thread.partial += event.text
+            if (event.type === 'text-reset') thread.partial = event.text
             if (event.type === 'context-rebuilt') thread.context = event.report
             if (event.type === 'context-queries') thread.liveQueries = { turn: event.turn, queries: event.queries }
             thread.updatedAt = ++tick

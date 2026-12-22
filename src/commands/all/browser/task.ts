@@ -239,6 +239,10 @@ export default class BrowserTaskCommand extends Command {
           closeLine()
           output.log(colors.yellow(`  ${event.toolName}: ${event.error}`))
           return
+        case 'retrying':
+          closeLine()
+          output.log(colors.dim('The model isn’t answering. Trying again…'))
+          return
         case 'turn-complete':
           closeLine()
           return

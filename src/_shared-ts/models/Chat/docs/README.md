@@ -262,9 +262,17 @@ successful branch point.
 Provider-marked transient stream failures retry the current model request up to twice by default, with backoff.
 `ChatEngine/streamRetry.ts` holds only its metadata and reasoning until text or tool activity starts.
 Failed attempts discard that prefix; completed earlier steps and their tool results remain intact.
-Once text, tool arguments, or provider tool activity has appeared, the failure surfaces without replaying the step.
+An answer that breaks off later, because the connection dropped or the provider is overloaded, does not end the turn.
+The engine keeps every finished step and asks again for the one that broke off, after 2, 4, 8, 16 and 32 seconds.
+The partial text stays on screen meanwhile (`retrying`) and goes once the new answer has something to show
+(`text-reset`).
+No action runs twice this way: the SDK starts a step's tools only when the step is finished, so nothing ran in the one
+that broke off.
+Approved calls are different, because they run before their round's first step.
+Their results go into the history first, and a call without a known result ends the turn.
+A refusal ends the turn too, as do a 429 after the SDK's own waits and three requests in a row without any answer.
 The SDK's broader `streamRetries` option can replay partial text and provider tools, so it is not enabled here.
-Stop cancels the backoff, and an explicit model `maxRetries` also bounds these retries.
+Stop cancels the wait, and an explicit model `maxRetries` also bounds these retries.
 
 ## What a request may change
 

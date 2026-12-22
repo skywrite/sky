@@ -135,3 +135,62 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
     },
   )
 })
+
+test({ name: 'a reply that breaks off says so, starts over and ends whole', timeout: 60000 }, async (t) => {
+  const partial = 'Start with **progress** on the Atlas plan.'
+  const answer = 'Use three sections for progress, blockers, and next steps.'
+  let replies = 0
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await runWysiwygE2e(
+    t,
+    {
+      initialMarkdown: '# Synthetic reply recovery notebook\n',
+      tempPrefix: 'sky-chat-reconnect-',
+      chat: (base) =>
+        replyThreadTestHost(base, {
+          invokeModel: async ({ sink }) => {
+            if (++replies === 1) {
+              sink.write(partial)
+              throw Object.assign(new Error('The socket connection was closed unexpectedly.'), { isRetryable: true })
+            }
+            await held
+            sink.write(answer)
+            return { text: answer, content: [], steps: [], responseMessages: [{ role: 'assistant', content: answer }] }
+          },
+        }),
+    },
+    async ({ page, origin, errors }) => {
+      await page.goto(`${origin}/thread/atlas-update`)
+      await page.getByRole('textbox', { name: 'Message sky…', exact: true }).fill('Help me draft an Atlas update.')
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+      const reply = page.locator('.sky-chat-transcript')
+      await page.getByText('the model isn’t answering · trying again').waitFor()
+      await reply.locator('strong').getByText('progress').waitFor()
+      await maybeScreenshot(page.locator('body'), 'sky-chat-reconnect.png')
+      const failed = page.getByRole('button', { name: 'Retry reply', exact: true })
+      const waiting = await failed.count()
+      release()
+      await page.getByText(answer, { exact: true }).waitFor()
+      assert({
+        given: 'a reply whose connection drops halfway and then comes back',
+        should: 'keep the text while it waits, replace it with the whole reply and never ask for a retry',
+        actual: [waiting, replies, await reply.getByText('progress on the Atlas plan').count(), errors],
+        expected: [0, 2, 0, []],
+      })
+      await page.getByRole('button', { name: 'Send', exact: true }).waitFor()
+      await page.reload()
+      await page.getByText(answer, { exact: true }).waitFor()
+      assert({
+        given: 'the finished reply after a reload',
+        should: 'be the whole reply alone, without an error card',
+        actual: [
+          await reply.getByText('progress on the Atlas plan').count(),
+          await page.locator('.sky-reply-error').count(),
+        ],
+        expected: [0, 0],
+      })
+    },
+  )
+})

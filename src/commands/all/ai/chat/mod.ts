@@ -469,6 +469,10 @@ export default class AiChatTask extends Command {
           midLine = !text.endsWith('\n')
           return
         }
+        case 'retrying':
+          closeStreamedLine()
+          output.log(colors.dim('The model isn’t answering. Trying again…'))
+          return
         case 'turn-complete':
           closeStreamedLine()
           return

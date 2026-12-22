@@ -56,7 +56,7 @@ const summary = z.object({ summary: z.string().trim().min(1).max(1200) })
 /** Separate from ordinary drafting. No notebook, shared content or chat tools can initiate maintenance. */
 export async function supervise({ identity, inspect, diagnosis, delegate, signal }: Supervisor): Promise<Decision> {
   const engine = new ChatEngine({
-    // ChatEngine can retry a failed model request before it emits a tool call, without replaying a mission.
+    // ChatEngine asks again when a model request fails or breaks off, without replaying a mission.
     model: aiModel('reasoning', { maxRetries: 1, maxOutputTokens: 8000 }),
     maxSteps: 10,
     approvalHandler: async () => ({ approved: false, reason: 'Maintenance cannot approve actions.' }),

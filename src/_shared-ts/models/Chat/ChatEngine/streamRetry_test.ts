@@ -101,7 +101,7 @@ test('chat retries only the failed model step and keeps completed tools and succ
   })
 })
 
-test('an interrupted reply preserves completed tools and partial text without retrying', async () => {
+test('without retries, an interrupted reply preserves completed tools and partial text', async () => {
   let writes = 0
   const events: ChatEngineEvent[] = []
   const model = new MockLanguageModelV4({
@@ -116,7 +116,7 @@ test('an interrupted reply preserves completed tools and partial text without re
     ],
   })
   const engine = new ChatEngine({
-    model: { model },
+    model: { model, maxRetries: 0 },
     approvalHandler: async () => ({ approved: false, reason: 'Unused.' }),
     onEvent: (event) => events.push(event),
     retryWait: async () => {},
@@ -140,7 +140,7 @@ test('an interrupted reply preserves completed tools and partial text without re
     error = caught
   }
   assert({
-    given: 'a completed write followed by an interrupted reply without a stream error',
+    given: 'retries turned off and a completed write followed by an interrupted reply without a stream error',
     should: 'report the unfinished response, retain its text and tool receipt, and avoid replaying the write',
     actual: {
       writes,

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LanguageModelV4StreamPart, LanguageModelV4StreamResult } from '@ai-sdk/provider'
-import type { LanguageModelMiddleware } from 'ai'
+import { APICallError, RetryError, type LanguageModelMiddleware } from 'ai'
+import { NoAnswerError } from '#shared/ai/llm/idleGuardFetch.ts'
 
 /** The providers classify overloads and server errors; quota/auth/input errors must not be guessed retryable. */
 function retryable(error: unknown): boolean {
@@ -17,7 +18,38 @@ function final(error: unknown): unknown {
   return Object.create(Object.getPrototypeOf(given), {
     ...Object.getOwnPropertyDescriptors(given),
     isRetryable: { value: false, enumerable: true },
+    temporary: { value: true },
   })
+}
+
+/** What a Mac reports while its network is away, for example right after it wakes up. The SDK knows refused and
+ * dropped connections as temporary, but none of these. */
+const offline = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EHOSTDOWN',
+  'EHOSTUNREACH',
+  'EADDRNOTAVAIL',
+  'ECONNABORTED',
+])
+
+/** A lost connection, an answer that broke off or a provider without room: the same request can succeed later. */
+export function temporary(error: unknown): boolean {
+  if (RetryError.isInstance(error)) return temporary(error.lastError)
+  const { code, temporary: marked } = (error ?? {}) as { code?: string; temporary?: true }
+  return retryable(error) || error instanceof NoAnswerError || marked === true || offline.has(code ?? '')
+}
+
+/**
+ * Whether this turn has already waited as long as it should. Three requests without any answer took minutes. And a
+ * provider answers 429 to a request that came too soon and to an account that has run out: the SDK waits as long as
+ * the provider asks, and more waiting would only hide an empty account.
+ */
+export function waitedEnough(error: unknown): boolean {
+  const cause = RetryError.isInstance(error) ? error.lastError : error
+  return cause instanceof NoAnswerError || (APICallError.isInstance(cause) && cause.statusCode === 429)
 }
 
 function prelude(part: LanguageModelV4StreamPart): boolean {

@@ -12,14 +12,17 @@
  * the approval protocol is unit-testable with scripted results.
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   type LanguageModelUsage,
   type ModelMessage,
+  NoOutputGeneratedError,
   type PrepareStepFunction,
   type StopCondition,
   streamText,
   type SystemModelMessage,
   ToolChoiceViolationError,
+  type ToolResultPart,
   type ToolSet,
   type UserContent,
   wrapLanguageModel,
@@ -41,7 +44,7 @@ import { RepetitionGuard, guardTools } from './repetitionGuard.ts'
 import { requestBudgetMiddleware, type RequestNotebook } from './requestBudget.ts'
 import { ResearchTracker } from './research.ts'
 import { stoppedReply, stoppedToolMessages, untilAborted } from './stop.ts'
-import { streamRetryMiddleware } from './streamRetry.ts'
+import { streamRetryMiddleware, temporary, waitedEnough } from './streamRetry.ts'
 import { observeTools, ToolProgress, type ToolExecutionEvent } from './toolExecution.ts'
 import { apiErrorMessage } from './turnErrorMessage.ts'
 import { WorkingContext } from './workingContext.ts'
@@ -89,6 +92,10 @@ export type ApprovalHandler = (toolCall: ApprovalRequest) => Promise<ApprovalDec
 export type ChatEngineEvent =
   | ToolExecutionEvent
   | { type: 'text-delta'; text: string }
+  /** The answer broke off or the model cannot be reached. Sky waits and asks again. */
+  | { type: 'retrying' }
+  /** The part that broke off starts over: `text` is the reply up to there. */
+  | { type: 'text-reset'; text: string }
   | { type: 'tool-call'; toolName: string; toolCallId?: string; input: unknown }
   | { type: 'turn-complete'; toolRecords: ToolCallRecord[] }
   | { type: 'context-adjusted'; adjustment: ContextAdjustment }
@@ -129,6 +136,16 @@ export interface TurnResult extends TurnLimit {
  * hosts print and log this string.
  */
 const MAX_TURN_ERROR_CHARS = 2000
+
+/** Like Pi, wait 2, 4, 8, 16 and 32 seconds. That is enough for a Mac that wakes up or changes networks. */
+const RECONNECTS = 5
+const unfinished = (reason?: string) => reason === 'error' || reason === 'interrupted'
+const interrupted = () =>
+  Object.assign(new Error('The model response was interrupted before it finished. Ask Sky to continue.'), {
+    isRetryable: true,
+  })
+/** The SDK reports an answer that ended before it began as "No output generated". It broke off like any other. */
+const orInterrupted = (error: unknown) => (NoOutputGeneratedError.isInstance(error) ? interrupted() : error)
 
 /**
  * A turn that died mid-stream. Completed tool exchanges remain in history;
@@ -242,7 +259,7 @@ export interface ChatEngineOptions {
   maxSteps?: number
   /** Test seam — production streams via streamText. */
   invokeModel?: ModelInvoker
-  /** Test seam — overrides the stream retry backoff wait (defaults to real delay). */
+  /** Test seam — overrides the wait before a request is sent again (defaults to real delay). */
   retryWait?: (ms: number, signal?: AbortSignal) => Promise<void>
   /**
    * A stable key for the conversation, sent to OpenAI as its prompt cache
@@ -317,6 +334,15 @@ function toolInputDigest(input: unknown): string | undefined {
     }
   }
   return truncate(typeof input === 'string' ? input : JSON.stringify(input), 120)
+}
+
+const pause = (ms: number, signal?: AbortSignal) => delay<void>(ms, undefined, { signal })
+
+/** What the person decided about one call that asked first. */
+interface ApprovalAnswer {
+  toolCall: { toolCallId: string; toolName: string }
+  approved: boolean
+  reason?: string
 }
 
 // -----------------------------------------------------------------------------
@@ -544,6 +570,7 @@ export default class ChatEngine {
     const turnMessages: ModelMessage[] = []
     const executions: Promise<unknown>[] = []
     const completedExecutions = new Map<string, ModelMessage[]>()
+    const outcomes = new Map<string, ToolResultPart>()
     const inputs = new Map<string, unknown>()
     // Every tool call this turn, for the saved log: executed ones are
     // collected from the result surfaces, denials at the approval protocol.
@@ -559,29 +586,26 @@ export default class ChatEngine {
       if (event.type === 'tool-execution-start' && event.phase === 'running')
         research?.start(event.toolName, event.toolCallId)
       if (event.type === 'tool-execution-start' && event.input !== undefined) inputs.set(event.toolCallId, event.input)
-      if (event.type === 'tool-execution-end' && event.output !== undefined) {
-        const input = inputs.get(event.toolCallId)
-        recordExecutedTool(event.toolName, { ...event, input })
-        completedExecutions.set(event.toolCallId, [
-          {
-            role: 'assistant',
-            content: [{ type: 'tool-call', toolCallId: event.toolCallId, toolName: event.toolName, input }],
-          },
-          {
-            role: 'tool',
-            content: [
-              {
-                type: 'tool-result',
-                toolCallId: event.toolCallId,
-                toolName: event.toolName,
-                output: {
-                  type: 'text',
-                  value: typeof event.output === 'string' ? event.output : JSON.stringify(event.output),
-                },
-              },
-            ],
-          },
-        ])
+      if (event.type === 'tool-execution-end') {
+        const { toolCallId, toolName, output, error } = event
+        const outcome: ToolResultPart = {
+          type: 'tool-result',
+          toolCallId,
+          toolName,
+          output:
+            error === undefined
+              ? { type: 'text', value: typeof output === 'string' ? output : (JSON.stringify(output) ?? '') }
+              : { type: 'error-text', value: error },
+        }
+        outcomes.set(toolCallId, outcome)
+        if (output !== undefined) {
+          const input = inputs.get(toolCallId)
+          recordExecutedTool(toolName, { ...event, input })
+          completedExecutions.set(toolCallId, [
+            { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName, input }] },
+            { role: 'tool', content: [outcome] },
+          ])
+        }
       }
       this.onEvent?.(event)
     }
@@ -606,9 +630,20 @@ export default class ChatEngine {
     let reply = ''
     let roundPieces = 0
     let breakPending = false
+    // A step that broke off keeps its text on screen until the next try has something to put there.
+    let stepStart = 0
+    let brokeOff = false
+    const startOver = () => {
+      if (!brokeOff) return
+      brokeOff = false
+      reply = reply.slice(0, stepStart)
+      breakPending = reply.length > 0
+      emit({ type: 'text-reset', text: reply })
+    }
     const sink: TextSink = {
       write: (piece) => {
         if (!piece || abortSignal?.aborted) return
+        startOver()
         if (breakPending) {
           breakPending = false
           if (!reply.endsWith('\n') && !piece.startsWith('\n')) sink.write('\n\n')
@@ -618,6 +653,8 @@ export default class ChatEngine {
         emit({ type: 'text-delta', text: piece })
       },
       stepEnd: () => {
+        startOver()
+        stepStart = reply.length
         breakPending = reply.length > 0
       },
     }
@@ -625,17 +662,36 @@ export default class ChatEngine {
     // What Claude cleared itself in this turn's requests, beyond what the conversation had already seen cleared.
     let providerCleared = 0
     let lastAdjustment: ContextAdjustment = { shortenedToolResults: 0 }
+    // The steps finished by the request under way, and what they cost.
+    let finished: ModelMessage[] = []
+    let finishedSteps = 0
+    let spent = NO_USAGE
+    let usage = NO_USAGE
+    // The turn's first request is the one the context was assembled for; its count is what the window saw.
+    let firstStep: LanguageModelUsage | undefined
+    // Steps finished by requests of this round that broke off later. They count toward the step limit.
+    let stepsBefore = 0
     const onStepEnd = ({
+      finishReason,
+      usage: stepUsage,
       toolCalls,
       toolResults,
       response,
       providerMetadata,
     }: {
+      finishReason: string
+      usage: LanguageModelUsage
       toolCalls?: Array<{ toolName: string; toolCallId?: string; input: unknown }>
       toolResults?: Array<{ toolName: string; output: unknown }>
       response: { messages: ModelMessage[] }
       providerMetadata?: Record<string, Record<string, unknown> | undefined>
     }) => {
+      // The SDK starts a step's tools once the step is finished, so nothing ran in one that broke off.
+      if (unfinished(finishReason)) return
+      firstStep ??= stepUsage
+      spent = addUsage(spent, tokenUsageOf(stepUsage))
+      finished.push(...response.messages)
+      finishedSteps++
       const cleared = clearedToolUses(providerMetadata)
       const seen = this.workingContext.state.providerCleared ?? 0
       if (cleared > seen) {
@@ -702,6 +758,7 @@ export default class ChatEngine {
         let piecesAtClosing = 0
         const prepareStep: PrepareStepFunction<ToolSet> = (step) => {
           const base = cacheTailStep(step)
+          const number = stepsBefore + step.stepNumber
           if (closingAt !== undefined) return base
           if (opts.shouldYield?.()) {
             closingAt = step.stepNumber
@@ -722,12 +779,12 @@ export default class ChatEngine {
           if (wrapping()) closingReason = 'wrap'
           else if (guard.exhausted) closingReason = 'repetition'
           else if (research?.stalled) closingReason = 'stalled'
-          else if (step.stepNumber >= this.maxSteps && !research?.sustained) closingReason = 'steps'
+          else if (number >= this.maxSteps && !research?.sustained) closingReason = 'steps'
           else {
-            if (step.stepNumber > 0 && research?.checkpoint) {
+            if (number > 0 && research?.checkpoint) {
               return { ...base, messages: [...base.messages, researchCheckpoint()] }
             }
-            if (!research?.sustained && step.stepNumber > 0 && step.stepNumber === this.maxSteps - warningSteps) {
+            if (!research?.sustained && number > 0 && number === this.maxSteps - warningSteps) {
               return { ...base, messages: [...base.messages, stepWarning(warningSteps)] }
             }
             return base
@@ -769,11 +826,12 @@ export default class ChatEngine {
           // same source.
           onChunk: ({ chunk }) => {
             if (chunk.type === 'text-delta') sink.write(chunk.text)
-            else if (chunk.type === 'finish-step') sink.stepEnd()
-            else progress.chunk(chunk)
+            else if (chunk.type === 'finish-step') {
+              if (!unfinished(chunk.finishReason)) sink.stepEnd()
+            } else progress.chunk(chunk)
           },
           onError: ({ error }) => {
-            streamError ??= error
+            streamError ??= orInterrupted(error)
           },
         })
         try {
@@ -786,8 +844,7 @@ export default class ChatEngine {
             usage: await stream.totalUsage,
           }
           // Interrupted streams retain partial output without firing onError.
-          if (result.error === undefined && (await stream.finishReason) === 'interrupted')
-            result.error = new Error('The model response was interrupted before it finished. Ask Sky to continue.')
+          if (result.error === undefined && (await stream.finishReason) === 'interrupted') result.error = interrupted()
           if (closingReason) {
             // The SDK withholds calls that violate toolChoice. Keep the completed
             // work and an explicit ending even if the provider tried another call.
@@ -811,13 +868,15 @@ export default class ChatEngine {
           // NoOutputGeneratedError — the real cause (an overloaded 529, an
           // exhausted retry) was only ever surfaced through onError. Prefer
           // the captured error so logs name what actually happened.
-          throw streamError ?? err
+          throw streamError ?? orInterrupted(err)
         }
       })
-    let usage = NO_USAGE
-    const runRound = async () => {
-      abortSignal?.throwIfAborted()
+    const ask = async () => {
       roundPieces = 0
+      finished = []
+      finishedSteps = 0
+      spent = NO_USAGE
+      abortSignal?.throwIfAborted()
       const instructions = cachedInstructions(opts.instructions)
       const result = await invoke({
         instructions: this.provider().startsWith('openai') ? withOpenAIBreakpoints(instructions) : instructions,
@@ -825,7 +884,7 @@ export default class ChatEngine {
         sink,
         abortSignal,
       })
-      if (result.usage) usage = addUsage(usage, tokenUsageOf(result.usage))
+      if (result.usage) spent = tokenUsageOf(result.usage)
       if (this.invokeModel) turnMessages.push(...result.responseMessages)
       if (abortSignal?.aborted) {
         collectToolActivity(result)
@@ -843,6 +902,49 @@ export default class ChatEngine {
       if (roundPieces === 0) sink.write(result.text)
       sink.stepEnd()
       return result
+    }
+
+    /**
+     * Put what a broken request finished into the history, so the next one starts after it. Approved calls run
+     * before their round's first step: with their results in place they cannot run again. False when a result
+     * is missing, because then nobody knows what the call did.
+     */
+    const keepFinished = (answers: ApprovalAnswer[]): boolean => {
+      const results = answers.flatMap(({ toolCall: { toolCallId, toolName }, approved, reason }): ToolResultPart[] => {
+        if (!approved)
+          return [{ type: 'tool-result', toolCallId, toolName, output: { type: 'execution-denied', reason } }]
+        const outcome = outcomes.get(toolCallId)
+        return outcome ? [outcome] : []
+      })
+      if (results.length < answers.length) return false
+      if (results.length) this.messages.push({ role: 'tool', content: results })
+      this.messages.push(...finished)
+      stepsBefore += finishedSteps
+      return true
+    }
+
+    /** One round. A lost connection or an overloaded provider ends a request, not the turn: only the step that
+     * broke off is asked for again. */
+    const runRound = async (answers: ApprovalAnswer[] = []) => {
+      stepsBefore = 0
+      const limit = this.model.maxRetries ?? RECONNECTS
+      for (let tries = 0; ; tries++) {
+        try {
+          return await ask()
+        } catch (error) {
+          if (finishedSteps) tries = 0
+          await Promise.allSettled(executions)
+          if (abortSignal?.aborted || tries >= limit || !temporary(error) || waitedEnough(error)) throw error
+          if (!keepFinished(answers)) throw error
+          answers = []
+        } finally {
+          usage = addUsage(usage, spent)
+        }
+        brokeOff = reply.length > stepStart
+        progress.finishIncomplete('The answer broke off before this tool could run.')
+        emit({ type: 'retrying' })
+        await (this.retryWait ?? pause)(2000 * 2 ** tries, abortSignal)
+      }
     }
 
     // Record executed tool calls and web-search source URLs from one
@@ -904,9 +1006,7 @@ export default class ChatEngine {
 
     try {
       let result = await runRound()
-      // The first step of the first round is the request the context was
-      // assembled for; its count is what the window saw.
-      const firstStep = result.steps?.[0]?.usage
+      firstStep ??= result.steps?.[0]?.usage
       const requestTokens = firstStep ? realInputOf(tokenUsageOf(firstStep)) : undefined
 
       // Handle tool approval requests (e.g., slack_cli_post-self with needsApproval).
@@ -1025,7 +1125,7 @@ export default class ChatEngine {
         // skipped so nothing double-counts.
         collectToolActivity(result)
 
-        result = await runRound()
+        result = await runRound(approvals.map((answer, i) => ({ ...answer, toolCall: approvalRequests[i].toolCall })))
       }
 
       collectToolActivity(result)
@@ -1096,8 +1196,7 @@ export default class ChatEngine {
       )
       for (const [id, messages] of completedExecutions) if (!recorded.has(id)) completed.push(...messages)
       this.messages.push(...completed)
-      const retryable = (err as { isRetryable?: boolean } | undefined)?.isRetryable === true
-      throw new TurnError(truncate(apiErrorMessage(err), MAX_TURN_ERROR_CHARS), turnTools, reply, retryable)
+      throw new TurnError(truncate(apiErrorMessage(err), MAX_TURN_ERROR_CHARS), turnTools, reply, temporary(err))
     }
   }
 }

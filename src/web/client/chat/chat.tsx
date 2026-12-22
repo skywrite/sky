@@ -330,6 +330,7 @@ type Action =
   | { type: 'gather'; id: string; text: string; documents?: number; provenance?: boolean }
   | { type: 'compacted'; id: string; adjustment: ContextAdjustment }
   | { type: 'delta'; id: string; text: string }
+  | { type: 'text-reset'; id: string; text: string }
   | {
       type: 'tool'
       id: string
@@ -581,6 +582,8 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         turns: withReply(state.turns, (r) => ({ ...r, content: r.content + action.text, note: r.note ?? note })),
       }
     }
+    case 'text-reset':
+      return { ...state, turns: withReply(state.turns, (r) => ({ ...r, content: action.text })) }
     case 'tool': {
       // The model's record of a call: the run that spoke for it takes what it was about; a quiet tool gets its chip.
       const at = replyIndexOf(state.turns)
@@ -1325,6 +1328,12 @@ export function useChat(id: string) {
             }
             case 'text-delta':
               dispatch({ id, type: 'delta', text: d.text as string })
+              break
+            case 'retrying':
+              dispatch({ id, type: 'gather', text: 'the model isn’t answering · trying again' })
+              break
+            case 'text-reset':
+              dispatch({ id, type: 'text-reset', text: d.text as string })
               break
             case 'tool-call':
               dispatch({
