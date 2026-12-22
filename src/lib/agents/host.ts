@@ -288,12 +288,15 @@ export function createAgentsHost(
       if (browser && browser !== 'ready')
         extra.browserSetup = (await taskStatus(roots, 'browser')) === 'running' ? 'installing' : 'failed'
     }
-    let hasCredentialBindings = false
+    let credentials: string[] = []
     const restarts = await readRestarts(roots)
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
       ...extra,
-      ...(hasCredentialBindings && { hasCredentialBindings }),
+      ...(credentials.length && {
+        hasCredentialBindings: true,
+        removeCredentials: `smolvm --state-dir '${stateDir(roots)}' machine credentials remove --name ${vmName} ${credentials.join(' ')}`,
+      }),
       portraitVersion: version,
       status,
       message,
@@ -308,7 +311,7 @@ export function createAgentsHost(
       .machine(binary, roots)
       .inspect()
       .catch(() => null)
-    hasCredentialBindings = !!vm?.credentials?.length
+    credentials = vm?.credentials?.map(({ name }) => name) ?? []
     if (vm?.state === 'running') {
       try {
         checkMachine(vm, record.port, await mountPaths(roots))
@@ -330,7 +333,7 @@ export function createAgentsHost(
     }
     if (wentDown(job, vm, restarts)) {
       const down = (status: AgentSummary['status'], message: string) => ({ ...result(status, message), down: true })
-      if (hasCredentialBindings) return down('failed', 'The VM went down, and Sky can’t start it yet.')
+      if (credentials.length) return down('failed', 'The VM went down, and Sky can’t start it yet.')
       if (restarts.gaveUp)
         return down(
           'failed',

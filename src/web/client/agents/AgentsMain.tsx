@@ -145,6 +145,13 @@ function Profile({
           pending(a) && <p>You can leave this page and return to check progress.</p>
         )}
         <p>Time zone · {a.timezone}</p>
+        {!ready && a.removeCredentials && (
+          <p>
+            SmolVM can’t start this VM while it has a direct credential. Check that shared models are on in Profile,
+            remove the credential in a terminal, and start the agent:
+            <code className="sky-agent-command">{a.removeCredentials}</code>
+          </p>
+        )}
         {ready && a.browserSetup === 'installing' && <p role="status">Chat is available while Chromium installs.</p>}
         {ready && a.browserSetup === 'failed' && (
           <p role="alert">

@@ -91,7 +91,7 @@ export function createArgs(port: number, [notebook, data]: string[], pack: strin
 export interface MachineInfo {
   pid?: number
   mediation_machine_id?: string
-  credentials?: unknown[]
+  credentials?: { name: string }[]
   name: string
   state: string
   port_mappings: { host: number; guest: number }[]

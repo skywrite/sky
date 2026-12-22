@@ -188,6 +188,12 @@
 .sky-agent-info h2 {
   font-size: 18px;
 }
+.sky-agent-command {
+  display: block;
+  margin-top: 6px;
+  font-size: 14px;
+  user-select: all;
+}
 .sky-agent-info p,
 .sky-agent-brief > p {
   margin-top: 6px;

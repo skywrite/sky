@@ -1436,36 +1436,46 @@ test(
       await control(key, action)
     }
     const day = 24 * 60 * 60_000
+    const command = "smolvm --state-dir '/sample/agents/atlas/vm' machine credentials remove --name sky-agent example"
     let browser
     try {
       browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
       page.setDefaultTimeout(8000)
       const main = page.locator('.sky-agents')
-      const show = async (agent: Partial<AgentSummary>, shot: string) => {
-        Object.assign(rows[0], { restarted: undefined, down: undefined }, agent)
-        await page.goto('http://127.0.0.1:' + addr.port + '/agents/atlas')
+      const show = async (agent: Partial<AgentSummary>, shot: string, tab = '') => {
+        Object.assign(rows[0], { restarted: undefined, down: undefined, removeCredentials: undefined }, agent)
+        rows[0].hasCredentialBindings = !!agent.removeCredentials
+        await page.goto('http://127.0.0.1:' + addr.port + '/agents/atlas' + tab)
         await main.getByRole('heading', { name: 'Atlas', exact: true }).waitFor()
         await maybeScreenshot(page, shot)
         const buttons = await main.getByRole('button', { name: /Start agent|Retry setup/ }).allInnerTexts()
-        return [await main.getByText(/Restarted at \d\d:\d\d/).count(), ...buttons]
+        return [
+          await main.getByText(/Restarted at \d\d:\d\d/).count(),
+          await main.getByText(command).count(),
+          ...buttons,
+        ]
       }
       const now = epochMillisecondsNow()
       const recent = await show({ restarted: now - day / 2 }, 'agent-restarted.png')
       const old = await show({ restarted: now - day - 1000 }, 'agent-restarted-long-ago.png')
+      const running = await show({ removeCredentials: command }, 'agent-credential.png', '?tab=profile')
       const failed = await show({ status: 'failed', message: 'Setup failed. Sample.' }, 'agent-setup-failed.png')
       const down = await show({ message: 'The VM went down.', down: true }, 'agent-down.png')
+      const blocked = await show({ down: true, removeCredentials: command }, 'agent-down-credential.png')
       await main.getByRole('button', { name: 'Start agent' }).click()
       await main.getByRole('button', { name: 'Start agent' }).waitFor({ state: 'hidden' })
       assert({
-        given: 'an agent that Sky restarted and one that keeps going down',
-        should: 'show the restart for a day and offer Start instead of setup',
-        actual: { recent, old, failed, down, started },
+        given: 'an agent that Sky restarted, one that keeps going down and one that a direct credential holds back',
+        should: 'show the restart for a day, offer Start instead of setup, and give the command that unblocks it',
+        actual: { recent, old, running, failed, down, blocked, started },
         expected: {
-          recent: [1],
-          old: [0],
-          failed: [0, 'Retry setup'],
-          down: [0, 'Start agent'],
+          recent: [1, 0],
+          old: [0, 0],
+          running: [0, 1],
+          failed: [0, 0, 'Retry setup'],
+          down: [0, 0, 'Start agent'],
+          blocked: [0, 1, 'Start agent'],
           started: ['start'],
         },
       })

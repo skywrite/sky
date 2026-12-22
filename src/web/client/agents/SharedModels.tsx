@@ -124,6 +124,13 @@ export function SharedModels({ agent }: { agent: AgentSummary }) {
         <p>
           This VM also has separate credentials. Turning off sharing or changing these limits won’t restrict requests
           made with them.
+          {(agent.status === 'running' || agent.status === 'degraded') && (
+            <>
+              {' '}
+              If the VM goes down, Sky can’t start it again until you remove them in a terminal:
+              <code className="sky-agent-command">{agent.removeCredentials}</code>
+            </>
+          )}
         </p>
       )}
       {saveError && <p role="alert">{saveError}</p>}

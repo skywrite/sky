@@ -51,6 +51,8 @@ export interface AgentSummary extends AgentBrief {
   portraitPending?: boolean
   browserSetup?: 'installing' | 'failed'
   hasCredentialBindings?: boolean
+  /** The command that removes the direct credentials. SmolVM can't start the VM with both them and Sky's gateway. */
+  removeCredentials?: string
   /** The VM went down by itself. */
   down?: boolean
   /** When Sky last started this VM again after that. */
