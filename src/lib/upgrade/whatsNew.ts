@@ -17,13 +17,15 @@ const FILE_LIMIT = 5000
 /** About 100,000 tokens, which every language preset can read at once. */
 const PART_LIMIT = 400_000
 const MAX_LINES = 5
+/** An update with fewer new abilities also says what it fixed or changed. */
+const FEW_LINES = 3
 const READ = ['src', 'packages', 'docs']
 const SKIPPED = ['**/*_test.*', 'src/test/**', '**/*Helpers.ts', '**/*.css', '**/bun.lock']
 
-const headlines = z.object({ headlines: z.array(z.string()) })
+const headlines = z.object({ abilities: z.array(z.string()), changes: z.array(z.string()) })
 
-/** Names what is new in one part of a difference. Tests hand in their own. */
-export type Namer = (difference: string, signal?: AbortSignal) => Promise<string[]>
+/** Names what one part of a difference brought. Tests hand in their own. */
+export type Namer = (difference: string, signal?: AbortSignal) => Promise<z.infer<typeof headlines>>
 
 const askModel: Namer = async (difference, signal) => {
   const { generateText, Output } = await import('ai')
@@ -36,14 +38,19 @@ const askModel: Namer = async (difference, signal) => {
       output: Output.object({ schema: headlines }),
       abortSignal: AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])]),
     })
-    return result.output.headlines
+    return result.output
   })
 }
 
-/** The changed code in parts a model can read, without tests, styles and lockfiles. */
+/**
+ * The changed code in parts a model can read, without tests, styles and lockfiles. An update that changed nothing else
+ * is read whole, so it can still say what it changed.
+ */
 export async function changedCode(code: string, from: string, to: string, partLimit = PART_LIMIT): Promise<string[]> {
   const compare = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--find-renames', '--unified=0', from, to]
-  const difference = await gitText(code, ...compare, '--', ...READ, ...SKIPPED.map((glob) => `:(exclude,glob)${glob}`))
+  const difference =
+    (await gitText(code, ...compare, '--', ...READ, ...SKIPPED.map((glob) => `:(exclude,glob)${glob}`))) ||
+    (await gitText(code, ...compare, '--'))
   const parts: string[] = []
   for (const file of difference.split(/^(?=diff --git )/m)) {
     if (!file) continue
@@ -67,6 +74,13 @@ const tidy = (lines: string[]) =>
     MAX_LINES,
   )
 
+/** New abilities first. A short list goes on with what else changed. */
+function listed({ abilities, changes }: Awaited<ReturnType<Namer>>) {
+  const first = tidy(abilities)
+  return tidy([...first, ...changes]).slice(0, Math.max(first.length, FEW_LINES))
+}
+
+/** What the update brought, in a few lines. Empty only when both builds are the same. */
 export async function whatsNew(
   code: string,
   from: string,
@@ -76,14 +90,16 @@ export async function whatsNew(
 ): Promise<string[]> {
   const parts = await changedCode(code, from, to)
   if (parts.length === 0) return []
-  const found: string[][] = []
-  for (const part of parts) found.push(tidy(await name(part, signal)))
-  const lines = found.flat()
-  if (found.filter((part) => part.length).length < 2) return tidy(lines)
-  return tidy(
-    await name(
-      `The difference was too long to read at once. These are the lines found in each part. Return the final list.\n\n${lines.join('\n')}`,
-      signal,
-    ),
-  )
+  const read: Awaited<ReturnType<Namer>>[] = []
+  for (const part of parts) read.push(await name(part, signal))
+  const all = { abilities: read.flatMap((part) => part.abilities), changes: read.flatMap((part) => part.changes) }
+  const merged =
+    parts.length > 1
+      ? await name(
+          `The difference was too long to read at once. These lines were found in its parts. Return the final lists.\n\nAbilities\n${all.abilities.join('\n')}\n\nChanges\n${all.changes.join('\n')}`,
+          signal,
+        )
+      : all
+  const lines = listed(merged)
+  return lines.length ? lines : ['Small changes']
 }

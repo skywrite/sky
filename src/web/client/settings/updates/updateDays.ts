@@ -38,6 +38,9 @@ export function dayName(ymd: string, today: string = PlainDate.today().ymd): str
   return ymd.slice(0, 4) === today.slice(0, 4) ? monthDay(ymd) : `${monthDay(ymd)} ${ymd.slice(0, 4)}`
 }
 
+/** Whether an update still waits for its description. One that only checked the notebook changed no files. */
+export const undescribed = ({ files, news, undone }: FinishedUpdate) => files > 0 && !news?.length && !undone
+
 /** A long migration names its first changes and counts the rest. */
 const CHANGES_SHOWN = 4
 

@@ -3,7 +3,7 @@ import type { FinishedUpdate } from '../../../../lib/upgrade/updateLog.ts'
 import { taskHref } from '../models/routes.ts'
 import { plural } from '../settingsBlocks.tsx'
 import { SETTINGS_PAGES } from '../settingsRoutes.ts'
-import { dayName, migrationLines, updateDays } from './updateDays.ts'
+import { dayName, migrationLines, undescribed, updateDays } from './updateDays.ts'
 import { useUpdateLog } from './useUpdateLog.ts'
 import './UpdatesPane.css'
 
@@ -37,7 +37,7 @@ export function UpdatesPane({ navigate }: { navigate: (to: string) => void }) {
       </p>
     )
   }
-  const unread = log.updates.some((update) => update.failures && !update.news && !update.undone)
+  const unread = log.updates.some((update) => update.failures && undescribed(update))
   return (
     <div className="sky-updates">
       {unread && (
@@ -101,9 +101,10 @@ function lines(of: string[], rest: string[] = []): ReactNode {
   )
 }
 
-function whatsNew({ news, failures, undone }: FinishedUpdate): ReactNode {
+function whatsNew({ files, news, failures, undone }: FinishedUpdate): ReactNode {
   if (undone) return quiet('Rolled back')
-  if (news) return news.length ? lines(news) : quiet('Nothing new')
+  if (!files) return quiet('Notebook check')
+  if (news?.length) return lines(news)
   return quiet(failures ? 'No description yet' : 'Reading the changes…')
 }
 
@@ -111,7 +112,7 @@ function migration({ migration }: FinishedUpdate): ReactNode {
   if (migration === 'off') return quiet('Notebook changes are off')
   if (!migration) return quiet('Details are no longer saved')
   const { lines: changes, rest } = migrationLines(migration)
-  return changes.length || rest.length ? lines(changes, rest) : null
+  return changes.length || rest.length ? lines(changes, rest) : quiet('Nothing to change')
 }
 
 function diff({ from, to, files }: FinishedUpdate): ReactNode {

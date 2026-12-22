@@ -134,7 +134,7 @@ test('An update the owner went back from is marked and never described', async (
     const asked: string[] = []
     const read = async (_code: string, _from: string, to: string) => {
       asked.push(to)
-      return []
+      return ['Shared documents']
     }
     while (await describeNext(install, read, quiet));
     assert({
@@ -148,6 +148,38 @@ test('An update the owner went back from is marked and never described', async (
         ],
         [two],
       ],
+    })
+  })
+})
+
+test('An update saved as nothing new is described again, and a check of the notebook alone never is', async () => {
+  await fixture(async ({ install, base }) => {
+    const [, one] = await builds(install, base, 1)
+    await report(install, 'updated', 'Updated Sky.', one, undefined, { from: base })
+    await report(install, 'updated', 'Verified Sky.', one, undefined, { from: one })
+    const file = path.join(install.state, 'updates.json')
+    await writeJson(
+      file,
+      (await updateLog(install)).map((update) => ({ ...update, news: [] })),
+    )
+    const asked: string[] = []
+    const read = (news: string[]) => async (_code: string, from: string, to: string) => {
+      asked.push(`${from}..${to}`)
+      return news
+    }
+    const errors: unknown[] = []
+    await describeNext(install, read([]), (error) => errors.push(error))
+    const waits = await describeNext(install, read(['Shared documents']), quiet)
+    await writeJson(
+      file,
+      (await updateLog(install)).map((update) => ({ ...update, retryAt: undefined })),
+    )
+    while (await describeNext(install, read(['Shared documents']), quiet));
+    assert({
+      given: 'two updates from a version that only named abilities, and a reader that first returns nothing',
+      should: 'ask about the one that changed files, wait after the empty answer and then keep its description',
+      actual: [asked, errors.length, waits, (await updateLog(install)).map((update) => update.news)],
+      expected: [[`${base}..${one}`, `${base}..${one}`], 1, false, [[], ['Shared documents']]],
     })
   })
 })

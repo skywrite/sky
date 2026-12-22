@@ -37,7 +37,8 @@ const finished: FinishedUpdate[] = [
     },
   }),
   update('2030-01-16T11:38:00Z', { files: 84, news: ['Repair of failed updates, off by default'] }),
-  update('2030-01-15T23:13:00Z', { news: [], migration: 'off' }),
+  update('2030-01-15T23:40:00Z', { to: build('a'), files: 0 }),
+  update('2030-01-15T23:13:00Z', { news: ['Decision list that stays current'], migration: 'off' }),
   update('2030-01-12T14:51:00Z', {
     files: 181,
     news: ['Spreadsheet formulas, not just numbers', 'Terminal jobs, including software installs'],
@@ -126,8 +127,9 @@ test(
               ['“streaks” moved to “habits”', '“Done” is now “Outcome”', '11 notes'],
               ['119 files'],
             ],
-            [['11:38'], ['Repair of failed updates, off by default'], [''], ['84 files']],
-            [['Yesterday'], ['23:13'], ['Nothing new'], ['Notebook changes are off'], ['1 file']],
+            [['11:38'], ['Repair of failed updates, off by default'], ['Nothing to change'], ['84 files']],
+            [['Yesterday'], ['23:40'], ['Notebook check'], ['Nothing to change'], ['']],
+            [['23:13'], ['Decision list that stays current'], ['Notebook changes are off'], ['1 file']],
             [
               ['Saturday'],
               ['14:51'],

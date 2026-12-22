@@ -26,7 +26,7 @@ export interface FinishedUpdate {
   files: number
   /** 'off' when it wasn't allowed to change the notebook. Null when its plan can no longer be read. */
   migration: 'off' | { notes: number; changes: NotebookChange[] } | null
-  /** Missing until the difference has been read. Empty when nothing is new. */
+  /** Missing until the difference has been read, and for an update that only checked the notebook. */
   news?: string[]
   /** How often reading the difference has failed, and when to try again. */
   failures?: number
@@ -104,6 +104,9 @@ const change = (install: Installation, id: string, next: Partial<FinishedUpdate>
     )
   })
 
+/** An empty list is from a version that only named new abilities. Any update that changed files has something to say. */
+const undescribed = ({ files, news, undone }: FinishedUpdate) => files > 0 && !news?.length && !undone
+
 export type ReadDifference = (code: string, from: string, to: string) => Promise<string[]>
 
 /** Read the newest update that has no description yet. False when there is none to read now. */
@@ -112,12 +115,11 @@ export async function describeNext(
   read: ReadDifference,
   onError: (error: unknown) => void,
 ): Promise<boolean> {
-  const next = (await updateLog(install)).find(
-    (update) => !update.news && !update.undone && (update.retryAt ?? 0) <= nowMs(),
-  )
+  const next = (await updateLog(install)).find((update) => undescribed(update) && (update.retryAt ?? 0) <= nowMs())
   if (!next) return false
   try {
     const news = await read(install.code, next.from, next.to)
+    if (!news.length) throw new Error('The update has no description.')
     await change(install, next.id, { news, failures: undefined, retryAt: undefined })
   } catch (error) {
     const failures = (next.failures ?? 0) + 1

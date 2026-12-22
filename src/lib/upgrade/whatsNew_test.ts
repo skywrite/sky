@@ -31,7 +31,10 @@ test('An update is read as one difference between two builds, never as the commi
       const seen: string[] = []
       const news = await whatsNew(install.code, base, target, undefined, async (difference) => {
         seen.push(difference)
-        return ['  Shared   documents. ', 'Shared documents', '']
+        return {
+          abilities: ['  Shared   documents. ', 'Shared documents', ''],
+          changes: ['Tidier records', 'Shared documents'],
+        }
       })
       assert({
         given: 'a build whose commits added a file and took it out again before adding another one',
@@ -45,7 +48,7 @@ test('An update is read as one difference between two builds, never as the commi
           ),
           await changedFiles(install.code, base, target),
         ],
-        expected: [['Shared documents'], 1, [true, true, false, false, false, false], 4],
+        expected: [['Shared documents', 'Tidier records'], 1, [true, true, false, false, false, false], 4],
       })
     },
     { 'src/records.ts': 'export const kept = 1\n' },
@@ -79,12 +82,31 @@ test('A long difference keeps the start of every file and is read in parts', asy
   })
 })
 
-test('An update without any code to read costs no model call', async () => {
+test('An update with few new abilities also says what it fixed or changed', async () => {
   await fixture(async ({ install, base }) => {
-    let calls = 0
-    const count = async () => {
-      calls++
-      return ['Anything']
+    const target = await advance(install.code, { 'src/fix.ts': 'export const fix = true\n' }, 'A fix', base)
+    const read = (abilities: string[], changes: string[]) =>
+      whatsNew(install.code, base, target, undefined, async () => ({ abilities, changes }))
+    assert({
+      given: 'an update with only a fix, one with two abilities, one with four, and one the model has no words for',
+      should: 'put abilities first, add changes up to three lines and never come back empty for changed files',
+      actual: [
+        await read([], ['Fix']),
+        await read(['A', 'B'], ['Fix', 'Other']),
+        await read(['A', 'B', 'C', 'D'], ['Fix']),
+        await read([' '], []),
+      ],
+      expected: [['Fix'], ['A', 'B', 'Fix'], ['A', 'B', 'C', 'D'], ['Small changes']],
+    })
+  })
+})
+
+test('Only an update to the same build has nothing to read', async () => {
+  await fixture(async ({ install, base }) => {
+    const seen: string[] = []
+    const read = async (difference: string) => {
+      seen.push(difference)
+      return { abilities: [], changes: ['Clearer colors'] }
     }
     const source = await gitText(install.code, 'show', `${base}:src/records.ts`)
     const styles = await advance(
@@ -95,13 +117,13 @@ test('An update without any code to read costs no model call', async () => {
     )
     assert({
       given: 'a build that changed only a stylesheet, and an update that installed the build it already had',
-      should: 'find nothing new without asking a model',
+      should: 'read the stylesheet for the first, and ask no model about the second',
       actual: [
-        await whatsNew(install.code, base, styles, undefined, count),
-        await whatsNew(install.code, base, base, undefined, count),
-        calls,
+        await whatsNew(install.code, base, styles, undefined, read),
+        await whatsNew(install.code, base, base, undefined, read),
+        seen.map((difference) => difference.includes('src/look.css')),
       ],
-      expected: [[], [], 0],
+      expected: [['Clearer colors'], [], [true]],
     })
   })
 })

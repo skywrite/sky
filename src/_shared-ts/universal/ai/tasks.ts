@@ -66,7 +66,7 @@ export const TASK_GROUPS = [
         id: 'agent-updates',
         label: 'Agent updates',
         description: 'What’s new after an agent updates',
-        instructions: 'Read the code an update changed and name what the agent can newly do.',
+        instructions: 'Read the code an update changed and name what it brought.',
         role: 'reasoning',
       },
     ],
