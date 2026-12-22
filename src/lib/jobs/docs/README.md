@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-17
+updated: 2026-12-22
 ---
 
 # Detached process jobs
@@ -14,6 +14,8 @@ The launcher persists a run and current-run pointer before spawning a detached p
 ## Process locks
 
 PID ownership applies only on this machine.
+On Linux an owner also names its boot. A VM numbers processes from 1 again on every boot,
+so after a crash the new service often has the PID of the old one. By PID alone, a leftover lock looks held forever.
 Callers can name a lock beside the record it protects.
 For keys under the notebook or data [storage roots](../../../../docs/nbfs.md#storage-roots),
 `localLockPath` hashes the absolute path into `~/.sky/locks/`.

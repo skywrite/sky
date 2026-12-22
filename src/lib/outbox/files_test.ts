@@ -1,7 +1,10 @@
-import { mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { withProcessLock } from '#lib/jobs/files.ts'
 import { assert, test } from '#test'
 import { atomicWrite, shouldSyncWrites, withLock } from './files.ts'
 import { OutboxError } from './types.ts'
@@ -69,6 +72,31 @@ test('overlapping retries of a dead scanner preserve the new owner lock', async 
         ).length,
       ],
       expected: [1, 7],
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a lock from an earlier boot is free, even when its process number is in use again', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-outbox-boot-test-'))
+  const [scan, job, held] = ['scan.lock', 'job.lock', 'held.lock'].map((name) => path.join(dir, name))
+  const before = `${process.pid}:${randomUUID()}-${randomUUID()}`
+  try {
+    await mkdir(job)
+    await symlink(before, scan)
+    await symlink(before, path.join(job, 'owner'))
+    await symlink(`${process.pid}:${randomUUID()}`, held)
+    const take = async () => 'taken'
+    assert({
+      given: 'two locks from before a crash and one held now, all with the number of a running process',
+      should: 'take over the first two and respect the third',
+      actual: [
+        await withLock(scan, take, false),
+        await withProcessLock(job, take),
+        await withLock(held, take, false).catch((error: OutboxError) => error.status),
+      ],
+      expected: ['taken', 'taken', 409],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

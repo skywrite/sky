@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import process from 'node:process'
-import { localLockPath, shouldSyncWrites, withProcessLock } from '#lib/jobs/files.ts'
+import { localLockPath, ownerAlive, ownerToken, shouldSyncWrites, withProcessLock } from '#lib/jobs/files.ts'
 import { OutboxError } from './types.ts'
 
 export { shouldSyncWrites }
@@ -39,7 +38,7 @@ export async function atomicWrite(file: string, content: string, options?: { syn
 export async function withLock<T>(key: string, run: () => Promise<T>, wait = true): Promise<T> {
   const file = await localLockPath(key)
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
-  const token = `${process.pid}:${randomUUID()}`
+  const token = ownerToken()
   const readOwner = async (): Promise<string | undefined> => {
     try {
       return await readlink(file)
@@ -56,24 +55,16 @@ export async function withLock<T>(key: string, run: () => Promise<T>, wait = tru
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       const owner = await readOwner()
-      if (owner && /^\d+:/.test(owner)) {
-        let dead = false
-        try {
-          process.kill(Number(owner.split(':')[0]), 0)
-        } catch (probe) {
-          dead = (probe as NodeJS.ErrnoException).code === 'ESRCH'
-        }
-        if (dead) {
-          // Serialize stale-lock cleanup: a second reaper must re-read after
-          // the first removes the dead owner and a new scanner acquires it.
-          await withProcessLock(`${file}.reap`, async () => {
-            if ((await readOwner()) !== owner) return
-            await unlink(file).catch((problem: unknown) => {
-              if (!missing(problem)) throw problem
-            })
+      if (owner && /^\d+:/.test(owner) && !ownerAlive(owner)) {
+        // Serialize stale-lock cleanup: a second reaper must re-read after
+        // the first removes the dead owner and a new scanner acquires it.
+        await withProcessLock(`${file}.reap`, async () => {
+          if ((await readOwner()) !== owner) return
+          await unlink(file).catch((problem: unknown) => {
+            if (!missing(problem)) throw problem
           })
-          continue
-        }
+        })
+        continue
       }
       if (!wait) break
       await new Promise((resolve) => setTimeout(resolve, 25))

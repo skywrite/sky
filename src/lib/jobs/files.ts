@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, open, readFile, readlink, rename, symlink, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -21,6 +22,18 @@ export function isProcessAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH'
   }
+}
+
+/** A VM counts processes from 1 again on every boot, so after a crash the new service can have the number of the old one.
+ * Linux names each boot. On a Mac the number has to do. */
+const bootFile = '/proc/sys/kernel/random/boot_id'
+export const boot = existsSync(bootFile) ? readFileSync(bootFile, 'utf8').trim() : undefined
+export const ownerToken = (): string => `${process.pid}:${boot ? boot + '-' : ''}${randomUUID()}`
+
+export function ownerAlive(token: string): boolean {
+  const [pid, id] = token.split(':')
+  const startedIn = id.slice(0, -37) // Whatever precedes the dash and the UUID.
+  return (!startedIn || startedIn === boot) && isProcessAlive(Number(pid))
 }
 
 export async function readJson<T>(file: string): Promise<T | null> {
@@ -82,7 +95,7 @@ export async function withProcessLock<T>(key: string, run: (dir: string) => Prom
 /** Use the launcher's resolved directory even when the worker has its own storage overrides. */
 export async function withProcessLockAt<T>(dir: string, run: () => Promise<T>): Promise<T> {
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const token = `${process.pid}:${randomUUID()}`
+  const token = ownerToken()
   let file = path.join(dir, 'owner')
   const readOwner = async (entry: string): Promise<string | null> =>
     readlink(entry).catch((error: unknown) => {
@@ -100,7 +113,7 @@ export async function withProcessLockAt<T>(dir: string, run: () => Promise<T>): 
       if (!/^\d+:[a-f0-9-]+$/.test(owner)) throw new Error('Invalid process lock owner.')
       const successor = path.join(dir, createHash('sha256').update(owner).digest('hex'))
       const retired = `${successor}.retired`
-      if ((await readOwner(retired)) === owner || !isProcessAlive(Number(owner.split(':')[0]))) {
+      if ((await readOwner(retired)) === owner || !ownerAlive(owner)) {
         // Never unlink a stale lock: two reapers could delete a new owner's lock.
         // Its immutable token instead selects one shared successor for all contenders.
         // Re-read after the death probe: the old owner may have released before exiting.

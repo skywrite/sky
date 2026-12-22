@@ -4,12 +4,13 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isProcessAlive, readJson, withProcessLock, writeJson } from './files.ts'
+import { boot, isProcessAlive, readJson, withProcessLock, writeJson } from './files.ts'
 
 export interface JobRecord<TResult, TInput = unknown> {
   id: string
   status: 'running' | 'complete' | 'failed'
   owner: number
+  boot?: string
   input: TInput
   result?: TResult
   error?: string
@@ -37,7 +38,7 @@ export const errorMessage = (error: unknown): string => (error instanceof Error 
 
 async function readRun<TResult, TInput>(dir: string, id: string): Promise<JobRecord<TResult, TInput> | null> {
   const record = await readJson<JobRecord<TResult, TInput>>(jobFile(dir, id))
-  if (record?.status === 'running' && !isProcessAlive(record.owner)) {
+  if (record?.status === 'running' && ((record.boot && record.boot !== boot) || !isProcessAlive(record.owner))) {
     record.status = 'failed'
     record.error = 'The background worker stopped before this job finished. Start it again to retry.'
     await writeJson(jobFile(dir, id), record)
@@ -72,7 +73,13 @@ export function createProcessJob<TInput, TResult>(options: ProcessJobOptions) {
         const active = await readCurrent()
         if (active?.status === 'running') return active
 
-        const record: JobRecord<TResult, TInput> = { id: randomUUID(), status: 'running', owner: process.pid, input }
+        const record: JobRecord<TResult, TInput> = {
+          id: randomUUID(),
+          status: 'running',
+          owner: process.pid,
+          boot,
+          input,
+        }
         await writeJson(jobFile(dir, record.id), record)
         await writeJson(current, { id: record.id })
         try {

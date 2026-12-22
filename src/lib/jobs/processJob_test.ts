@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,7 +8,8 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assert, test } from '#test'
-import { createProcessJob, type JobRecord } from './mod.ts'
+import { writeJson } from './files.ts'
+import { createProcessJob, jobFile, type JobRecord } from './mod.ts'
 
 interface Input {
   dir: string
@@ -177,6 +179,28 @@ await withProcessLock(dir + '/lock', async () => {
         executions: await readFile(path.join(f.root, 'executions'), 'utf8'),
       },
       expected: { ids: 1, executions: 'started\n' },
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('a job from an earlier boot is over, even when its process number is in use again', async () => {
+  const f = await fixture()
+  try {
+    const other = await f.script('other', 'setInterval(() => {}, 1000)')
+    const id = randomUUID()
+    const record = { id, status: 'running', owner: other.pid, boot: randomUUID(), input: f.input }
+    await writeJson(jobFile(f.dir, id), record)
+    await writeJson(path.join(f.dir, 'current.json'), { id })
+    const before = await f.client.status()
+    const next = await f.client.start(f.input)
+    await f.release()
+    assert({
+      given: 'a record from before a crash and an unrelated process with the same number',
+      should: 'report that the old job stopped and run the next one',
+      actual: [before?.status, next.id === id, await f.client.wait(next.id)],
+      expected: ['failed', false, 'completed'],
     })
   } finally {
     await f.dispose()
