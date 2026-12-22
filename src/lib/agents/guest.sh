@@ -55,6 +55,16 @@ workspace() {
   if [ ! -f "$HOME/.sky/config.jsonc" ]; then
     as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
   fi
+  # Setup runs this step only until the notebook is ready, before the owner can change these settings.
+  # The notebook is new, so this build is where its migrations start.
+  (cd src && as_sky bun -e '
+    import { currentInstallation } from "./lib/upgrade/current.ts"
+    import { gitText } from "./lib/upgrade/git.ts"
+    import { recordCheckpoint, setPolicy } from "./lib/upgrade/state.ts"
+    const install = currentInstallation()
+    await setPolicy(install, { mode: "autonomous", migrate: true })
+    await recordCheckpoint(install, await gitText(install.code, "rev-parse", "HEAD"))
+  ')
 }
 case "$1" in
   base)

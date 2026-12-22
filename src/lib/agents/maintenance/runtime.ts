@@ -38,16 +38,16 @@ async function pending(i: Installation, target: string) {
     p?.gate !== gate ||
     p?.target !== target ||
     p.range?.target !== target ||
-    p.scope !== 'app' ||
-    p.plan ||
-    settings.mode !== 'autonomous' ||
-    settings.migrate
+    p.scope !== (settings.migrate ? 'notebook' : 'app') ||
+    (p.plan && !settings.migrate) ||
+    settings.mode !== 'autonomous'
   )
     return
   return p
 }
 
-// Wake the existing scheduler. It rechecks consent, CI, the target, the active workload and the checkout.
+// Wake the existing scheduler. It rechecks consent, CI, the target, the active workload, the checkout
+// and any notebook plan. A retry never approves a notebook change.
 export async function requestRetry(i: Installation, target: string, access: string) {
   await withProcessLock(join(i.root, 'upgrade-lock'), async () => {
     const p = await pending(i, target)
@@ -90,7 +90,6 @@ export async function maintainGuest(name?: string) {
       terminalGuest() &&
       !paused(i.root) &&
       settings.mode === 'autonomous' &&
-      !settings.migrate &&
       (await readHeartbeat(config, name))?.status === 'active'
     )
   }

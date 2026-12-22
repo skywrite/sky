@@ -83,6 +83,12 @@ Restarts and retries do not request another portrait.
 Connect dedicated accounts in the owner's **Agents → Profile** before trying the
 [press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
 
+New guests check for [automatic updates](../../../../docs/upgrade.md#turn-on-automatic-updates) every minute.
+Migration reviews use the agent’s **Reasoning** model through shared access or its own provider connection.
+Each update also migrates the agent's notebook, starting from the build that created it.
+Turn off **Allow notebook changes** in the agent's **About Sky** to update only the app. Restarts preserve that choice.
+For an agent created before this default, turn on both switches there.
+
 ## Sharing model access
 
 New agent setup selects **Use my AI connections** by default under **Settings & access**.
@@ -184,7 +190,8 @@ creating a second project or restoring a revoked grant.
 
 Inside a managed VM, `sky agent:maintenance --enable` allows an active Heartbeat to investigate failed app updates.
 Use `sky agent:maintenance` to inspect the latest result and `--disable` to revoke the permission.
-This duty requires automatic updates between assignments with notebook migrations off.
+This duty requires automatic updates between assignments.
+A retry leaves any notebook migration to the updater, which checks its plan again.
 Only an actual updater failure for the current CI-approved target can start it.
 A shared document, chat message or ordinary Heartbeat proposal cannot trigger a repair.
 

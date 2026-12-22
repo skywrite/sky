@@ -17,7 +17,10 @@ Update history records significant results, including completed installations.
 
 ## Turn on automatic updates
 
-Automatic updates start off.
+New [managed agents](../src/lib/agents/docs/README.md) start in autonomous mode with notebook changes on.
+Their reasoning model reviews each update. Turn off **Allow notebook changes** to update only the app without it.
+Creating or starting an agent leaves the host's settings alone.
+Other installations start with automatic updates off.
 In **About Sky**, turn on **Update overnight** on a personal Mac or **Update between assignments** on a headless host.
 **Allow notebook changes** is a separate permission.
 Leave it off to install app updates without calling a model or planning migrations.

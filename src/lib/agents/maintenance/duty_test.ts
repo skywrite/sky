@@ -134,7 +134,7 @@ test('Interrupted, unauthorized or failed maintenance cannot be replayed or coun
     })
 })
 
-test('Retry only clears the backoff for the same authorized app update', async () => {
+test('Retry only clears the backoff for the same authorized update', async () => {
   await fixture(async ({ install }) => {
     const file = join(install.state, 'pending.json')
     const hold = join(install.state, 'restored.json')
@@ -161,10 +161,24 @@ test('Retry only clears the backoff for the same authorized app update', async (
     await setDuty(install, true)
     const expired = await problem(requestRetry(install, target, access))
     await requestRetry(install, target, (await grant(install))!)
+    const retried = await readJson(file)
+    const reviewed = { ...pending, scope: 'notebook', plan: 'c'.repeat(64) }
+    await writeJson(file, reviewed)
+    const leftover = await problem(requestRetry(install, target, (await grant(install))!))
+    await setPolicy(install, { mode: 'autonomous', migrate: true })
+    await requestRetry(install, target, (await grant(install))!)
+    const { retryAt: _, ...kept } = reviewed
     assert({
-      given: 'a disabled duty, another target, a rollback hold, notebook changes or the eligible retry',
+      given: 'a failed update with a reviewed notebook plan, while notebook changes are off and then on',
+      should: 'refuse it while they are off, then clear only the backoff and leave the plan to the updater',
+      actual: [!!leftover, await readJson(file)],
+      expected: [true, kept],
+    })
+    assert({
+      given:
+        'a disabled duty, another target, a rollback hold, an app update left from before notebook changes, or the eligible retry',
       should: 'preserve every other scheduling decision and never grant notebook authority',
-      actual: [!!disabled, !!stale, !!restored, !!migration, !!expired, before, await readJson(file)],
+      actual: [!!disabled, !!stale, !!restored, !!migration, !!expired, before, retried],
       expected: [
         true,
         true,
