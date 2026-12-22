@@ -211,7 +211,10 @@ export async function piSession(
       let count = 0
       let observed = false
       let lastFailed = false
+      let unanswered = false
       session.subscribe((event) => {
+        // Pi has asked again as often as it does. A refusal ends without this event, because asking again is no use.
+        if (event.type === 'auto_retry_end') unanswered = !event.success
         // Pi has written the call but not synced it. Put it on disk before it runs, in case the VM itself goes down.
         if (event.type === 'tool_execution_start' && session.sessionFile) {
           const file = openSync(session.sessionFile, 'r+')
@@ -244,7 +247,10 @@ export async function piSession(
       if (last?.role !== 'assistant' || last.stopReason !== 'stop') {
         if (last?.role === 'assistant' && last.stopReason === 'length')
           throw new Error('Pi’s answer was cut off. Narrow the objective and check the work already done.')
-        throw new Error('Pi could not finish. Check the agent’s Reasoning model, connection and shared usage limit.')
+        throw Object.assign(
+          new Error('Pi could not finish. Check the agent’s Reasoning model, connection and shared usage limit.'),
+          { isRetryable: unanswered },
+        )
       }
       const report = session.getLastAssistantText()?.trim()
       if (!report) throw new Error('Pi returned no report. Check what changed before retrying.')

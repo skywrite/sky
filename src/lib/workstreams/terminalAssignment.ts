@@ -177,7 +177,8 @@ export function assignmentTerminal(
           : error instanceof Error
             ? error.message
             : 'The terminal agent could not finish.'
-        throw new WorkstreamError('Terminal work stopped. ' + reason + ' ' + retry)
+        const unanswered = (error as { isRetryable?: boolean } | undefined)?.isRetryable === true
+        throw new WorkstreamError('Terminal work stopped. ' + reason + ' ' + retry, undefined, unanswered)
       } finally {
         clearInterval(watch)
         busy = false

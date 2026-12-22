@@ -6,6 +6,7 @@ import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { modelsConnected, sharingModels } from '#shared/ai/sharedInference.ts'
+import { temporary } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { verifyActionArtifact, type ActionAssessment, type ActionVerification } from './actionOutcome.ts'
 import {
@@ -38,6 +39,7 @@ import {
 import { assignmentChecks } from './assignmentChecks.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
+import { modelAnswers } from './modelCheck.ts'
 import { relationshipProposal } from './relationships.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
@@ -445,7 +447,8 @@ async function reconcile(
   return interrupted
 }
 
-async function attention(store: WorkstreamStore, id: string, now: string, message: string): Promise<void> {
+/** Show the owner a notice, or take the last one away. */
+async function attention(store: WorkstreamStore, id: string, now: string, message?: string): Promise<void> {
   try {
     const work = await store.get(id)
     if (!work || (work.sky.error === message && work.sky.lastSummary === message)) return
@@ -456,6 +459,30 @@ async function attention(store: WorkstreamStore, id: string, now: string, messag
   } catch {
     // A concurrent owner edit wins. The durable run still exposes this attempt's failure.
   }
+}
+
+const noModel =
+  'No model has answered this agent for over an hour. Sky keeps trying and continues this assignment by itself as soon as one answers. If your internet connection works, check the agent’s Reasoning model and its account.'
+
+/**
+ * Attempts are limited, so after one lost its model Sky first asks whether a model answers again. It asks after 5, 10,
+ * 20 and 40 minutes and then every hour, because each question counts toward the shared request limit. Whether the
+ * owner's Sky is connected at all costs nothing to find out.
+ */
+async function modelIsBack(store: WorkstreamStore, previous: WorkstreamRun, now: string): Promise<boolean> {
+  if (!previous.sharedModels || (await modelsConnected())) {
+    if (!due(previous.nextModelCheck as string | undefined, now)) return false
+    if (await modelAnswers()) return true
+    const checks = Number(previous.modelChecks ?? 0)
+    await store.putRun({
+      ...previous,
+      modelChecks: checks + 1,
+      nextModelCheck: later(now, Math.min(60, 5 * 2 ** checks)),
+    })
+  }
+  if (due(later(previous.finished ?? previous.started, 60), now))
+    await attention(store, previous.workstreamId, now, noModel)
+  return false
 }
 
 function reportingSource(source: SourceSnapshot, workstream: WorkstreamRecord): SourceSnapshot {
@@ -606,6 +633,20 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       if (limit) {
         await attention(store, id, now, limit)
         return nothing(id, now, trigger, limit)
+      }
+      // Retry starts at once.
+      if (
+        trigger !== 'manual' &&
+        previous?.modelAway &&
+        cutOff(previous) &&
+        previous.ownerAction === lastOwnerAction(workstream)
+      ) {
+        if (!(await modelIsBack(store, previous, now)))
+          return nothing(id, now, trigger, 'Waiting for a model to answer again.')
+        if (workstream.sky.error === noModel) {
+          await attention(store, id, now)
+          workstream = (await store.get(id))!
+        }
       }
 
       const readPinned = async () =>
@@ -1288,18 +1329,20 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           current?.history.some((entry) => entry.operationId === run.id) &&
           (run.phase !== 'awaiting_outbox' ||
             current.activities.some((activity) => activity.id === run.communicationActivityId && activity.outboxId))
-        // Neither says that something is wrong with the work. The next scan continues an assignment.
-        const cut =
-          !assigned || applied
-            ? undefined
-            : signal.aborted
-              ? 'Time ran out before this attempt finished.'
-              : (error as { isRetryable?: boolean } | undefined)?.isRetryable === true ||
-                  (run.sharedModels && !(await modelsConnected()))
-                ? 'The model was temporarily unavailable during this attempt.'
-                : undefined
+        // Neither says that something is wrong with the work. A later scan continues an assignment.
+        const modelAway =
+          assigned &&
+          !applied &&
+          !signal.aborted &&
+          (temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
+        const cut = modelAway
+          ? 'The model was temporarily unavailable during this attempt.'
+          : assigned && !applied && signal.aborted
+            ? 'Time ran out before this attempt finished.'
+            : undefined
         run = {
           ...run,
+          ...(modelAway && { modelAway }),
           status: applied
             ? 'completed'
             : cut || run.artifactIds.length || run.phase === 'awaiting_outbox'

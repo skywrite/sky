@@ -191,6 +191,7 @@ async function cutOff(
   const crashed = join(root, 'crashed')
   async function run(folder: string, turns: (() => Response)[], onStep?: (line: string) => void, stop?: AbortSignal) {
     const requests: string[] = []
+    let isRetryable: boolean | undefined
     const network = async (_url: string, options: RequestInit) => {
       requests.push(Buffer.from(options.body as ArrayBuffer).toString())
       return turns[requests.length - 1]()
@@ -205,8 +206,11 @@ async function cutOff(
       onStep,
       undefined,
       folder,
-    ).catch((error: Error) => error.message)
-    return { requests, report }
+    ).catch((error: Error & { isRetryable?: boolean }) => {
+      isRetryable = error.isRetryable
+      return error.message
+    })
+    return { requests, report, isRetryable }
   }
   try {
     await mkdir(cwd)
@@ -336,18 +340,21 @@ test('Pi asks again after a lost connection, but not after a refusal', async () 
       const back = await resume(crashed, [() => reply(true), ...lost, () => reply(false)])
       const away = await resume(expired, [() => reply(true), ...lost, unreachable])
       const refused = await resume(expired, [refuse])
+      const later = await resume(expired, [unreachable, () => reply(true), refuse])
       assert({
         given: 'five lost requests and then an answer, a connection that stays away, and a refused request',
-        should: 'finish the first job without repeating its command, and report the other two',
+        should: 'finish the first job without repeating its command, and say of the others whether waiting would help',
         actual: [
           [back.report, back.requests.length, back.requests.at(-1)!.split('cat sample.txt').length],
-          [String(away.report).includes('connection'), away.requests.length],
-          [String(refused.report).includes('connection'), refused.requests.length],
+          [String(away.report).includes('connection'), away.requests.length, away.isRetryable],
+          [String(refused.report).includes('connection'), refused.requests.length, refused.isRetryable],
+          [String(later.report).includes('connection'), later.requests.length, later.isRetryable],
         ],
         expected: [
           [result, 7, 3],
-          [true, 7],
-          [true, 1],
+          [true, 7, true],
+          [true, 1, false],
+          [true, 3, false],
         ],
       })
     })

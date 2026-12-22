@@ -8,9 +8,11 @@ import * as activity from '#lib/agents/software/activity.ts'
 import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { guestAssignments } from '#service/handler/agents/assignments.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
@@ -407,6 +409,179 @@ test('A model out of reach cuts an attempt off, and anything else that goes wron
       'the provider refused': asks,
       'the agent has no model at all': asks,
       'away, after a failure': asks,
+    },
+  })
+})
+
+/** An assignment whose terminal job loses its model after it has started. `scan` is a project check some minutes later. */
+async function outage(
+  check: (trial: {
+    scan: (minutes: number, trigger?: WorkstreamRun['trigger']) => Promise<string>
+    model: { back: boolean | Error; asked: number }
+    connection: { sharing: boolean; connected: boolean }
+    /** The terminal job of every attempt so far. The first `lost` of them lose their model. */
+    jobs: string[] & { lost?: number }
+    notice: () => Promise<string | undefined>
+    attempts: () => Promise<number>
+    /** What the owner reads, and the owner's Retry button. */
+    summary: () => Promise<string>
+    retry: () => Promise<unknown>
+  }) => Promise<void>,
+  sharing = false,
+) {
+  await fixture(async (store, work) => {
+    const away = new APICallError({ url: '', requestBodyValues: {}, message: 'Cannot connect.', isRetryable: true })
+    const model = { back: false as boolean | Error, asked: 0 }
+    const connection = { sharing, connected: sharing }
+    const jobs: string[] & { lost?: number } = []
+    let turns = 0
+    const answers = new MockLanguageModelV4({
+      doGenerate: async () => {
+        model.asked++
+        if (model.back !== true) throw model.back || away
+        return {
+          content: [{ type: 'text', text: 'OK' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: 0 },
+          },
+          warnings: [],
+        }
+      },
+      doStream: async () =>
+        turns++ % 2 === 0
+          ? step('a' + turns, 'delegate_to_terminal_agent', mission)
+          : step('b' + turns, 'ask_owner', { summary: 'Inspected.', draft: report, question: 'Is this enough?' }),
+    })
+    const mocks = [
+      spyOn(terminal, 'terminalGuest').mockReturnValue(true),
+      spyOn(shared, 'sharingModels').mockImplementation(() => connection.sharing),
+      spyOn(shared, 'modelsConnected').mockImplementation(async () => connection.connected),
+      spyOn(models, 'aiModel').mockReturnValue({ maxRetries: 0, model: answers }),
+      spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (...args) => {
+        jobs.push(args[3]!)
+        if (jobs.length > (jobs.lost ?? 1)) return done
+        turns = 0
+        throw Object.assign(new Error('Pi could not finish.'), { isRetryable: true })
+      }),
+    ]
+    const at = (minutes: number) =>
+      new PlainDateTime(now)
+        .addHours(minutes / 60)
+        .normalize()
+        .toString()
+    const owner = guestAssignments({
+      store,
+      now: () => now,
+      identityTime: () => now,
+      planDay: async (key) => (await store.get(key))!,
+      setup: async () => {},
+      automation: async () => ({ name: 'projects', status: 'active' }),
+      run: async () => {
+        throw new Error('The test starts the project itself.')
+      },
+    })
+    const details = async () => (await owner.details(work.id))!
+    try {
+      await check({
+        scan: async (minutes, trigger = 'scheduled') =>
+          (await runWorkstream({ store, id: work.id, now: at(minutes), trigger })).status,
+        model,
+        connection,
+        jobs,
+        notice: async () => (await store.get(work.id))!.sky.error,
+        attempts: async () => (await store.runs(work)).length,
+        summary: async () => (await details()).summary,
+        retry: async () =>
+          owner.submit('atlas', { action: 'retry', id: work.id, revision: (await details()).revision }),
+      })
+    } finally {
+      for (const mock of mocks) mock.mockRestore()
+    }
+  })
+}
+
+test('An assignment waits out an outage without using up its attempts, and then continues the same job', async () => {
+  await outage(async ({ scan, model, jobs, notice, attempts, summary }) => {
+    const first = [await scan(0), await summary()]
+    const asked: number[] = []
+    for (const minutes of [5, 6, 10, 15, 20, 40, 60]) {
+      await scan(minutes)
+      asked.push(model.asked)
+    }
+    const early = await notice()
+    const waiting = [await scan(80), await scan(100), await scan(140), await scan(200)]
+    const late = [(await notice()) === (await summary()), await summary()]
+    const during = [model.asked, await attempts(), jobs.length]
+    model.back = true
+    jobs.lost = 2
+    const last = [await scan(230), await scan(260), await notice(), await scan(265)]
+    assert({
+      given: 'a terminal job that loses its model for hours, and once more after it came back',
+      should: 'ask less and less often whether one answers, tell the owner after an hour, and need no Retry',
+      actual: {
+        first,
+        asked,
+        early,
+        waiting,
+        late: [late[0], String(late[1]).split('.')[0]],
+        during,
+        last,
+        attempts: await attempts(),
+        sameJob: jobs.length === 3 && new Set(jobs).size === 1,
+        notice: await notice(),
+      },
+      expected: {
+        first: [
+          'interrupted',
+          'The model was temporarily unavailable during this attempt. Sky continues once it answers again.',
+        ],
+        asked: [1, 1, 2, 2, 3, 4, 4],
+        early: undefined,
+        waiting: ['nothing', 'nothing', 'nothing', 'nothing'],
+        late: [true, 'No model has answered this agent for over an hour'],
+        during: [7, 1, 1],
+        last: ['nothing', 'interrupted', undefined, 'completed'],
+        attempts: 3,
+        sameJob: true,
+        notice: undefined,
+      },
+    })
+  })
+})
+
+test('Waiting for the owner’s Sky costs no request, and Retry never waits', async () => {
+  const outcomes: Record<string, unknown> = {}
+  await outage(async ({ scan, model, connection, jobs, notice }) => {
+    connection.connected = false
+    const scans = [await scan(0), await scan(5), await scan(10), await scan(65)]
+    const asked = model.asked
+    const told = Boolean(await notice())
+    connection.connected = model.back = true
+    outcomes['the shared connection is gone'] = [scans, asked, told, await scan(70), model.asked, jobs.length]
+  }, true)
+  await outage(async ({ scan, model, jobs, retry }) => {
+    const waiting = [await scan(0), await scan(70)]
+    await retry()
+    outcomes['Retry during the outage'] = [waiting, await scan(71, 'context'), model.asked, jobs.length]
+  })
+  await outage(async ({ scan, model, jobs }) => {
+    outcomes['a run by hand'] = [await scan(0), await scan(5, 'manual'), model.asked, jobs.length]
+  })
+  await outage(async ({ scan, model, jobs }) => {
+    model.back = new APICallError({ url: '', requestBodyValues: {}, message: 'No access.', isRetryable: false })
+    outcomes['the model refuses'] = [await scan(0), await scan(5), model.asked, jobs.length]
+  })
+  assert({
+    given: 'an outage of the shared connection, a Retry, and a model that answers with a refusal',
+    should: 'check the connection alone, start at once, and leave the refusal to the next attempt',
+    actual: outcomes,
+    expected: {
+      'the shared connection is gone': [['interrupted', 'nothing', 'nothing', 'nothing'], 0, true, 'completed', 1, 2],
+      'Retry during the outage': [['interrupted', 'nothing'], 'completed', 1, 2],
+      'a run by hand': ['interrupted', 'completed', 0, 2],
+      'the model refuses': ['interrupted', 'completed', 1, 2],
     },
   })
 })

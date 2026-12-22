@@ -379,6 +379,10 @@ The project saves a pending mission before starting Pi and its result before ask
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
 A crash, a restart, the 20-minute limit or a model out of reach cuts an attempt off.
 The next project check continues the mission. After four in a row Sky stops and asks for **Retry**.
+After a model went away, Sky first asks it for one word and starts an attempt only once it answers, so an outage uses up
+neither those four nor the day's limit.
+It asks after 5, 10, 20 and 40 minutes and then every hour, because each question counts toward the shared request limit.
+After an hour the owner gets a notice, since an account that has run out looks like any other outage.
 Any other failure waits for **Retry** right away.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
 

@@ -335,6 +335,8 @@ export class WorkstreamError extends Error {
   constructor(
     message: string,
     readonly status: 400 | 403 | 404 | 409 | 503 = 400,
+    /** No model answered. Nothing is wrong with the work, and a later attempt can succeed. */
+    readonly isRetryable = false,
   ) {
     super(message)
     this.name = 'WorkstreamError'

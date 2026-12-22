@@ -77,13 +77,16 @@ export function guestAssignments(projects: Projects) {
         ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
         : work.sky.error.includes('effort limit')
           ? 'The project reached its effort limit. Review its limits in Projects.'
-          : work.sky.error.includes('times in a row')
+          : /times in a row|No model has answered/.test(work.sky.error)
             ? work.sky.error
             : 'Drafting failed. Check the agent’s Reasoning model connection and project history, then retry.'
     } else {
       status = 'queued'
       summary = cutOff(previous)
-        ? previous!.summary + ' Sky continues it at the next project check.'
+        ? previous!.summary +
+          (previous!.modelAway
+            ? ' Sky continues once it answers again.'
+            : ' Sky continues it at the next project check.')
         : draft
           ? 'A revision is queued for the next project check.'
           : 'Queued in the agent’s notebook.'
