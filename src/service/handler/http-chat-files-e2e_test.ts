@@ -1,3 +1,4 @@
+import type { Page } from 'playwright'
 import sharp from 'sharp'
 import { agreementPdf } from '#lib/legalReview/testHelpers.ts'
 import { assert, test } from '#test'
@@ -13,6 +14,17 @@ import {
   runWysiwygE2e,
   writeInComposer,
 } from './httpWysiwygE2eTestHelpers.ts'
+
+/**
+ * The composer takes a message, and files: Send shows and is enabled. While a reply runs, that button reads
+ * Stop response, and files chosen then are ignored.
+ */
+function composerReady(page: Page): Promise<unknown> {
+  return page.waitForFunction(() => {
+    const send = document.querySelector<HTMLButtonElement>('button[aria-label="Send"]')
+    return send !== null && !send.disabled
+  })
+}
 
 test(
   { name: 'chat clips files from drop, picker and paste; uploads read, retry, download and reload', timeout: 60000 },
@@ -34,9 +46,7 @@ test(
         const composer = page.getByRole('textbox', { name: 'Message sky…', exact: true })
         const send = page.getByRole('button', { name: 'Send', exact: true })
         await composer.waitFor()
-        await page.waitForFunction(
-          () => !(document.querySelector('button[aria-label="Send"]') as HTMLButtonElement)?.disabled,
-        )
+        await composerReady(page)
         const transfer = await page.evaluateHandle(() => {
           const data = new DataTransfer()
           data.items.add(
@@ -147,9 +157,7 @@ test(
         })
 
         await page.setViewportSize({ width: 390, height: 844 })
-        await page.waitForFunction(
-          () => !(document.querySelector('button[aria-label="Send"]') as HTMLButtonElement)?.disabled,
-        )
+        await composerReady(page)
         await page.waitForFunction(() => document.querySelector('.sky-side')!.getBoundingClientRect().right <= 0)
         await page.locator('.sky-composer input[type="file"]').setInputFiles({
           name: 'Atlas proposal with a very long descriptive filename and review notes.pdf',
@@ -230,9 +238,7 @@ test(
         const composer = page.getByRole('textbox', { name: 'Message sky…', exact: true })
         const send = page.getByRole('button', { name: 'Send', exact: true })
         await composer.waitFor()
-        await page.waitForFunction(
-          () => !(document.querySelector('button[aria-label="Send"]') as HTMLButtonElement)?.disabled,
-        )
+        await composerReady(page)
         await composer.fill('Create a lighthouse illustration.')
         await send.click()
         const images = page.locator('.sky-chat-image img')
