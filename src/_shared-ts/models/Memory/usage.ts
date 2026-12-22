@@ -12,7 +12,7 @@
 import * as path from 'node:path'
 import { readTextFile, walk } from '#shared/fs/mod.ts'
 import { readChatLog } from '#shared/models/Chat/ChatStore/logFile.ts'
-import type { ContextDocRecord } from '#shared/models/Chat/document/ContextLog/mod.ts'
+import type { ContextTurnLog } from '#shared/models/Chat/document/ContextLog/mod.ts'
 import { dayAIChatsDir } from '#shared/nbfs/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 
@@ -57,9 +57,10 @@ export async function gatherMemoryUsage(opts: {
         const { entries } = await readChatLog(entry.path, await readTextFile(entry.path), home)
         if (entries.length === 0) continue
         chatsScanned++
-        for (const turn of entries) {
-          countShipped(turn.universe, day.toString(), usage)
-          countShipped(turn.diff, day.toString(), usage)
+        for (const { slug } of memoryDeliveries(entries)) {
+          const prev = usage.get(slug)
+          // Days scan newest-first, so the first ship seen is the latest.
+          usage.set(slug, { ships: (prev?.ships ?? 0) + 1, lastShipped: prev?.lastShipped ?? day.ymd })
         }
       } catch {
         // Advisory telemetry: one unreadable chat never fails the run.
@@ -70,13 +71,32 @@ export async function gatherMemoryUsage(opts: {
   return { usage, chatsScanned }
 }
 
-function countShipped(records: ContextDocRecord[] | undefined, day: string, usage: Map<string, MemoryUsage>): void {
-  if (!records) return
-  for (const rec of records) {
-    if (rec.cut || !rec.path.includes(LOG_PATH_SEGMENT)) continue
-    const slug = rec.path.slice(rec.path.lastIndexOf('/') + 1).replace(/\.md$/, '')
-    const prev = usage.get(slug)
-    // Days scan newest-first, so the first ship seen is the latest.
-    usage.set(slug, { ships: (prev?.ships ?? 0) + 1, lastShipped: prev?.lastShipped ?? day })
+export interface MemoryDelivery {
+  slug: string
+  turn: number
+  channel: 'initial' | 'addition'
+  tokens: number
+}
+
+/**
+ * One exposure per document and turn in a single chat. Older logs only have diff.
+ * An addition can also be a previously cut document that never shows up in diff.
+ */
+export function memoryDeliveries(entries: readonly ContextTurnLog[]): MemoryDelivery[] {
+  const deliveries = new Map<string, MemoryDelivery>()
+  for (const { turn, universe, diff, added } of entries) {
+    for (const records of [universe, diff, added]) {
+      for (const doc of records ?? []) {
+        if (doc.cut || !doc.path.startsWith(LOG_PATH_SEGMENT) || !doc.path.endsWith('.md')) continue
+        const slug = path.basename(doc.path, '.md')
+        deliveries.set(JSON.stringify([turn, slug]), {
+          slug,
+          turn,
+          tokens: doc.tokens,
+          channel: turn === 1 ? 'initial' : 'addition',
+        })
+      }
+    }
   }
+  return [...deliveries.values()]
 }

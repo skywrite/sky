@@ -6,7 +6,7 @@ import { type ContextTurnLog, serializeContextLog } from '#shared/models/Chat/do
 import { dayDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { gatherMemoryUsage } from './usage.ts'
+import { gatherMemoryUsage, memoryDeliveries } from './usage.ts'
 
 const TODAY = new PlainDate('2026-06-01')
 
@@ -92,4 +92,30 @@ test("gatherMemoryUsage - reads a chat's log from its log file", async () => {
     await rm(timeDir, { recursive: true, force: true })
     await rm(chatLogDir, { recursive: true, force: true })
   }
+})
+
+test('memoryDeliveries - first delivery, later additions and overlapping logs', () => {
+  const first = { path: 'ai/memory/first.md', tokens: 12 }
+  const later = { path: 'ai/memory/later.md', tokens: 7 }
+  const next = { path: 'ai/memory/next.md', tokens: 3 }
+  assert({
+    given: 'a cut document admitted later, duplicate records, and a lookalike path',
+    should: 'count each exposure once per turn, including a re-admission',
+    actual: memoryDeliveries([
+      {
+        turn: 1,
+        queries: [],
+        universe: [first, { ...later, cut: 'budget' }, { path: 'notes/ai/memory/other.md', tokens: 9 }],
+      },
+      { turn: 2, queries: [], diff: [next], added: [later, next] },
+      { turn: 2, queries: [], added: [later] },
+      { turn: 3, queries: [], added: [first] },
+    ]),
+    expected: [
+      { turn: 1, slug: 'first', tokens: 12, channel: 'initial' },
+      { turn: 2, slug: 'next', tokens: 3, channel: 'addition' },
+      { turn: 2, slug: 'later', tokens: 7, channel: 'addition' },
+      { turn: 3, slug: 'first', tokens: 12, channel: 'addition' },
+    ],
+  })
 })
