@@ -412,6 +412,11 @@ export function SearchWorkspace({
     (pageDateMode ? pageData?.day : undefined)
 
   useEffect(() => {
+    if (!full) return
+    const trimmed = initial.query.trim()
+    document.title = trimmed ? `sky · Search · ${trimmed}` : 'sky · Search'
+  }, [full, initial.query])
+  useEffect(() => {
     setOpened(false)
     setMobilePreview(false)
     if (route.split('?')[0] === '/search') {

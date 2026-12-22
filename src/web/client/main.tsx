@@ -419,6 +419,7 @@ function Canvas() {
       isProjects ||
       isAgents ||
       isCollections ||
+      isSearch ||
       importId ||
       explorerFile !== null
     )
@@ -460,6 +461,7 @@ function Canvas() {
     isProjects,
     isAgents,
     isCollections,
+    isSearch,
     importId,
     explorerFile,
     onDayPage,
