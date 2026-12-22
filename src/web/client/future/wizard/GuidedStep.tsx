@@ -1,6 +1,7 @@
 import { Button } from '@mantine/core'
 import { useState, type ReactNode } from 'react'
 import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
+import type { WizardFlow } from '#lib/decisionWizard/flow.ts'
 import {
   CHECK_KINDS,
   CHECK_LABEL,
@@ -34,8 +35,7 @@ type Props = {
   today: string
   ask: (inquiry?: Inquiry, manual?: boolean) => void
   go: (id: string) => void
-  ready: boolean
-  readiness?: Readiness
+  flow: WizardFlow
   children: ReactNode
 }
 
@@ -441,15 +441,13 @@ function Confirmation({ answers: a, plan, set, today }: Pick<Props, 'answers' | 
 }
 
 export function GuidedStep(props: Props) {
-  const { plan, answers: a, set, screen, today, ready, readiness, ask, go, children } = props
+  const { plan, answers: a, set, screen, today, flow, ask, go, children } = props
   const guide = plan.guide
   if (!guide) return children
   const index = screen.startsWith('check:') ? Number(screen.slice(6)) : -1
   const q = guide.questions[index]
-  const last = index === guide.questions.length - 1
+  const { readiness, ready, investigate, reviewOutcomes } = flow
   const notice = readiness && <ReadinessNote status={readiness} current={index} go={go} />
-  const later = screen === 'forecast' || screen === 'call' || screen === 'answer'
-  const investigate = (ready && (q || screen === 'trade')) || later
   const action =
     screen === 'instinct' ? (
       <>
@@ -517,7 +515,7 @@ export function GuidedStep(props: Props) {
       {q && notice}
       {investigate && (
         <div className="sky-guide-more">
-          {q && deferred(a.checks?.[index]) && last && readiness?.state !== 'waiting' && (
+          {reviewOutcomes && (
             <button className="sky-wizard-link" onClick={() => go('forecast')}>
               Review outcomes
             </button>

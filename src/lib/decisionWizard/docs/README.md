@@ -139,6 +139,13 @@ A run outlives the page, the tab and a service restart, and unfinished runs are 
 The thinking holds the service from reloading while it runs.
 A think that a restart cut short is reported as such and can be started again.
 
+Each tab sends the revision of the run it last read or successfully changed.
+Check it under the run lock before any mutation, including save and discard.
+Background results take the same lock when published. Model calls run outside it.
+The revision tracks the plan, answers, step and job state. Polling and notebook bookkeeping leave it unchanged.
+The browser queues writes and stops on a conflict so a stale draft remains available for comparison.
+Never retry that draft against a newer revision automatically.
+
 ## The decision is in the notebook from the second step
 
 A decision being made is written to the notebook as an open decision once the person moves past the first step.

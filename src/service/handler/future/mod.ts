@@ -99,9 +99,24 @@ export function createFutureRoutes({ store, wizard, review }: FutureRoutesOption
     c.json(await runs().finds(await store.decisionTitles(), again.parse(await c.req.json()).again)),
   )
   app.post('/decisions/wizard', async (c) => c.json(visibleRun(await runs().start(await c.req.json())), 201))
-  app.use('/decisions/wizard/:id/*', (c, next) =>
-    c.req.method === 'POST' ? runs().withRun(c.req.param('id'), next) : next(),
-  )
+  app.use('/decisions/wizard/:id/*', async (c, next) => {
+    if (c.req.method !== 'POST') return next()
+    const id = c.req.param('id')
+    const revision = (await c.req.json())?.revision
+    // Check inside the same lock that covers the write, including the last save or discard.
+    return runs().withRun(id, async () => {
+      if (revision !== (await runs().get(id)).revision)
+        return c.json(
+          {
+            code: 'wizard_changed',
+            message:
+              'This decision changed elsewhere. Your changes were not saved. Review the latest version before continuing.',
+          },
+          409,
+        )
+      return next()
+    })
+  })
   app.get('/decisions/wizard/:id', async (c) => c.json(visibleRun(await runs().get(c.req.param('id')))))
   app.get('/decisions/wizard/:id/chat', async (c) => c.json(await runs().chat(c.req.param('id'))))
   app.post('/decisions/wizard/:id/progress', async (c) =>

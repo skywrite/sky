@@ -32,7 +32,6 @@ test('A guided decision keeps the person’s independent estimates and only sett
   try {
     const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
     await f.settled(id)
-    const url = `/decisions/wizard/${id}`
     const answers: DecidingAnswers = {
       frame: 1,
       options: [0, 1, 2],
@@ -41,15 +40,22 @@ test('A guided decision keeps the person’s independent estimates and only sett
       sealed: true,
       sacrifice: 'Delay new hiring.',
     }
-    const progress = (step: string) => f.post(url + '/progress', { step, answers, now: true })
-    const work = async (body: unknown) => {
-      const response = await f.post(url + '/work', body)
+    const progress = (step: string) => f.postWizard(id, 'progress', { step, answers, now: true })
+    const work = async (body: object) => {
+      const response = await f.postWizard(id, 'work', body)
       if (!response.ok) throw new Error(await response.text())
       return f.settled(id)
     }
     const initial = await (await progress('trade')).json()
-    const current = await (await f.app.request(url)).json()
+    const current = await (await f.app.request(`/decisions/wizard/${id}`)).json()
     delete answers.instinct
+    const repeated = await (await progress('trade')).json()
+    assert({
+      given: 'the same answers submitted again without the sealed field',
+      should: 'keep the current revision and the server-only instinct',
+      actual: [repeated.revision, (await f.wizard.get(id)).answers as DecidingAnswers],
+      expected: [initial.revision, { ...answers, instinct: 1 }],
+    })
     const failed = await work({ kind: 'investigate' })
     assert({
       given: 'a first instinct sealed just before an interrupted investigation',
@@ -122,7 +128,7 @@ test('A guided decision keeps the person’s independent estimates and only sett
     await progress('record')
     answers.checks[0]!.evidence = 'No openings until December.'
     await progress('record')
-    const stale = await f.post(url + '/save', {})
+    const stale = await f.postWizard(id, 'save')
     answers.checks[0]!.estimates[0]!.probability = 95
     const rewrite = await progress('record')
     answers.checks[0]!.estimates[0]!.probability = 75
@@ -200,7 +206,6 @@ test('an unresolved deciding fact pauses Frontier and the final save while furth
   try {
     const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
     await f.settled(id)
-    const url = `/decisions/wizard/${id}`
     const answers: DecidingAnswers = {
       frame: 1,
       options: [0, 1],
@@ -210,10 +215,10 @@ test('an unresolved deciding fact pauses Frontier and the final save while furth
       sacrifice: 'Delay hiring.',
       call: 0,
     }
-    const progress = (step: string) => f.post(url + '/progress', { step, answers })
+    const progress = (step: string) => f.postWizard(id, 'progress', { step, answers })
     await progress('trade')
     const add = (belief: string) =>
-      f.post(url + '/work', {
+      f.postWizard(id, 'work', {
         kind: 'manual',
         inquiry: { kind: 'verification', belief, option: null, impact: 'We would wait.' },
       })
@@ -224,8 +229,8 @@ test('an unresolved deciding fact pauses Frontier and the final save while furth
     answers.checks[1] = { estimates: [], result: 'confirmed', evidence: 'The org chart lists a lead.' }
     const resumed = await (await progress('call')).json()
     const run = await f.wizard.get(id)
-    const blocked = await f.post(url + '/work', { kind: 'frontier' })
-    const refused = await f.post(url + '/save', {})
+    const blocked = await f.postWizard(id, 'work', { kind: 'frontier' })
+    const refused = await f.postWizard(id, 'save')
     assert({
       given: 'an earlier open fact that could change the decision, followed by a confirmed fact',
       should: 'direct the person to the missing evidence and refuse both operations before requesting a model',
@@ -254,7 +259,7 @@ test('an unresolved deciding fact pauses Frontier and the final save while furth
     })
     answers.checks[0] = { ...answers.checks[0]!, result: 'refuted', evidence: 'The budget excludes hiring.' }
     await progress('call')
-    const accepted = await f.post(url + '/work', { kind: 'frontier' })
+    const accepted = await f.postWizard(id, 'work', { kind: 'frontier' })
     const after = await f.settled(id)
     assert({
       given: 'the person verifies the deciding fact',

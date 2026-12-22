@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { DecidedAnswers, DecidingAnswers } from '#lib/decisionWizard/answers.ts'
 import { actionBlocker, nextQuestion, stepAfterWork, stepFor } from '#lib/decisionWizard/flow.ts'
@@ -67,6 +68,17 @@ const INTERRUPTED = 'Sky was interrupted before it finished thinking. Start it a
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
+/** Keep idle tabs valid across identical flushes, elapsed time updates and writes to the open Markdown file. */
+const editableState = ({ status, statement, plan, answers, step, work, adding }: WizardSession) => ({
+  status,
+  statement,
+  plan,
+  answers,
+  step,
+  work,
+  adding,
+})
+
 export interface DecisionWizardOptions {
   /** Where runs are kept: Sky's own state, outside the notebook */
   dir: string
@@ -99,7 +111,9 @@ export class DecisionWizard {
   private async load(id: string): Promise<WizardSession> {
     const file = this.file(id)
     try {
-      return JSON.parse(await readFile(file, 'utf8')) as WizardSession
+      const session = JSON.parse(await readFile(file, 'utf8')) as WizardSession
+      session.revision ??= 0
+      return session
     } catch {
       throw new FutureError('That wizard is gone. It may have been saved or discarded in another tab.', 404)
     }
@@ -111,13 +125,20 @@ export class DecisionWizard {
       .catch(() => {})
       .then(async () => {
         const session = await this.load(id)
+        const before = structuredClone(editableState(session))
         const changed = edit(session) ?? session
+        if (!isDeepStrictEqual(before, editableState(changed))) changed.revision++
         await mkdir(path.dirname(this.file(id)), { recursive: true })
         await atomicWrite(this.file(id), JSON.stringify(changed, null, 2))
         return changed
       })
     this.queues.set(id, next)
     return next
+  }
+
+  /** Model calls run outside the lock. Publishing a result cannot race a tab's revision check and write. */
+  private publish(id: string, edit: (session: WizardSession) => void) {
+    return this.withRun(id, () => this.change(id, edit))
   }
 
   private titleOf(session: WizardSession): string {
@@ -151,13 +172,13 @@ export class DecisionWizard {
         const result = await this.options.thinking.plan(
           { statement: session.statement, why: session.why ?? undefined, decided: session.decided },
           (stage, read) => {
-            void this.change(id, (current) => void Object.assign(current, { stage, read: read ?? current.read })).catch(
-              () => {},
-            )
+            void this.publish(id, (current) => {
+              if (current.status === 'thinking') Object.assign(current, { stage, read: read ?? current.read })
+            }).catch(() => {})
           },
         )
         await writeFile(this.file(id, 'evidence.md'), result.related)
-        await this.change(
+        await this.publish(
           id,
           (current) =>
             void Object.assign(current, {
@@ -173,7 +194,7 @@ export class DecisionWizard {
         )
       } catch (error) {
         // A run discarded while Sky was thinking has no file left to report into.
-        await this.change(
+        await this.publish(
           id,
           (current) =>
             void Object.assign(current, {
@@ -192,6 +213,7 @@ export class DecisionWizard {
   async start(input: unknown): Promise<WizardSession> {
     const { statement, why, decided } = StartInput.parse(input)
     const session: WizardSession = {
+      revision: 0,
       id: crypto.randomUUID(),
       statement,
       why: why || null,
@@ -230,6 +252,7 @@ export class DecisionWizard {
   /** Every run that was started and not finished, for the Decisions list. */
   async list(): Promise<WizardSummary[]> {
     return (await this.sessions()).map((session) => ({
+      revision: session.revision,
       id: session.id,
       title: this.titleOf(session),
       ...nextQuestion(session),
@@ -321,7 +344,7 @@ export class DecisionWizard {
     if (JSON.stringify(answers).length > MAX_ANSWERS) throw new FutureError('Those answers are too large to keep.')
     await this.change(id, (session) => {
       if (session.status !== 'ready') throw new FutureError('Sky is still thinking this through.', 409)
-      if (this.working(session))
+      if (this.working(session) || (session.adding && !session.adding.error))
         throw new FutureError('Sky is checking this decision. Wait for the result before editing it.', 409)
       const mine =
         session.plan?.kind === 'deciding' && session.plan.guide
@@ -445,7 +468,7 @@ export class DecisionWizard {
           job.kind === 'frontier'
             ? { assessment: await this.options.thinking.assess(facts) }
             : { question: await this.options.thinking.investigate(facts, job.inquiry) }
-        await this.change(id, (current) => {
+        await this.publish(id, (current) => {
           const { plan } = current
           if (plan?.kind !== 'deciding' || !plan.guide)
             throw new Error('The decision has changed. Reload it and try again.')
@@ -461,7 +484,7 @@ export class DecisionWizard {
           delete current.work
         })
       } catch (error) {
-        await this.change(id, (current) => {
+        await this.publish(id, (current) => {
           if (current.work)
             current.work.error = `${job.kind === 'frontier' ? 'Frontier could not assess the options' : 'Sky could not complete the check'}. ${said(error)}`
         }).catch(() => {})
@@ -558,7 +581,7 @@ export class DecisionWizard {
               })
             : await this.options.thinking.addWant({ plan, title, text })
         const extended = asCall ? inOwnWords(worked, text) : worked
-        await this.change(id, (current) => {
+        await this.publish(id, (current) => {
           const answers = current.answers as DecidingAnswers
           if (extended.guide) {
             clearAssessment(extended, answers)
@@ -582,7 +605,7 @@ export class DecisionWizard {
           } else answers.wants = [...(answers.wants ?? []), extended.wants.length - 1]
         })
       } catch (error) {
-        await this.change(id, (current) => {
+        await this.publish(id, (current) => {
           if (current.adding) current.adding.error = `Sky could not work that out: ${said(error)}`
         }).catch(() => {})
       } finally {

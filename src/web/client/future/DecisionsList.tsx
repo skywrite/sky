@@ -6,7 +6,7 @@ import { niceDate } from './dates.ts'
 import { FutureLink } from './FutureLink.tsx'
 import type { DecisionActions } from './FutureMain.tsx'
 import { Mark } from './Mark.tsx'
-import { futureRequest } from './request.ts'
+import { FutureRequestError, futureRequest } from './request.ts'
 import { wizardHref } from './routes.ts'
 import { TieLink } from './TieLink.tsx'
 import { listed } from './words.ts'
@@ -43,7 +43,7 @@ export function DecisionsList({
   today: string
   navigate: (to: string) => void
   onAdd: () => void
-  onDiscard: (id: string) => Promise<void>
+  onDiscard: (wizard: WizardSummary) => Promise<void>
 }) {
   const [showDecided, setShowDecided] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -60,17 +60,22 @@ export function DecisionsList({
       setChecking(false)
     }
   }
-  const [discarding, setDiscarding] = useState<string | null>(null)
+  // Confirm exactly the version offered, even if the list refreshes while the prompt is open.
+  const [discarding, setDiscarding] = useState<WizardSummary | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const discard = async (id: string) => {
+  const discard = async (wizard: WizardSummary) => {
     setBusy(true)
     setProblem('')
     try {
-      await onDiscard(id)
+      await onDiscard(wizard)
       setDiscarding(null)
     } catch (failure) {
-      setProblem((failure as Error).message)
+      setProblem(
+        failure instanceof FutureRequestError && failure.code === 'wizard_changed'
+          ? 'This decision changed elsewhere. Sky kept it. Refresh the list to review it.'
+          : (failure as Error).message,
+      )
     } finally {
       setBusy(false)
     }
@@ -180,30 +185,42 @@ export function DecisionsList({
                     <Mark kind="decision" />
                     <span>{wizard.title}</span>
                   </FutureLink>
-                  {discarding !== wizard.id && (
+                  {discarding?.id !== wizard.id && (
                     <button
                       type="button"
                       className="sky-future-remove sky-future-row-action"
                       onClick={() => {
                         setProblem('')
-                        setDiscarding(wizard.id)
+                        setDiscarding(wizard)
                       }}
                     >
                       Discard
                     </button>
                   )}
                   <span className="sky-future-under">Not in your notebook yet. It is saved when you finish.</span>
-                  {discarding === wizard.id && (
+                  {discarding?.id === wizard.id && (
                     <span className="sky-future-row-confirm" role="group" aria-label={`Discard “${wizard.title}”?`}>
                       <span>{problem || 'Discard this? Sky’s thinking and your answers so far are deleted.'}</span>
-                      <Button
-                        variant="danger-quiet"
-                        size="compact-sm"
-                        loading={busy}
-                        onClick={() => void discard(wizard.id)}
-                      >
-                        Discard
-                      </Button>
+                      {problem ? (
+                        <Button
+                          size="compact-sm"
+                          onClick={() => {
+                            setDiscarding(null)
+                            void onRefresh()
+                          }}
+                        >
+                          Refresh list
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="danger-quiet"
+                          size="compact-sm"
+                          loading={busy}
+                          onClick={() => void discard(discarding)}
+                        >
+                          Discard
+                        </Button>
+                      )}
                       <Button size="compact-sm" disabled={busy} onClick={() => setDiscarding(null)}>
                         Keep it
                       </Button>

@@ -18,6 +18,8 @@ export interface ReadCounts {
 export type ThinkStage = 'reading' | 'thinking' | 'writing'
 
 export interface WizardSession {
+  /** The last edit to this run. Polling and notebook bookkeeping leave it alone. */
+  revision: number
   work?: { kind: 'investigate' | 'frontier'; inquiry?: Inquiry; error?: string; since?: number }
   id: string
   /** The decision as the person said it, or as Sky found it */
@@ -65,6 +67,7 @@ export interface WizardView extends WizardSession {
 
 /** A wizard that was started and not finished, as the Decisions list shows it */
 export interface WizardSummary {
+  revision: number
   /** Where to pick up a guided decision, without revealing a sealed answer. */
   next?: string
   id: string

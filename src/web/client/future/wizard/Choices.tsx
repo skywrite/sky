@@ -58,16 +58,20 @@ export function Choices({
   const [text, setText] = useState('')
   const [second, setSecond] = useState('')
   const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
   const box = useId()
   const use = async () => {
     const value = text.trim()
     if (!value || !other || busy) return
     setBusy(true)
+    setProblem('')
     try {
       await other.onUse(value, other.second ? second.trim() : undefined)
       setText('')
       setSecond('')
       setOpen(false)
+    } catch (error) {
+      setProblem((error as Error).message)
     } finally {
       setBusy(false)
     }
@@ -154,6 +158,11 @@ export function Choices({
                 Cancel
               </Button>
             </div>
+            {problem && (
+              <p role="alert" className="sky-wizard-flag">
+                {problem}
+              </p>
+            )}
             {other.note && <p className="sky-wizard-note">{other.note}</p>}
           </form>
         ) : (

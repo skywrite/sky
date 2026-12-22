@@ -56,7 +56,7 @@ test('decision wizard: Sky thinks once in the background, and a failed think say
 
     const failing = await f.wizard.start({ statement: 'this one will fail', decided: false })
     const failed = await f.settled(failing.id)
-    const blocked = await f.post(`/decisions/wizard/${failing.id}/progress`, { answers: {}, step: 'frame' })
+    const blocked = await f.postWizard(failing.id, 'progress', { answers: {}, step: 'frame' })
     assert({
       given: 'a think that does not come back',
       should: 'say what happened in words, and refuse answers until there is a plan',
@@ -104,7 +104,7 @@ test('decision wizard: answers are kept, and only a typed-in option or want send
   try {
     const run = await f.wizard.start({ statement: 'Hire a VP of Sales now, or after the launch', decided: false })
     await f.settled(run.id)
-    await f.post(`/decisions/wizard/${run.id}/progress`, {
+    await f.postWizard(run.id, 'progress', {
       answers: { frame: 1, care: 'full', wants: [0, 2] },
       step: 'wants',
     })
@@ -120,6 +120,7 @@ test('decision wizard: answers are kept, and only a typed-in option or want send
         [
           {
             id: run.id,
+            revision: (await f.wizard.get(run.id)).revision,
             title: 'Who leads sales through the October launch',
             status: 'ready',
             decided: false,
@@ -129,9 +130,7 @@ test('decision wizard: answers are kept, and only a typed-in option or want send
       ],
     })
 
-    const adding = await (
-      await f.post(`/decisions/wizard/${run.id}/add`, { kind: 'want', text: 'Sleep at night' })
-    ).json()
+    const adding = await (await f.postWizard(run.id, 'add', { kind: 'want', text: 'Sleep at night' })).json()
     const withWant = await f.settled(run.id)
     await f.wizard.add(run.id, { kind: 'option', text: 'Split the role between Jane and a contractor' })
     const withOption = await f.settled(run.id)
@@ -178,7 +177,7 @@ test('decision wizard: answers are kept, and only a typed-in option or want send
       expected: ['How to cover sales this year', {}, { statement: 'How to cover sales this year', decided: false }],
     })
 
-    await f.post(`/decisions/wizard/${run.id}/discard`, {})
+    await f.postWizard(run.id, 'discard')
     assert({
       given: 'the run discarded',
       should: 'leave nothing unfinished',
@@ -196,8 +195,7 @@ test('decision wizard: a decision typed in at the call becomes the call, with th
     const before = await decisionFiles(f.root)
     const run = await f.wizard.start({ statement: 'Hire a VP of Sales now, or after the launch', decided: false })
     await f.settled(run.id)
-    const step = (answers: DecidingAnswers, at: string) =>
-      f.post(`/decisions/wizard/${run.id}/progress`, { answers, step: at })
+    const step = (answers: DecidingAnswers, at: string) => f.postWizard(run.id, 'progress', { answers, step: at })
     const text = async () =>
       readFile(
         path.join(
@@ -234,7 +232,7 @@ test('decision wizard: a decision typed in at the call becomes the call, with th
     })
 
     const working = await (
-      await f.post(`/decisions/wizard/${run.id}/add`, {
+      await f.postWizard(run.id, 'add', {
         kind: 'option',
         text: 'Hold the hire until the October launch is out',
         call: true,
@@ -284,7 +282,7 @@ test('decision wizard: a decision typed in at the call becomes the call, with th
       },
       'record',
     )
-    const saved = await (await f.post(`/decisions/wizard/${run.id}/save`, {})).json()
+    const saved = await (await f.postWizard(run.id, 'save')).json()
     const made = await text()
     const days = (await readdir(path.join(f.root, 'time'), { recursive: true })) as string[]
     const dayText = (
@@ -326,7 +324,7 @@ test('decision wizard: "check first" saves an open decision, and finishing later
     const before = await decisionFiles(f.root)
     const run = await f.wizard.start({ statement: 'Hire a VP of Sales now, or after the launch', decided: false })
     await f.settled(run.id)
-    const early = await f.post(`/decisions/wizard/${run.id}/save`, {})
+    const early = await f.postWizard(run.id, 'save')
     await f.wizard.progress(run.id, {
       answers: {
         frame: 1,
@@ -341,7 +339,7 @@ test('decision wizard: "check first" saves an open decision, and finishing later
       },
       step: 'open',
     })
-    const opened = await (await f.post(`/decisions/wizard/${run.id}/open`, {})).json()
+    const opened = await (await f.postWizard(run.id, 'open')).json()
     const openFile = (await decisionFiles(f.root)).find((file) => !before.includes(file))!
     const openText = await readFile(path.join(f.root, 'decisions', openFile), 'utf8')
     assert({
@@ -442,7 +440,7 @@ test('decision wizard: "check first" saves an open decision, and finishing later
     })
 
     await f.wizard.progress(run.id, { answers: { ...FULL, force: true }, step: 'record' })
-    const saved = await (await f.post(`/decisions/wizard/${run.id}/save`, {})).json()
+    const saved = await (await f.postWizard(run.id, 'save')).json()
     const files = await decisionFiles(f.root)
     const madeFile = files.find((file) => file.includes('/in-force/') && file.endsWith(`${opened.name}.md`))!
     const made = await readFile(path.join(f.root, 'decisions', madeFile), 'utf8')
@@ -627,7 +625,7 @@ test('decision wizard: the decision is in the notebook as open once past the fir
     const run = await f.wizard.start({ statement: 'Hire a VP of Sales now, or after the launch', decided: false })
     await f.settled(run.id)
     const step = (answers: DecidingAnswers, at: string, now?: boolean) =>
-      f.post(`/decisions/wizard/${run.id}/progress`, { answers, step: at, ...(now ? { now } : {}) })
+      f.postWizard(run.id, 'progress', { answers, step: at, ...(now ? { now } : {}) })
     const file = async () => (await decisionFiles(f.root)).find((name) => !before.includes(name))
     const text = async () => readFile(path.join(f.root, 'decisions', (await file())!), 'utf8')
 
@@ -712,7 +710,7 @@ test('decision wizard: the decision is in the notebook as open once past the fir
       expected: [true, true, true],
     })
     await step(FULL, 'record')
-    const attempted = await f.post(`/decisions/wizard/${run.id}/save`, {})
+    const attempted = await f.postWizard(run.id, 'save')
     assert({
       given: 'a completed wizard whose file contains a handwritten note',
       should: 'leave the file and answers intact and point to the save that preserves the note',
@@ -723,6 +721,100 @@ test('decision wizard: the decision is in the notebook as open once past the fir
         (await f.wizard.get(run.id)).answers,
       ],
       expected: [409, true, true, FULL],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('only the first of two tabs editing the same revision can change the run', async () => {
+  const f = await futureFixture()
+  try {
+    const { id } = await f.wizard.start({ statement: 'Who should lead the pilot?', decided: false })
+    const { revision } = await f.settled(id)
+    const url = `/decisions/wizard/${id}`
+    const drafts = [0, 1].map((frame) => ({ revision, answers: { ...FULL, frame }, step: 'record' }))
+    const writes = await Promise.all(drafts.map((draft) => f.post(url + '/progress', draft)))
+    const accepted = writes.findIndex((response) => response.ok)
+    const winner = await writes[accepted]!.json()
+    const actions = ['progress', 'work', 'add', 'drop', 'dismiss', 'reword', 'retry', 'save', 'open', 'discard']
+    const stale: Array<[number, { code?: string }]> = []
+    for (const action of actions) {
+      const response = await f.post(`${url}/${action}`, drafts[1 - accepted])
+      stale.push([response.status, await response.json()])
+    }
+    const missing = await f.post(url + '/progress', { answers: {}, step: 'frame' })
+    const saved = await f.wizard.get(id)
+    const repeat = await f.post(url + '/progress', { ...drafts[accepted], revision: winner.revision, now: true })
+    assert({
+      given: 'two simultaneous saves, stale follow-up requests and an unversioned old client',
+      should: 'accept one version, reject every stale mutation and leave a repeat flush safe',
+      actual: [
+        writes.map((response) => response.status).sort(),
+        winner.revision > revision,
+        stale.every(([status, body]) => status === 409 && body.code === 'wizard_changed' && !('answers' in body)),
+        missing.status,
+        saved.answers,
+        saved.step,
+        saved.revision,
+        f.created.length,
+        f.updated.length,
+        f.made.length,
+        f.items.length,
+        f.thought.length,
+        repeat.status,
+        (await repeat.json()).revision,
+      ],
+      expected: [
+        [200, 409],
+        true,
+        true,
+        409,
+        drafts[accepted]!.answers,
+        'record',
+        winner.revision,
+        1,
+        1,
+        0,
+        0,
+        1,
+        200,
+        winner.revision,
+      ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('a legacy wizard takes a revision on its first edit and protects background results', async () => {
+  const f = await futureFixture()
+  try {
+    const { id } = await f.wizard.start({ statement: 'Who should run the pilot?', decided: false })
+    const ready = await f.settled(id)
+    const file = path.join(f.root, '.state', 'decisions', 'runs', `${id}.json`)
+    await writeFile(file, JSON.stringify({ ...ready, revision: undefined }))
+    const url = `/decisions/wizard/${id}`
+    const legacy = await (await f.app.request(url)).json()
+    const addition = await (
+      await f.post(url + '/add', { revision: legacy.revision, kind: 'want', text: 'Keep support staffed' })
+    ).json()
+    const completed = await f.settled(id)
+    const stale = await f.post(url + '/progress', { revision: addition.revision, answers: {}, step: 'wants' })
+    const stored = JSON.parse(await readFile(file, 'utf8'))
+    assert({
+      given: 'an old run and a tab that still has the version from before the addition finished',
+      should: 'version the job and its result separately and keep the new priority on disk',
+      actual: [
+        legacy.revision,
+        addition.revision,
+        completed.revision,
+        stale.status,
+        stored.revision,
+        stored.plan.wants.at(-1).title,
+        stored.answers.wants,
+      ],
+      expected: [0, 1, 2, 409, 2, 'Keep support staffed', [stored.plan.wants.length - 1]],
     })
   } finally {
     await f.dispose()

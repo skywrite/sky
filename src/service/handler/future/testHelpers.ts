@@ -300,6 +300,11 @@ export async function futureFixture({
     review,
     app,
     post,
+    /** Act on the current version. Conflict tests send the original tab's revision through post directly. */
+    async postWizard(id: string, action: string, fields: object = {}) {
+      const { revision } = await wizard.get(id)
+      return post(`/decisions/wizard/${id}/${action}`, { ...fields, revision })
+    },
     goalFile,
     tracking,
     created,

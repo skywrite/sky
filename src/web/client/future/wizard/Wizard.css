@@ -98,6 +98,12 @@
   /* The number a key press picks is counted across the whole step, in reading order. */
   counter-reset: sky-wizard-option;
 }
+.sky-wizard-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 
 .sky-wizard-q h2 {
   margin: 0;

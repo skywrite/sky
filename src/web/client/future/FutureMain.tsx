@@ -235,8 +235,8 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
                   onRefresh={refresh}
                   decisions={report.decisions}
                   wizards={report.wizards}
-                  onDiscard={async (id) => {
-                    await futureRequest(`/decisions/wizard/${id}/discard`, {})
+                  onDiscard={async ({ id, revision }) => {
+                    await futureRequest(`/decisions/wizard/${id}/discard`, { revision })
                     await refresh()
                   }}
                   today={report.today}

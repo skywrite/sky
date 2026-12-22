@@ -1,22 +1,12 @@
 import { Button } from '@mantine/core'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { DecidedAnswers, DecidingAnswers, WizardAnswers } from '#lib/decisionWizard/answers.ts'
-import { decidedDefaults, decidingDefaults } from '#lib/decisionWizard/defaults.ts'
-import { deferred, needsEstimate, needsRelevance, type Inquiry } from '#lib/decisionWizard/guidance.ts'
-import type { DecidingPlan } from '#lib/decisionWizard/plan.ts'
-import { readinessForStep, evidenceStep } from '#lib/decisionWizard/readiness.ts'
-import {
-  decidedReady,
-  decidedScreens,
-  decidingReady,
-  decidingScreens,
-  pathOf,
-  STAGES,
-} from '#lib/decisionWizard/screens.ts'
-import type { WizardSaved, WizardSession } from '#lib/decisionWizard/session.ts'
+import { enterStep, wizardFlow } from '#lib/decisionWizard/flow.ts'
+import type { Inquiry } from '#lib/decisionWizard/guidance.ts'
+import { pathOf, STAGES } from '#lib/decisionWizard/screens.ts'
+import type { WizardSaved } from '#lib/decisionWizard/session.ts'
 import { niceDate } from '../dates.ts'
 import { FutureLink } from '../FutureLink.tsx'
-import { futureRequest } from '../request.ts'
 import { decisionHref, wizardHref } from '../routes.ts'
 import { DecidedStep } from './DecidedStep.tsx'
 import { DecidingStep } from './DecidingStep.tsx'
@@ -31,10 +21,7 @@ import './Wizard.css'
 import './GuidedStep.css'
 
 const listed = (days: string[], today: string): string => days.map((day) => niceDate(day, today)).join(' and ')
-const withAll = (list: number[], from: number, to: number): number[] => {
-  const added = Array.from({ length: Math.max(0, to - from) }, (_, n) => from + n)
-  return [...list, ...added.filter((at) => !list.includes(at))]
-}
+const scrollToQuestion = () => document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
 
 /** What the person sees once the decision is in the notebook, and what happens next. */
 function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; navigate: (to: string) => void }) {
@@ -110,111 +97,20 @@ export function Wizard({
   /** The notebook or the list of runs changed: the lists behind this page should be read again */
   onChanged: () => Promise<void>
 }) {
-  const { run, error, act } = useRun(id)
-  const [answers, setAnswers] = useState<WizardAnswers>({})
-  const [at, setAt] = useState<string | null>(null)
+  const { run, error, act, edit, flush, save, discard, problem, setProblem, conflict, refresh } = useRun(id)
   const [saved, setSaved] = useState<WizardSaved | null>(null)
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
-  // The name the decision has in the notebook, once it is written there as open.
-  const [filedAs, setFiledAs] = useState<string | null>(null)
+  const [reload, setReload] = useState(0)
   const plan = run?.status === 'ready' ? run.plan : null
   const adding = Boolean(run?.adding && !run.adding.error)
   const working = !!run?.work
   const guide = plan?.kind === 'deciding' ? plan.guide : undefined
-
-  // The page takes its answers from the server once per plan. A plan that changed (Sky thought again
-  // from new wording, or worked out what the person typed in) brings the answers kept for it.
-  const adopted = useRef<{ shape: string; options: number; wants: number } | null>(null)
-  const counts = plan?.kind === 'deciding' ? { options: plan.options.length, wants: plan.wants.length } : null
-  const shape =
-    plan && run
-      ? `${run.statement}:${plan.kind}:${counts?.options ?? 0}.${counts?.wants ?? 0}:${guide?.questions.length ?? 0}:${guide?.assessment?.pick ?? ''}`
-      : ''
+  const answers = run?.answers ?? {}
+  const flow = plan && wizardFlow(plan, answers, run?.step ?? null)
+  const screen = flow?.screen
   useEffect(() => {
-    if (!plan || !run) {
-      // Sky is thinking again: whatever comes back is a new plan, even under the same wording.
-      if (run && run.status !== 'ready') adopted.current = null
-      return
-    }
-    // An assessment can reach the same conclusion after an edit. Adopt its new reasoning and step anyway.
-    if (run.work && !run.work.error) {
-      adopted.current = null
-      return
-    }
-    if (adopted.current?.shape === shape) return
-    const before = adopted.current
-    let next: WizardAnswers = run.answers
-    if (before && counts) {
-      // What the person typed in joins what they had ticked, whichever of the page and Sky wrote last.
-      let mine = next as DecidingAnswers
-      if (counts.options > before.options)
-        mine = { ...mine, options: withAll(mine.options ?? [], before.options, counts.options) }
-      if (counts.wants > before.wants) mine = { ...mine, wants: withAll(mine.wants ?? [], before.wants, counts.wants) }
-      next = mine
-    }
-    adopted.current = { shape, options: counts?.options ?? 0, wants: counts?.wants ?? 0 }
-    setAnswers(next)
-    setAt(run.step)
-    setFiledAs(run.open)
-  }, [plan, run, shape, counts?.options, counts?.wants])
-
-  const screens = !plan
-    ? []
-    : plan.kind === 'deciding'
-      ? decidingScreens(plan, answers as DecidingAnswers)
-      : decidedScreens(plan)
-  const index = Math.max(
-    0,
-    screens.findIndex((screen) => screen.id === at),
-  )
-  const screen = screens[index]
-  const readiness =
-    plan?.kind === 'deciding' ? readinessForStep(plan, answers as DecidingAnswers, screen?.id) : undefined
-  const ready =
-    !plan || !screen
-      ? false
-      : plan.kind === 'deciding'
-        ? decidingReady(screen.id, plan, answers as DecidingAnswers)
-        : decidedReady(screen.id, answers as DecidedAnswers)
-
-  // Answers are kept on the server a moment after each change, one write after another.
-  const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const keep = useCallback(
-    (next: WizardAnswers, step: string | null, now = false) => {
-      queue.current = queue.current
-        .catch(() => {})
-        .then(() =>
-          futureRequest<WizardSession>(`/decisions/wizard/${id}/progress`, {
-            answers: next,
-            step,
-            // Leaving the step or the page: the notebook's copy of the decision is brought up to date now.
-            ...(now ? { now: true } : {}),
-          }),
-        )
-        .then((session) => {
-          setFiledAs(session.open)
-          return session
-        })
-      return queue.current
-    },
-    [id],
-  )
-  useEffect(() => {
-    // While Sky works out an addition the answers are Sky's to change, so the page writes nothing.
-    if (!plan || adopted.current?.shape !== shape || saved || adding || working || busy) return
-    pending.current = setTimeout(
-      () => void keep(answers, screen?.id ?? null).catch((failure: Error) => setProblem(failure.message)),
-      400,
-    )
-    return () => clearTimeout(pending.current)
-  }, [answers, screen?.id, plan, shape, saved, adding, working, busy, keep])
-  /** Keep the answers now, ahead of a step that depends on the server having them. */
-  const flush = () => {
-    clearTimeout(pending.current)
-    return keep(answers, screen?.id ?? null, true)
-  }
+    if (conflict) scrollToQuestion()
+  }, [conflict])
 
   // The decision keeps the person's own words until they choose a wording. Sky's suggestion is an offer, not a rename.
   const worded =
@@ -238,29 +134,11 @@ export function Wizard({
   }, [onTitle, saved, thinking, working, run?.work?.kind, title])
 
   const set = (patch: Partial<DecidingAnswers> | Partial<DecidedAnswers>) => {
-    // A save in flight has already read the answers; a change now would be lost or half kept.
-    if (busy || working) return
-    setAnswers((current) => ({ ...current, ...patch }) as WizardAnswers)
-  }
-  const go = (to: number) => {
-    const requested = screens[to]
-    if (!requested || !plan || working || busy) return
-    const targetId = readiness ? (evidenceStep(requested.id, readiness) ?? requested.id) : requested.id
-    setProblem('')
-    const nextAnswers =
-      plan.kind === 'deciding'
-        ? decidingDefaults(targetId, plan, answers as DecidingAnswers)
-        : decidedDefaults(targetId, plan, answers as DecidedAnswers)
-    if (guide) {
-      clearTimeout(pending.current)
-      void keep(nextAnswers, targetId).catch((failure: Error) => setProblem(failure.message))
-    }
-    setAnswers(nextAnswers)
-    setAt(targetId)
-    document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
+    if (busy || working || adding || conflict || !screen) return
+    edit({ ...answers, ...patch } as WizardAnswers, screen.id)
   }
   const guarded = async (work: () => Promise<void>) => {
-    if (busy) return
+    if (busy || conflict) return
     setBusy(true)
     setProblem('')
     try {
@@ -271,73 +149,99 @@ export function Wizard({
       setBusy(false)
     }
   }
+  // Keep a typed option or wording in its own editor if either request fails.
+  const submitText = async (action: 'add' | 'reword', fields: object) => {
+    if (!screen || busy || conflict) throw new Error('Wait for Sky to finish the current step.')
+    setBusy(true)
+    try {
+      await flush(screen.id)
+      await act(action, fields)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const go = (to: string, kind: 'move' | 'seal' = 'move') => {
+    if (!plan || working || adding) return
+    void guarded(async () => {
+      await act('progress', { ...enterStep(plan, answers, { kind, to }), now: kind === 'seal' })
+      scrollToQuestion()
+    })
+  }
   const work = (job: { kind: 'investigate' | 'frontier' | 'manual'; inquiry?: Inquiry }) =>
     void guarded(async () => {
-      if (!working) await flush()
-      const changed = await act('/work', job)
-      if (!changed.work) setAt(changed.step)
-      document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
+      if (!working && screen) await flush(screen.id)
+      await act('work', job)
+      scrollToQuestion()
     })
-  const checkAt = screen?.id.startsWith('check:') ? Number(screen.id.slice(6)) : -1
-  const question = guide?.questions[checkAt]
-  const check = (answers as DecidingAnswers).checks?.[checkAt]
-  const lastCheck = !!question && checkAt === (guide?.questions.length ?? 0) - 1
-  const waiting = lastCheck && readiness?.state === 'waiting'
-  const pauseHere = waiting && readiness.at === checkAt
-  const continueInvestigation = lastCheck && !waiting && deferred(check)
+  const later = () =>
+    void guarded(async () => {
+      if (!working && !adding && screen) await flush(screen.id)
+      await onChanged()
+      navigate('/future/decisions')
+    })
   const next = () => {
-    if (!plan || !screen || !ready || busy || adding || working || saved) return
-    if (guide) {
-      if (screen.id === 'instinct' && !(answers as DecidingAnswers).sealed) {
+    if (!flow?.ready || flow.hidden || busy || adding || working || saved || conflict) return
+    const action = flow.primary
+    switch (action.kind) {
+      case 'move':
+      case 'seal':
+        return go(action.to, action.kind)
+      case 'later':
+        return later()
+      case 'investigate':
+      case 'frontier':
+        return work({ kind: action.kind })
+      case 'save':
+      case 'open': {
+        const kind = action.kind
         void guarded(async () => {
-          clearTimeout(pending.current)
-          const target = decidingDefaults(
-            'wants',
-            plan as DecidingPlan,
-            { ...answers, sealed: true } as DecidingAnswers,
-          )
-          await keep(target, 'wants', true)
-          delete target.instinct
-          setAnswers(target)
-          setAt('wants')
-          document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
+          await flush(flow.screen.id)
+          const result = await save(kind)
+          setSaved(result)
+          await onChanged()
+          if (guide && !result.warnings.length) navigate(decisionHref(result.name))
         })
-        return
-      }
-      if (pauseHere) {
-        later()
-        return
-      }
-      if (continueInvestigation || (screen.id === 'trade' && !guide.questions.length)) {
-        work({ kind: 'investigate' })
-        return
-      }
-      if (screen.id === 'call') {
-        work({ kind: 'frontier' })
-        return
       }
     }
-    if (screen.id === 'answer' && (answers as DecidingAnswers).final === 'again') {
-      // "Look at the options again" is a way back, not an answer to keep.
-      setAnswers((current) => ({ ...current, final: undefined }))
-      setAt('call')
-      return
-    }
-    if (screen.id === 'open' || screen.id === 'record') {
-      void guarded(async () => {
-        await flush()
-        const path = screen.id === 'open' ? 'open' : 'save'
-        const result = await futureRequest<WizardSaved>(`/decisions/wizard/${id}/${path}`, {})
-        setSaved(result)
-        await onChanged()
-        if (guide && !result.warnings.length) navigate(decisionHref(result.name))
-      })
-      return
-    }
-    go(index + 1)
   }
   useWizardKeys(next)
 
+  const reloadLatest = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (await refresh()) setReload((n) => n + 1)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const recovery = conflict && (
+    <div role="alert" className="sky-wizard-flag">
+      <strong>
+        {conflict === 'gone'
+          ? 'This decision was saved or discarded elsewhere.'
+          : 'This decision changed in another tab.'}
+      </strong>
+      <p>Your edits here weren’t saved. You can still copy them from this page.</p>
+      <div className="sky-guide-row">
+        {conflict === 'changed' ? (
+          <>
+            <a className="sky-wizard-link" href={wizardHref(id)} target="_blank" rel="noopener noreferrer">
+              Open latest in a new tab
+            </a>
+            <Button loading={busy} onClick={() => void reloadLatest()}>
+              Discard my edits and reload
+            </Button>
+          </>
+        ) : (
+          <a className="sky-wizard-link" href="/future/decisions" target="_blank" rel="noopener noreferrer">
+            Open Decisions in a new tab
+          </a>
+        )}
+      </div>
+      {error && <p>{error}</p>}
+    </div>
+  )
   const crumbs = (
     <nav className="sky-future-crumbs" aria-label="Breadcrumb">
       <FutureLink to="/future" navigate={navigate}>
@@ -377,25 +281,28 @@ export function Wizard({
         )}
       </div>
     )
-  if (!plan || !screen)
+  if (!plan || !screen || !flow)
     return (
       <div className="sky-wizard">
         {crumbs}
         <h1>{title}</h1>
         <section className="sky-wizard-q sky-wizard-start">
-          <Thinking
-            run={run}
-            onRetry={() => void guarded(async () => void (await act('/retry')))}
-            onDiscard={() =>
-              void guarded(async () => {
-                await futureRequest(`/decisions/wizard/${id}/discard`, {})
-                await onChanged()
-                navigate('/future/decisions')
-              })
-            }
-          />
+          {recovery}
+          {!conflict && (
+            <Thinking
+              run={run}
+              onRetry={() => void guarded(() => act('retry'))}
+              onDiscard={() =>
+                void guarded(async () => {
+                  await discard()
+                  await onChanged()
+                  navigate('/future/decisions')
+                })
+              }
+            />
+          )}
           {thinking && error && <p role="alert">Sky couldn’t refresh progress. {error} Trying again…</p>}
-          {problem && (
+          {!conflict && problem && (
             <p className="sky-wizard-flag" role="alert">
               {problem}
             </p>
@@ -406,61 +313,37 @@ export function Wizard({
 
   const stages = STAGES[pathOf(plan, answers)]
   const wide = !!guide || screen.id === 'call' || screen.id === 'record'
-  // A Sky chat about this decision, beside the wizard. The chat is told the decision as it stands each turn,
-  // so what was just answered is kept first.
   const talk = () => {
-    // The chat is told the decision as it stands each turn, so what was just answered is kept first.
-    if (!working) void flush().catch((failure: Error) => setProblem(failure.message))
-    talkItThrough(id, title, wizardHref(id))
+    if (busy || conflict) return
+    talkItThrough(id, title, wizardHref(id), !working && !adding ? () => flush(screen.id) : undefined).catch(
+      (failure: Error) => setProblem(failure.message),
+    )
   }
-  const later = () =>
-    void guarded(async () => {
-      if (!working && !adding) await flush()
-      await onChanged()
-      navigate('/future/decisions')
-    })
-  const guidedNext = pauseHere
-    ? 'Save and finish later'
-    : waiting
-      ? 'Review missing evidence'
-      : screen.id === 'instinct' && !(answers as DecidingAnswers).sealed
-        ? 'Seal first instinct'
-        : screen.id === 'trade' && !guide?.questions.length
-          ? 'Investigate with Sky'
-          : screen.id === 'call'
-            ? 'Get Frontier assessment'
-            : screen.id === 'answer'
-              ? 'Plan first action'
-              : screen.id === 'record'
-                ? 'Mark as decided'
-                : screen.id === 'forecast'
-                  ? 'Compare options'
-                  : continueInvestigation
-                    ? 'Find the next question'
-                    : lastCheck
-                      ? 'Review outcomes'
-                      : 'Continue'
   return (
     <div className="sky-wizard" data-view="steps" data-guided={!!guide || undefined}>
       {crumbs}
       <div className="sky-wizard-head">
         <h1>{title}</h1>
-        <div className="sky-wizard-head-actions">
-          <Button
-            onClick={(event) => {
-              // Focus goes back to the page, so Enter still continues the wizard and does not open the chat again.
-              event.currentTarget.blur()
-              talk()
-            }}
-          >
-            Talk it through
-          </Button>
-          <Button disabled={busy} onClick={later}>
-            Finish later
-          </Button>
-        </div>
+        {!conflict && (
+          <div className="sky-wizard-head-actions">
+            <Button
+              disabled={busy || !!conflict}
+              onClick={(event) => {
+                // Focus goes back to the page, so Enter still continues the wizard and does not open the chat again.
+                event.currentTarget.blur()
+                talk()
+              }}
+            >
+              Talk it through
+            </Button>
+            <Button disabled={busy || !!conflict} onClick={later}>
+              Finish later
+            </Button>
+          </div>
+        )}
       </div>
-      {filedAs && plan.kind === 'deciding' && !guide && (
+      {recovery}
+      {run.open && plan.kind === 'deciding' && !guide && (
         <p className="sky-wizard-filed">In your notebook as an open decision. Sky updates it at each step.</p>
       )}
       {guide && (
@@ -492,7 +375,12 @@ export function Wizard({
         </>
       )}
       <div className="sky-wizard-cols" data-wide={wide}>
-        <section className="sky-wizard-q" aria-label={stages[screen.stage]}>
+        <fieldset
+          key={reload}
+          disabled={!!conflict || busy}
+          className="sky-wizard-q sky-wizard-fields"
+          aria-label={stages[screen.stage]}
+        >
           {run.work ? (
             <div className="sky-guide-wait">
               <div className="sky-guide-label">{run.work.kind === 'frontier' ? 'Frontier' : 'Investigating'}</div>
@@ -515,9 +403,7 @@ export function Wizard({
                         Use my evidence
                       </Button>
                     )}
-                    <Button onClick={() => void guarded(async () => void (await act('/dismiss')))}>
-                      Back to decision
-                    </Button>
+                    <Button onClick={() => void guarded(() => act('dismiss'))}>Back to decision</Button>
                   </div>
                 </>
               ) : (
@@ -548,10 +434,9 @@ export function Wizard({
                   answers={answers as DecidingAnswers}
                   set={set}
                   today={today}
-                  ready={ready}
-                  readiness={readiness}
+                  flow={flow}
                   ask={(inquiry, manual) => work({ kind: manual ? 'manual' : 'investigate', inquiry })}
-                  go={(key) => go(screens.findIndex((s) => s.id === key))}
+                  go={go}
                 >
                   <DecidingStep
                     screen={screen.id}
@@ -560,23 +445,19 @@ export function Wizard({
                     set={set}
                     today={today}
                     adding={run.adding}
-                    onAdd={async (kind, text, call) => {
-                      await flush()
-                      await act('/add', { kind, text, ...(call ? { call: true, because: call.because } : {}) })
-                    }}
-                    onDropAddition={() => void guarded(async () => void (await act('/drop')))}
+                    onAdd={(kind, text, call) =>
+                      submitText('add', { kind, text, ...(call ? { call: true, because: call.because } : {}) })
+                    }
+                    onDropAddition={() => void guarded(() => act('drop'))}
                     onRetryAddition={() =>
                       void guarded(async () => {
                         const held = run.adding
                         if (!held) return
                         const { kind, text, call, because } = held
-                        await act('/add', { kind, text, ...(call ? { call: true, because: because ?? '' } : {}) })
+                        await act('add', { kind, text, ...(call ? { call: true, because: because ?? '' } : {}) })
                       })
                     }
-                    onReword={async (text) => {
-                      await flush()
-                      await act('/reword', { text })
-                    }}
+                    onReword={(text) => submitText('reword', { text })}
                   />
                 </GuidedStep>
               ) : (
@@ -589,35 +470,31 @@ export function Wizard({
                 />
               )}
               {adding && <Elapsed compact key={run.adding?.since} elapsedMs={run.elapsedMs} />}
-              <div className="sky-wizard-actions">
-                {index > 0 ? (
-                  <Button disabled={busy || adding} onClick={() => go(index - 1)}>
-                    Back
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                {!guide && <span className="sky-wizard-hint">Number keys choose, Enter continues</span>}
-                {!(question && (needsEstimate(question, check) || needsRelevance(question, check))) && (
-                  <Button variant="primary" loading={busy} disabled={!ready || adding} onClick={next}>
-                    {guide
-                      ? guidedNext
-                      : screen.id === 'open'
-                        ? 'Save as open'
-                        : screen.id === 'record'
-                          ? 'Save decision'
-                          : 'Continue'}
-                  </Button>
-                )}
-              </div>
+              {!conflict && (
+                <div className="sky-wizard-actions">
+                  {flow.back ? (
+                    <Button disabled={busy || adding} onClick={() => go(flow.back!)}>
+                      Back
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  {!guide && <span className="sky-wizard-hint">Number keys choose, Enter continues</span>}
+                  {!flow.hidden && (
+                    <Button variant="primary" loading={busy} disabled={!flow.ready || adding} onClick={next}>
+                      {flow.primary.label}
+                    </Button>
+                  )}
+                </div>
+              )}
             </>
           )}
-          {problem && (
+          {!conflict && problem && (
             <p className="sky-wizard-flag" role="alert">
               {problem}
             </p>
           )}
-        </section>
+        </fieldset>
         {!wide && <Rail plan={plan} answers={answers} today={today} />}
       </div>
     </div>

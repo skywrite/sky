@@ -8,6 +8,7 @@ import { sampleDecidingPlan } from './testHelpers.ts'
 
 const RUN = '11111111-2222-4333-8444-555555555555'
 const session = (fields: Partial<WizardSession>): WizardSession => ({
+  revision: 0,
   id: RUN,
   statement: 'Hire a VP of Sales now, or after the October launch',
   why: null,

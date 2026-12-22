@@ -48,8 +48,9 @@ async function open(f: Fixture, withReview = false) {
   }
   try {
     browser = await chromium.launch({ headless: true, executablePath: env.get('SKY_BROWSER_EXECUTABLE') || undefined })
-    const page: Page = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
-    page.setDefaultTimeout(10000)
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } })
+    context.setDefaultTimeout(10000)
+    const page = await context.newPage()
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const shots = env.get('SKY_FUTURE_SCREENSHOTS')
@@ -1127,7 +1128,7 @@ test(
       // Every step before the call is answered already, so the page opens on the call.
       const run = await f.wizard.start({ statement: 'Hire a VP of Sales now, or after the launch', decided: false })
       await f.settled(run.id)
-      await f.post(`/decisions/wizard/${run.id}/progress`, {
+      await f.postWizard(run.id, 'progress', {
         answers: {
           frame: 1,
           care: 'full',
@@ -1797,6 +1798,109 @@ test(
         expected: [[0, 0, 0, 0], ['execution'], false, true, true, true, 0, true, false, []],
       })
     } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Two decision tabs keep the newer evidence and let the stale tab recover its draft',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const unexpected = async () => {
+      throw new Error('No model is needed for a manual check.')
+    }
+    const f = await futureFixture({ guidance: { investigate: unexpected, assess: unexpected } })
+    const { page, origin, errors, waitForTitle, shot, close } = await open(f)
+    const release = Promise.withResolvers<void>()
+    try {
+      const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+      await f.settled(id)
+      await f.wizard.progress(id, {
+        step: 'trade',
+        answers: { frame: 1, options: [0, 1], wants: [0], instinct: 1, sealed: true, sacrifice: 'Delay hiring.' },
+      })
+      await f.wizard.work(id, {
+        kind: 'manual',
+        inquiry: {
+          kind: 'verification',
+          belief: 'The pilot has funding.',
+          option: null,
+          impact: 'We may need to wait.',
+        },
+      })
+      const url = `${origin}/future/decisions/new/${id}`
+      const progress = `**/decisions/wizard/${id}/progress`
+      const other = await page.context().newPage()
+      other.on('pageerror', (error) => errors.push(error.message))
+      const field = (tab: Page) => tab.getByLabel('What have you verified, and where?')
+      const finish = (tab: Page) => tab.getByRole('button', { name: 'Finish later' })
+      await Promise.all([page.goto(url), other.goto(url)])
+      await Promise.all([field(page).waitFor(), field(other).waitFor()])
+      await waitForTitle('sky · Who leads sales through the October launch')
+
+      // Hold the first response while the person keeps typing and then leaves the step.
+      const written = Promise.withResolvers<void>()
+      await other.route(
+        progress,
+        async (route) => {
+          const response = await route.fetch()
+          written.resolve()
+          await release.promise
+          await route.fulfill({ response })
+        },
+        { times: 1 },
+      )
+      const partial = 'The budget was approved'
+      const saved = partial + ' in writing.'
+      await field(other).fill(partial)
+      await written.promise
+      await field(other).fill(saved)
+      await finish(other).click()
+      release.resolve()
+      await other.waitForURL('**/future/decisions')
+
+      const local = 'I am still waiting for the budget.'
+      const rejected = page.waitForResponse(progress)
+      await field(page).fill(local)
+      await finish(page).click()
+      const response = await rejected
+      const warning = page.getByRole('alert').filter({ hasText: 'This decision changed' })
+      await warning.waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await shot('wizard-conflict')
+      const fits = await page.locator('.sky-wizard').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      const [latest] = await Promise.all([
+        page.context().waitForEvent('page'),
+        warning.getByRole('link', { name: 'Open latest in a new tab' }).click(),
+      ])
+      await field(latest).waitFor()
+      const review = [await field(latest).inputValue(), await field(page).inputValue(), await field(page).isDisabled()]
+      await latest.close()
+      await page.bringToFront()
+      await warning.getByRole('button', { name: 'Discard my edits and reload' }).click()
+      await warning.waitFor({ state: 'hidden' })
+      const reloaded = await field(page).inputValue()
+      const revised = saved + ' The pilot can start.'
+      await field(page).fill(revised)
+      await finish(page).click()
+      await waitForTitle('sky · Decisions')
+      await page.goBack()
+      await waitForTitle('sky · Who leads sales through the October launch')
+      const restored = await field(page).inputValue()
+      await page.goForward()
+      await waitForTitle('sky · Decisions')
+      assert({
+        given: 'a slow autosave, a queued flush and another tab editing the same evidence',
+        should: 'keep the latest typing, hold the rejected draft for comparison and resume only after reloading',
+        actual: [response.status(), fits, review, reloaded, restored, errors],
+        expected: [409, true, [saved, local, true], saved, revised, []],
+      })
+    } finally {
+      release.resolve()
       await close()
     }
   },

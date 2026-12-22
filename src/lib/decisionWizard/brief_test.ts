@@ -4,6 +4,7 @@ import type { WizardSession } from './session.ts'
 import { sampleDecidedPlan, sampleDecidingPlan } from './testHelpers.ts'
 
 const run = (fields: Partial<WizardSession>): WizardSession => ({
+  revision: 0,
   id: '00000000-0000-4000-8000-000000000000',
   statement: 'Hire a VP of Sales now, or after the October launch',
   why: null,
