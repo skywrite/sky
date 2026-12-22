@@ -7,6 +7,19 @@ function retryable(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'isRetryable' in error && error.isRetryable === true
 }
 
+/**
+ * A failure whose retries are used up here. The SDK also retries a stream that fails before any output, under its
+ * own `maxRetries`, so an error still marked retryable would send the request three times for each attempt made here.
+ */
+function final(error: unknown): unknown {
+  if (!retryable(error)) return error
+  const given = error as object
+  return Object.create(Object.getPrototypeOf(given), {
+    ...Object.getOwnPropertyDescriptors(given),
+    isRetryable: { value: false, enumerable: true },
+  })
+}
+
 function prelude(part: LanguageModelV4StreamPart): boolean {
   return (
     part.type === 'stream-start' ||
@@ -84,7 +97,7 @@ export function streamRetryMiddleware({
               failure = next.value.error
               break
             }
-            prefix.push(next.value)
+            prefix.push(next.value.type === 'error' ? { ...next.value, error: final(next.value.error) } : next.value)
             if (!prelude(next.value)) return { ...result, stream: replayPrefix(prefix, reader, false) }
           }
         } catch (error) {
@@ -105,7 +118,7 @@ export function streamRetryMiddleware({
             ...result,
             stream: new ReadableStream<LanguageModelV4StreamPart>({
               start(controller) {
-                controller.enqueue({ type: 'error', error })
+                controller.enqueue({ type: 'error', error: final(error) })
                 controller.close()
               },
             }),
