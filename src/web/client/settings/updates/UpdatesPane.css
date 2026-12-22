@@ -1,0 +1,175 @@
+/* Updates: an agenda. The day anchors each group, space separates, and every line in a row sits on one 32px grid. */
+
+.sky-updates {
+  container-type: inline-size;
+}
+.sky-updates table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 17px;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+  color: var(--sky-text-2);
+}
+.sky-updates-col-day {
+  width: 142px;
+}
+.sky-updates-col-time {
+  width: 76px;
+}
+.sky-updates-col-migration {
+  width: 226px;
+}
+.sky-updates-col-diff {
+  width: 74px;
+}
+.sky-updates th,
+.sky-updates td {
+  padding: 0 0 26px;
+  text-align: left;
+  vertical-align: baseline;
+  font-weight: 400;
+}
+.sky-updates thead th {
+  padding-bottom: 14px;
+  font-size: 15px;
+  letter-spacing: 0;
+  color: var(--sky-dim);
+}
+.sky-updates thead th:last-child,
+.sky-updates .sky-updates-diff {
+  text-align: right;
+}
+.sky-updates tbody th {
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  color: var(--sky-text);
+}
+.sky-updates tbody tr:last-child td {
+  padding-bottom: 58px;
+}
+.sky-updates-time,
+.sky-updates-diff {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sky-updates .sky-updates-time {
+  padding-right: 30px;
+  text-align: right;
+}
+.sky-updates .sky-updates-new {
+  padding-right: 16px;
+  font-size: 19px;
+  letter-spacing: -0.015em;
+  color: var(--sky-text);
+}
+.sky-updates-new li {
+  font-weight: 500;
+}
+.sky-updates ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sky-updates .sky-updates-quiet {
+  font-weight: 400;
+  color: var(--sky-dim);
+}
+/* A moved folder's path can be longer than the column. */
+.sky-updates-migration {
+  overflow-wrap: anywhere;
+}
+.sky-updates-diff a {
+  color: inherit;
+  text-decoration: none;
+}
+.sky-updates-diff a:hover {
+  color: var(--sky-accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.sky-updates-diff a:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* Before there is a list, and above it while a description is missing. */
+.sky-updates-note {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--sky-text-2);
+}
+.sky-updates .sky-updates-note {
+  margin-bottom: 28px;
+}
+.sky-updates-note a {
+  color: var(--sky-accent);
+}
+
+/* Too narrow for the columns: time and diff share a line under the day, the rest follows. */
+@container (max-width: 800px) {
+  .sky-updates thead {
+    display: none;
+  }
+  .sky-updates table,
+  .sky-updates tbody {
+    display: block;
+  }
+  .sky-updates tbody + tbody {
+    margin-top: 44px;
+  }
+  .sky-updates tbody tr {
+    display: grid;
+    grid-template-columns: 1fr max-content;
+    line-height: 28px;
+  }
+  .sky-updates tbody tr + tr {
+    margin-top: 28px;
+  }
+  .sky-updates tbody th,
+  .sky-updates tbody td,
+  .sky-updates tbody tr:last-child td {
+    padding: 0;
+  }
+  .sky-updates tbody th {
+    grid-column: 1 / -1;
+    margin-bottom: 10px;
+  }
+  .sky-updates-new,
+  .sky-updates-migration {
+    grid-column: 1 / -1;
+  }
+  .sky-updates tbody .sky-updates-time {
+    order: 1;
+    padding-right: 0;
+    text-align: left;
+  }
+  .sky-updates-diff {
+    order: 2;
+  }
+  .sky-updates tbody .sky-updates-new {
+    order: 3;
+    padding-right: 0;
+  }
+  .sky-updates-new li + li {
+    margin-top: 2px;
+  }
+  .sky-updates-migration {
+    order: 4;
+    margin-top: 12px;
+  }
+  .sky-updates-migration:empty {
+    display: none;
+  }
+  .sky-updates-migration::before {
+    content: 'Migration';
+    display: block;
+    font-size: 15px;
+    color: var(--sky-dim);
+  }
+}

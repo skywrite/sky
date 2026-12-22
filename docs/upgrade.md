@@ -1,6 +1,6 @@
 ---
 created: 2026-08-26
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Upgrading Sky
@@ -25,6 +25,11 @@ Sky checks the candidate CLI, web app and offline queue compatibility and can ro
 It skips notebook compatibility review, so a build that expects a new file layout may need a later migration.
 The notebook checkpoint stays where it was, even across multiple app updates.
 Turning this option on later lets the updater review the skipped changes and migrate the notebook.
+
+An agent lists what each finished update brought under **Settings → Updates** in its own Sky.
+After an update, a model reads the code difference once and names what is new. It never reads the notebook.
+Choose that model in **Settings → AI → Models → By task → Agent updates**.
+A model that doesn't answer never delays or undoes an update.
 
 You can also choose one mode from the terminal.
 Add `--migrate` only to enable automatic model review and notebook changes.

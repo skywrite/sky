@@ -242,6 +242,10 @@ function Canvas() {
   useEffect(() => {
     if (agent && isAgents) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, go])
+  // Only an agent has the Updates page. The owner's own updates are in About Sky.
+  useEffect(() => {
+    if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
+  }, [settingsSection, go])
   const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
   useEffect(() => {
     if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
@@ -714,7 +718,7 @@ function Canvas() {
           ) : settingsSection ? (
             <>
               <div className="sky-side-label">Settings</div>
-              <SettingsNav section={settingsSection} navigate={navigate} />
+              <SettingsNav agent={!!agent} section={settingsSection} navigate={navigate} />
             </>
           ) : isAutomations ? (
             <>
@@ -917,7 +921,7 @@ function Canvas() {
         ) : extensionPage !== null ? (
           <ExtensionPageMain id={extensionPage} navigate={navigate} />
         ) : settingsHome ? (
-          <SettingsHome navigate={navigate} />
+          <SettingsHome agent={!!agent} navigate={navigate} />
         ) : settingsSection ? (
           <SettingsMain
             agent={agent}

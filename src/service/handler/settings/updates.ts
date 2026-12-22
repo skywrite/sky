@@ -4,6 +4,7 @@ import { readPlan } from '#lib/upgrade/plan.ts'
 import type { Assessment } from '#lib/upgrade/review.ts'
 import { setPolicy, validPolicy, type Installation, type UpdatePolicy } from '#lib/upgrade/state.ts'
 import { dismiss, history, status, type UpdateEvent } from '#lib/upgrade/status.ts'
+import { updateLog, type FinishedUpdate } from '#lib/upgrade/updateLog.ts'
 
 export interface UpdateSettings {
   headless: boolean
@@ -21,6 +22,11 @@ export interface PlanSummary {
   changes: Assessment['changes']
   files: number
   target: string
+}
+
+/** The Updates page. Descriptions are written while the service runs (describeUpdates), so a visit calls no model. */
+export interface UpdateLog {
+  updates: FinishedUpdate[]
 }
 
 function sanitizeEvent(event: UpdateEvent): UpdateEvent {
@@ -59,6 +65,10 @@ export function createUpdateRoutes(install: Installation, headless: boolean) {
   app.get('/', async (c) => {
     c.header('Cache-Control', 'no-store')
     return c.json(await read())
+  })
+  app.get('/log', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ updates: await updateLog(install) } satisfies UpdateLog)
   })
   app.get('/plan/:id', async (c) => {
     c.header('Cache-Control', 'no-store')

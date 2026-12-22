@@ -5,6 +5,13 @@ export const SETTINGS_PAGES = {
     group: null,
     description: 'Make Sky feel comfortable, from the light in the room to the size of the text.',
   },
+  // Only an agent's own Sky lists this page.
+  updates: {
+    label: 'Updates',
+    href: '/settings/updates',
+    group: null,
+    description: '',
+  },
   'about-me': {
     label: 'About me',
     href: '/settings/me',

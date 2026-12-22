@@ -8,8 +8,11 @@ export const HOME_SECTIONS: ReadonlyArray<{
   heading: SettingsGroup | null
   pages: readonly SettingsSection[]
   quiet?: boolean
+  /** Only an agent's own Sky shows these. */
+  agent?: boolean
 }> = [
   { heading: null, pages: ['appearance'] },
+  { heading: null, pages: ['updates'], agent: true },
   { heading: 'Me', pages: ['about-me', 'writing-voice', 'spelling-grammar'] },
   { heading: 'AI', pages: ['models', 'speech', 'prompts'] },
   { heading: 'Notebook', pages: ['files-folders', 'day-review', 'reminders'] },

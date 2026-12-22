@@ -8,9 +8,12 @@ const GROUPS: Array<{ label: SettingsGroup; pages: SettingsSection[] }> = [
 ]
 
 export function SettingsNav({
+  agent,
   section,
   navigate,
 }: {
+  /** An agent's own Sky also lists its updates. */
+  agent: boolean
   section: SettingsSection | null
   navigate: (path: string) => void
 }) {
@@ -34,6 +37,7 @@ export function SettingsNav({
   return (
     <div className="sky-settings-nav" aria-label="Settings navigation">
       {page('appearance')}
+      {agent && page('updates')}
       {GROUPS.map((item) => (
         <div className="sky-settings-group" key={item.label}>
           <div className="sky-settings-group-heading" data-current={group === item.label}>

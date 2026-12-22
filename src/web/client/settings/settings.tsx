@@ -44,6 +44,7 @@ import { DictationPane } from './speech/DictationPane.tsx'
 import { PodcastPane } from './speech/PodcastPane.tsx'
 import { SpeechAudioPane } from './speech/SpeechAudioPane.tsx'
 import { VoiceChatPane } from './speech/VoiceChatPane.tsx'
+import { UpdatesPane } from './updates/UpdatesPane.tsx'
 import './settings.css'
 
 // ── What the service answers (mirrors handler/settings/mod.ts) ──────
@@ -608,7 +609,7 @@ export function SettingsMain({
               </Button>
             )}
           </div>
-          {note && section !== 'about' && <div className="sky-condensed">— {note} —</div>}
+          {note && section !== 'about' && section !== 'updates' && <div className="sky-condensed">— {note} —</div>}
           {section === 'speech' ? (
             !data ? (
               note ? (
@@ -633,6 +634,8 @@ export function SettingsMain({
             <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
           ) : section === 'about' ? (
             <AboutPane about={data?.about} />
+          ) : section === 'updates' ? (
+            <UpdatesPane navigate={navigate} />
           ) : (
             data &&
             (section === 'experimental' ? (

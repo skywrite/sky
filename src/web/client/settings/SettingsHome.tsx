@@ -23,7 +23,7 @@ function valueOf(section: SettingsSection, data: SettingsData | null): string | 
  * section's own page, whose back button returns here. A wide screen shows the sidebar's
  * list beside Appearance instead.
  */
-export function SettingsHome({ navigate }: { navigate: (to: string) => void }) {
+export function SettingsHome({ agent, navigate }: { agent: boolean; navigate: (to: string) => void }) {
   const { data } = useSettings()
   return (
     <div className="sky-main" data-settings-section="home">
@@ -32,7 +32,7 @@ export function SettingsHome({ navigate }: { navigate: (to: string) => void }) {
           <div className="sky-set-heading">
             <h1>Settings</h1>
           </div>
-          {HOME_SECTIONS.map((section) => (
+          {HOME_SECTIONS.filter((section) => agent || !section.agent).map((section) => (
             <section key={section.pages[0]} aria-label={section.heading ?? undefined}>
               {section.heading && <h2 className="sky-list-heading">{section.heading}</h2>}
               <div className="sky-list">

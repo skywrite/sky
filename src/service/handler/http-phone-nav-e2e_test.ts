@@ -348,7 +348,8 @@ test(
         expected: [
           'sky · Settings',
           'page',
-          Object.keys(SETTINGS_PAGES).length,
+          // Updates is only in an agent's own Sky.
+          Object.keys(SETTINGS_PAGES).length - 1,
           ['System', prettyModel('gpt-6.1-sol')],
           false,
         ],
