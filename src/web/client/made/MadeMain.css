@@ -456,10 +456,12 @@
     padding: 10px 4px;
   }
 
+  /* Stacked, the button grows to its longest title; held to the row, the title is cut there instead. */
   .sky-made-main {
     flex-direction: column;
     align-items: flex-start;
     gap: 0;
+    max-width: 100%;
   }
 
   .sky-made-line {
