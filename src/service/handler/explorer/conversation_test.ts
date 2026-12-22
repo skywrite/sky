@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { createSlackEmojiStore, emojiVersionOf } from '#lib/emoji/mod.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
@@ -723,3 +724,84 @@ test({ name: 'conversation - what is not a message under a day is refused' }, as
     expected: [400, 404, 404],
   })
 })
+
+test(
+  { name: 'conversation - renders Slack emoji shortcodes without treating custom emojis as attachments' },
+  async () => {
+    const base = await makeTempDir({ prefix: 'sky-conversation-emoji-' })
+    const stateDir = await makeTempDir({ prefix: 'sky-conversation-emoji-state-' })
+    const parrotUrl = 'https://emoji.slack-edge.com/T0SAMPLE01/parrot-wave/99887766.gif'
+    const file = `${messages('2026-03-11')}/11-00_slack_Sam-Rivera-to-atlas-launch_Emoji-check.md`
+    await mkdir(path.dirname(path.join(base, file)), { recursive: true })
+    await writeFile(
+      path.join(base, file),
+      `---
+from: Sam Rivera
+to: "#atlas-launch"
+when: 2026-03-11 11:00
+medium: Slack
+summary: Emoji check
+---
+
+# Emoji check
+
+## Conversation
+
+### 2026-03-11 11:00 - **Sam Rivera**
+
+Hi team, :parrot-wave:
+
+Shipping now :thumbsup::skin-tone-3: :ship-it: \`:parrot-wave:\` sky ai:chat:run
+
+:parrot-wave:
+`,
+    )
+    const store = await MarkdownStore.build({ peopleDirs: [], orgDirs: [], timeDirs: [path.join(base, 'time')] })
+    const slackEmoji = createSlackEmojiStore({
+      stateDir,
+      initialCatalog: {
+        'parrot-wave': parrotUrl,
+        'ship-it': 'alias:rocket',
+      },
+    })
+    const app = createExplorerRoutes({
+      markdownBaseDir: base,
+      markdownDirs: [path.join(base, 'time')],
+      slackEmoji,
+      conversation: {
+        timeDir: path.join(base, 'time'),
+        store: () => store,
+        profiles: () => null,
+        ownerNames: async () => [OWNER],
+      },
+    })
+
+    const res = await app.request(`/conversation?path=${encodeURIComponent(file)}`)
+    const data = (await res.json()) as ConversationView
+    const msg = data.days[0]!.messages[0]!
+    const expectedSrc = `/explorer/_api/emoji/slack/parrot-wave?v=${emojiVersionOf(parrotUrl)}`
+
+    assert({
+      given: 'a Slack conversation message with custom emojis, standard emojis with skin tone, alias, and code',
+      should: 'render inline emoji images and Unicode while keeping code literal and attachments empty',
+      actual: {
+        status: res.status,
+        customImgCount: msg.html.split(`class="sky-emoji" src="${expectedSrc}"`).length - 1,
+        hasSkinToneThumb: msg.html.includes('👍🏼'),
+        hasAliasRocket: msg.html.includes('🚀'),
+        keepsCodeLiteral: msg.html.includes('<code>:parrot-wave:</code>'),
+        keepsCommandLiteral: msg.html.includes('sky ai:chat:run'),
+        attachmentImages: msg.images ?? null,
+      },
+      expected: {
+        status: 200,
+        customImgCount: 2,
+        hasSkinToneThumb: true,
+        hasAliasRocket: true,
+        keepsCodeLiteral: true,
+        keepsCommandLiteral: true,
+        attachmentImages: null,
+      },
+    })
+  },
+)

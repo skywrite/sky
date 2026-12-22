@@ -2,6 +2,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
+import { createSlackEmojiStore } from '#lib/emoji/mod.ts'
 import dayDir from '#shared/nbfs/dayDir.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
@@ -611,6 +612,180 @@ test(
           expected: ['There is no message called nothing-here on Mar 10.', 'sky · Message · 2026-03-10'],
         })
         assert({ given: 'the whole visit', should: 'log no page errors', actual: errors, expected: [] })
+      },
+    )
+  },
+)
+
+test(
+  { name: 'e2e message & document pages - Slack emoji shortcodes and custom workspace emojis render inline' },
+  async (t) => {
+    if (!env.get('SKY_BROWSER_TESTS')) return t.skip('set SKY_BROWSER_TESTS=1 to run headless browser tests')
+
+    const emojiSlug = '10-15_slack_Sam-Rivera-to-atlas-launch_Emoji-launch-note'
+    const emojiMessage = `${messages('2026-03-11')}/${emojiSlug}.md`
+    const emojiDoc = 'projects/Atlas/Launch-notes.md'
+    const parrotUrl = 'https://emoji.slack-edge.com/T0SAMPLE01/parrot-wave/55aa1122.png'
+    const parrotPng = await sampleDiagramPng(64, 64, '#eef8f1', '#1b8a5a', 'W')
+
+    await runWysiwygE2e(
+      t,
+      {
+        tempPrefix: 'sky-message-emoji-e2e-',
+        file: emojiMessage,
+        initialMarkdown: `---
+from: Sam Rivera
+to: "#atlas-launch"
+when: 2026-03-11 10:15
+medium: Slack
+summary: Emoji launch note
+---
+
+# Emoji launch note
+
+## Conversation
+
+### 2026-03-11 10:15 - **Sam Rivera**
+
+Hi team, :parrot-wave:
+
+Ready to ship :thumbsup::skin-tone-3: :ship-it: and keep \`:parrot-wave:\` literal.
+`,
+        files: {
+          'me/about.md': `---\nname: ${OWNER}\n---\n`,
+          [emojiDoc]: `# Launch notes\n\nAll green :parrot-wave: :tada: and \`:wave:\` in code.\n`,
+        },
+        store: true,
+        slackEmoji: (userDataDir) =>
+          createSlackEmojiStore({
+            stateDir: path.join(userDataDir, 'state', 'slack'),
+            initialCatalog: {
+              'parrot-wave': parrotUrl,
+              'ship-it': 'alias:rocket',
+            },
+            fetchImage: async () =>
+              new Response(new Uint8Array(parrotPng), { status: 200, headers: { 'content-type': 'image/png' } }),
+          }),
+      },
+      async ({ origin, page, errors }) => {
+        await page.setViewportSize({ width: 1280, height: 860 })
+        await page.goto(`${origin}/2026-03-11/messages/${emojiSlug}`)
+        const msgEmoji = page.locator('.sky-conv-words img.sky-emoji').first()
+        await msgEmoji.waitFor()
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('.sky-conv-words img.sky-emoji')
+          return Boolean(img && img.complete && img.naturalWidth > 0)
+        })
+
+        // Clicking an inline custom emoji must never open the attachment lightbox.
+        await msgEmoji.click()
+        const msgMetrics = await page.evaluate(() => {
+          const words = document.querySelector('.sky-conv-words')!
+          const img = words.querySelector<HTMLImageElement>('img.sky-emoji')!
+          const style = getComputedStyle(img)
+          const rect = img.getBoundingClientRect()
+          return {
+            text: words.textContent ?? '',
+            alt: img.alt,
+            loaded: img.complete && img.naturalWidth > 0,
+            display: style.display,
+            inlineSized: rect.width > 12 && rect.width < 48 && rect.height > 12 && rect.height < 48,
+            borderWidth: style.borderTopWidth,
+            thumbCount: document.querySelectorAll('.sky-conv-thumb').length,
+            lightboxOpen: document.querySelectorAll('.sky-conv-lightbox-stage').length,
+          }
+        })
+
+        // Browser text selection in a message with inline emojis must survive background refreshes.
+        const selectedBefore = await page.evaluate(() => {
+          const paragraphs = document.querySelectorAll('.sky-conv-words p')
+          const first = paragraphs[0]?.firstChild
+          const second = paragraphs[1]?.firstChild
+          if (!first || !second) return ''
+          const range = document.createRange()
+          range.setStart(first, 0)
+          range.setEnd(second, 13)
+          const selection = window.getSelection()!
+          selection.removeAllRanges()
+          selection.addRange(range)
+          return selection.toString()
+        })
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        await page.waitForTimeout(200)
+        const selectedAfter = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+
+        assert({
+          given: 'a Slack message page with custom and standard Slack emojis',
+          should:
+            'load custom emoji inline without attachment styling or lightbox, expand standard emojis, and keep text selection across refreshes',
+          actual: {
+            hasThumbTone: msgMetrics.text.includes('👍🏼'),
+            hasAliasRocket: msgMetrics.text.includes('🚀'),
+            keepsCodeLiteral: msgMetrics.text.includes(':parrot-wave:'),
+            alt: msgMetrics.alt,
+            loaded: msgMetrics.loaded,
+            display: msgMetrics.display,
+            inlineSized: msgMetrics.inlineSized,
+            borderWidth: msgMetrics.borderWidth,
+            thumbCount: msgMetrics.thumbCount,
+            lightboxOpen: msgMetrics.lightboxOpen,
+            selectionKept: selectedBefore.length > 0 && selectedBefore === selectedAfter,
+          },
+          expected: {
+            hasThumbTone: true,
+            hasAliasRocket: true,
+            keepsCodeLiteral: true,
+            alt: ':parrot-wave:',
+            loaded: true,
+            display: 'inline-block',
+            inlineSized: true,
+            borderWidth: '0px',
+            thumbCount: 0,
+            lightboxOpen: 0,
+            selectionKept: true,
+          },
+        })
+
+        // Markdown documents in Explorer use the same Slack emoji rendering and inline sizing.
+        await page.goto(`${origin}${explorer(emojiDoc)}`)
+        const docEmoji = page.locator('.sky-doc-body img.sky-emoji').first()
+        await docEmoji.waitFor()
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('.sky-doc-body img.sky-emoji')
+          return Boolean(img && img.complete && img.naturalWidth > 0)
+        })
+        const docMetrics = await page.evaluate(() => {
+          const body = document.querySelector('.sky-doc-body')!
+          const img = body.querySelector<HTMLImageElement>('img.sky-emoji')!
+          const rect = img.getBoundingClientRect()
+          return {
+            text: body.textContent ?? '',
+            loaded: img.complete && img.naturalWidth > 0,
+            display: getComputedStyle(img).display,
+            inlineSized: rect.width > 12 && rect.width < 48 && rect.height > 12 && rect.height < 48,
+          }
+        })
+
+        assert({
+          given: 'a markdown document opened in Explorer with custom and standard Slack emojis',
+          should: 'load the custom emoji inline, expand standard shortcodes, and keep inline code literal',
+          actual: {
+            hasTada: docMetrics.text.includes('🎉'),
+            keepsCodeLiteral: docMetrics.text.includes(':wave:'),
+            loaded: docMetrics.loaded,
+            display: docMetrics.display,
+            inlineSized: docMetrics.inlineSized,
+            errors,
+          },
+          expected: {
+            hasTada: true,
+            keepsCodeLiteral: true,
+            loaded: true,
+            display: 'inline-block',
+            inlineSized: true,
+            errors: [],
+          },
+        })
       },
     )
   },

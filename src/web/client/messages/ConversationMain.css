@@ -287,6 +287,21 @@
     box-shadow 140ms ease;
 }
 
+.sky-conv-words img.sky-emoji {
+  display: inline-block;
+  width: 1.35em;
+  height: 1.35em;
+  max-width: none;
+  max-height: none;
+  margin: 0 0.05em;
+  vertical-align: -0.25em;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transition: none;
+}
+
 .sky-conv-inline-img:hover img {
   border-color: var(--sky-dim);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);

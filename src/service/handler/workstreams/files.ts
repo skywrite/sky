@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
+import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import { workstreamFile } from '#lib/workstreams/files.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError } from '#lib/workstreams/types.ts'
@@ -23,9 +24,10 @@ export function createWorkstreamFileRoutes(
   contentType: (file: string) => string,
   keep?: KeepOptions,
   legacyAttachmentsRoot?: string,
+  slackEmoji?: SlackEmojiStore,
 ): Hono {
   const app = new Hono()
-  const explorer = createExplorerRoutes({ markdownBaseDir: store.contentRoot, markdownDirs: [store.dir] })
+  const explorer = createExplorerRoutes({ markdownBaseDir: store.contentRoot, markdownDirs: [store.dir], slackEmoji })
   const attachments = createAttachmentRoutes({
     markdownBaseDir: store.contentRoot,
     markdownDirs: [store.dir],
@@ -131,7 +133,7 @@ export function createWorkstreamFileRoutes(
     await resolve(relative)
     const request = resolveMarkdownPreviewRequest(relative, c.req.query('theme'), store.contentRoot, [store.dir])
     if (!request.ok) return c.json({ message: request.message }, request.status)
-    const pdfPath = await exportMarkdownPreviewPdf(request.value.filePath, request.value.theme)
+    const pdfPath = await exportMarkdownPreviewPdf(request.value.filePath, request.value.theme, slackEmoji)
     return c.json({ relativePath: relative, pdfPath })
   })
   return app

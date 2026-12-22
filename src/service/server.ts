@@ -34,6 +34,7 @@ import type { ServerType } from '@hono/node-server'
 import { DIR_USER_DATA } from '#config'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
+import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { Tailnet } from '#lib/tailscale/identity.ts'
 import { beginEvent, logger } from '#shared/log.ts'
 import { executeQuery } from '#shared/models/DomainCollection/query/execute.ts'
@@ -135,6 +136,8 @@ export interface ServerOptions {
   referenceDate?: PlainDate
   /** Configuration for MarkdownStore (enables rich document queries) */
   markdownStoreConfig?: MarkdownStoreConfig
+  /** Custom Slack workspace emoji catalog and local image cache */
+  slackEmoji?: SlackEmojiStore
 }
 
 /**
@@ -337,6 +340,7 @@ export function createServer(options: ServerOptions): Server {
       imports: options.imports,
       ownerAddresses: options.ownerAddresses,
       userDataDir: options.userDataDir ?? DIR_USER_DATA,
+      slackEmoji: options.slackEmoji,
     })
   }
 

@@ -11,6 +11,7 @@
 
 import * as path from 'node:path'
 import { Marked, type Token } from 'marked'
+import { type EmojiResolver, slackEmojiExtension, type SlackEmojiStore, standardEmojiResolver } from '#lib/emoji/mod.ts'
 import { conversationKeys, isMessagePath, joinsDays, messageHref, messageSlug } from '#lib/notebook/messagePage.ts'
 import { parseAttachments } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
@@ -146,6 +147,8 @@ export interface ConversationViewOptions {
   sound?: ConversationSoundOptions
   /** Where images needing conversion (e.g. HEIC) are kept; falls back to `sound.userDataDir` when omitted */
   image?: ConversationImageOptions
+  /** Custom Slack workspace emoji catalog and local image cache; without it, standard Unicode shortcodes still render */
+  slackEmoji?: SlackEmojiStore
 }
 
 const NEIGHBORS_SHOWN = 5
@@ -334,6 +337,7 @@ function proseOf(
   attached: readonly SlackAttachmentEntry[],
   kept: readonly string[],
   canConvert: boolean,
+  emoji: EmojiResolver = standardEmojiResolver,
 ): {
   renderMessage: (markdown: string) => { html: string; images: ConversationImage[]; placed: string[] }
   renderLead: (markdown: string) => { html: string; placed: string[] }
@@ -410,7 +414,7 @@ function proseOf(
         return `<a class="sky-conv-inline-img" href="${escapeHtml(target)}" data-conv-image-src="${escapeHtml(src)}" data-conv-image-name="${escapeHtml(label)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(label)}" loading="lazy"></a>`
       },
     },
-  })
+  }).use(slackEmojiExtension(emoji))
 
   const renderMessage = (markdown: string): { html: string; images: ConversationImage[]; placed: string[] } => {
     const images: ConversationImage[] = []
@@ -599,6 +603,8 @@ export function readDay(
     sounds: boolean
     /** Whether images needing conversion (e.g. HEIC) can be served from here */
     images?: boolean
+    /** Slack emoji resolver for message prose */
+    emoji?: EmojiResolver
   },
 ): ConversationDay & { yaml: Record<string, unknown> } {
   const { owner, profileOf } = reader
@@ -610,7 +616,7 @@ export function readDay(
   const kept = parseAttachments(doc.yaml['attachments']).map((attachment) => attachment.file)
   // A message names a Slack file by its anchor under Attachments; the page links the file itself
   // and turns local images into thumbnails.
-  const { renderMessage, renderLead } = proseOf(filed.path, attached, kept, canConvertImages)
+  const { renderMessage, renderLead } = proseOf(filed.path, attached, kept, canConvertImages, reader.emoji)
   const recordings = reader.sounds
     ? recordingsOf(
         parsed.messages.map((message) => message.body),
@@ -770,10 +776,11 @@ export async function readConversationView(
   const joined = joinsDays(start.yaml['medium'])
   const shown = joined ? linked : [start]
 
-  const [names, addresses, people] = await Promise.all([
+  const [names, addresses, people, emoji] = await Promise.all([
     options.ownerNames?.() ?? [],
     options.ownerAddresses?.() ?? [],
     options.profiles()?.index(),
+    options.slackEmoji ? options.slackEmoji.prepare() : Promise.resolve(standardEmojiResolver),
   ])
   const mine = new Set([...names, ...addresses].map((name) => name.trim().toLowerCase()).filter(Boolean))
   const owner: Owner = { is: (name) => mine.has(name.trim().toLowerCase()) }
@@ -812,6 +819,7 @@ export async function readConversationView(
           profileOf: (name) => personOf(name).href,
           sounds: options.sound !== undefined,
           images: (options.image ?? options.sound) !== undefined,
+          emoji,
         }),
       )
   }

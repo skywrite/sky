@@ -14,6 +14,7 @@ import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
+import { createLiveSlackEmojiFetcher, createSlackEmojiStore } from '#lib/emoji/mod.ts'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
@@ -252,6 +253,11 @@ const server = createServer({
   // The day page knows the owner's mail by every address it uses, Gmail aliases included
   ownerAddresses,
   userDataDir: config.DIR_USER_DATA,
+  // Custom Slack workspace emoji catalog + lazy local image cache under state/slack
+  slackEmoji: createSlackEmojiStore({
+    stateDir: path.join(config.DIR_STATE, 'slack'),
+    fetchCatalog: createLiveSlackEmojiFetcher(config.SLACK_WORKSPACE),
+  }),
   // undefined → uses MarkdownStore.buildFromAll(); tests pass explicit config for fixture dirs
   markdownStoreConfig: undefined,
 })

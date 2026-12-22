@@ -7,7 +7,8 @@
 
 import * as path from 'node:path'
 import { Hono } from 'hono'
-import { marked } from 'marked'
+import { Marked } from 'marked'
+import { slackEmojiExtension, type SlackEmojiStore, standardEmojiResolver } from '#lib/emoji/mod.ts'
 import { exists, readDir } from '#shared/fs/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
@@ -35,6 +36,8 @@ export interface ExplorerRoutesOptions {
   meeting?: MeetingViewOptions
   /** The same, and the owner's names, for a conversation's page; without them /conversation is not served */
   conversation?: ConversationViewOptions
+  /** Custom Slack workspace emoji catalog and local image cache; without it, standard Unicode shortcodes still render */
+  slackEmoji?: SlackEmojiStore
 }
 
 export interface ExplorerEntry {
@@ -136,16 +139,19 @@ async function readDoc(
     const { yaml, markdown } = splitYamlMarkdown(snapshot.content)
     const body = markdown.replace(COMMENT, '').trim()
     const time = parseTimePath(request.value.relativePath)
+    let html = ''
+    if (body.length > 0) {
+      const emoji = options.slackEmoji ? await options.slackEmoji.prepare() : standardEmojiResolver
+      const parser = new Marked({ gfm: true, breaks: true }).use(slackEmojiExtension(emoji))
+      html = resolveImageSources(await parser.parse(body), request.value.relativePath)
+    }
     return {
       ok: true,
       doc: {
         path: request.value.relativePath,
         frontmatter: yaml,
         // Captured messages and the editor's Shift+Enter write bare single newlines; keep them visible when reading.
-        html:
-          body.length > 0
-            ? resolveImageSources(await marked.parse(body, { gfm: true, breaks: true }), request.value.relativePath)
-            : '',
+        html,
         version: snapshot.version,
         ...(time?.kind === 'day' ? { day: time.date.toString() } : {}),
       },
@@ -196,7 +202,11 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions): Hono {
     const conversation = options.conversation
     app.get('/conversation', async (c) => {
       const query = { path: c.req.query('path'), day: c.req.query('day'), slug: c.req.query('slug') }
-      const result = await readConversationView(query, { ...options, ...conversation })
+      const result = await readConversationView(query, {
+        ...options,
+        ...conversation,
+        slackEmoji: conversation.slackEmoji ?? options.slackEmoji,
+      })
       if (!result.ok) return c.json({ message: result.message }, result.status)
       return c.json(result.view)
     })
@@ -206,6 +216,21 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions): Hono {
     // GET /conversation/image?path=&file= → an image attachment, converted when a browser will not draw it as saved
     const image = conversation.image ?? (sound ? { userDataDir: sound.userDataDir } : undefined)
     if (image) app.get('/conversation/image', (c) => serveConversationImage(c, { ...options, ...image }))
+  }
+
+  // GET /emoji/slack/:name → a cached custom Slack workspace emoji image, served locally
+  if (options.slackEmoji) {
+    const slackEmoji = options.slackEmoji
+    app.get('/emoji/slack/:name', async (c) => {
+      const name = c.req.param('name') ?? ''
+      const cached = await slackEmoji.serveImage(name)
+      if (!cached) return c.json({ message: 'Emoji not found.' }, 404)
+      const immutable = c.req.query('v') === cached.version
+      return c.body(new Uint8Array(cached.bytes), 200, {
+        'content-type': cached.contentType,
+        'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      })
+    })
   }
 
   // POST /remove, POST /undo → Delete from the ⋯ menu, and its Undo

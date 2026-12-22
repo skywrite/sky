@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import type { YogaServerInstance } from 'graphql-yoga'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
+import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -74,6 +75,8 @@ export function createTestHttpApp(
     keep?: KeepOptions
     /** Where a deleted file goes; a test's own folder */
     trashDir?: string
+    /** Custom Slack workspace emoji catalog for tests */
+    slackEmoji?: SlackEmojiStore
   } = {},
 ) {
   const markdownBaseDir = path.join(markdownDirs[0]!, '..')
@@ -126,5 +129,6 @@ export function createTestHttpApp(
     keep: options.keep ?? { searchDirs: [], spotlight: false },
     // Never the Mac's Trash: what a test deletes stays in its temp notebook.
     trashDir: options.trashDir ?? path.join(markdownBaseDir, '.trash'),
+    slackEmoji: options.slackEmoji,
   })
 }

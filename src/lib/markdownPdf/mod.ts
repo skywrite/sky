@@ -6,11 +6,17 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { marked } from 'marked'
+import { Marked } from 'marked'
 import { chromium } from 'playwright'
 import { DIR_OUTPUT } from '#config'
 import { browserBinary } from '#lib/browser/mcp/browserDriver.ts'
 import { NoBrowserError } from '#lib/browser/persistentContext.ts'
+import {
+  slackEmojiExtension,
+  type SlackEmojiStore,
+  type SlackEmojiToken,
+  standardEmojiResolver,
+} from '#lib/emoji/mod.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 
@@ -25,7 +31,8 @@ const THEMES_DIR = new URL('./themes', import.meta.url).pathname
 /** Page breaks: a heading stays with what follows it; rows, pictures, charts, code and quotes stay whole. */
 const PAGINATION_CSS = `h1, h2, h3, h4, h5, h6 { break-after: avoid; }
 tr, img, svg, figure, pre, blockquote { break-inside: avoid; }
-p, li { orphans: 3; widows: 3; }`
+p, li { orphans: 3; widows: 3; }
+img.sky-emoji { display: inline-block; width: 1.35em; height: 1.35em; max-width: none; max-height: none; margin: 0 0.05em; vertical-align: -0.25em; object-fit: contain; border: 0; border-radius: 0; background: none; }`
 
 /** An image source starting `~/`, which browsers do not expand. */
 const HOME_IMAGE_SOURCE = /(<img\b[^>]*?\ssrc=["'])~\//gi
@@ -37,6 +44,8 @@ export interface MarkdownPdfOptions {
   title?: string
   /** Defaults to `github`. */
   theme?: MarkdownPdfTheme
+  /** Optional custom Slack workspace emoji catalog for rendering workspace emoji images in the PDF. */
+  slackEmoji?: SlackEmojiStore
 }
 
 export interface MarkdownPdf {
@@ -57,6 +66,7 @@ export async function exportMarkdownPdf(file: string, options: MarkdownPdfOption
     title: options.title ?? basename,
     css,
     baseUrl: pathToFileURL(path.dirname(path.resolve(file)) + path.sep).href,
+    slackEmoji: options.slackEmoji,
   })
   const { pdf, missingImages } = await printPdf(html)
   const pdfPath = await writeNewFile(options.output ?? path.join(DIR_OUTPUT, `${basename}.pdf`), pdf)
@@ -69,15 +79,40 @@ export async function exportMarkdownPdf(file: string, options: MarkdownPdfOption
  */
 export async function markdownPdfHtml(
   raw: string,
-  { title, css, baseUrl }: { title: string; css: string; baseUrl: string },
+  { title, css, baseUrl, slackEmoji }: { title: string; css: string; baseUrl: string; slackEmoji?: SlackEmojiStore },
 ): Promise<string> {
   const { markdown } = splitYamlMarkdown(raw)
   // Comments such as `<!-- CONTEXT: … -->` blocks stay out of the PDF.
   const cleaned = markdown.replace(/<!--[\s\S]*?-->/g, '').trim()
-  const bodyHtml = (await marked.parse(cleaned, { gfm: true, breaks: true })).replace(
-    HOME_IMAGE_SOURCE,
-    `$1${pathToFileURL(homedir()).href}/`,
+  const emojiResolver = slackEmoji ? await slackEmoji.prepare() : standardEmojiResolver
+  const localFiles = new Map<string, string>()
+  if (slackEmoji) {
+    // Pre-cache custom emoji images referenced in the document so Chromium prints them from file:// URLs.
+    const collector = new Marked({ gfm: true, breaks: true }).use(slackEmojiExtension(emojiResolver))
+    const names = new Set<string>()
+    collector.walkTokens(collector.lexer(cleaned), (token) => {
+      if (token.type === 'slackEmoji') {
+        const emojiToken = token as SlackEmojiToken
+        if (emojiToken.emoji.kind === 'image') names.add(emojiToken.emoji.name)
+      }
+    })
+    await Promise.all(
+      [...names].map(async (name) => {
+        const local = await slackEmoji.localImageFile(name)
+        if (local) localFiles.set(name, pathToFileURL(local).href)
+      }),
+    )
+  }
+  const parser = new Marked({ gfm: true, breaks: true }).use(
+    slackEmojiExtension(emojiResolver, {
+      renderImage: (emoji) => {
+        const fileUrl = localFiles.get(emoji.name)
+        const label = `:${escapeHtml(emoji.name)}:`
+        return fileUrl ? `<img class="sky-emoji" src="${escapeHtml(fileUrl)}" alt="${label}">` : label
+      },
+    }),
   )
+  const bodyHtml = (await parser.parse(cleaned)).replace(HOME_IMAGE_SOURCE, `$1${pathToFileURL(homedir()).href}/`)
   return `<!DOCTYPE html>
 <html>
 <head>

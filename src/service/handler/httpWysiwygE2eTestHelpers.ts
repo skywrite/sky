@@ -22,6 +22,7 @@ import {
 } from 'playwright'
 import { listAudioConversations, readAudioConversation } from '#commands/all/message/_lib/savedAudioConversation.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
+import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { exists } from '#shared/fs/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -502,6 +503,8 @@ export async function runWysiwygE2e(
     settings?: (notebookBaseDir: string) => import('./settings/mod.ts').SettingsRoutesOptions
     /** Day start as the pages run it, scripted over the temp notebook */
     week?: (notebookBaseDir: string) => WeekCommands
+    /** Custom Slack emoji store for browser tests */
+    slackEmoji?: (userDataDir: string) => SlackEmojiStore
   },
   run: (fixture: WysiwygE2eFixture) => Promise<void>,
 ) {
@@ -588,6 +591,7 @@ export async function runWysiwygE2e(
         ...(options.chat ? { chat: options.chat(notebookBaseDir, userDataDir) } : {}),
         settings: options.settings?.(notebookBaseDir),
         ...(options.week ? { week: options.week(notebookBaseDir) } : {}),
+        ...(options.slackEmoji ? { slackEmoji: options.slackEmoji(userDataDir) } : {}),
       },
     )
     if (options.watch ?? options.day) {

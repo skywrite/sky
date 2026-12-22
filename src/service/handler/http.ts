@@ -11,6 +11,7 @@ import { Hono } from 'hono'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
+import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import { createGrammar } from '#lib/proofread/grammar.ts'
@@ -171,6 +172,8 @@ export interface HttpHandlerOptions {
   keep?: KeepOptions
   /** Where a deleted file goes — the Mac's Trash by default; a test points this at its own folder */
   trashDir?: string
+  /** Custom Slack workspace emoji catalog and local image cache; without it, standard Unicode shortcodes still render */
+  slackEmoji?: SlackEmojiStore
 }
 
 /**
@@ -529,7 +532,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         projectEvidence: collectionService.projectEvidence,
       }),
     )
-    app.route('/', createWorkstreamFileRoutes(options.workstreams.store, contentTypeOf, keep, userDataDir))
+    app.route(
+      '/',
+      createWorkstreamFileRoutes(options.workstreams.store, contentTypeOf, keep, userDataDir, options.slackEmoji),
+    )
   }
   if (options.tracking) app.route('/tracking/_api', createTrackingRoutes(options.tracking))
   if (options.streaks) app.route('/streaks/_api', createStreaksRoutes(options.streaks))
@@ -880,7 +886,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     }
 
     try {
-      const pdfPath = await exportMarkdownPreviewPdf(previewRequest.value.filePath, previewRequest.value.theme)
+      const pdfPath = await exportMarkdownPreviewPdf(
+        previewRequest.value.filePath,
+        previewRequest.value.theme,
+        options.slackEmoji,
+      )
       return c.json({
         relativePath: previewRequest.value.relativePath,
         pdfPath,
@@ -1049,6 +1059,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     createExplorerRoutes({
       markdownBaseDir,
       markdownDirs,
+      slackEmoji: options.slackEmoji,
       // A meeting's page reads the notebook index and the people pages' routes
       meeting: {
         timeDir: chat?.timeDir ?? path.join(markdownBaseDir, 'time'),
@@ -1065,6 +1076,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         // Voice notes and HEIC/TIFF photos read from the day's attachments
         sound: { userDataDir },
         image: { userDataDir },
+        slackEmoji: options.slackEmoji,
       },
       // Delete from the ⋯ menu: the Trash, and the day whose line pointed at the file
       remove: {

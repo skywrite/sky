@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { createSlackEmojiStore, emojiVersionOf } from '#lib/emoji/mod.ts'
 import { makeTempDir } from '#shared/fs/mod.ts'
 import { assert, test } from '#test'
 import { createExplorerRoutes, type ExplorerDoc, type ExplorerListing } from './mod.ts'
@@ -164,5 +165,60 @@ test({ name: 'explorer - single newlines inside a paragraph render as line break
     should: 'preserve them as <br> tags while keeping blank lines as separate paragraphs',
     actual: doc.html.trim(),
     expected: '<p>First paragraph.</p>\n<p>100 apples<br>200 oranges<br>300 pears</p>',
+  })
+})
+
+test({ name: 'explorer - renders Slack emoji shortcodes and serves cached custom emoji images' }, async () => {
+  const base = await makeTempDir({ prefix: 'sky-explorer-emoji-' })
+  const stateDir = await makeTempDir({ prefix: 'sky-explorer-emoji-state-' })
+  const parrotUrl = 'https://emoji.slack-edge.com/T0SAMPLE01/parrot-wave/1234abcd.gif'
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0])
+  await mkdir(path.join(base, 'projects', 'Atlas'), { recursive: true })
+  await writeFile(
+    path.join(base, 'projects', 'Atlas', 'Update.md'),
+    'Hi team, :parrot-wave: :wave::skin-tone-3: `:parrot-wave:` sky ai:chat:run\n',
+  )
+  const slackEmoji = createSlackEmojiStore({
+    stateDir,
+    initialCatalog: { 'parrot-wave': parrotUrl },
+    fetchImage: async () => new Response(gifBytes, { status: 200, headers: { 'content-type': 'image/gif' } }),
+  })
+  const app = createExplorerRoutes({
+    markdownBaseDir: base,
+    markdownDirs: [path.join(base, 'projects')],
+    slackEmoji,
+  })
+
+  const doc = await json<ExplorerDoc>(app, '/doc?path=projects%2FAtlas%2FUpdate.md')
+  const version = emojiVersionOf(parrotUrl)
+  const expectedSrc = `/explorer/_api/emoji/slack/parrot-wave?v=${version}`
+  const imgRes = await app.request(`/emoji/slack/parrot-wave?v=${version}`)
+  const missingRes = await app.request('/emoji/slack/does-not-exist')
+
+  assert({
+    given: 'a markdown document with custom and standard Slack emojis alongside code and CLI text',
+    should: 'render custom emojis as local img tags, expand standard shortcodes, and serve cached emoji bytes',
+    actual: {
+      hasCustomImg: doc.html.includes(`class="sky-emoji" src="${expectedSrc}" alt=":parrot-wave:"`),
+      hasSkinToneUnicode: doc.html.includes('👋🏼'),
+      keepsCodeLiteral: doc.html.includes('<code>:parrot-wave:</code>'),
+      keepsCommandLiteral: doc.html.includes('sky ai:chat:run'),
+      imgStatus: imgRes.status,
+      imgContentType: imgRes.headers.get('content-type'),
+      imgCacheControl: imgRes.headers.get('cache-control'),
+      imgLength: (await imgRes.arrayBuffer()).byteLength,
+      missingStatus: missingRes.status,
+    },
+    expected: {
+      hasCustomImg: true,
+      hasSkinToneUnicode: true,
+      keepsCodeLiteral: true,
+      keepsCommandLiteral: true,
+      imgStatus: 200,
+      imgContentType: 'image/gif',
+      imgCacheControl: 'public, max-age=31536000, immutable',
+      imgLength: gifBytes.byteLength,
+      missingStatus: 404,
+    },
   })
 })
