@@ -9,6 +9,7 @@ import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#li
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
+import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { createReloadGate, RELOAD_EXIT_CODE } from '../reload.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
@@ -17,6 +18,7 @@ function fixture() {
   const rows: AgentSummary[] = []
   const agents: AgentsHost = {
     prepare: async () => {},
+    keepRunning: async () => {},
     requireOwner: () => {},
     identity: () => undefined,
     assignmentPort: async () => {
@@ -1412,6 +1414,68 @@ test('Only the owner can change shared model access for an agent', async () => {
     expected: [403, 400, 400, 200, 404, [{ key: 'atlas', ...grant }]],
   })
 })
+
+test(
+  {
+    name: 'An agent whose VM went down shows what Sky did about it and what is left to do',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 40000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-restart-browser-'))
+    const { agents, rows } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('No test address')
+    const started: string[] = []
+    const control = agents.control
+    agents.control = async (key, action) => {
+      started.push(action)
+      await control(key, action)
+    }
+    const day = 24 * 60 * 60_000
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
+      page.setDefaultTimeout(8000)
+      const main = page.locator('.sky-agents')
+      const show = async (agent: Partial<AgentSummary>, shot: string) => {
+        Object.assign(rows[0], { restarted: undefined, down: undefined }, agent)
+        await page.goto('http://127.0.0.1:' + addr.port + '/agents/atlas')
+        await main.getByRole('heading', { name: 'Atlas', exact: true }).waitFor()
+        await maybeScreenshot(page, shot)
+        const buttons = await main.getByRole('button', { name: /Start agent|Retry setup/ }).allInnerTexts()
+        return [await main.getByText(/Restarted at \d\d:\d\d/).count(), ...buttons]
+      }
+      const now = epochMillisecondsNow()
+      const recent = await show({ restarted: now - day / 2 }, 'agent-restarted.png')
+      const old = await show({ restarted: now - day - 1000 }, 'agent-restarted-long-ago.png')
+      const failed = await show({ status: 'failed', message: 'Setup failed. Sample.' }, 'agent-setup-failed.png')
+      const down = await show({ message: 'The VM went down.', down: true }, 'agent-down.png')
+      await main.getByRole('button', { name: 'Start agent' }).click()
+      await main.getByRole('button', { name: 'Start agent' }).waitFor({ state: 'hidden' })
+      assert({
+        given: 'an agent that Sky restarted and one that keeps going down',
+        should: 'show the restart for a day and offer Start instead of setup',
+        actual: { recent, old, failed, down, started },
+        expected: {
+          recent: [1],
+          old: [0],
+          failed: [0, 'Retry setup'],
+          down: [0, 'Start agent'],
+          started: ['start'],
+        },
+      })
+    } finally {
+      await browser?.close()
+      await new Promise((resolve) => server.close(resolve))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 test(
   {

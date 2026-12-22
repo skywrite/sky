@@ -1,8 +1,45 @@
 import { Database } from 'bun:sqlite'
 import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
-import { isProcessAlive } from '#lib/jobs/files.ts'
-import { stateDir, vmName, type MachineInfo, type Roots } from './runtime.ts'
+import { isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
+import type { JobRecord } from '#lib/jobs/mod.ts'
+import { stateDir, vmName, type MachineInfo, type Operation, type Roots } from './runtime.ts'
+
+const hour = 60 * 60_000
+const pause = 5 * 60_000
+
+/** When Sky started a VM again by itself, the latest time last. The owner's own Start or Stop clears this. */
+interface Restarts {
+  at: number[]
+  gaveUp?: boolean
+}
+
+const file = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'restarts.json')
+export const readRestarts = async (roots: Roots): Promise<Restarts> =>
+  (await readJson<Restarts>(file(roots))) ?? { at: [] }
+export const saveRestarts = (roots: Roots, restarts: Restarts) => writeJson(file(roots), restarts)
+export const clearRestarts = (roots: Roots) => rm(file(roots), { force: true })
+
+/**
+ * Whether a VM went down by itself. SmolVM clears the process number of a machine that somebody stopped, in Sky or in a
+ * terminal. The number stays when the process just ended, as it does in a crash and when the Mac shuts down.
+ */
+export function wentDown(
+  job: Pick<JobRecord<void, Operation>, 'status' | 'input'> | null,
+  vm: MachineInfo | null | undefined,
+  { at }: Restarts,
+) {
+  if (job?.input.action !== 'start' || vm?.state !== 'stopped') return false
+  // A failed start can clear the number too. Sky repeats its own attempts and leaves the owner's to them.
+  return job.status === 'failed' ? at.length > 0 : job.status === 'complete' && vm.pid != null
+}
+
+/** Two restarts within an hour are enough. The third time, the owner has to look at it. */
+export function nextStep({ at }: Restarts, now: number): 'start' | 'wait' | 'give up' {
+  const recent = at.filter((time) => now - time < hour)
+  if (recent.length > 1) return 'give up'
+  return recent.some((time) => now - time < pause) ? 'wait' : 'start'
+}
 
 /**
  * Let a VM start whose old process number now belongs to another program, as can happen after the Mac restarts.

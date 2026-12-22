@@ -8,13 +8,14 @@ import { createProcessJob } from '#lib/jobs/mod.ts'
 import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { browserMode, finishBackground, taskStatus } from './background.ts'
 import type { BrokerManager } from './broker/manager.ts'
 import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
+import { clearRestarts, nextStep, readRestarts, saveRestarts, wentDown } from './restarts.ts'
 import {
   checkFolder,
   findSmolvm,
@@ -193,6 +194,13 @@ export function createAgentsHost(
       return run(record)
     })
   }
+  async function registered() {
+    const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
+      if (missing(error)) return []
+      throw error
+    })
+    return entries.filter((e) => e.isDirectory() && keyPattern.test(e.name)).map((e) => e.name)
+  }
   const start = async (
     record: z.infer<typeof recordSchema>,
     action: AgentAction,
@@ -222,6 +230,32 @@ export function createAgentsHost(
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
     return active.id
+  }
+  /** Start a VM again that went down by itself, unless that keeps happening. */
+  async function restart(record: RecordData, binary: string, now: number) {
+    const roots = config.agentRoots(record.key)
+    const job = await runtime.lifecycle(roots).status()
+    const restarts = await readRestarts(roots)
+    // Asking the guest costs less than asking SmolVM, and nearly always settles it.
+    if (job?.status === 'running' || restarts.gaveUp || (await runtime.health(record.port))) return
+    const vm = await runtime.machine(binary, roots).inspect()
+    if (!wentDown(job, vm, restarts) || vm?.credentials?.length) return
+    const step = nextStep(restarts, now)
+    if (step === 'wait') return
+    if (step === 'start') await start(record, 'start')
+    await saveRestarts(
+      roots,
+      step === 'start' ? { at: [...restarts.at.slice(-1), now] } : { ...restarts, gaveUp: true },
+    )
+    const { logEvent } = await import('./broker/state.ts')
+    await logEvent(
+      roots.DIR_SKY_LOCAL,
+      'linux',
+      'complete',
+      step === 'start'
+        ? 'The VM went down. Sky started it again.'
+        : 'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
+    )
   }
   async function waitForSetup(key: string, id: string) {
     const roots = config.agentRoots(key)
@@ -255,6 +289,7 @@ export function createAgentsHost(
         extra.browserSetup = (await taskStatus(roots, 'browser')) === 'running' ? 'installing' : 'failed'
     }
     let hasCredentialBindings = false
+    const restarts = await readRestarts(roots)
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
       ...extra,
@@ -285,10 +320,24 @@ export function createAgentsHost(
       }
       const state = await runtime.health(record.port)
       if (state)
-        return result(
-          state,
-          state === 'running' ? 'Sky is running' : 'Sky needs attention. Open the notebook to review the issue.',
+        return {
+          ...result(
+            state,
+            state === 'running' ? 'Sky is running' : 'Sky needs attention. Open the notebook to review the issue.',
+          ),
+          ...(restarts.at.length && { restarted: restarts.at.at(-1) }),
+        }
+    }
+    if (wentDown(job, vm, restarts)) {
+      const down = (status: AgentSummary['status'], message: string) => ({ ...result(status, message), down: true })
+      if (hasCredentialBindings) return down('failed', 'The VM went down, and Sky can’t start it yet.')
+      if (restarts.gaveUp)
+        return down(
+          'failed',
+          'The VM went down, and two restarts within an hour didn’t bring it back for good.' +
+            (job?.status === 'failed' ? ' ' + job.error : ''),
         )
+      return down('stopped', 'The VM went down. Sky starts it again within five minutes.')
     }
     if (job?.status === 'failed')
       return result('failed', ((await readJson<string>(stageFile(roots))) || 'Setup') + ' failed. ' + job.error)
@@ -319,23 +368,17 @@ export function createAgentsHost(
     async list(): Promise<AgentsReport> {
       requireOwner()
       const binary = await runtime.findSmolvm()
-      const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
-        if (missing(error)) return []
-        throw error
-      })
       const problems: string[] = []
       const rows = await Promise.all(
-        entries
-          .filter((e) => e.isDirectory() && keyPattern.test(e.name))
-          .map(async ({ name }) => {
-            try {
-              return await withAgent(name, (record) => summary(record, binary, true))
-            } catch (error) {
-              if (error instanceof AgentNotFound) return null
-              problems.push('Could not load ' + name + '. Check its local agent.json and folder permissions.')
-              return null
-            }
-          }),
+        (await registered()).map(async (name) => {
+          try {
+            return await withAgent(name, (record) => summary(record, binary, true))
+          } catch (error) {
+            if (error instanceof AgentNotFound) return null
+            problems.push('Could not load ' + name + '. Check its local agent.json and folder permissions.')
+            return null
+          }
+        }),
       )
       const agents = rows.filter((a): a is AgentSummary => a !== null)
       return { agents, problems, available: !!binary, timezone: await timezone() }
@@ -385,7 +428,18 @@ export function createAgentsHost(
       })
     },
     async control(key: string, action: AgentAction) {
-      await withAgent(key, (record) => start(record, action))
+      await withAgent(key, async (record) => {
+        await start(record, action)
+        await clearRestarts(config.agentRoots(key))
+      })
+    },
+    /** Bring back the VMs that went down by themselves. After a restart of the Mac, that is every running agent. */
+    async keepRunning(now = epochMillisecondsNow()) {
+      requireOwner()
+      const binary = await runtime.findSmolvm()
+      if (!binary) return
+      for (const key of await registered())
+        await withAgent(key, (record) => restart(record, binary, now)).catch(() => {})
     },
     async remove(key: string, registration: string, move: (roots: Roots) => Promise<void>) {
       await withAgent(key, async (record) => {

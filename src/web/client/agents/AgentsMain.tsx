@@ -2,6 +2,7 @@ import { Button, Group, Loader, Menu, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { SessionRef } from '#lib/agents/builderSession.ts'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
+import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
 import { AgentCollections } from '../collections/AgentCollections.tsx'
 import { request as collectionRequest } from '../collections/api.ts'
@@ -28,6 +29,7 @@ const labels = {
   stopped: 'Stopped',
   stopping: 'Stopping',
 }
+const clock = (timeZone: string) => new Intl.DateTimeFormat('sv-SE', { timeZone, hour: '2-digit', minute: '2-digit' })
 const pending = (a: AgentSummary) => a.status === 'starting' || a.status === 'stopping'
 const hostBrowser = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
@@ -73,6 +75,11 @@ function Profile({
           <div className="sky-agent-role">
             {a.role}
             <State agent={a} />
+            {ready && a.restarted && epochMillisecondsNow() - a.restarted < 24 * 60 * 60_000 && (
+              <span title="The VM went down by itself, and Sky started it again.">
+                Restarted at {clock(a.timezone).format(a.restarted)}
+              </span>
+            )}
             {a.portraitPending && <span role="status">Creating photo…</span>}
           </div>
         </div>
@@ -86,7 +93,7 @@ function Profile({
             <>
               {!ready && (
                 <Button loading={busy} variant="primary" onClick={() => control('start')}>
-                  {a.status === 'failed' ? 'Retry setup' : 'Start agent'}
+                  {a.status === 'failed' && !a.down ? 'Retry setup' : 'Start agent'}
                 </Button>
               )}
               {(ready || a.status === 'failed') && (

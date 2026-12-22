@@ -335,6 +335,10 @@ export default async function run() {
     inference.start()
     agents.software?.start()
     agents.broker?.start()
+    // Not during an update, because starting a VM runs code that the update is replacing.
+    const keepAgentsRunning = () => upgrading() || void agents.keepRunning().catch(() => {})
+    keepAgentsRunning()
+    setInterval(keepAgentsRunning, 15_000)
     if (terminalGuest()) (await import('#lib/agents/broker/delivery.ts')).startDelivery()
     await confirmService()
     startScheduler(currentInstallation(), (error) =>

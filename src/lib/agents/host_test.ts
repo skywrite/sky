@@ -6,10 +6,11 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from '#lib/jobs/files.ts'
-import { jobFile } from '#lib/jobs/mod.ts'
+import { jobFile, type JobRecord } from '#lib/jobs/mod.ts'
 import { assert, test } from '#test'
 import * as background from './background.ts'
 import { browserFile, installFile } from './background.ts'
+import { recent } from './broker/state.ts'
 import { generatePortrait } from './generatePortrait.ts'
 import { createAgentsHost } from './host.ts'
 import * as channel from './inference/channel.ts'
@@ -377,6 +378,7 @@ test('a provisioned guest cannot manage agents even with SmolVM available', asyn
       failure(() => host.list()),
       failure(() => host.control(key, 'start')),
       failure(() => host.control(key, 'stop')),
+      failure(() => host.keepRunning()),
       failure(() => host.remove(key, 'sample', async () => {})),
       failure(() => host.assignmentPort(key)),
       failure(() => host.portrait(key)),
@@ -710,6 +712,205 @@ test('old install checkpoints keep the original disk and defer only missing brow
     })
   } finally {
     await close()
+  }
+})
+
+/** An agent that was set up and started, with a VM that can go down in every way SmolVM tells apart. */
+async function runningAgent() {
+  const base = await fixture()
+  const { key } = await base.host.create({ ...pressRelations, name: 'Atlas' })
+  const roots = base.config.agentRoots(key)
+  const vm: Partial<MachineInfo> = {}
+  const job = {
+    id: 'test',
+    owner: 1,
+    status: 'complete' as JobRecord<void>['status'],
+    input: {} as Operation,
+    error: '',
+  }
+  const starts: number[] = []
+  const world = { now: 0, startFails: false, hangs: false }
+  const up = () => Object.assign(vm, { state: 'running', pid: 7 })
+  const host = createAgentsHost(base.config, {
+    ...base.runtime,
+    lifecycle: () => ({
+      status: async () => job,
+      start: async (input: Operation) => {
+        Object.assign(job, { input, status: world.startFails ? 'failed' : 'complete', error: 'The disk is full.' })
+        if (input.action === 'start') starts.push(world.now)
+        if (input.action === 'stop') Object.assign(vm, { state: 'stopped', pid: null })
+        else if (!world.startFails) up()
+        return job
+      },
+      wait: async () => {},
+    }),
+    machine: () => ({
+      inspect: async () =>
+        ({
+          name: vmName,
+          port_mappings: [{ host: base.operations[0].port, guest: guestPort }],
+          shared_folders: [
+            { guest: '/home/sky/Sky', host: roots.DIR_BASE, mode: 'rw' },
+            { guest: '/home/sky/Sky-Data', host: roots.DIR_USER_DATA, mode: 'rw' },
+          ],
+          ...vm,
+        }) as MachineInfo,
+      command: async () => '',
+      install: async () => {},
+    }),
+    health: async () => (vm.state === 'running' && !world.hangs ? 'running' : null),
+  })
+  await host.control(key, 'start')
+  starts.length = 0
+  return {
+    ...base,
+    host,
+    key,
+    vm,
+    job,
+    starts,
+    world,
+    /** What SmolVM reports after a crash, and after the Mac shut down. */
+    crash: () => Object.assign(vm, { state: 'stopped', pid: 7 }),
+    check: async (minute: number) => {
+      world.now = minute
+      await host.keepRunning(minute * 60_000 + 1_000_000_000)
+    },
+    shown: async () => {
+      const agent = (await host.list()).agents.find((a) => a.key === key)!
+      return [agent.status, agent.message, !!agent.restarted]
+    },
+  }
+}
+
+test('Sky starts a VM again that went down by itself, and never one that somebody stopped', async () => {
+  const results: Record<string, unknown> = {}
+  const cases: Record<string, (agent: Awaited<ReturnType<typeof runningAgent>>) => unknown> = {
+    'a crash or a restart of the Mac': ({ crash }) => crash(),
+    'a VM that is running': () => {},
+    'a VM that hangs': ({ world }) => void (world.hangs = true),
+    'a crash beside agents that can’t be read': async ({ config, crash }) => {
+      crash()
+      for (const key of ['aaa', 'zzz']) {
+        await mkdir(config.agentRoots(key).DIR_SKY_LOCAL)
+        await writeFile(path.join(config.agentRoots(key).DIR_SKY_LOCAL, 'agent.json'), '{}')
+      }
+    },
+    'a crash during an operation': ({ job, crash }) => {
+      crash()
+      job.status = 'running'
+    },
+    'Stop agent in Sky': ({ host, key }) => host.control(key, 'stop'),
+    'a crash while stopping': async ({ host, key, crash }) => {
+      await host.control(key, 'stop')
+      crash()
+    },
+    'a stop in a terminal': ({ vm }) => Object.assign(vm, { state: 'stopped', pid: null }),
+    'a VM that never started': ({ vm }) => Object.assign(vm, { state: 'created', pid: null }),
+    'an owner’s start that failed': async ({ host, key, world, crash }) => {
+      crash()
+      world.startFails = true
+      await host.control(key, 'start')
+    },
+    'a crash with a direct credential': ({ vm, crash }) => {
+      crash()
+      vm.credentials = [{ name: 'anthropic' }]
+    },
+  }
+  for (const [name, happen] of Object.entries(cases)) {
+    const agent = await runningAgent()
+    try {
+      await happen(agent)
+      agent.starts.length = 0
+      await agent.check(1)
+      results[name] = [agent.starts.length, ...(await agent.shown())]
+    } finally {
+      await agent.close()
+    }
+  }
+  assert({
+    given: 'a VM that went down in different ways',
+    should: 'start it only if it went down by itself, and say what happened',
+    actual: results,
+    expected: {
+      'a crash or a restart of the Mac': [1, 'running', 'Sky is running', true],
+      'a VM that is running': [0, 'running', 'Sky is running', false],
+      'a VM that hangs': [
+        0,
+        'failed',
+        'The VM is running but Sky did not answer. Stop and start the agent again.',
+        false,
+      ],
+      'a crash beside agents that can’t be read': [1, 'running', 'Sky is running', true],
+      'a crash during an operation': [0, 'starting', 'Preparing the virtual machine', false],
+      'Stop agent in Sky': [0, 'stopped', 'The notebook is saved. Start this agent to reopen it.', false],
+      'a crash while stopping': [0, 'stopped', 'The notebook is saved. Start this agent to reopen it.', false],
+      'a stop in a terminal': [0, 'stopped', 'The notebook is saved. Start this agent to reopen it.', false],
+      'a VM that never started': [0, 'stopped', 'The notebook is saved. Start this agent to reopen it.', false],
+      'an owner’s start that failed': [0, 'failed', 'Setup failed. The disk is full.', false],
+      'a crash with a direct credential': [0, 'failed', 'The VM went down, and Sky can’t start it yet.', false],
+    },
+  })
+})
+
+test('A VM that keeps going down is started twice within an hour and then left to the owner', async () => {
+  const agent = await runningAgent()
+  const { crash, check, shown, starts, host, key, config, world } = agent
+  try {
+    const waiting = 'The VM went down. Sky starts it again within five minutes.'
+    const gaveUp = 'The VM went down, and two restarts within an hour didn’t bring it back for good.'
+    const states: unknown[] = []
+    crash()
+    await check(0)
+    crash()
+    await check(1)
+    states.push(await shown())
+    await check(5)
+    crash()
+    await check(6)
+    states.push(await shown())
+    await check(600)
+    const first = [...starts]
+
+    // The owner starts it. Later crashes are far apart, and one start in between fails.
+    await host.control(key, 'start')
+    starts.length = 0
+    for (const minute of [700, 800, 900]) {
+      crash()
+      await check(minute)
+    }
+    world.startFails = true
+    crash()
+    await check(1000)
+    states.push(await shown())
+    await check(1004)
+    await check(1005)
+    await check(1010)
+    states.push(await shown())
+    const events = await recent(config.agentRoots(key).DIR_SKY_LOCAL)
+    assert({
+      given: 'crashes shortly after each other, and later ones far apart',
+      should: 'wait between restarts, give up on the third within an hour until the owner starts it, and log each one',
+      actual: [first, starts, states, events.map((event) => event.detail).filter((text) => text.includes('VM'))],
+      expected: [
+        [0, 5],
+        [700, 800, 900, 1000, 1005],
+        [
+          ['stopped', waiting, false],
+          ['failed', gaveUp, false],
+          ['stopped', waiting, false],
+          ['failed', gaveUp + ' The disk is full.', false],
+        ],
+        [
+          'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
+          ...Array(5).fill('The VM went down. Sky started it again.'),
+          'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
+          ...Array(2).fill('The VM went down. Sky started it again.'),
+        ],
+      ],
+    })
+  } finally {
+    await agent.close()
   }
 })
 
