@@ -1,22 +1,19 @@
 import { z } from 'zod'
 import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
+import { stepFor } from '#lib/decisionWizard/flow.ts'
 import {
   CHECK_KINDS,
   RELEVANCE,
   checkKind,
-  checkStatus,
   decisionFacts,
   deferred,
   eligible,
-  needsEstimate,
   relevanceQuestion,
   selected,
   type Question,
   type Inquiry,
 } from '#lib/decisionWizard/guidance.ts'
 import { BANDS, type DecidingPlan } from '#lib/decisionWizard/plan.ts'
-import { decisionReadiness, evidenceStep, readinessForStep, READINESS_LABEL } from '#lib/decisionWizard/readiness.ts'
-import { decidingReady, decidingScreens } from '#lib/decisionWizard/screens.ts'
 import type { WizardSession, WizardView } from '#lib/decisionWizard/session.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { YmdSchema } from './store.ts'
@@ -116,7 +113,7 @@ export function visibleRun(session: WizardSession): WizardView {
   if (session.plan?.kind === 'deciding' && session.plan.guide) {
     const answers = session.answers as DecidingAnswers
     view.answers = visibleAnswers(answers)
-    view.step = evidenceStep(session.step, decisionReadiness(session.plan, answers))
+    if (session.step) view.step = stepFor(session.plan, answers, session.step)
   }
   const job = session.work ?? session.adding
   const start = session.status === 'thinking' ? session.since : job && !job.error ? job.since : null
@@ -180,69 +177,4 @@ export function guideProgress(
   if (!plan.guide?.assessment || answers.call === undefined || (step === 'call' && answers.call !== previous.call))
     delete answers.final
   return answers
-}
-
-export function requireEvidence(plan: DecidingPlan, answers: DecidingAnswers, deciding: boolean) {
-  if (deciding) {
-    const readiness = decisionReadiness(plan, answers)
-    if (readiness.state === 'waiting')
-      throw new FutureError(
-        `You said “${readiness.belief}” could change your decision. ${readiness.next} Review this assumption before deciding.`,
-        409,
-      )
-  }
-  const stop = deciding ? 'answer' : 'forecast'
-  for (const screen of decidingScreens(plan, answers)) {
-    if (screen.id === stop) break
-    if (!decidingReady(screen.id, plan, answers) || (screen.id === 'instinct' && !answers.sealed))
-      throw new FutureError('Finish the current question before asking Sky to continue.', 409)
-  }
-}
-
-/** Use the same next step on the overview and the list as the one the wizard will resume. */
-export function nextQuestion({ plan, step, work, answers }: WizardSession): { next?: string } {
-  if (plan?.kind !== 'deciding' || !plan.guide) return {}
-  if (work?.error)
-    return { next: work.kind === 'frontier' ? 'Retry the Frontier assessment' : 'Review the interrupted investigation' }
-  if (work)
-    return { next: work.kind === 'frontier' ? 'Frontier is weighing the alternatives' : 'Sky is checking the evidence' }
-  const mine = answers as DecidingAnswers
-  const status = readinessForStep(plan, mine, step)
-  if (status) {
-    const next = status.state !== 'ready' ? status.next : step === 'call' ? 'What would you do now?' : 'Review outcomes'
-    return { next: `${READINESS_LABEL[status.state]} · ${next}` }
-  }
-  if (step === 'forecast' && !eligible(plan, mine).length) return { next: 'Review the options you set aside' }
-  if (step?.startsWith('check:')) {
-    const at = Number(step.slice(6))
-    const q = plan.guide.questions[at]
-    if (q) {
-      const check = mine.checks?.[at]
-      const relevance = relevanceQuestion(q, check)
-      if (relevance && !check?.relevance) return { next: relevance }
-      if (deferred(check))
-        return {
-          next: `${checkStatus(check)} · ${at === plan.guide.questions.length - 1 ? 'Find the next question' : 'Continue investigating'}`,
-        }
-      return {
-        next: needsEstimate(q, check)
-          ? `How likely is this? ${q.belief}`
-          : q.kind || q.mine
-            ? q.question
-            : 'Review the evidence or leave this question open',
-      }
-    }
-  }
-  const prompts: Record<string, string> = {
-    frame: 'Clarify the question',
-    options: 'Which options are worth weighing?',
-    instinct: 'Record your first instinct',
-    wants: 'What do you want from it?',
-    top: 'Which priority comes first?',
-    trade: 'What are you willing to sacrifice?',
-    answer: 'Review the Frontier assessment',
-    first: 'What’s the first step?',
-    record: 'Review and record your decision',
-  }
-  return { next: prompts[step ?? 'frame'] }
 }

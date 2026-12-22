@@ -63,6 +63,9 @@ Only an eligible option can be recommended, and the person confirms the final de
 `plan.ts` holds the initial analysis, the questions investigated so far and any current assessment.
 `answers.ts` is what the person chose: places in the plan, or their own words.
 `screens.ts` works the steps out from the two, so a step with nothing to ask is left out.
+`flow.ts` determines where to resume, the next action and which answers a save or model request needs.
+Use those rules for the list, the wizard and the service so returning to a decision leads to the same question.
+Apply suggested answers on step entry only. A person who cleared a suggestion must find it cleared on return.
 `record.ts` builds the record from the two, and both the page's preview and the server's save call it.
 What is shown is what is saved; do not build the record in two places.
 

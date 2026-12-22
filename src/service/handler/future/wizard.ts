@@ -2,16 +2,11 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import type { DecidedAnswers, DecidingAnswers } from '#lib/decisionWizard/answers.ts'
+import { actionBlocker, nextQuestion, stepAfterWork, stepFor } from '#lib/decisionWizard/flow.ts'
 import { decisionFacts, eligible } from '#lib/decisionWizard/guidance.ts'
 import type { DecidedPlan, DecidingPlan, Find } from '#lib/decisionWizard/plan.ts'
 import { decidedRecord, decidingRecord, type DecisionRecord, recordMarkdown } from '#lib/decisionWizard/record.ts'
-import {
-  chosenOptions,
-  decidedReady,
-  decidedScreens,
-  decidingReady,
-  decidingScreens,
-} from '#lib/decisionWizard/screens.ts'
+import { chosenOptions } from '#lib/decisionWizard/screens.ts'
 import type { FindsView, WizardSaved, WizardSession, WizardSummary } from '#lib/decisionWizard/session.ts'
 import type { DecisionThinking } from '#lib/decisionWizard/think.ts'
 import { decisionThreadId } from '#lib/decisionWizard/thread.ts'
@@ -22,15 +17,7 @@ import { readTextFile } from '#shared/fs/mod.ts'
 import { epochMillisecondsNow, type PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import type { DecisionCommands } from './decisionCommands.ts'
-import {
-  clearAssessment,
-  guideProgress,
-  nextQuestion,
-  ownQuestion,
-  requireEvidence,
-  visibleAnswers,
-  WorkInput,
-} from './guidance.ts'
+import { clearAssessment, guideProgress, ownQuestion, visibleAnswers, WorkInput } from './guidance.ts'
 import type { FutureNotebook } from './store.ts'
 import { FutureError, type FutureWeighing } from './types.ts'
 
@@ -340,7 +327,8 @@ export class DecisionWizard {
         session.plan?.kind === 'deciding' && session.plan.guide
           ? guideProgress(session.plan, session.answers as DecidingAnswers, answers, step)
           : answers
-      Object.assign(session, { answers: mine, step })
+      session.answers = mine
+      session.step = step && session.plan ? stepFor(session.plan, mine, step) : step
     })
     // The answers are kept either way; a notebook write that fails is retried at the next step.
     await this.keepFiled(id, now === true).catch(() => {})
@@ -366,7 +354,7 @@ export class DecisionWizard {
         const record = decidingRecord(plan, answers, true, session.statement)
         const { desiredOutcomes, record: sections } = recordMarkdown(record)
         if (!session.open) {
-          const first = decidingScreens(plan, answers)[0]?.id
+          const first = stepFor(plan, answers, null)
           const started = session.step !== null && session.step !== first && Object.keys(answers).length > 0
           if (!started) return
           const created = await this.options.commands.create({
@@ -427,7 +415,8 @@ export class DecisionWizard {
       )
         throw new FutureError('Wait for Sky to finish the current step before starting another.', 409)
       const answers = current.answers as DecidingAnswers
-      requireEvidence(plan, answers, job.kind === 'frontier')
+      const blocked = actionBlocker(plan, answers, job.kind === 'frontier' ? 'frontier' : 'investigate')
+      if (blocked) throw new FutureError(blocked, 409)
       if (
         job.kind !== 'frontier' &&
         job.inquiry?.option != null &&
@@ -435,12 +424,13 @@ export class DecisionWizard {
       )
         throw new FutureError('That option is no longer available. Choose another option.', 409)
       if (job.kind === 'frontier' && plan.guide.assessment) {
-        current.step = 'answer'
+        current.step = stepAfterWork(plan, answers)
         return
       }
       clearAssessment(plan, answers)
       if (job.kind === 'manual') {
-        current.step = `check:${plan.guide.questions.push(ownQuestion(job.inquiry)) - 1}`
+        plan.guide.questions.push(ownQuestion(job.inquiry))
+        current.step = stepAfterWork(plan, answers)
         delete current.work
       } else current.work = { ...job, since: epochMillisecondsNow() }
     })
@@ -459,15 +449,15 @@ export class DecisionWizard {
           const { plan } = current
           if (plan?.kind !== 'deciding' || !plan.guide)
             throw new Error('The decision has changed. Reload it and try again.')
+          const answers = current.answers as DecidingAnswers
           if (result.assessment) {
             if (!facts.options.some((o) => o.eligible && o.id === result.assessment.pick))
               throw new Error('Frontier returned an option outside your shortlist. Try the assessment again.')
             // Store the answer that preceded the first valid recommendation, even if a later assessment differs.
-            const answers = current.answers as DecidingAnswers
             if (answers.beforeAssessment === undefined) answers.beforeAssessment = answers.call
             plan.guide.assessment = result.assessment
-            current.step = 'answer'
-          } else current.step = `check:${plan.guide.questions.push(result.question) - 1}`
+          } else plan.guide.questions.push(result.question)
+          current.step = stepAfterWork(plan, answers)
           delete current.work
         })
       } catch (error) {
@@ -673,7 +663,8 @@ export class DecisionWizard {
    */
   async saveOpen(id: string): Promise<WizardSaved> {
     const before = await this.ready(id)
-    if (before.plan.kind !== 'deciding') throw new FutureError('A decision already made is saved in one step.')
+    const blocked = actionBlocker(before.plan, before.answers, 'open')
+    if (blocked) throw new FutureError(blocked, 409)
     // The open decision is written, or brought up to date with the day to decide by.
     await this.keepFiled(id, true)
     const session = await this.ready(id)
@@ -738,27 +729,12 @@ export class DecisionWizard {
    */
   async save(id: string): Promise<WizardSaved> {
     const session = await this.ready(id)
-    let record: DecisionRecord
-    if (session.plan.kind === 'decided') {
-      const answers = session.answers as DecidedAnswers
-      const missing = decidedScreens(session.plan).find((screen) => !decidedReady(screen.id, answers))
-      if (missing) throw new FutureError('The wizard has a step left to answer before this can be saved.', 409)
-      record = decidedRecord(session.plan, answers)
-    } else {
-      const { plan } = session
-      const answers = session.answers as DecidingAnswers
-      if (plan.guide) {
-        requireEvidence(plan, answers, true)
-        if (!plan.guide.assessment) throw new FutureError('Get the Frontier assessment before saving.', 409)
-      }
-      const screens = decidingScreens(plan, answers)
-      if (
-        screens.some((screen) => screen.id === 'open') ||
-        screens.some((screen) => !decidingReady(screen.id, plan, answers))
-      )
-        throw new FutureError('The wizard has a step left to answer before this can be saved.', 409)
-      record = decidingRecord(plan, answers)
-    }
+    const blocked = actionBlocker(session.plan, session.answers, 'save')
+    if (blocked) throw new FutureError(blocked, 409)
+    const record =
+      session.plan.kind === 'decided'
+        ? decidedRecord(session.plan, session.answers as DecidedAnswers)
+        : decidingRecord(session.plan, session.answers as DecidingAnswers)
     const { desiredOutcomes, record: sections, decision } = recordMarkdown(record)
     const fields = {
       title: record.title,
