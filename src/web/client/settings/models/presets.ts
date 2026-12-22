@@ -12,6 +12,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'decision-framing': 'decision',
   'decision-research': 'search',
   'agent-builder': 'chat',
+  'agent-updates': 'laptop',
 }
 
 export const toolMethods = {

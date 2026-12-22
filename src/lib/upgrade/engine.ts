@@ -220,7 +220,7 @@ export async function execute(
           (verified.candidate.runtime ? ` Updated Bun to ${verified.candidate.runtime.version}.` : ''),
         target,
         id,
-        { gate, runUrl: finalCI.runUrl },
+        { gate, runUrl: finalCI.runUrl, from: update.range.buildHead },
       )
     },
     signal,

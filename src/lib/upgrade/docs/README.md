@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # Git updates and notebook verification
@@ -49,6 +49,13 @@ Conditional `ETag` responses cached under `ci-cache/` and optional `GITHUB_TOKEN
 API limits.
 A push during a review is work for a later check.
 A changed checkout, notebook checkpoint, policy or file fingerprint invalidates the applicable authorization.
+
+## The list of what each update brought
+
+`updateLog.ts` follows `history.json` from the service, so describing an update can never fail, delay or undo one.
+An agent's service has `whatsNew.ts` read the difference between the two builds once per update, never the commits:
+each installation skips a different set of them.
+The updater restarts the service before it records `updated`, so the service looks every minute, not only at startup.
 
 ## What a model can do
 

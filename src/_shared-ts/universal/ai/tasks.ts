@@ -62,6 +62,13 @@ export const TASK_GROUPS = [
         instructions: 'Ask follow-up questions and turn your answers into a brief for a new agent.',
         role: 'reasoning',
       },
+      {
+        id: 'agent-updates',
+        label: 'Agent updates',
+        description: 'What’s new after an agent updates',
+        instructions: 'Read the code an update changed and name what the agent can newly do.',
+        role: 'reasoning',
+      },
     ],
   },
 ] as const

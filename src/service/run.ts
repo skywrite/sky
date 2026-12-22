@@ -26,6 +26,7 @@ import { tailnetIdentity } from '#lib/tailscale/identity.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { startScheduler } from '#lib/upgrade/launch.ts'
 import { interaction } from '#lib/upgrade/schedule.ts'
+import { describeUpdates } from '#lib/upgrade/updateLog.ts'
 import { routeAISDKWarningsToLog } from '#shared/ai/errorLog.ts'
 import * as config from '#shared/config.ts'
 import { dayReviewConfig, loadSkyConfig, remindersConfig } from '#shared/config/loader.ts'
@@ -339,6 +340,15 @@ export default async function run() {
     startScheduler(currentInstallation(), (error) =>
       logServer.warn('Automatic update deferred. {message}', { message: String(error) }),
     )
+    describeUpdates(currentInstallation(), {
+      wanted: () => !!agents.identity?.(),
+      hold: () => hold('reading what an update changed'),
+      // A provider error can quote the request, so only its kind is logged.
+      onError: (error) =>
+        logServer.warn('Could not describe an update. {reason}', {
+          reason: error instanceof Error ? error.name : 'Unknown error',
+        }),
+    })
     dayReview.monitor()
     const reminderSettings = remindersConfig(loadSkyConfig())
     if (reminderSettings.autoRollover && reminderSettings.expireDays > 0) {

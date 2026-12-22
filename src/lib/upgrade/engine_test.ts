@@ -521,6 +521,7 @@ test('App-only updates leave migration review for a later opt-in', { timeout: 30
       should: 'install the app once with no model, notebook probes, plan, edits or checkpoint advance',
       actual: [
         updated.event?.phase,
+        updated.event?.from,
         updated.event?.plan,
         updated.buildHead,
         await checkpoint(install),
@@ -529,7 +530,7 @@ test('App-only updates leave migration review for a later opt-in', { timeout: 30
         probes,
         checks,
       ],
-      expected: ['updated', undefined, target, base, body, 0, 0, 1],
+      expected: ['updated', base, undefined, target, base, body, 0, 0, 1],
     })
     await setPolicy(install, { mode: 'autonomous', migrate: true })
     now = at('13:02')

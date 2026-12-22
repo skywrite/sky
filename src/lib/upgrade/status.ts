@@ -31,6 +31,8 @@ export interface UpdateEventMeta {
   gate?: CIGate
   runUrl?: string
   failure?: 'remote-head'
+  /** The build a finished update replaced. */
+  from?: string
 }
 
 export interface UpdateEvent extends UpdateEventMeta {
@@ -119,6 +121,7 @@ export async function report(
     ...(gate ? { gate } : {}),
     ...(runUrl ? { runUrl } : {}),
     ...(meta?.failure ? { failure: meta.failure } : {}),
+    ...(meta?.from ? { from: meta.from } : {}),
   }
   await writeJson(current(install), event)
   if (!['checked', 'current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase))
