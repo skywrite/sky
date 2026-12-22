@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import { Marked, type Token } from 'marked'
 import { parseSummaryContext } from '#commands/all/summary/lib/contextRecord.ts'
 import type { WeekSummaryEntry } from '#commands/all/summary/lib/gatherWeekSummaries.ts'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import { dayDir, toTimeRef, weekDir } from '#shared/nbfs/mod.ts'
 import type { Week } from '#universal/dates/nbdt/mod.ts'
@@ -52,7 +53,7 @@ export interface WeekReview {
   documentHtml: string | null
 }
 
-const lexer = new Marked()
+const lexer = new Marked().use(slackEmojiExtension())
 
 function subsections(tokens: Token[]) {
   const groups: Array<{ title: string; body: Token[] }> = []

@@ -1,6 +1,7 @@
 import * as path from 'node:path'
 import { Lexer, Marked, type Links, type Token } from 'marked'
 import { parse as parseHtml } from 'node-html-parser'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 import { explorerHref } from './explorer/mod.ts'
 
 export interface SummarySource {
@@ -44,7 +45,7 @@ export function daySourceHref(href: string, documentPath: string): string | null
     : `/docs/_api/file/${resolved.split('/').map(encodeURIComponent).join('/')}?document=${encodeURIComponent(documentPath)}`
 }
 
-const lexer = new Marked()
+const lexer = new Marked().use(slackEmojiExtension())
 export const textOf = (text: string) => parseHtml(lexer.parseInline(text, { async: false })).textContent.trim()
 
 export function section(tokens: Token[], name: string): Token[] | null {
@@ -70,7 +71,7 @@ export function takeLabel(tokens: Token[], label: string, links: Links): string 
     const index = lines.findIndex((line) => textOf(line).startsWith(prefix))
     if (index < 0) continue
     const [metadata] = lines.splice(index, 1)
-    const remaining = new Lexer()
+    const remaining = new Lexer(lexer.defaults)
     remaining.tokens.links = links
     tokens.splice(at, 1, ...remaining.lex(lines.join('\n')))
     return textOf(metadata).slice(prefix.length).trim() || null
@@ -101,6 +102,6 @@ export function passage(tokens: Token[], summaryPath: string, collectSources = t
         return html ? `<p>${html}</p>\n` : ''
       },
     },
-  })
+  }).use(slackEmojiExtension())
   return { html: markdown.parser(tokens).trim(), sources }
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { Marked } from 'marked'
 import { z } from 'zod'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 import { insertBlock } from '#lib/nbfs/listBlocks.ts'
 import { writePlanningChanges, type PlanningChange } from '#lib/nbfs/planningChanges.ts'
 import { atomicWrite, hash, missing, readOptional, withLock } from '#lib/outbox/files.ts'
@@ -120,7 +121,7 @@ const markdown = new Marked({
     image: ({ href, text }) =>
       safeHref(href) ? `<img src="${escapeHtml(href)}" alt="${escapeHtml(text)}">` : escapeHtml(text),
   },
-})
+}).use(slackEmojiExtension())
 
 /** Read the conventional sections without discarding any free-form document body. */
 function narrative(document: StreakDocument): { why: string; rule: string } {

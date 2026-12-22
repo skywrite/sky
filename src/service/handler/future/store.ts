@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { Marked } from 'marked'
 import { z } from 'zod'
 import type { WizardSummary } from '#lib/decisionWizard/session.ts'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import slugify from '#lib/string/slugify.ts'
 import type { TrackingStore } from '#lib/tracking/store.ts'
@@ -70,7 +71,7 @@ const markdown = new Marked({
     },
     image: ({ text }) => escapeHtml(text),
   },
-})
+}).use(slackEmojiExtension())
 
 export const YmdSchema = z
   .string()

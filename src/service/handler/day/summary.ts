@@ -1,12 +1,13 @@
 import * as path from 'node:path'
 import { Marked } from 'marked'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import { readMarkdownContent } from '../markdown-preview/content.ts'
 import { passage, section, takeLabel, textOf, type SummaryPassage } from '../summaryMarkdown.ts'
 
 export { daySourceHref, type SummaryPassage, type SummarySource } from '../summaryMarkdown.ts'
 
-const lexer = new Marked()
+const lexer = new Marked().use(slackEmojiExtension())
 
 export interface SummaryMoment extends SummaryPassage {
   title: string

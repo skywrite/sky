@@ -1,4 +1,5 @@
 import { Marked, type Token } from 'marked'
+import { slackEmojiExtension } from '#lib/emoji/mod.ts'
 
 const escapeHtml = (value: string) =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -14,7 +15,7 @@ const markdown = new Marked({
     },
     image: ({ text }) => escapeHtml(text),
   },
-})
+}).use(slackEmojiExtension())
 
 /** Hide unused template sections and old heading echoes without changing the notebook file. */
 export function renderProfileNotes(body: string): string {
