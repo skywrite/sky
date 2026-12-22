@@ -36,6 +36,7 @@ export function OutcomeReview({
   const call = weighing && !weighing.recordedSeparately ? finalCall(weighing.plan, weighing.answers) : undefined
   const answers = weighing?.answers
   const instinct = answers?.instinct != null ? weighing?.plan.options[answers.instinct] : undefined
+  const before = answers?.beforeAssessment == null ? undefined : weighing?.plan.options[answers.beforeAssessment]
   const expect = call === undefined ? undefined : answers?.expect?.[call]
   const submit = async () => {
     if (busy) return
@@ -71,6 +72,11 @@ export function OutcomeReview({
             : call === answers?.instinct
               ? ' · Matched your decision'
               : ' · You changed your mind'}
+        </p>
+      )}
+      {before && (
+        <p>
+          <b>Before Sky’s assessment</b> · {before.title}
         </p>
       )}
       {decision.minutesToAction !== undefined && (

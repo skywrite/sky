@@ -93,6 +93,7 @@ export function decidingRecord(
   const because = call === undefined ? '' : (answers.reason ?? answers.because?.[call] ?? '').trim()
   const assessment = plan.guide?.assessment
   const instinct = answers.instinct == null ? undefined : plan.options[answers.instinct]
+  const before = answers.beforeAssessment == null ? undefined : plan.options[answers.beforeAssessment]
   const lookDays = [...new Set(answers.look ?? [])].sort()
   return {
     title:
@@ -120,7 +121,7 @@ export function decidingRecord(
       ...(!open && instinct ? section('First instinct', [instinct.title], false) : []),
       ...(!open && assessment
         ? section('Independent assessment', [
-            `Before seeing Sky’s assessment I leaned toward “${plan.options[answers.call!]!.title}”.`,
+            ...(before ? [`Before seeing Sky’s assessment I leaned toward “${before.title}”.`] : []),
             `Sky recommended “${plan.options[assessment.pick]!.title}”. ${assessment.why}`,
             `Main risk — ${assessment.risk}`,
             `Reconsider if — ${assessment.reconsider}`,

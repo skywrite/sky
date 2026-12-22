@@ -114,9 +114,11 @@ function deciding(plan: DecidingPlan, answers: DecidingAnswers, title: string, s
     answers.care ? `Path: ${answers.care === 'fast' ? 'deciding fast' : 'the full path'}.` : '',
     answers.hinge === 'check' ? 'He chose to check what it rests on before deciding.' : '',
     answers.hinge === 'checked' ? 'He saved it as open to check what it rests on, and is back to decide.' : '',
-    call !== undefined
-      ? `His call: ${plan.options[call]!.title}${answers.final === 'switch' ? ' (he switched to Sky’s pick)' : answers.final === 'keep' ? ' (he kept it after seeing Sky’s view)' : ''}.`
-      : 'He has not made the call yet.',
+    call !== undefined && plan.guide
+      ? `His current selection is “${plan.options[call]!.title}”.`
+      : call !== undefined
+        ? `His call: ${plan.options[call]!.title}${answers.final === 'switch' ? ' (he switched to Sky’s pick)' : answers.final === 'keep' ? ' (he kept it after seeing Sky’s view)' : ''}.`
+        : 'He has not made the call yet.',
     call !== undefined && answers.because?.[call]?.trim()
       ? `Why he chose it, in his own words: ${answers.because[call]!.trim()}`
       : '',

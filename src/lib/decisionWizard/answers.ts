@@ -9,6 +9,8 @@ export interface DecidingAnswers {
   /** Null means deliberately skipped. Never include it in a model request or open record. */
   instinct?: number | null
   sealed?: boolean
+  /** Server snapshot at the first successful assessment. Null means an older assessment has no reliable snapshot. */
+  beforeAssessment?: number | null
   urgency?: string
   reversibility?: string
   consequences?: string

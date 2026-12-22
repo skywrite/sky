@@ -103,11 +103,11 @@ const answersSchema = z
   })
   .partial()
 
-/** A reload must never send the sealed answer back to the page. */
+/** Keep the sealed instinct and the independent answer on the server until the decision is recorded. */
 export function visibleAnswers(answers: DecidingAnswers): DecidingAnswers {
-  if (!answers.sealed) return answers
-  const { instinct: _private, ...rest } = answers
-  return rest
+  const { beforeAssessment: _snapshot, ...visible } = answers
+  if (visible.sealed) delete visible.instinct
+  return visible
 }
 
 export function visibleRun(session: WizardSession): WizardView {
@@ -121,7 +121,11 @@ export function visibleRun(session: WizardSession): WizardView {
 }
 
 export function clearAssessment(plan: DecidingPlan, answers: DecidingAnswers) {
-  if (plan.guide) delete plan.guide.assessment
+  if (plan.guide?.assessment) {
+    // A legacy run may have displayed advice before we started keeping this answer.
+    if (answers.beforeAssessment === undefined) answers.beforeAssessment = null
+    delete plan.guide.assessment
+  }
   delete answers.final
 }
 
@@ -142,6 +146,7 @@ export function guideProgress(
     Object.keys(answers.checks ?? {}).some((key) => !plan.guide?.questions[+key])
   )
     throw new FutureError('These answers no longer match the decision. Reload to see the latest options.', 409)
+  if (previous.beforeAssessment !== undefined) answers.beforeAssessment = previous.beforeAssessment
   if (previous.sealed) {
     answers.instinct = previous.instinct
     answers.sealed = true

@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # The decision wizard
@@ -45,6 +45,9 @@ After the person weighs the alternatives, Frontier independently assesses the fa
 Changes to the framing and research assignments never affect which model makes this assessment.
 Changing those facts invalidates the assessment.
 Changing only the provisional pick leaves the independent assessment valid.
+The server captures `beforeAssessment` when it accepts the first valid recommendation.
+That snapshot survives later edits and reassessments, stays out of model inputs and appears in the completed record.
+The editable `call` can change after advice, so never use it to reconstruct a missing snapshot for an older decision.
 Only an eligible option can be recommended, and the person confirms the final decision.
 
 ## The plan is Sky's, the answers are the person's

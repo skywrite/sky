@@ -2,8 +2,10 @@ import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
 import type { DecisionFacts } from '#lib/decisionWizard/guidance.ts'
-import { SAMPLE_TODAY } from '#lib/decisionWizard/testHelpers.ts'
+import { decidingRecord } from '#lib/decisionWizard/record.ts'
+import { sampleDecidingPlan, SAMPLE_TODAY } from '#lib/decisionWizard/testHelpers.ts'
 import { assert, test } from '#test'
+import { guideProgress } from './guidance.ts'
 import { futureFixture } from './testHelpers.ts'
 
 test('A guided decision keeps the person’s independent estimates and only settles against current evidence', async () => {
@@ -99,7 +101,23 @@ test('A guided decision keeps the person’s independent estimates and only sett
       ],
       expected: ['check:0', true, 'answer', 'No openings until November.', false, false, false],
     })
-    answers.final = 'switch'
+    answers.call = 1
+    answers.beforeAssessment = 2
+    const changed = await (await progress('call')).json()
+    await work({ kind: 'frontier' })
+    const cached = await f.wizard.get(id)
+    assert({
+      given: 'a rejected assessment, a valid one, then an edited pick and an attempted rewrite of the snapshot',
+      should: 'keep the answer that preceded the first valid recommendation privately and reuse that assessment',
+      actual: [
+        (rejected.answers as DecidingAnswers).beforeAssessment,
+        (cached.answers as DecidingAnswers).beforeAssessment,
+        'beforeAssessment' in changed.answers,
+        calls.length,
+      ],
+      expected: [undefined, 0, false, 2],
+    })
+    answers.final = 'keep'
     answers.firstStep = { 1: null }
     await progress('record')
     answers.checks[0]!.evidence = 'No openings until December.'
@@ -126,9 +144,11 @@ test('A guided decision keeps the person’s independent estimates and only sett
         record.includes('75%'),
         record.includes('20–40%'),
         record.includes('## First instinct'),
-        record.includes('## Independent assessment'),
+        record.includes('Before seeing Sky’s assessment I leaned toward “Hire a VP of Sales now”.'),
+        'beforeAssessment' in calls.at(-1)!,
+        (await f.wizard.weighing(saved.name))?.answers.beforeAssessment,
       ],
-      expected: [409, 409, 3, 'No openings until December.', '2030-06-18 07:45', true, true, true, true],
+      expected: [409, 409, 3, 'No openings until December.', '2030-06-18 07:45', true, true, true, true, false, 0],
     })
 
     const endpoint = `/decision/${saved.name}/outcome`
@@ -162,4 +182,23 @@ test('A guided decision keeps the person’s independent estimates and only sett
   } finally {
     await f.dispose()
   }
+})
+
+test('a run that already showed advice before snapshots existed never invents an independent answer', () => {
+  const plan = sampleDecidingPlan()
+  const assessment = { pick: 0, why: 'Launch', risk: 'Delay', reconsider: 'New dates', firstStep: 'Ask the team.' }
+  plan.guide = { format: 'selection', questions: [], sacrifices: [], assessment }
+  const previous = { call: 0, sealed: true, instinct: 1 }
+  const changed = guideProgress(plan, previous, { call: 1, sacrifice: 'Delay launch' }, 'call')
+  plan.guide.assessment = assessment
+  const record = decidingRecord(plan, changed)
+  assert({
+    given: 'a legacy assessment followed by an edit and reassessment',
+    should: 'keep the new advice but omit unverifiable history',
+    actual: [
+      changed.beforeAssessment,
+      record.sections.find((s) => s.heading === 'Independent assessment')?.lines[0]?.startsWith('Sky recommended'),
+    ],
+    expected: [null, true],
+  })
 })

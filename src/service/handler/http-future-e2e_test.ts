@@ -1597,6 +1597,7 @@ test(
       await shot('guided-assessment')
       fits.push(await width())
       await click('Review alternatives')
+      await choice('Hire a VP of Sales now').click()
       await page.getByText('Compare against your priorities', { exact: true }).click()
       await page.locator('.sky-wizard-cell').first().click()
       await click('Get Frontier assessment')
@@ -1611,6 +1612,10 @@ test(
       await click('Mark as decided')
       await page.locator('.sky-decision-settled').waitFor()
       const text = await page.locator('.sky-decision').innerText()
+      await page
+        .locator('.sky-outcome p')
+        .filter({ hasText: 'Before Sky’s assessment · Wait until after the launch' })
+        .waitFor()
       await shot('guided-complete')
       await click('Review outcome')
       await page.getByLabel('What actually happened?').fill('The handoff took a week.')
@@ -1633,10 +1638,11 @@ test(
           text.includes('Hire a VP of Sales now'),
           text.includes('The start date was confirmed.'),
           text.includes('The handoff takes two weeks.'),
+          f.made[0]?.record?.includes('Before seeing Sky’s assessment I leaned toward “Wait until after the launch”.'),
           f.made[0]?.firstStep,
           errors,
         ],
-        expected: [true, [true, true, true, true], true, true, true, true, 'Confirm the start date.', []],
+        expected: [true, [true, true, true, true], true, true, true, true, true, 'Confirm the start date.', []],
       })
     } finally {
       await close()

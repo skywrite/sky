@@ -462,6 +462,9 @@ export class DecisionWizard {
           if (result.assessment) {
             if (!facts.options.some((o) => o.eligible && o.id === result.assessment.pick))
               throw new Error('Frontier returned an option outside your shortlist. Try the assessment again.')
+            // Store the answer that preceded the first valid recommendation, even if a later assessment differs.
+            const answers = current.answers as DecidingAnswers
+            if (answers.beforeAssessment === undefined) answers.beforeAssessment = answers.call
             plan.guide.assessment = result.assessment
             current.step = 'answer'
           } else current.step = `check:${plan.guide.questions.push(result.question) - 1}`
