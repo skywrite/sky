@@ -13,6 +13,17 @@ import {
 
 // Opus 5.5 joined the catalog on 2026-09-22; an unlisted model advertises
 // only its preset's own level, which made `--ai-effort low` fail on it.
+test('effort levels and defaults for Opus 5.6 and Sonnet 5.6', () => {
+  const models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-sonnet-5-6-20261215']
+  const profiles = models.map((model) => ({ provider: 'anthropic', model }))
+  assert({
+    given: 'both 5.6 models and a dated snapshot, with no preset effort',
+    should: 'advertise every level and default to medium, where Sonnet 5.5 defaulted to high',
+    actual: [profiles.map(effortLevels), profiles.map(modelDefaultEffort)],
+    expected: [models.map(() => EFFORTS), models.map(() => 'medium')],
+  })
+})
+
 test('effort levels for Opus 5.5', () => {
   const profile = {
     provider: 'anthropic',

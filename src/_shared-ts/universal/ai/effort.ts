@@ -57,7 +57,7 @@ export function modelDefaultEffort(profile: EffortProfile): Effort | null {
   if (profile.provider === 'openai' && /^gpt-6\.1-sol(?:$|-)/.test(profile.model)) return 'medium'
   // https://platform.claude.com/docs/en/build-with-claude/effort
   if (profile.provider === 'anthropic' && effortLevels(profile).length > 1)
-    return /^claude-(?:opus|haiku)-5-5(?:$|-\d{8}$)/.test(profile.model) ? 'medium' : 'high'
+    return /^claude-(?:(?:opus|haiku)-5-5|(?:opus|sonnet)-5-6)(?:$|-\d{8}$)/.test(profile.model) ? 'medium' : 'high'
   if (profile.provider === 'gemini' && /^gemini-4-(?:neon|carbon|hydrogen|argon)(?:$|-)/.test(profile.model))
     return 'high'
   if (isCerebrasInkling(profile)) return 'high'
@@ -94,7 +94,7 @@ export function effortLevels(profile: EffortProfile): readonly Effort[] {
   if (profile.provider === 'anthropic') {
     // https://platform.claude.com/docs/en/build-with-claude/effort
     if (
-      /^claude-(?:opus-(?:5(?:-5)?|4-[78])|sonnet-5(?:-5)?|fable-5(?:-[12])?|mythos-5(?:-1)?|haiku-5-5)(?:$|-\d{8}$)/.test(
+      /^claude-(?:opus-(?:5(?:-[56])?|4-[78])|sonnet-5(?:-[56])?|fable-5(?:-[12])?|mythos-5(?:-1)?|haiku-5-5)(?:$|-\d{8}$)/.test(
         profile.model,
       )
     )
