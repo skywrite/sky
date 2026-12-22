@@ -92,8 +92,8 @@ export async function loadMemories(memoryDir: string): Promise<StoredMemory[]> {
  * once at session start and never mid-session: the system prompt must stay
  * byte-identical across turns to keep its prompt-cache breakpoint.
  */
-export function renderPreferenceBlock(memories: MemoryEntry[]): string {
-  return renderKindBlock(memories, ['preference'])
+export function renderPreferenceBlock(memories: MemoryEntry[], admitted?: (entry: MemoryEntry) => void): string {
+  return renderKindBlock(memories, ['preference'], admitted)
 }
 
 /**
@@ -108,7 +108,11 @@ export function renderVocabularyBlock(memories: MemoryEntry[]): string {
 }
 
 /** One bullet per memory of the given kinds, freshest first up to the token cap. */
-function renderKindBlock(memories: MemoryEntry[], kinds: readonly MemoryKind[]): string {
+function renderKindBlock(
+  memories: MemoryEntry[],
+  kinds: readonly MemoryKind[],
+  admitted?: (entry: MemoryEntry) => void,
+): string {
   const lines: string[] = []
   let tokens = 0
   for (const m of memories) {
@@ -120,6 +124,7 @@ function renderKindBlock(memories: MemoryEntry[], kinds: readonly MemoryKind[]):
     if (tokens + cost > MEMORY_BLOCK.maxTokens) break
     tokens += cost
     lines.push(line)
+    admitted?.(m)
   }
   return lines.join('\n')
 }

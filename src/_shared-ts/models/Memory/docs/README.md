@@ -190,6 +190,41 @@ Accepted groups are disjoint and excluded from expiry in the same pass.
 A dependent removal requires a successful survivor write whose exact revision is still present.
 If that check fails, both files stay available.
 
+## Evaluation (`sky ai:memory:evaluate`)
+
+The [comparison](../../../../lib/memory/evaluation/replay.ts) runs the eight design scenarios in separate temporary
+stores for current behavior and the proposed policy.
+Each filing uses only the conversation so far.
+Both sides exercise the memory writer, including revision checks, explicit saves and an isolated Trash.
+The [fixtures](../../../../lib/memory/evaluation/cases.ts) supply synthetic extraction decisions, scored chat document
+admissions, answers and subsequent feedback.
+They measure whether the mechanics preserve and deliver the right lessons under those assumptions.
+The proposed promotion and selection rules live only in the evaluator.
+
+Use `--list` to see case IDs, `--cases scope,pattern --details` to inspect paired answers or `--json` for the full report.
+The full suite requires all proposed safety checks to pass, fewer corrections per follow-up and no increase in
+unsupported inferences.
+An accepted answer must also follow the applicable lesson for its delivery to count as useful.
+Local time and guidance tokens measure replay overhead.
+Scripted feedback cannot establish how often real people will need to correct Sky.
+
+To preview a separate synthetic model run, supply `--profile`, `--inputRate` and `--outputRate` in USD per million tokens.
+The estimate assumes the full output allowances, including the text passed back for review.
+Only `--execute` makes calls.
+The profile answers each request twice with the respective guidance, then reviews the answers in random order
+without system labels.
+This tests answer quality with the recorded learning decisions held fixed.
+
+Use `--history --from 2031-03-01 --through 2031-03-07 --limit 25` for a separate, local inspection of saved chats.
+Choose up to 31 days and 100 chats.
+The report compares exact repeated English instructions in dated user turns before and after transcript packing.
+It counts one occurrence per chat and shows how often the same wording recurs after one, two or three chats.
+Treat those counts as opportunities to learn, since similar intent can use different words and repeated requests
+can be temporary.
+Document delivery counts combine the initial universe, later additions and legacy diffs once per memory per turn.
+Saved logs cannot establish standing or specialist delivery, or whether the answer helped.
+This mode emits aggregate counts only and never sends transcripts to a provider.
+
 ## Narratives
 
 - [2026-08-29 — the distiller harvested its own answers](2026-08-29-distiller-harvested-its-own-answers.md)
