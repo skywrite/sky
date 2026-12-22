@@ -1,6 +1,6 @@
 ---
 created: 2026-09-08
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Notebook search
@@ -35,10 +35,14 @@ profiles open as files and search still works.
 A place opens at its ref, unless another record claims the same ref: the page cannot tell them apart, so both open in
 Explorer.
 
-`web/client/search/search.tsx` owns the persistent header and `/search` page.
-Below the 900px narrow layout the header stays hidden until the phone bar's search button calls `openSearch()`.
-Quick search then opens full screen. The header is shown before the field takes focus, inside the same tap,
-which is what lets a phone raise its keyboard.
+`web/client/search/search.tsx` owns the top-right desktop search trigger, its centered Spotlight dialog,
+and the `/search` page.
+Outside `/search`, desktop pages omit the search header bar and reclaim its vertical space; clicking the
+top-right trigger or pressing `⌘K`/`Ctrl+K` opens quick search as a centered Spotlight dialog over the page.
+`/search` renders the inline search field in flow above its results.
+Below the 900px narrow layout the corner trigger hides and search opens full screen from the phone bar's
+round search button via `openSearch()`.
+The header is shown before the field takes focus, inside the same tap, which is what lets a phone raise its keyboard.
 The query, filter, ordering, and page offset live in the URL so Back and
 reload restore the search. Requests cancel on query changes; results for
 an old query never remain selectable while a new one loads.

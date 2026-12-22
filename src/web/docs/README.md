@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # The web app's shell and client
@@ -86,7 +86,7 @@ Clock place labels and timezone metadata follow the [clock design](../../service
 The scheduling page and its mobile layout follow the
 [meeting composer design](../../service/handler/meetings/docs/README.md).
 The shared link picker follows the [record-link design](../../service/handler/links/docs/README.md).
-The persistent search header and its preview column follow the
+The desktop search trigger, Spotlight dialog, and preview column follow the
 [notebook search contract](../../service/handler/search/docs/README.md).
 Tracking's check-ins, history, capture review, and file mutations follow the
 [tracking workflow](../../lib/tracking/docs/README.md).

@@ -395,7 +395,8 @@ export function SearchWorkspace({
   const phone = useMediaQuery('(max-width: 650px)')
   // The narrow layout opens quick search as a full screen of its own, from the bar.
   const sheet = useMediaQuery('(max-width: 900px)')
-  const trap = useFocusTrap(!!sheet && opened)
+  const spotlight = opened && !full && !sheet
+  const trap = useFocusTrap(opened && (!full || !!sheet))
   const anchorRef = useMergedRef(anchor, trap)
   const offset = initial.offset
   const request = useSearch(query, kind, sort, 0, false, opened)
@@ -456,9 +457,10 @@ export function SearchWorkspace({
   useEffect(() => {
     const shortcut = (event: globalThis.KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (document.querySelector('[role="dialog"]')) return
+        if (document.querySelector('[role="dialog"]:not(.sky-search-anchor)')) return
         event.preventDefault()
-        reveal()
+        if (opened && !full && !sheet) close(true)
+        else reveal()
       }
       if (event.key === 'Escape' && !event.defaultPrevented && opened) {
         if (document.querySelector('.mantine-Menu-dropdown')) return
@@ -469,7 +471,7 @@ export function SearchWorkspace({
     }
     window.addEventListener('keydown', shortcut, true)
     return () => window.removeEventListener('keydown', shortcut, true)
-  }, [opened, route])
+  }, [opened, full, sheet, route, reveal])
   useEffect(() => {
     if (!opened) return
     const dismiss = (event: PointerEvent) => {
@@ -547,11 +549,31 @@ export function SearchWorkspace({
   const empty = emptyFor(query, kind)
 
   return (
-    <div className="sky-workspace" data-search-open={opened || undefined}>
+    <div className="sky-workspace" data-search-open={opened || undefined} data-search-full={full || undefined}>
+      {!full && (
+        <div className="sky-search-corner">
+          <button
+            type="button"
+            className="sky-search-trigger"
+            aria-label="Search anything"
+            aria-keyshortcuts="Meta+K Control+K"
+            aria-haspopup="dialog"
+            aria-expanded={opened}
+            title="Search anything (⌘K)"
+            onClick={reveal}
+          >
+            <Glyph name="search" />
+            <kbd>⌘ K</kbd>
+          </button>
+        </div>
+      )}
       <header className="sky-global-header">
         <div
           className="sky-search-anchor"
           ref={anchorRef}
+          role={spotlight ? 'dialog' : undefined}
+          aria-modal={spotlight || undefined}
+          aria-label={spotlight ? 'Search' : undefined}
           onBlur={(event) => {
             if (
               event.relatedTarget &&
@@ -682,7 +704,7 @@ export function SearchWorkspace({
         </div>
       </header>
       {notice}
-      <div className="sky-workspace-page" inert={(opened && sheet) || undefined}>
+      <div className="sky-workspace-page" inert={(opened && (sheet || !full)) || undefined}>
         {full ? (
           <main className="sky-search-page">
             <div className="sky-search-heading">

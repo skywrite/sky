@@ -41,14 +41,33 @@ test(
           element.setAttribute('data-search-preserved', 'yes')
         })
         const railBox = await page.locator('.sky-day .sky-rail').boundingBox()
-        const headerBox = await page.locator('.sky-global-header').boundingBox()
+        const trigger = page.locator('.sky-search-trigger')
+        const triggerBox = await trigger.boundingBox()
+        const input = page.getByRole('combobox', { name: 'Search anything' })
         assert({
-          given: 'a page with its details rail open',
-          should: 'place the global search bar above both columns',
-          actual: !!railBox && !!headerBox && railBox.y >= headerBox.y + headerBox.height - 1,
+          given: 'a desktop page with its details rail open',
+          should: 'let the page rise to the top with a compact search trigger in the top-right corner',
+          actual: [
+            !!railBox && railBox.y < 16,
+            !!railBox && !!triggerBox && triggerBox.x >= railBox.x && triggerBox.y < 40,
+            await input.isVisible(),
+          ],
+          expected: [true, true, false],
+        })
+        await trigger.click()
+        const dialog = page.getByRole('dialog', { name: 'Search' })
+        await dialog.waitFor()
+        const mainBox = await page.locator('.sky-day .sky-split-main').boundingBox()
+        const dialogBox = await dialog.boundingBox()
+        assert({
+          given: 'Spotlight opened with the details rail open',
+          should: 'center Spotlight over the main column rather than offsetting it into the rail',
+          actual:
+            !!mainBox &&
+            !!dialogBox &&
+            Math.abs(dialogBox.x + dialogBox.width / 2 - (mainBox.x + mainBox.width / 2)) <= 2,
           expected: true,
         })
-        const input = page.getByRole('combobox', { name: 'Search anything' })
         await input.fill('Atlas')
         await page.locator('.sky-search-popover [role="option"]').first().waitFor()
         await maybeScreenshot(page, 'quick-with-rail.png', {
@@ -70,9 +89,33 @@ test(
         await input.press('Escape')
         assert({
           given: 'quick search dismissed',
-          should: 'retain the original mounted details rail',
-          actual: await page.locator('.sky-day .sky-rail').getAttribute('data-search-preserved'),
-          expected: 'yes',
+          should: 'retain the original mounted details rail and hide the spotlight dialog',
+          actual: [
+            await page.locator('.sky-day .sky-rail').getAttribute('data-search-preserved'),
+            await input.isVisible(),
+          ],
+          expected: ['yes', false],
+        })
+        // On a tighter desktop viewport the rail folds automatically; header actions stay clear of the corner pill.
+        await page.setViewportSize({ width: 1140, height: 900 })
+        await page.getByRole('button', { name: 'Show details', exact: true }).waitFor()
+        const foldedTabsBox = await page.locator('.sky-day .sky-tabs').boundingBox()
+        const laptopTriggerBox = await trigger.boundingBox()
+        assert({
+          given: 'a 1140px desktop window with the details rail folded',
+          should: 'keep header controls clear of the top-right search pill',
+          actual: !!foldedTabsBox && !!laptopTriggerBox && foldedTabsBox.x + foldedTabsBox.width <= laptopTriggerBox.x,
+          expected: true,
+        })
+        await page.setViewportSize({ width: 1500, height: 1000 })
+        await page.keyboard.press(modShortcut('k'))
+        await page.getByRole('dialog', { name: 'Search' }).waitFor()
+        await page.keyboard.press(modShortcut('k'))
+        assert({
+          given: 'Cmd/Ctrl+K pressed again while Spotlight is open',
+          should: 'toggle Spotlight closed',
+          actual: await input.isVisible(),
+          expected: false,
         })
         await page.keyboard.press(modShortcut('k'))
         await input.fill('Atlas brief')
@@ -81,10 +124,17 @@ test(
         // A note opens in the explorer; a place or a person would open its own page instead.
         await page.waitForURL(`${origin}/explorer/${NOTE}`)
         await page.locator('.sky-doc-body').waitFor()
+        await page.keyboard.press(modShortcut('k'))
         await input.fill('Atlas')
         await page.locator('.sky-search-popover [role="option"]').first().waitFor()
         await page.getByRole('button', { name: /^View all \d+ results$/ }).click()
         await page.waitForURL('**/search?*')
+        assert({
+          given: 'the full search results page on desktop',
+          should: 'show the inline search input, hide the corner trigger, and set a specific tab title',
+          actual: [await input.isVisible(), await trigger.isVisible(), await page.title()],
+          expected: [true, false, 'sky · Search · Atlas'],
+        })
         await page
           .locator('.sky-search-list .sky-search-row')
           .filter({ has: page.locator('.sky-search-row-title', { hasText: /^Jane Doe$/ }) })

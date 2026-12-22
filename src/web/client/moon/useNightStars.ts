@@ -12,7 +12,7 @@ export interface NightStars {
 
 const NONE: NightStars = { header: [], page: [], moon: null }
 /** What a star keeps off: the header's controls, a notice, and each block of words as far as its longest line. */
-const CONTROLS = '.sky-search-field, .sky-head .sky-title, .sky-head .sky-tabs'
+const CONTROLS = '.sky-search-trigger, .sky-search-field, .sky-head .sky-title, .sky-head .sky-tabs'
 const NOTICE = '.sky-summary-stale'
 const WORDS = '.sky-summary-kicker, h1, .sky-summary-story, .sky-summary-sources, .sky-moon-mark-words'
 
