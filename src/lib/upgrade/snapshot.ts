@@ -22,6 +22,8 @@ export interface Snapshot {
   after: string | null
   deps: Dependency[]
   runtime?: BunChange
+  /** Present only for a notebook mounted separately from the guest's checkout. */
+  holdingInode?: number
 }
 
 export function snapshotDir(install: Installation, id: string) {
@@ -32,6 +34,34 @@ export function snapshotDir(install: Installation, id: string) {
 export const latestFile = (install: Installation) => path.join(install.state, 'latest.json')
 export const latest = async (install: Installation) =>
   (await readJson<{ id: string | null }>(latestFile(install)))?.id ?? null
+
+/** The journal and verified copies stay on the machine. Rename and exclusive
+ * publication must happen on the notebook's own volume. Reserve a new private
+ * folder, test hard links before moving anything, and pin its identity for recovery. */
+async function holdingDirectory(install: Installation, id: string, inode?: number) {
+  const dir = path.join(install.notebook, '.sky-upgrade-' + id)
+  if (inode === undefined) await mkdir(dir, { mode: 0o700 })
+  const info = await lstat(dir)
+  if (
+    !info.isDirectory() ||
+    info.mode & 0o077 ||
+    (inode !== undefined && info.ino !== inode) ||
+    info.dev !== (await lstat(install.notebook)).dev
+  )
+    throw new Error('The notebook recovery folder changed. Restore the original private folder before continuing.')
+  if (inode === undefined) {
+    const test = path.join(dir, 'check.tmp')
+    const linked = path.join(dir, 'link.tmp')
+    await (await open(test, 'wx', 0o600)).close()
+    try {
+      await link(test, linked)
+      await unlink(linked)
+    } finally {
+      await unlink(test)
+    }
+  }
+  return { dir, inode: info.ino }
+}
 
 async function saveCopy(source: string, dest: string, hash: string) {
   await copyFile(source, dest, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
@@ -62,10 +92,9 @@ export async function snapshot(
   // remove it until the final preconditions pass and we publish it as a recovery point.
   const dir = path.join(verified.scratch, 'snapshot')
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  if (
-    (await lstat(dir)).dev !== (await lstat(code)).dev ||
-    (edits.length && (await lstat(dir)).dev !== (await lstat(notebook)).dev)
-  ) {
+  const device = (await lstat(dir)).dev
+  const mounted = edits.length > 0 && device !== (await lstat(notebook)).dev
+  if (device !== (await lstat(code)).dev || (mounted && !install.headless)) {
     throw new Error('Atomic recovery requires the checkout, upgrade state and affected notebook on the same volume.')
   }
   if (
@@ -104,10 +133,11 @@ export async function snapshot(
     deps,
     runtime: candidate.runtime,
   }
-  await writeJson(path.join(dir, 'snapshot.json'), { data, hash: digest(JSON.stringify(data)) })
   const destination = snapshotDir(install, id)
   await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
   await beforePublish?.()
+  if (mounted) data.holdingInode = (await holdingDirectory(install, id)).inode
+  await writeJson(path.join(dir, 'snapshot.json'), { data, hash: digest(JSON.stringify(data)) })
   await rename(dir, destination)
   return readSnapshot(install, id)
 }
@@ -129,7 +159,9 @@ export async function readSnapshot(install: Installation, id: string) {
 }
 
 async function fileState(install: Installation, record: Snapshot, i: number) {
-  const dir = snapshotDir(install, record.id)
+  const snapshot = snapshotDir(install, record.id)
+  const dir =
+    record.holdingInode === undefined ? snapshot : (await holdingDirectory(install, record.id, record.holdingInode)).dir
   const edit = record.edits[i]
   const source = await location(install.notebook, edit.from)
   const dest = await location(install.notebook, edit.to)
@@ -173,43 +205,39 @@ export async function preflightRestore(install: Installation, record: Snapshot, 
     throw new Error(`Preserve subsequent edits first. Rollback conflicts with ${conflicts.join(', ')}.`)
 }
 
-async function publish(saved: string, dest: string, mode: number, hash: string) {
-  await mkdir(path.dirname(dest), { recursive: true })
-  const temp = path.join(path.dirname(saved), randomUUID() + '.tmp')
-  await saveCopy(saved, temp, hash)
-  await chmod(temp, mode)
-  // Exclusive publication. A sync tool creating the destination wins and we stop.
-  try {
-    await link(temp, dest)
-  } finally {
-    await unlink(temp)
-  }
-}
-
 /** Files leave the live tree only by moving intact into the private recovery directory. */
 export async function changeFile(install: Installation, record: Snapshot, i: number, forward: boolean) {
   const dir = snapshotDir(install, record.id)
   const { edit, source, dest, original, retired, before, after, midway } = await fileState(install, record, i)
   if (forward ? after : before) return
-  if (!midway) {
-    if (forward ? !before : !after) throw new Error(`${edit.from} changed. Preserve the edit before continuing.`)
-    const held = forward ? original : retired
-    const current = forward ? source : dest
-    if ((await hashFile(held)) !== null) throw new Error('An unexpected recovery file is present.')
-    await rename(current, held)
-    if ((await hashFile(held)) !== (forward ? edit.before : edit.after)) {
-      // An editor won the last race. Return its bytes without replacing a new destination.
-      await link(held, current)
-      throw new Error(`${edit.from} was edited during migration. Its contents were preserved.`)
+  if (!midway && (forward ? !before : !after))
+    throw new Error(`${edit.from} changed. Preserve the edit before continuing.`)
+  const held = forward ? original : retired
+  const temp = path.join(path.dirname(held), randomUUID() + '.tmp')
+  // Prepare and verify on the destination volume before taking possession of
+  // the original. A full or read-only mount leaves the live file in place.
+  await saveCopy(path.join(dir, `${forward ? 'after' : 'before'}-${i}`), temp, forward ? edit.after : edit.before)
+  try {
+    await chmod(temp, edit.mode)
+    const file = await location(install.notebook, forward ? edit.to : edit.from)
+    await mkdir(path.dirname(file), { recursive: true })
+    if ((await lstat(path.dirname(file))).dev !== (await lstat(temp)).dev)
+      throw new Error(`Cannot publish ${edit.to} across a nested mount. Restore the notebook layout first.`)
+    if (!midway) {
+      const current = forward ? source : dest
+      if ((await hashFile(held)) !== null) throw new Error('An unexpected recovery file is present.')
+      await rename(current, held)
+      if ((await hashFile(held)) !== (forward ? edit.before : edit.after)) {
+        // An editor won the last race. Return its bytes without replacing a new destination.
+        await link(held, current)
+        throw new Error(`${edit.from} was edited during migration. Its contents were preserved.`)
+      }
     }
+    // Exclusive publication. A sync tool creating the destination wins and we stop.
+    await link(temp, file)
+  } finally {
+    await unlink(temp)
   }
-  const file = await location(install.notebook, forward ? edit.to : edit.from)
-  await publish(
-    path.join(dir, `${forward ? 'after' : 'before'}-${i}`),
-    file,
-    edit.mode,
-    forward ? edit.after : edit.before,
-  )
 }
 
 export async function retireManifest(install: Installation, record: Snapshot) {

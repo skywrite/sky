@@ -175,7 +175,10 @@ Rollback covers changes made by the updater, so retain your backup for that firs
   Local configuration changes need separate attention.
   Stop a service started outside `bin/sky-service` before switching.
 - Allow space for dependencies and recovery files. Migrations also need space for a notebook copy.
-  The checkout and Sky's private state must share a volume, as must notebook files being migrated.
+  The checkout and Sky's private state must share a volume.
+  Desktop migrations also require the notebook on that volume.
+  A headless guest can migrate a separately mounted notebook if the mount supports private directories,
+  atomic renames and hard links.
   Keep the checkout, notebook and state in separate directories.
   Symlinks and special files in visible notebook paths need review.
 - A phone can be offline through several updates.
@@ -205,6 +208,9 @@ After rollback, Sky skips that target until a newer build arrives or you approve
 
 Sky keeps plans and snapshots under `~/.sky/upgrades/`, outside the notebook and checkout.
 Protect that directory like the notebook itself.
+For a separately mounted guest notebook, an approved migration also holds the original files in a private
+`.sky-upgrade-<id>` folder at the notebook root.
+Preserve that folder for rollback. It can travel with the notebook when you back it up or sync it.
 Keep an independent backup as well.
 
 If the updater stops during a switch, an independent recovery process checks the journal and files on disk.

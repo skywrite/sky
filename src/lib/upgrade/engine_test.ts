@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { rmSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -22,7 +22,7 @@ import { rehearse, type UpgradePlan } from './plan.ts'
 import { parsedRecord } from './probe.ts'
 import { prepareRescue, rescueFile } from './safety.ts'
 import { clock, nextPoll, tick, schedulerTools, interaction, type SchedulerTools } from './schedule.ts'
-import { snapshot, snapshotDir } from './snapshot.ts'
+import { latest, snapshot, snapshotDir } from './snapshot.ts'
 import { checkpoint, installation, recordCheckpoint, setPolicy } from './state.ts'
 import { history, report, status, updateProblem } from './status.ts'
 import { applySnapshot, journal, reconcile } from './transaction.ts'
@@ -750,6 +750,66 @@ test('Explicit execution binds the reviewed plan, build and notebook together', 
     })
   })
 })
+
+test(
+  'Headless updates hold originals on the mounted notebook volume',
+  {
+    timeout: 30000,
+    skip: process.platform !== 'linux',
+  },
+  async (t) => {
+    const book = await mkdtemp('/dev/shm/sky-upgrade-').catch(() => null)
+    if (!book) return t.skip('Requires a writable second filesystem.')
+    try {
+      await fixture(async (input) => {
+        const { base, install: local } = input
+        const { tools, target } = await setup(input)
+        if ((await lstat(local.code)).dev === (await lstat(book)).dev) return t.skip('Requires a second filesystem.')
+        const install = installation(local.code, book, local.home, true)
+        await cp(local.notebook, book, { recursive: true })
+        await recordCheckpoint(install, base)
+        await setPolicy(install, { mode: 'autonomous', migrate: true })
+        await tick(install, { ...schedulerTools, ...tools })
+        const id = await latest(install)
+        if (!id) throw new Error('Expected a verified snapshot')
+        const holding = path.join(book, '.sky-upgrade-' + id)
+        const kept = holding + '-preserved'
+        await rename(holding, kept)
+        await symlink(kept, holding)
+        const refused = await problem(manualRollback(install, true))
+        assert({
+          given: 'an approved folder move across devices, then a link in place of the private recovery folder',
+          should: 'keep the original intact, ignore it in inventory, and refuse to restore via a link',
+          actual: [
+            await checkpoint(install),
+            await contents(book, newName),
+            await contents(kept, 'held-0'),
+            (await scan(book)).length,
+            refused.includes('recovery folder'),
+          ],
+          expected: [target, body, body, 2, true],
+        })
+        await rename(holding, holding + '-link')
+        await rename(kept, holding)
+        await manualRollback(install, true)
+        assert({
+          given: 'the original recovery folder is back',
+          should: 'restore the previous code, checkpoint and record while retaining the migrated copy',
+          actual: [
+            await gitText(install.code, 'rev-parse', 'HEAD'),
+            await checkpoint(install),
+            await contents(book, oldName),
+            await contents(holding, 'retired-0'),
+            paused(install.root),
+          ],
+          expected: [base, base, body, body, false],
+        })
+      })
+    } finally {
+      await rm(book, { recursive: true, force: true })
+    }
+  },
+)
 
 test('Failed candidate startup automatically returns to the working version', { timeout: 30000 }, async () => {
   await fixture(async (input) => {

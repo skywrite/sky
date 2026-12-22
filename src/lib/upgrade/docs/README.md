@@ -133,6 +133,12 @@ The recovery snapshot contains verified before and after copies, prior revisions
 A write-ahead journal names the operation being attempted.
 A notebook file moves intact into the recovery directory before its replacement is published exclusively.
 An absent destination is only an interrupted operation if the held original proves ownership.
+On a headless guest with a separate notebook mount, the original and the staged replacement need to share the
+notebook's filesystem for rename and hard link operations.
+Only an approved migration with edits creates a private `.sky-upgrade-<id>` folder on that mount.
+Sky checks hard link support before moving files and records the folder's inode in the machine-local snapshot.
+Recovery checks the folder again and refuses a substituted directory or symlink.
+The journal, verified copies, credentials and checkout stay off the notebook mount.
 Local edits, a mismatched Git tree or replaced dependencies require manual resolution.
 The Git tree and branch ref can switch separately, so recovery compares each against both authorized states.
 
