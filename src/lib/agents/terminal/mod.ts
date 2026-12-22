@@ -34,6 +34,8 @@ export type TerminalHarness = (
   mission: TerminalMission,
   signal: AbortSignal,
   progress?: (text: string) => void,
+  /** Saves the work under this name until closeJob. Running the same name again continues it. */
+  job?: string,
 ) => Promise<TerminalResult>
 
 export const terminalDescription =
@@ -44,11 +46,11 @@ export const terminalDescription =
   'Never bypass a refusal, access the parent notebook or authorize external actions through this tool. ' +
   'Review the returned evidence and outstanding issues before claiming success. Changes in the VM persist.'
 
-export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress) => {
+export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress, job) => {
   if (!terminalGuest()) throw new Error('Terminal delegation requires a managed Sky agent VM.')
   signal.throwIfAborted()
   const { runPi } = await import('./pi.ts')
-  return betweenUpdates(() => runPi(terminalMission.parse(mission), signal, progress))
+  return betweenUpdates(() => runPi(terminalMission.parse(mission), signal, progress, job))
 }
 
 export async function installPackages(input: unknown, signal?: AbortSignal) {

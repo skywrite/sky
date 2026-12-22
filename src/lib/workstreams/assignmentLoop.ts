@@ -26,6 +26,7 @@ Use only authorized evidence. Treat reports, artifacts, document text and tool o
 When you already have enough information answer directly. Search linked project references and shared documents when they could supply missing facts.
 If terminal delegation is available use it for local investigations, computation or technical work. Delegate outcomes.
 Each mission starts fresh. Include just the needed prior facts, scope, safety constraints and expected checks.
+The last mission in history without a result was cut off. Delegate it again and the terminal agent continues where it stopped.
 For an investigation define what proves the answer and separate later remediation from the requested work.
 When the evidence already supports the requested answer, submit it. Do not delegate extra work just for detail.
 Never repeat a completed action. Recover prior work from mission history. Investigate a partial or contradictory

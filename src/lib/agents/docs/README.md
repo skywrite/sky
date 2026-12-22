@@ -344,7 +344,7 @@ The agent's own web chat and `sky ai:chat` can also delegate directly and show t
 
 Sky owns the brief and evaluates the result.
 `delegate_to_terminal_agent` gives Pi the objective, context, constraints and expected outcome.
-Pi runs its own model and tool loop from the guest home in a fresh in-memory session.
+Pi runs its own model and tool loop from the guest home in a fresh session.
 The agent’s **Reasoning** preset must select a model Pi recognizes from Anthropic, OpenAI or Gemini.
 Pi uses the same provider transport as Sky, including the shared connection and its limits when enabled.
 The adapter sends the full conversation inline on each Anthropic request.
@@ -374,8 +374,17 @@ Plain prose is partial. A restriction stops further terminal delegation.
 Each additional mission should settle a specific gap that could change the answer.
 The project saves a pending mission before starting Pi and its result before asking Sky to continue.
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
-If the guest stopped without a result, inspect the VM for partial changes before selecting **Retry**.
+If the guest stopped without a result, select **Retry** to continue the mission.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
+
+Pi saves an assignment's session as it works, in `~/.sky/terminal/` on the VM's own disk.
+Transcripts hold command output, so they stay out of the folders shared with the host.
+**Retry** reopens the session with a warning that the disk may differ from the record.
+A power cut can lose a file that the record shows as written, so earlier steps are never proof of completion.
+Each command is synced to disk before it runs. Without that, a power cut loses the whole session.
+A session that gets no answer three times in a row is left behind and the mission starts over.
+Sky deletes the session once the result is recorded, and clears any that nobody retried for 30 days.
+Missions started from chat have no **Retry** to return to, so their sessions stay in memory.
 
 A separate call to the agent’s **Reasoning** model checks the exact draft against the brief, owner feedback
 and cited evidence.

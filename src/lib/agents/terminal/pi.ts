@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { closeSync, fsyncSync, openSync } from 'node:fs'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,6 +17,7 @@ import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, roleProfile } from '#shared/ai/models.ts'
 import { installDescription } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
+import { openJob } from './jobs.ts'
 import { installPackages, terminalGuest, type TerminalHarness, type TerminalMission } from './mod.ts'
 import { incomplete, observedOutcome, reporting, terminalResult, type TerminalResult } from './outcome.ts'
 
@@ -31,13 +33,22 @@ const instructions = [
   reporting,
 ].join(' ')
 
+// After a power cut the record can show a file as written while the disk holds an empty one.
+const interrupted = [
+  'Your earlier run of this job was cut off. Anything recorded from it is above. The disk may differ:',
+  'the last steps may be missing from the record, and files written just before the cut-off may be empty or gone.',
+  'A command without a result may have finished, stopped partway or still be running.',
+  'Look for leftover processes and re-check earlier changes before relying on them. Do not redo work that is in place.',
+  'Then finish this mission:',
+].join(' ')
+
 type Connection = {
   provider: 'anthropic' | 'openai' | 'gemini'
   model: string
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
-export const runPi: TerminalHarness = async (mission, signal, progress) => {
+export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
   const { provider, model } = getProfile(roleProfile('reasoning'))
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini')
     throw new Error('Choose an Anthropic, OpenAI or Gemini Reasoning preset in the agent’s settings for Pi.')
@@ -46,7 +57,8 @@ export const runPi: TerminalHarness = async (mission, signal, progress) => {
     PROVIDER_KEYS[provider].secret,
     'Connect the agent’s Reasoning model or enable shared model access.',
   )
-  return piSession({ provider, model, network }, homedir(), mission, signal, progress)
+  const folder = job && (await openJob(job))
+  return piSession({ provider, model, network }, homedir(), mission, signal, progress, undefined, folder)
 }
 
 // Only the selected provider's inference endpoint can receive a signed request. The SDK
@@ -82,7 +94,20 @@ function inference({ provider, model, network }: Connection): typeof fetch {
   }) as typeof fetch
 }
 
-/** One isolated Pi session per delegation. Subsequent assignments see files, never another brief or transcript. */
+/** Continue the conversation saved in this folder. If the provider will not accept it, every Retry would fail the
+ * same way, so three requests in a row without an answer start a new conversation beside it. */
+function reopen(cwd: string, folder: string): SessionManager {
+  const last = SessionManager.continueRecent(cwd, folder)
+  const { messages } = last.buildSessionContext()
+  const answered = messages.findLastIndex(
+    (m) => m.role === 'assistant' && m.stopReason !== 'error' && m.stopReason !== 'aborted',
+  )
+  const unanswered = messages.slice(answered + 1).filter((m) => m.role === 'user').length
+  return unanswered < 3 ? last : SessionManager.create(cwd, folder)
+}
+
+/** One isolated Pi session per job. Subsequent assignments see files, never another brief or transcript.
+ * With a folder the session is saved as it goes, and the next run of the same job continues it. */
 export async function piSession(
   connection: Connection,
   cwd: string,
@@ -90,6 +115,7 @@ export async function piSession(
   signal: AbortSignal,
   progress?: (text: string) => void,
   onUsage?: (stats: { tokens: { total: number }; cost: number }) => void,
+  folder?: string,
 ): Promise<TerminalResult> {
   signal.throwIfAborted()
   const agentDir = await mkdtemp(join(tmpdir(), 'sky-terminal-'))
@@ -158,6 +184,7 @@ export async function piSession(
       },
     }
     const customTools = terminalGuest() ? [end, install] : [end]
+    const continuing = !!folder && (await readdir(folder)).length > 0
     const { session } = await createAgentSession({
       cwd,
       agentDir,
@@ -165,7 +192,7 @@ export async function piSession(
       modelRuntime: runtime,
       settingsManager,
       resourceLoader,
-      sessionManager: SessionManager.inMemory(cwd),
+      sessionManager: folder ? reopen(cwd, folder) : SessionManager.inMemory(cwd),
       tools: ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls', ...customTools.map((t) => t.name)],
       customTools,
     })
@@ -179,6 +206,12 @@ export async function piSession(
       let observed = false
       let lastFailed = false
       session.subscribe((event) => {
+        // Pi has written the call but not synced it. Put it on disk before it runs, in case the VM itself goes down.
+        if (event.type === 'tool_execution_start' && session.sessionFile) {
+          const file = openSync(session.sessionFile, 'r+')
+          fsyncSync(file)
+          closeSync(file)
+        }
         if (event.type === 'tool_execution_end' && event.toolName !== end.name) {
           lastFailed = event.isError
           observed ||= !lastFailed
@@ -186,7 +219,8 @@ export async function piSession(
         if (event.type === 'tool_execution_start' && event.toolName !== end.name)
           progress?.('Pi · ' + ++count + ' · ' + event.toolName)
       })
-      await session.prompt(JSON.stringify(mission), { expandPromptTemplates: false })
+      const brief = JSON.stringify(mission)
+      await session.prompt(continuing ? interrupted + '\n\n' + brief : brief, { expandPromptTemplates: false })
       signal.throwIfAborted()
       const last = session.messages.at(-1)
       const request = session.messages.at(-2)

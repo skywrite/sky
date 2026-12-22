@@ -73,7 +73,7 @@ export function guestAssignments(projects: Projects) {
     } else if (work.sky.error) {
       status = 'failed'
       summary = work.sky.error.includes('Terminal work stopped')
-        ? 'Terminal work stopped. Check the project history, Reasoning model access and any partial changes in the VM before retrying.'
+        ? 'Terminal work stopped. Check the project history and Reasoning model access, then retry to continue where it left off.'
         : work.sky.error.includes('effort limit')
           ? 'The project reached its effort limit. Review its limits in Projects.'
           : 'Drafting failed. Check the agent’s Reasoning model connection and project history, then retry.'

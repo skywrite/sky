@@ -658,9 +658,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         guest &&
         grant.actionPolicies[draftActivity] &&
         (!preferred || workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
-          ? assignmentTerminal(store, workstream, grant.revision, async (mission, active) => {
+          ? assignmentTerminal(store, workstream, grant.revision, async (mission, active, progress, job) => {
               await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
-              const report = await delegateToTerminalAgent(mission, active)
+              const report = await delegateToTerminalAgent(mission, active, progress, job)
               await store.putRun({ ...run, phase: 'terminal_review', summary: 'Checking the terminal agent’s report.' })
               return report
             })

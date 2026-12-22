@@ -1,10 +1,11 @@
 import { spyOn } from 'bun:test'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as activity from '#lib/agents/software/activity.ts'
+import * as jobs from '#lib/agents/terminal/jobs.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as models from '#shared/ai/models.ts'
@@ -205,6 +206,45 @@ test('An interrupted assignment waits for a deliberate retry and honors changed 
       ],
       expected: [true, true, true, report, 2],
     })
+  })
+})
+
+test('Only a retry of the interrupted mission continues its saved work', async () => {
+  await fixture(async (store, work, grant) => {
+    const started: string[] = []
+    const cleared: unknown[] = []
+    const close = spyOn(jobs, 'closeJob').mockImplementation(async (job) => {
+      const journal = JSON.parse(await readFile(join(store.stateDir, work.id + '.terminal.json'), 'utf8'))
+      cleared.push([job, journal.missions.at(-1).result.report])
+    })
+    try {
+      const signal = new AbortController().signal
+      const start = (attempt: WorkstreamRecord, request: { objective: string }) =>
+        assignmentTerminal(store, attempt, grant, async (_mission, _signal, _progress, job) => {
+          started.push(job!)
+          if (started.length === 1) throw new Error('Interrupted')
+          return done
+        })
+          .delegate(request, signal)
+          .catch(() => undefined)
+      const retried = { ...work, assignment: { ...work.assignment!, retries: 1 } }
+      const entry = { id: 'revision', actor: 'human' as const, kind: 'revise', at: now, summary: 'Use the new reader.' }
+      const revised = { ...work, history: [...work.history, entry] }
+      await start(work, mission)
+      await start(work, mission)
+      await start(retried, { objective: 'Inspect the readers, starting with what is already done.' })
+      await start(retried, followUp)
+      await start(revised, mission)
+      const [first, second, next, other] = started
+      assert({
+        given: 'an interruption, a reworded retry, a further mission and a revised brief',
+        should: 'reuse the saved work for the retry alone and clear each job once its result is recorded',
+        actual: [started.length, second === first, new Set([first, next, other]).size, cleared],
+        expected: [4, true, 3, [second, next, other].map((job) => [job, report])],
+      })
+    } finally {
+      close.mockRestore()
+    }
   })
 })
 

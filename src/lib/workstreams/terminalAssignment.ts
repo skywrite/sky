@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import { closeJob } from '#lib/agents/terminal/jobs.ts'
 import {
   delegateToTerminalAgent,
   terminalMission,
@@ -29,7 +30,8 @@ const receipt = z.strictObject({
 })
 type Receipt = z.infer<typeof receipt>
 const legacy = z.strictObject({ key: z.string(), attempt, report: z.string().trim().min(1).max(24000).optional() })
-const stopped = 'Terminal work stopped before reporting. Inspect the VM for partial changes before selecting Retry.'
+const retry = 'Select Retry to continue it. The terminal agent checks for partial changes first.'
+const stopped = 'Terminal work stopped before reporting. ' + retry
 const normalize = (text: string) =>
   text
     .toLowerCase()
@@ -152,16 +154,18 @@ export function assignmentTerminal(
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
         if (last && !last.result) missions.pop() // the owner explicitly retried an interrupted attempt
+        const job = key + '-' + missions.length // the same place in the journal, so that retry continues its work
         const entry: Receipt['missions'][number] = { mission: terminalMission.parse(mission), attempt: retries }
         missions.push(entry)
         await save()
         active.throwIfAborted()
         watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
-        const result = terminalResult.parse(await run(entry.mission, active))
+        const result = terminalResult.parse(await run(entry.mission, active, undefined, job))
         active.throwIfAborted()
         await check()
         entry.result = result
         await save()
+        await closeJob(job).catch(() => {}) // openJob clears what is left
         return result
       } catch (error) {
         if (revoked.signal.aborted) throw revoked.signal.reason
@@ -171,9 +175,7 @@ export function assignmentTerminal(
           : error instanceof Error
             ? error.message
             : 'The terminal agent could not finish.'
-        throw new WorkstreamError(
-          'Terminal work stopped. ' + reason + ' Inspect the VM for partial changes before selecting Retry.',
-        )
+        throw new WorkstreamError('Terminal work stopped. ' + reason + ' ' + retry)
       } finally {
         clearInterval(watch)
         busy = false
