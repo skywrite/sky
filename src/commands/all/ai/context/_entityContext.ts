@@ -30,6 +30,7 @@ export interface PersonEntity {
   aliases: string[]
   title?: string
   org?: string
+  groups?: string[]
 }
 
 export interface TagVocabEntry {
@@ -63,7 +64,14 @@ export interface TagVocabulary {
   unlisted: number
 }
 
+export interface GroupEntity {
+  name: string
+  org?: string
+  memberCount: number
+}
+
 export interface EntityContext {
+  groups?: GroupEntity[]
   people: PersonEntity[]
   projects: string[]
   decisions: string[]
@@ -244,6 +252,37 @@ async function fetchPeopleWithScores(): Promise<Array<{ name: string }>> {
   }
 }
 
+const GROUP_LIMIT = 100
+
+/** Keep only names and counts in the standing prompt. Current rosters are read on demand. */
+export async function gatherGroupEntities(): Promise<GroupEntity[]> {
+  try {
+    const response = await fetch(`http://localhost:${PORT_SERVER}/graphql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: `{ groups(limit: ${GROUP_LIMIT + 1}) { name org memberCount } }` }),
+    })
+    if (response.ok) {
+      const { data } = (await response.json()) as { data?: { groups?: GroupEntity[] } }
+      return data?.groups ?? []
+    }
+  } catch {
+    // The directory, like interaction rankings, is optional when the service is unavailable.
+  }
+  return []
+}
+
+export function formatGroupsBlock(groups: GroupEntity[]): string {
+  const lines = groups
+    .slice(0, GROUP_LIMIT)
+    .map(
+      ({ name, org, memberCount }) =>
+        `- ${name}${org ? ` (${org})` : ''} — ${memberCount} ${memberCount === 1 ? 'member' : 'members'}`,
+    )
+  if (groups.length > GROUP_LIMIT) lines.push('More groups are available in the notebook.')
+  return lines.join('\n')
+}
+
 /**
  * Merge interaction-scored raw names into canonical people via PeopleStore.
  *
@@ -274,6 +313,7 @@ export function mergeScoredPeople(
         aliases: found.value.names.filter((n) => n !== canonical),
         title: found.value.title,
         org: found.value.org,
+        ...(found.value.groups.length ? { groups: found.value.groups } : {}),
       })
     } else {
       const key = normalizeName(name)
@@ -319,12 +359,13 @@ export async function gatherPeopleEntities(
  * @param config - Notebook config (needs DIR_PROJECTS, DIR_DECISIONS, DIR_GOALS)
  */
 export async function gatherEntityContext(config: Record<string, unknown>): Promise<EntityContext> {
-  const [projectStore, decisionStore, goalStore, vocabulary, people] = await Promise.all([
+  const [projectStore, decisionStore, goalStore, vocabulary, people, groups] = await Promise.all([
     ProjectStore.build(config.DIR_PROJECTS as string),
     DecisionStore.build(config.DIR_DECISIONS as string),
     GoalStore.build(config.DIR_GOALS as string),
     fetchTagVocabulary(),
     gatherPeopleEntities(config),
+    gatherGroupEntities(),
   ])
 
   // Projects — open project names
@@ -344,7 +385,7 @@ export async function gatherEntityContext(config: Record<string, unknown>): Prom
   // Goals — one line per active goal
   const goals = goalStore.activeGoalLines()
 
-  return { people, projects, decisions, goals, tags: buildTagVocabulary(vocabulary) }
+  return { people, groups, projects, decisions, goals, tags: buildTagVocabulary(vocabulary) }
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +394,8 @@ export async function gatherEntityContext(config: Record<string, unknown>): Prom
 
 /** Render a person as `Canonical (aka Alias1, Alias2)` — alias part omitted when none. */
 function formatPersonName(p: PersonEntity): string {
-  return p.aliases.length > 0 ? `${p.name} (aka ${p.aliases.join(', ')})` : p.name
+  const name = p.aliases.length > 0 ? `${p.name} (aka ${p.aliases.join(', ')})` : p.name
+  return p.groups?.length ? `${name} [groups: ${p.groups.join(', ')}]` : name
 }
 
 /**
@@ -366,6 +408,8 @@ export function formatEntityContext(ctx: EntityContext): string {
   if (ctx.people.length > 0) {
     sections.push(`### Active People (by recent interaction)\n${ctx.people.map(formatPersonName).join(', ')}`)
   }
+
+  if (ctx.groups?.length) sections.push(`### Known Groups (current counts)\n${formatGroupsBlock(ctx.groups)}`)
 
   if (ctx.projects.length > 0) {
     sections.push(`### Open Projects\n${ctx.projects.join(', ')}`)

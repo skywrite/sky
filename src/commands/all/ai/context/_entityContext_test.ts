@@ -22,6 +22,30 @@ async function buildStore(): Promise<PeopleStore> {
   return store
 }
 
+test('Chat and retrieval see the same group names without loading full rosters', async () => {
+  const store = await buildStore()
+  store.set('/people/Jane.md', '---\nname: Jane Example\ngroups: [Board, board, Leads]\n---\n')
+  const people = mergeScoredPeople([{ name: 'Jane Example' }], store)
+  const entities = formatEntityContext({
+    people,
+    groups: [{ name: 'Board', memberCount: 2 }],
+    projects: [],
+    decisions: [],
+    goals: [],
+    tags: NO_TAGS,
+  })
+  assert({
+    given: 'an active member and a group with a second, inactive member',
+    should: 'show the membership once and keep the independent count',
+    actual: [
+      formatPeopleBlock(people),
+      entities.includes('Board — 2 members'),
+      entities.includes('[groups: Board, Leads]'),
+    ],
+    expected: ['- Jane Example [groups: Board, Leads]', true, true],
+  })
+})
+
 test('mergeScoredPeople collapses aliases into canonical records, deduplicates unknowns, and respects limit', async () => {
   const store = await buildStore()
   const merged = mergeScoredPeople([{ name: 'Bob' }, { name: 'Bob Smith' }, { name: 'Jane Doe' }], store)

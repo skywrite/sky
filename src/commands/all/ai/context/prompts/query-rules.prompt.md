@@ -35,7 +35,7 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
 - Use the person's canonical name — aliases are resolved automatically
 - Multiple people, either involved: `involvesAny: ["<name>", "<name>"]` (OR). One block with one shared `limit` — when you want balanced per-person context, use separate aliased blocks instead
 - Multiple people, all involved: `involvesAll: ["<name>", "<name>"]` (AND) — the docs shared by specific people, e.g. `messages(where: { involvesAll: ["Alice Smith", "Bob Jones"] }, limit: 10)` for their conversation with each other
-- When the question or conversation centers on a specific person, ALSO fetch their profile document: `people(where: { nameContains: "<canonical-name>" }, limit: 3) { name title org markdown path }` — use the FULL canonical name from the Active People list, never a short alias (short fragments substring-match unrelated names)
+- When the question or conversation centers on a specific person, ALSO fetch their profile document: `people(where: { nameContains: "<canonical-name>" }, limit: 3) { name title org groups markdown path }` — use the FULL canonical name from the Active People list, never a short alias (short fragments substring-match unrelated names)
 
 **People by organization**
 - For "who used to work at Atlas" or "former employees", use
@@ -45,6 +45,18 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
   Each matches the whole name regardless of case. A profile that lists both counts once in `anyOrg`.
 - Skip activity filters for employment history. Profile dates record edits. Body text omits the YAML header.
   For a count alone, query one `people` root with `limit: 1`. The service reports the total before applying the limit.
+
+**Groups**
+- A person's `groups` list holds current memberships. Fetch a relevant group's own notes with
+  `groups(where: { name: "Leadership" }) { path markdown }`. Use the full group name from Known Groups when possible.
+- For a roster or coverage question, include `people(where: { group: "Leadership" }) { name groups path }` without a
+  recent filter or a small limit. Include people with no interactions. A group can exist solely on person files.
+- For records explicitly about the group, use `meetings(where: { aboutGroup: "Leadership" }) { path }`.
+  These have an exact `groups/Leadership` link. For any current member's activity, use
+  `messages(where: { involvesGroup: "Leadership", recent: "30d" }) { path }`. These filters work on roots with
+  `involvesAny`, including meetings and decisions. Use separate aliased blocks when both kinds matter.
+- An individual conversation does not establish that the group met. For gaps, compare the roster with dated evidence
+  for each member. Check for one-on-one attendance explicitly and disclose ambiguous names or incomplete coverage.
 
 **People in a place** → `people(where: { locatedIn: "<place>" })`
 - For "who do I know in X", "people in X", "who lives in X": a city, state, country or neighborhood by name (`"Burlington"`, `"Vermont"`, `"Japan"`, `"Old North End"`) or a `places/...` reference
@@ -69,7 +81,7 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
 - `tagsContainsAny: ["Tag/A", "Tag/B"]` — match ANY of the listed tags (OR)
 - `tagsContainsAll: ["Tag/A", "Tag/B"]` — match ALL of the listed tags (AND)
 - `tagsStartsWith: "<prefix>/"` — match a tag category prefix (include trailing `/`)
-- Works on every root field: meetings, messages, videos, journals, chats, days, people, orgs, projects, decisions, goals, ideas, streaks, places, documents
+- Works on these root fields: meetings, messages, videos, journals, chats, days, people, orgs, projects, decisions, goals, ideas, streaks, places, documents
 - `documents` filters on tags but has no `tags` field to select — selecting it fails validation; select `type markdown path` there, or query the specific root field when you want the tags back
 - **Prefer `tagsStartsWith` for broad topics** — use the top-level category prefix (2 segments max). Example: `tagsStartsWith: "Acme/Finance/"`, NOT `"Acme/Finance/Treasury/"`. Always cut the prefix at the second `/` to catch all subtags in that category.
 - **Pick tags from the Tag Vocabulary section below.** Each entry reads `Name (23 files, last 2026-07)`: the count sizes the seam — small (≲15 files) means `tagsContains` fetches it whole, large means keep `limit` tight — and `last` dates its era. Dormant tags query exactly like active ones; history questions usually resolve through them.
@@ -93,7 +105,7 @@ Use the correct filter for each entity type. Do NOT guess — only use filters t
   summaries, tags and link explanations. Keep the usual limit. Omit ordering for a person, tag, date or `relContains` filter alone.
 
 **Time** → `recent: "<period>"` (e.g., "7d", "30d", "90d", "1y")
-- Works on every document type, always inside `where: { ... }` — never as a top-level argument
+- For time-filterable roots, use it inside `where: { ... }` — never as a top-level argument
 - On event types (meetings, messages, journals, chats, days, videos, documents) `recent` matches the event date; on entity types (people, orgs, projects, decisions, goals, ideas, places) it matches last activity (updated, else created)
 - Entity types also accept `createdRecently` / `updatedRecently` when the question is explicitly about creation vs. edits
 - **Omit `recent` by default.** Results are newest-first and capped by `limit`, so a query without `recent` returns the same documents for active topics — and reaches older history when matches are sparse. Full-history search is cheap; never add `recent` "just in case".

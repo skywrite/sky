@@ -7,11 +7,14 @@ updated: 2026-12-19
 
 `src/commands/lib/chat/` holds what every chat host shares: the system
 prompt (`prompts/chat.prompt.md`, rendered once per session by
-`systemPrompt.ts` with the people list, standing memory, and the About me
+`systemPrompt.ts` with the people and group lists, standing memory, and the About me
 profile) and the notebook, file, and web tools. The engine, session, store,
 and context pipeline are documented in
 [the Chat model](../../../../_shared-ts/models/Chat/docs/README.md); the web
 host in [the chat handler](../../../../service/handler/chat/docs/README.md).
+
+The read-only `group_lookup` tool reads current membership from the service in pages.
+See [Groups](../../../../service/handler/people/docs/README.md) for membership and activity search semantics.
 
 Research inherits standing instructions and the current reading budget; its
 bounded tool results and model requests are described in

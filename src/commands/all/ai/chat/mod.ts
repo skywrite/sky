@@ -9,6 +9,7 @@ import { aiEffortFlag } from '#commands/lib/aiParams.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { READ_FILE_TOOL } from '#commands/lib/chat/fileTools.ts'
 import { createGmailTrashBatchTool, trashRowLabel } from '#commands/lib/chat/gmailTrashBatch.ts'
+import { createGroupLookupTool } from '#commands/lib/chat/groupLookup.ts'
 import { ImageReader } from '#commands/lib/chat/imageReader.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
 import { createMemoryTools } from '#commands/lib/chat/memoryTools.ts'
@@ -671,6 +672,7 @@ export default class AiChatTask extends Command {
             ...createTerminalTools((line) => output.log(colors.dim(line))),
             ...fileTools,
             ...createReadChatTool({ notebookDir: DIR_BASE }),
+            ...createGroupLookupTool(DIR_BASE),
             ...createPeopleByOrgTool({ notebookDir: DIR_BASE, contextTokens: hooks.researchContext?.contextTokens }),
             ...createMemoryTools({
               memoryDir: DIR_AI_MEMORY,

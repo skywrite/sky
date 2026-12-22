@@ -1,4 +1,9 @@
-import { formatPeopleBlock, gatherPeopleEntities } from '#commands/all/ai/context/_entityContext.ts'
+import {
+  formatGroupsBlock,
+  formatPeopleBlock,
+  gatherGroupEntities,
+  gatherPeopleEntities,
+} from '#commands/all/ai/context/_entityContext.ts'
 import { LEGAL_REVIEW_CHAT_INSTRUCTIONS } from '#lib/legalReview/chat.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { WRITING_VOICE_CHAT_INSTRUCTIONS } from '#lib/writingVoice/tools.ts'
@@ -47,8 +52,9 @@ export function notebookBlock(config: Record<string, unknown>): string {
 export async function renderChatSystemPrompt(
   input: ChatSystemPromptInput,
 ): Promise<{ prompt: string; peopleCount: number }> {
-  const [people, memories, template, profile, google] = await Promise.all([
+  const [people, groups, memories, template, profile, google] = await Promise.all([
     gatherPeopleEntities(input.config),
+    gatherGroupEntities(),
     loadMemories(input.memoryDir),
     readPromptFile(PROMPT_FILE),
     profileContext(input.config),
@@ -58,7 +64,7 @@ export async function renderChatSystemPrompt(
   ])
   const { output } = renderPromptFile(template, 'chat.prompt.md', {
     context: input.clock,
-    entities: { block: formatPeopleBlock(people) },
+    entities: { block: formatPeopleBlock(people), groups: formatGroupsBlock(groups) },
     memory: { block: renderPreferenceBlock(memories) },
     google: { block: google },
   })

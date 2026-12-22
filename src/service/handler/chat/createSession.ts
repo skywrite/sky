@@ -17,6 +17,7 @@ import { ApprovalBlocked } from '#commands/lib/AIChatTool.ts'
 import { calendarDraftRefusal } from '#commands/lib/chat/calendarScheduling.ts'
 import { FileGrants } from '#commands/lib/chat/fileGrants.ts'
 import { createGmailTrashBatchTool } from '#commands/lib/chat/gmailTrashBatch.ts'
+import { createGroupLookupTool } from '#commands/lib/chat/groupLookup.ts'
 import { ImageReader } from '#commands/lib/chat/imageReader.ts'
 import { LIVE_CHAT_INSTRUCTIONS } from '#commands/lib/chat/liveChats.ts'
 import { createChatFileTools } from '#commands/lib/chat/localFileTools.ts'
@@ -654,6 +655,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
               imageReader,
             ),
             ...createReadChatTool({ notebookDir: config.DIR_BASE, liveChats }),
+            ...createGroupLookupTool(config.DIR_BASE),
             ...createPeopleByOrgTool({
               notebookDir: config.DIR_BASE,
               contextTokens: hooks.researchContext?.contextTokens,

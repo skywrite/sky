@@ -25,10 +25,10 @@ export interface ResearchSource {
 export const RESEARCH_SOURCES: readonly ResearchSource[] = [
   {
     id: 'people',
-    label: 'people, orgs, projects and places',
-    roots: ['people', 'orgs', 'projects', 'places'],
+    label: 'people, groups, orgs, projects and places',
+    roots: ['people', 'groups', 'orgs', 'projects', 'places'],
     focus:
-      'Who the people are and how the owner knows them: person files (start with person_lookup for a named person), their orgs, projects with their status and files, and places.',
+      'Who the people are and how the owner knows them: person files (start with person_lookup for a named person), their groups and full current rosters, orgs, projects with their status and files, and places.',
   },
   {
     id: 'meetings',

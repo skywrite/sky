@@ -17,7 +17,7 @@ test('the merge reads each report under its part and how its turn ended', () => 
     expected: [
       'Research question: Who is Jane Doe?',
       "Caller's purpose: Preparing for the Atlas review",
-      '<report part="people, orgs, projects and places" status="complete">\nJane Doe is the Atlas CFO (people/j/jane-doe.md).\n</report>',
+      '<report part="people, groups, orgs, projects and places" status="complete">\nJane Doe is the Atlas CFO (people/j/jane-doe.md).\n</report>',
       '<report part="meetings, videos and recaps" status="cut short">\nTwo kickoff meetings so far; more remain unread.\n</report>',
       '<report part="journals, days, tracking and streaks" status="stopped">\nThe agent returned no report.\n</report>',
       '<report part="messages" status="failed">\nThis part was not searched: its agent failed before it reported (Synthetic provider outage).\n</report>',

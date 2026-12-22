@@ -1,6 +1,6 @@
 ---
 created: 2026-09-11
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 # Research context limits
@@ -35,7 +35,7 @@ A zero budget disables research before any notebook reads or model calls.
 One agent took 20 to 47 seconds, so research runs one agent per part of the notebook at once, then one tool-less call
 merges their reports (`lib/fanOut.ts`).
 `notebook_query` is the only tool that searches, and it reads the notebook by GraphQL root field, so the parts split the
-roots (`lib/sources.ts`): people, orgs, projects and places; meetings, videos and recaps; messages; journals, days,
+roots (`lib/sources.ts`): people, groups, orgs, projects and places; meetings, videos and recaps; messages; journals, days,
 tracking and streaks; decisions, goals, ideas, notes, documents and saved chats.
 A test holds the split to the schema, so a new root has to join a part.
 A query on a root outside the agent's part is refused as a validation error, which the agent repairs.
