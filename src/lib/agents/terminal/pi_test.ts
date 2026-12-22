@@ -1,13 +1,18 @@
+import { spyOn } from 'bun:test'
 import { cpSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SettingsManager } from '@earendil-works/pi-coding-agent'
+import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import * as models from '#shared/ai/models.ts'
+import * as shared from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { forward } from '../inference/policy.ts'
 import { openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
 import { incomplete, observedOutcome } from './outcome.ts'
-import { piSession } from './pi.ts'
+import { piSession, runPi } from './pi.ts'
 
 test('The terminal tool is absent outside a provisioned VM, including direct execution', async () => {
   if (terminalGuest()) return
@@ -298,4 +303,84 @@ test('A record the provider keeps refusing is given up after three tries', async
       expected: [[true, true, true], false, true, result],
     })
   })
+})
+
+/** As many tries as in use, without the seconds in between. */
+function withoutWaiting() {
+  const settings = SettingsManager.inMemory.bind(SettingsManager)
+  return spyOn(SettingsManager, 'inMemory').mockImplementation((given) =>
+    settings({ ...given, retry: { ...given?.retry, baseDelayMs: 1 } }),
+  )
+}
+const unreachable = (): Response => {
+  throw new TypeError('ECONNREFUSED: Was there a typo in the url or port?')
+}
+const brokenOff = () => {
+  const usage = { input_tokens: 18, output_tokens: 1 }
+  const message = { id: 'msg_1', type: 'message', role: 'assistant', content: [], model, usage }
+  const start = 'event: message_start\ndata: ' + JSON.stringify({ type: 'message_start', message }) + '\n\n'
+  const body = new ReadableStream({
+    start(answer) {
+      answer.enqueue(new TextEncoder().encode(start))
+      setTimeout(() => answer.error(new TypeError('The socket connection was closed unexpectedly.')), 1)
+    },
+  })
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+test('Pi asks again after a lost connection, but not after a refusal', async () => {
+  const quick = withoutWaiting()
+  try {
+    await cutOff(async ({ crashed, expired }, resume) => {
+      const lost = [unreachable, brokenOff, unreachable, brokenOff, unreachable]
+      const back = await resume(crashed, [() => reply(true), ...lost, () => reply(false)])
+      const away = await resume(expired, [() => reply(true), ...lost, unreachable])
+      const refused = await resume(expired, [refuse])
+      assert({
+        given: 'five lost requests and then an answer, a connection that stays away, and a refused request',
+        should: 'finish the first job without repeating its command, and report the other two',
+        actual: [
+          [back.report, back.requests.length, back.requests.at(-1)!.split('cat sample.txt').length],
+          [String(away.report).includes('connection'), away.requests.length],
+          [String(refused.report).includes('connection'), refused.requests.length],
+        ],
+        expected: [
+          [result, 7, 3],
+          [true, 7],
+          [true, 1],
+        ],
+      })
+    })
+  } finally {
+    quick.mockRestore()
+  }
+})
+
+test('A job holds on to the shared connection while the owner’s Sky restarts', async () => {
+  const preset = spyOn(models, 'getProfile').mockReturnValue({ provider: 'anthropic', model })
+  let connected = true
+  const sharing = spyOn(shared, 'sharingModels').mockImplementation(() => connected)
+  const relay = spyOn(shared, 'modelTransport').mockReturnValue((async () => reply(false)) as unknown as typeof fetch)
+  const keys = spyOn(KeychainSecretsProvider.prototype, 'list').mockRejectedValue(new Error('Looked for a key.'))
+  const direct = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Called the provider directly.'))
+  try {
+    const job = runPi({ objective: 'Count the records.' }, AbortSignal.timeout(5000))
+    connected = false
+    const outcome = await job.then(
+      (report) => report.outcome,
+      (error: Error) => error.message,
+    )
+    assert({
+      given: 'a connection that is there when the job starts and gone at its first request',
+      should: 'use that connection and never go looking for a key',
+      actual: [outcome, keys.mock.calls.length, direct.mock.calls.length],
+      expected: ['partial', 0, 0],
+    })
+  } finally {
+    direct.mockRestore()
+    keys.mockRestore()
+    relay.mockRestore()
+    sharing.mockRestore()
+    preset.mockRestore()
+  }
 })

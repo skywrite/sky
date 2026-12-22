@@ -15,6 +15,7 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, roleProfile } from '#shared/ai/models.ts'
+import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
 import { installDescription } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
 import { openJob } from './jobs.ts'
@@ -52,11 +53,15 @@ export const runPi: TerminalHarness = async (mission, signal, progress, job) => 
   const { provider, model } = getProfile(roleProfile('reasoning'))
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini')
     throw new Error('Choose an Anthropic, OpenAI or Gemini Reasoning preset in the agent’s settings for Pi.')
-  const network = keychainAuthFetch(
-    new KeychainSecretsProvider(),
-    PROVIDER_KEYS[provider].secret,
-    'Connect the agent’s Reasoning model or enable shared model access.',
-  )
+  // The owner's Sky takes a shared connection down while it restarts. Hold on to it, so that Pi sees a lost connection
+  // and tries again. Looking for a key at that moment would end the job.
+  const network = sharingModels(provider)
+    ? modelTransport()
+    : keychainAuthFetch(
+        new KeychainSecretsProvider(),
+        PROVIDER_KEYS[provider].secret,
+        'Connect the agent’s Reasoning model or enable shared model access.',
+      )
   const folder = job && (await openJob(job))
   return piSession({ provider, model, network }, homedir(), mission, signal, progress, undefined, folder)
 }
@@ -142,7 +147,8 @@ export async function piSession(
           : selected
       return stream(inline, context, { ...options, fetch: transport, transport: 'sse' })
     }
-    const settingsManager = SettingsManager.inMemory({ retry: { enabled: false } })
+    // Pi waits 2, 4, 8, 16 and 32 seconds. That outlasts a restart of the owner's Sky or a Mac waking up.
+    const settingsManager = SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 5 } })
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir,

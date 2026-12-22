@@ -101,6 +101,8 @@ A small process running as the guest’s Sky user serves `~/.sky/inference.sock`
 This works with existing machines without adding a mount or opening a host port.
 The guest SDKs keep their native request formats, streaming, token counting and cache behavior.
 The provider key stays on the host. The relay has no interface to the owner’s notebook, tools or chat.
+The connection goes away while the owner’s Sky restarts.
+Pi repeats a lost request for up to a minute, which outlasts that.
 
 Treat the VM as an untrusted caller, even when its agent prompt says to stay within a role.
 The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, Cerebras, SubQ and Jev models,
