@@ -16,12 +16,13 @@ export function webAddress(value: string, settings: Preferences) {
   } catch {
     throw new AgentError('Only public HTTPS sites on their standard port are available.')
   }
-  if (
-    url.protocol !== 'https:' ||
-    !settings.browserSites.includes(url.hostname) ||
-    (url.href !== value && url.origin !== value)
-  )
-    throw new AgentError('Choose an exact HTTPS address on an allowed browser site.')
+  if (url.protocol !== 'https:' || (url.href !== value && url.origin !== value))
+    throw new AgentError('Use an exact HTTPS address, such as https://example.com/page.')
+  const site = url.hostname
+  if (!settings.browserSites.includes(site))
+    throw new AgentError(
+      `${site} isn’t on this agent’s list of allowed sites. To allow it, open the agent’s Profile, then Browser and sign-ins, and add ${site}.`,
+    )
   return url
 }
 export function webDecision(request: WebRequest, settings: Preferences) {

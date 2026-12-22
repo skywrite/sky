@@ -286,6 +286,28 @@ test('Browser actions need a named site and distinct allowed form destination', 
     expected: [true, 'review', 'off', 'off', false, false],
   })
 })
+test('A blocked page names its site and where the owner can allow it', () => {
+  const settings = { ...defaults, browserSites: ['example.com'] }
+  const reason = (url: string) => {
+    try {
+      return webDecision({ op: 'browse', url }, settings)
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+  const blocked = reason('https://parks.example.org/list')
+  assert({
+    given: 'a page on a site the owner has not allowed, an inexact address and an allowed page',
+    should: 'name the site and the setting, ask for an exact address and open the allowed page',
+    actual: [
+      blocked.startsWith('parks.example.org isn’t on'),
+      blocked.includes('Profile, then Browser and sign-ins'),
+      reason('https://Example.com/list'),
+      reason('https://example.com/list'),
+    ],
+    expected: [true, true, 'Use an exact HTTPS address, such as https://example.com/page.', 'allow'],
+  })
+})
 test('AI review is off by default and findings cite observed activity', async () => {
   const f = await setup()
   try {
