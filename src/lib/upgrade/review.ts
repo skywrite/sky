@@ -1,7 +1,11 @@
+import * as path from 'node:path'
 import { z } from 'zod'
+import { readJson, writeJson } from '#lib/jobs/files.ts'
 import type { Range } from './discovery.ts'
+import { readerOptions, sourceDiff, sourceTree } from './evidence.ts'
 import { gitText } from './git.ts'
 import { profile, type NotebookFile } from './notebook.ts'
+import { digest } from './state.ts'
 
 const label = z.string().trim().min(1).max(500)
 const finding = z.object({
@@ -39,10 +43,13 @@ Report any relevant dependency, configuration, API, offline operation or service
 Do not assume anything about a release, deployment or migration script.
 Be concise. Write one short sentence per explanation and return empty arrays for anything inapplicable.`
 
-const inspect = `Read this portion of the diff. Removed lines start with - and added lines with +.
+const inspect = `Read this portion of the source review. Diff lines start with - for removal and + for addition.
 Explain what changed on disk, including old and new names. In readers, request the production TypeScript or
-JavaScript readers and writers needed to check changes to existing files. Use exact repo-relative paths without
-diff prefixes. Exclude tests and documentation. Include both paths if a reader moved. Return [] when none apply.
+JavaScript readers and writers needed to check changes to existing notebook files. Use exact repo-relative paths
+without diff prefixes. Resolve imports relative to src/package.json. Never infer filenames from test names.
+Request no files for test or timing manifests or when reading full file contents. Include both paths if a reader
+moved. Return [] when no existing notebook format is affected. Do not request general dependencies.
+When correcting paths select one exact option per missing path in order, or set complete false if uncertain.
 Use concerns for risks and open questions. Set complete true when this portion was fully examined.
 Other portions, requested files and the notebook inventory are reviewed separately in a later step.`
 
@@ -84,7 +91,57 @@ export const skyReview: Reviewer = async (stage, input, signal) => {
   }
 }
 
-const chunkSize = 56_000
+export class IncompleteReview extends Error {}
+export class MissingReviewKey extends Error {}
+
+async function reasoningProfile() {
+  const { getProfile, roleProfile } = await import('#shared/ai/models.ts')
+  return getProfile(roleProfile('reasoning'))
+}
+
+/** Check the same guest-local key index and environment that the provider
+ * uses. Local providers need no cloud account. Never read a key for a poll. */
+export async function missingReviewKey(profile?: Awaited<ReturnType<typeof reasoningProfile>>) {
+  const { provider } = profile ?? (await reasoningProfile())
+  const { PROVIDER_KEYS, PROVIDER_KEY_IDS } = await import('#shared/ai/llm/providerKeys.ts')
+  const id = PROVIDER_KEY_IDS.find((id) => id === provider)
+  if (!id) return null
+  const [{ hasKey }, { KeychainSecretsProvider }] = await Promise.all([
+    import('#shared/ai/keychainAuthFetch.ts'),
+    import('#lib/secrets/KeychainSecretsProvider.ts'),
+  ])
+  const { secret, label } = PROVIDER_KEYS[id]
+  if (await hasKey(new KeychainSecretsProvider(), secret)) return null
+  return `Sky needs access to ${label} to review this update. Connect ${label} in Settings → Connections on this installation.`
+}
+
+type Finding = z.infer<typeof finding>
+
+/** One resumable source review per installation. Never persist the prompt,
+ * local counts or a final decision here. Validate even cached reader names. */
+async function inspectionCache(file: string, range: Range, reviewer: unknown) {
+  const key = digest(JSON.stringify([range, reviewer, system, inspect]))
+  type Entry = { value: Finding; hash: string }
+  const saved = await readJson<{ key: string; entries: Record<string, Entry> }>(file).catch(() => null)
+  const entries =
+    saved?.key === key && saved.entries && !Array.isArray(saved.entries) && typeof saved.entries === 'object'
+      ? saved.entries
+      : {}
+  return {
+    get(input: string) {
+      const id = digest(input)
+      const entry = entries[id]
+      if (!entry || entry.hash !== digest(JSON.stringify([id, entry.value]))) return
+      const parsed = finding.safeParse(entry.value)
+      if (parsed.success && parsed.data.complete) return parsed.data
+    },
+    async save(input: string, value: Finding) {
+      const id = digest(input)
+      entries[id] = { value, hash: digest(JSON.stringify([id, value])) }
+      await writeJson(file, { key, entries })
+    },
+  }
+}
 
 /** Keep the file path with its code. Splitting at a fixed offset can leave the
  * next reviewer with an anonymous fragment of a different reader or writer. */
@@ -109,14 +166,33 @@ function chunks(text: string, limit: number) {
   return list
 }
 
-function sourcePaths(paths: string) {
-  return new Set(
-    paths
-      .split('\n')
-      .filter(
-        (file) => /^(?:src|packages|extensions)\/[\w/.-]+\.[cm]?[jt]sx?$/.test(file) && !file.endsWith('_test.ts'),
-      ),
+async function resolveReaders(result: Finding, paths: Set<string>, model: Reviewer, signal?: AbortSignal) {
+  const missing = [...new Set(result.readers.filter((name) => !paths.has(name)))]
+  if (!missing.length) return result
+  const choices = missing.map((name) => ({ name, options: readerOptions(name, paths) }))
+  const failure = new IncompleteReview(
+    `Cannot verify the requested source file ${missing[0]} in either Git tree. Check the reader path and run sky upgrade:plan again.`,
   )
+  if (choices.some(({ options }) => !options.length)) throw failure
+  signal?.throwIfAborted()
+  const correction = finding.parse(
+    await model(
+      'inspect',
+      [
+        'Correct the missing reader paths in this finding. Return only their replacements in readers, one per entry in order.',
+        'Options are real paths in the two pinned Git trees. If no option fits, set complete false.',
+        JSON.stringify({ result, choices }),
+      ].join('\n'),
+      signal,
+    ),
+  )
+  if (
+    !correction.complete ||
+    correction.readers.length !== choices.length ||
+    choices.some(({ options }, i) => !options.includes(correction.readers[i]))
+  )
+    throw failure
+  return { ...result, readers: [...result.readers.filter((name) => paths.has(name)), ...correction.readers] }
 }
 
 /** A matching edit at a storage call site prompts a second check when a reviewer
@@ -178,6 +254,7 @@ export async function review(
   files: NotebookFile[],
   model: Reviewer = skyReview,
   signal?: AbortSignal,
+  state?: string,
 ): Promise<Review> {
   const { target, lastMigratedHead, buildHead } = range
   const base = lastMigratedHead ?? range.reviewFrom ?? buildHead
@@ -197,76 +274,73 @@ export async function review(
       },
     }
   }
+  const reviewer = model === skyReview ? await reasoningProfile() : undefined
+  if (reviewer) {
+    const problem = await missingReviewKey(reviewer)
+    if (problem) throw new MissingReviewKey(problem)
+  }
   const [messages, diff, before, after, count] = await Promise.all([
     gitText(code, 'log', '--reverse', '--format=%H%n%B', `${base}..${target}`, '--'),
-    gitText(
-      code,
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--no-color',
-      '--find-renames',
-      '--unified=5',
-      base,
-      target,
-      '--',
-    ),
-    gitText(code, 'ls-tree', '-r', '--name-only', base),
-    gitText(code, 'ls-tree', '-r', '--name-only', target),
+    sourceDiff(code, base, target),
+    sourceTree(code, base),
+    sourceTree(code, target),
     gitText(code, 'rev-list', '--count', `${base}..${target}`),
   ])
-  const old = sourcePaths(before)
-  const next = sourcePaths(after)
+  const old = before.paths
+  const next = after.paths
+  const paths = new Set([...old, ...next])
+  const imports = [...new Set([before.imports, after.imports])].filter(Boolean).join('\n')
+  const cache = state ? await inspectionCache(path.join(state, 'inspection.json'), range, reviewer) : undefined
+  const large = (reviewer?.contextWindow ?? 0) >= 500_000
+  const chunkSize = large ? 200_000 : 56_000
   const structural = storageChanges(diff, old, next)
   const readers = new Set(structural.map(({ file }) => file))
-  const findings: z.infer<typeof finding>[] = []
+  const findings: Finding[] = []
   async function inspectAll(evidence: string, requestReaders: boolean) {
     // Diffs include token-dense lockfile hashes. Limit unchanged context there,
     // then read the relevant production files in full from both Git trees.
-    const parts = chunks(evidence, requestReaders ? 36_000 : chunkSize)
+    const parts = chunks(evidence, requestReaders && !large ? 36_000 : chunkSize)
     for (const [index, part] of parts.entries()) {
       signal?.throwIfAborted()
-      const result = finding.parse(
-        await model(
-          'inspect',
-          `${JSON.stringify(range)}\nSource part ${index + 1} of ${parts.length}\n${part}`,
-          signal,
-        ),
-      )
+      const input = [
+        JSON.stringify(range),
+        requestReaders && imports ? 'Imports relative to src/package.json\n' + imports : '',
+        `Source part ${index + 1} of ${parts.length} (${requestReaders ? 'diff' : 'full file contents'})`,
+        part,
+      ].join('\n')
+      const saved = cache?.get(input)
+      let result = saved ?? finding.parse(await model('inspect', input, signal))
       if (!result.complete)
-        throw new Error(
+        throw new IncompleteReview(
           `Source review was incomplete in part ${index + 1} of ${parts.length}. ${result.concerns[0] ?? result.summary} The notebook checkpoint has not changed.`,
         )
-      findings.push(result)
       if (requestReaders) {
-        for (const name of result.readers) {
-          if (!old.has(name) && !next.has(name))
-            throw new Error(`Cannot inspect the requested source file ${name}. Review the build manually.`)
-          readers.add(name)
-        }
+        result = await resolveReaders(result, paths, model, signal)
+        for (const name of result.readers) readers.add(name)
       }
+      if (!saved) await cache?.save(input, result)
+      findings.push(result)
     }
   }
   let evidence = `Commit messages\n${messages}\nNet source diff\n${diff}`
   if (!lastMigratedHead) {
     // A machine first adopting the updater has no historical migration claim to trust.
-    const paths = [...next].filter((file) =>
+    const baseline = [...next].filter((file) =>
       /(?:config\.ts|nbfs\/[^/]+\.ts|models\/.+\/(?:document\/)?mod\.ts|records\.ts)$/.test(file),
     )
-    evidence += `\nExisting notebook without a checkpoint. Candidate reader index\n${paths.join('\n')}`
+    evidence += `\nExisting notebook without a checkpoint. Candidate reader index\n${baseline.join('\n')}`
     for (const name of ['src/_shared-ts/config.ts', 'src/_shared-ts/models/Markdown/Document/mod.ts']) {
       if (next.has(name)) readers.add(name)
     }
   }
   if (base !== buildHead && buildHead !== target) {
-    evidence +=
-      '\nInstalled build to candidate\n' +
-      (await gitText(code, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', buildHead, target, '--'))
+    evidence += '\nInstalled build to candidate\n' + (await sourceDiff(code, buildHead, target))
   }
   await inspectAll(evidence, true)
   if (!readers.size && !lastMigratedHead && files.length)
-    throw new Error('No baseline readers were identified. Review this notebook before upgrading.')
-  if (readers.size > 80) throw new Error('The source review needs more context. Review this upgrade manually.')
+    throw new IncompleteReview('No baseline readers were identified. Review this notebook before upgrading.')
+  if (readers.size > 80)
+    throw new IncompleteReview('The source review needs more context. Review this upgrade manually.')
   const sources = { old: '', next: '' }
   for (const file of readers) {
     signal?.throwIfAborted()
@@ -318,10 +392,12 @@ export async function review(
       : []),
     'Which existing stored names in this inventory require a change? If none, return an empty changes array.',
   ].join('\n')
-  if (input.length > 160_000) throw new Error('Review exceeds the model budget. No changes were applied.')
+  if (input.length > (large ? 400_000 : 160_000))
+    throw new IncompleteReview('Review exceeds the model budget. No changes were applied.')
   signal?.throwIfAborted()
   const result = assessment.parse(await model('decide', input, signal))
-  if (!result.complete) throw new Error('The model could not verify the full migration. Review the changes manually.')
+  if (!result.complete)
+    throw new IncompleteReview('The model could not verify the full migration. Review the changes manually.')
   const distinct = new Map<string, Proposal>()
   for (const change of result.changes) {
     // A move already names its entire source path. An identical scope adds no constraint.

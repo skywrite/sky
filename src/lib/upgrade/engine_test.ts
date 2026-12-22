@@ -215,6 +215,62 @@ test('A matching commit only resolves a failed remote lookup', async () => {
   })
 })
 
+test('An unresolved source review waits for a new push and a transient failure backs off from completion', async () => {
+  await fixture(
+    async ({ install, base, origin }) => {
+      await recordCheckpoint(install, base)
+      await setPolicy(install, { mode: 'autonomous', migrate: true })
+      const target = await advance(origin, source('habits'), 'First update', base)
+      let now = at('10:00')
+      let calls = 0
+      const tools: SchedulerTools = {
+        ...schedulerTools,
+        ...makeTools(),
+        time: { ...clock, now: () => now },
+        model: async () => {
+          calls++
+          if (calls <= 2)
+            return { complete: true, readers: ['src/missing.ts'], summary: 'Unknown reader', concerns: [] }
+          if (calls === 3) now = at('11:25')
+          throw new Error('Temporary outage')
+        },
+      }
+      await tick(install, tools)
+      const first = await status(install)
+      now = at('11:00')
+      await tick(install, tools)
+      const unchanged = calls
+      const later = await advance(origin, source('routines'), 'New update', target)
+      now = at('11:01')
+      const failure = await problem(tick(install, tools))
+      const second = await status(install)
+      now = at('11:39')
+      await tick(install, tools)
+      const waiting = calls
+      now = at('11:40')
+      await problem(tick(install, tools))
+      assert({
+        given: 'a failed path correction, then a new push whose review runs for 24 minutes before losing connectivity',
+        should: 'stop repeated paid reviews for the first SHA and wait 15 minutes from the failure for the second',
+        actual: [
+          first.event?.phase,
+          first.event?.target,
+          unchanged,
+          failure.includes('Temporary outage'),
+          second.event?.target,
+          waiting,
+          calls,
+          await checkpoint(install),
+          await gitText(install.code, 'rev-parse', 'HEAD'),
+        ],
+        expected: ['blocked', target, 2, true, later, 3, 4, base, base],
+      })
+    },
+    source('streaks'),
+    { headless: true },
+  )
+})
+
 test('Personal scheduling stops when a person returns during rehearsal', { timeout: 20000 }, async () => {
   await fixture(async (input) => {
     const { install, base } = input

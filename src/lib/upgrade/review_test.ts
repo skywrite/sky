@@ -78,6 +78,138 @@ test('Review reads every skipped change and rehearses against a notebook copy', 
   })
 })
 
+test('A source review can correct a missing import or a guessed test counterpart using the pinned trees', async () => {
+  const paths = ['src/_shared-ts/ai/models.ts', 'src/_shared-ts/models/Day/document/mod.ts']
+  const original = {
+    ...source('streaks'),
+    [paths[0]]: 'export const original = true',
+    'src/old_test.ts': 'export const promoted = true',
+    'src/retired.ts': 'export const retired = true',
+  }
+  await fixture(async ({ install, base, origin }) => {
+    await recordCheckpoint(install, base)
+    await advance(
+      origin,
+      {
+        ...source('habits'),
+        'src/package.json': JSON.stringify({ imports: { '#shared/*': './_shared-ts/*' } }),
+        [paths[1]]: 'export const candidate = true',
+        'src/_shared-ts/models/Day/document/items_test.ts': 'Test contents'.repeat(5000),
+        '.github/test-timings/cli.json': 'Timing contents'.repeat(5000),
+        'src/promoted.ts': original['src/old_test.ts'],
+        'src/retired_test.ts': original['src/retired.ts'],
+      },
+      'Migrate records',
+      base,
+    )
+    const prompts: string[] = []
+    const range = pinned(await discover(install))
+    const reviewer: Reviewer = async (stage, input) => {
+      prompts.push(input)
+      if (stage === 'decide') return { ...assessment, changes: [] }
+      if (input.startsWith('Correct')) return { ...finding, readers: paths }
+      return {
+        ...finding,
+        readers: ['src/records.ts', 'src/shared/ai/models.ts', 'src/_shared-ts/models/Day/document/items.ts'],
+      }
+    }
+    const report = await review(install.code, range, install.notebook, [], reviewer)
+    const [patch, correction, decision] = prompts
+    assert({
+      given: 'a missing alias, a made-up counterpart and files crossing the test boundary',
+      should: 'keep the production changes and valid requests, then read only exact corrected paths',
+      actual: [
+        prompts.length,
+        patch.includes('#shared/*'),
+        patch.includes('items_test.ts') && patch.includes('test-timings/cli.json'),
+        patch.includes('Test contents') || patch.includes('Timing contents'),
+        patch.includes('+export const promoted') && patch.includes('-export const retired'),
+        paths.every((name) => correction.includes(name)),
+        correction.includes('items_test.ts'),
+        decision.includes('Original ' + paths[0]) && decision.includes('Candidate ' + paths[1]),
+        report.inspected,
+      ],
+      expected: [3, true, true, false, true, true, false, true, ['src/records.ts', ...paths]],
+    })
+  }, original)
+})
+
+test('An invalid correction cannot silently drop a required reader or substitute another path', async () => {
+  await fixture(async ({ install, origin, base }) => {
+    await recordCheckpoint(install, base)
+    await advance(origin, source('habits'), 'New reader', base)
+    const range = pinned(await discover(install))
+    for (const replacement of [[], ['src/missing.ts'], ['../private.ts']]) {
+      let calls = 0
+      const error = await problem(
+        review(install.code, range, install.notebook, [], async () => {
+          calls++
+          return { ...finding, readers: calls === 1 ? ['src/missing.ts'] : replacement }
+        }),
+      )
+      assert({
+        given: 'an ambiguous or incorrect path after one correction',
+        should: 'stop before the decision without moving the checkpoint',
+        actual: [calls, error.includes('src/missing.ts'), await checkpoint(install)],
+        expected: [2, true, base],
+      })
+    }
+  })
+})
+
+test('An interrupted inspection resumes only completed pages and always rechecks the local inventory', async () => {
+  await fixture(async ({ install, origin, base }) => {
+    await recordCheckpoint(install, base)
+    const files = { ...source('habits'), 'src/long.ts': '// entry\n'.repeat(7000) }
+    const target = await advance(origin, files, 'Long review', base)
+    const attempts: string[] = []
+    const decisions: string[] = []
+    const reviewer: Reviewer = async (stage, input) => {
+      if (stage === 'decide') {
+        decisions.push(input)
+        return { ...assessment, changes: [] }
+      }
+      attempts.push(input)
+      if (attempts.length === 2) throw new Error('Connection interrupted')
+      return finding
+    }
+    const run = async () =>
+      review(
+        install.code,
+        pinned(await discover(install)),
+        install.notebook,
+        await scan(install.notebook),
+        reviewer,
+        undefined,
+        install.state,
+      )
+    const error = await problem(run())
+    await run()
+    const completed = attempts.length
+    await note(install.notebook, 'streaks/Atlas.md', 'Private words')
+    await run()
+    const repeated = attempts.length
+    await advance(origin, files, 'A distinct push', target)
+    await run()
+    assert({
+      given: 'an interrupted page, changed notebook and later push with identical source',
+      should: 'retry the failed page, refresh local counts and invalidate the cache on a new SHA',
+      actual: [
+        error.includes('Connection interrupted'),
+        attempts[1] === attempts[2],
+        attempts.filter((p) => p === attempts[0]).length,
+        completed === repeated,
+        attempts.length > repeated,
+        decisions.length,
+        decisions[0].includes('"streaks":1'),
+        decisions[1].includes('"streaks":1'),
+        decisions.some((p) => p.includes('Private words')),
+      ],
+      expected: [true, true, 1, true, true, 3, false, true, false],
+    })
+  })
+})
+
 test('Long reviews keep each changed file with its path, including continuation pages', async () => {
   await fixture(async ({ install, origin, base }) => {
     const files = {

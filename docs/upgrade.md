@@ -82,11 +82,15 @@ It checks old and new readers and writers against the structure of the actual no
 A folder renamed twice can move directly to its final name.
 The code is authoritative, so a missing migration note cannot exclude a commit.
 
-Sky sends committed changes, commit messages and selected source files to the reasoning model configured in Settings.
+Sky sends commit messages, committed changes and selected source files to the reasoning model configured in Settings.
+For test files ending in `_test.ts` and generated GitHub test timings it sends just the paths and change status.
 It includes structural counts for identifiers found in the inspected readers and writers.
 Check that provider and any usage costs before enabling migrations.
 The review omits notebook bodies, field values, personal filenames and local configuration.
 An incomplete review or unavailable model leaves the checkpoint unchanged.
+When a connection is missing, add it on the affected installation and the scheduler will check again automatically.
+If the reviewer cannot resolve a source file, autonomous updates wait for a new push.
+Run `sky upgrade:plan` to retry manually.
 
 Sky can move files and folders, rename simple top-level YAML fields and Markdown headings, and update supported
 links and relationships.

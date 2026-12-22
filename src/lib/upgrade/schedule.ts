@@ -12,6 +12,7 @@ import { Busy, participants, paused } from './gate.ts'
 import { remoteHead, RemoteHeadError, revision } from './git.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
 import { createPlan, readPlan, type UpgradePlan } from './plan.ts'
+import { IncompleteReview, MissingReviewKey, missingReviewKey } from './review.ts'
 import { checkpoint, nowMs, policy, type Installation, type UpdatePolicy } from './state.ts'
 import { exclusive, remoteCheckFailed, updateProblem, type Report } from './status.ts'
 
@@ -81,6 +82,7 @@ interface Pending {
   rehearsed?: boolean
   current?: boolean
   retryAt?: number
+  reviewHold?: 'incomplete' | 'missing-key'
   waitingForCI?: number
   scope: 'app' | 'notebook'
   gate?: CIGate
@@ -175,6 +177,7 @@ async function pendingAttempt(
       ...pending,
       gate,
       retryAt: undefined,
+      reviewHold: undefined,
       waitingForCI: undefined,
       rehearsed: undefined,
     }
@@ -201,6 +204,15 @@ async function pendingAttempt(
     throw new Busy()
   }
   let range = pending?.range
+  if (
+    pending?.reviewHold &&
+    range &&
+    (await checkpoint(install)) === range.lastMigratedHead &&
+    (await revision(install.code, 'HEAD'))?.sha === range.buildHead
+  ) {
+    if (pending.reviewHold === 'incomplete' || (await missingReviewKey())) return confirmed(pending.target)
+    pending.reviewHold = undefined
+  }
   if (range) {
     try {
       await recheck(install, range)
@@ -252,6 +264,7 @@ async function pendingAttempt(
     plan = null
     pending.plan = undefined
   }
+  let runUrl: string | undefined
   for (let attempt = 0; ; attempt++) {
     try {
       if (settings.migrate && !plan) {
@@ -262,6 +275,7 @@ async function pendingAttempt(
           runUrl: undefined,
         })
         const ci = await green(install, target, tools, gate, signal)
+        runUrl = ci.runUrl
         await tell('planning', 'Inspecting changes since the last verified notebook build.', target, undefined, {
           gate,
           runUrl: ci.runUrl,
@@ -273,7 +287,7 @@ async function pendingAttempt(
       if (plan?.assessment.decisions.length) {
         // Authorization changes invalidate this cache. Revisit unresolved owner decisions
         // periodically so that correcting a collision can unblock the same build.
-        await writeJson(file, { ...pending, retryAt: now + 15 * intervalMs })
+        await writeJson(file, { ...pending, retryAt: tools.time.now().epochMilliseconds + 15 * intervalMs })
         await tell('blocked', plan.assessment.decisions.join(' '), target, plan.id)
         return
       }
@@ -281,6 +295,16 @@ async function pendingAttempt(
       await writeJson(file, { target, current: true, scope, gate })
       return
     } catch (error) {
+      if ((error instanceof IncompleteReview || error instanceof MissingReviewKey) && !signal.aborted) {
+        // Keep polling Git without repeating an unresolved review. A missing
+        // connection can be detected locally before repeating CI or the copy.
+        const missing = error instanceof MissingReviewKey
+        await writeJson(file, { ...pending, reviewHold: missing ? 'missing-key' : 'incomplete' })
+        const retry =
+          settings.mode === 'autonomous' && !missing ? ' Automatic review will resume on the next push.' : ''
+        await tell('blocked', error.message + retry, target, undefined, { gate, runUrl })
+        return
+      }
       if (error instanceof NotebookChanged) {
         plan = null
         pending = { target, range, scope, gate }
@@ -292,13 +316,17 @@ async function pendingAttempt(
       else if (error instanceof WaitingForCI) {
         const waitingForCI = (pending.waitingForCI ?? 0) + 1
         const minutes = waitingForCI < 5 ? 1 : 5
-        await writeJson(file, { ...pending, waitingForCI, retryAt: now + minutes * intervalMs })
+        await writeJson(file, {
+          ...pending,
+          waitingForCI,
+          retryAt: tools.time.now().epochMilliseconds + minutes * intervalMs,
+        })
       } else if (!signal.aborted && !(error instanceof Deferred)) {
         const backoff =
           error instanceof CIError && error.retryAfterMs !== undefined
             ? Math.min(Math.max(error.retryAfterMs, intervalMs), 60 * intervalMs)
             : 15 * intervalMs
-        await writeJson(file, { ...pending, retryAt: now + backoff })
+        await writeJson(file, { ...pending, retryAt: tools.time.now().epochMilliseconds + backoff })
       }
       throw error
     }

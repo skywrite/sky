@@ -39,7 +39,7 @@ export async function createPlan(
     const copy = path.join(dir, 'book')
     const files = await scan(install.notebook, copy, signal)
     const before = fingerprint(files)
-    const report = await review(install.code, range, copy, files, model, signal)
+    const report = await review(install.code, range, copy, files, model, signal, model ? undefined : install.state)
     let edits: Edit[] = []
     let after = before
     if (!report.assessment.decisions.length) {

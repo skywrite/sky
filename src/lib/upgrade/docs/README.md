@@ -60,9 +60,17 @@ The updater restarts the service before it records `updated`, so the service loo
 ## What a model can do
 
 The model reads commit messages and a net diff and requests committed readers and writers.
+Git supplies status and names for test fixtures and generated timing data, which can dwarf the production changes.
+Filtering the two groups before rename detection keeps the production side of a file moving between them.
+Each diff request includes the pinned package import mappings.
+If a requested path is missing, the reviewer can choose a replacement once from actual neighbours and suffix matches
+in the two trees. An omitted or invalid replacement stops the review.
 Large diffs keep file boundaries where possible and identify the source of each continuation.
 When full readers span several requests, their changed lines accompany the final assessment if they fit.
 Preliminary findings can mistake internal fields or changes to future writes for changes to existing files.
+
+The private `inspection.json` retains completed source findings for one Git range, model profile and prompt.
+An interrupted review can reuse matching pages. A fresh plan always rebuilds the inventory and final decision.
 
 Only identifiers from the inspected production code qualify for aggregate counts in the notebook.
 Including the vocabulary of the entire diff would let names in test fixtures or documentation trigger counts.
@@ -157,6 +165,8 @@ Overdue timers give the network time to return after wake, and long gaps do not 
 A successful check can clear a connection warning while a build is still waiting for CI.
 Only a verified current build may report `current`.
 A cached target can wait for CI or a safe point between assignments.
-Temporary failures back off without delaying discovery of a different SHA.
+Temporary failures back off from the end of the attempt without delaying discovery of a different SHA.
+An incomplete autonomous review waits for new source. A missing provider key triggers local presence checks until
+the connection is available. Manual planning can retry either case immediately.
 The scheduler retries one stale review against the same commit.
 Status, recent results and dismissible notices are local, so checking progress never triggers a fetch.
