@@ -208,6 +208,25 @@
     max-height: min(4em, var(--sky-composer-room, 4em));
   }
 
+  /* Attachments one under another push the line being written below a phone's keys. While those are up they
+     stand in one row that is swiped, which needs no heading to count it or hide it. */
+  :root[data-keyboard] .sky-composer-shell .sky-chat-files:not([hidden]) {
+    display: flex;
+    max-height: none;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+  }
+
+  :root[data-keyboard] .sky-composer-shell .sky-chat-file {
+    flex: 1 0 min(84%, 290px);
+  }
+
+  :root[data-keyboard] .sky-composer-shell .sky-chat-attachments-head:has(+ .sky-chat-files:not([hidden])) {
+    display: none;
+  }
+
   /* keyboard hints mean nothing on a phone */
   .sky-hint {
     display: none;

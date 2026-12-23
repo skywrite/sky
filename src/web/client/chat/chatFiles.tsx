@@ -6,6 +6,7 @@ import type { ImageMarkup } from '#universal/ai/imageMarkup.ts'
 import type { ChatDraft } from './chatDraft.ts'
 import { ChatFileIcon } from './chatFileIcon.tsx'
 import { ImageMarkupOverlay } from './ImageMarkupOverlay.tsx'
+import { useNewestInView } from './useNewestInView.ts'
 
 export function Paperclip() {
   return (
@@ -79,6 +80,8 @@ export function FileClips({
   onMarkup?: (file: File) => void
 }) {
   const listId = useId()
+  const listRef = useRef<HTMLDivElement>(null)
+  useNewestInView(listRef, files)
   const [expanded, setExpanded] = useState(true)
   useEffect(() => setExpanded(true), [files.length])
   if (files.length === 0) return null
@@ -108,7 +111,14 @@ export function FileClips({
           )}
         </div>
       )}
-      <div id={listId} className="sky-chat-files" role="list" aria-label="Attached files" hidden={pending && !expanded}>
+      <div
+        id={listId}
+        ref={listRef}
+        className="sky-chat-files"
+        role="list"
+        aria-label="Attached files"
+        hidden={pending && !expanded}
+      >
         {files.map((file, index) => {
           const markup = file instanceof File ? markups?.get(file) : undefined
           const count = markup?.marks.length ?? file.markup?.count ?? 0
