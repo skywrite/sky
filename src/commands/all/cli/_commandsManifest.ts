@@ -6,6 +6,7 @@ import { isAIChatTool } from '#commands/lib/AIChatTool.ts'
 import type { ParamDef, ParamKind, ParamType, ParamsRecord } from '#commands/lib/params.ts'
 import { DIR_CODE_SRC, DIR_SKY_LOCAL, COMMAND_DIRS } from '#config'
 import { extensionCommandRoots } from '#lib/extensions/installed.ts'
+import { isGuestBuild } from '#shared/config/roots.ts'
 import { readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { walk } from '#shared/fs/mod.ts'
 
@@ -38,7 +39,11 @@ export interface CommandsManifest {
 }
 
 const COMMANDS_DIR = path.join(DIR_CODE_SRC, 'commands', 'all')
-const MANIFEST_PATH = path.join(DIR_SKY_LOCAL, 'sky.commands.json')
+// Core entries are absolute. A guest's version-specific source must never populate the official CLI cache.
+const checkout = path.dirname(DIR_CODE_SRC)
+const MANIFEST_PATH = isGuestBuild(checkout)
+  ? checkout + '.commands.json'
+  : path.join(DIR_SKY_LOCAL, 'sky.commands.json')
 
 /** Derive command name from file path relative to commands/all/ */
 function pathToCommandName(relPath: string): string {

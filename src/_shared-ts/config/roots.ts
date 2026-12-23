@@ -7,6 +7,11 @@ export const skyLocalDir = (home: string): string => path.join(home, '.sky')
 /** Available before config.jsonc is read. This machine owns its settings, browser sessions and runtime. */
 export const DIR_SKY_LOCAL = skyLocalDir(homedir())
 
+/** Private guest worktrees are keyed by the official build they can run against. */
+export const guestBuildsDir = (home = homedir()) => path.join(skyLocalDir(home), 'sky-builds')
+export const isGuestBuild = (dir: string) =>
+  path.dirname(dir) === guestBuildsDir() && /^[a-f0-9]{40}$/.test(path.basename(dir))
+
 /** Each child is a separate Sky notebook, with matching data and local directories. */
 export const AGENTS_FOLDER = 'agents'
 

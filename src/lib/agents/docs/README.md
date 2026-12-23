@@ -382,6 +382,21 @@ The VM mounts and network configuration enforce the host boundary.
 Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
 Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.
 
+### Local Sky fixes
+
+Inside a managed guest, `sky agent:maintenance --sky prepare` opens a detached worktree for the installed revision.
+Use the printed path for edits, install frozen dependencies in `src` and the worktree root, then test the change.
+The main checkout must stay clean so the regular updater can check, switch and recover it.
+
+`sky agent:maintenance --sky activate` selects the tested copy for the service and its workers at the next idle reload.
+Use `--sky status` to see whether the copy has started or is awaiting reload.
+Use `--sky deactivate` to return to the official service.
+Verify the affected operation after reload. The command-line launcher and updater continue to use the official checkout.
+The service marks a local boot in progress before loading its code.
+If startup fails before confirmation, the next launch uses the official service.
+Upgrade checks always boot the official code. A different revision leaves the old worktree intact for inspection
+and requires a new test and activation before using a local fix again.
+
 ### Supervising an assignment
 
 The guest runs one bounded `ChatEngine` turn with its **Reasoning** model for a pending assignment.

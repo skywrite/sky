@@ -7,6 +7,7 @@ import {
   type InferParams,
 } from '#commands/mod.ts'
 import { grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
+import { localSky } from '#lib/agents/maintenance/localSky.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
@@ -15,7 +16,13 @@ const params = {
     'Let Heartbeat investigate failed app updates and repair user-level tools in this VM using the terminal agent.',
     { default: false },
   ),
-  disable: Flag.bool('Revoke the guest’s self-maintenance permission.', { default: false }),
+  disable: Flag.bool('Revoke the guest’s failed update maintenance permission.', { default: false }),
+  sky: Flag.string(
+    'Manage a private copy of the current Sky service. Choose prepare, activate, deactivate or status.',
+    {
+      optional: true,
+    },
+  ),
   target: Flag.string('Full commit of the failed update awaiting your answer.', { optional: true }),
   reply: Flag.string('Answer the agent’s question and allow a fresh investigation of this update.', { optional: true }),
 }
@@ -31,6 +38,16 @@ export default class AgentMaintenance extends Command {
     if ((args.enable && args.disable) || (replying && (args.enable || args.disable)))
       return CommandResult.fail('Choose --enable, --disable or --target with --reply.')
     const install = currentInstallation()
+    if (args.sky !== undefined) {
+      if (args.enable || args.disable || replying)
+        return CommandResult.fail('Use --sky separately from update maintenance.')
+      try {
+        context.output.log(await localSky(install, args.sky))
+        return CommandResult.success()
+      } catch (error) {
+        return CommandResult.fail(error instanceof Error ? error.message : 'Could not manage the local Sky service.')
+      }
+    }
     if (args.enable || args.disable || replying) {
       if (context.automation) return CommandResult.fail('An automation cannot change its own maintenance permission.')
       if (replying) {

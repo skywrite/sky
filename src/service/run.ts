@@ -825,6 +825,12 @@ export default async function run() {
     logHeartbeat.info('Started (every {intervalSecs}s)', { intervalSecs: HEARTBEAT_INTERVAL_MS / 1000 })
 
     watchFiles()
+    if (terminalGuest() && process.env.SKY_SUPERVISED === '1') {
+      const { watchLocalSky } = await import('#lib/agents/maintenance/localSky.ts')
+      await watchLocalSky(currentInstallation(), config.DIR_CODE_SRC, () =>
+        reload.request('local Sky selection changed'),
+      ).catch(() => logServer.warn('Could not watch for local Sky changes. Check sky agent:maintenance --sky status.'))
+    }
   } catch (err) {
     boot.fail(err)
     throw err

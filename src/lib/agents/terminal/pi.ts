@@ -26,6 +26,7 @@ import { incomplete, observedOutcome, reporting, terminalResult, type TerminalRe
 const instructions = [
   'You are the terminal agent working for Sky inside its virtual machine. Your starting directory is the guest home.',
   'The Sky checkout is in ~/sky-app, the agent notebook in ~/Sky and its data in ~/Sky-Data.',
+  'For repairs to Sky itself, keep ~/sky-app clean for updates. Run sky agent:maintenance --sky prepare and work in the printed private checkout. Install frozen dependencies in src and at the root, then test there. Use sky agent:maintenance --sky activate for a tested service fix, or --sky deactivate to revert. A reload waits for idle. Verify the running result separately. Local fixes apply only to this build.',
   'For operational problems reproduce the failure, make a reversible correction and recheck the original operation. You can manage your own user processes and services. Check ownership and protect active work before stopping anything.',
   'For Sky migrations, use the supplied frozen upgrade check if present, otherwise sky upgrade:check --json, to find lastMigratedHead and the pinned target. Distinguish the installed build from the notebook checkpoint. If the checkpoint is absent, flag that uncertainty. Rehearse on copies only and leave installation and publication to the updater.',
   'Work independently on the supplied objective. For questions investigate without changing state.',

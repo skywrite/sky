@@ -4,7 +4,7 @@ import process from 'node:process'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import { loadSkyConfig } from './config/loader.ts'
 import { notebookDirs } from './config/notebookDirs.ts'
-import { AGENTS_FOLDER, DIR_SKY_LOCAL } from './config/roots.ts'
+import { AGENTS_FOLDER, DIR_SKY_LOCAL, isGuestBuild } from './config/roots.ts'
 import type { AiProfileConfig } from './config/types.ts'
 
 export type { AiProfileConfig, OpenSavedTarget, SkyConfig } from './config/types.ts'
@@ -96,7 +96,11 @@ export const FILE_STATE_SLACK_LAND = path.join(DIR_STATE, 'slack', 'land.yaml')
 export const DIR_STATE_SLACK_DMS = path.join(DIR_STATE, 'slack', 'dms')
 export const DIR_TMP_USER = path.join(DIR_USER_DATA, 'tmp')
 
-export const DIR_CODE_SRC = path.join(DIR_CODE, 'src')
+// Guest service fixes load from a private worktree. Its commands and workers must use the same
+// source, while DIR_CODE keeps upgrade admission, recovery and scheduling on the official installation.
+const loadedSource = import.meta.dirname && path.dirname(import.meta.dirname)
+export const DIR_CODE_SRC =
+  loadedSource && isGuestBuild(path.dirname(loadedSource)) ? loadedSource : path.join(DIR_CODE, 'src')
 export const DIR_CODE_SRC_COMMANDS = path.join(DIR_CODE_SRC, 'commands')
 export const DIR_CODE_SERVICES = path.join(DIR_CODE, 'services')
 
