@@ -2,6 +2,12 @@ import { existsSync } from 'node:fs'
 import process from 'node:process'
 import { DIR_BASE, DIR_SKY_LOCAL, DIR_USER_DATA } from '#config'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
+import { plans, workLimits } from './resources.ts'
+
+export function assignmentLimits() {
+  const saved = workLimits.safeParse(readSkyConfigFile()?.parsed.agent?.work)
+  return saved.success ? saved.data : plans.Standard.work
+}
 
 // A headless installation or an agent name alone must never authorize guest-only operations.
 export function managedGuest(): boolean {

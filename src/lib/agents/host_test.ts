@@ -7,15 +7,20 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from '#lib/jobs/files.ts'
 import { jobFile, type JobRecord } from '#lib/jobs/mod.ts'
+import { createAboutMeHost } from '#service/handler/settings/createAboutMeHost.ts'
+import { readSkyConfigFile } from '#shared/config/loader.ts'
+import { setConfigValues } from '#shared/config/write.ts'
 import { assert, test } from '#test'
 import * as background from './background.ts'
 import { browserFile, installFile } from './background.ts'
 import { recent } from './broker/state.ts'
 import { generatePortrait } from './generatePortrait.ts'
-import { createAgentsHost } from './host.ts'
+import { installIdentity } from './guestIdentity.ts'
+import { createAgentsHost, profileEdit } from './host.ts'
 import * as channel from './inference/channel.ts'
 import { createAgentInference, ledger } from './inference/manager.ts'
 import provision from './provision.ts'
+import { plans } from './resources.ts'
 import * as machines from './runtime.ts'
 import { guestPort, vmName, type MachineInfo, type Operation } from './runtime.ts'
 import { requestPackages } from './software/client.ts'
@@ -104,6 +109,142 @@ test('one private notebook per agent with a durable start and stop target', asyn
   } finally {
     await close()
   }
+})
+
+test('A display change keeps registration and guest routing, saves work limits and respects later guest edits', async () => {
+  const { host, config, operations, close, runtime } = await fixture()
+  try {
+    const heavy = plans['Heavy Coding']
+    const model = 'default-openrouter-deepseek-v4.1-flash-1214'
+    const { key } = await host.create(
+      { ...pressRelations, name: 'Atlas' },
+      { plan: heavy, codingModel: model, useForReasoning: true },
+    )
+    const origin = (await host.list()).agents[0]!
+    const roots = config.agentRoots(key)
+    const configPath = path.join(roots.DIR_BASE, 'test.jsonc')
+    const about = createAboutMeHost({
+      ...roots,
+      DIR_STATE: roots.DIR_USER_DATA,
+      FILE_ABOUT_ME: path.join(roots.DIR_BASE, 'me/about.md'),
+    })
+    await installIdentity(operations[0]!.agent, configPath, about)
+    const initial = readSkyConfigFile(configPath)?.parsed.ai
+    setConfigValues([{ path: ['ai', 'roles', 'reasoning'], value: 'default-opus-5.6' }], configPath)
+    setConfigValues([{ path: ['ai', 'taskAssignments', 'agent-coding'], value: undefined }], configPath)
+    const current = await about.read()
+    await about.save({ ...current, text: current.text + '\nKeep this specific preference.' })
+    const registration = origin.registration
+    const form = { registration, revision: 0, action: 'identity' as const, name: 'Nova', role: 'Developer' }
+    const trash = async () => {
+      throw new Error('No photo')
+    }
+    await host.workspace.edit(key, form, trash)
+    const stale = await failure(() => host.workspace.edit(key, form, trash))
+    const conflict = await failure(() => host.create({ ...pressRelations, name: 'NOVA' }))
+    await host.workspace.edit(key, { registration, revision: 1, action: 'resources', plan: plans.Developer }, trash)
+    const reopened = createAgentsHost(config, runtime)
+    await reopened.control(key, 'start')
+    const saved = (await reopened.list()).agents[0]!
+    const next = operations[1]!
+    await installIdentity(next.agent, configPath, about)
+    const read = await about.read()
+    const guest = readSkyConfigFile(configPath)!.parsed
+    assert({
+      given: 'a new Heavy Coding guest renamed after editing its own settings',
+      should: 'reuse the same machine and folder, apply edits once, and preserve personal guidance',
+      actual: [
+        operations[0]?.resources,
+        initial?.taskAssignments?.['agent-coding'],
+        initial?.roles?.reasoning,
+        guest.ai?.roles?.reasoning,
+        !!stale,
+        conflict.includes('already uses'),
+        saved.name,
+        saved.key,
+        saved.registration,
+        next.resources,
+        guest.agent?.folder,
+        guest.agent?.work,
+        guest.ai?.taskAssignments?.['agent-coding'],
+        read.name,
+        read.text.includes('Nova · Developer'),
+        read.text.includes('Keep this specific preference.'),
+      ],
+      expected: [
+        heavy.machine,
+        { kind: 'preset', value: model },
+        model,
+        'default-opus-5.6',
+        true,
+        true,
+        'Nova',
+        'atlas',
+        registration,
+        plans.Developer.machine,
+        'atlas',
+        plans.Developer.work,
+        undefined,
+        'Nova',
+        true,
+        true,
+      ],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('Machine settings constrain the SmolVM command and never shrink existing disks', async () => {
+  const { machine } = plans['Heavy Coding']
+  const current = {
+    name: vmName,
+    state: 'stopped',
+    cpus: 2,
+    memory_mib: 4096,
+    storage_gb: 24,
+    overlay_gb: 8,
+    port_mappings: [],
+    shared_folders: [],
+  }
+  const args = machines.createArgs(1234, ['/mock/notes', '/mock/data'], '/mock/base', machine)
+  const update = machines.updateArgs(current, machine)!
+  const refused = await failure(async () => machines.updateArgs({ ...current, storage_gb: 110 }, machine))
+  const sample = await machines.sampleMachine(async (args) =>
+    args[0] === 'stats'
+      ? JSON.stringify({ cpu_percent: 174.2, memory: { used_bytes: 2147483648 } })
+      : 'overlay  8388608 1048576 7340032  13% /\n',
+  )
+  const fallback = await machines.sampleMachine(async (args) => {
+    if (args[0] === 'stats') return '{"cpu_percent":null}'
+    if (args.includes('df')) return ''
+    return 'cpu 1 2 3 4 5 6 7 8\ncpu 11 2 3 14 5 6 7 8\n4\n'
+  })
+  assert({
+    given: 'an existing agent and a saved custom size',
+    should: 'only pass bounded size flags, preserve disk minima and parse live metrics',
+    actual: [
+      args.slice(args.indexOf('--cpus'), args.indexOf('--net-backend')),
+      update.slice(3),
+      !!refused,
+      profileEdit.safeParse({
+        registration: 'old',
+        revision: 0,
+        action: 'resources',
+        plan: { ...plans.Standard, machine: { ...machine, cpus: 0 } },
+      }).success,
+      sample,
+      fallback.cpu,
+    ],
+    expected: [
+      ['--cpus', '8', '--mem', '16384', '--storage', '100', '--overlay', '32'],
+      ['--cpus', '8', '--mem', '16384', '--storage', '100', '--overlay', '32'],
+      true,
+      false,
+      { cpu: 174, usedMiB: 2048, diskUsedGiB: 1, diskTotalGiB: 8 },
+      200,
+    ],
+  })
 })
 
 test('a missing image connection leaves the agent with initials', async () => {
@@ -500,6 +641,41 @@ test('agent portraits come only from the host registration', async () => {
         report.agents.filter((a) => a.portraitVersion !== undefined).map((a) => a.key),
       ],
       expected: [null, null, true, null, null, [key]],
+    })
+    const initial = report.agents.find((a) => a.key === key)!
+    const photoEdit = {
+      action: 'identity' as const,
+      registration: initial.registration,
+      name: initial.name,
+      role: initial.role,
+      revision: 0,
+    }
+    const moved: string[] = []
+    const trash = async (file: string) => {
+      const target = path.join(roots.DIR_SKY_LOCAL, 'trash-' + moved.length)
+      await rename(file, target)
+      moved.push(target)
+      return target
+    }
+    const duplicate = await failure(() => host.workspace.edit(key, { ...photoEdit, name: 'Studio' }, trash))
+    const error = await failure(() => host.workspace.edit(key, { ...photoEdit, photo: 'not-a-photo' }, trash))
+    const unchanged = (await host.portrait(key))?.equals(image)
+    await host.workspace.edit(key, { ...photoEdit, photo: null }, trash)
+    const hidden = await host.portrait(key)
+    await host.workspace.edit(key, { ...photoEdit, revision: 1, photo: image.toString('base64') }, trash)
+    assert({
+      given: 'an invalid upload followed by removal and a new photo',
+      should: 'keep the first photo recoverable and display the new one',
+      actual: [
+        duplicate.includes('already uses'),
+        !!error,
+        unchanged,
+        hidden,
+        moved.length,
+        (await readFile(moved[0])).equals(image),
+        (await host.portrait(key))?.equals(image),
+      ],
+      expected: [true, true, true, null, 1, true, true],
     })
   } finally {
     await close()

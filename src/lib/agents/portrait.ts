@@ -1,10 +1,33 @@
+import { randomUUID } from 'node:crypto'
 import { constants, lstatSync } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { open, rename, writeFile, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 
 // The host's registration and the guest's copy are both outside the writable mounts.
 export const portraitPath = (local: string) => path.join(local, 'portrait.png')
-const maxPortraitBytes = 8 * 1024 * 1024
+export const maxPortraitBytes = 8 * 1024 * 1024
+
+/** Prepare the replacement before moving the old portrait to the owner's Trash. */
+export async function replacePortrait(local: string, bytes: Buffer | null, trash: (source: string) => Promise<string>) {
+  const path = portraitPath(local)
+  const current = lstatSync(path, { throwIfNoEntry: false })
+  if (current && !current.isFile()) throw new Error('The portrait is not a regular file.')
+  const temp = path + '.' + randomUUID() + '.tmp'
+  if (bytes) await writeFile(temp, bytes, { flag: 'wx', mode: 0o600 })
+  try {
+    const previous = current && (await trash(path))
+    if (bytes) {
+      try {
+        await rename(temp, path)
+      } catch (error) {
+        if (previous) await rename(previous, path)
+        throw error
+      }
+    }
+  } finally {
+    if (bytes) await unlink(temp).catch(() => {})
+  }
+}
 
 export function portraitVersion(local: string) {
   try {

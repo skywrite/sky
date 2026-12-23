@@ -16,6 +16,7 @@ import {
 import { agentBrief } from '#lib/agents/host.ts'
 import type { AgentBrief } from '#lib/agents/types.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { currentProfileName, PROFILES } from '#shared/ai/models.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
 
 const record = snapshot.extend({ ...sessionRef.shape, updated: z.string(), created: agentBrief.optional() })
@@ -120,7 +121,11 @@ export function builderSessions(root: string) {
   })
   routes.get('/:id', async (c) => {
     const version = c.req.query('revision')
-    return c.json(await load(c.req.param('id'), version === undefined ? undefined : Number(version)))
+    const session = await load(c.req.param('id'), version === undefined ? undefined : Number(version))
+    // Only the editable draft follows a replacement. Keep the original choice in historical transcripts.
+    if (!session.created && version === undefined && session.data.codingModel)
+      session.data.codingModel = currentProfileName(session.data.codingModel, PROFILES)
+    return c.json(session)
   })
   const invalid = 'Couldn’t save this setup. Check the length of your answers and try again.'
   routes.post('/', async (c) => {

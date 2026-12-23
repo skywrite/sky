@@ -1,11 +1,13 @@
-import { Button, Checkbox, Modal, Textarea, TextInput } from '@mantine/core'
+import { Button, Checkbox, Modal, Select, Textarea, TextInput } from '@mantine/core'
 import { useState } from 'react'
 import type { SessionRef } from '#lib/agents/builderSession.ts'
+import { plans } from '#lib/agents/resources.ts'
 import type { AgentSetup, AgentBrief, AgentsReport } from '#lib/agents/types.ts'
 import type { Selection } from '../../../../service/handler/collections/types.ts'
 import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { AgentPortrait } from '../AgentPortrait.tsx'
+import { ResourceFields } from '../ResourceFields.tsx'
 import { downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
 import { withIdentity } from './identity.ts'
@@ -166,6 +168,45 @@ export function ReviewStep({
             <p>
               {name} gets a separate notebook and browser in a private VM. Time zone · {report.timezone}
             </p>
+            <ResourceFields plan={draft.plan ?? plans.Standard} change={(plan) => update({ plan })} />
+            {report.codingModels?.length ? (
+              <Select
+                searchable
+                label="Coding model"
+                description="For terminal work in this agent’s notebook. Change it later in AI → Models → By Task."
+                allowDeselect={false}
+                data={[{ value: 'default', label: 'Follow Reasoning' }, ...report.codingModels]}
+                value={draft.codingModel ?? 'default'}
+                onChange={(value) =>
+                  update({ codingModel: value && value !== 'default' ? value : undefined, useForReasoning: false })
+                }
+              />
+            ) : null}
+            {draft.codingModel && (
+              <Checkbox
+                label="Also use this model for Reasoning"
+                description="This includes the assignment supervisor, Heartbeat and other tasks that follow Reasoning in this agent’s notebook."
+                checked={!!draft.useForReasoning}
+                onChange={(e) => update({ useForReasoning: e.currentTarget.checked })}
+              />
+            )}
+            {draft.codingModel?.startsWith('default-openrouter-') && (
+              <p>
+                {draft.shared ? (
+                  <a
+                    href="/settings/connections/openrouter"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--sky-accent)' }}
+                  >
+                    Connect OpenRouter on this computer ↗
+                  </a>
+                ) : (
+                  'Connect OpenRouter in the agent’s Settings → Connections.'
+                )}
+                {!draft.useForReasoning && ' The default supervisor also needs Anthropic.'}
+              </p>
+            )}
             <Checkbox
               label="Suggest new work"
               checked={draft.suggest}
@@ -203,6 +244,19 @@ export function ReviewStep({
                   onChange={(e) => update({ images: e.currentTarget.value })}
                 />
                 <small>Images, token counts and retries count toward the daily request limit.</small>
+                {(draft.codingModel?.startsWith('default-openrouter-') || !!draft.openRouterPrice) && (
+                  <TextInput
+                    type="number"
+                    label="OpenRouter $ per 1M tokens"
+                    min={0}
+                    max={1000}
+                    step="any"
+                    placeholder="No price ceiling"
+                    description="Limits both input and output rates. Set the total credit limit on your key."
+                    value={draft.openRouterPrice ?? ''}
+                    onChange={(e) => update({ openRouterPrice: e.currentTarget.value })}
+                  />
+                )}
               </div>
             )}
             <CollectionSelection value={draft.selection} who={name} change={(selection) => update({ selection })} />

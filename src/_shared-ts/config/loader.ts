@@ -224,6 +224,7 @@ export function agentIdentity(value: unknown): AgentIdentity | undefined {
     name,
     role,
     ...(folder && { folder }),
+    ...('hidePortrait' in value && value.hidePortrait === true && { hidePortrait: true }),
   }
 }
 

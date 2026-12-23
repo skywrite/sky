@@ -60,6 +60,10 @@ export interface PodcastConfig {
 /** The identity this Sky represents. It grants no access or permission to act. */
 export interface AgentIdentity {
   folder?: string
+  work?: { minutes: number; missions: number }
+  codingModel?: string
+  useForReasoning?: boolean
+  hidePortrait?: boolean
   name: string
   role: string
 }

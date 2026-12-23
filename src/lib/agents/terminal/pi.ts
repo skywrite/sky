@@ -13,8 +13,9 @@ import {
 import { z } from 'zod'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
+import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
-import { getProfile, roleProfile } from '#shared/ai/models.ts'
+import { getProfile, taskProfile } from '#shared/ai/models.ts'
 import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { installDescription } from '../software/client.ts'
@@ -26,6 +27,7 @@ import { incomplete, observedOutcome, reporting, terminalResult, type TerminalRe
 const instructions = [
   'You are the terminal agent working for Sky inside its virtual machine. Your starting directory is the guest home.',
   'The Sky checkout is in ~/sky-app, the agent notebook in ~/Sky and its data in ~/Sky-Data.',
+  'Connected project checkouts live under ~/code. Work in the requested repository, check its local instructions and preserve unrelated changes. Run relevant tests, report commands and results, and leave the diff for owner review. Only the owner can publish a draft pull request.',
   'For repairs to Sky itself, keep ~/sky-app clean for updates. Run sky agent:maintenance --sky prepare and work in the printed private checkout. Install frozen dependencies in src and at the root, then test there. Use sky agent:maintenance --sky activate for a tested service fix, or --sky deactivate to revert. A reload waits for idle. Verify the running result separately. Local fixes apply only to this build.',
   'For operational problems reproduce the failure, make a reversible correction and recheck the original operation. You can manage your own user processes and services. Check ownership and protect active work before stopping anything.',
   'For Sky migrations, use the supplied frozen upgrade check if present, otherwise sky upgrade:check --json, to find lastMigratedHead and the pinned target. Distinguish the installed build from the notebook checkpoint. If the checkpoint is absent, flag that uncertainty. Rehearse on copies only and leave installation and publication to the updater.',
@@ -47,15 +49,17 @@ const interrupted = [
 ].join(' ')
 
 type Connection = {
-  provider: 'anthropic' | 'openai' | 'gemini'
+  provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter'
   model: string
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
 export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
-  const { provider, model } = getProfile(roleProfile('reasoning'))
-  if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini')
-    throw new Error('Choose an Anthropic, OpenAI or Gemini Reasoning preset in the agent’s settings for Pi.')
+  const { provider, model } = getProfile(taskProfile('agent-coding'))
+  if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini' && provider !== 'openrouter')
+    throw new Error(
+      'Choose an Anthropic, OpenAI, Gemini or OpenRouter preset in the agent’s AI → Models → By Task → Agent coding.',
+    )
   // The owner's Sky takes a shared connection down while it restarts. Hold on to it, so that Pi sees a lost connection
   // and tries again. Looking for a key at that moment would end the job.
   const network = sharingModels(provider)
@@ -63,7 +67,7 @@ export const runPi: TerminalHarness = async (mission, signal, progress, job) => 
     : keychainAuthFetch(
         new KeychainSecretsProvider(),
         PROVIDER_KEYS[provider].secret,
-        'Connect the agent’s Reasoning model or enable shared model access.',
+        'Connect the agent’s coding model or enable shared model access.',
       )
   const folder = job && (await openJob(job))
   return piSession({ provider, model, network }, homedir(), mission, signal, progress, undefined, folder)
@@ -75,6 +79,7 @@ function inference({ provider, model, network }: Connection): typeof fetch {
   const endpoint = {
     anthropic: 'https://api.anthropic.com/v1/messages',
     openai: 'https://api.openai.com/v1/responses',
+    openrouter: OPENROUTER_CHAT,
     gemini:
       'https://generativelanguage.googleapis.com/v1beta/models/' +
       encodeURIComponent(model) +
@@ -136,8 +141,10 @@ export async function piSession(
       signal,
     })
     const model = runtime.getModel(provider === 'gemini' ? 'google' : provider, id)
-    if (!model)
-      throw new Error('Pi does not recognize ' + id + '. Choose another Reasoning preset in the agent’s settings.')
+    if (!model || (provider === 'openrouter' && model.api !== 'openai-completions'))
+      throw new Error(
+        'Pi does not support ' + id + '. Choose another preset under Agent coding in the agent’s settings.',
+      )
     await runtime.setRuntimeApiKey(model.provider, 'sky-managed')
     const stream = runtime.streamSimple.bind(runtime)
     const transport = inference(connection)
@@ -251,7 +258,7 @@ export async function piSession(
         if (last?.role === 'assistant' && last.stopReason === 'length')
           throw new Error('Pi’s answer was cut off. Narrow the objective and check the work already done.')
         throw Object.assign(
-          new Error('Pi could not finish. Check the agent’s Reasoning model, connection and shared usage limit.'),
+          new Error('Pi could not finish. Check the agent’s coding model, connection and shared usage limit.'),
           { isRetryable: unanswered },
         )
       }

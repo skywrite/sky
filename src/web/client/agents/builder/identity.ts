@@ -70,7 +70,7 @@ function pick<T>(items: T[]): T {
 
 export function available(name: string, report: AgentsReport) {
   const key = agentKey(name)
-  return key !== 'new' && !report.agents.some((a) => a.key === key)
+  return key !== 'new' && !report.agents.some((a) => a.key === key || agentKey(a.name) === key)
 }
 
 function suggest(report: AgentsReport, previous: string[], preference?: InterviewReply['portraitSubject']) {

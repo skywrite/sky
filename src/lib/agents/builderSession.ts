@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { interviewReply, maxExchanges, portraitSubject } from './interview.ts'
+import { planSchema } from './resources.ts'
 import type { AgentBrief } from './types.ts'
 
 // The owner can stop halfway through an edit. A saved draft confers no access and is
@@ -39,6 +40,9 @@ const draft = z.strictObject({
       personality: field,
     })
     .partial(),
+  plan: planSchema.optional(),
+  codingModel: z.string().max(160).optional(),
+  useForReasoning: z.boolean().optional(),
   portrait: z.boolean(),
   identity: z
     .strictObject({
@@ -55,6 +59,7 @@ const draft = z.strictObject({
     recordings: z.boolean(),
   }),
   requests: z.string().max(32),
+  openRouterPrice: z.string().max(32).optional(),
   images: z.string().max(32),
   shared: z.boolean(),
   suggest: z.boolean(),

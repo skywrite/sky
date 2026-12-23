@@ -12,6 +12,7 @@ import type { Reserve } from './policy.ts'
 
 export const Access = z.strictObject({
   enabled: z.boolean(),
+  openRouterMaxPrice: z.number().min(0).max(1000).optional(),
   dailyRequests: z.number().int().min(1).max(10000),
   dailyImages: z.number().int().min(0).max(100),
 })
@@ -49,7 +50,9 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
       const name = provider + '/' + model
       entry.models[name] = (entry.models[name] ?? 0) + 1
       await writeJson(totals, entry)
-      return true
+      return provider === 'openrouter' && settings.openRouterMaxPrice !== undefined
+        ? { maxPrice: settings.openRouterMaxPrice }
+        : true
     })
   const save = (settings: z.infer<typeof Access>) =>
     withProcessLock(file + '.lock', () => writeJson(file, Access.parse(settings)))

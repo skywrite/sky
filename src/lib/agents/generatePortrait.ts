@@ -6,8 +6,7 @@ import type { AgentIdentity } from '#shared/config/types.ts'
 import { isChatPng } from './image.ts'
 import { portraitPath } from './portrait.ts'
 
-export async function generatePortrait(
-  local: string,
+export async function renderPortrait(
   { name, role, appearance }: AgentIdentity & { appearance?: string },
   render = renderImages,
 ) {
@@ -25,10 +24,19 @@ export async function generatePortrait(
   })
   if (!image || image.data.byteLength > 8 * 1024 * 1024 || !isChatPng(Buffer.from(image.data)))
     throw new Error('Invalid portrait.')
+  return Buffer.from(image.data)
+}
+
+export async function generatePortrait(
+  local: string,
+  agent: AgentIdentity & { appearance?: string },
+  render = renderImages,
+) {
+  const data = await renderPortrait(agent, render)
   // Polling and VM startup can both see the photo while the worker is writing.
   const target = portraitPath(local)
   const temporary = target + '.' + randomUUID() + '.tmp'
-  await writeFile(temporary, image.data, { flag: 'wx', mode: 0o600 })
+  await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
   try {
     await link(temporary, target)
   } finally {

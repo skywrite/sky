@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Executed inside Ubuntu. Only the identity step receives the agent's name and role.
+# Executed inside Ubuntu. Only the identity step receives the agent's profile and work settings.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export HOME=/home/sky
@@ -93,14 +93,23 @@ case "$1" in
     ;;
   identity)
     cd "$app/src"
-    as_sky bun -e '
-      import { readSkyConfigFile } from "./_shared-ts/config/loader.ts"
-      import { setConfigValues } from "./_shared-ts/config/write.ts"
-      const { name, role } = JSON.parse(process.argv[1])
-      const current = readSkyConfigFile()?.parsed.agent
-      if (current?.name !== name || current?.role !== role)
-        setConfigValues([{ path: ["agent", "name"], value: name }, { path: ["agent", "role"], value: role }])
-    ' "$3"
+    if [ -f lib/agents/guestIdentity.ts ]; then
+      as_sky bun -e '
+        import { installIdentity } from "./lib/agents/guestIdentity.ts"
+        await installIdentity(JSON.parse(process.argv[1]))
+      ' "$3"
+    else
+      # Older guests use the display name for routing. Keep their original key until they update.
+      as_sky bun -e '
+        import { readSkyConfigFile } from "./_shared-ts/config/loader.ts"
+        import { setConfigValues } from "./_shared-ts/config/write.ts"
+        const {name, role, folder} = JSON.parse(process.argv[1])
+        const current = readSkyConfigFile()?.parsed.agent
+        const display = folder ? current?.name ?? folder : name
+        if (current?.name !== display || current?.role !== role)
+          setConfigValues([{path:["agent","name"], value:display},{path:["agent","role"],value:role}])
+      ' "$3"
+    fi
     ;;
   browser-cache)
     # Only the clean builder can supply packages to other machines. Keep Playwright's

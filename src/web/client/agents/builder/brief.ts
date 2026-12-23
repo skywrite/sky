@@ -1,6 +1,7 @@
 import type { Draft, Turn } from '#lib/agents/builderSession.ts'
 import type { InterviewRequest, Proposal } from '#lib/agents/interview.ts'
 import { guidance, topicFor } from '#lib/agents/outcomes.ts'
+import { planSchema } from '#lib/agents/resources.ts'
 import {
   agentName,
   checkApproach,
@@ -106,14 +107,25 @@ export function build(d: Draft, report: AgentsReport) {
     personality: fields.personality.trim(),
   }
   const setup: AgentSetup = {
+    ...(d.plan && { plan: d.plan }),
+    ...(d.codingModel && { codingModel: d.codingModel }),
+    ...(d.codingModel && d.useForReasoning && { useForReasoning: true }),
     ...(d.portrait && {
       portrait: true,
       ...(d.identity?.appearance.trim() && { appearance: d.identity.appearance.trim() }),
     }),
-    ...(d.shared && { models: { dailyRequests: Number(d.requests), dailyImages: Number(d.images) } }),
+    ...(d.shared && {
+      models: {
+        dailyRequests: Number(d.requests),
+        dailyImages: Number(d.images),
+        ...(d.openRouterPrice?.trim() && { openRouterMaxPrice: Number(d.openRouterPrice) }),
+      },
+    }),
   }
   const access = d.selection.ids.length ? d.selection : undefined
   const issue = () => {
+    if (d.plan && !planSchema.safeParse(d.plan).success)
+      return 'Check the machine sizes and work limits under Settings & Access.'
     if (!agentName.test(name) || name.length > 40)
       return 'Use up to 40 letters, numbers, spaces or hyphens for the name. Start with a letter or number.'
     if (!available(name, report)) return 'That name is taken or reserved. Choose another.'
@@ -131,9 +143,11 @@ export function build(d: Draft, report: AgentsReport) {
     if (brief.success.length > 4000) return 'Shorten the success criteria to 4,000 characters.'
     if (brief.personality.length > 4000) return 'Shorten the personality to 4,000 characters.'
     if (setup.models) {
-      const { dailyRequests: r, dailyImages: i } = setup.models
+      const { dailyRequests: r, dailyImages: i, openRouterMaxPrice: price } = setup.models
+      if (price !== undefined && (!Number.isFinite(price) || price < 0 || price > 1000))
+        return 'Choose an OpenRouter price from $0 to $1,000 per million tokens or leave the ceiling blank.'
       if (!/^\d+$/.test(d.requests) || !/^\d+$/.test(d.images) || r < 1 || r > 10000 || i > Math.min(r, 100))
-        return 'Check model limits in Settings & access. Allow 1–10,000 requests and 0–100 images a day. Images count toward the request limit.'
+        return 'Check model limits in Settings & Access. Allow 1–10,000 requests and 0–100 images a day. Images count toward the request limit.'
     }
     return ''
   }

@@ -4,10 +4,12 @@ import * as path from 'node:path'
 import type { agentRoots } from '#config'
 import { getCommandPath, runCommand } from '#lib/sys/command.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
+import { plans, resources, sameMachine, type Resources, type MachineSample } from './resources.ts'
 import type { AgentAction } from './types.ts'
 
 export type Roots = ReturnType<typeof agentRoots>
 export interface Operation {
+  resources?: Resources
   registration?: string
   /** A watchdog request applies only to the guest boot that made it. */
   recoverBoot?: string
@@ -53,20 +55,13 @@ export const stateDir = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'vm')
 export const stageFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'stage.json')
 
 /** Image builders never get an agent's mounts, forwarded ports or identity. */
-export function machineArgs(pack?: string) {
+export function machineArgs(pack?: string, sizing: Resources = plans.Standard.machine) {
   return [
     'create',
     '--name',
     vmName,
     ...(pack ? ['--from', pack] : ['--image', 'ubuntu:24.04']),
-    '--cpus',
-    '2',
-    '--mem',
-    '4096',
-    '--storage',
-    '24',
-    '--overlay',
-    '8',
+    ...sizeArgs(sizing),
     '--net-backend',
     'virtio-net',
     '--block-private',
@@ -74,9 +69,9 @@ export function machineArgs(pack?: string) {
   ]
 }
 
-export function createArgs(port: number, [notebook, data]: string[], pack: string) {
+export function createArgs(port: number, [notebook, data]: string[], pack: string, sizing?: Resources) {
   return [
-    ...machineArgs(pack),
+    ...machineArgs(pack, sizing),
     '--volume',
     notebook + ':/home/sky/Sky:rw',
     '--volume',
@@ -90,7 +85,74 @@ export function createArgs(port: number, [notebook, data]: string[], pack: strin
   ]
 }
 
+export function sizeArgs(sizing: Resources) {
+  const { cpus, memory, storage, overlay } = resources.parse(sizing)
+  return ['--cpus', String(cpus), '--mem', String(memory), '--storage', String(storage), '--overlay', String(overlay)]
+}
+
+export function actualResources(vm: MachineInfo): Resources | undefined {
+  const { cpus, memory_mib: memory, storage_gb: storage, overlay_gb: overlay } = vm
+  if (!cpus || !memory || !storage || !overlay) return
+  return { cpus, memory, storage, overlay }
+}
+
+export function updateArgs(current: MachineInfo, requested: Resources) {
+  const actual = actualResources(current)
+  if (!actual) throw new Error('SmolVM could not report the current disk sizes. Check the machine before resizing.')
+  if (sameMachine(actual, requested)) return
+  if (requested.storage < actual.storage || requested.overlay < actual.overlay)
+    throw new Error('SmolVM disks can only grow. Keep at least the current storage and overlay sizes.')
+  if (!['stopped', 'created'].includes(current.state))
+    throw new Error('Stop the agent before applying new machine resources.')
+  return ['update', '--name', vmName, ...sizeArgs(requested)]
+}
+
+export async function sampleMachine(command: ReturnType<typeof machine>['command']): Promise<MachineSample> {
+  const [stats, df] = await Promise.all([
+    command(['stats', '--name', vmName, '--json'], 5000),
+    command(['exec', '--name', vmName, '--user', 'sky', '--', 'df', '-Pk', '/'], 5000).catch(() => ''),
+  ])
+  const { cpu_percent, memory } = JSON.parse(stats)
+  // Some SmolVM backends return null for CPU. Sample Linux counters over a short interval in that case.
+  const cpu = Number.isFinite(cpu_percent) ? Math.round(cpu_percent) : await sampleCpu(command).catch(() => undefined)
+  const disk = /\s(\d+)\s+(\d+)\s+\d+\s+\d+%\s+\/$/.exec(df.trim())
+  return {
+    ...(cpu !== undefined && { cpu }),
+    ...(Number.isFinite(memory?.used_bytes) && { usedMiB: Math.round(memory.used_bytes / 1024 ** 2) }),
+    ...(disk && { diskTotalGiB: Number(disk[1]) / 1024 ** 2, diskUsedGiB: Number(disk[2]) / 1024 ** 2 }),
+  }
+}
+
+async function sampleCpu(command: ReturnType<typeof machine>['command']) {
+  const ticks = await command(
+    [
+      'exec',
+      '--name',
+      vmName,
+      '--user',
+      'sky',
+      '--',
+      '/bin/sh',
+      '-c',
+      "head -1 /proc/stat; sleep 0.25; head -1 /proc/stat; grep -c '^cpu[0-9]' /proc/stat",
+    ],
+    5000,
+  )
+  const [first, second, count] = ticks.trim().split('\n')
+  const counters = (line: string) => line.trim().split(/\s+/).slice(1, 9).map(Number)
+  const start = counters(first)
+  const delta = counters(second).map((n, i) => n - start[i])
+  const total = delta.reduce((a, b) => a + b, 0)
+  const busy = total - delta[3] - delta[4]
+  const percent = (100 * Number(count) * busy) / total
+  if (Number.isFinite(percent) && percent >= 0 && percent <= 3200) return Math.round(percent)
+}
+
 export interface MachineInfo {
+  cpus?: number
+  memory_mib?: number
+  storage_gb?: number
+  overlay_gb?: number
   pid?: number
   mediation_machine_id?: string
   credentials?: { name: string }[]
@@ -159,8 +221,10 @@ export function smolvm(binary: string, dir: string) {
         timezone,
       ]
       // Pass data as an argument, never as part of the shell program or a new mount.
-      if (agent) args.push(JSON.stringify({ name: agent.name, role: agent.role }))
-      else if (extra) args.push(extra)
+      if (agent) {
+        const { name, role, folder, work, codingModel, useForReasoning, hidePortrait } = agent
+        args.push(JSON.stringify({ name, role, folder, work, codingModel, useForReasoning, hidePortrait }))
+      } else if (extra) args.push(extra)
       await command(args, 1_100_000)
     },
   }

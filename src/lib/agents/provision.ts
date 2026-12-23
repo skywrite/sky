@@ -16,6 +16,7 @@ import {
   mountPaths,
   stageFile,
   stateDir,
+  updateArgs,
   vmName,
   type Operation,
 } from './runtime.ts'
@@ -76,7 +77,7 @@ export default async function provision(
     await stage('Creating the virtual machine')
     browser = 'local'
     await writeJson(browserFile(roots), browser)
-    await vm.command(createArgs(port, await mountPaths(roots), pack), 120_000)
+    await vm.command(createArgs(port, await mountPaths(roots), pack, operation.resources), 120_000)
   } else if (!browser && installed < 3) {
     browser = 'legacy'
     await writeJson(browserFile(roots), browser)
@@ -86,6 +87,13 @@ export default async function provision(
     if (!operation.registration) throw new Error('Restart setup from the agent profile to verify this registration.')
     // A SmolVM that keeps its records elsewhere may not need this, so leave the last word to its start.
     if (current) await releaseNumber(roots, current, vm.command).catch(() => {})
+    if (current && operation.resources) {
+      const update = updateArgs(current, operation.resources)
+      if (update) {
+        await stage('Applying virtual machine resources')
+        await vm.command(update, 120_000)
+      }
+    }
     await runtime.start(binary, roots, operation.registration)
   }
   if (installed < 2) {

@@ -8,17 +8,20 @@ import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
-import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
+import { AgentError, agentBrief, profileEdit, portraitPreview, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
 import { updateAnswer, updateReview } from '#lib/agents/maintenance/review.ts'
 import type { Idea } from '#lib/agents/outcomes.ts'
+import { repositoryAction } from '#lib/agents/repositories.ts'
+import { planSchema } from '#lib/agents/resources.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { hold } from '../../activity.ts'
+import { trashFile } from '../attachments/keep.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
@@ -32,6 +35,9 @@ const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
     .strictObject({
+      plan: planSchema.optional(),
+      codingModel: z.string().min(1).max(160).optional(),
+      useForReasoning: z.boolean().optional(),
       portrait: z.boolean().optional(),
       appearance: z.string().trim().min(1).max(160).optional(),
       models: Access.omit({ enabled: true }).optional(),
@@ -71,6 +77,23 @@ export function createAgentRoutes(
       return c.json(await previewDocument(files[0]), 200, { 'Cache-Control': 'private, no-store' })
     },
   )
+  app.post(
+    '/:key/profile',
+    ownerOnly,
+    bodyLimit({
+      maxSize: 12 * 1024 * 1024,
+      onError: (c) => c.json({ message: 'Choose a smaller photo. The current profile is unchanged.' }, 413),
+    }),
+    async (c) => {
+      if (!host.workspace) return c.notFound()
+      const edit = profileEdit.safeParse(await c.req.json().catch(() => null))
+      if (!edit.success)
+        return c.json({ message: 'Check the name, role, photo size and resource limits. No changes were saved.' }, 400)
+      return c.json(
+        await host.workspace.edit(c.req.param('key'), edit.data, (source) => trashFile(source, removal.trashDir)),
+      )
+    },
+  )
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
@@ -97,6 +120,34 @@ export function createAgentRoutes(
   app.use('*', (c, next) => (c.req.path.endsWith('/chat') ? chatLimit : standardLimit)(c, next))
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
+  app.on(['GET', 'POST'], '/:key/repositories', ownerOnly, async (c) => {
+    if (!host.workspace) return c.notFound()
+    c.header('Cache-Control', 'no-store')
+    const key = c.req.param('key')
+    if (c.req.method === 'GET') return c.json(await host.workspace.repositories(key))
+    const input = repositoryAction.safeParse(await c.req.json().catch(() => null))
+    if (!input.success)
+      return c.json({ message: 'Check the GitHub owner/repository, title and review. No changes were made.' }, 400)
+    const release = hold('agent repository')
+    try {
+      return c.json(await host.workspace.repositories(key, input.data))
+    } finally {
+      release()
+    }
+  })
+  app.get('/:key/usage', ownerOnly, async (c) => {
+    if (!host.workspace) return c.notFound()
+    return c.json(await host.workspace.sample(c.req.param('key')), 200, { 'Cache-Control': 'no-store' })
+  })
+  app.post('/:key/preview', ownerOnly, async (c) => {
+    if (!host.workspace) return c.notFound()
+    const input = portraitPreview.safeParse(await c.req.json().catch(() => null))
+    if (!input.success)
+      return c.json({ message: 'Enter a name, role and up to 160 characters for the photo description.' }, 400)
+    return c.json({ photo: await host.workspace.preview(c.req.param('key'), input.data) }, 200, {
+      'Cache-Control': 'no-store',
+    })
+  })
   app.post('/prepare', ownerOnly, async (c) => {
     await host.prepare()
     return c.json({ ok: true }, 202)
@@ -179,7 +230,15 @@ export function createAgentRoutes(
     c.header('Cache-Control', 'no-store')
     if (c.req.method === 'GET') return c.json(await host.inference.settings(key))
     const grant = Access.safeParse(await c.req.json().catch(() => null))
-    if (!grant.success) return c.json({ message: 'Choose daily limits of 1–10,000 requests and 0–100 images.' }, 400)
+    if (!grant.success)
+      return c.json(
+        {
+          message: grant.error.issues.some((i) => i.path[0] === 'openRouterMaxPrice')
+            ? 'Choose an OpenRouter price between $0 and $1,000 per million tokens or leave it blank.'
+            : 'Choose daily limits of 1–10,000 requests and 0–100 images.',
+        },
+        400,
+      )
     return c.json(await host.inference.settings(key, grant.data))
   })
   app.on(['GET', 'POST'], '/:key/chat', async (c) => {
@@ -315,9 +374,11 @@ export function createAgentRoutes(
         {
           message: parsed.error.issues.some((issue) => issue.path[1] === 'appearance')
             ? 'Use up to 160 characters for the profile photo description.'
-            : setupError
-              ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
-              : 'Check the agent name and complete the role, success criteria and personality.',
+            : parsed.error.issues.some((issue) => issue.path[1] === 'plan')
+              ? 'Check the virtual machine sizes and assignment limits in Settings & Access.'
+              : setupError
+                ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
+                : 'Check the agent name and complete the role, success criteria and personality.',
         },
         400,
       )

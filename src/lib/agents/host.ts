@@ -9,17 +9,22 @@ import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { browserMode, finishBackground, taskStatus } from './background.ts'
+import { browserMode, copyPortrait, finishBackground, taskStatus } from './background.ts'
 import type { BrokerManager } from './broker/manager.ts'
 import type { Heartbeat } from './heartbeat.ts'
+import { isChatPng } from './image.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
 import type { MaintenanceReport } from './maintenance/report.ts'
 import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
-import { portraitVersion, readPortrait } from './portrait.ts'
+import { maxPortraitBytes, replacePortrait, portraitVersion, readPortrait } from './portrait.ts'
+import { repositories, type RepositoryAction } from './repositories.ts'
+import { planSchema } from './resources.ts'
 import { clearRestarts, nextStep, readRestarts, rebootRequest, saveRestarts, wentDown } from './restarts.ts'
 import {
+  actualResources,
+  sampleMachine,
   checkFolder,
   findSmolvm,
   checkMachine,
@@ -60,13 +65,54 @@ export const agentBrief = z.strictObject({
   personality: z.string().trim().min(1).max(4000),
 })
 const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const preferences = agentBrief.pick({ name: true, role: true }).extend({
+  revision: z.number().int().nonnegative(),
+  plan: planSchema.optional(),
+  hidePortrait: z.boolean().optional(),
+})
+const editBase = z.strictObject({ registration: z.string().min(1).max(128), revision: z.number().int().nonnegative() })
+export const profileEdit = z.discriminatedUnion('action', [
+  editBase.extend({ action: z.literal('resources'), plan: planSchema }),
+  editBase.extend({
+    action: z.literal('identity'),
+    name: agentBrief.shape.name,
+    role: agentBrief.shape.role,
+    photo: z
+      .string()
+      .min(1)
+      .max(Math.ceil(maxPortraitBytes / 3) * 4)
+      .nullable()
+      .optional(),
+  }),
+])
+export const portraitPreview = editBase.extend({
+  name: agentBrief.shape.name,
+  role: agentBrief.shape.role,
+  appearance: z.string().trim().max(160),
+})
+const settingsFile = (roots: Roots) => path.join(roots.DIR_SKY_LOCAL, 'profile.json')
+
+async function codingModels() {
+  const { PROFILES } = await import('#shared/ai/models.ts')
+  const seen = new Set<string>()
+  return Object.entries(PROFILES).flatMap(([value, profile]) => {
+    if (!['anthropic', 'openai', 'gemini', 'openrouter'].includes(profile.provider) || seen.has(profile.model))
+      return []
+    seen.add(profile.model)
+    return [{ value, label: profile.label || profile.model }]
+  })
+}
+
 const recordSchema = agentBrief.extend({
+  codingModel: z.string().optional(),
+  useForReasoning: z.boolean().optional(),
+  plan: planSchema.optional(),
   portraitRequested: z.boolean().optional(),
   key: z.string().regex(keyPattern),
   port: z.number().int().min(1024).max(65535),
   timezone: z.string(),
 })
-type RecordData = z.infer<typeof recordSchema> & { registration: string }
+type RecordData = z.infer<typeof recordSchema> & { registration: string; revision?: number; hidePortrait?: boolean }
 interface HostConfig {
   DIR_SKY_LOCAL: string
   TIMEZONE?: string
@@ -160,7 +206,12 @@ export function createAgentsHost(
   const identity = (): NotebookAgent | undefined => {
     try {
       const agent = agentIdentity(configuredAgent())
-      if (agent) return { ...agent, key: selfKey, portraitVersion: portraitVersion(config.DIR_SKY_LOCAL) }
+      if (agent)
+        return {
+          ...agent,
+          key: selfKey,
+          portraitVersion: agent.hidePortrait ? undefined : portraitVersion(config.DIR_SKY_LOCAL),
+        }
     } catch {
       // Keep serving the notebook if the local settings are temporarily unreadable.
       return undefined
@@ -180,7 +231,12 @@ export function createAgentsHost(
     const record = recordSchema.parse(raw)
     if (record.key !== key) throw new AgentError('The saved agent does not match its folder.')
     // agent.json is written once. Its identity also covers agents created before deletion was available.
-    return { ...record, registration: [info.ino, info.birthtimeMs, record.port].join('-') }
+    const overrides = await readJson(settingsFile(roots))
+    return {
+      ...record,
+      ...(overrides ? preferences.parse(overrides) : {}),
+      registration: [info.ino, info.birthtimeMs, record.port].join('-'),
+    }
   }
   // Keep the lock outside the removable tree. Even a job status read can create a lock folder.
   function locked<T>(key: string, run: () => Promise<T>) {
@@ -205,6 +261,32 @@ export function createAgentsHost(
     })
     return entries.filter((e) => e.isDirectory() && keyPattern.test(e.name)).map((e) => e.name)
   }
+  // A rename and a new registration can compete for the same label under different folder locks.
+  function withDisplayName<T>(key: string, name: string, save: () => Promise<T>) {
+    return withProcessLock(path.join(config.DIR_SKY_LOCAL, 'locks', 'display-names'), async () => {
+      const wanted = agentKey(name)
+      if (wanted === 'new') throw new AgentError('Choose a name other than New.')
+      for (const other of await registered()) {
+        if (other === key) continue
+        const existing = await read(other).catch(() => null)
+        if (other === wanted || (existing && agentKey(existing.name) === wanted))
+          throw new AgentError('An agent already uses ' + name + ' as its name or link. Choose another display name.')
+      }
+      return save()
+    })
+  }
+  function guestSettings(record: z.infer<typeof recordSchema> & { hidePortrait?: boolean }) {
+    return {
+      name: record.name,
+      role: record.role,
+      ...(agentKey(record.name) !== record.key && { folder: record.key }),
+      ...(record.hidePortrait && { hidePortrait: true }),
+      ...(record.plan && { work: record.plan.work }),
+      ...(record.codingModel && { codingModel: record.codingModel }),
+      ...(record.useForReasoning && { useForReasoning: true }),
+    }
+  }
+
   const start = async (
     record: z.infer<typeof recordSchema>,
     action: AgentAction,
@@ -213,7 +295,7 @@ export function createAgentsHost(
     const roots = config.agentRoots(record.key)
     await ensureSoftwareIdle(roots)
     const job = runtime.lifecycle(roots)
-    const agent = { name: record.name, role: record.role }
+    const agent = guestSettings(record)
     const saved = await read(record.key)
     if (!saved) throw new AgentError('Restore the agent registration before managing this VM.')
     if (action === 'start') {
@@ -228,6 +310,7 @@ export function createAgentsHost(
       timezone: record.timezone,
       action,
       agent,
+      ...(record.plan && { resources: record.plan.machine }),
       ...options,
     })
     if (active.input.action !== action)
@@ -294,10 +377,10 @@ export function createAgentsHost(
   }
   async function summary(record: RecordData, binary: string | null, details = false): Promise<AgentSummary> {
     const roots = config.agentRoots(record.key)
-    const version = portraitVersion(roots.DIR_SKY_LOCAL)
+    const version = record.hidePortrait ? undefined : portraitVersion(roots.DIR_SKY_LOCAL)
     const job = await runtime.lifecycle(roots).status()
-    const extra: Pick<AgentSummary, 'portraitPending' | 'browserSetup'> = {}
-    if (details && record.portraitRequested && version === undefined) {
+    const extra: Pick<AgentSummary, 'portraitPending' | 'browserSetup' | 'actual'> = {}
+    if (details && !record.hidePortrait && record.portraitRequested && version === undefined) {
       const photo = await taskStatus(roots, 'portrait')
       if (photo === 'running' || (!photo && job?.status === 'running' && job.input.portrait))
         extra.portraitPending = true
@@ -313,6 +396,7 @@ export function createAgentsHost(
       ...record,
       ...extra,
       ...(details && maintenance.items(record)?.length && { maintenance: maintenance.items(record) }),
+      ...(record.hidePortrait && { portraitRequested: false }),
       ...(credentials.length && {
         hasCredentialBindings: true,
         removeCredentials: `smolvm --state-dir '${stateDir(roots)}' machine credentials remove --name ${vmName} ${credentials.join(' ')}`,
@@ -331,6 +415,7 @@ export function createAgentsHost(
       .machine(binary, roots)
       .inspect()
       .catch(() => null)
+    if (vm && details) extra.actual = actualResources(vm)
     credentials = vm?.credentials?.map(({ name }) => name) ?? []
     if (vm?.state === 'running') {
       try {
@@ -369,7 +454,108 @@ export function createAgentsHost(
       return result('failed', 'The VM is running but Sky did not answer. Stop and start the agent again.')
     return result('stopped', 'The notebook is saved. Start this agent to reopen it.')
   }
+  function matching(record: RecordData, input: { registration: string; revision: number }) {
+    if (record.registration !== input.registration || (record.revision ?? 0) !== input.revision)
+      throw new AgentError('This profile has changed. Reopen it and review the latest settings before saving.')
+  }
+  async function verified(record: RecordData) {
+    const roots = config.agentRoots(record.key)
+    const binary = await runtime.findSmolvm()
+    if (!binary) throw new AgentError('Install SmolVM to check this agent’s machine.')
+    const vm = runtime.machine(binary, roots)
+    const current = await vm.inspect()
+    if (current) checkMachine(current, record.port, await mountPaths(roots))
+    return { roots, vm, current }
+  }
+  const workspace = {
+    async repositories(key: string, input?: RepositoryAction) {
+      return withAgent(key, async (record) => {
+        const local = config.agentRoots(key).DIR_SKY_LOCAL
+        if (!input || input.action === 'disconnect') return repositories(local, record.registration, undefined, input)
+        const { vm, current } = await verified(record)
+        return repositories(local, record.registration, current?.state === 'running' ? vm.command : undefined, input)
+      })
+    },
+    async sample(key: string) {
+      const vm = await withAgent(key, async (record) => {
+        const { vm, current } = await verified(record)
+        if (current?.state !== 'running') throw new AgentError('Start this agent to check its resource usage.')
+        return vm
+      })
+      return sampleMachine(vm.command)
+    },
+    async preview(key: string, input: z.infer<typeof portraitPreview>) {
+      await withAgent(key, async (record) => matching(record, input))
+      if (!(await portraitAvailable()))
+        throw new AgentError('Connect OpenAI in Settings → Connections to generate a photo. You can also upload one.')
+      const { renderPortrait } = await import('./generatePortrait.ts')
+      try {
+        return (await renderPortrait(input)).toString('base64')
+      } catch {
+        throw new AgentError(
+          'Could not generate a photo. Check OpenAI in Connections. Your current photo is unchanged.',
+        )
+      }
+    },
+    async edit(key: string, change: z.infer<typeof profileEdit>, trash: (source: string) => Promise<string>) {
+      const input = profileEdit.parse(change)
+      return withAgent(key, async (record) => {
+        matching(record, input)
+        const { roots, vm, current } = await verified(record)
+        if (
+          (await runtime.lifecycle(roots).status())?.status === 'running' ||
+          (await taskStatus(roots, 'portrait')) === 'running'
+        )
+          throw new AgentError('Setup is still in progress. Wait for it to finish before editing this profile.')
+        const save = async () => {
+          const next = preferences.parse({
+            name: record.name,
+            role: record.role,
+            plan: record.plan,
+            revision: input.revision + 1,
+            hidePortrait: record.hidePortrait,
+          })
+          if (input.action === 'resources') {
+            const actual = current && actualResources(current)
+            if (current && !actual)
+              throw new AgentError('Could not read the current disk sizes. Check SmolVM before resizing.')
+            if (actual && (input.plan.machine.storage < actual.storage || input.plan.machine.overlay < actual.overlay))
+              throw new AgentError(
+                'Storage and overlay disks can only grow. Keep the current disk sizes or choose larger ones.',
+              )
+            next.plan = input.plan
+          } else {
+            next.name = input.name
+            next.role = input.role
+            if (input.photo !== undefined) {
+              const bytes = input.photo === null ? null : Buffer.from(input.photo, 'base64')
+              if (bytes && (bytes.length > maxPortraitBytes || !isChatPng(bytes)))
+                throw new AgentError('Choose a PNG photo up to 8 MB and 10 megapixels. The current photo is unchanged.')
+              await replacePortrait(roots.DIR_SKY_LOCAL, bytes, trash)
+              next.hidePortrait = !bytes
+            }
+          }
+          await writeJson(settingsFile(roots), next, 2)
+          return next
+        }
+        const next =
+          input.action === 'identity' && input.name !== record.name
+            ? await withDisplayName(key, input.name, save)
+            : await save()
+        if (current?.state === 'running') {
+          try {
+            await vm.install('identity', record.timezone, guestSettings({ ...record, ...next }))
+            if (input.action === 'identity' && input.photo) await copyPortrait(roots, vm.command)
+          } catch {
+            return { pending: true }
+          }
+        }
+        return { pending: current?.state !== 'running' }
+      })
+    },
+  }
   return {
+    workspace,
     identity,
     notices: () => {
       try {
@@ -391,9 +577,10 @@ export function createAgentsHost(
       return agent.port
     },
     async portrait(key: string) {
-      if (key === selfKey) return identity() ? readPortrait(config.DIR_SKY_LOCAL) : null
+      if (key === selfKey) return identity()?.portraitVersion !== undefined ? readPortrait(config.DIR_SKY_LOCAL) : null
       requireOwner()
-      if (!(await read(key).catch(() => null))) return null
+      const agent = await read(key).catch(() => null)
+      if (!agent || agent.hidePortrait) return null
       return readPortrait(config.agentRoots(key).DIR_SKY_LOCAL)
     },
     async list(): Promise<AgentsReport> {
@@ -412,51 +599,58 @@ export function createAgentsHost(
         }),
       )
       const agents = rows.filter((a): a is AgentSummary => a !== null)
-      return { agents, problems, available: !!binary, timezone: await timezone() }
+      return { agents, problems, available: !!binary, timezone: await timezone(), codingModels: await codingModels() }
     },
     async create(input: AgentBrief, setup?: AgentSetup) {
       requireOwner()
       const brief = agentBrief.parse(input)
+      if (setup?.codingModel && !(await codingModels()).some((model) => model.value === setup.codingModel))
+        throw new AgentError('Choose an available coding model before creating this agent.')
+      const plan = setup?.plan && planSchema.parse(setup.plan)
       const key = agentKey(brief.name)
-      if (key === 'new') throw new AgentError('Choose a name other than New.')
       if (!(await runtime.findSmolvm()))
         throw new AgentError('Install SmolVM on the Sky host before creating an agent.')
       const roots = config.agentRoots(key)
       await mkdir(directory, { recursive: true, mode: 0o700 })
       await checkFolder(directory)
-      return locked(key, async () => {
-        if (new Set(Object.values(roots)).size !== 3)
-          throw new AgentError('Set separate notebook, data and runtime directories before creating an agent.')
-        for (const dir of Object.values(roots)) {
-          if (dir.includes(':')) throw new AgentError('Choose Sky directories without colons for SmolVM.')
-          await mkdir(path.dirname(dir), { recursive: true, mode: 0o700 })
-          await checkFolder(path.dirname(dir))
-          const occupied = await readdir(path.dirname(dir))
-          if (occupied.some((name) => name.toLowerCase() === key))
-            throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
-        }
-        // A missing image connection must never block creation or trigger retries at startup.
-        const portrait = setup?.portrait && (await portraitAvailable().catch(() => false))
-        const record = {
-          ...brief,
-          key,
-          port: await choosePort(),
-          timezone: await timezone(),
-          ...(portrait && { portraitRequested: true }),
-        }
-        for (const dir of Object.values(roots)) await mkdir(dir, { mode: 0o700 })
-        await mountPaths(roots)
-        await mkdir(path.join(roots.DIR_BASE, 'me'), { mode: 0o700 })
-        await writeFile(path.join(roots.DIR_BASE, 'me', 'about.md'), profile(brief), { flag: 'wx', mode: 0o600 })
-        if (setup?.models) {
-          // Seed the same host-only ledger Profile uses, before the new VM can connect.
-          const { ledger } = await import('./inference/manager.ts')
-          await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
-        }
-        await writeJson(file(roots), record, 2)
-        const id = await start(record, 'start', portrait ? { portrait, appearance: setup?.appearance } : {})
-        return { key, waitForSetup: () => waitForSetup(key, id) }
-      })
+      return locked(key, () =>
+        withDisplayName(key, brief.name, async () => {
+          if (new Set(Object.values(roots)).size !== 3)
+            throw new AgentError('Set separate notebook, data and runtime directories before creating an agent.')
+          for (const dir of Object.values(roots)) {
+            if (dir.includes(':')) throw new AgentError('Choose Sky directories without colons for SmolVM.')
+            await mkdir(path.dirname(dir), { recursive: true, mode: 0o700 })
+            await checkFolder(path.dirname(dir))
+            const occupied = await readdir(path.dirname(dir))
+            if (occupied.some((name) => name.toLowerCase() === key))
+              throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
+          }
+          // A missing image connection must never block creation or trigger retries at startup.
+          const portrait = setup?.portrait && (await portraitAvailable().catch(() => false))
+          const record = {
+            ...brief,
+            ...(plan && { plan }),
+            ...(setup?.codingModel && { codingModel: setup.codingModel }),
+            ...(setup?.codingModel && setup.useForReasoning && { useForReasoning: true }),
+            key,
+            port: await choosePort(),
+            timezone: await timezone(),
+            ...(portrait && { portraitRequested: true }),
+          }
+          for (const dir of Object.values(roots)) await mkdir(dir, { mode: 0o700 })
+          await mountPaths(roots)
+          await mkdir(path.join(roots.DIR_BASE, 'me'), { mode: 0o700 })
+          await writeFile(path.join(roots.DIR_BASE, 'me', 'about.md'), profile(brief), { flag: 'wx', mode: 0o600 })
+          if (setup?.models) {
+            // Seed the same host-only ledger Profile uses, before the new VM can connect.
+            const { ledger } = await import('./inference/manager.ts')
+            await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
+          }
+          await writeJson(file(roots), record, 2)
+          const id = await start(record, 'start', portrait ? { portrait, appearance: setup?.appearance } : {})
+          return { key, waitForSetup: () => waitForSetup(key, id) }
+        }),
+      )
     },
     async control(key: string, action: AgentAction) {
       await withAgent(key, async (record) => {
@@ -537,10 +731,11 @@ export function createAgentsHost(
     },
   }
 }
-export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'notices'> & {
+export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'workspace' | 'notices'> & {
   notices?: ReturnType<typeof createAgentsHost>['notices']
   maintenance?: (agent: string) => Promise<MaintenanceReport>
   reviewUpdate?: (agent: string, id: string, input?: UpdateAnswer) => Promise<UpdateReview | undefined>
+  workspace?: ReturnType<typeof createAgentsHost>['workspace']
   broker?: BrokerManager
   software?: AgentSoftware
   inference?: AgentInference

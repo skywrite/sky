@@ -76,6 +76,45 @@ test('Shared providers use the exact operation and authentication for each SDK',
   })
 })
 
+test('OpenRouter shared access excludes alternate routing, hosted tools and private account operations', async () => {
+  const route = 'https://openrouter.ai/api/v1/chat/completions'
+  const model = 'deepseek/deepseek-v4.1-flash-1214'
+  const requests: unknown[] = []
+  const network = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(JSON.parse(String(init?.body)).provider)
+    return new Response('{}')
+  }) as typeof fetch
+  const send = (changes: object, url = route) =>
+    forward(
+      call(url, { model, messages: [], ...changes }),
+      new AbortController().signal,
+      async () => ({ maxPrice: 3 }),
+      network,
+      async () => 'test-only',
+    )
+  const denied = await Promise.all(
+    [
+      { provider: {} },
+      { model: 'openrouter/auto' },
+      { models: [model] },
+      { plugins: [{ id: 'web' }] },
+      { preset: 'saved' },
+      { tools: [{ type: 'web_search' }] },
+    ].map((item) => send(item)),
+  )
+  assert({
+    given: 'untrusted guest requests and the owner’s token price ceiling',
+    should: 'charge only approved inline completions with the host limit',
+    actual: [
+      (await send({})).status,
+      (await send({}, 'https://openrouter.ai/api/v1/key')).status,
+      denied.every((r) => r.status === 403),
+      requests,
+    ],
+    expected: [200, 403, true, [{ max_price: { prompt: 3, completion: 3, request: 0, image: 0 } }]],
+  })
+})
+
 test('An agent still on the previous Sky keeps its models while its machine catches up', async () => {
   const models = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-4-8']
   const statuses = await Promise.all(

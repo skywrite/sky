@@ -89,6 +89,66 @@ function call(id: string, name: string, input: unknown) {
 const reply = (useTool: boolean) =>
   useTool ? call('toolu_1', 'bash', { command: 'cat sample.txt' }) : call('toolu_2', 'finish_mission', result)
 
+test('Pi streams OpenRouter function calls through the host policy', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'sky-router-test-'))
+  try {
+    await writeFile(join(cwd, 'sample.txt'), 'SYNTHETIC_RECORD_COUNT=3')
+    const model = 'deepseek/deepseek-v4.1-flash-1214'
+    const seen: string[] = []
+    const network = async (url: string, init: RequestInit) => {
+      const req = new Request(url, init)
+      const data = Buffer.from(await req.arrayBuffer()).toString('base64')
+      return forward(
+        { id: 1, url, type: req.headers.get('content-type') ?? '', beta: '', data },
+        req.signal,
+        async () => true,
+        (async (_input: RequestInfo | URL, options?: RequestInit) => {
+          seen.push(String(options?.body))
+          const first = seen.length === 1
+          const tool = {
+            index: 0,
+            id: 'call_' + seen.length,
+            type: 'function',
+            function: {
+              name: first ? 'bash' : 'finish_mission',
+              arguments: JSON.stringify(first ? { command: 'cat sample.txt' } : result),
+            },
+          }
+          const chunk = (delta: object, finish_reason: string | null) =>
+            'data: ' +
+            JSON.stringify({
+              id: 'sample',
+              model,
+              object: 'chat.completion.chunk',
+              created: 0,
+              choices: [{ index: 0, delta, finish_reason }],
+            }) +
+            '\n\n'
+          return new Response(
+            chunk({ role: 'assistant', tool_calls: [tool] }, null) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n',
+            { headers: { 'content-type': 'text/event-stream' } },
+          )
+        }) as typeof fetch,
+        async () => 'test-only',
+      )
+    }
+    const report = await piSession(
+      { provider: 'openrouter', model, network },
+      cwd,
+      { objective: 'Count the sample.' },
+      AbortSignal.timeout(5000),
+    )
+    assert({
+      given: 'an OpenRouter coding preset and a guest shell',
+      should: 'complete with tool evidence across two signed requests',
+      actual: [seen.length, seen[1]?.includes('SYNTHETIC_RECORD_COUNT=3'), report],
+      expected: [2, true, result],
+    })
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
 test('Pi runs its own terminal loop through the existing Sky inference policy', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'sky-pi-test-'))
   const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({

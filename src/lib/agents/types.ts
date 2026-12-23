@@ -1,4 +1,5 @@
 import type { AgentIdentity } from '#shared/config/types.ts'
+import type { AgentPlan, Resources } from './resources.ts'
 
 /** Both the creation form and the guest's initial profile use this brief. */
 export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
@@ -10,9 +11,12 @@ export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
 
 /** Explicit host actions. Never infer a grant from a written answer. */
 export interface AgentSetup {
+  plan?: AgentPlan
+  codingModel?: string
+  useForReasoning?: boolean
   portrait?: boolean
   appearance?: string
-  models?: { dailyRequests: number; dailyImages: number }
+  models?: { dailyRequests: number; dailyImages: number; openRouterMaxPrice?: number }
 }
 
 /** Reserved outside the namespace of registered agent keys. */
@@ -63,6 +67,9 @@ export interface AgentSummary extends AgentBrief {
   maintenance?: MaintenanceItem[]
   /** A confirmation for one registration must never apply to a replacement with the same key. */
   registration: string
+  revision?: number
+  plan?: AgentPlan
+  actual?: Resources
   portraitRequested?: boolean
   portraitPending?: boolean
   browserSetup?: 'installing' | 'failed'
@@ -82,6 +89,7 @@ export interface AgentSummary extends AgentBrief {
 }
 
 export interface AgentsReport {
+  codingModels?: { value: string; label: string }[]
   agents: AgentSummary[]
   problems?: string[]
   timezone: string

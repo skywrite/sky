@@ -3,6 +3,7 @@ import { IMAGE_MODELS } from '#commands/all/ai/image/lib/options.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { PROFILES, RETIRED_MODELS } from '#shared/ai/defaultProfiles.ts'
 import { findKey } from '#shared/ai/keychainAuthFetch.ts'
+import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS, type ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
 import { SUBQ_SNAP_MODEL } from '#shared/ai/llm/subqProvider.ts'
 import { JEV_MODEL, TYPESAFE_SECRET } from '#shared/ai/typesafe/client.ts'
@@ -26,6 +27,7 @@ const routes = new Map<string, Provider>([
   ['https://api.openai.com/v1/images/generations', 'openai'],
   ['https://api.openai.com/v1/images/edits', 'openai'],
   ['https://api.openai.com/v1/audio/transcriptions', 'openai'],
+  [OPENROUTER_CHAT, 'openrouter'],
   ['https://api.cerebras.ai/v1/chat/completions', 'cerebras'],
   ['https://api.subq.ai/v1/chat/completions', 'subq'],
   ['https://api.subq.ai/v1/systemone', 'subq'],
@@ -107,6 +109,32 @@ function isolated(value: unknown, depth = 0): boolean {
   return true
 }
 
+// OpenRouter also accepts saved presets, alternate model lists, plugins and account routing.
+// Only forward the Chat Completions fields the two clients use. The host controls price.
+const routerFields = new Set([
+  'model',
+  'messages',
+  'stream',
+  'stream_options',
+  'tools',
+  'tool_choice',
+  'parallel_tool_calls',
+  'max_tokens',
+  'max_completion_tokens',
+  'temperature',
+  'top_p',
+  'seed',
+  'stop',
+  'reasoning',
+  'reasoning_effort',
+  'frequency_penalty',
+  'presence_penalty',
+  'response_format',
+  'logprobs',
+  'top_logprobs',
+  'logit_bias',
+])
+
 type Payload = { model: string; body: BodyInit; image: boolean }
 async function payload(call: Call, provider: Provider, googleModel?: string): Promise<Payload | null> {
   const raw = Buffer.from(call.data, 'base64')
@@ -150,6 +178,14 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
   } else if (call.url.endsWith('/systemone')) {
     if (model !== (provider === 'typesafe' ? JEV_MODEL : SUBQ_SNAP_MODEL)) return null
   } else if (!languageModels.some((profile) => profile.provider === provider && profile.model === model)) return null
+  if (provider === 'openrouter' && data.store === false) delete data.store
+  if (
+    provider === 'openrouter' &&
+    (!Array.isArray(data.messages) ||
+      Object.keys(data).some((key) => !routerFields.has(key)) ||
+      data.tools?.some((tool: { type?: string }) => tool.type !== 'function'))
+  )
+    return null
   if (provider === 'openai' && !image) {
     if (data.prompt || data.service_tier === 'priority') return null
     if (!call.url.endsWith('/input_tokens')) data.store = false
@@ -163,7 +199,7 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
   return { body: JSON.stringify(data), model, image }
 }
 
-export type Reserve = (provider: Provider, model: string, image: boolean) => Promise<boolean>
+export type Reserve = (provider: Provider, model: string, image: boolean) => Promise<boolean | { maxPrice: number }>
 const problem = (status: number, message: string) => Response.json({ error: { message } }, { status })
 
 /** The agent never supplies a credential, an arbitrary URL, request headers, or a redirect target. */
@@ -188,9 +224,16 @@ export async function forward(
   if (typeof data.body === 'string') headers.set('content-type', 'application/json')
   if (provider === 'anthropic' && /^[a-z0-9, -]+$/.test(call.beta)) headers.set('anthropic-beta', call.beta)
   signal.throwIfAborted()
-  if (!(await reserve(provider, data.model, data.image)))
+  const permission = await reserve(provider, data.model, data.image)
+  if (!permission)
     return problem(403, 'Shared model access is off or the daily request limit was reached. Check the agent profile.')
   signal.throwIfAborted()
+  if (provider === 'openrouter' && typeof permission === 'object') {
+    const max = permission.maxPrice
+    const json = JSON.parse(String(data.body))
+    json.provider = { max_price: { prompt: max, completion: max, request: 0, image: 0 } }
+    data.body = JSON.stringify(json)
+  }
   const response = await network(call.url, {
     method: 'POST',
     signal,
