@@ -13,10 +13,8 @@ When an item ships, its file goes, and the subsystem's own docs carry the story 
   accounts, review purchases and recover interrupted submissions without repeating them.
 - [Updating Sky without Git](automatic-updates.md) — distribute signed builds with enough source history to review
   migrations for a notebook that skipped releases.
-- [Roles and agents](roles-and-agents.md) — isolated SmolVM agents, host model sharing, shared collections, and direct
-  Chat/Work assignments are built; standing initiative, external Slack/email intake, scheduled browser/research tools,
-  delegated external coordination, cross-project prioritization, and role learning remain before the unattended
-  press-release trial.
+- [Assignments from Slack and email](roles-and-agents.md) — follow a request through research, contributor replies
+  and final review, then test what the agent learns on a second assignment.
 - [The client build's retry leaves with Bun's resolver fix](bundle-retry-leaves-with-bun-fix.md) — `src/web/bundle.ts`
   retries once when a build fails only on unresolved files, around a `bun test` bug (oven-sh/bun#22941); on Bun 1.4.4
   (macOS), removing the retry passed 41/41 scan-mode runs with 0 failures, so it is ready to remove once confirmed on

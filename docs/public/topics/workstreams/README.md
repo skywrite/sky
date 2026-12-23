@@ -941,8 +941,8 @@ unnecessary interruptions, and effort consumed alongside useful artifacts.
 
 ## Practical limits and further work
 
-The [Roles and agents proposal](../../todo/roles-and-agents.md) explores how one Sky could accept assignments,
-prioritize work across projects and follow through under a standing role.
+[Roles and agents](../roles-and-agents/README.md) describes how a standing role guides work across projects
+and which actions need separate permission.
 
 Observation covers the workstream record, related work, selected notebook
 sources, and saved artifacts. The model's input and effort are capped, and

@@ -25,5 +25,6 @@ Design notes for individual modules live in the `docs/` folders beside their cod
 
 - [Computer use](topics/computer-use/README.md) covers browser and desktop tasks.
 - [Extensions](topics/extensions/README.md) explains how to add capabilities to Sky.
+- [Roles and agents](topics/roles-and-agents/README.md) explains how a role guides initiative and who grants authority.
 - [Workstreams](topics/workstreams/README.md) describes how projects move from an objective to a result.
 - [Open work](todo/README.md) lists proposed changes and their tradeoffs.
