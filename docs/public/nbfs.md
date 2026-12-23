@@ -257,10 +257,9 @@ by a day at zone boundaries, which in a notebook keyed by date means work filed 
 wrong day. `bun run dev:lint` fails the build on `new Date()`, `.toISOString()` and
 friends. Convert at the boundary when a third-party library hands you one.
 
-Sky requires Bun 1.4+, which ships the standard `Temporal` API enabled by default.
-Temporal is now a safe dependency, and some nbdt components will migrate onto it over
-time — nbdt's types deliberately mirror Temporal's. Extended hours are the part that
-stays custom: `Temporal.PlainTime` cannot represent `25:30`.
+Sky's [pinned Bun runtime](INSTALL.md#1-install-bun) includes the standard `Temporal` API.
+nbdt's types mirror Temporal's and add support for extended hours.
+`Temporal.PlainTime` cannot represent `25:30`.
 
 ## How commands accept dates
 
@@ -339,11 +338,15 @@ week filed under its first day's month even when most of it belonged to the next
 and because a `DD-DD` week range reads like an `MM-DD` day directory. Dropping the month
 container and giving weeks shape-distinct names fixes both.
 
-Week numbers are **sky weeks**, not ISO: mid-year the two agree, but every day files under
-its own calendar year, so a week straddling New Year splits at the boundary — its December
-days under `2025/W53/`, its January days under `2026/W00/`. (`W00` holds January days ISO
-assigns to the old year; `W53` holds December days ISO assigns to the new year, or a
-genuine 53rd week in long years.)
+Sky uses ISO week numbers within a year and keeps every day under its own calendar year.
+A week that spans New Year has separate folders for its December and January dates.
+`W00` holds January days that ISO assigns to the previous year.
+`W53` holds December days that ISO assigns to the next year, or a genuine 53rd week.
+
+| Week starting | December folder | January folder |
+| --- | --- | --- |
+| 2025-12-29 | `2025/W53/` | `2026/W01/` |
+| 2026-12-28 | `2026/W53/` | `2027/W00/` |
 
 In the `MM-W##` variant the prefix is the month of the week's first in-year day, so the
 boundary buckets are always `01-W00` and `12-W53`. It is a label, not a container: nothing

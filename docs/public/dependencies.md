@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 # Dependencies
@@ -32,24 +32,32 @@ If you never run those commands, you never need the tool.
 
 | Tool | Needed by | Install |
 |---|---|---|
-| **ffmpeg** (with ffprobe) | `audio:transcript:create` when the input is a `.caf` recording | `brew install ffmpeg` |
+| **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings | `brew install ffmpeg` |
 | **pandoc** | `summary:doc` on `.pptx` and `.keynote` files | `brew install pandoc` |
-| **agent-slack** | every `slack:*` command | [stablyai/agent-slack](https://github.com/stablyai/agent-slack) |
+| **agent-slack** | [Slack](#slack) session recovery, drafts and CLI exports | [stablyai/agent-slack](https://github.com/stablyai/agent-slack) |
 | **device-location** | `util:location`, `day:location`, and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
 | **gui-prompt** | the dialog in `util:desktop:rename` | [skywrite/gui-prompt](https://github.com/skywrite/gui-prompt) |
 | **librsvg** | `google:agent` background art | `brew install librsvg` |
 | A Chromium-family browser | `browser:task` and `google:*` browser automation | Brave, Chrome, Chromium, or Edge in `/Applications`, or Playwright's bundled Chromium (`bunx --no-install playwright install chromium` from `src/`; add `--with-deps` on Linux) |
 | VS Code's `code` CLI | the review step of `person:move:bulk` | VS Code → *Shell Command: Install 'code' in PATH* |
-| Editor | the VS Code extension's *Open with Editor* command | [editor.io](https://example.com) |
+| Editor | the VS Code extension's *Open with Editor* command | The command expects `/Applications/Editor.app` on macOS |
 
-A few notes on the ones with surprises in them:
+### Slack
 
-**ffprobe** ships inside the same Homebrew formula as ffmpeg, so installing one
-gets both.
+`slack:unread` and `slack:api:*` read a Slack user token from `SLACK_USER_TOKEN` or `--token`.
+These commands talk to the Slack API directly.
 
-**agent-slack** is the widest dependency here — Slack support is entirely a
-wrapper around it. `slack:auth` will tell you where to get it; the export and
-follow-up commands assume it is already there and fail less helpfully.
+`slack:auth`, `slack:draft:*` and `slack:cli:export` use `agent-slack`.
+On macOS, `sky init` can detect its default workspace and save it as `slack.workspace`.
+Run `sky slack:auth --check` to check the session without prompting.
+If access needs restoring, `sky slack:auth` tries the saved session first.
+Importing fresh credentials requires a signed-in Slack tab in Brave.
+See [Slack commands](../../src/commands/all/slack/README.md) for details.
+
+### Other tools
+
+Sky uses **ffprobe** to inspect each new recording before transcription.
+It uses **ffmpeg** to extract audio from video and convert CAF audio. Homebrew installs both together.
 
 **device-location** exists because macOS puts Core Location behind an entitlement
 only a signed app bundle can request, so a plain CLI cannot ask for coordinates.
@@ -66,9 +74,6 @@ profile, so a directory added only in `.zshrc` is invisible to it.
 **librsvg** is the preferred SVG renderer but not the only one. If it is missing,
 `google:agent` falls back to a Chromium-family browser, then to `qlmanage`, and
 only fails if all three are absent.
-
-**A Chromium-family browser** is also what `slack:auth` imports cookies from, and
-Brave specifically is the one it knows how to read.
 
 ### Failure behavior
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Overview
@@ -125,14 +125,15 @@ Two conventions worth knowing:
 - **Strikethrough means done in a list that isn't Complete.** `~~Morning run~~` in the
   Streaks list is a completion record and is never rewritten by tooling.
 
-## Days follow sleep, not midnight
+## When a new day starts
 
-The active day lasts until the next day starts.
+By default, the active day lasts until you start the next one.
 If Monday is still open at 1:30 AM on Tuesday, Sky records the time as Monday at `25:30`.
 Once Tuesday starts, you can review Monday, choose which unfinished tasks to carry forward, and save a summary.
 
-How notebook "now" is actually computed — plus extended and negative hours, per-day
-timezones, and the date types — is [its own document](nbfs.md).
+[Headless installations](INSTALL.md#headless-linux) use calendar time.
+The day changes at midnight in the configured time zone, which defaults to the system time zone.
+See [Notebook time](nbfs.md#notebook-time) for how Sky assigns timestamps to days.
 
 ## What's in the notebook
 
@@ -249,11 +250,8 @@ notebook without touching your real one.
 | `SKY_INPUT_DIR` | `inputDir` |
 | `SKY_OUTPUT_DIR` | `outputDir` |
 
-The service's settings pages live at `/settings` — Appearance, Me (About me, Writing style, Spelling & grammar),
-AI (Models, Speech & audio, Prompts), Connections, Browser automation, Extensions, Notebook (Files & folders,
-Day review & catch-up, Reminders), Advanced, Experimental, and About Sky.
-Its Advanced section shows this file resolved: every value, and whether it came from the file, a default, or one of
-these variables.
+Open **Settings → Advanced** to see the effective configuration and which values come from defaults,
+`config.jsonc` or environment variables.
 
 ## Where to go next
 

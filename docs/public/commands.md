@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Commands
@@ -84,9 +84,9 @@ sky video:new                    # a video entry
 sky mi:new                       # a Most Important item
 ```
 
-Each of these files itself under today's `actions/` directory and adds the linking entry to
-the day file's Complete list in the same step. That's what keeps the day file a truthful
-index without you maintaining one.
+Meetings, messages, notes, events and videos go under the day's `actions/` directory.
+Their entries in Complete link back to the files.
+`mi:new` writes to `most-important/` and adds a link under Most Important when the item has a summary.
 
 ## People, orgs, places, projects
 
@@ -139,7 +139,8 @@ chats were filed (hand-written values always win).
 ## Search and querying
 
 ```bash
-sky markdown:sel "recent decisions about hiring"   # query by selector or GraphQL
+sky markdown:sel --dsl "decision:pending"           # list pending decision files
+sky markdown:sel --graphql '{ decisions { name } }' --json  # print decision names
 sky markdown:filter                                # filter by tags, rel, glob, or day
 sky markdown:concat                                # concatenate matching files
 sky markdown:pdf                                   # render a file to a styled PDF
@@ -171,9 +172,9 @@ sky beeper:inbox:sync            # save new Beeper messages into the day's messa
 Follows are the accountability half of communication: a thread you're waiting on gets a
 follow file, and `follow:check` tells you which ones have gone quiet.
 
-Slack commands need either a Slack API token or the `agent-slack` CLI, plus
-`slack.workspace` in your config. `sky init` detects and fills that in if `agent-slack` is
-already installed.
+`slack:unread` and `slack:api:*` use a Slack user token.
+Drafts and `slack:auth` use `agent-slack`.
+See [Slack dependencies](dependencies.md#slack) for setup.
 
 ## Media
 
