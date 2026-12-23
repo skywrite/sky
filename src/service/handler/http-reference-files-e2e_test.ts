@@ -3,6 +3,7 @@ import type { Page } from 'playwright'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { fileChatHost } from './chat/filesTestHelpers.ts'
+import { openDocumentMenu } from './httpWysiwygE2eTestHelpers.ts'
 import { withMadePage } from './made/pageTestHelpers.ts'
 
 const only = { ignore: env.get('SKY_BROWSER_TESTS') !== '1', timeout: 60000 }
@@ -215,3 +216,26 @@ test(
     })
   },
 )
+
+test({ name: 'Reference Files — a note is kept from the menu of its own page, once', ...only }, async () => {
+  await withMadePage({}, async ({ f, page, base, errors }) => {
+    const keep = async () => {
+      await openDocumentMenu(page)
+      await page.getByRole('menuitem', { name: 'Keep for reuse' }).click()
+    }
+    await page.goto(`${base}/explorer/${f.chat}`)
+    await page.getByRole('heading', { name: 'Launch budget' }).waitFor()
+    await keep()
+    await page.getByText('Kept in Reference Files', { exact: true }).waitFor()
+    await keep()
+    await page.getByText('Already in Reference Files', { exact: true }).waitFor()
+    await page.goto(`${base}/made`)
+    await see(page, 'Launch budget').locator('img').waitFor()
+    assert({
+      given: 'Keep for reuse chosen twice in the menu of an open note',
+      should: 'keep it once, show it in Sky Made, and raise no page error',
+      actual: [await names(page, '.sky-ref-recent'), errors],
+      expected: [['Launch budget'], []],
+    })
+  })
+})

@@ -20,6 +20,8 @@ import { DocumentRail } from '../frontmatter/Rail.tsx'
 import { useFrontmatter } from '../frontmatter/useFrontmatter.ts'
 import { AUDIO_IMPORT_ACCEPT, useFileDrop } from '../import/import.tsx'
 import type { FileRemoval } from '../lib/useFileRemoval.ts'
+import { referenceApi } from '../made/reference/api.ts'
+import { readReferences } from '../made/reference/list.ts'
 import { useRail } from '../shell/rail.ts'
 import { RailToggle } from '../shell/railToggle.tsx'
 import { TOAST_MS, useDirChanges } from './explorerDelete.tsx'
@@ -691,6 +693,17 @@ export function DocView({
     else go(`/thread/${id}`)
   }
 
+  // The note stays where it is; Reference Files points at it.
+  const keepForReuse = async () => {
+    try {
+      const { undo } = await referenceApi<{ undo: string | null }>('/keep', { note: file })
+      say(undo ? 'Kept in Reference Files' : 'Already in Reference Files')
+      void readReferences()
+    } catch (error) {
+      say((error as Error).message)
+    }
+  }
+
   const remove = () =>
     removal.remove(file, {
       after: fileHref(parentOf(file)),
@@ -791,6 +804,7 @@ export function DocView({
                     Find and replace…
                   </Menu.Item>
                   <Menu.Item onClick={chatAbout}>Chat about this…</Menu.Item>
+                  {file.endsWith('.md') && <Menu.Item onClick={() => void keepForReuse()}>Keep for reuse</Menu.Item>}
                   <Menu.Divider />
                   <Menu.Label>Text size · {Math.round(scale * 100)}%</Menu.Label>
                   <Menu.Item
