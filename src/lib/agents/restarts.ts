@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { rm } from 'node:fs/promises'
 import * as path from 'node:path'
+import { z } from 'zod'
 import { isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
 import type { JobRecord } from '#lib/jobs/mod.ts'
 import { stateDir, vmName, type MachineInfo, type Operation, type Roots } from './runtime.ts'
@@ -19,6 +20,32 @@ export const readRestarts = async (roots: Roots): Promise<Restarts> =>
   (await readJson<Restarts>(file(roots))) ?? { at: [] }
 export const saveRestarts = (roots: Roots, restarts: Restarts) => writeJson(file(roots), restarts)
 export const clearRestarts = (roots: Roots) => rm(file(roots), { force: true })
+
+/** The guest can ask only for its own reboot. No guest-supplied value becomes a command or a path. */
+export async function rebootRequest(command: (args: string[], timeout: number) => Promise<string>) {
+  try {
+    const result = await command(
+      [
+        'exec',
+        '--name',
+        vmName,
+        '--user',
+        'sky',
+        '--env',
+        'HOME=/home/sky',
+        '--',
+        '/home/sky/.bun/bin/bun',
+        '--no-env-file',
+        '/home/sky/sky-app/src/lib/agents/maintenance/recovery.ts',
+      ],
+      5000,
+    )
+    return z.uuid().safeParse(result.trim()).data
+  } catch {
+    // Older guests cannot request a reboot. A failed probe alone never warrants a stop.
+    return undefined
+  }
+}
 
 /**
  * Whether a VM went down by itself. SmolVM clears the process number of a machine that somebody stopped, in Sky or in a

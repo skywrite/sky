@@ -15,7 +15,7 @@ import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
-import { clearRestarts, nextStep, readRestarts, saveRestarts, wentDown } from './restarts.ts'
+import { clearRestarts, nextStep, readRestarts, rebootRequest, saveRestarts, wentDown } from './restarts.ts'
 import {
   checkFolder,
   findSmolvm,
@@ -204,8 +204,7 @@ export function createAgentsHost(
   const start = async (
     record: z.infer<typeof recordSchema>,
     action: AgentAction,
-    portrait = false,
-    appearance?: string,
+    options: Pick<Operation, 'portrait' | 'appearance' | 'recoverBoot'> = {},
   ) => {
     const roots = config.agentRoots(record.key)
     await ensureSoftwareIdle(roots)
@@ -225,24 +224,35 @@ export function createAgentsHost(
       timezone: record.timezone,
       action,
       agent,
-      ...(portrait && { portrait, appearance }),
+      ...options,
     })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
     return active.id
   }
-  /** Start a VM again that went down by itself, unless that keeps happening. */
+  /** Recover a crashed VM or honor a live, idle guest watchdog's one-shot request. */
   async function restart(record: RecordData, binary: string, now: number) {
     const roots = config.agentRoots(record.key)
     const job = await runtime.lifecycle(roots).status()
     const restarts = await readRestarts(roots)
     // Asking the guest costs less than asking SmolVM, and nearly always settles it.
-    if (job?.status === 'running' || restarts.gaveUp || (await runtime.health(record.port))) return
-    const vm = await runtime.machine(binary, roots).inspect()
-    if (!wentDown(job, vm, restarts) || vm?.credentials?.length) return
+    if (job?.input.action === 'stop') return 'stopped'
+    if (job?.status === 'running') return
+    if (await runtime.health(record.port)) return 'online'
+    if (restarts.gaveUp) return 'exhausted'
+    const machine = runtime.machine(binary, roots)
+    const vm = await machine.inspect()
+    if (vm?.credentials?.length) return wentDown(job, vm, restarts) ? 'credentials' : undefined
+    let recoverBoot: string | undefined
+    if (vm?.state === 'running' && job?.status === 'complete' && job.input.action === 'start') {
+      checkMachine(vm, record.port, await mountPaths(roots))
+      recoverBoot = await rebootRequest(machine.command)
+      if (!recoverBoot || job.input.recoverBoot === recoverBoot || (await taskStatus(roots, 'browser')) === 'running')
+        return 'offline'
+    } else if (!wentDown(job, vm, restarts)) return vm?.state === 'running' ? 'offline' : 'stopped'
     const step = nextStep(restarts, now)
-    if (step === 'wait') return
-    if (step === 'start') await start(record, 'start')
+    if (step === 'wait') return 'offline'
+    if (step === 'start') await start(record, 'start', recoverBoot ? { recoverBoot } : {})
     await saveRestarts(
       roots,
       step === 'start' ? { at: [...restarts.at.slice(-1), now] } : { ...restarts, gaveUp: true },
@@ -252,10 +262,15 @@ export function createAgentsHost(
       roots.DIR_SKY_LOCAL,
       'linux',
       'complete',
-      step === 'start'
-        ? 'The VM went down. Sky started it again.'
-        : 'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
+      recoverBoot
+        ? step === 'start'
+          ? 'The guest requested a VM restart after two unsuccessful service restarts. Sky queued the restart.'
+          : 'The guest requested a VM restart. Sky reached the limit of two restarts in an hour.'
+        : step === 'start'
+          ? 'The VM went down. Sky started it again.'
+          : 'Two restarts within an hour didn’t bring the VM back for good. Sky left it stopped.',
     )
+    return step === 'start' ? 'offline' : 'exhausted'
   }
   async function waitForSetup(key: string, id: string) {
     const roots = config.agentRoots(key)
@@ -426,7 +441,7 @@ export function createAgentsHost(
           await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
         }
         await writeJson(file(roots), record, 2)
-        const id = await start(record, 'start', portrait, setup?.appearance)
+        const id = await start(record, 'start', portrait ? { portrait, appearance: setup?.appearance } : {})
         return { key, waitForSetup: () => waitForSetup(key, id) }
       })
     },

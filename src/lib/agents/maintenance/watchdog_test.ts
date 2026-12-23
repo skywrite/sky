@@ -2,10 +2,19 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { closeGate, openGate, participate } from '#lib/upgrade/gate.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import { RELOAD_EXIT_CODE } from '#service/reload.ts'
 import { assert, test } from '#test'
-import { confirmRecovery, readRecovery, recoveryIssues, recoveryMessage, reserveRestart } from './recovery.ts'
+import {
+  confirmRecovery,
+  readRecovery,
+  recoveryIssues,
+  recoveryMessage,
+  requestedReboot,
+  requestReboot,
+  reserveRestart,
+} from './recovery.ts'
 import { supervise, watchProgress } from './watchdog.ts'
 
 const minute = 60_000
@@ -226,6 +235,37 @@ test('An unexpected process exit requests a fresh launch even before the service
       should: 'persist one attempt and ask the normal launcher to start Sky',
       actual: [restart, saved.pending?.reason, saved.pending?.tries],
       expected: [RELOAD_EXIT_CODE, 'crash', 1],
+    })
+  })
+})
+
+test('Only one idle VM boot may answer a watchdog reboot request', async () => {
+  await fixture(async (local) => {
+    const root = join(local, 'upgrade')
+    const boot = '11111111-1111-4111-8111-111111111111'
+    const next = '22222222-2222-4222-8222-222222222222'
+    const request = (id = boot) => requestedReboot(local, root, id)
+    await reserveRestart(local, 'startup', 0)
+    await requestReboot(local, boot)
+    const early = await request()
+    await reserveRestart(local, 'crash', 5 * minute)
+    await reserveRestart(local, 'crash', 10 * minute)
+    await requestReboot(local, boot)
+    const leave = await participate(root, 'worker')
+    const working = await request()
+    leave()
+    const gate = await closeGate(root)
+    const updating = await request()
+    await openGate(root, gate)
+    const idle = await request()
+    await requestReboot(local, next)
+    const repeated = await request(next)
+    await confirmRecovery(local, 11 * minute)
+    assert({
+      given: 'a failed first restart, two exhausted attempts, a surviving worker, an update and a new boot',
+      should: 'permit a single idle boot and clear the request on verification',
+      actual: [early, working, updating, idle, repeated, await request()],
+      expected: [undefined, undefined, undefined, boot, undefined, undefined],
     })
   })
 })

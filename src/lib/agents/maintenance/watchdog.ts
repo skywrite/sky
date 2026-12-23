@@ -5,7 +5,14 @@ import type { Installation } from '#lib/upgrade/state.ts'
 import { RELOAD_EXIT_CODE } from '#service/reload.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { retireLocalService } from './localSky.ts'
-import { confirmRecovery, readRecovery, recordLocalFallback, reserveRestart, type RecoveryReason } from './recovery.ts'
+import {
+  confirmRecovery,
+  readRecovery,
+  recordLocalFallback,
+  requestReboot,
+  reserveRestart,
+  type RecoveryReason,
+} from './recovery.ts'
 
 const minute = 60_000
 type Probe = 'alive' | 'missing' | 'upgrading'
@@ -139,6 +146,7 @@ export async function supervise({ install, entry, local, port, intervalMs = 15_0
 
   let reserved = false
   let blocked = false
+  let requested = false
   let verifying: boolean | undefined
   let warned = false
   try {
@@ -190,6 +198,10 @@ export async function supervise({ install, entry, local, port, intervalMs = 15_0
               else terminate()
             }
           }
+        }
+        if (ended && blocked && !requested && !stopping && !paused(install.root)) {
+          await requestReboot(local)
+          requested = true
         }
         warned = false
       } catch {

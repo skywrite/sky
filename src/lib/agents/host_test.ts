@@ -729,7 +729,7 @@ async function runningAgent() {
     error: '',
   }
   const starts: number[] = []
-  const world = { now: 0, startFails: false, hangs: false }
+  const world = { now: 0, startFails: false, hangs: false, reboot: '' }
   const up = () => Object.assign(vm, { state: 'running', pid: 7 })
   const host = createAgentsHost(base.config, {
     ...base.runtime,
@@ -755,7 +755,8 @@ async function runningAgent() {
           ],
           ...vm,
         }) as MachineInfo,
-      command: async () => '',
+      command: async (args: string[]) =>
+        args[0] === 'exec' && args[args.indexOf('--user') + 1] === 'sky' ? world.reboot : '',
       install: async () => {},
     }),
     health: async () => (vm.state === 'running' && !world.hangs ? 'running' : null),
@@ -911,6 +912,102 @@ test('A VM that keeps going down is started twice within an hour and then left t
     })
   } finally {
     await agent.close()
+  }
+})
+
+test('A failed guest can request one VM restart through its existing lifecycle', async () => {
+  const agent = await runningAgent()
+  const { world, check, starts, vm, job, host, key } = agent
+  try {
+    const boot = '11111111-1111-4111-8111-111111111111'
+    world.reboot = boot
+    await check(0)
+    world.hangs = true
+    vm.credentials = [{ name: 'example' }]
+    await check(1)
+    vm.credentials = []
+    world.reboot = 'do something else'
+    await check(2)
+    world.reboot = boot
+    await check(3)
+    const requested = job.input.recoverBoot
+    await check(12)
+    await host.control(key, 'stop')
+    await check(20)
+    assert({
+      given: 'a healthy VM, a direct credential, invalid output, a valid boot request, a repeat and an owner stop',
+      should: 'queue only the valid request made as the guest user and leave a stopped VM down',
+      actual: [starts, requested, vm.state],
+      expected: [[3], boot, 'stopped'],
+    })
+  } finally {
+    await agent.close()
+  }
+})
+
+test('VM recovery checks the guest again before shutdown and resumes through the normal mediated start', async () => {
+  const { host, operations, runtime, close } = await fixture()
+  try {
+    await host.create({ ...pressRelations, name: 'Atlas' })
+    const boot = '11111111-1111-4111-8111-111111111111'
+    const op = { ...operations[0]!, recoverBoot: boot }
+    const { roots, port } = op
+    await writeJson(installFile(roots), 4)
+    let state = 'running'
+    let answer = '22222222-2222-4222-8222-222222222222'
+    let healthy = false
+    const actions: string[] = []
+    const runner = {
+      ...runtime,
+      machine: () => ({
+        inspect: async () => ({
+          name: vmName,
+          state,
+          port_mappings: [{ host: port, guest: guestPort }],
+          shared_folders: [
+            { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
+            { host: roots.DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
+          ],
+        }),
+        command: async (args: string[]) => {
+          if (args[0] === 'exec') return answer
+          actions.push(args[0]!)
+          if (args[0] === 'stop') state = 'stopped'
+          return ''
+        },
+        install: async (step: string) => {
+          actions.push(step)
+        },
+      }),
+      start: async () => {
+        actions.push('mediated start')
+        state = 'running'
+        healthy = true
+      },
+      launch: async () => {},
+      skyImage: async () => {
+        throw new Error('The existing disk must be preserved.')
+      },
+      health: async () => (healthy ? ('running' as const) : null),
+    }
+    await provision(op, runner)
+    answer = boot
+    healthy = true
+    await provision(op, runner)
+    healthy = false
+    state = 'stopped'
+    await provision(op, runner)
+    const skipped = [...actions]
+    state = 'running'
+    await provision(op, runner)
+    assert({
+      given: 'a changed boot, a recovered service, a stopped VM, then the original idle guest request',
+      should: 'honor only the last request and restore the existing VM with its mediated network',
+      actual: [skipped, actions, state, healthy],
+      expected: [[], ['stop', 'mediated start', 'identity'], 'running', true],
+    })
+  } finally {
+    await close()
   }
 })
 

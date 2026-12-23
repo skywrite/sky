@@ -250,6 +250,9 @@ This verifies the scheduler. Each failed operation still needs its own successfu
 
 `~/.sky/agent-watchdog.json` records attempts across reloads.
 Allow five minutes between automatic service restarts and at most two per hour or per unverified incident.
+If both fail and the service has exited, the watchdog can request one VM restart tied to the current boot.
+The host checks the request again before shutdown, including upgrade state and surviving guest work.
+The request expires with the boot and cannot be renewed until verification.
 Check `sky agent:maintenance --health` for pending or blocked recovery even if HTTP is down.
 
 ### Recovering from a failed app update
@@ -619,7 +622,9 @@ A VM with a direct SmolVM credential stays down until the credential is removed,
 After a restart of the Mac, the VM's old process number can belong to another program.
 SmolVM (up to 1.45) reports the VM as stopped, yet refuses to start it, and none of its commands clears the number.
 `releaseNumber` in [`restarts.ts`](../restarts.ts) handles that before each start, for the owner's Start button too.
-A VM that hangs is still running, so stopping it is the owner's decision. A forced stop can lose work.
+A missing HTTP response alone never justifies stopping a running VM.
+Only a [guest watchdog request](#service-recovery) can initiate an automatic restart of a running VM.
+It uses the same host restart limits, verified mounts, port and mediated network as a crash recovery.
 
 **Profile → Delete agent → Move to Trash** stops the verified VM and ends sharing.
 The host groups the three original folders under **Sky agent - atlas** in Trash, inside **Notebook**, **Data**

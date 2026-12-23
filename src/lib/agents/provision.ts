@@ -5,7 +5,7 @@ import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { browserFile, browserMode, copyPortrait, installFile, launch } from './background.ts'
 import { startMediated } from './broker/start.ts'
 import { skyImage } from './images.ts'
-import { releaseNumber } from './restarts.ts'
+import { rebootRequest, releaseNumber } from './restarts.ts'
 import {
   checkFolder,
   createArgs,
@@ -34,7 +34,7 @@ export default async function provision(
   await checkFolder(stateDir(roots))
   const vm = runtime.machine(binary, roots)
   await stage(action === 'stop' ? 'Stopping the virtual machine' : 'Checking the workspace')
-  const current = await vm.inspect()
+  let current = await vm.inspect()
   if (action === 'stop') {
     if (current && current.state !== 'stopped') await vm.command(['stop', '--name', vmName], 90_000)
     return
@@ -48,6 +48,26 @@ export default async function provision(
   if (current) checkMachine(current, port, await mountPaths(roots))
   else if (installed)
     throw new Error('The virtual machine is missing. Restore its local runtime to reconnect the notebook.')
+
+  if (operation.recoverBoot) {
+    // The owner may have stopped it, new work may have started or the service may have
+    // recovered since the host scheduled this job. Check again at the point of disruption.
+    if (
+      installed < 4 ||
+      current?.state !== 'running' ||
+      current.credentials?.length ||
+      !operation.registration ||
+      (await runtime.health(port)) ||
+      (await rebootRequest(vm.command)) !== operation.recoverBoot
+    )
+      return
+    await stage('Restarting the VM after service recovery failed')
+    await vm.command(['stop', '--name', vmName], 90_000)
+    current = await vm.inspect()
+    if (current?.state !== 'stopped')
+      throw new Error('The requested VM restart stopped before Sky could verify shutdown.')
+    checkMachine(current, port, await mountPaths(roots))
+  }
 
   if (portrait && !installed) await runtime.launch('portrait', operation).catch(() => {})
   if (!current) {

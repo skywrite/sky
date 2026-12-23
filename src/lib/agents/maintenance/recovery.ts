@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { boot, isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { participants, paused } from '#lib/upgrade/gate.ts'
 
 const minute = 60_000
 const time = z.number().int().nonnegative()
@@ -17,6 +18,7 @@ const record = z.object({
   pending: incident
     .extend({
       blocked: z.boolean(),
+      reboot: z.object({ boot: z.uuid(), requester: z.number().int().positive() }).optional(),
     })
     .optional(),
   verifiedAt: time.optional(),
@@ -66,6 +68,39 @@ export async function confirmRecovery(local: string, now: number) {
   })
 }
 
+/** Only a watchdog whose service has exited may ask. Keep the original boot until verification
+ * so even another crash immediately after the VM starts cannot request a second reboot. */
+export async function requestReboot(local: string, currentBoot = boot) {
+  if (!currentBoot) return
+  await withProcessLock(file(local) + '.lock', async () => {
+    const saved = await readRecovery(local)
+    const pending = saved.pending
+    if (!pending?.blocked || pending.tries < 2 || pending.reboot) return
+    pending.reboot = { boot: currentBoot, requester: process.pid }
+    await writeJson(file(local), saved)
+  })
+}
+
+export async function requestedReboot(local: string, root: string, currentBoot = boot) {
+  const pending = (await readRecovery(local)).pending
+  if (!pending?.blocked || pending.tries !== 2) return
+  const request = pending.reboot
+  if (!request || request.boot !== currentBoot || !isProcessAlive(request.requester)) return
+  if ((await participants(root)).length || paused(root)) return
+  return request.boot
+}
+
+// A fixed, unprivileged host probe also works when the guest HTTP server is down.
+if (import.meta.main) {
+  const { managedGuest } = await import('../managedGuest.ts')
+  if (managedGuest()) {
+    const { DIR_SKY_LOCAL } = await import('#config')
+    const { currentInstallation } = await import('#lib/upgrade/current.ts')
+    const request = await requestedReboot(DIR_SKY_LOCAL, currentInstallation().root)
+    if (request) console.log(request)
+  }
+}
+
 export function recoveryMessage({ pending, verifiedAt }: Recovery) {
   if (!pending)
     return verifiedAt === undefined
@@ -77,6 +112,8 @@ export function recoveryMessage({ pending, verifiedAt }: Recovery) {
     scheduler: 'Scheduled checks stopped progressing.',
     crash: 'The service exited unexpectedly.',
   }[pending.reason]
+  if (pending.reboot?.boot && pending.reboot.boot === boot)
+    return problem + ' Sky requested a VM restart once other work finishes.'
   if (!pending.tries && !pending.blocked) return problem + ' Sky is waiting five minutes between automatic restarts.'
   return (
     problem +

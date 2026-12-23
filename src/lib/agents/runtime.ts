@@ -9,6 +9,8 @@ import type { AgentAction } from './types.ts'
 export type Roots = ReturnType<typeof agentRoots>
 export interface Operation {
   registration?: string
+  /** A watchdog request applies only to the guest boot that made it. */
+  recoverBoot?: string
   portrait?: boolean
   appearance?: string
   action: AgentAction
