@@ -4,7 +4,7 @@ import { Document } from '#shared/models/Markdown/mod.ts'
 import { parseSlackConversation } from '#shared/models/Message/slack/parse.ts'
 import { slackAttachmentFile } from '#shared/models/Message/slack/write.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
-import { splitChatFiles } from '#universal/ai/chatFiles.ts'
+import { isReferenceClip, splitChatFiles } from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import type { ConversationMessage } from './type.d.ts'
 
@@ -63,6 +63,8 @@ export function conversationAttachmentReads(turns: readonly ConversationMessage[
   for (const turn of turns) {
     const clips = turn.role === 'user' ? splitChatFiles(turn.content).files : splitChatImages(turn.content).images
     for (const clip of clips) {
+      // A reference file is a note or an address of its own, not a copy kept with the day.
+      if (isReferenceClip(clip)) continue
       const add = (name: string, url: string) =>
         reads.push({
           name,

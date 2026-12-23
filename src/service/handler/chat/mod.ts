@@ -48,7 +48,13 @@ import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
 import { timingLine } from '#shared/timing/summary.ts'
-import { chatFileError, MAX_CHAT_FILE_BYTES, MAX_CHAT_FILES, splitChatFiles } from '#universal/ai/chatFiles.ts'
+import {
+  chatFileError,
+  MAX_CHAT_FILE_BYTES,
+  MAX_CHAT_FILES,
+  referenceIdOf,
+  splitChatFiles,
+} from '#universal/ai/chatFiles.ts'
 import type { ChatPlan, QueuedChatInstruction } from '#universal/ai/chatPlan.ts'
 import {
   effectiveEffort,
@@ -61,13 +67,14 @@ import { prettyModel } from '#universal/ai/modelName.ts'
 import { epochMillisecondsNow, type PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { explorerHref } from '../explorer/mod.ts'
+import type { ReferenceHost } from '../made/reference/createReferenceHost.ts'
 import { profileLabel, PROVIDER_LABEL } from '../settings/mod.ts'
 import type { BackgroundResultFiler, VoiceChatAccess, VoiceChatOpener } from '../voice/chatTools.ts'
 import { branchPoints } from './branchPoint.ts'
 import { recoverCalendarApprovals, restoreAnsweredApprovals, type ReviseCalendarApproval } from './calendarApproval.ts'
 import { callSubject } from './callSubject.ts'
 import { registerWritingDraftRoutes } from './drafts.ts'
-import { createChatFileRoutes, readChatFiles, readUploadMarkups } from './files.ts'
+import { createChatFileRoutes, readChatFiles, readUploadMarkups, wordsWithFiles } from './files.ts'
 import type { InterruptedTurn } from './interrupted.ts'
 import { registerLegalReviewRoutes } from './legalReview.ts'
 import { restoredModelPrefs } from './modelSettings.ts'
@@ -311,6 +318,8 @@ export interface ChatRoutesOptions {
   createSession: ChatSessionFactory
   /** The console reader's attachment directory; uploads and their permanent download links use it too. */
   attachmentsRoot?: string
+  /** What a person kept to start new things from; absent, a message cannot carry one */
+  referenceFiles?: Pick<ReferenceHost, 'material' | 'used'>
   /**
    * Where a thread's temporary recovery snapshot lives.
    */
@@ -1272,6 +1281,13 @@ export function createChatRoutes(
     if (uploads.length + linked.files.length > MAX_CHAT_FILES)
       return c.json({ message: `Attach up to ${MAX_CHAT_FILES} files at a time.` }, 400)
     if (hasFiles && !options.attachmentsRoot) return c.json({ message: 'File attachments are unavailable.' }, 400)
+    const references = options.referenceFiles && { host: options.referenceFiles, notebook: baseDir }
+    // The ones a person has just sent come first in Reference Files from now on.
+    const used = linked.files.flatMap(({ url }) => referenceIdOf(url) ?? [])
+    const markUsed = () => {
+      // It sets the order of a page and nothing else, so a message never waits for it or fails with it.
+      if (used.length > 0) void options.referenceFiles?.used(used).catch(() => {})
+    }
     // A message carries the choices visible when Send was pressed. Missing
     // choices must never turn a restarted service's defaults into consent.
     if (body?.profile === undefined || body.saves === undefined) {
@@ -1314,7 +1330,7 @@ export function createChatRoutes(
         return c.json({ message: 'The instruction needs a request id.' }, 400)
       const existing = target.plan.queue.find((entry) => entry.id === body.instructionId)
       if (existing || target.plan.delivered.includes(body.instructionId)) {
-        if (existing && splitChatFiles(existing.message).text !== (linked.text || 'Read the attached files.'))
+        if (existing && splitChatFiles(existing.message).text !== wordsWithFiles(linked.text, linked.files))
           return c.json({ message: 'This request id already belongs to another instruction.' }, 409)
         return c.json({ queued: target.plan.queue, plan: target.plan.plan }, 202)
       }
@@ -1328,6 +1344,7 @@ export function createChatRoutes(
               target.session.startTime.plainDate,
               options.attachmentsRoot!,
               markups,
+              references,
             )
           ).message
         } catch (error) {
@@ -1343,6 +1360,7 @@ export function createChatRoutes(
       } catch (error) {
         return c.json({ message: (error as Error).message }, 409)
       }
+      markUsed()
       drain(id)
       return c.json({ queued: target.plan.queue, plan: target.plan.plan }, 202)
     }
@@ -1389,6 +1407,7 @@ export function createChatRoutes(
             thread.session.startTime.plainDate,
             options.attachmentsRoot!,
             markups,
+            references,
           )
           message = read.message
           files = read.files
@@ -1408,7 +1427,9 @@ export function createChatRoutes(
       }
       thread.modelSettingsLocked = true
       thread.saves = prefs.saves
-      options.onMessage?.(id, message)
+      markUsed()
+      // A reference file is there to start from: carrying one is no go to change it, as a pasted link would be.
+      options.onMessage?.(id, splitChatFiles(message).text)
     } catch (error) {
       activeTurns.delete(id)
       if (thread) thread.busy = false

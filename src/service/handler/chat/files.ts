@@ -9,12 +9,19 @@ import { readFile, toUserContent } from '#commands/lib/chat/fileTools.ts'
 import { chatAttachmentPath, chatFileLinkPath } from '#lib/notebook/attachmentPaths.ts'
 import type { ChatMessageFiles } from '#shared/models/Chat/ChatSession/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
-import { type ChatFileRef, MAX_CHAT_FILE_BYTES, splitChatFiles, withChatFiles } from '#universal/ai/chatFiles.ts'
+import {
+  type ChatFileRef,
+  isReferenceClip,
+  MAX_CHAT_FILE_BYTES,
+  splitChatFiles,
+  withChatFiles,
+} from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import { imageMarkupSvg, isImageMarkup, type ImageMarkup } from '#universal/ai/imageMarkup.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { safeAttachmentName } from '../attachments/mod.ts'
 import { chatImageMediaType } from './images.ts'
+import { readReference, type ReferenceReading } from './referenceFiles.ts'
 
 /** Bound JSON before parsing; each entry belongs to the upload at the same position. */
 export function readUploadMarkups(raw: FormDataEntryValue | null | undefined, count: number): (ImageMarkup | null)[] {
@@ -66,6 +73,11 @@ export function chatFileContext(turns: readonly ConversationMessage[], attachmen
   ].join('\n')
 }
 
+/** The words a message without any is sent with: something to start from is not something to read out. */
+export function wordsWithFiles(text: string, refs: readonly ChatFileRef[]): string {
+  return text || (refs.some(isReferenceClip) ? 'Start something new from this.' : 'Read the attached files.')
+}
+
 /** Reuse the console reader and keep only its durable copy after handling the upload. */
 export async function readChatFiles(
   message: string,
@@ -74,10 +86,15 @@ export async function readChatFiles(
   today: PlainDate,
   attachmentsRoot: string,
   markups: readonly (ImageMarkup | null)[] = [],
+  references?: Pick<ReferenceReading, 'host' | 'notebook'>,
 ): Promise<{ message: string; files: ChatMessageFiles }> {
   const files: ChatMessageFiles = { content: [], attachments: [] }
   const links: ChatFileRef[] = []
   let bytes = 0
+  const weigh = (added: number) => {
+    bytes += added
+    if (bytes > MAX_CHAT_FILE_BYTES) throw new Error('Attachments must total 20 MB or less.')
+  }
   const read = async (source: string, name: string, clip = true) => {
     const { output, document } = await readFile(
       { path: source },
@@ -86,8 +103,7 @@ export async function readChatFiles(
     if (!output.success) throw new Error(`${name}: ${output.error}`)
     if (output.source !== 'attachment') throw new Error(`${name} could not be retained as an attachment.`)
     if (!document) throw new Error(`${name} could not be read.`)
-    if (clip) bytes += output.bytes
-    if (bytes > MAX_CHAT_FILE_BYTES) throw new Error('Attachments must total 20 MB or less.')
+    if (clip) weigh(output.bytes)
     // A temporary browser upload is gone before the model answers; its copy is the path to reread.
     files.content.push(...toUserContent({ ...output, path: output.attachmentPath }, document))
     const link = { name, url: `/chat/files/${today.ymd}/${encodeURIComponent(output.attachment)}` }
@@ -96,6 +112,16 @@ export async function readChatFiles(
   }
   // A resend after a restart already has durable links, so it needs no browser File objects.
   for (const ref of refs) {
+    if (isReferenceClip(ref)) {
+      if (!references) throw new Error('Reference Files is unavailable, so nothing in it can be attached.')
+      const read = await readReference(ref, { ...references, today, attachmentsRoot })
+      weigh(read.bytes)
+      files.content.push(...read.content)
+      files.attachments.push(...read.attachments)
+      ;(files.notes ??= []).push(...read.notes)
+      links.push(...read.links)
+      continue
+    }
     const source = chatFileLinkPath(attachmentsRoot, ref.url)
     if (ref.markup) {
       const overlay = chatFileLinkPath(attachmentsRoot, ref.markup.url)
@@ -142,7 +168,7 @@ export async function readChatFiles(
       await rm(dir, { recursive: true, force: true })
     }
   }
-  return { message: withChatFiles(message || 'Read the attached files.', links), files }
+  return { message: withChatFiles(wordsWithFiles(message, refs), links), files }
 }
 
 /** The link in a transcript continues to work after the thread is closed or the service restarts. */

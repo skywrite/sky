@@ -338,7 +338,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // Chat over HTTP: a session per thread, each turn streamed as SSE — and
   // the day the threads live in
-  const chatRoutes = chat ? createChatRoutes(chat) : undefined
+  const chatRoutes = chat ? createChatRoutes({ ...chat, referenceFiles: options.referenceFiles }) : undefined
   // The day forms and the agent interview share notebook-aware transcription.
   const dictation =
     options.dictation ??

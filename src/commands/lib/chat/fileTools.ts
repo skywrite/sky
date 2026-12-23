@@ -61,6 +61,8 @@ export interface FileToolsOptions {
   cwd: string
   /** A private browser task may read its downloads only, never profiles, logs, or provider state. */
   allowedRoot?: string
+  /** The name a copy goes by, when the file's own says less */
+  copyAs?: string
   /** Fires once per read with the copy's attachment ref — the host carries it into the transcript */
   onAttachments: (files: Attachment[]) => void
   /** Full chat hosts record reads of existing notebook Markdown without importing another copy. */
@@ -143,7 +145,7 @@ export async function retainAttachment(resolved: string, options: FileToolsOptio
     sourcePath: resolved,
     attachmentsRoot: options.attachmentsRoot,
     day: options.today,
-    fileName: attachmentFileName(options.today, resolved),
+    fileName: attachmentFileName(options.today, options.copyAs ?? resolved),
   })
   if (copied) options.onAttachments([copied.attachment])
   return copied

@@ -116,6 +116,8 @@ function referenceMessage(data: string): string {
 export interface ChatMessageFiles {
   content: Exclude<UserContent, string>
   attachments: Attachment[]
+  /** Notes that came with the message, each with the attachments it lists: read, as if the model had opened them */
+  notes?: { path: string; attachments: AttachmentRead[] }[]
 }
 
 // -----------------------------------------------------------------------------
@@ -676,24 +678,27 @@ export default class ChatSession {
       onCreatedDocuments: (paths) => {
         for (const p of paths) this.createdDocuments.add(p)
       },
-      onReadDocuments: (paths, attachments) => {
-        const turn = Math.max(1, Math.ceil(conversation.length / 2))
-        if (attachments) {
-          for (const source of paths) {
-            this.readAttachments.set(
-              source,
-              attachments.filter((a) => a.source === source),
-            )
-          }
-        }
-        this.notebookReads = mergeNotebookReads(
-          this.notebookReads,
-          paths.map((p) => ({ path: p, turn })),
-        )
-      },
+      onReadDocuments: (paths, attachments) => this.recordReads(paths, conversation.length, attachments),
       onImages: (results) => images.push(...results),
     })
     return { ...built, systemInstructions: instructions }
+  }
+
+  /** Notes read in the open: they join the saved chat's `rel`, and their attachments can be opened by name. */
+  private recordReads(paths: string[], turns: number, attachments?: AttachmentRead[]): void {
+    const turn = Math.max(1, Math.ceil(turns / 2))
+    if (attachments) {
+      for (const source of paths) {
+        this.readAttachments.set(
+          source,
+          attachments.filter((a) => a.source === source),
+        )
+      }
+    }
+    this.notebookReads = mergeNotebookReads(
+      this.notebookReads,
+      paths.map((path) => ({ path, turn })),
+    )
   }
 
   /** Whether a closed voice call's transcript is still on its way from the browser (or still being spoken). */
@@ -1101,6 +1106,7 @@ export default class ChatSession {
     for (const context of this.pendingContext.splice(0)) this.engine.appendContextMessage(context)
     this.engine.appendUserMessage(userMessage, turnWhen, files?.content)
     for (const file of files?.attachments ?? []) this.attachments.set(file.file, file)
+    for (const note of files?.notes ?? []) this.recordReads([note.path], this.turns.length, note.attachments)
     // The turn has begun: for a host that keeps the thread, the snapshot holds
     // the message now, before the reply, in case the process dies answering.
     if (this.snapshotOnSend) await this.snapshot()

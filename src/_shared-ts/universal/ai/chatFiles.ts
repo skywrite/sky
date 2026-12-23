@@ -42,12 +42,18 @@ export function referenceIdOf(url: string): string | null {
   }
 }
 
+/**
+ * A clip that is not a file kept with the day but one of the person's reference files: a note, or
+ * something with an address of its own.
+ */
+export const isReferenceClip = ({ url }: Pick<ChatFileRef, 'url'>): boolean => !url.startsWith('/chat/files/')
+
 /** Only trailing attachment links are clips; the person's other markdown stays verbatim. */
 export function splitChatFiles(message: string): { text: string; files: ChatFileRef[] } {
   let text = message.trimEnd()
   const files: ChatFileRef[] = []
   const link =
-    /(?:^|\n\n)\[📎 ((?:\\.|[^\]\\\n])*)\]\((\/chat\/files\/\d{4}-\d{2}-\d{2}\/[^\s/()?#]+)\)(?: \[Markup: ([1-9]|1\d|20)\]\((\/chat\/files\/\d{4}-\d{2}-\d{2}\/[^\s/()?#]+)\))?$/
+    /(?:^|\n\n)\[📎 ((?:\\.|[^\]\\\n])*)\]\((\/chat\/files\/\d{4}-\d{2}-\d{2}\/[^\s/()?#]+|\/explorer\/[^\s()?#]+|\/made\/reference-files\?ref=[^\s()&#]+|https:\/\/[^\s()]+)\)(?: \[Markup: ([1-9]|1\d|20)\]\((\/chat\/files\/\d{4}-\d{2}-\d{2}\/[^\s/()?#]+)\))?$/
   for (let match = link.exec(text); match; match = link.exec(text)) {
     files.unshift({
       name: match[1]!.replace(/\\([\\[\]])/g, '$1'),
