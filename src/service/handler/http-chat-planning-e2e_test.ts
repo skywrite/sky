@@ -108,17 +108,25 @@ test(
             ],
             expected: [true, 3, true],
           })
+          await page.locator('.sky-composer input[type="file"]').setInputFiles({
+            name: 'example-list.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('First document\nSecond document\n'),
+          })
           await page.locator('.sky-composer [role="textbox"]').fill('Check for duplicate documents first.')
           await page.getByRole('button', { name: 'Send instruction', exact: true }).click()
           await page.locator('.sky-plan-queue-note').waitFor()
+          const waiting = page.locator('.sky-plan-queued')
           assert({
-            given: 'a new instruction during a browser handoff',
-            should: 'accept it visibly and preserve the current work',
+            given: 'a new instruction with a file during a browser handoff',
+            should: 'accept it visibly, show its words and its file, and preserve the current work',
             actual: [
               await composerText(page.locator('.sky-composer [role="textbox"]')),
               (await page.locator('.sky-plan-queue-note').innerText()).includes('1 instruction waiting'),
+              await waiting.locator('p').allInnerTexts(),
+              await waiting.locator('.sky-chat-file-name').allInnerTexts(),
             ],
-            expected: ['', true],
+            expected: ['', true, ['Check for duplicate documents first.'], ['example-list.txt']],
           })
           await page.getByRole('button', { name: 'Chat', exact: true }).click()
           await page.locator('.sky-composer [role="textbox"]').fill('What is two plus two?')

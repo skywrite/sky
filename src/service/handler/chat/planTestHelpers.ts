@@ -20,6 +20,7 @@ export function planTestHost(
       choices: () => [{ name: 'test', label: 'Test model', provider: 'Test', roles: ['Thinking'] }],
       resolve: () => ({ model: {} as ResolvedModel, profile: { model: 'test' } }),
     },
+    attachmentsRoot: path.join(root, 'attachments'),
     snapshots,
     snapshotPath: (id) => path.join(root, `${id}.md`),
     createSession: async (id, onEvent, _prefs, _ask, restore, _runs, plan) =>

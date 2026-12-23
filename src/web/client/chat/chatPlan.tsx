@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Drawer } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
 import { useState, type ReactNode } from 'react'
+import { splitChatFiles } from '#universal/ai/chatFiles.ts'
 import {
   planLabel,
   planProgress,
@@ -8,6 +9,7 @@ import {
   type ChatPlanItem,
   type QueuedChatInstruction,
 } from '#universal/ai/chatPlan.ts'
+import { FileClips } from './chatFiles.tsx'
 
 export function ChatPlanBar({
   plan,
@@ -255,19 +257,23 @@ export function ChatPlanPanel({
             {showDetails && (
               <p>Sky reads new instructions after the current tool. Paused instructions wait until you send them.</p>
             )}
-            {queued.map((entry) => (
-              <div key={entry.id}>
-                <p>{entry.message}</p>
-                {entry.held && (
-                  <Button size="xs" disabled={pending} onClick={() => void act('send-instruction', entry.id)}>
-                    Send now
+            {queued.map((entry) => {
+              const { text, files } = splitChatFiles(entry.message)
+              return (
+                <div key={entry.id}>
+                  <p>{text}</p>
+                  <FileClips files={files} />
+                  {entry.held && (
+                    <Button size="xs" disabled={pending} onClick={() => void act('send-instruction', entry.id)}>
+                      Send now
+                    </Button>
+                  )}
+                  <Button size="xs" disabled={pending} onClick={() => void act('remove-instruction', entry.id)}>
+                    Remove
                   </Button>
-                )}
-                <Button size="xs" disabled={pending} onClick={() => void act('remove-instruction', entry.id)}>
-                  Remove
-                </Button>
-              </div>
-            ))}
+                </div>
+              )
+            })}
           </section>
         )}
       </div>
