@@ -21,7 +21,7 @@ for (const width of [1440, 393])
       })
       const f = await fixture(async ({ query }) => {
         questions.push(query)
-        if (query === 'offline') throw new Error('Unavailable')
+        if (query === 'offline maps this summer') throw new Error('Unavailable')
         if (query === 'all meetings') {
           await delayed
           return '{ meetings { path } }'
@@ -115,7 +115,7 @@ for (const width of [1440, 393])
           })
           await button('Search as typed').click()
           await page.getByText('No matching documents').waitFor()
-          await field.fill('offline')
+          await field.fill('offline maps this summer')
           await page.getByText('Couldn’t build a notebook query. Searching as typed.').waitFor()
           await page.getByText('2 documents', { exact: true }).first().waitFor()
           await field.fill(question)
