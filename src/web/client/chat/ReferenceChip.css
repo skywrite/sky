@@ -1,0 +1,20 @@
+/* What is attached from Reference Files is recognized by sight here too. */
+
+@media (max-width: 900px) {
+  /* The hint above it runs to two lines here. The box keeps them, so nothing moves with the first letter. */
+  .sky-composer-shell:has(.sky-ref-clip) .sky-composer-editor {
+    min-height: 54px;
+  }
+}
+
+.sky-ref-clip {
+  display: block;
+  flex: none;
+  height: 62px;
+  width: auto;
+  max-width: 150px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(28, 35, 43, 0.13);
+}

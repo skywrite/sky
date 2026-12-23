@@ -18,7 +18,7 @@ import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { WriterModel } from '#lib/writingVoice/types.ts'
 import type { ThreadSettings } from '#service/handler/chat/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
-import { splitChatFiles } from '#universal/ai/chatFiles.ts'
+import { referenceClipUrl, splitChatFiles, withChatFiles } from '#universal/ai/chatFiles.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import type { ChatPlan, QueuedChatInstruction } from '#universal/ai/chatPlan.ts'
 import {
@@ -47,11 +47,12 @@ import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
 import { writerLabel } from '../writing/writerLabel.ts'
+import { AttachButton } from './AttachButton.tsx'
 import { ChatActivity, type TurnQueries } from './chatActivity.tsx'
 import { agentModelDetails } from './chatAgentModel.ts'
 import { calendarActivitySummary, calendarRunLabel } from './chatCalendarActivity.ts'
 import { ChatCalendarDraft } from './chatCalendarDraft.tsx'
-import { clearChatDraft, useChatDraft, type ChatDraft } from './chatDraft.ts'
+import { clearChatDraft, useChatDraft, type ChatDraft, type DraftReference } from './chatDraft.ts'
 import { FileClips, Paperclip, type PendingChatFile, useChatFiles } from './chatFiles.tsx'
 import { ChatImages, replyImages } from './chatImages.tsx'
 import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
@@ -532,13 +533,14 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         ...state,
         research: null,
         phase: 'busy',
-        gather: action.files?.length
-          ? 'reading your files'
-          : state.settings?.contextTokens === 0
-            ? 'not reading your notebook'
-            : state.turns.length === 0
-              ? 'reading your notebook'
-              : 'finding what matters for this',
+        gather:
+          action.files?.length || splitChatFiles(action.content).files.length
+            ? 'reading your files'
+            : state.settings?.contextTokens === 0
+              ? 'not reading your notebook'
+              : state.turns.length === 0
+                ? 'reading your notebook'
+                : 'finding what matters for this',
         provenance: null,
         compacted: null,
         interrupted: null,
@@ -1242,7 +1244,9 @@ export function useChat(id: string) {
         const body = (await response.json().catch(() => ({}))) as { message?: string; settings?: ThreadSettings }
         if (body.settings) dispatch({ type: 'settings', id, settings: body.settings })
         const error = body.message ?? `The service answered ${response.status}.`
-        dispatch(files.length ? { id, type: 'rejected' } : { id, type: 'failed', message: error })
+        // The message box still holds everything that was attached, so the message goes back to being written.
+        const drafted = files.length > 0 || (onAccepted && splitChatFiles(message).files.length > 0)
+        dispatch(drafted ? { id, type: 'rejected' } : { id, type: 'failed', message: error })
         return { ok: false, error }
       }
       const first = !state.settings.modelSettingsLocked && !state.inherited && !state.parent
@@ -2571,6 +2575,11 @@ export interface ComposerAttach {
   accept?: string
   onFiles: (files: File[]) => void
   files?: File[]
+  /** Reference files attached to the message, ahead of its files */
+  references?: DraftReference[]
+  /** Absent where a message cannot carry one */
+  onReference?: (reference: DraftReference) => void
+  /** Takes off one of what is attached: the reference files are counted first */
   onRemove?: (index: number) => void
 }
 
@@ -2628,7 +2637,7 @@ export function Composer({
   const threadId = useRef(state.id)
   threadId.current = state.id
   const [sendError, setSendError] = useState<string | null>(null)
-  useEffect(() => setSendError(null), [state.id, attach?.files])
+  useEffect(() => setSendError(null), [state.id, attach?.files, attach?.references])
   const busy = state.phase !== 'idle'
   const canSteer = state.phase === 'busy' && !!state.plan
   const inputBusy = busy && !canSteer
@@ -2655,7 +2664,8 @@ export function Composer({
     if (!el) return
     const text = el.content()
     const files = attach?.files ?? []
-    if (!text.trim() && files.length === 0) return
+    const references = attach?.references ?? []
+    if (!text.trim() && files.length === 0 && references.length === 0) return
     const unexplained =
       !text.trim() &&
       files.find((file) => {
@@ -2679,10 +2689,10 @@ export function Composer({
       const markups = files.map((file) => draft.markups.get(file) ?? null)
       setSubmitting(true)
       void send(
-        imageMarkupInstructions(text, files, markups),
+        withChatFiles(imageMarkupInstructions(text, files, markups), references.map(clipOf)),
         files,
         () => {
-          draft.accepted(text, files)
+          draft.accepted(text, files, references)
           if (threadId.current === id) setSubmitting(false)
         },
         markups,
@@ -2742,12 +2752,14 @@ export function Composer({
           onClick={(event) => {
             // The whole box is the place to write: a tap beside the line of text still puts the caret in it.
             if (inputBusy || draft.loading) return
+            // React also brings the taps made in what opens from the box: a menu, or the pictures to choose from.
+            if (!event.currentTarget.contains(event.target as Element)) return
             if ((event.target as Element).closest('button, a, input, [role="textbox"], .sky-chat-attachments')) return
             inputRef.current?.focusEnd()
           }}
         >
           <FileClips
-            files={attach?.files ?? []}
+            files={[...(attach?.references ?? []).map(clipOf), ...(attach?.files ?? [])]}
             onRemove={attach?.onRemove}
             disabled={inputBusy || submitting || sendDisabled}
             pending
@@ -2771,14 +2783,18 @@ export function Composer({
                     if (files.length > 0) attach.onFiles(files)
                   }}
                 />
-                <ActionIcon
-                  aria-label="Add a file"
-                  title="Add a file"
+                <AttachButton
                   disabled={inputBusy || sendDisabled || draft.loading}
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Paperclip />
-                </ActionIcon>
+                  onComputer={() => fileRef.current?.click()}
+                  onReference={
+                    attach.onReference &&
+                    (({ id, title }) => {
+                      attach.onReference?.({ id, title })
+                      // Once the picker has gone, the caret waits for what to make. A phone keeps its keyboard down.
+                      if (!keysOnScreen) setTimeout(() => inputRef.current?.focusEnd(), 250)
+                    })
+                  }
+                />
               </>
             )}
             <div
@@ -2800,7 +2816,7 @@ export function Composer({
               <ActionIcon
                 variant="primary"
                 aria-label="Send instruction"
-                disabled={!canSend || (!draft.text.trim() && !attach?.files?.length)}
+                disabled={!canSend || (!draft.text.trim() && !attach?.files?.length && !attach?.references?.length)}
                 onClick={submit}
               >
                 ↑
@@ -2852,6 +2868,9 @@ export function Composer({
     </div>
   )
 }
+
+/** The clip a reference file rides on a message as. */
+const clipOf = ({ id, title }: DraftReference) => ({ name: title, url: referenceClipUrl(id) })
 
 /** A thread as its own page. */
 export function ChatMain({
@@ -3132,7 +3151,13 @@ export function ChatMain({
             hidden={voiceMode}
             autoFocus={!opensQuietly}
             placeholder={
-              busy && state.plan ? 'Add an instruction…' : state.saved ? 'Continue this chat…' : 'Message sky…'
+              busy && state.plan
+                ? 'Add an instruction…'
+                : draft.references.length > 0
+                  ? 'What should Sky make from this?'
+                  : state.saved
+                    ? 'Continue this chat…'
+                    : 'Message sky…'
             }
             attach={attachments.attach}
             status={
@@ -3310,7 +3335,7 @@ export function TurnView({
               ) : (
                 <div className="sky-bubble-text">{text}</div>
               ))}
-            <FileClips files={files.length ? files : (turn.files ?? [])} />
+            <FileClips files={[...files, ...(turn.files ?? [])]} />
           </div>
         </div>
         {unwindNote && onUnwindConfirm && onUnwindCancel && (

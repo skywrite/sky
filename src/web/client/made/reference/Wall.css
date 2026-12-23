@@ -1,0 +1,32 @@
+/* All the pictures, by subject. Small groups stand side by side. */
+
+.sky-ref-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px 48px;
+}
+
+.sky-ref-group {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sky-ref-subject {
+  margin: 0 0 10px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--sky-text-2);
+}
+
+.sky-ref-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 14px;
+}
+
+@media (max-width: 900px) {
+  .sky-ref-groups {
+    gap: 24px 26px;
+  }
+}

@@ -2,10 +2,17 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { hasImageMarkup, type ImageMarkup } from '#universal/ai/imageMarkup.ts'
 import { readDraftFiles, writeDraftFiles } from './chatDraftFiles.ts'
 
+/** A reference file waiting on a draft. What it shows is read from the list it is in. */
+export interface DraftReference {
+  id: string
+  title: string
+}
+
 interface DraftMetadata {
   text: string
   /** A synchronous revision prevents removed or accepted files from returning after a reload. */
   filesRevision: string | null
+  references: DraftReference[]
 }
 
 interface DraftState extends DraftMetadata {
@@ -19,6 +26,13 @@ interface DraftState extends DraftMetadata {
 
 const drafts = new Map<string, Draft>()
 const storageKey = (id: string) => `sky-chat-draft:${id}`
+const isReference = (value: unknown): value is DraftReference =>
+  typeof value === 'object' &&
+  value !== null &&
+  'id' in value &&
+  typeof value.id === 'string' &&
+  'title' in value &&
+  typeof value.title === 'string'
 const TEXT_ERROR = 'This draft could not be saved in this browser. Keep this tab open and retry.'
 const FILES_ERROR = 'The attachments could not be saved. Keep this tab open and retry.'
 
@@ -28,7 +42,7 @@ class Draft {
   private writes = Promise.resolve()
 
   constructor(private id: string) {
-    let metadata: DraftMetadata = { text: '', filesRevision: null }
+    let metadata: DraftMetadata = { text: '', filesRevision: null, references: [] }
     let textError: string | null = null
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(storageKey(id)) ?? 'null')
@@ -41,7 +55,12 @@ class Draft {
           (stored.filesRevision !== null && typeof stored.filesRevision !== 'string')
         )
           throw new Error('Invalid draft metadata')
-        metadata = { text: stored.text, filesRevision: stored.filesRevision }
+        const references = 'references' in stored && Array.isArray(stored.references) ? stored.references : []
+        metadata = {
+          text: stored.text,
+          filesRevision: stored.filesRevision,
+          references: references.filter(isReference),
+        }
       }
     } catch {
       textError = TEXT_ERROR
@@ -88,8 +107,9 @@ class Draft {
 
   private saveMetadata() {
     try {
-      const { text, filesRevision } = this.state
-      if (text || filesRevision) localStorage.setItem(storageKey(this.id), JSON.stringify({ text, filesRevision }))
+      const { text, filesRevision, references } = this.state
+      if (text || filesRevision || references.length > 0)
+        localStorage.setItem(storageKey(this.id), JSON.stringify({ text, filesRevision, references }))
       else localStorage.removeItem(storageKey(this.id))
       this.update({ textError: null })
     } catch {
@@ -124,6 +144,11 @@ class Draft {
     this.saveMetadata()
   }
 
+  setReferences = (references: DraftReference[]) => {
+    this.update({ references })
+    this.saveMetadata()
+  }
+
   setFiles = (change: (files: File[]) => File[]) => {
     if (this.state.loading) return
     const files = change(this.state.files)
@@ -148,8 +173,9 @@ class Draft {
     this.saveFiles()
   }
 
-  accepted = (text: string, files: File[]) => {
+  accepted = (text: string, files: File[], references: DraftReference[] = []) => {
     if (this.state.text === text) this.setText('')
+    if (references.length > 0) this.setReferences(this.state.references.filter((each) => !references.includes(each)))
     this.setFiles((pending) => pending.filter((file) => !files.includes(file)))
   }
 
@@ -160,6 +186,7 @@ class Draft {
       files: [],
       markups: new Map(),
       filesRevision: null,
+      references: [],
       loading: false,
       textError: null,
       filesError: null,
@@ -186,9 +213,10 @@ function draftFor(id: string): Draft {
 }
 
 /** A page can offer a conversation in the composer; sending remains the person's action. */
-export function stageChatDraft(id: string, text: string): string | null {
+export function stageChatDraft(id: string, text: string, references: DraftReference[] = []): string | null {
   const draft = draftFor(id)
   draft.setText(text)
+  if (references.length > 0) draft.setReferences(references)
   return draft.snapshot().textError
 }
 
@@ -205,7 +233,8 @@ export function useChatDraft(id: string) {
       const current = draft.snapshot()
       if (
         (current.saving && current.files.length > 0) ||
-        ((current.text || current.filesRevision) && (current.textError || current.filesError))
+        ((current.text || current.filesRevision || current.references.length > 0) &&
+          (current.textError || current.filesError))
       ) {
         event.preventDefault()
         event.returnValue = ''
@@ -217,15 +246,18 @@ export function useChatDraft(id: string) {
   return {
     text: state.text,
     files: state.files,
+    /** Reference files attached to this draft, ahead of its files */
+    references: state.references,
     markups: state.markups,
     loading: state.loading,
     saving: state.saving,
     error: state.textError ?? state.filesError,
     missingFiles: Boolean(state.filesRevision && !state.loading && state.files.length === 0),
     /** Something is drafted for this thread: text, or attachments kept in this browser. */
-    present: Boolean(state.text || state.filesRevision),
+    present: Boolean(state.text || state.filesRevision || state.references.length > 0),
     setText: draft.setText,
     setFiles: draft.setFiles,
+    setReferences: draft.setReferences,
     setMarkup: draft.setMarkup,
     accepted: draft.accepted,
     retry: draft.retry,

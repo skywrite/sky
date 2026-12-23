@@ -1,0 +1,163 @@
+/* A reference file: a picture of it and its name. Every picture in a row is the same height, so decks
+   lie wide and documents stand tall. */
+
+.sky-ref-tile {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: calc(var(--pic-h) * var(--ratio));
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sky-ref-pic {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: var(--ratio);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+/* A hairline over the picture's own edge, so a white slide still has one on a white page. */
+.sky-ref-pic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(28, 35, 43, 0.13);
+  pointer-events: none;
+}
+
+.sky-ref-pic img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* The place has the picture's own shape. Covering it leaves no hairline where the two round apart. */
+  object-fit: cover;
+  user-select: none;
+}
+
+/* A document from its top. */
+.sky-ref-tile[data-tall] .sky-ref-pic img {
+  object-fit: cover;
+  object-position: top;
+}
+
+/* A page of another shape than the first is shown whole. */
+.sky-ref-pic .sky-ref-over {
+  visibility: hidden;
+  object-fit: contain;
+}
+
+.sky-ref-pic .sky-ref-over[data-shown][data-ready] {
+  visibility: visible;
+  background: #ffffff;
+}
+
+/* Where the pointer is in the deck: one tick a page, in the gap under the picture. */
+.sky-ref-ticks {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  height: 3px;
+  margin: 5px 0 4px;
+  opacity: 0;
+}
+
+.sky-ref-ticks[data-on] {
+  opacity: 1;
+}
+
+.sky-ref-ticks i {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--sky-border-soft);
+}
+
+.sky-ref-ticks i[data-now] {
+  background: var(--sky-accent);
+}
+
+.sky-ref-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 14.5px;
+  line-height: 1.35;
+  color: var(--sky-text);
+  overflow-wrap: anywhere;
+}
+
+/* The one in the side panel. */
+.sky-ref-tile[aria-pressed='true'] .sky-ref-pic {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: 2px;
+}
+
+.sky-ref-tile[aria-pressed='true'] .sky-ref-name {
+  color: var(--sky-accent);
+}
+
+@media (hover: hover) {
+  .sky-ref-tile:hover .sky-ref-name {
+    color: var(--sky-accent);
+  }
+}
+
+.sky-ref-tile:focus-visible {
+  outline: none;
+}
+
+.sky-ref-tile:focus-visible .sky-ref-pic {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+
+/* A file with no picture yet: its name, on a page. Paper is white in the dark too, so its ink is fixed. */
+.sky-ref-paper {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #66707a;
+  overflow: hidden;
+}
+
+.sky-ref-paper b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  flex: none;
+  overflow: hidden;
+  font-weight: 600;
+  color: #1c232b;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  /* A tall page is narrow here; its name may run wider than the picture. */
+  .sky-ref-tile {
+    min-width: 92px;
+  }
+
+  .sky-ref-pic {
+    width: calc(var(--pic-h) * var(--ratio));
+    max-width: 100%;
+  }
+}

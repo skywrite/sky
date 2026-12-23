@@ -1,11 +1,12 @@
 import { ActionIcon } from '@mantine/core'
 import { type DragEvent, useEffect, useId, useRef, useState } from 'react'
-import { chatFileError, type ChatFileRef } from '#universal/ai/chatFiles.ts'
+import { chatFileError, type ChatFileRef, isReferenceClip, MAX_CHAT_FILES } from '#universal/ai/chatFiles.ts'
 import { imagePreviewUrl, isChatImage } from '#universal/ai/chatImages.ts'
 import type { ImageMarkup } from '#universal/ai/imageMarkup.ts'
-import type { ChatDraft } from './chatDraft.ts'
+import type { ChatDraft, DraftReference } from './chatDraft.ts'
 import { ChatFileIcon } from './chatFileIcon.tsx'
 import { ImageMarkupOverlay } from './ImageMarkupOverlay.tsx'
+import { ReferenceChip } from './ReferenceChip.tsx'
 import { useNewestInView } from './useNewestInView.ts'
 
 export function Paperclip() {
@@ -85,12 +86,15 @@ export function FileClips({
   const [expanded, setExpanded] = useState(true)
   useEffect(() => setExpanded(true), [files.length])
   if (files.length === 0) return null
+  const referenceOf = ({ url }: { url?: string }) => (url && isReferenceClip({ url }) ? url : null)
+  // One reference file shows itself: a count of one, and a way to hide it, would only repeat it.
+  const alone = files.length === 1 && referenceOf(files[0]!) !== null
   const totalBytes = files.every((file) => file.size !== undefined)
     ? files.reduce((total, file) => total + file.size!, 0)
     : undefined
   return (
     <div className="sky-chat-attachments" data-pending={pending || undefined} data-many={files.length > 5 || undefined}>
-      {(pending || files.length > 1) && (
+      {(pending || files.length > 1) && !alone && (
         <div className="sky-chat-attachments-head">
           <span role={pending ? 'status' : undefined}>
             <strong>
@@ -120,6 +124,7 @@ export function FileClips({
         hidden={pending && !expanded}
       >
         {files.map((file, index) => {
+          const reference = referenceOf(file)
           const markup = file instanceof File ? markups?.get(file) : undefined
           const count = markup?.marks.length ?? file.markup?.count ?? 0
           const type = file.name.includes('.') ? file.name.split('.').at(-1)!.toUpperCase() : 'File'
@@ -146,7 +151,9 @@ export function FileClips({
           )
           return (
             <div className="sky-chat-file" role="listitem" key={`${file.name}-${index}`}>
-              {file.url ? (
+              {reference ? (
+                <ReferenceChip name={file.name} url={reference} />
+              ) : file.url ? (
                 <a href={file.url} target="_blank" rel="noopener noreferrer" title={`Download ${file.name}`}>
                   {label}
                 </a>
@@ -199,7 +206,7 @@ function fileSize(bytes: number): string {
 }
 
 export function useChatFiles(id: string, disabled: boolean, draft: ChatDraft) {
-  const { files } = draft
+  const { files, references } = draft
   const [error, setError] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const depth = useRef(0)
@@ -208,14 +215,21 @@ export function useChatFiles(id: string, disabled: boolean, draft: ChatDraft) {
     setDragging(false)
     depth.current = 0
   }, [id])
+  const tooMany = `Attach up to ${MAX_CHAT_FILES} files at a time.`
   const add = (added: File[]) => {
     if (disabled || draft.loading) return
     draft.setFiles((prior) => {
       const next = [...prior, ...added]
-      const refusal = chatFileError(next)
+      const refusal = next.length + references.length > MAX_CHAT_FILES ? tooMany : chatFileError(next)
       setError(refusal)
       return refusal ? prior : next
     })
+  }
+  const addReference = (reference: DraftReference) => {
+    if (disabled || draft.loading || references.some((each) => each.id === reference.id)) return
+    const refusal = files.length + references.length >= MAX_CHAT_FILES ? tooMany : null
+    setError(refusal)
+    if (!refusal) draft.setReferences([...references, reference])
   }
   const isFileDrag = (event: DragEvent) => event.dataTransfer.types.includes('Files')
   const drop = {
@@ -251,9 +265,13 @@ export function useChatFiles(id: string, disabled: boolean, draft: ChatDraft) {
     drop,
     attach: {
       files,
+      references,
       onFiles: add,
+      onReference: addReference,
       onRemove: (index: number) => {
-        draft.setFiles((prior) => prior.filter((_, i) => i !== index))
+        const file = index - references.length
+        if (file < 0) draft.setReferences(references.filter((_, i) => i !== index))
+        else draft.setFiles((prior) => prior.filter((_, i) => i !== file))
         setError(null)
       },
     },

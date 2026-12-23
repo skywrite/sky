@@ -1,0 +1,14 @@
+/* The picker in a chat sizes its own pictures: three slides across, two on a phone. */
+
+.sky-ref-choose {
+  --across: 3;
+  --pic-h: calc((100cqw - (var(--across) - 1) * 14px - 1px) / var(--across) / 1.7778);
+  container-type: inline-size;
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .sky-ref-choose {
+    --across: 2;
+  }
+}

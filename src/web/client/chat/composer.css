@@ -140,10 +140,19 @@
   min-width: 0;
 }
 
+/* The hint lies over the empty text, and makes room for a second line where the box is narrow. */
+.sky-composer-editor[data-empty] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sky-composer-editor[data-empty]::before,
+.sky-composer-editor[data-empty] > .sky-composer-text {
+  grid-area: 1 / 1;
+}
+
 .sky-composer-editor[data-empty]::before {
   content: attr(data-placeholder);
-  position: absolute;
-  inset: 0 auto auto 0;
   font-size: 18px;
   line-height: 1.5;
   color: var(--sky-dim);
@@ -209,7 +218,9 @@
   }
 
   /* Attachments one under another push the line being written below a phone's keys. While those are up they
-     stand in one row that is swiped, which needs no heading to count it or hide it. */
+     stand in one row that is swiped, which needs no heading to count it or hide it. Reference files always do
+     so here: adding a second one, or raising the keys, moves nothing. */
+  .sky-composer-shell:has(.sky-ref-clip) .sky-chat-files:not([hidden]),
   :root[data-keyboard] .sky-composer-shell .sky-chat-files:not([hidden]) {
     display: flex;
     max-height: none;
@@ -219,10 +230,12 @@
     scrollbar-width: none;
   }
 
+  .sky-composer-shell:has(.sky-ref-clip) .sky-chat-file,
   :root[data-keyboard] .sky-composer-shell .sky-chat-file {
     flex: 1 0 min(84%, 290px);
   }
 
+  .sky-composer-shell:has(.sky-ref-clip) .sky-chat-attachments-head:has(+ .sky-chat-files:not([hidden])),
   :root[data-keyboard] .sky-composer-shell .sky-chat-attachments-head:has(+ .sky-chat-files:not([hidden])) {
     display: none;
   }
