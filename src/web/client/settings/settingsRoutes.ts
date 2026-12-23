@@ -185,6 +185,7 @@ export const CONNECTION_PAGES = [
   'openai',
   'gemini',
   'cerebras',
+  'openrouter',
   'subq',
 ] as const
 export type ConnectionPage = (typeof CONNECTION_PAGES)[number]
@@ -200,6 +201,7 @@ export const CONNECTION_PAGE_LABEL: Record<ConnectionPage, string> = {
   openai: 'OpenAI',
   gemini: 'Gemini',
   cerebras: 'Cerebras',
+  openrouter: 'OpenRouter',
   subq: 'SubQ',
 }
 

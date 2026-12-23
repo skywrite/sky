@@ -5,6 +5,7 @@ import { SUBQ_SAVANT_MODEL } from './llm/subqProvider.ts'
 import { defineProfile, type ModelProfile } from './models.ts'
 
 export const ASTRA_PROFILE = 'default-gpt-6.3-astra'
+const FLASH_PROFILE = 'default-openrouter-deepseek-v4.1-flash-1214'
 
 /**
  * Built-in ("default-") model profiles — the shipped catalog of named configs.
@@ -164,6 +165,12 @@ export const PROFILES = {
     contextWindow: 262_144,
     options: { reasoningEffort: 'high' },
   }),
+  [FLASH_PROFILE]: defineProfile({
+    provider: 'openrouter',
+    model: 'deepseek/deepseek-v4.1-flash-1214',
+    label: 'DeepSeek V4.1 Flash 1214',
+    contextWindow: 1_048_576,
+  }),
   // SubQ Savant 1.5: 4M-token context window (shared input + output) served via Chat
   // Completions, where prompt caching and inline files/images are supported. Always
   // reasons before answering (low, high, max; API default is high) and fixes temperature
@@ -187,6 +194,10 @@ export const PROFILES = {
  * preset that still ships, so removing one later forces its entries to be repointed.
  */
 export const RETIRED_PROFILES = {
+  'default-openrouter-qwen3-coder-next': FLASH_PROFILE,
+  'default-openrouter-gpt-oss-120b': FLASH_PROFILE,
+  'default-openrouter-deepseek-v3.2': FLASH_PROFILE,
+  'default-openrouter-kimi-k2.5': FLASH_PROFILE,
   'default-gpt-6-astra-low': ASTRA_PROFILE,
   'default-gpt-6-astra-high': ASTRA_PROFILE,
   'default-gpt-6-astra-xhigh': ASTRA_PROFILE,
@@ -208,6 +219,10 @@ export const RETIRED_PROFILES = {
  */
 export const RETIRED_MODELS: Partial<Record<keyof typeof RETIRED_PROFILES, Pick<ModelProfile, 'provider' | 'model'>>> =
   {
+    'default-openrouter-qwen3-coder-next': { provider: 'openrouter', model: 'qwen/qwen3-coder-next' },
+    'default-openrouter-gpt-oss-120b': { provider: 'openrouter', model: 'openai/gpt-oss-120b' },
+    'default-openrouter-deepseek-v3.2': { provider: 'openrouter', model: 'deepseek/deepseek-v3.2' },
+    'default-openrouter-kimi-k2.5': { provider: 'openrouter', model: 'moonshotai/kimi-k2.5' },
     'default-opus-5.5': { provider: 'anthropic', model: 'claude-opus-5-5' },
     'default-opus-5.5-medium': { provider: 'anthropic', model: 'claude-opus-5-5' },
     'default-sonnet-5.5': { provider: 'anthropic', model: 'claude-sonnet-5-5' },

@@ -1202,8 +1202,10 @@ function modelRows(host: SettingsHost, config: SkyConfig): ModelRow[] {
 // ── The AI pane's rows ──────────────────────────────────────────────────
 
 /** A profile's name in lists: its own label, else its model's name. */
-export function profileLabel(profile: Pick<ModelProfile, 'model' | 'label'>): string {
-  return profile.label ?? prettyModel(profile.model)
+export function profileLabel(profile: Pick<ModelProfile, 'provider' | 'model' | 'label'>): string {
+  const label = profile.label ?? prettyModel(profile.model)
+  // Older chats saved the provider in the label as well as in the provider field.
+  return profile.provider === 'openrouter' ? label.replace(/ · OpenRouter$/, '') : label
 }
 
 /**

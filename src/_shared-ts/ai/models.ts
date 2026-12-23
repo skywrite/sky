@@ -9,6 +9,7 @@ import { cerebras, INKLING_2_SMALL_MODEL } from '#shared/ai/llm/cerebrasProvider
 import { gemini } from '#shared/ai/llm/geminiProvider.ts'
 import { createModelFetch } from '#shared/ai/llm/modelFetch.ts'
 import { openai } from '#shared/ai/llm/openaiProvider.ts'
+import { openrouter } from '#shared/ai/llm/openrouterProvider.ts'
 import { singleSystemMessageMiddleware } from '#shared/ai/llm/singleSystemMessage.ts'
 import { subq } from '#shared/ai/llm/subqProvider.ts'
 import { settingStaleReasoningAside, staleReasoningRetry } from '#shared/ai/staleReasoning.ts'
@@ -62,7 +63,7 @@ import { currentProfileName, currentProfiles, PROFILES } from './defaultProfiles
  * so it is intentionally absent from the roles below.
  */
 
-export type Provider = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'lm-studio' | 'cerebras' | 'subq'
+export type Provider = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'lm-studio' | 'cerebras' | 'openrouter' | 'subq'
 
 /** Provider-agnostic AI-SDK call settings. */
 export interface CommonOptions {
@@ -86,6 +87,7 @@ interface ProviderOptionsByProvider {
   ollama: Record<string, JSONValue>
   'lm-studio': Record<string, JSONValue>
   cerebras: CerebrasLanguageModelChatOptions | OpenAILanguageModelChatOptions
+  openrouter: OpenAILanguageModelChatOptions
   subq: OpenAILanguageModelChatOptions
 }
 
@@ -164,6 +166,7 @@ const PROVIDER_OPTIONS_KEY: Record<Provider, string> = {
   ollama: 'ollama',
   'lm-studio': 'lm-studio',
   cerebras: 'openai',
+  openrouter: 'openai',
   subq: 'openai',
 }
 
@@ -211,6 +214,8 @@ function providerModelFor(profile: ModelProfile) {
       // Cerebras takes exactly one system message, first; the cache helpers
       // split instructions into several. Fold them before the request is built.
       return wrapLanguageModel({ model: cerebras().chat(profile.model), middleware: singleSystemMessageMiddleware })
+    case 'openrouter':
+      return openrouter.chat(profile.model)
     case 'subq':
       // SubQ Chat Completions supports prompt caching, inline images/PDFs, and stateless history.
       return subq().chat(profile.model)
@@ -359,6 +364,7 @@ export const KNOWN_PROVIDERS: readonly Provider[] = [
   'ollama',
   'lm-studio',
   'cerebras',
+  'openrouter',
   'subq',
 ]
 

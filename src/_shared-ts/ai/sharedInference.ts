@@ -4,7 +4,7 @@ import process from 'node:process'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 
 const socket = join(DIR_SKY_LOCAL, 'inference.sock')
-const categories = new Set(['openai', 'anthropic', 'gemini', 'cerebras', 'subq', 'typesafe'])
+const categories = new Set(['openai', 'anthropic', 'gemini', 'cerebras', 'openrouter', 'subq', 'typesafe'])
 
 /** Only the host-initiated relay creates this socket, inside the guest's private home. */
 export function sharingModels(category?: string) {

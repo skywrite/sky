@@ -48,6 +48,7 @@ test('each provider is asked for its models, signed the way it reads keys', asyn
         version: null,
       },
       cerebras: { check: { ok: true }, url: 'https://api.cerebras.ai/v1/models', key: `Bearer ${KEY}`, version: null },
+      openrouter: { check: { ok: true }, url: 'https://openrouter.ai/api/v1/key', key: `Bearer ${KEY}`, version: null },
       subq: { check: { ok: true }, url: 'https://api.subq.ai/v1/files?limit=1', key: `Bearer ${KEY}`, version: null },
     },
   })

@@ -3,11 +3,11 @@ import { ANTHROPIC_SECRET } from './anthropicProvider.ts'
 import { CEREBRAS_BASE_URL, CEREBRAS_SECRET } from './cerebrasProvider.ts'
 import { GEMINI_BASE_URL, GEMINI_SECRET } from './geminiProvider.ts'
 import { OPENAI_SECRET } from './openaiProvider.ts'
+import { OPENROUTER_BASE_URL, OPENROUTER_SECRET } from './openrouterProvider.ts'
 import { SUBQ_BASE_URL, SUBQ_SECRET } from './subqProvider.ts'
 
 /**
- * The model providers whose keys Settings keeps, each with the cheapest
- * request that proves a key: listing the models it may use.
+ * Settings checks each provider with a lightweight authenticated request before saving its key.
  */
 export const PROVIDER_KEYS = {
   anthropic: {
@@ -36,6 +36,14 @@ export const PROVIDER_KEYS = {
     secret: CEREBRAS_SECRET,
     console: 'cloud.cerebras.ai',
     models: `${CEREBRAS_BASE_URL}/models`,
+    headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    secret: OPENROUTER_SECRET,
+    console: 'openrouter.ai/settings/keys',
+    // The public model catalog works without a key.
+    models: OPENROUTER_BASE_URL + '/key',
     headers: (key: string): Record<string, string> => ({ authorization: `Bearer ${key}` }),
   },
   subq: {

@@ -54,6 +54,14 @@ export const PROVIDER_KEY_PAGES = {
     console: 'cloud.cerebras.ai',
     where: 'In Cerebras Cloud, open API Keys, create a key, and paste it here.',
   },
+  openrouter: {
+    name: 'OpenRouter',
+    row: 'Use DeepSeek V4.1 Flash 1214. Configure your API key.',
+    gives: 'OpenRouter routes requests to model providers. Sky saves the key in the OS credential store.',
+    console: 'openrouter.ai/settings/keys',
+    where:
+      'Create an API key in OpenRouter, set a credit limit and paste the key here. Select a preset in AI → Models.',
+  },
   subq: {
     name: 'SubQ',
     row: 'SubQ Savant long-context LLM and SubQ Snap decision model. Configure its API key.',

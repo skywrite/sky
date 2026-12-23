@@ -77,6 +77,14 @@ export const TASK_GROUPS = [
         role: 'reasoning',
       },
       {
+        id: 'agent-coding',
+        label: 'Agent coding',
+        description: 'Terminal work in an agent’s Linux VM',
+        instructions:
+          'Use Pi to edit files, run builds and verify changes. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
+        role: 'reasoning',
+      },
+      {
         id: 'agent-updates',
         label: 'Agent updates',
         description: 'What’s new after an agent updates',

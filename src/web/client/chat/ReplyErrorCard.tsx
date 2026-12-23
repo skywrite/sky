@@ -7,7 +7,14 @@ import { ReplyDetails } from './replyDetails.tsx'
 import { useReplyKeyAvailability } from './useReplyKeyAvailability.ts'
 import './ReplyErrorCard.css'
 
-const KEY_PROVIDERS = ['anthropic', 'openai', 'gemini', 'cerebras', 'subq'] as const satisfies readonly ProviderKeyId[]
+const KEY_PROVIDERS = [
+  'anthropic',
+  'openai',
+  'gemini',
+  'cerebras',
+  'openrouter',
+  'subq',
+] as const satisfies readonly ProviderKeyId[]
 
 function failureCopy(error: string, partial: boolean) {
   if (isContextOverflowMessage(error)) {
