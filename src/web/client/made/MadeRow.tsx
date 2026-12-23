@@ -15,6 +15,7 @@ export function MadeRow({
   item,
   picked,
   fresh,
+  kept,
   onPick,
   onDelete,
 }: {
@@ -22,13 +23,15 @@ export function MadeRow({
   picked: boolean
   /** Made since this browser last opened the page */
   fresh: boolean
+  /** It is in Reference Files too, so its file stays when it leaves this list */
+  kept: boolean
   onPick: () => void
   onDelete: () => void
 }) {
   const asked = askLine(item)
   const track = trackOf(item)
   // The same words the day's files use for the × that sends a file to the Trash.
-  const remove = removeLabel(item) === 'Delete' ? 'Move to the Trash' : 'Remove from Sky Made'
+  const remove = removeLabel(item, kept) === 'Delete' ? 'Move to the Trash' : 'Remove from Sky Made'
   return (
     <div className="sky-made-row" data-picked={picked}>
       {track ? <PlayTile track={track} /> : <KindTile kind={item.kind} />}

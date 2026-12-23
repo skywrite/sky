@@ -1,0 +1,34 @@
+/* Under the title: the subject, and the way to change it. */
+
+.sky-ref-subject-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14.5px;
+  color: var(--sky-dim);
+  cursor: pointer;
+}
+
+.sky-ref-subject-menu:hover {
+  color: var(--sky-text);
+}
+
+.sky-ref-subject-menu:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.sky-ref-subject-menu svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sky-ref-subject-new {
+  padding: 4px;
+}

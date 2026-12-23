@@ -36,6 +36,8 @@ export interface Rail {
   open: boolean
   /** Folds the rail or brings it back: the overlay on a narrow window, the remembered column on a wide one. */
   toggle: () => void
+  /** Brings the overlay up for something just picked. On a wide window the remembered choice stands. */
+  show: () => void
 }
 
 /**
@@ -72,5 +74,5 @@ export function useRail(resetKey: unknown): Rail {
   useEffect(() => {
     setOverlay(false)
   }, [resetKey])
-  return { open, toggle }
+  return { open, toggle, show: () => narrow && setOverlay(true) }
 }

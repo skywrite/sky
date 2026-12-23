@@ -1,0 +1,44 @@
+/* What Sky Made and the page with all the reference files share. */
+
+/* The word that a file can be dropped covers the page it lands on. */
+.sky-made {
+  position: relative;
+}
+
+/* The button adds no height, so a page's name stays where it is on the other page. */
+.sky-made .sky-head .sky-tabs {
+  display: flex;
+  align-items: center;
+  margin-block: -8px;
+}
+
+@media (max-width: 900px) {
+  /* The page's own name is what matters here; Chat is one press away in the bar below. */
+  .sky-made-far {
+    display: none;
+  }
+
+  /* One line: the page's name and its button. */
+  .sky-made .sky-doc-column > .sky-head:has(> .sky-tabs) {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    padding: 14px 16px 8px;
+  }
+
+  .sky-made .sky-doc-column > .sky-head:has(> .sky-tabs) > .sky-title {
+    order: 0;
+    flex: 1 1 auto;
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .sky-made .sky-doc-column > .sky-head > .sky-tabs {
+    order: 1;
+    flex: none;
+    width: auto;
+    margin: -8px 0;
+    padding: 0;
+  }
+}

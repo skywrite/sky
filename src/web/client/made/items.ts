@@ -142,16 +142,23 @@ export function askLine(item: Pick<MadeItem, 'ask' | 'brief' | 'title'>): string
 
 /**
  * What taking a thing off the list does to it. A file on this Mac goes to the Trash, so the control
- * says Delete. A thing that lives in Google or Notion, or whose file is already gone, only leaves the list.
+ * says Delete. A thing that lives in Google or Notion, one that is kept in Reference Files, or one
+ * whose file is already gone only leaves the list.
  */
-export function removeLabel(item: Pick<MadeItem, 'url' | 'file'>): 'Delete' | 'Remove from Sky Made' {
-  return !item.url && item.file?.present ? 'Delete' : 'Remove from Sky Made'
+export function removeLabel(item: Pick<MadeItem, 'url' | 'file'>, kept = false): 'Delete' | 'Remove from Sky Made' {
+  return !item.url && item.file?.present && !kept ? 'Delete' : 'Remove from Sky Made'
 }
 
 /** The sentence shown once a thing is off the list: what moved, and what did not. */
-export function removedLine(item: Pick<MadeItem, 'title' | 'url'>, trashed: number, home?: string): string {
+export function removedLine(
+  item: Pick<MadeItem, 'title' | 'url'>,
+  trashed: number,
+  home?: string,
+  kept = false,
+): string {
   const title = item.title.length > 48 ? `${item.title.slice(0, 47).trimEnd()}…` : item.title
   if (trashed > 0) return `Moved “${title}” to the Trash`
+  if (kept) return `Removed “${title}” from Sky Made. It is still in Reference Files.`
   if (item.url) return `Removed “${title}” from Sky Made. It is still in ${home ?? 'its own app'}.`
   return `Removed “${title}” from Sky Made`
 }

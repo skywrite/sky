@@ -8,6 +8,7 @@ import { kindFacts, kindLine } from './kinds.ts'
 import { MadePreview } from './MadePreview.tsx'
 import { PlayButton } from './PlayButton.tsx'
 import { trackOf } from './player.ts'
+import type { ReferenceItem } from './reference/items.ts'
 import './MadeDetails.css'
 
 /** A mission's instructions can run long; past this they fold. */
@@ -27,17 +28,25 @@ function whenPhrase(dayLabel: string, time: string): string {
  */
 export function MadeDetails({
   item,
+  kept,
   live,
   finder,
   navigate,
+  onKeep,
+  onSeeKept,
   onDelete,
 }: {
   item: MadeItem
+  /** The reference file it was kept as, if it was */
+  kept: ReferenceItem | undefined
   /** The chat that made it is still open as a thread */
   live: boolean
   /** This screen is on the Mac itself: it can show a file in the Finder and copy it to the Desktop */
   finder: boolean
   navigate: (to: string) => void
+  /** Keep it in Reference Files, to start the next one from */
+  onKeep: () => void
+  onSeeKept: (kept: ReferenceItem) => void
   /** Take the thing off the list; a file on this Mac goes to the Trash */
   onDelete: () => void
 }) {
@@ -51,6 +60,8 @@ export function MadeDetails({
       : item.chat?.saved
         ? explorerHref(item.chat.saved)
         : null
+  // Something new can start from what can be looked at: not from an episode, nor from a file that is gone.
+  const keepable = !track && Boolean(item.url || item.file?.present)
   const [whole, setWhole] = useState(false)
   const [trouble, setTrouble] = useState('')
   const [copied, setCopied] = useState('')
@@ -84,13 +95,24 @@ export function MadeDetails({
         {kindLine(item.kind, item.detail)}. {item.history.length > 0 ? 'Last changed' : 'Made'}{' '}
         {whenPhrase(item.dayLabel, item.time)}.
       </p>
-      {(track || open || chat) && (
+      {(track || open || chat || kept || keepable) && (
         <div className="sky-made-acts">
           {track && <PlayButton track={track} />}
           {open && (
             <Button component="a" href={open} target="_blank" rel="noreferrer" variant="primary" size="sm">
               {item.url ? facts.open : 'Open'}
             </Button>
+          )}
+          {kept ? (
+            <Button size="sm" onClick={() => onSeeKept(kept)}>
+              See in Reference Files
+            </Button>
+          ) : (
+            keepable && (
+              <Button size="sm" onClick={onKeep}>
+                Keep for reuse
+              </Button>
+            )
           )}
           {chat && (
             <Button component="a" href={chat} size="sm" onClick={(event) => inPlace(event, () => navigate(chat))}>
@@ -223,7 +245,7 @@ export function MadeDetails({
           </p>
         )}
         <button type="button" className="sky-showlink sky-made-delete" onClick={onDelete}>
-          {removeLabel(item)}
+          {removeLabel(item, Boolean(kept))}
         </button>
       </section>
     </>

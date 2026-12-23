@@ -1,6 +1,6 @@
 ---
 created: 2026-12-06
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Sky Made — one place for what Sky makes
@@ -136,6 +136,39 @@ A picture a day note lists that has left the Desktop is looked for with its day'
 where a chat keeps its own copy of every image it makes.
 A file that has been moved or deleted and has no such copy stays listed, and the page says it is gone.
 Such a thing can be taken off the list with "Remove from Sky Made".
+
+## Reference Files
+
+The things worth starting from again: a deck, a brand guide, a checklist, a screenshot.
+The ones kept or used last are a row at the top of Sky Made, and `/made/reference-files` shows all of them by subject.
+The page is never called Collections: that word already means a set of notes.
+
+The host is `reference/createReferenceHost.ts`, its rules are in `lib/made/reference/`,
+and the page is `web/client/made/reference/`.
+
+- **Sky remembers a place and leaves the thing there.**
+  A record under `<state>/made/reference-files/` points at an address, a note or files on this Mac.
+  A second copy of a living deck or note would be out of date by its next edit.
+  Only a file added from the computer or a phone is copied, into `<user data>/files/reference-files/`,
+  because the original may be in Downloads or on another device. The same bytes are kept once.
+- **Removing follows from that.**
+  The copy goes to the Trash, and everything else stays where it was; the notice says which.
+  Deleting a thing from Sky Made leaves its file alone while Reference Files points at it.
+- **Its pictures are drawn, not embedded.**
+  A Google deck is exported as a PDF once and drawn by the Mac, which costs two requests however many slides it has;
+  asking Google for each slide's picture runs into a limit Sky's other work shares.
+  Notes are printed to a PDF first. A note that is mostly pictures shows those instead.
+  They are drawn in the background, kept by the version of what they show, and a Google file is looked at again
+  after three hours. A file that is gone keeps the pictures it had.
+- **A chat gets the thing itself, not a picture of it.**
+  A message carries `/made/reference-files?ref=<id>`. The chat service swaps that for the thing's own address,
+  the note's words or the files (`chat/referenceFiles.ts`), so the saved chat still reads
+  once the file has left Reference Files.
+  A Google link a person pastes counts as permission to change that file. One that rides along here does not:
+  the message is about making something new, and the model is told to leave the original as it is.
+- **Sky Made and this page share one frame** (`web/client/made/MadeFrame.tsx`).
+  Going from one to the other must move neither the path, the side panel nor the pictures,
+  so both take the pictures' height from the same row (`reference/fit.ts`).
 
 ## Podcasts and the player
 

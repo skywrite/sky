@@ -377,6 +377,12 @@
   text-align: center;
 }
 
+/* Under Reference Files it takes the room it needs rather than the whole page. */
+.sky-made-col .sky-made-empty {
+  height: auto;
+  padding: 48px 24px 60px;
+}
+
 .sky-made-empty h2 {
   margin: 0;
   font-size: 26px;

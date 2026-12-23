@@ -41,9 +41,10 @@ import { JournalMain } from './journal/journal.tsx'
 import { journalRouteOf } from './journal/journalRoutes.ts'
 import { useFileRemoval } from './lib/useFileRemoval.ts'
 import { ChatPageMade } from './made/ChatPageMade.tsx'
-import { MadeMain } from './made/MadeMain.tsx'
+import { isMadePath, MadePages } from './made/MadePages.tsx'
 import { PlayerBar } from './made/PlayerBar.tsx'
 import { PlayerProvider } from './made/PlayerProvider.tsx'
+import type { ReferenceItem } from './made/reference/items.ts'
 import { SidebarMade } from './made/SidebarMade.tsx'
 import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
@@ -251,8 +252,8 @@ function Canvas() {
     if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
   }, [projectsPath, path, search, go])
   const isRecurring = path === '/recurring'
-  // /made is what Sky has made; it lives in Chat's part of the navigation.
-  const isMade = path === '/made'
+  // /made is what Sky has made, /made/reference-files what it can start from; both live in Chat's part of the navigation.
+  const isMade = isMadePath(path)
   // /extensions/<author>/<slug> is an extension's own page.
   const extensionPage = extensionRouteOf(path)
   const isClock = path === '/clock'
@@ -582,6 +583,12 @@ function Canvas() {
     stageChatDraft(id, ask)
     navigate(`/thread/${encodeURIComponent(id)}?returnTo=chat`)
   }
+  // Something new from a reference file: a chat with it attached, and the caret waiting for what to make.
+  const startFrom = ({ id: reference, title }: ReferenceItem) => {
+    const id = crypto.randomUUID()
+    stageChatDraft(id, '', [{ id: reference, title }])
+    navigate(`/thread/${encodeURIComponent(id)}?returnTo=chat`)
+  }
   const goChatHome = () => (chatHome.path === null ? newChat() : navigate(chatHome.path))
   // A saved chat opened to continue: the service makes (or finds) its thread, and the page turns to it —
   // or, given a tab opened for it, that tab does.
@@ -624,7 +631,7 @@ function Canvas() {
     if (
       !url.pathname.startsWith('/thread/') &&
       !url.pathname.startsWith('/explorer/') &&
-      url.pathname !== '/made' &&
+      !isMadePath(url.pathname) &&
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
       meetingRouteOf(url.pathname) === null &&
@@ -913,7 +920,15 @@ function Canvas() {
             onNew={() => navigate('/automations/new')}
           />
         ) : isMade ? (
-          <MadeMain search={search} threads={others} navigate={navigate} onChat={newChat} onAsk={askInNewChat} />
+          <MadePages
+            path={path}
+            search={search}
+            threads={others}
+            navigate={navigate}
+            onChat={newChat}
+            onAsk={askInNewChat}
+            onStart={startFrom}
+          />
         ) : isRecurring ? (
           <RecurringMain search={search} navigate={navigate} />
         ) : peopleRoute ? (

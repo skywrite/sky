@@ -1,0 +1,24 @@
+/* All of them, on the same edges as the row in Sky Made, with the pictures the same size. */
+
+.sky-ref-all {
+  padding: 0 12px;
+}
+
+.sky-ref-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Two even lines rather than a long one and a scrap. */
+.sky-made-empty:has(.sky-ref-empty-acts) p {
+  text-wrap: balance;
+}
+
+@media (max-width: 900px) {
+  .sky-ref-all {
+    padding: 0 4px;
+  }
+}

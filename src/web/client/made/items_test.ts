@@ -1,5 +1,16 @@
 import { assert, test } from '#test'
-import { askedItem, askLine, fileHref, madeCallHref, madeHref, type MadeItem, openHref, previewHref } from './items.ts'
+import {
+  askedItem,
+  askLine,
+  fileHref,
+  madeCallHref,
+  madeHref,
+  type MadeItem,
+  openHref,
+  previewHref,
+  removedLine,
+  removeLabel,
+} from './items.ts'
 
 function item(overrides: Partial<MadeItem> = {}): MadeItem {
   return {
@@ -89,5 +100,31 @@ test('a thing opens where it lives, and is found by its own id or the tool call 
     should: 'give the addresses the page and the service share',
     actual: [madeHref(), madeHref('a thing'), previewHref('a thing')],
     expected: ['/made', '/made?item=a%20thing', '/made/_api/preview/a%20thing'],
+  })
+})
+
+test('taking a thing off the list says what happens to its file', () => {
+  const gone = item({ file: { ...item().file!, present: false } })
+  assert({
+    given: 'a PDF, the same PDF kept for reuse, a sheet in Google, and a PDF whose file is gone',
+    should: 'offer Delete only when a file really goes to the Trash',
+    actual: [removeLabel(item()), removeLabel(item(), true), removeLabel(sheet), removeLabel(gone)],
+    expected: ['Delete', 'Remove from Sky Made', 'Remove from Sky Made', 'Remove from Sky Made'],
+  })
+  assert({
+    given: 'the same four once they are off it',
+    should: 'say where each one is now',
+    actual: [
+      removedLine(item(), 1),
+      removedLine(item(), 0, undefined, true),
+      removedLine(sheet, 0, 'Google Sheets'),
+      removedLine(gone, 0),
+    ],
+    expected: [
+      'Moved “Atlas board one-pager” to the Trash',
+      'Removed “Atlas board one-pager” from Sky Made. It is still in Reference Files.',
+      'Removed “Widget-V2 launch budget” from Sky Made. It is still in Google Sheets.',
+      'Removed “Atlas board one-pager” from Sky Made',
+    ],
   })
 })

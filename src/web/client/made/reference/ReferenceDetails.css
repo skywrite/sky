@@ -1,0 +1,87 @@
+/* A look at a reference file in the side panel: a slide fills the width, a document stands on a quiet ground. */
+
+.sky-ref-look {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+  cursor: zoom-in;
+}
+
+.sky-ref-look::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(28, 35, 43, 0.13);
+  pointer-events: none;
+}
+
+.sky-ref-look img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  object-fit: contain;
+}
+
+.sky-ref-look[data-tall] {
+  padding: 16px 0;
+  background: var(--sky-s2);
+}
+
+.sky-ref-look[data-tall] img {
+  width: auto;
+  height: 290px;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(28, 35, 43, 0.16);
+}
+
+/* While there is no picture: its name, on a page of the shape the picture will have. */
+.sky-ref-look .sky-ref-paper {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  aspect-ratio: var(--ratio);
+  padding: 22px 20px;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.sky-ref-look[data-tall] .sky-ref-paper {
+  width: 224px;
+  height: 290px;
+  aspect-ratio: auto;
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgba(28, 35, 43, 0.16);
+}
+
+.sky-ref-look .sky-ref-paper b {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+div.sky-ref-look {
+  cursor: default;
+}
+
+.sky-ref-look:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-made-rail .sky-ref-ticks,
+.sky-made-sheet .sky-ref-ticks {
+  margin: 7px 0 0;
+}
+
+.sky-ref-look ~ .sky-made-rail-title {
+  margin-top: 14px;
+}

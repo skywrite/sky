@@ -1,0 +1,71 @@
+/* The row at the top of Sky Made: the pictures share one height, picked so they fill the column edge to edge. */
+
+.sky-ref-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px;
+}
+
+.sky-ref-recent .sky-made-day {
+  margin: 0;
+  padding: 0;
+  gap: 12px;
+}
+
+.sky-ref-recent .sky-showlink {
+  font-weight: 500;
+}
+
+.sky-ref-recent-row {
+  display: flex;
+  gap: 14px;
+}
+
+.sky-ref-recent-row .sky-ref-name {
+  -webkit-line-clamp: 2;
+}
+
+.sky-ref-recent-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sky-ref-recent-empty p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--sky-dim);
+}
+
+/* Its words start where the heading does, though its fill does not show until it is pointed at. */
+.sky-ref-recent-empty button {
+  margin-left: -18px;
+}
+
+@media (max-width: 900px) {
+  .sky-ref-recent {
+    min-width: 0;
+    padding: 0 4px;
+  }
+
+  /* Swiped: the last picture runs off the screen's edge, which says there are more. */
+  .sky-ref-recent-row {
+    margin: -4px -18px;
+    padding: 4px 18px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    scroll-padding: 0 18px;
+  }
+
+  .sky-ref-recent-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sky-ref-recent-row .sky-ref-tile {
+    scroll-snap-align: start;
+  }
+}

@@ -17,6 +17,7 @@ export function MadeList({
   stopped,
   picked,
   seen,
+  isKept,
   onPick,
   onDelete,
   onDismiss,
@@ -29,6 +30,8 @@ export function MadeList({
   picked: string | null
   /** The newest making time this browser had seen when the page opened */
   seen: string | null
+  /** The thing is in Reference Files too */
+  isKept: (item: MadeItem) => boolean
   onPick: (id: string) => void
   /** Take a made thing off the list, from its own row */
   onDelete: (item: MadeItem) => void
@@ -77,6 +80,7 @@ export function MadeList({
               item={item}
               picked={item.id === picked}
               fresh={isFresh(item.created, seen)}
+              kept={isKept(item)}
               onPick={() => onPick(item.id)}
               onDelete={() => onDelete(item)}
             />

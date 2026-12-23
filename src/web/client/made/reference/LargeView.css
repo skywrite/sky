@@ -1,0 +1,136 @@
+/* A reference file as large as the window allows. */
+
+.sky-ref-open {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sky-ref-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: var(--ratio);
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--sky-s2);
+}
+
+.sky-ref-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(28, 35, 43, 0.13);
+  pointer-events: none;
+}
+
+.sky-ref-stage button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.sky-ref-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+/* A document stands taller than a slide, on a quiet ground of its own. */
+.sky-ref-stage[data-tall] {
+  aspect-ratio: auto;
+  height: min(700px, calc(90dvh - 278px));
+  padding: 18px 0;
+}
+
+.sky-ref-stage[data-tall] img {
+  width: auto;
+  max-width: 100%;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(28, 35, 43, 0.16);
+}
+
+.sky-ref-strip {
+  display: flex;
+  gap: 6px;
+}
+
+.sky-ref-strip button {
+  flex: 0 1 98px;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--sky-border-soft);
+  cursor: pointer;
+}
+
+.sky-ref-stage[data-tall] ~ .sky-ref-strip button {
+  flex-basis: 48px;
+  aspect-ratio: 0.773;
+}
+
+.sky-ref-strip button[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--sky-accent);
+}
+
+.sky-ref-strip button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+
+.sky-ref-strip img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sky-ref-open-acts {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (min-width: 901px) {
+  .sky-ref-stage[data-tall]::after {
+    content: none;
+  }
+}
+
+@media (max-width: 900px) {
+  /* A page fills the width of a phone, with nothing around it. */
+  .sky-ref-stage[data-tall] {
+    height: auto;
+    max-height: calc(100dvh - 260px);
+    aspect-ratio: var(--ratio);
+    padding: 0;
+    background: #ffffff;
+  }
+
+  .sky-ref-stage[data-tall] img {
+    width: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .sky-ref-open-acts {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

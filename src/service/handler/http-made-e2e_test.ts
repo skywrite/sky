@@ -1,15 +1,12 @@
 // Run with SKY_BROWSER_TESTS=1 bun test service/handler/http-made-e2e_test.ts.
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { serve } from '@hono/node-server'
-import { Hono } from 'hono'
 import type { Locator, Page } from 'playwright'
 import { writeWav } from '#lib/podcast/wav.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
-import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
-import type { MadeHostOptions } from './made/createMadeHost.ts'
-import { madeFixture, SHEET } from './made/testHelpers.ts'
+import { withMadePage } from './made/pageTestHelpers.ts'
+import { SHEET } from './made/testHelpers.ts'
 
 const EPISODE = '2026-12-06_091400_Week-49-in-review.wav'
 const PODCAST_TITLE = 'Week 49 in review'
@@ -28,47 +25,6 @@ function hum(seconds: number): Uint8Array {
     view.setInt16(index * 2, Math.round(Math.sin((index / rate) * 2 * Math.PI * 220) * 2000), true)
   }
   return writeWav({ bytes, rate })
-}
-
-type MadeFixture = Awaited<ReturnType<typeof madeFixture>>
-
-async function withMadePage(
-  options: {
-    more?: Parameters<typeof madeFixture>[0]
-    host?: MadeHostOptions
-    routes?: (app: Hono) => void
-  },
-  run: (ctx: { f: MadeFixture; page: Page; base: string; errors: string[] }) => Promise<void>,
-): Promise<void> {
-  const f = await madeFixture(options.more, options.host)
-  const app = new Hono()
-  app.get('/settings/_api/settings', (c) =>
-    c.json({
-      theme: 'system',
-      textSize: 'default',
-      models: [{ role: 'chat', label: 'New chats', value: '', profile: 'sol' }],
-      profiles: [{ name: 'sol', builtin: true, provider: 'openai', model: 'gpt-6.1-sol', roles: ['chat'] }],
-      experimental: { contextPreflight: false },
-    }),
-  )
-  app.get('/settings/_api/writing-voice/edits', (c) => c.json({ edits: [] }))
-  options.routes?.(app)
-  app.route('/', f.app)
-  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Missing test server address')
-  let browser
-  try {
-    browser = await launchSharedBrowser()
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await run({ f, page, base: `http://127.0.0.1:${address.port}`, errors })
-  } finally {
-    await browser?.close()
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-    await f.dispose()
-  }
 }
 
 test(
