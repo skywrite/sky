@@ -207,6 +207,29 @@ When a change meets the threshold above, use its existing topic home and the sma
 - Loading, empty, and error states must still identify the screen with a useful fallback title. A generic `sky` alone is insufficient.
 - Keep the title in sync with navigation, the active item, and changes to the item's name or title. Verify direct page loads, navigation between screens, and browser back/forward navigation; shell updates and background refreshes must preserve the current screen's title.
 
+### Web URL Routing
+
+- **Use path segments for places, tabs, sub-views, and records.**
+  Model screens and individual items in the path, such as `/agents/atlas/work/sample-1`,
+  `/settings/ai/models/tasks/agent-coding`, `/future/decisions/sample`, or `/projects/new/draft-1`.
+  Reserve query parameters for transient filters, view modifiers, return targets, or step/revision pins
+  (such as `?step=`, `?revision=`, `?returnTo=`).
+  Do not put tabs, sub-views, or record identifiers in query strings (`?tab=`, `?item=`, `?assignment=`, `?session=`).
+- **Own route parsing and URL builders in a colocated `routes.ts` (with `routes_test.ts`).**
+  Every multi-view client feature parses its route once in `main.tsx` and passes typed route props down.
+  Do not slice `location.pathname` ad hoc or read `location.search` directly during render inside nested components.
+  Handle trailing slashes and malformed URI encoding safely without throwing, and never match `_api` as a record key.
+- **Mount every SPA feature with a wildcard and an `_api` 404 guard in `src/service/handler/http.ts`.**
+  Register both `/feature` and `/feature/*` so direct page loads and browser refreshes work on every sub-path.
+  Ensure unknown `/feature/_api` and `/feature/_api/*` paths return a JSON `404` instead of the HTML app shell.
+- **Use real `<a href>` links for navigation and preserve state across sub-routes.**
+  Render navigation tabs, directory rows, and back links as `<a href>` with `inPlace`
+  (and `aria-current="page"` on active items) so Cmd-click, middle-click, copy-link, and URL previews work natively.
+  Do not key a feature's root component on the full `path`, which unmounts state and refetches data on every tab change.
+- **Keep retired URLs working.**
+  When retiring an older or query-based URL shape, normalize it with `history.replaceState` in `main.tsx`'s
+  `useRoute()` (or redirect on the server) so saved bookmarks still open the intended screen.
+
 ### HTML Mocks
 
 **All HTML mocks and mockups must be created in a temporary folder outside the repository**, such as a directory created with `mktemp -d /tmp/sky-html-mock.XXXXXX`. Keep their supporting CSS, JavaScript, images, and preview artifacts in that temporary folder too. Never create them in the repo root or any repo subdirectory, including gitignored folders.
