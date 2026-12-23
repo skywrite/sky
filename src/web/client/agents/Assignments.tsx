@@ -16,7 +16,7 @@ import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { request } from './request.ts'
-import { agentHref, agentWorkHref, type AgentTab } from './routes.ts'
+import { agentHref, agentSettingsHref, agentWorkHref, type AgentTab } from './routes.ts'
 import './Assignments.css'
 
 // Only paired change markers are styled. The rest of the draft remains literal, untrusted text.
@@ -190,7 +190,7 @@ interface Props {
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
-  view: 'Chat' | 'Work' | 'Activity' | 'Profile'
+  view: 'Chat' | 'Work' | 'Activity' | 'Settings'
   selected: string | null
 }
 
@@ -215,14 +215,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const workHref = (id: string) => agentWorkHref(agent.key, id)
   const open = (id: string) => navigate(workHref(id))
   useEffect(() => {
+    if (view === 'Settings') return
     document.title = ['sky', title, agent.name, 'Agents'].join(' · ')
-  }, [title, agent.name])
+  }, [title, agent.name, view])
   useEffect(() => {
     setLoadError('')
     setError('')
   }, [view, selected])
   useEffect(() => {
-    if (!ready || busy || view === 'Profile' || view === 'Activity') return
+    if (!ready || busy || view === 'Settings' || view === 'Activity') return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -317,7 +318,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       className="sky-assignments"
       aria-label={view + ' with ' + agent.name}
       data-view={view}
-      hidden={view === 'Profile' || view === 'Activity' || !ready}
+      hidden={view === 'Settings' || view === 'Activity' || !ready}
     >
       {loadError && (
         <div role="alert">
@@ -399,10 +400,10 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             or review the role in{' '}
             <a
               className="sky-agent-back"
-              href={agentHref(agent.key, 'profile')}
-              onClick={(event) => inPlace(event, () => navigate(agentHref(agent.key, 'profile')))}
+              href={agentSettingsHref(agent.key, 'identity')}
+              onClick={(event) => inPlace(event, () => navigate(agentSettingsHref(agent.key, 'identity')))}
             >
-              Profile
+              Settings
             </a>
             . Assignments and drafts will appear here.
           </p>
@@ -437,7 +438,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             ['Chat', 'chat'],
             ['Work', 'work'],
             ['Activity', 'activity'],
-            ['Profile', 'profile'],
+            ['Settings', 'settings'],
           ] as const satisfies readonly [Props['view'], AgentTab][]
         ).map(([tab, slug]) => {
           const href = agentHref(agent.key, slug)
@@ -463,7 +464,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           </ImagePreview>
         )}
       </nav>
-      {view !== 'Chat' && !selected && (
+      {(view === 'Work' || view === 'Activity') && !selected && (
         <BrokerPanel key={agent.registration + view} agent={agent} view={view} navigate={navigate} />
       )}
       {content}

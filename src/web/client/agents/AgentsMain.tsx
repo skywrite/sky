@@ -1,13 +1,10 @@
-import { Button, Group, Loader, Menu, Modal } from '@mantine/core'
+import { Button, Loader, Menu, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { SessionRef } from '#lib/agents/builderSession.ts'
 import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } from '#lib/agents/types.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
-import { AgentCollections } from '../collections/AgentCollections.tsx'
 import { request as collectionRequest } from '../collections/api.ts'
-import { renderStatic } from '../editor/wysiwyg/render.ts'
-import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
@@ -17,11 +14,18 @@ import type { Handoff } from './builder/work.ts'
 import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
 import { Maintenance } from './Maintenance.tsx'
 import { NewAgent } from './NewAgent.tsx'
-import { portrait } from './pictures.ts'
+import { Repositories } from './Repositories.tsx'
 import { request } from './request.ts'
-import { AGENTS_HREF, agentHref, newAgentHref, type AgentRoute, type AgentTab } from './routes.ts'
-import { SharedModels } from './SharedModels.tsx'
-import { Software } from './Software.tsx'
+import {
+  AGENTS_HREF,
+  agentHref,
+  agentSettingsHref,
+  newAgentHref,
+  type AgentRoute,
+  type AgentSettingsSection,
+  type AgentTab,
+} from './routes.ts'
+import { AgentSettings } from './settings/AgentSettings.tsx'
 import './AgentsMain.css'
 
 const labels = {
@@ -48,18 +52,20 @@ function State({ agent }: { agent: AgentSummary }) {
   )
 }
 
-const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Profile'> = {
+const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Settings'> = {
   chat: 'Chat',
   work: 'Work',
   activity: 'Activity',
-  profile: 'Profile',
+  settings: 'Settings',
 }
 
-function Profile({
+function AgentPage({
   agent: a,
   tab,
   selected,
+  section,
   control,
+  refresh,
   remove,
   busy,
   available,
@@ -68,6 +74,8 @@ function Profile({
   agent: AgentSummary
   tab: AgentTab
   selected: string | null
+  section: AgentSettingsSection | null
+  refresh: () => void
   control: (action: AgentAction) => void
   remove: (agent: AgentSummary) => void
   busy: boolean
@@ -75,10 +83,10 @@ function Profile({
   navigate: (path: string) => void
 }) {
   const [confirm, ask] = useState(false)
-  const photo = portrait(a)
   const ready = a.status === 'running' || a.status === 'degraded'
   const url = 'http://127.0.0.1:' + a.port + '/'
   const view = viewOf[tab]
+  const maintenanceHref = agentSettingsHref(a.key, 'software')
   return (
     <>
       <header className="sky-agent-title">
@@ -88,11 +96,8 @@ function Profile({
           <div className="sky-agent-role">
             {a.role}
             <State agent={a} />
-            {needsHelp(a) && ready && view !== 'Profile' && (
-              <a
-                href={agentHref(a.key, 'profile')}
-                onClick={(event) => inPlace(event, () => navigate(agentHref(a.key, 'profile')))}
-              >
+            {needsHelp(a) && ready && !(view === 'Settings' && section === 'software') && (
+              <a href={maintenanceHref} onClick={(event) => inPlace(event, () => navigate(maintenanceHref))}>
                 Review maintenance
               </a>
             )}
@@ -106,7 +111,7 @@ function Profile({
         </div>
         <div className="sky-agent-buttons">
           {ready && hostBrowser && (
-            <Button component="a" href={url} target="_blank" rel="noopener noreferrer">
+            <Button className="sky-agent-notebook" component="a" href={url} target="_blank" rel="noopener noreferrer">
               Open notebook ↗
             </Button>
           )}
@@ -125,8 +130,8 @@ function Profile({
                     </Button>
                   </Menu.Target>
                   <Menu.Dropdown>
-                    {view !== 'Profile' && (
-                      <Menu.Item onClick={() => navigate(agentHref(a.key, 'profile'))}>View profile</Menu.Item>
+                    {view !== 'Settings' && (
+                      <Menu.Item onClick={() => navigate(agentSettingsHref(a.key))}>Settings</Menu.Item>
                     )}
                     <Menu.Item onClick={() => ask(true)}>Stop agent</Menu.Item>
                   </Menu.Dropdown>
@@ -144,87 +149,55 @@ function Profile({
         navigate={navigate}
         notebook={hostBrowser ? url : undefined}
       />
-      {(view === 'Profile' || !ready) && a.maintenance?.length ? (
+      {view !== 'Settings' && !ready && a.maintenance?.length ? (
         <Maintenance agent={a} ready={ready} navigate={navigate} notebook={hostBrowser && ready ? url : undefined} />
       ) : null}
-      <section className="sky-agent-info" aria-live="polite" hidden={ready && view !== 'Profile'}>
-        <Group justify="space-between">
-          <h2>{ready ? 'Private workspace' : a.message}</h2>
-          <Button variant="danger" disabled={busy || pending(a)} onClick={() => remove(a)}>
-            Delete agent
-          </Button>
-        </Group>
-        {ready ? (
-          <>
+      {view !== 'Settings' && !ready && (
+        <section className="sky-agent-info" aria-live="polite">
+          <h2>{a.message}</h2>
+          {pending(a) ? (
+            <p>You can leave this page and return to check progress.</p>
+          ) : a.removeCredentials ? (
             <p>
-              {a.status === 'degraded'
-                ? a.message
-                : 'Sky is running in a separate VM with its own notebook and browser profile.'}
+              SmolVM can’t start this VM while it has a direct credential. Check that shared models are on in{' '}
+              <a
+                href={agentSettingsHref(a.key, 'models')}
+                onClick={(event) => inPlace(event, () => navigate(agentSettingsHref(a.key, 'models')))}
+              >
+                Settings
+              </a>
+              , remove the credential in a terminal, and start the agent:
+              <code className="sky-agent-command">{a.removeCredentials}</code>
             </p>
-            <p>
-              {hostBrowser ? 'Local address' : 'Open this address on the Sky host'} · {url}
-            </p>
-          </>
-        ) : (
-          pending(a) && <p>You can leave this page and return to check progress.</p>
-        )}
-        <p>Time zone · {a.timezone}</p>
-        {!ready && a.removeCredentials && (
-          <p>
-            SmolVM can’t start this VM while it has a direct credential. Check that shared models are on in Profile,
-            remove the credential in a terminal, and start the agent:
-            <code className="sky-agent-command">{a.removeCredentials}</code>
-          </p>
-        )}
-        {ready && a.browserSetup === 'installing' && <p role="status">Chat is available while Chromium installs.</p>}
-        {ready && a.browserSetup === 'failed' && (
-          <p role="alert">
-            Chromium setup didn’t finish for {a.name}. Chat is still available. Stop and start the agent to retry
-            browser setup.
-          </p>
-        )}
-        {ready && !photo && a.portraitRequested && !a.portraitPending && (
-          <p role="alert">
-            Sky couldn’t generate the profile photo. Check your image provider settings. The agent is using an initial.
-          </p>
-        )}
-        {photo && (
-          <Button component="a" href={photo.src} download={photo.download}>
-            Download photo
-          </Button>
-        )}
-      </section>
-      {view === 'Profile' && <SharedModels key={a.key} agent={a} />}
-      {view === 'Profile' && <Software key={a.registration} agent={a} />}
-      {view === 'Profile' && <AgentCollections agent={a.key} navigate={navigate} />}
-      <div className="sky-agent-brief" hidden={view !== 'Profile'}>
-        <h2>Starting brief</h2>
-        <p>
-          Saved to <code>me/about.md</code> at creation.{' '}
-          {ready && hostBrowser ? (
-            <a href={url + 'settings/about-me'} target="_blank" rel="noopener noreferrer">
-              Edit {a.name}’s current profile ↗
-            </a>
           ) : (
-            'Edit the profile in the agent’s own Sky under Settings → About me.'
+            <p>The notebook, data, and VM disk are saved. Start the agent to continue, or open Settings.</p>
           )}
-        </p>
-        {(
-          [
-            ...(a.outcome ? [['Ownership', a.outcome] as const] : []),
-            ['Responsibilities', a.responsibilities],
-            ['Success criteria', a.success],
-            ['Personality', a.personality],
-          ] as const
-        ).map(([label, value]) => (
-          <section key={label}>
-            <h3>{label}</h3>
-            <RenderedHtml className="sky-body sky-rendered" html={renderStatic(value)} />
-          </section>
-        ))}
-      </div>
+        </section>
+      )}
+      {view === 'Work' && !selected && <Repositories key={view} agent={a} work />}
+      {view === 'Settings' && (
+        <AgentSettings
+          agent={a}
+          section={section}
+          ready={ready}
+          pending={pending(a)}
+          busy={busy}
+          available={available}
+          control={control}
+          refresh={refresh}
+          remove={remove}
+          navigate={navigate}
+          notebook={hostBrowser ? url : undefined}
+        />
+      )}
       <Modal opened={confirm} onClose={() => ask(false)} centered title={'Stop ' + a.name + '?'}>
         <p>Running work will be interrupted. The notebook, data and VM disk will be kept.</p>
+        {a.hasCredentialBindings && (
+          <p role="alert">
+            {a.name} has direct SmolVM credentials. Sky can’t restart this VM with network controls until you remove
+            those bindings. Check that any programs using them have another way to connect before stopping.
+          </p>
+        )}
         <div className="sky-agent-buttons">
           <Button onClick={() => ask(false)}>Cancel</Button>
           <Button
@@ -389,12 +362,14 @@ export function AgentsMain({
               />
             ) : route.kind === 'agent' ? (
               agent ? (
-                <Profile
+                <AgentPage
                   key={agent.registration}
                   agent={agent}
                   tab={route.tab}
                   selected={route.assignment}
+                  section={route.section}
                   control={submit}
+                  refresh={() => refresh((n) => n + 1)}
                   remove={setDeletion}
                   busy={busy}
                   available={report.available}

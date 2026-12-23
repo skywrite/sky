@@ -204,6 +204,10 @@
   margin-top: 6px;
   font-size: 16px;
 }
+.sky-agent-info a {
+  color: var(--sky-accent);
+  text-underline-offset: 3px;
+}
 .sky-agent-info p:last-child {
   font-size: 15px;
 }
@@ -289,7 +293,21 @@
     margin: 8px 0 24px;
     gap: 14px;
   }
-  .sky-agent-title .sky-agent-buttons {
+  .sky-agents-inner:has(.sky-agent-notebook) {
+    position: relative;
+  }
+  /* Keep both navigation links on the same line above the portrait. */
+  .sky-agent-title .sky-agent-notebook {
+    position: absolute;
+    top: -8px;
+    right: 0;
+    padding: 0;
+    height: 42px;
+    color: var(--sky-accent);
+    font-size: 16px;
+    font-weight: 400;
+  }
+  .sky-agent-title .sky-agent-buttons:not(:has(.sky-agent-notebook)) {
     width: 100%;
     margin-top: 6px;
   }

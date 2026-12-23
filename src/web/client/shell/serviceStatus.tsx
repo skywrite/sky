@@ -9,7 +9,7 @@
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AgentNotice } from '#lib/agents/types.ts'
-import { agentHref, agentWorkHref } from '../agents/routes.ts'
+import { agentSettingsHref, agentWorkHref } from '../agents/routes.ts'
 
 interface Status {
   agents?: AgentNotice[]
@@ -94,7 +94,7 @@ export function RestartPending({ status }: { status: Status | null }) {
         <div key={key} className="sky-restart" role="status">
           <div className="sky-restart-label">{name} needs you</div>
           <div className="sky-restart-waiting">{message}</div>
-          <a href={workId ? agentWorkHref(key, workId) : agentHref(key, 'profile')}>
+          <a href={workId ? agentWorkHref(key, workId) : agentSettingsHref(key, 'software')}>
             {workId ? 'Review repair' : 'Review maintenance'}
           </a>
         </div>

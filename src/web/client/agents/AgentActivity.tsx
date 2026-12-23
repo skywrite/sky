@@ -22,7 +22,7 @@ import {
 } from './activityPresentation.ts'
 import { Monitoring } from './Monitoring.tsx'
 import { request } from './request.ts'
-import { agentHref } from './routes.ts'
+import { agentSettingsHref } from './routes.ts'
 import './AgentActivity.css'
 
 type Props = { agent: AgentSummary; navigate: (path: string) => void }
@@ -582,8 +582,8 @@ export function AgentActivity({ agent, navigate }: Props) {
               )}
               {error && <p role="alert">{error}</p>}
               <Group>
-                <Button variant="primary" onClick={() => navigate(agentHref(agent.key, 'profile'))}>
-                  Manage in Profile
+                <Button variant="primary" onClick={() => navigate(agentSettingsHref(agent.key, 'security'))}>
+                  Manage in Settings
                 </Button>
                 {r.settings.auditor && (
                   <Button loading={busy} onClick={review}>

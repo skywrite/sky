@@ -4,7 +4,7 @@ import type { Activity } from '#lib/agents/broker/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { ActivityIcon } from './ActivityIcon.tsx'
 import { address, evidence, providers, sources, type Focus } from './activityPresentation.ts'
-import { agentHref, agentWorkHref } from './routes.ts'
+import { agentHref, agentSettingsHref, agentWorkHref } from './routes.ts'
 
 const actors = { owner: 'You', system: 'Sky', agent: 'Agent' }
 type Field = [string, string | number | undefined]
@@ -133,8 +133,11 @@ export function ActivityDetails({ event: e, missing, timestamp, agent, focus, na
       {showReason && <p>{e.detail}</p>}
       {e.status === 'review' && (
         <Group>
-          <Button variant="primary" onClick={() => navigate(agentHref(agent.key, software ? 'profile' : 'work'))}>
-            {software ? 'Open Software in Profile' : 'Open Work'}
+          <Button
+            variant="primary"
+            onClick={() => navigate(software ? agentSettingsHref(agent.key, 'software') : agentHref(agent.key, 'work'))}
+          >
+            {software ? 'Open Software in Settings' : 'Open Work'}
           </Button>
         </Group>
       )}

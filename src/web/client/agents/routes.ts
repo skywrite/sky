@@ -5,18 +5,55 @@
  * - `/agents/<key>` — Chat (default)
  * - `/agents/<key>/work` and `/agents/<key>/work/<assignment>` — Work list and detail
  * - `/agents/<key>/activity` — Activity
- * - `/agents/<key>/profile` — Profile
+ * - `/agents/<key>/settings` and `/agents/<key>/settings/<section>` — Settings hub and sub-pages
  */
 
 export const AGENTS_HREF = '/agents'
-export type AgentTab = 'chat' | 'work' | 'activity' | 'profile'
+export type AgentTab = 'chat' | 'work' | 'activity' | 'settings'
+export type AgentSettingsSection =
+  | 'identity'
+  | 'accounts'
+  | 'knowledge'
+  | 'models'
+  | 'machine'
+  | 'security'
+  | 'software'
+  | 'danger'
 
 export type AgentRoute =
   | { kind: 'list' }
   | { kind: 'new'; session: string | null }
-  | { kind: 'agent'; key: string; tab: AgentTab; assignment: string | null }
+  | { kind: 'agent'; key: string; tab: AgentTab; assignment: string | null; section: AgentSettingsSection | null }
 
-const TABS = new Set<AgentTab>(['chat', 'work', 'activity', 'profile'])
+export const SETTINGS_SECTION_TITLES: Record<AgentSettingsSection, string> = {
+  identity: 'Identity & Brief',
+  accounts: 'Accounts & Permissions',
+  knowledge: 'Knowledge & Code',
+  models: 'AI & Shared Models',
+  machine: 'Machine & Work Limits',
+  security: 'Security & Controls',
+  software: 'Software & Updates',
+  danger: 'Danger Zone',
+}
+
+const LEGACY_TABS: Record<string, AgentTab> = {
+  chat: 'chat',
+  work: 'work',
+  activity: 'activity',
+  settings: 'settings',
+  profile: 'settings',
+}
+
+const SETTINGS_SECTIONS = new Set<AgentSettingsSection>([
+  'identity',
+  'accounts',
+  'knowledge',
+  'models',
+  'machine',
+  'security',
+  'software',
+  'danger',
+])
 
 function decode(segment: string | undefined): string | null {
   if (!segment) return null
@@ -41,12 +78,17 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   }
   const second = decode(segments[1])
   if (second === 'work') {
-    return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]) }
+    return { kind: 'agent', key: first, tab: 'work', assignment: decode(segments[2]), section: null }
   }
-  if (second === 'activity' || second === 'profile') {
-    return { kind: 'agent', key: first, tab: second, assignment: null }
+  if (second === 'activity') {
+    return { kind: 'agent', key: first, tab: 'activity', assignment: null, section: null }
   }
-  return { kind: 'agent', key: first, tab: 'chat', assignment: null }
+  if (second === 'settings' || second === 'profile') {
+    const rawSection = decode(segments[2]) as AgentSettingsSection | null
+    const section = rawSection && SETTINGS_SECTIONS.has(rawSection) ? rawSection : null
+    return { kind: 'agent', key: first, tab: 'settings', assignment: null, section }
+  }
+  return { kind: 'agent', key: first, tab: 'chat', assignment: null, section: null }
 }
 
 export function agentHref(key: string, tab: AgentTab = 'chat'): string {
@@ -57,6 +99,11 @@ export function agentHref(key: string, tab: AgentTab = 'chat'): string {
 export function agentWorkHref(key: string, assignment?: string | null): string {
   const base = agentHref(key, 'work')
   return assignment ? `${base}/${encodeURIComponent(assignment)}` : base
+}
+
+export function agentSettingsHref(key: string, section?: AgentSettingsSection | null): string {
+  const base = agentHref(key, 'settings')
+  return section ? `${base}/${section}` : base
 }
 
 export function newAgentHref(options?: {
@@ -75,7 +122,7 @@ export function newAgentHref(options?: {
   return params.size ? `${base}?${params}` : base
 }
 
-/** Normalize retired query-param agent links (`?tab=`, `?assignment=`, `?session=`) and `/chat` to path URLs. */
+/** Normalize retired query-param agent links (`?tab=`, `?assignment=`, `?session=`), `/profile`, and `/chat` to canonical paths. */
 export function legacyAgentPath(pathname: string, search: string, hash = ''): string | null {
   const route = agentRouteOf(pathname)
   if (!route || route.kind === 'list') return null
@@ -97,16 +144,22 @@ export function legacyAgentPath(pathname: string, search: string, hash = ''): st
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
 
-  const tab = params.get('tab') as AgentTab | null
-  if (tab && TABS.has(tab)) {
+  const rawTab = params.get('tab')
+  const mappedTab = rawTab ? LEGACY_TABS[rawTab] : undefined
+  if (mappedTab) {
     params.delete('tab')
-    const base = agentHref(route.key, tab)
+    const base = agentHref(route.key, mappedTab)
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
 
   const rest = pathname.slice(AGENTS_HREF.length).replace(/^\/+|\/+$/g, '')
-  if (rest.split('/')[1] === 'chat') {
+  const sub = rest.split('/')[1]
+  if (sub === 'chat') {
     const base = agentHref(route.key, 'chat')
+    return `${base}${params.size ? `?${params}` : ''}${hash}`
+  }
+  if (sub === 'profile') {
+    const base = agentSettingsHref(route.key, route.section)
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
 
