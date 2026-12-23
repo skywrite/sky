@@ -199,6 +199,7 @@ export interface Note {
 }
 
 export interface ChatCloseResult {
+  title?: string
   summary: string
   notes: Note[]
 }
@@ -1565,6 +1566,7 @@ export function useChat(id: string) {
             notes.push({ text: `👤 ${p.op ?? 'updated'}: ${p.summary ?? p.name ?? ''}`, tone: 'quiet' })
         }
         return {
+          ...(saved && !saved.aborted ? { title: saved.summary } : {}),
           summary: saved?.aborted
             ? 'Chat not saved'
             : saved

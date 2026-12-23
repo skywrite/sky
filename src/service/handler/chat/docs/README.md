@@ -323,7 +323,7 @@ separately, and the day and sidebar lists show the parent conversations.
 Recovery snapshots keep active threads under either filing preference.
 Saving a parent files its replies too, after reserving all participants and
 filing any unfiled ancestors first. Saving waits for running replies; closing
-the panel does not. The parent title is pinned before the first child is
+the panel does not. The parent's filename is pinned before the first child is
 created and survives recovery, preserving the folder's identity.
 
 A saved chat keeps this record in its log file under Sky's state, not in the notebook file
@@ -510,7 +510,7 @@ a person can see and touch:
   like any other until it is ended. What it does pin is the family's name
   on the thread it left — the titler over the shared turns, or the name
   the thread already had — so the folder the branch will file into is
-  known; the parent keeps that name when it saves. `POST /chat/:id/branch`
+  known. The parent keeps that path when it saves. `POST /chat/:id/branch`
   `{ turn, key? }` answers the new thread's id and the parent key it carries.
   The service supplies that reference on completed turn frames and thread
   read-back; the page never counts interrupted replies as branch points.
@@ -562,8 +562,9 @@ a person can see and touch:
 - **A name for the thread.** The fast model names the opening question
   alongside the reply; a branch uses its first own question. The header,
   day lists, and browser tab (`sky:chat - <subject>`) follow that subject,
-  with the full first message as the fallback. Existing saved titles stay
-  fixed; a new file's `summary:` is chosen independently at save.
+  with the full first message as the fallback.
+  Save & close uses the [title chosen with the summary](../../../../_shared-ts/models/Chat/docs/README.md#the-transcript-file)
+  for the confirmation and saved chat, including after continuing a conversation.
 - **A tool call that needs a go.** The page offers every tool the terminal
   offers. Command tools use the decorator's `needsApproval`.
   The host registers `send_message` for explicit approval on every call.

@@ -326,7 +326,7 @@ export interface ChatRoutesOptions {
   snapshotPath?: (id: string, startTime: PlainDateTime) => string
   /**
    * Names a thread from its first message, alongside the reply. A failed
-   * attempt can retry with the first exchange; saved titles stay fixed.
+   * attempt can retry with the first exchange. The store names the finished chat.
    */
   title?: (turns: ConversationMessage[]) => Promise<string | undefined>
   /**
@@ -887,7 +887,6 @@ export function createChatRoutes(
             prefs.modelConfig,
           )
           if (chosen) applyModel(session, chosen, options.settings!)
-          if (restore?.title) session.pinTitle(restore.title)
           const thread: Thread = {
             session,
             plan,
@@ -1030,10 +1029,14 @@ export function createChatRoutes(
     } catch {
       return
     }
+    // A recovered opening label only fixes a filename when another thread
+    // already refers to it. Filed chats carry their path on the resume.
+    const parents = new Set(refs.map((ref) => ref.parentId))
     for (const ref of refs) {
       if (threads.has(ref.id)) continue
       try {
         const thread = await open(ref.id, ref)
+        if (ref.title && parents.has(ref.id)) thread.session.pinTitle(ref.title)
         name(ref.id, thread)
       } catch {
         // Left where it is for a later run to try again.
@@ -1923,7 +1926,7 @@ export function createChatRoutes(
   // turns and goes its own way after them. Nothing is written — the branch
   // is a thread like any other until it is ended. What branching does pin
   // is the family's name on the thread it left, so the folder the branch
-  // will file into is known: the parent keeps that name when it saves.
+  // will file into is known. Its heading can still change at close.
   app.post('/:id/branch', async (c) => {
     await restored
     const id = c.req.param('id')
@@ -1999,7 +2002,7 @@ export function createChatRoutes(
         saves: source.saves,
       },
     })
-    await branch.session.snapshot()
+    await Promise.all([source.session.snapshot(), branch.session.snapshot()])
     source.updatedAt = ++tick
     return c.json({ id: branchId, parent }, 201)
   })
@@ -2199,6 +2202,7 @@ export function createChatRoutes(
           enricher: options.endDefaults?.enricher,
         })
         if (filed?.aborted) return c.json({ saved: filed })
+        if (filed) await ancestor.session.snapshot()
         ancestor.updatedAt = ++tick
       }
       const checkpoint = save && children.length ? await thread.session.fileNow(options.endDefaults) : null

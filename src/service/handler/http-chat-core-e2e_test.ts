@@ -2,9 +2,10 @@ import * as path from 'node:path'
 import type { Page } from 'playwright'
 import type { ResolvedModel } from '#shared/ai/models.ts'
 import ChatSession from '#shared/models/Chat/ChatSession/mod.ts'
+import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
-import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { type ReplyTestCall, replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
+import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { REPLY_TEST_DAY, type ReplyTestCall, replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
 import { composerText, maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const SOURCE_FILE = 'time/2030/W14/04-01/notes/Atlas outline.md'
@@ -74,6 +75,65 @@ async function tapBox(page: Page) {
   if (!box) throw new Error('The message box is not on the page')
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 3)
 }
+
+test({ name: 'Save & close shows the final chat title on the day and when continuing', timeout: 60000 }, async (t) => {
+  const opening = 'Review the Atlas agreements'
+  const title = 'Atlas Agreements and Renewal Ownership'
+  await runWysiwygE2e(
+    t,
+    {
+      tempPrefix: 'sky-chat-title-',
+      file: path.join('time', dayFile(REPLY_TEST_DAY)),
+      initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n\n## Professional Complete\n\n-\n',
+      day: true,
+      now: new ZonedDateTime({ date: REPLY_TEST_DAY.ymd, time: '10:30', timezone: 'UTC' }),
+      chat: (base) => {
+        const host = replyThreadTestHost(base)
+        host.endDefaults = {
+          writeSummary: true,
+          enricher: {
+            ...host.endDefaults!.enricher!,
+            writeSummary: async () => ({ title, text: '- Jane reviewed the renewals.' }),
+          },
+        }
+        return host
+      },
+    },
+    async ({ page, origin, errors }) => {
+      await page.goto(`${origin}/thread/atlas-title`)
+      const input = page.getByRole('textbox', { name: 'Message sky…', exact: true })
+      for (const question of [opening, 'Who owns the renewals?']) {
+        await input.fill(question)
+        await input.press('Enter')
+        await page.getByText(question, { exact: true }).last().waitFor()
+        await page.getByRole('button', { name: 'Send', exact: true }).waitFor()
+      }
+      await page.waitForFunction((label) => document.title === `sky:chat - ${label}`, opening)
+      await page.getByRole('button', { name: 'Save & close' }).click()
+      const notice = page.locator('.sky-chat-close-toast [role="status"]')
+      await notice.waitFor()
+      const row = page.locator('.sky-day-chat').filter({ hasText: title }).first()
+      await row.waitFor()
+      const noticeText = await notice.innerText()
+      const dayTitle = await page.title()
+      await row.getByRole('button', { name: 'Continue chat' }).click()
+      const waitForChat = () => page.waitForFunction((label) => document.title === `sky:chat - ${label}`, title)
+      await waitForChat()
+      await page.goBack()
+      await page.waitForFunction((label) => document.title === label, dayTitle)
+      await page.goForward()
+      await waitForChat()
+      await page.reload()
+      await waitForChat()
+      assert({
+        given: 'the opening question gave way to a second subject before closing',
+        should: 'show the saved title in the notice, day list and continued chat across navigation and reload',
+        actual: [noticeText, / · Day record$/i.test(dayTitle), await page.title(), errors],
+        expected: [`Chat saved — ${title}`, true, `sky:chat - ${title}`, []],
+      })
+    },
+  )
+})
 
 test(
   {

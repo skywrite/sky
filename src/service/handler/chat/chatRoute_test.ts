@@ -2199,6 +2199,52 @@ test('chat route - the opening question names the thread before its reply finish
   }
 })
 
+test('chat route - a restart preserves the live label without pinning the final title', async () => {
+  const host = await testHost()
+  const id = 'atlas-recovered'
+  const opening = 'Atlas Launch Pricing'
+  const final = 'Atlas Pricing and Renewal Ownership'
+  const question = 'Who should own renewals?'
+  const app = appWith({ ...host, title: async () => opening })
+  await (await send(app, `/chat/${id}/messages`, { message: 'Check the Atlas launch pricing.' })).text()
+  await (await send(app, `/chat/${id}/messages`, { message: question })).text()
+  const snapshot = await loadResumeSession(host.snapshotPath!(id, START), { snapshot: true })
+  let seen: string[] = []
+  const restarted = appWith({
+    ...host,
+    snapshots: async () => [{ id, state: snapshot.state, title: String(snapshot.recovery?.host?.title) }],
+    endDefaults: {
+      writeSummary: true,
+      enricher: {
+        ...stubEnricher,
+        summarize: async () => {
+          throw new Error('unexpected second title request')
+        },
+        writeSummary: async ({ turns }) => {
+          seen = turns.filter((m) => m.role === 'user').map((m) => m.content)
+          return { title: final, text: '- Jane reviewed who owns renewals.' }
+        },
+      },
+    },
+  })
+  const live = await getJson(restarted, `/chat/${id}`)
+  const { saved } = (await (await post(restarted, `/chat/${id}/end`, { save: true })).json()) as {
+    saved: SaveChatReport
+  }
+  assert({
+    given: 'a recovered conversation that changed direction after the first question',
+    should: 'read both exchanges and use the final subject for the heading and new filename',
+    actual: [live.title, seen, saved.summary, path.basename(saved.path), (await loadResumeSession(saved.path)).summary],
+    expected: [
+      opening,
+      ['Check the Atlas launch pricing.', question],
+      final,
+      '09-30_Atlas-Pricing-and-Renewal-Ownership.md',
+      final,
+    ],
+  })
+})
+
 test('chat route - a slow title never delays replies or starts duplicate requests', async () => {
   const naming = Promise.withResolvers<string>()
   let calls = 0

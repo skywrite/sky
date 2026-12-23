@@ -142,8 +142,7 @@ export function registerUnwind(app: Hono, host: UnwindHost): void {
         // Later progress cannot survive deletion of the messages and evidence that established it.
         plan: thread.plan.plan && thread.plan.plan.at <= kept ? thread.plan.plan : null,
         queued: [],
-        // Pinned again only if it was: a pinned title names the file at save.
-        title: session.title,
+        title: thread.title,
         state: seed.state,
         attachments: seed.attachments,
         runs: thread.runs.filter((run) => run.at < kept),
@@ -163,7 +162,7 @@ export function registerUnwind(app: Hono, host: UnwindHost): void {
         await session.snapshot()
         return c.json({ message: `Sky could not delete from here: ${(error as Error).message}` }, 500)
       }
-      next.title = thread.title
+      if (session.title) next.session.pinTitle(session.title)
       next.answered = thread.answered.filter((card) => card.at < kept)
       // Same id, same start: this replaces the old snapshot, removed turns and all.
       await next.session.snapshot()
