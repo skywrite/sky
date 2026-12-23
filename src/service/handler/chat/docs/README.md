@@ -706,8 +706,8 @@ a person can see and touch:
   An explicit CLI category wins.
   This choice only places the day entry; it adds no category metadata to the chat.
   The page confirms logging or reports a day-file failure alongside the saved
-  transcript. Resumed chats retain the store's existing rule of skipping
-  another day entry. See [2026-09-07](2026-09-07-saving-includes-day-logging.md).
+  transcript. A continued chat updates only the original generated link label if it still matches the previous title.
+  See [2026-09-07](2026-09-07-saving-includes-day-logging.md).
   Both choices keep temporary recovery snapshots during the active
   conversation. The settings routes carry `saves`; changing it updates the
   snapshot immediately, and restoration keeps that choice. For Temporary,

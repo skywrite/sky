@@ -10,6 +10,8 @@ export interface ChatRecovery {
   version: 1
   /** Matches the readable conversation before restoring persisted provider history. */
   historyKey?: string
+  /** A branch needed the parent's new turns on disk before the parent was closed. */
+  pendingSummary?: boolean
   /** Provider history, including tool calls, results, and reasoning metadata. */
   modelMessages?: ModelMessage[]
   workingContext?: WorkingContextState
@@ -29,6 +31,7 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
   if (!value || typeof value !== 'object' || !('version' in value) || value.version !== 1) return undefined
   const raw = value as Record<string, unknown>
   const recovery: ChatRecovery = { version: 1 }
+  if (raw.pendingSummary === true) recovery.pendingSummary = true
   const workingContext = readWorkingContext(raw.workingContext)
   if (workingContext) recovery.workingContext = workingContext
   if (Array.isArray(raw.notebookReads)) {

@@ -24,7 +24,7 @@ import { chatPromptPath, readChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession } from '../ChatStore/mod.ts'
 import type { SaveEnricher } from '../ChatStore/save.ts'
 import ChatDocument, { setUserSpeakerLabel } from '../document/mod.ts'
-import ChatSession, { type ChatSessionEvent, type ChatSessionOptions } from './mod.ts'
+import ChatSession, { type ChatSessionEvent, type ChatSessionOptions, type EndOptions } from './mod.ts'
 
 setUserSpeakerLabel('Jane')
 
@@ -1448,6 +1448,38 @@ test('ChatSession.end - a chat filed for a branch gets its real end without anot
       restored: { summary: '- Jane asked what to focus on.', tags: ['Atlas/Planning'] },
       reclosed: null,
     },
+  })
+})
+
+test('ChatSession.end - a resumed parent still gets its new title after a branch saves the latest turns', async () => {
+  const original = await makeSession()
+  const end: EndOptions = {
+    save: true,
+    writeSummary: true,
+    enricher: {
+      ...stubEnricher,
+      writeSummary: async ({ turns }) => ({
+        title: turns.length > 2 ? 'Atlas Pricing and Renewals' : 'Atlas Pricing',
+        text: `- Jane reviewed ${turns.length} messages.`,
+      }),
+    },
+  }
+  await original.session.start()
+  await original.session.send('Check the Atlas pricing.')
+  const saved = (await original.session.end(end))!
+  const reopen = async () =>
+    (await makeSession({ resume: await reload(saved.path, original.tmp), timeDir: original.tmp })).session
+  const parent = await reopen()
+  await parent.start()
+  await parent.send('Now review renewals.')
+  const checkpoint = await parent.fileNow()
+  const closed = await (await reopen()).end(end)
+  const unchanged = await (await reopen()).end(end)
+  assert({
+    given: 'a continued parent saved for its branch, recovered and closed without another message',
+    should: 'keep the old title at the checkpoint, refresh it on close, then leave the finished file alone',
+    actual: [checkpoint?.summary, closed?.summary, closed?.path === saved.path, unchanged],
+    expected: ['Atlas Pricing', 'Atlas Pricing and Renewals', true, null],
   })
 })
 

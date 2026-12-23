@@ -158,6 +158,27 @@ test('saveChat - an enricher that declines to title falls back to the first word
   })
 })
 
+test('saveChat - a failed recap keeps the live title and the complete conversation', async () => {
+  const title = 'Atlas Launch'
+  const { report } = await saveNew({
+    continuation: { version: 1, host: { title } },
+    writeSummary: true,
+    enricher: {
+      ...neverCalled,
+      writeSummary: async () => {
+        throw new Error('Synthetic outage')
+      },
+    },
+  })
+  const doc = ChatDocument.fromMarkdown(await readTextFile(report.path))
+  assert({
+    given: 'the model is unavailable when a live chat closes',
+    should: 'save the conversation under the existing title without another model request',
+    actual: [report.summary, doc.summary, doc.summarySection, doc.conversation],
+    expected: [title, title, null, TURNS],
+  })
+})
+
 test('saveChat - the corpus fills tags and rel only when asked', async () => {
   const { report } = await saveNew({
     autoTag: true,
@@ -1212,6 +1233,72 @@ test('saveChat - a pinned title names the file over the titler', async () => {
     should: 'file under the pinned title',
     actual: { name: path.basename(report.path), summary: report.summary },
     expected: { name: '09-30_Help-with-the-week.md', summary: 'Help with the week' },
+  })
+})
+
+test('saveChat - closing a parent updates its title without moving the file its children reference', async () => {
+  const title = 'Atlas Launch and Renewal Process'
+  const { timeDir, report } = await saveNew({
+    title: 'Atlas Launch',
+    writeSummary: true,
+    logToDay: { category: 'Personal' },
+    enricher: { ...neverCalled, writeSummary: async () => ({ title, text: '- Jane reviewed renewals.' }) },
+  })
+  const doc = ChatDocument.fromMarkdown(await readTextFile(report.path))
+  const line = (await readDay(DAY, timeDir)).getCompleteItem('09:30 > AI Chat', 'Personal')
+  assert({
+    given: 'a parent whose filename was pinned for a branch before the subject changed',
+    should: 'use one final title in the report, frontmatter, heading and day link while retaining the pinned path',
+    actual: [
+      report.summary,
+      doc.summary,
+      doc.markdown.includes(`# ${title}\n`),
+      line?.title,
+      path.basename(report.path),
+      line?.path,
+    ],
+    expected: [title, title, true, title, '09-30_Atlas-Launch.md', 'actions/ai-chats/09-30_Atlas-Launch.md'],
+  })
+})
+
+test('saveChat - a continued chat retitles its original day link only while the generated label is intact', async () => {
+  const { timeDir, report: first } = await saveNew({ logToDay: { category: 'Personal' } })
+  const dayPath = path.join(timeDir, dayFile(DAY))
+  const original = await readTextFile(dayPath)
+  const close = async (title: string) => {
+    const resume = await loadResumeSession(first.path, homeOf(timeDir))
+    return saveChat({
+      turns: [...resume.state.conversation, msg('user', 'Who handles renewals?'), msg('assistant', 'Jane.')],
+      contextLog: [],
+      resume,
+      timeDir,
+      chatLogDir: logDirOf(timeDir),
+      day: DAY.addDays(1),
+      startTime: new PlainDateTime('2026-01-28 08:10'),
+      endTime: new PlainDateTime('2026-01-28 08:20'),
+      writeSummary: true,
+      logToDay: { category: 'Professional', stateDir: `${timeDir}.state` },
+      enricher: { ...neverCalled, writeSummary: async () => ({ title, text: '- Jane handles renewals.' }) },
+    })
+  }
+  const title = 'Atlas Launch and Renewal Ownership'
+  const saved = await close(title)
+  const updated = await readTextFile(dayPath)
+  const renamed = updated.replace(`[${title}]`, '[My own label]')
+  await writeTextFile(dayPath, renamed)
+  const next = await close('Atlas Launch and Renewal Schedule')
+  assert({
+    given: 'two continuations with a hand-edited day label between them',
+    should: 'refresh only the original generated label, keep its path and category, and respect the manual edit',
+    actual: [
+      saved.path === first.path,
+      saved.summary,
+      updated === original.replace(`[${first.summary}]`, `[${title}]`),
+      (await loadResumeSession(first.path, homeOf(timeDir))).summary,
+      next.dayLog,
+      (await readTextFile(dayPath)) === renamed,
+    ],
+    expected: [true, title, true, 'Atlas Launch and Renewal Schedule', { logged: false, reason: 'resume' }, true],
   })
 })
 

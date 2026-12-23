@@ -64,7 +64,15 @@ import { NOTEBOOK_ADDITION, WorkingContext } from '../ChatEngine/workingContext.
 import { type ChatPrompt, clearChatAutosave, writeChatAutosave, writeChatPrompt } from '../ChatStore/autosave.ts'
 import { loadResumeSession, type ResumeSession } from '../ChatStore/mod.ts'
 import { turnCuts, turnErrors } from '../ChatStore/recovery.ts'
-import { chatFilePath, type SaveChatReport, type SaveEnricher, type SaveProgress, saveChat } from '../ChatStore/save.ts'
+import {
+  chatFilePath,
+  needsSummary,
+  type SaveChatInput,
+  type SaveChatReport,
+  type SaveEnricher,
+  type SaveProgress,
+  saveChat,
+} from '../ChatStore/save.ts'
 import { conversationKey, hasCompleteModelHistory, modelHistoryThrough } from '../document/history.ts'
 import { inheritedMessages, prefixOf } from '../document/lineage.ts'
 import type { ChatParent } from '../document/mod.ts'
@@ -317,11 +325,11 @@ export interface EndOptions {
   save: boolean
   autoTag?: boolean
   autoRel?: boolean
-  /** Write the `## Summary` section with the Thinking model */
+  /** Choose the final title and write the summary from the conversation. */
   writeSummary?: boolean
   memoryDir?: string | null
   people?: boolean
-  logToDay?: { category: string; stated?: boolean } | null
+  logToDay?: SaveChatInput['logToDay']
   /** Test seam — see SaveEnricher */
   enricher?: SaveEnricher
 }
@@ -1207,10 +1215,8 @@ export default class ChatSession {
     // An ended chat has no next message to keep Claude's cache for.
     forgetWarmCache(this.opts.cacheKey)
     const resume = this.resumeSession
-    // A resumed session with no new messages leaves its file untouched, unless
-    // the file still lacks its summary: filed early for a branch, it gets the
-    // real end now, after a restart too, since the file itself says so.
-    const unfinished = opts.writeSummary === true && resume !== null && !resume.summarySection
+    // A branch can file the parent's latest turns before its final title and summary are due.
+    const unfinished = opts.writeSummary === true && resume !== null && needsSummary(resume)
     const wanted = opts.save && this.turns.length > this.inherited && (!resume || this.newMessages || unfinished)
     if (!wanted) {
       await this.clearSnapshot()

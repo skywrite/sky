@@ -20,6 +20,7 @@ import { mkdir, rename } from 'node:fs/promises'
 import * as path from 'node:path'
 import { chatDayCategory, type ChatDayCategory } from '#lib/chatDayCategory.ts'
 import { ensureDay } from '#lib/nbfs/ensureDay.ts'
+import withDayWrite from '#lib/nbfs/withDayWrite.ts'
 import { autoRelMessage, mergeRel } from '#lib/notebook/enrich/autoRel.ts'
 import { autoTagMessage } from '#lib/notebook/enrich/autoTag.ts'
 import { distillMemories } from '#lib/notebook/enrich/distillMemories.ts'
@@ -32,6 +33,7 @@ import {
 } from '#lib/notebook/enrich/documentRel.ts'
 import { partyNames } from '#lib/notebook/enrich/parties.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
+import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import { notebookLocations } from '#lib/places/notebookLocations.ts'
 import { serviceDocumentIO } from '#lib/service/documents.ts'
 import { AI_ERROR_LOG_PATH, logAIError } from '#shared/ai/errorLog.ts'
@@ -57,13 +59,9 @@ import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { artifactRelEntries } from '../artifactRel.ts'
 import { type ContextTurnLog, serializeContextLog } from '../document/ContextLog/mod.ts'
 import { branchDir, replyThreadsDir } from '../document/lineage.ts'
-import ChatDocument, {
-  type ChatParent,
-  type ChatSummary,
-  firstWordsSummary,
-  userSpeakerLabel,
-} from '../document/mod.ts'
+import ChatDocument, { type ChatParent, firstWordsSummary, userSpeakerLabel } from '../document/mod.ts'
 import { universeOf, verifyResumeCandidate } from '../document/resume.ts'
+import { atxHeading, markdownLines } from '../document/shape.ts'
 import { chatStatistics } from '../document/statistics.ts'
 import {
   buildChatTranscript,
@@ -72,7 +70,7 @@ import {
   MEMORY_TRANSCRIPT_CHARS,
   visibleTurnText,
 } from '../enrich.ts'
-import { writeChatSummary } from '../summarySection.ts'
+import { type ChatRecap, writeChatSummary } from '../summarySection.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, writeChatLog } from './logFile.ts'
 import type { ResumeSession } from './mod.ts'
@@ -127,14 +125,10 @@ export interface SaveEnricher {
     priorityEvidence?: string[],
   ): Promise<PersonSaveDistill | undefined>
   /**
-   * Write the `## Summary` section above the conversation — not the title,
-   * which `summarize` chooses. `earlier` is a branch's inherited opening:
-   * context the summary reads but does not cover. Undefined means abstain.
+   * Choose the closing title and summary together. A branch's inherited
+   * opening provides context only. Either part may be unavailable.
    */
-  writeSummary?(input: {
-    turns: ConversationMessage[]
-    earlier: ConversationMessage[]
-  }): Promise<ChatSummary | undefined>
+  writeSummary?(input: { turns: ConversationMessage[]; earlier: ConversationMessage[] }): Promise<ChatRecap | undefined>
   /**
    * The day section a new chat's entry goes under, from what the chat was
    * about. Undefined means abstain: the host's category stands.
@@ -310,9 +304,8 @@ export interface SaveChatInput {
   /** Messages at the head of `turns` that are the parent's; left out of the file. A resume carries its own count. */
   inherited?: number
   /**
-   * A title chosen before the save — a branch pins its family's name on
-   * the parent so the folder is known. Wins over the saved summary and
-   * the titler alike.
+   * A branch pins the parent's filename before either chat is filed.
+   * The saved heading can still change independently of that path.
    */
   title?: string
   /** Notebook time root — a new chat files under its day directory */
@@ -347,17 +340,15 @@ export interface SaveChatInput {
   /** Suggest entities when rel is empty, and add explicitly referenced notebook records on every save */
   autoRel?: boolean
   /**
-   * Write the `## Summary` section with the Thinking model when the save
-   * adds turns or the file has none yet. Otherwise, or when the writer
-   * abstains or fails, the file's existing summary stays.
+   * Refresh the title and `## Summary` together on new turns or when
+   * completing a light save. Keep existing values if the writer abstains.
    */
   writeSummary?: boolean
   /**
-   * Record the chat as a day-file complete item (new chats only), in the
-   * section its subject calls for. `category` stands when the person
-   * `stated` it, and when no choice comes back.
+   * Log a new chat or update the label on its original day link.
+   * `stateDir` selects the same day write lock used by the day page.
    */
-  logToDay?: { category: string; stated?: boolean } | null
+  logToDay?: { category: string; stated?: boolean; stateDir?: string } | null
   /**
    * The AI-owned memory store (ai/memory/) — the one notebook space with a
    * standing write license. When set, the save distills the conversation
@@ -410,6 +401,11 @@ export interface SaveChatReport {
   dayLog?: DayLogOutcome
 }
 
+/** A light save may have kept the summary from an earlier close. */
+export function needsSummary(resume: ResumeSession): boolean {
+  return !resume.summarySection || resume.recovery?.pendingSummary === true
+}
+
 export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   const { resume, timeDir, day, startTime, endTime } = input
   const enricher = input.enricher ?? corpusEnricher
@@ -427,11 +423,8 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   const contextLog = parent ? input.contextLog.filter((entry) => entry.turn > parent.turn) : input.contextLog
   const exchanges = Math.floor(turns.length / 2)
 
-  // A pinned title wins; a resumed chat keeps its saved summary verbatim
-  // (filled only when the file lacks one); a new chat is titled here from
-  // the packed transcript of its own turns, whose head-biased packing
-  // anchors the title to the opening topic rather than the latest exchange.
-  const priorSummary = input.title?.trim() || resume?.summary || undefined
+  const pinnedTitle = input.title?.trim() || undefined
+  const priorSummary = resume?.summary || pinnedTitle
   const firstWords = firstWordsSummary(turns)
 
   // Existing tags and entity relationships win. Referenced notebook records
@@ -440,17 +433,11 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   const priorRel = resume && resume.rel.length > 0 ? resume.rel : undefined
   const wantTags = !priorTags && input.autoTag === true
   const wantRel = !priorRel && input.autoRel === true
-  const wantPlaces = Boolean(
-    priorRel &&
-    input.autoRel === true &&
-    enricher.choosePlaceRel &&
-    turns.length > (resume?.own.conversation.length ?? 0),
-  )
+  const addedTurns = turns.length > (resume?.own.conversation.length ?? 0)
+  const wantPlaces = Boolean(priorRel && input.autoRel === true && enricher.choosePlaceRel && addedTurns)
   const wantDocumentRel = input.autoRel === true && Boolean(enricher.chooseDocumentRel)
-  const wantSummary =
-    input.writeSummary === true &&
-    Boolean(enricher.writeSummary) &&
-    (turns.length > (resume?.own.conversation.length ?? 0) || (resume !== null && !resume.summarySection))
+  const summaryDue = addedTurns || (resume !== null && needsSummary(resume))
+  const wantSummary = input.writeSummary === true && Boolean(enricher.writeSummary) && summaryDue
   // Asked once, for the entry a new chat's first save writes; a stated category is the person's own.
   const wantDayCategory = Boolean(
     input.logToDay && !input.logToDay.stated && !resume && parent?.kind !== 'thread' && enricher.chooseDayCategory,
@@ -486,8 +473,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
         return undefined
       })
     : Promise.resolve(undefined)
-  const [autoSummary, autoTags, autoRel, documentRel, memoryPlan, personDistill, summarySection] = await Promise.all([
-    priorSummary ? Promise.resolve(undefined) : enricher.summarize(transcript),
+  const [autoTags, autoRel, documentRel, memoryPlan, personDistill, recap] = await Promise.all([
     wantTags ? enricher.chooseTags(subject) : Promise.resolve(undefined),
     wantRel
       ? contextNames.then((names) => enricher.chooseRel({ ...relSubject, contextNames: names }))
@@ -554,7 +540,11 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
         })
       : Promise.resolve(undefined),
   ])
-  const summary = priorSummary ?? autoSummary ?? firstWords
+  // Use the short classifier only as a fallback. A normal close needs one
+  // reading of the conversation for both the heading and the bullets.
+  const liveTitle = input.continuation?.host?.title
+  const fallback = priorSummary || (wantSummary && typeof liveTitle === 'string' && liveTitle.trim())
+  const summary = recap?.title?.trim() || fallback || (await enricher.summarize(transcript)) || firstWords
   const relDay = (resume && documentTimeRef(resume.filePath, baseDir)?.slice(0, 10)) || day.ymd
 
   let savePath: string
@@ -563,7 +553,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // (day-file links and the chats resolver depend on the filename).
     savePath = resume.filePath
   } else {
-    savePath = chatFilePath({ timeDir, day, startTime, summary, parent })
+    savePath = chatFilePath({ timeDir, day, startTime, summary: pinnedTitle ?? summary, parent })
     const chatsDir = path.dirname(savePath)
     if (!(await exists(chatsDir))) {
       await mkdir(chatsDir, { recursive: true })
@@ -604,7 +594,7 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // writes a resumed session back without erasing what the file recorded.
     approvals: [...new Set([...(resume?.approvals ?? []), ...(input.approvals ?? [])])],
     parent,
-    summarySection: summarySection ?? resume?.summarySection ?? null,
+    summarySection: recap?.text ? { text: recap.text } : (resume?.summarySection ?? null),
   })
 
   // Memory and profile ops apply before the transcript serializes so this
@@ -659,9 +649,13 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
   const fence = unclosedFence(doc.markdown)
   const seal = fence ? `${fence.marker.repeat(fence.length)}\n` : ''
   const text = doc.toMarkdown() + seal
+  const continuation = input.continuation && {
+    ...input.continuation,
+    ...(!wantSummary && summaryDue && resume?.summarySection ? { pendingSummary: true } : {}),
+  }
   const details = {
     statistics: chatStatistics(logEntries, turns.length),
-    ...(input.continuation ? { session: input.continuation } : {}),
+    ...(continuation ? { session: continuation } : {}),
   }
   const home = { baseDir, chatLogDir: input.chatLogDir }
   // Transcript and log as one text, the shape a chat had before its log
@@ -706,7 +700,8 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
       summary,
       savePath,
       category: (await dayCategory) ?? input.logToDay.category,
-      resumed: resume !== null,
+      resume,
+      stateDir: input.logToDay.stateDir,
     })
   }
 
@@ -736,13 +731,24 @@ async function writeRecoveryCopy(markdown: string, endTime: PlainDateTime, recov
   return recoveryPath
 }
 
-/**
- * Record the chat as a complete item on its day. Skipped on resume: the
- * chat was logged when it was first saved, and a second time key would
- * duplicate it. A day with no day file is created first, unstarted. A
- * day-file failure never fails the save — the transcript is already on
- * disk by this point.
- */
+/** Change only the generated link in Complete, leaving any hand-edited label and surrounding text alone. */
+async function updateDayLink(file: string, previous: string, value: string): Promise<void> {
+  const content = await readOptional(file)
+  if (!content) return
+  let inComplete = false
+  for (const { text, start, structural } of markdownLines(content)) {
+    if (!structural) continue
+    const heading = atxHeading(text)
+    if (heading) inComplete = heading.level === 2 && heading.text.endsWith(' Complete')
+    if (!inComplete) continue
+    const prefix = text.match(/^[-*+] \d{2,3}:\d{2} > AI Chat -> /)?.[0]
+    if (!prefix || text.slice(prefix.length) !== previous) continue
+    await atomicWrite(file, content.slice(0, start + prefix.length) + value + content.slice(start + text.length))
+    return
+  }
+}
+
+/** A day-file failure never fails the save. The transcript is already on disk. */
 async function logChatToDay(input: {
   timeDir: string
   day: PlainDate
@@ -750,24 +756,35 @@ async function logChatToDay(input: {
   summary: string
   savePath: string
   category: string
-  resumed: boolean
+  resume: ResumeSession | null
+  stateDir?: string
 }): Promise<DayLogOutcome> {
-  if (input.resumed) return { logged: false, reason: 'resume' }
-
+  const { resume, timeDir, stateDir } = input
+  if (resume && resume.summary === input.summary) return { logged: false, reason: 'resume' }
   try {
-    // A branch's file lives beside its parent, which may be another day's;
-    // the link is relative to the day the item is on either way.
-    const dayDirPath = path.dirname(path.join(input.timeDir, dayFile(input.day)))
-    const relativePath = path.relative(dayDirPath, input.savePath)
-    const key = `${input.startTime.time} > AI Chat`
+    // A branch may live under a different day's parent. Its own creation
+    // date identifies the day where it was logged, even on a later resume.
+    const ymd = resume?.created ?? input.day.ymd
+    const file = path.join(timeDir, dayFile(ymd))
+    const relativePath = path.relative(path.dirname(file), input.savePath)
     const value = `[${input.summary}](${relativePath})`
-
-    await ensureDay(input.day, input.timeDir)
-    let dayDoc = await readDay(input.day, input.timeDir)
-    dayDoc = dayDoc.setCompleteItem(key, value, { time: input.startTime.time, category: input.category })
-    await writeDay(dayDoc, input.timeDir)
-
-    return { logged: true, category: input.category }
+    const write = async (): Promise<DayLogOutcome> => {
+      if (resume) {
+        await updateDayLink(file, `[${resume.summary}](${relativePath})`, value)
+        return { logged: false, reason: 'resume' }
+      }
+      const key = `${input.startTime.time} > AI Chat`
+      await ensureDay(input.day, timeDir)
+      const dayDoc = await readDay(input.day, timeDir)
+      await writeDay(
+        dayDoc.setCompleteItem(key, value, { time: input.startTime.time, category: input.category }),
+        timeDir,
+      )
+      return { logged: true, category: input.category }
+    }
+    return stateDir
+      ? await withDayWrite({ DIR_BASE: path.dirname(timeDir), DIR_STATE: stateDir }, ymd, write)
+      : await write()
   } catch (err) {
     return { logged: false, reason: 'error', message: (err as Error).message }
   }

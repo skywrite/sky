@@ -50,7 +50,21 @@ const DECISION_TASKS = [
 export type DecisionWizardTask = (typeof DECISION_TASKS)[number]['id']
 
 export const TASK_GROUPS = [
-  { label: 'Summaries', tasks: SUMMARY_TASKS },
+  {
+    label: 'Summaries',
+    tasks: [
+      ...SUMMARY_TASKS,
+      {
+        id: 'chat-summary',
+        label: 'Chat title and summary',
+        description: 'Name a chat and summarize it when you save and close it',
+        instructions:
+          'Read the conversation as it developed, including changes of direction, decisions and open questions.',
+        role: 'reasoning',
+        effort: 'high',
+      },
+    ],
+  },
   { label: 'Decisions', tasks: DECISION_TASKS },
   {
     label: 'Agents',

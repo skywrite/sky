@@ -45,22 +45,20 @@ next time the chat is saved, or all at once with `sky ai:chat:migrate --execute`
 Crash snapshots keep the comment.
 See [the chat log leaves the notebook](2026-11-21-the-chat-log-leaves-the-notebook.md).
 
-The summary is `## Summary`, between the title and the conversation.
-Two to five short bullets from the Reasoning role's model follow the conversation as it moved (`summarySection.ts`).
-A chat changes direction as it goes, and
-the title and first message already say what was asked, so the bullets never
-restate the request.
-Past chats enter a session's context as that summary, on a card
-([ChatContext](../ChatContext/docs/README.md)).
-Both hosts ask for it at a chat's end, and the call runs alongside tags and
-rel. It runs at High where the model offers it, enough for a few bullets
-without X-high's wait. It reads the whole conversation under the speakers'
-names, not the classifier's packed transcript, whose per-turn clip cuts
-exactly where a long reply concludes; a branch's inherited opening goes in
-as context only. A save writes a new one only when it adds turns. A light
-save, or a call that fails (logged as stage `summary`) or declines, keeps the
-file's summary. The chat, day-summary and research prompts treat it as model
-output, like Sky's turns: never the person's words, never evidence.
+Both hosts choose the saved title and the two to five bullets under `## Summary` in one call at close.
+The Chat title and summary task defaults to Reasoning at High where supported.
+It reads the conversation under the speakers' names so a change of direction can shape the title.
+For very long chats, `summarySection.ts` shortens the longest messages first.
+A branch's inherited opening supplies context only.
+
+The title goes in `summary:` and the H1.
+A new title leaves existing files and paths reserved by branches in place, so links and logs still resolve.
+A light save for a branch can leave a previous summary on disk.
+In that case `pendingSummary` in the log tells the next close to refresh both fields even after a restart.
+An unchanged, finished chat needs no new call.
+A failed call (logged as stage `summary`) keeps the previous title and bullets.
+Past chats enter a session's context as a [summary card](../ChatContext/docs/README.md).
+Chat, day-summary and research prompts treat the bullets as model output, never as the person's words or evidence.
 
 Message text stays exactly as the person or the model wrote it, headings of
 any level included. Reply-thread keys and the resume history key hash each

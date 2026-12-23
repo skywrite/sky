@@ -9,6 +9,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'daily-summary': 'sun',
   'meeting-summary': 'notes',
   'weekly-summary': 'calendar',
+  'chat-summary': 'chat',
   'decision-framing': 'decision',
   'decision-research': 'search',
   'agent-builder': 'chat',

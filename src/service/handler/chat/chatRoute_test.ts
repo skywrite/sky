@@ -903,7 +903,7 @@ test({ name: 'chat route - ending a thread files it or drops it' }, async () => 
 
 test('chat route - web saving logs to its notebook day and reports logging failures', async () => {
   const host = await testHost()
-  const web = createChatHost({ ...config, DEFAULT_CATEGORY: 'Personal' }, {})
+  const web = createChatHost({ ...config, DEFAULT_CATEGORY: 'Personal', DIR_STATE: path.join(host.tmp, 'state') }, {})
   host.endDefaults = { ...web.endDefaults, enricher: stubEnricher, memoryDir: null, people: false }
   const app = appWith(host)
   const dayPath = path.join(host.tmp, dayFile(TODAY))
