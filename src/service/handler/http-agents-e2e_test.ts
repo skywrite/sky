@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
+import { plans } from '#lib/agents/resources.ts'
 import type { SoftwareReport } from '#lib/agents/software/policy.ts'
 import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -180,6 +181,7 @@ test('agent setups survive a restart, protect revisions from stale tabs and isol
       })
     const data = {
       outcome: 'Look after the Atlas library.',
+      codingModel: 'default-openrouter-deepseek-v3.2',
       turns: [],
       edits: {},
       portrait: false,
@@ -201,6 +203,14 @@ test('agent setups survive a restart, protect revisions from stale tabs and isol
     app = open()
     const prior = await app.request(url + '?revision=1')
     const current = await app.request(url)
+    const savedDraft = await current.json()
+    const transcript = await prior.json()
+    assert({
+      given: 'an agent setup saved with a retired coding preset',
+      should: 'show the replacement when resuming while keeping the original transcript intact',
+      actual: [savedDraft.data.codingModel, transcript.data.codingModel],
+      expected: ['default-openrouter-deepseek-v4.1-flash-1214', data.codingModel],
+    })
     const stale = await send(url, { ...original, revision }, 'PUT')
     const create = (v: number) => send(base, { ...pressRelations, session: { id, revision: v } })
     const late = await create(1)
@@ -219,8 +229,8 @@ test('agent setups survive a restart, protect revisions from stale tabs and isol
         (await same.json()).revision,
         (await updated.json()).revision,
         prior.headers.get('Cache-Control'),
-        (await prior.json()).data.outcome,
-        (await current.json()).data.outcome,
+        transcript.data.outcome,
+        savedDraft.data.outcome,
         stale.status,
         late.status,
         successful.status,
@@ -279,6 +289,8 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       '/atlas/work/sample-1',
       '/atlas/activity',
       '/atlas/profile',
+      '/atlas/settings',
+      '/atlas/settings/accounts',
     ].map((suffix) => app.request(base + suffix)),
   )
   assert({
@@ -295,6 +307,10 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/builder/sessions')).status,
       (await post('/dictation')).status,
       (await post('/dictation/names')).status,
+      (await Promise.all(['profile', 'preview', 'repositories'].map((path) => post('/atlas/' + path)))).every(
+        (response) => response.status === 403,
+      ),
+      (await app.request(base + '/_api/atlas/usage')).status,
       (await post('/atlas/start')).status,
       (await post('/atlas/stop')).status,
       (await app.request(base + '/_api/atlas', { method: 'DELETE' })).status,
@@ -303,9 +319,179 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await app.request(base + '/_api/unknown')).headers.get('content-type')?.includes('application/json'),
       rows.map((a) => a.status),
     ],
-    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, 404, true, ['running']],
+    expected: [
+      true,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      403,
+      true,
+      403,
+      403,
+      403,
+      403,
+      404,
+      404,
+      true,
+      ['running'],
+    ],
   })
 })
+
+test(
+  {
+    name: 'Edit a profile and switch to Heavy Coding without losing the agent URL or browser title',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 45000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-profile-'))
+    const { agents, rows } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const row = rows[0]!
+    let uploaded = false
+    const id = '2025-03-15_123456_Example-Atlas'
+    const digest = 'a'.repeat(64)
+    const branch = 'sky/test'
+    const actions: string[] = []
+    agents.workspace = {
+      async repositories(key, input) {
+        if (input && (input.registration !== row.registration || key !== row.key))
+          throw new AgentError('Wrong registration')
+        if (input) actions.push(input.action)
+        const repo = { id, name: 'example/atlas', base: 'b'.repeat(40), branch: 'main', sent: {} }
+        if (input?.action === 'review') return { entries: [repo], review: { id, diff: '+Example', digest, branch } }
+        if (input?.action === 'publish') {
+          if (input.review !== digest || input.title !== 'Add an example') throw new AgentError('Wrong approval')
+          return { entries: [{ ...repo, sent: { [digest]: { branch, number: 17 } } }] }
+        }
+        return { entries: actions.includes('connect') ? [repo] : [] }
+      },
+      async sample() {
+        return { cpu: 68, usedMiB: 2048, diskUsedGiB: 3, diskTotalGiB: 8 }
+      },
+      async preview() {
+        return PNG_1X1_BASE64
+      },
+      async edit(key, input) {
+        if (input.registration !== row.registration || key !== row.key || input.revision !== (row.revision ?? 0))
+          throw new AgentError('Wrong registration')
+        if (input.action === 'resources') row.plan = input.plan
+        else {
+          row.name = input.name
+          row.role = input.role
+          uploaded = !!input.photo
+          row.portraitVersion = uploaded ? 1 : undefined
+        }
+        row.revision = input.revision + 1
+        return { pending: false }
+      },
+    }
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1240, height: 960 } })
+      page.setDefaultTimeout(8000)
+      const url = 'http://127.0.0.1:' + address.port + '/agents/atlas/profile'
+      await page.goto(url)
+      await page.waitForFunction(() => location.pathname === '/agents/atlas/settings')
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await page.getByText(/68% CPU/).waitFor()
+      const initial = await page.title()
+      await page.getByRole('link', { name: /Identity & Brief/ }).click()
+      await button('Edit profile').click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Display name').fill('Nova')
+      await dialog.getByLabel('Role', { exact: true }).fill('Developer')
+      await dialog
+        .locator('input[type=file]')
+        .setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(PNG_1X1_BASE64, 'base64') })
+      await button('Remove photo').waitFor()
+      await maybeScreenshot(page, 'edit-identity.png')
+      await button('Save profile').click()
+      await page.getByRole('heading', { name: 'Nova', exact: true }).waitFor()
+      await page.getByRole('link', { name: /All Settings/ }).click()
+      await page.getByRole('link', { name: /Machine & Work Limits/ }).click()
+      await page.getByRole('button', { name: /Heavy Coding/ }).click()
+      await maybeScreenshot(page, 'heavy-coding.png')
+      await button('Save machine settings').click()
+      await page.getByText(/180 min per attempt/).waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole('link', { name: /All Settings/ }).click()
+      await maybeScreenshot(page, 'profile-phone.png')
+      await page.getByRole('link', { name: /Knowledge & Code/ }).click()
+      await button('＋ Connect repository').click()
+      await dialog.getByLabel('GitHub repository').fill('example/atlas')
+      await button('Share a copy').click()
+      await button('Review diff').waitFor()
+      const fits = await page.locator('.sky-agents').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await page.getByRole('link', { name: 'Work', exact: true }).click()
+      await page.waitForFunction(() => document.title.includes('Work · Nova'))
+      await button('Review diff').click()
+      await dialog.getByText('+Example').waitFor()
+      await dialog.getByLabel('Pull request title').fill('Add an example')
+      const publish = button('Publish draft pull request')
+      const needsApproval = await publish.isDisabled()
+      await dialog.getByRole('checkbox').check()
+      await button('Close').last().click()
+      await dialog.waitFor({ state: 'detached' })
+      await button('Review diff').click()
+      const reset = !(await dialog.getByRole('checkbox').isChecked())
+      await dialog.getByLabel('Pull request title').fill('Add an example')
+      await dialog.getByRole('checkbox').check()
+      await publish.click()
+      await page.getByRole('link', { name: /Draft pull request #17/ }).waitFor()
+      assert({
+        given: 'a repository connected from Settings, then reviewed twice from Work',
+        should: 'require fresh approval and only publish once',
+        actual: [needsApproval, reset, actions],
+        expected: [true, true, ['connect', 'review', 'review', 'publish']],
+      })
+      await page.goBack()
+      await page.waitForFunction(() => document.title.includes('Knowledge & Code · Nova'))
+      const after = await page.title()
+      await page.goForward()
+      await page.waitForFunction(() => document.title.includes('Work · Nova'))
+      assert({
+        given: 'a direct visit, profile edits, live statistics and back/forward navigation',
+        should: 'preserve identity and settings and show the edited name on every tab',
+        actual: [
+          initial,
+          after,
+          await page.title(),
+          row.key,
+          uploaded,
+          row.plan?.machine.cpus,
+          row.plan?.work.missions,
+          fits,
+        ],
+        expected: [
+          'sky · Settings · Atlas · Agents',
+          'sky · Knowledge & Code · Nova · Agents',
+          'sky · Work · Nova · Agents',
+          'atlas',
+          true,
+          8,
+          20,
+          true,
+        ],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
 
 test(
   {
@@ -338,7 +524,8 @@ test(
       await page.goto(directory)
       const main = page.locator('.sky-agents')
       await main.getByRole('link', { name: /Atlas/ }).click()
-      await main.getByRole('link', { name: 'Profile', exact: true }).click()
+      await main.getByRole('link', { name: 'Settings', exact: true }).click()
+      await main.getByRole('link', { name: /Danger Zone/ }).click()
       await page.reload()
       const button = main.getByRole('button', { name: 'Delete agent' })
       await button.click()
@@ -347,10 +534,10 @@ test(
       await modal.getByRole('button', { name: 'Cancel' }).click()
       await modal.waitFor({ state: 'hidden' })
       assert({
-        given: 'a direct Profile reload and a cancelled deletion',
+        given: 'a direct Danger Zone reload and a cancelled deletion',
         should: 'leave the agent running without submitting a request',
         actual: [await page.title(), deletes, rows[0]?.status],
-        expected: ['sky · Profile · Atlas · Agents', 0, 'running'],
+        expected: ['sky · Danger Zone · Atlas · Agents', 0, 'running'],
       })
       await button.click()
       await confirm.click()
@@ -395,7 +582,7 @@ test(
       await agents.create({ ...pressRelations, name: 'Atlas' })
       await agents.control('atlas', 'stop')
       await page.emulateMedia({ reducedMotion: 'reduce' })
-      await page.goto(directory + '/atlas')
+      await page.goto(directory + '/atlas/settings/danger')
       await button.click()
       await confirm.click()
       await status.filter({ hasText: 'Checking the workspace' }).waitFor()
@@ -441,6 +628,12 @@ test(
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'sky-agents-browser-'))
     const { agents, rows } = fixture()
+    const codingModel = 'default-openrouter-deepseek-v4.1-flash-1214'
+    const list = agents.list
+    agents.list = async () => ({
+      ...(await list()),
+      codingModels: [{ value: codingModel, label: 'DeepSeek V4.1 Flash 1214' }],
+    })
     const time = path.join(root, 'time')
     const markdownStore = await MarkdownStore.build({ timeDirs: [time], peopleDirs: [], orgDirs: [] })
     markdownStore.set(
@@ -938,6 +1131,13 @@ test(
         actual: [await sharing.isChecked(), await inView()],
         expected: [true, true],
       })
+      await main.getByLabel('Machine preset').click()
+      await page.getByRole('option', { name: 'Heavy Coding' }).click()
+      await main.getByLabel('Coding model', { exact: true }).click()
+      await page.getByRole('option', { name: 'DeepSeek V4.1 Flash 1214', exact: true }).click()
+      await check('Also use this model for Reasoning').check()
+      await main.getByLabel('OpenRouter $ per 1M tokens').fill('1.25')
+      await main.getByRole('link', { name: /Connect OpenRouter/ }).waitFor()
       await sharing.uncheck()
       await check('Suggest new work').uncheck()
       await page.setViewportSize({ width: 1380, height: 920 })
@@ -991,7 +1191,7 @@ test(
         given: 'confirmed creation',
         should: 'request one portrait without enabling model access',
         actual: created,
-        expected: { portrait: true, appearance },
+        expected: { portrait: true, appearance, plan: plans['Heavy Coding'], codingModel, useForReasoning: true },
       })
       const notebook = main.getByRole('link', { name: /Open notebook/ })
       await notebook.waitFor()
@@ -1344,24 +1544,25 @@ test(
       const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
       page.setDefaultTimeout(7500)
       await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas?tab=profile')
-      await page.waitForFunction(() => location.pathname === '/agents/atlas/profile' && !location.search)
-      const section = page.getByRole('region', { name: 'Software', exact: true })
+      await page.waitForFunction(() => location.pathname === '/agents/atlas/settings' && !location.search)
+      await page.getByRole('link', { name: /Software & Updates/ }).click()
+      const section = page.getByRole('region', { name: 'Software & Updates', exact: true })
       const show = section.getByText('Review · openssh-server', { exact: true })
       await show.waitFor()
       await maybeScreenshot(section, 'software.png')
-      await section.getByText(/Installed packages/).click()
       await section.getByLabel('Filter packages').fill('ffm')
       await section.getByText('6.1', { exact: true }).waitFor()
       await section.getByRole('button', { name: 'Decline' }).click()
       await show.waitFor({ state: 'hidden' })
-      await section.getByText('Software history').click()
-      await section.getByText('Declined by the owner.').waitFor()
-      await section.getByLabel('Package installation', { exact: true }).click()
-      await page.getByRole('option', { name: 'Ask before installing' }).click()
+      await section.getByText('Declined by the owner.', { exact: false }).waitFor()
+      await section.getByText('Ask before installing', { exact: true }).click()
       await section.getByText(/Review the packages and dependencies/).waitFor()
-      await section.getByRole('switch', { name: 'Automatic maintenance' }).click()
+      const maintenanceSwitch = section.getByRole('switch', { name: 'Automatic maintenance' })
+      await maintenanceSwitch.focus()
+      await maintenanceSwitch.press('Space')
       await page.waitForFunction(
-        () => !(document.querySelector('.sky-agent-software input[type=checkbox]') as HTMLInputElement)?.checked,
+        () =>
+          !(document.querySelector('input[aria-label="Automatic maintenance"]') as HTMLInputElement | null)?.checked,
       )
       await section.getByRole('button', { name: 'Check for updates now' }).click()
       await section.getByRole('status').waitFor()
@@ -1375,11 +1576,11 @@ test(
       await page.goForward()
       await section.waitFor({ state: 'hidden' })
       assert({
-        given: 'direct Profile navigation, a review and an update request',
-        should: 'keep the profile title, persist owner choices and fit mobile',
+        given: 'direct Settings navigation, a review and an update request',
+        should: 'keep the sub-page title, persist owner choices and fit mobile',
         actual: [title, await page.title(), changes, report.settings, fits],
         expected: [
-          'sky · Profile · Atlas · Agents',
+          'sky · Software & Updates · Atlas · Agents',
           'sky · Work · Atlas · Agents',
           ['decline', 'settings', 'settings', 'check'],
           { install: 'ask', maintenance: false },
@@ -1498,7 +1699,7 @@ test(
       const answer = 'Check the version already installed.'
       await input.fill(answer)
       await card.getByRole('button', { name: 'Reload report' }).click()
-      await page.waitForFunction(() => document.title === 'sky · Profile · Atlas · Agents')
+      await page.waitForFunction(() => document.title === 'sky · Software & Updates · Atlas · Agents')
       const kept = await input.inputValue()
       await card.getByRole('button', { name: 'Send answer' }).click()
       await card.getByText('Answer saved', { exact: false }).waitFor()
@@ -1509,20 +1710,20 @@ test(
       await page.goBack()
       await page.waitForFunction(() => document.title === 'sky · Agents')
       await page.goForward()
-      await page.waitForFunction(() => document.title === 'sky · Profile · Atlas · Agents')
+      await page.waitForFunction(() => document.title === 'sky · Software & Updates · Atlas · Agents')
       assert({
-        given: 'an owner opening a decision from the sidebar, reloading evidence and answering from Profile',
+        given: 'an owner opening a decision from the sidebar, reloading evidence and answering from Settings',
         should: 'read on demand, keep text inert and the reply intact, and preserve links and navigation titles',
         actual: [title, lazy, kept, answers, fits, href, images, await page.title()],
         expected: [
-          'sky · Profile · Atlas · Agents',
+          'sky · Software & Updates · Atlas · Agents',
           0,
           answer,
           [{ target, revision, answer }],
           true,
           '/agents/atlas/work/sample-repair',
           0,
-          'sky · Profile · Atlas · Agents',
+          'sky · Software & Updates · Atlas · Agents',
         ],
       })
     } finally {
@@ -1613,8 +1814,9 @@ test(
   },
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'sky-access-browser-'))
-    const { agents } = fixture()
+    const { agents, rows } = fixture()
     await agents.create({ ...pressRelations, name: 'Atlas' })
+    rows[0].hasCredentialBindings = true
     const { createBrokerManager } = await import('#lib/agents/broker/manager.ts')
     const { logEvent, saveRegistry } = await import('#lib/agents/broker/state.ts')
     const { broker } = await import('#lib/agents/broker/dispatch.ts')
@@ -1651,24 +1853,35 @@ test(
       const activity = page.getByRole('region', { name: 'Broker activity' })
       await activity.getByText('203.0.113.7:443').waitFor()
       const title = await page.title()
-      await page.getByRole('link', { name: 'Profile', exact: true }).click()
-      const profile = page.getByRole('region', { name: 'Accounts and Permissions' })
-      await profile.getByText(/Slack · Atlas/).click()
-      await profile.getByLabel('Slack channel IDs').fill('C000002')
-      const noContent = !(await profile.innerText()).includes('Sample pending message')
-      await maybeScreenshot(profile, 'broker-profile.png')
+      await page.getByRole('link', { name: 'Settings', exact: true }).click()
+      await page.getByRole('link', { name: /Security & Controls/ }).click()
+      const security = page.getByRole('region', { name: 'Security & Controls' })
+      await security.getByText(/remove the direct binding in SmolVM/).waitFor()
+      await page.getByRole('link', { name: /All Settings/ }).click()
+      await page.getByRole('link', { name: /Accounts & Permissions/ }).click()
+      const accounts = page.getByRole('region', { name: 'Accounts & Permissions' })
+      await accounts.getByText(/Slack · Atlas/).waitFor()
+      await accounts.getByRole('button', { name: 'Permissions' }).click()
+      const sheet = page.getByRole('dialog', { name: /Slack · Atlas/ })
+      const channelInput = sheet.getByLabel('Slack channel IDs')
+      await channelInput.fill('C000002')
+      await channelInput.press('Enter')
+      const noContent = !(await accounts.innerText()).includes('Sample pending message')
+      await sheet.getByRole('button', { name: 'Cancel' }).click()
+      await sheet.waitFor({ state: 'hidden' })
+      await maybeScreenshot(accounts, 'broker-profile.png')
       await page.setViewportSize({ width: 390, height: 844 })
-      const fits = await profile.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
-      await profile.getByRole('button', { name: 'Approvals · 1' }).click()
+      const fits = await accounts.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await accounts.getByRole('button', { name: 'Approvals · 1' }).click()
       const work = page.getByRole('region', { name: 'Pending Approvals' })
       await work.getByText('Sample pending message').waitFor()
       const workTitle = await page.title()
       await work.getByRole('button', { name: 'Decline' }).click()
       await work.getByText('Request declined.').waitFor()
       await page.goBack()
-      await profile.getByRole('button', { name: 'Approvals · 0' }).waitFor()
+      await accounts.getByRole('button', { name: 'Approvals · 0' }).waitFor()
       await page.goForward()
-      await profile.waitFor({ state: 'hidden' })
+      await accounts.waitFor({ state: 'hidden' })
       await page.getByRole('link', { name: 'Activity', exact: true }).click()
       await activity.getByText('Declined by owner').waitFor()
       assert({

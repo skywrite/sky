@@ -484,8 +484,8 @@ test(
       await page.reload()
       await work.getByText(question, { exact: true }).waitFor()
       const direct = await page.title()
-      await tabs.getByRole('link', { name: 'Profile' }).click()
-      await main.getByText('Starting brief').waitFor()
+      await tabs.getByRole('link', { name: 'Settings' }).click()
+      await main.getByText('Identity & Brief').waitFor()
       const profile = await page.title()
       await tabs.getByRole('link', { name: 'Chat' }).click()
       await agentChat.getByText(question, { exact: true }).waitFor()
@@ -525,7 +525,7 @@ test(
           'sky · Library opening · Atlas · Agents',
           'sky · Work · Atlas · Agents',
           'sky · Library opening · Atlas · Agents',
-          'sky · Profile · Atlas · Agents',
+          'sky · Settings · Atlas · Agents',
           'sky · Library opening · Atlas · Agents',
           true,
           true,
