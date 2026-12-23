@@ -74,6 +74,7 @@ Both routes read local state without contacting providers, checking for updates 
 Each degraded response lists `issues` with a `component`, a `message` and an `href` for inspection.
 In a managed VM, [recurring operation failures](../../lib/agents/docs/README.md#operational-health) include an incident ID,
 an attempt count and the first and latest failure times in epoch milliseconds.
+The `watchdog` component reports pending or blocked service recovery separately.
 Update failures include the phase and timestamp in epoch milliseconds, plus the target commit and CI gate when known.
 Dismissing the sidebar notice or starting another check leaves the failure in effect until Sky reports a successful
 check, update or restore.
@@ -82,7 +83,9 @@ While Sky is serving requests, `restart` is either `null` or the pending restart
 ## Work that survives restarts
 
 Scheduled automation passes run in a detached process through
-`lib/automations/process.ts`. The heartbeat starts or finds the notebook's
+`lib/automations/process.ts`.
+The heartbeat, or a separate timer in a [supervised guest](../../lib/agents/docs/README.md#service-recovery),
+starts or finds the notebook's
 existing worker, then releases its hold. A later tick reads the persisted
 pass result; after a restart it finds the same worker. The worker owns the
 due checks, commands and final ledger save, so a server restart cannot lose

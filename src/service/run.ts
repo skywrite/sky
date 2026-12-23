@@ -11,6 +11,7 @@ import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
 import { operationalIssues, operationalMonitor } from '#lib/agents/maintenance/health.ts'
+import { recoveryIssues } from '#lib/agents/maintenance/recovery.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -36,6 +37,7 @@ import { env, exit } from '#shared/sys/mod.ts'
 import { configureTiming } from '#shared/timing/log.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from './activity.ts'
+import { guestScheduler, startGuestScheduler, workerProgress, type ScheduleCheck } from './guestScheduler.ts'
 import { createAutomationsHost } from './handler/automations/createAutomationsHost.ts'
 import { createChatHost } from './handler/chat/createSession.ts'
 import { createClockHost } from './handler/clock/createClockHost.ts'
@@ -158,7 +160,9 @@ const customRoutes = serviceStatusRoutes({
   reload: reload.status,
   slackIssues: () => slackConnection.issues(),
   beeperNotice: () => beeperNoticeNow,
-  operationalIssues: guestMonitor && (() => operationalIssues(config.DIR_SKY_LOCAL)),
+  operationalIssues:
+    guestMonitor &&
+    (async () => [...(await operationalIssues(config.DIR_SKY_LOCAL)), ...(await recoveryIssues(config.DIR_SKY_LOCAL))]),
 })
 customRoutes.set('/service/interaction', async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
@@ -379,6 +383,8 @@ export default async function run() {
     })
 
     let intervalCount = 0
+    const observeWorker = workerProgress()
+    const guarded = !!guestMonitor && !!process.send && process.argv[2] === '--guest-service'
 
     // Start heartbeat and file watcher AFTER server is listening —
     // chokidar's initial directory scan competes for I/O with buildMarkdownStore(),
@@ -742,93 +748,7 @@ export default async function run() {
           }
         }
 
-        // Only follow capture holds the service. The scheduled pass owns its
-        // command calls and ledger in another process; a later tick, including
-        // after a restart, reads its result before launching the next pass.
-        release.update('scheduled automation status check')
-        const automationJob = await automationProcess.status().catch(async (error) => {
-          await guestMonitor?.automation(null, true)
-          throw error
-        })
-        const pass = automationJob?.status === 'complete' ? automationJob.result : undefined
-        tick.set({ automationsRunning: automationJob?.status === 'running' })
-        if (automationJob?.status === 'failed') {
-          logAutomations.error('Scheduled pass stopped: {message}', {
-            event: 'automation-pass-failed',
-            message: automationJob.error ?? 'worker stopped without a result',
-          })
-        }
-        if (automationJob?.status !== 'running') {
-          release.update('scheduled automation startup')
-          let started
-          try {
-            await ensureAgentHeartbeat()
-            started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
-          } catch (error) {
-            await guestMonitor?.automation(automationJob, true)
-            throw error
-          }
-          await guestMonitor?.automation(automationJob)
-          if (started.status === 'failed') {
-            await guestMonitor?.automation(started)
-            throw new Error(started.error ?? 'Scheduled worker could not start.')
-          }
-          tick.set({ automationsRunning: true })
-        }
-
-        if (pass) {
-          tick.set({ automationsConsidered: pass.considered, automationsRan: pass.ran.length })
-
-          for (const ran of pass.ran) {
-            if (ran.outcome === 'failed') {
-              logAutomations.error('{name} failed: {message}', {
-                event: 'automation-failed',
-                name: ran.name,
-                run: ran.run,
-                lateMinutes: ran.lateMinutes,
-                message: ran.message ?? 'no detail given',
-              })
-            } else {
-              logAutomations.info('ran {name} → {outcome}', {
-                event: 'automation-ran',
-                name: ran.name,
-                run: ran.run,
-                outcome: ran.outcome,
-                lateMinutes: ran.lateMinutes,
-              })
-            }
-          }
-
-          for (const problem of pass.charterErrors) {
-            reportAutomationProblemOnce(`charter:${problem.path}:${problem.error}`, () =>
-              logAutomations.error('unreadable charter {path}: {error}', {
-                event: 'automation-charter-error',
-                path: problem.path,
-                error: problem.error,
-              }),
-            )
-          }
-
-          for (const warning of pass.unknownKeys) {
-            reportAutomationProblemOnce(`keys:${warning.name}:${warning.keys.join(',')}`, () =>
-              logAutomations.warn('{name} carries frontmatter nothing reads: {keys}', {
-                event: 'automation-unknown-keys',
-                name: warning.name,
-                keys: warning.keys,
-              }),
-            )
-          }
-
-          if (pass.stateError) {
-            const stateError = pass.stateError
-            reportAutomationProblemOnce(`state:${stateError}`, () =>
-              logAutomations.error('run-state unusable, every charter reads as never run: {error}', {
-                event: 'automation-state-error',
-                error: stateError,
-              }),
-            )
-          }
-        }
+        if (!guarded) await checkAutomations(tick, release)
       } catch (err) {
         tick.fail(err)
         return
@@ -840,6 +760,99 @@ export default async function run() {
     }, HEARTBEAT_INTERVAL_MS)
     logHeartbeat.info('Started (every {intervalSecs}s)', { intervalSecs: HEARTBEAT_INTERVAL_MS / 1000 })
 
+    // A later tick, including after a restart, reads the detached pass before starting the next.
+    const checkAutomations: ScheduleCheck = async (tick, release) => {
+      release.update('scheduled automation status check')
+      const automationJob = await automationProcess.status().catch(async (error) => {
+        await guestMonitor?.automation(null, true)
+        throw error
+      })
+      const pass = automationJob?.status === 'complete' ? automationJob.result : undefined
+      let active: string
+      tick.set({ automationsRunning: automationJob?.status === 'running' })
+      if (automationJob?.status === 'failed') {
+        logAutomations.error('Scheduled pass stopped: {message}', {
+          event: 'automation-pass-failed',
+          message: automationJob.error ?? 'worker stopped without a result',
+        })
+      }
+      if (automationJob?.status === 'running') {
+        active = automationJob.id
+      } else {
+        release.update('scheduled automation startup')
+        let started
+        try {
+          await ensureAgentHeartbeat()
+          started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
+        } catch (error) {
+          await guestMonitor?.automation(automationJob, true)
+          throw error
+        }
+        await guestMonitor?.automation(automationJob)
+        if (started.status === 'failed') {
+          await guestMonitor?.automation(started)
+          throw new Error(started.error ?? 'Scheduled worker could not start.')
+        }
+        active = started.id
+        tick.set({ automationsRunning: true })
+      }
+
+      if (pass) {
+        tick.set({ automationsConsidered: pass.considered, automationsRan: pass.ran.length })
+
+        for (const ran of pass.ran) {
+          if (ran.outcome === 'failed') {
+            logAutomations.error('{name} failed: {message}', {
+              event: 'automation-failed',
+              name: ran.name,
+              run: ran.run,
+              lateMinutes: ran.lateMinutes,
+              message: ran.message ?? 'no detail given',
+            })
+          } else {
+            logAutomations.info('ran {name} → {outcome}', {
+              event: 'automation-ran',
+              name: ran.name,
+              run: ran.run,
+              outcome: ran.outcome,
+              lateMinutes: ran.lateMinutes,
+            })
+          }
+        }
+
+        for (const problem of pass.charterErrors) {
+          reportAutomationProblemOnce(`charter:${problem.path}:${problem.error}`, () =>
+            logAutomations.error('unreadable charter {path}: {error}', {
+              event: 'automation-charter-error',
+              path: problem.path,
+              error: problem.error,
+            }),
+          )
+        }
+
+        for (const warning of pass.unknownKeys) {
+          reportAutomationProblemOnce(`keys:${warning.name}:${warning.keys.join(',')}`, () =>
+            logAutomations.warn('{name} carries frontmatter nothing reads: {keys}', {
+              event: 'automation-unknown-keys',
+              name: warning.name,
+              keys: warning.keys,
+            }),
+          )
+        }
+
+        if (pass.stateError) {
+          const stateError = pass.stateError
+          reportAutomationProblemOnce(`state:${stateError}`, () =>
+            logAutomations.error('run-state unusable, every charter reads as never run: {error}', {
+              event: 'automation-state-error',
+              error: stateError,
+            }),
+          )
+        }
+      }
+      return observeWorker(automationJob, active)
+    }
+
     watchFiles()
     if (terminalGuest() && process.env.SKY_SUPERVISED === '1') {
       const { watchLocalSky } = await import('#lib/agents/maintenance/localSky.ts')
@@ -847,6 +860,10 @@ export default async function run() {
         reload.request('local Sky selection changed'),
       ).catch(() => logServer.warn('Could not watch for local Sky changes. Check sky agent:maintenance --sky status.'))
     }
+    if (guarded)
+      startGuestScheduler(guestScheduler(checkAutomations, logAutomations, upgrading), HEARTBEAT_INTERVAL_MS, () =>
+        reload.restartNow('guest watchdog recovery'),
+      )
   } catch (err) {
     boot.fail(err)
     throw err

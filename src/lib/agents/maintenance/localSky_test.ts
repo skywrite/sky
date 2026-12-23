@@ -9,7 +9,7 @@ import { gitText } from '#lib/upgrade/git.ts'
 import { switchBuild } from '#lib/upgrade/switch.ts'
 import { assert, test } from '#test'
 import * as guests from '../managedGuest.ts'
-import { localService, localSky, watchLocalSky } from './localSky.ts'
+import { localService, localSky, retireLocalService, watchLocalSky } from './localSky.ts'
 
 const entry = 'src/commands/all/service/start.ts'
 const files = { [entry]: 'export const build = "official"', '.gitignore': 'node_modules/\n' }
@@ -125,6 +125,45 @@ test('Only managed guests can activate local Sky, with an official fallback for 
             undefined,
             undefined,
           ],
+        })
+      } finally {
+        guest.mockRestore()
+      }
+    },
+    files,
+    { headless: true },
+  )
+})
+
+test('A local service can stall after confirming its boot', async () => {
+  await fixture(
+    async ({ install }) => {
+      const guest = spyOn(guests, 'managedGuest').mockReturnValue(true)
+      try {
+        const dir = await localSky(install, 'prepare')
+        await mkdir(join(dir, 'src/node_modules'))
+        await localSky(install, 'activate')
+        await localService(install)
+        const stop = await watchLocalSky(install, join(dir, 'src'), () => {})
+        stop?.()
+        const other = await retireLocalService(install, process.pid + 1)
+        const unrelated = await localSky(install, 'status')
+        const retired = await retireLocalService(install, process.pid)
+        const next = await localService(install)
+        await localSky(install, 'activate')
+        const replaced = await retireLocalService(install, process.pid)
+        assert({
+          given: 'a late watchdog result, the failed process and a subsequent activation',
+          should: 'fall back to the official service only for that process and preserve the edited copy',
+          actual: [
+            other,
+            unrelated.includes('Running local service'),
+            retired,
+            next,
+            replaced,
+            await localService(install),
+          ],
+          expected: [undefined, true, true, undefined, undefined, join(dir, entry)],
         })
       } finally {
         guest.mockRestore()

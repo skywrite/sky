@@ -73,6 +73,19 @@ export async function localService(i: Installation) {
   })
 }
 
+/** A copy that passed startup can still stall later. Preserve its files and any newer selection. */
+export async function retireLocalService(i: Installation, pid: number) {
+  if (!i.headless || !managedGuest() || !existsSync(selection(i))) return
+  return withProcessLock(lock(i), async () => {
+    const saved = await selected(i)
+    if (saved?.pid !== pid || saved.boot !== boot) return
+    await writeJson(selection(i), null)
+    return true
+  }).catch(() =>
+    console.warn('Could not deselect the failed local Sky service. Check sky agent:maintenance --sky status.'),
+  )
+}
+
 export async function watchLocalSky(i: Installation, src: string, reload: () => void) {
   if (!i.headless || !managedGuest()) return
   const file = selection(i)

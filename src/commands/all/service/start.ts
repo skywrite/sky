@@ -25,6 +25,14 @@ export async function startService(local = false) {
 if (import.meta.main) {
   const install = currentInstallation()
   const supervised = install.headless && process.env.SKY_SUPERVISED === '1'
+  if (supervised && process.argv[2] === '--guest-service') {
+    if (!process.send) throw new Error('The guest service requires its supervisor.')
+    process.once('disconnect', () => exit(1))
+  } else if (supervised && (await import('#lib/agents/managedGuest.ts')).managedGuest()) {
+    const { DIR_SKY_LOCAL, PORT_SERVER } = await import('#config')
+    const { supervise } = await import('#lib/agents/maintenance/watchdog.ts')
+    exit(await supervise({ install, entry: import.meta.path, local: DIR_SKY_LOCAL, port: PORT_SERVER as number }))
+  }
   const local = supervised
     ? await import('#lib/agents/maintenance/localSky.ts')
         .then(({ localService }) => localService(install))

@@ -228,6 +228,30 @@ The agent leaves a private report with the diagnosis, changes, verification and 
 Blocked or incomplete work and three further failed attempts go to the owner for review.
 This workflow grants no additional privileges or update permission.
 
+### Service recovery
+
+In a supervised managed VM the official launcher runs a [watchdog](../maintenance/watchdog.ts) as the guest user.
+It owns one service child and stays outside the child’s event loop, Heartbeat, Projects and any local Sky worktree.
+An existing guest picks it up when the updated service starts.
+Normal reloads return to the shell so the updater can recover the checkout and select the installed runtime.
+
+The watchdog probes local HTTP every 15 seconds and listens for progress from its own child.
+Degraded HTTP still proves the service answers. Upgrade pauses suspend the checks.
+Allow five minutes for startup or a stalled scheduling check, and four missed probes for a service outage.
+A responsive child rechecks for other active work before leaving.
+Only an unresponsive child can be terminated directly.
+If a local copy failed, the watchdog deselects that process’s copy and preserves its worktree.
+
+Guest scheduling runs separately from inbox sync and checks immediately after startup, then every minute.
+It rejoins the existing detached worker or checks what is due through the usual ledger and pause rules.
+A long assignment may keep the worker occupied indefinitely. The watchdog never kills or replays it.
+Verification requires a responding service and a completed pass observed running by this child.
+This verifies the scheduler. Each failed operation still needs its own successful retry.
+
+`~/.sky/agent-watchdog.json` records attempts across reloads.
+Allow five minutes between automatic service restarts and at most two per hour or per unverified incident.
+Check `sky agent:maintenance --health` for pending or blocked recovery even if HTTP is down.
+
 ### Recovering from a failed app update
 
 Inside a managed VM, `sky agent:maintenance --enable` allows an active Heartbeat to investigate failed app updates.

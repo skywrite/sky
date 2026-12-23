@@ -9,6 +9,7 @@ import {
 import { grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
 import { operationalIssues } from '#lib/agents/maintenance/health.ts'
 import { localSky } from '#lib/agents/maintenance/localSky.ts'
+import { readRecovery, recoveryMessage } from '#lib/agents/maintenance/recovery.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
@@ -44,10 +45,12 @@ export default class AgentMaintenance extends Command {
         return CommandResult.fail('Use --health on its own to read operational status.')
       try {
         const local = context.config.DIR_SKY_LOCAL
-        const issues = await operationalIssues(local)
+        const [issues, recovery] = await Promise.all([operationalIssues(local), readRecovery(local)])
+        const message = recoveryMessage(recovery)
+        if (message) context.output.log(message)
         if (!issues.length) context.output.log('No recurring day or automation failures recorded.')
         for (const issue of issues) context.output.log(issue.message + ' ' + issue.href)
-        return CommandResult.success({ issues })
+        return CommandResult.success({ issues, ...(message && { recovery }) })
       } catch {
         return CommandResult.fail('Could not read guest health. Check local Sky storage.')
       }

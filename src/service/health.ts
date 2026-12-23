@@ -6,19 +6,21 @@ import { notice, updateProblem, type UpdateEvent } from '#lib/upgrade/status.ts'
 import * as jsend from './jsend.ts'
 import type { ReloadStatus } from './reload.ts'
 
+type GuestIssue = OperationalIssue | { component: 'watchdog'; message: string; href: string }
+
 interface ServiceStatusHost {
   install: Installation
   reload: () => ReloadStatus
   slackIssues: () => Promise<SlackIssue[]>
   beeperNotice: () => BeeperNotice | null
-  operationalIssues?: () => Promise<OperationalIssue[]>
+  operationalIssues?: () => Promise<GuestIssue[]>
 }
 
 type HealthIssue = { message: string; href: string } & (
   | { component: 'update'; phase?: UpdateEvent['phase']; target?: string; at?: number; gate?: UpdateEvent['gate'] }
   | { component: 'slack'; reason?: SlackIssue['reason'] }
   | { component: 'beeper'; title: string }
-  | OperationalIssue
+  | GuestIssue
   | { component: 'agent-health' }
 )
 
