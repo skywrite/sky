@@ -13,6 +13,7 @@
 import { Button, PasswordInput, TextInput } from '@mantine/core'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { request as agentsRequest } from '../agents/request.ts'
+import { AGENTS_HREF, agentHref } from '../agents/routes.ts'
 import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
 import { SendingPermission } from './SendingPermission.tsx'
 import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
@@ -899,10 +900,7 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
                   Disconnect
                 </Button>
               ) : (
-                <Button
-                  size="compact-sm"
-                  onClick={() => navigate(a.key ? '/agents/' + a.key + '?tab=profile' : '/agents')}
-                >
+                <Button size="compact-sm" onClick={() => navigate(a.key ? agentHref(a.key, 'profile') : AGENTS_HREF)}>
                   {a.key ? 'View profile' : 'Agents'}
                 </Button>
               )}

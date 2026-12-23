@@ -58,6 +58,7 @@
   margin-top: 6px;
 }
 .sky-agent-messages .sky-agent-work-link {
+  display: block;
   background: none;
   padding: 0;
   border: none;
@@ -66,6 +67,7 @@
   font-size: 16px;
   color: var(--sky-accent);
   text-align: left;
+  text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

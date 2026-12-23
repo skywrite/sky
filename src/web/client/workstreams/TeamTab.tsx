@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { AssignmentReport } from '#lib/agents/assignments.ts'
 import type { Activity, Workstream, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { request as agentRequest } from '../agents/request.ts'
+import { agentWorkHref, newAgentHref } from '../agents/routes.ts'
 import { request, type Recipients, errorText, sharing } from '../collections/api.ts'
 import { complete, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 
@@ -122,7 +123,7 @@ export function TeamTab({ patch }: { patch: Patch }) {
           </p>
         )}
         {registered && !registered.agents.length && (
-          <Button onClick={() => navigate('/agents/new')}>Create an agent</Button>
+          <Button onClick={() => navigate(newAgentHref())}>Create an agent</Button>
         )}
         {!registered && !issue && <p>Looking up agents…</p>}
       </section>
@@ -160,11 +161,7 @@ function Assignment({ activity, patch, team }: { activity: Activity; patch: Patc
   const [draft, edit] = useState<Task>()
   const review = task ?? draft
   if (task?.workId)
-    return (
-      <Button onClick={() => navigate('/agents/' + task.key + '?assignment=' + encodeURIComponent(task.workId!))}>
-        Review {task.name}’s work ↗
-      </Button>
-    )
+    return <Button onClick={() => navigate(agentWorkHref(task.key, task.workId!))}>Review {task.name}’s work ↗</Button>
   if (!review) {
     if (!team.length) return null
     if (activity.executor === 'sky' || activity.state !== 'ready')

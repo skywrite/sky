@@ -269,7 +269,18 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       headers: { origin: 'http://localhost', 'content-type': 'application/json' },
       body: JSON.stringify(pressRelations),
     })
-  const pages = await Promise.all(['', '/new', '/atlas'].map((suffix) => app.request(base + suffix)))
+  const pages = await Promise.all(
+    [
+      '',
+      '/new',
+      '/new/setup-1',
+      '/atlas',
+      '/atlas/work',
+      '/atlas/work/sample-1',
+      '/atlas/activity',
+      '/atlas/profile',
+    ].map((suffix) => app.request(base + suffix)),
+  )
   assert({
     given: 'an agent with a mocked runtime that would otherwise accept creation and controls',
     should: 'refuse direct management requests and keep registrations unchanged',
@@ -288,9 +299,11 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/atlas/stop')).status,
       (await app.request(base + '/_api/atlas', { method: 'DELETE' })).status,
       (await app.request(base + '/_api/atlas/portrait')).status,
+      (await app.request(base + '/_api/unknown')).status,
+      (await app.request(base + '/_api/unknown')).headers.get('content-type')?.includes('application/json'),
       rows.map((a) => a.status),
     ],
-    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, ['running']],
+    expected: [true, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 404, 404, true, ['running']],
   })
 })
 
@@ -324,8 +337,8 @@ test(
       const directory = 'http://127.0.0.1:' + address.port + '/agents'
       await page.goto(directory)
       const main = page.locator('.sky-agents')
-      await main.getByRole('button', { name: /Atlas/ }).click()
-      await main.getByRole('button', { name: 'Profile', exact: true }).click()
+      await main.getByRole('link', { name: /Atlas/ }).click()
+      await main.getByRole('link', { name: 'Profile', exact: true }).click()
       await page.reload()
       const button = main.getByRole('button', { name: 'Delete agent' })
       await button.click()
@@ -784,7 +797,7 @@ test(
         .click()
       await notes.waitFor()
       const sessionLink = new URL(page.url())
-      const sessionId = sessionLink.searchParams.get('session')
+      const sessionId = sessionLink.pathname.match(/^\/agents\/new\/([^/]+)$/)?.[1] ?? null
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
       await button('More options').click()
       await page.getByRole('menuitem', { name: 'Copy session link' }).click()
@@ -811,7 +824,7 @@ test(
         should: 'open at the same question and copy a stable transcript without sending the answers again',
         actual: [
           !!sessionId,
-          copied.searchParams.get('session') === sessionId,
+          copied.pathname === '/agents/new/' + sessionId,
           copied.searchParams.has('revision'),
           copied.href.includes('Editorial'),
           await other.title(),
@@ -1063,7 +1076,7 @@ test(
         actual: [back, await page.title(), await main.evaluate((e) => e.scrollWidth <= e.clientWidth), errors],
         expected: ['sky · Atlas · Setup transcript', 'sky · Chat · Atlas · Agents', true, []],
       })
-      await main.getByRole('button', { name: /All agents/ }).click()
+      await main.getByRole('link', { name: /All agents/ }).click()
       await page.setViewportSize({ width: 1380, height: 920 })
       assert({
         given: 'a saved portrait in the phone profile and desktop directory',
@@ -1081,7 +1094,7 @@ test(
       await button('Save & exit').click()
       await main.getByRole('link', { name: /A new setup/ }).click()
       await outcome.waitFor()
-      const secondId = new URL(page.url()).searchParams.get('session')
+      const secondId = new URL(page.url()).pathname.match(/^\/agents\/new\/([^/]+)$/)?.[1] ?? null
       const beforeTranscript = sent.length
       await page.goto(copied.href)
       await main.getByText('Draft brief').waitFor()
@@ -1331,6 +1344,7 @@ test(
       const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
       page.setDefaultTimeout(7500)
       await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas?tab=profile')
+      await page.waitForFunction(() => location.pathname === '/agents/atlas/profile' && !location.search)
       const section = page.getByRole('region', { name: 'Software', exact: true })
       const show = section.getByText('Review · openssh-server', { exact: true })
       await show.waitFor()
@@ -1352,7 +1366,7 @@ test(
       await section.getByRole('button', { name: 'Check for updates now' }).click()
       await section.getByRole('status').waitFor()
       const title = await page.title()
-      await page.getByRole('button', { name: 'Work', exact: true }).click()
+      await page.getByRole('link', { name: 'Work', exact: true }).click()
       await page.goBack()
       await section.getByRole('status').waitFor()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -1459,7 +1473,7 @@ test(
       const now = epochMillisecondsNow()
       const recent = await show({ restarted: now - day / 2 }, 'agent-restarted.png')
       const old = await show({ restarted: now - day - 1000 }, 'agent-restarted-long-ago.png')
-      const running = await show({ removeCredentials: command }, 'agent-credential.png', '?tab=profile')
+      const running = await show({ removeCredentials: command }, 'agent-credential.png', '/profile')
       const failed = await show({ status: 'failed', message: 'Setup failed. Sample.' }, 'agent-setup-failed.png')
       const down = await show({ message: 'The VM went down.', down: true }, 'agent-down.png')
       const blocked = await show({ down: true, removeCredentials: command }, 'agent-down-credential.png')
@@ -1529,11 +1543,11 @@ test(
       browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
       page.setDefaultTimeout(6500)
-      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas?tab=activity')
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/activity')
       const activity = page.getByRole('region', { name: 'Broker activity' })
       await activity.getByText('203.0.113.7:443').waitFor()
       const title = await page.title()
-      await page.getByRole('button', { name: 'Profile', exact: true }).click()
+      await page.getByRole('link', { name: 'Profile', exact: true }).click()
       const profile = page.getByRole('region', { name: 'Accounts and permissions' })
       await profile.getByText(/Slack · Atlas/).click()
       await profile.getByLabel('Slack channel IDs').fill('C000002')
@@ -1551,7 +1565,7 @@ test(
       await profile.getByRole('button', { name: 'Approvals · 0' }).waitFor()
       await page.goForward()
       await profile.waitFor({ state: 'hidden' })
-      await page.getByRole('button', { name: 'Activity', exact: true }).click()
+      await page.getByRole('link', { name: 'Activity', exact: true }).click()
       await activity.getByText('Declined by owner').waitFor()
       assert({
         given: 'an agent with a pending Slack send and a denied network connection',

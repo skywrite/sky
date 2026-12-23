@@ -19,6 +19,7 @@
   background: transparent;
   width: 100%;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   padding: 18px 0;
 }

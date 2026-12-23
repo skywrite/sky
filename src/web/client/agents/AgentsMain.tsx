@@ -8,6 +8,7 @@ import { AgentCollections } from '../collections/AgentCollections.tsx'
 import { request as collectionRequest } from '../collections/api.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
 import { clearDraft } from './builder/draft.ts'
@@ -17,6 +18,7 @@ import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
 import { NewAgent } from './NewAgent.tsx'
 import { portrait } from './pictures.ts'
 import { request } from './request.ts'
+import { AGENTS_HREF, agentHref, newAgentHref, type AgentRoute, type AgentTab } from './routes.ts'
 import { SharedModels } from './SharedModels.tsx'
 import { Software } from './Software.tsx'
 import './AgentsMain.css'
@@ -42,8 +44,17 @@ function State({ agent }: { agent: AgentSummary }) {
   )
 }
 
+const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Profile'> = {
+  chat: 'Chat',
+  work: 'Work',
+  activity: 'Activity',
+  profile: 'Profile',
+}
+
 function Profile({
   agent: a,
+  tab,
+  selected,
   control,
   remove,
   busy,
@@ -51,6 +62,8 @@ function Profile({
   navigate,
 }: {
   agent: AgentSummary
+  tab: AgentTab
+  selected: string | null
   control: (action: AgentAction) => void
   remove: (agent: AgentSummary) => void
   busy: boolean
@@ -61,11 +74,7 @@ function Profile({
   const photo = portrait(a)
   const ready = a.status === 'running' || a.status === 'degraded'
   const url = 'http://127.0.0.1:' + a.port + '/'
-  const params = new URLSearchParams(location.search)
-  const selected = params.get('assignment')
-  const tab = params.get('tab')
-  const view =
-    selected || tab === 'work' ? 'Work' : tab === 'profile' ? 'Profile' : tab === 'activity' ? 'Activity' : 'Chat'
+  const view = viewOf[tab]
   return (
     <>
       <header className="sky-agent-title">
@@ -105,7 +114,7 @@ function Profile({
                   </Menu.Target>
                   <Menu.Dropdown>
                     {view !== 'Profile' && (
-                      <Menu.Item onClick={() => navigate('/agents/' + a.key + '?tab=profile')}>View profile</Menu.Item>
+                      <Menu.Item onClick={() => navigate(agentHref(a.key, 'profile'))}>View profile</Menu.Item>
                     )}
                     <Menu.Item onClick={() => ask(true)}>Stop agent</Menu.Item>
                   </Menu.Dropdown>
@@ -219,11 +228,13 @@ function Profile({
 }
 
 export function AgentsMain({
-  page,
+  route,
+  search,
   navigate,
   handoff,
 }: {
-  page: string
+  route: AgentRoute
+  search: string
   navigate: (path: string, replace?: boolean) => void
   handoff: Handoff
 }) {
@@ -233,9 +244,13 @@ export function AgentsMain({
   const [busy, setBusy] = useState(false)
   const [deletion, setDeletion] = useState<AgentSummary>()
   const [revision, refresh] = useState(0)
-  const agent = report?.agents.find((a) => a.key === page)
-  const creating = page === 'new'
+  const creating = route.kind === 'new'
+  const page = route.kind === 'agent' ? route.key : ''
+  const agent = page ? report?.agents.find((a) => a.key === page) : undefined
   const title = creating ? (report ? '' : 'New agent') : agent ? '' : 'Agents'
+  useEffect(() => {
+    setActionError('')
+  }, [route.kind, page])
   useEffect(() => {
     if (title) document.title = 'sky · ' + title
   }, [title])
@@ -274,7 +289,7 @@ export function AgentsMain({
           agents: current.agents.filter((a) => a.registration !== agent.registration),
         },
     )
-    if (page === agent.key) navigate('/agents', true)
+    if (page === agent.key) navigate(AGENTS_HREF, true)
   }
   async function submit(
     input: AgentBrief | AgentAction,
@@ -302,7 +317,7 @@ export function AgentsMain({
           return
         }
       }
-      if (creatingAgent) navigate('/agents/' + result.key)
+      if (creatingAgent) navigate(agentHref(result.key))
       refresh((n) => n + 1)
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Could not update the agent. Try again.')
@@ -311,7 +326,7 @@ export function AgentsMain({
     }
   }
   const newAgent = (
-    <Button variant="primary" onClick={() => navigate('/agents/new?step=outcome&fresh=1')}>
+    <Button variant="primary" onClick={() => navigate(newAgentHref({ step: 'outcome', fresh: true }))}>
       ＋ New agent
     </Button>
   )
@@ -319,10 +334,14 @@ export function AgentsMain({
     <main className="sky-main" data-conversation={creating && report ? true : undefined}>
       <div className="sky-scroll sky-agents">
         <div className="sky-agents-inner">
-          {page && !creating && (
-            <button className="sky-agent-back" onClick={() => navigate('/agents')}>
+          {route.kind === 'agent' && (
+            <a
+              className="sky-agent-back"
+              href={AGENTS_HREF}
+              onClick={(event) => inPlace(event, () => navigate(AGENTS_HREF))}
+            >
               ‹ All agents
-            </button>
+            </a>
           )}
           {loadError && (
             <div role="alert">
@@ -342,8 +361,10 @@ export function AgentsMain({
           {!report && !loadError && <p role="status">Loading agents…</p>}
           {actionError && !creating && <p role="alert">{actionError}</p>}
           {report &&
-            (creating ? (
+            (route.kind === 'new' ? (
               <NewAgent
+                sessionId={route.session}
+                search={search}
                 handoff={handoff}
                 navigate={navigate}
                 report={report}
@@ -351,11 +372,13 @@ export function AgentsMain({
                 save={submit}
                 error={actionError}
               />
-            ) : page ? (
+            ) : route.kind === 'agent' ? (
               agent ? (
                 <Profile
                   key={agent.registration}
                   agent={agent}
+                  tab={route.tab}
+                  selected={route.assignment}
                   control={submit}
                   remove={setDeletion}
                   busy={busy}
@@ -372,17 +395,25 @@ export function AgentsMain({
                   {report.agents.length > 0 && newAgent}
                 </header>
                 {report.agents.length ? (
-                  report.agents.map((a) => (
-                    <button key={a.key} className="sky-agent-row" onClick={() => navigate('/agents/' + a.key)}>
-                      <AgentPortrait agent={a} />
-                      <span>
-                        <strong>{a.name}</strong>
-                        <small>{a.role}</small>
-                      </span>
-                      <State agent={a} />
-                      <span aria-hidden="true">›</span>
-                    </button>
-                  ))
+                  report.agents.map((a) => {
+                    const href = agentHref(a.key)
+                    return (
+                      <a
+                        key={a.key}
+                        className="sky-agent-row"
+                        href={href}
+                        onClick={(event) => inPlace(event, () => navigate(href))}
+                      >
+                        <AgentPortrait agent={a} />
+                        <span>
+                          <strong>{a.name}</strong>
+                          <small>{a.role}</small>
+                        </span>
+                        <State agent={a} />
+                        <span aria-hidden="true">›</span>
+                      </a>
+                    )
+                  })
                 ) : (
                   <div className="sky-agent-empty">
                     <h2>Create your first agent</h2>

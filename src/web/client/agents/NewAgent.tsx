@@ -27,9 +27,12 @@ import { SessionTranscript } from './builder/SessionTranscript.tsx'
 import { SetupProgress } from './builder/SetupProgress.tsx'
 import { suggestedPath, type Handoff } from './builder/work.ts'
 import { request } from './request.ts'
+import { AGENTS_HREF, newAgentHref } from './routes.ts'
 import './NewAgent.css'
 
 interface Props {
+  sessionId: string | null
+  search: string
   handoff: Handoff
   report: AgentsReport
   save: Submit
@@ -43,8 +46,8 @@ type Opened = { route: string; key: string; session?: BuilderSession; error?: st
 type Persist = (snapshot: Snapshot) => Promise<SessionRef>
 
 export function NewAgent(props: Props) {
-  const query = new URLSearchParams(location.search)
-  const id = query.get('session')
+  const query = new URLSearchParams(props.search)
+  const id = props.sessionId
   const revision = query.get('revision')
   const route =
     id === null
@@ -87,7 +90,7 @@ export function NewAgent(props: Props) {
     return (
       <div>
         <p role="alert">{opened.error}</p>
-        <button className="builder-link" onClick={() => props.navigate('/agents')}>
+        <button className="builder-link" onClick={() => props.navigate(AGENTS_HREF)}>
           Back to agents
         </button>
         <button className="builder-link" onClick={() => setOpened({ route: '', key: '' })}>
@@ -114,7 +117,7 @@ export function NewAgent(props: Props) {
 function Interview(props: Props & { session?: BuilderSession; adopt: (ref: SessionRef, step: Step) => void }) {
   const [initial] = useState(() => readDraft(props.session))
   const [missingLegacy] = useState(() => {
-    const params = new URLSearchParams(location.search)
+    const params = new URLSearchParams(props.search)
     const step = params.get('step')
     return !props.session && !!step && step !== 'outcome' && !initial.data.outcome.trim()
   })
@@ -147,18 +150,21 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
     if (missingLegacy) document.title = 'sky · Agent setup unavailable'
   }, [missingLegacy])
   const [draft, update] = useState(() =>
-    currentStep(initial.data, initial.step) === 'review' ? withIdentity(initial.data, props.report) : initial.data,
+    currentStep(initial.data, initial.step, props.search) === 'review'
+      ? withIdentity(initial.data, props.report)
+      : initial.data,
   )
-  const step = currentStep(draft, initial.step)
-  const requested = new URLSearchParams(location.search).get('step')
-  const { navigate } = props
+  const step = currentStep(draft, initial.step, props.search)
+  const requested = new URLSearchParams(props.search).get('step')
+  const { navigate, search, sessionId } = props
   useEffect(() => {
     // Prepare only public software while the owner writes. Creation retries a failed download.
     if (!missingLegacy && props.report.available) void request('/prepare', { method: 'POST' }).catch(() => {})
   }, [props.report.available, missingLegacy])
   useEffect(() => {
-    if (!missingLegacy && requested !== String(step)) navigate(stepUrl(step), true)
-  }, [step, requested, navigate, missingLegacy])
+    if (!missingLegacy && requested !== String(step))
+      navigate(stepUrl(step, saved.current?.id ?? sessionId, search), true)
+  }, [step, requested, navigate, missingLegacy, sessionId, search])
   useEffect(() => {
     if (!missingLegacy) storeDraft(draft, step, saved.current)
   }, [draft, step, missingLegacy])
@@ -169,7 +175,7 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
         <p>
           This older link only saved a step number. Try the tab where you started, or check Agents for saved setups.
         </p>
-        <Button onClick={() => navigate('/agents')}>Back to agents</Button>
+        <Button onClick={() => navigate(AGENTS_HREF)}>Back to agents</Button>
       </div>
     )
   // A page owns its microphone and pending request. Back and Forward never initiate model calls.
@@ -178,6 +184,7 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
       key={step}
       {...props}
       persist={persist}
+      currentSession={() => saved.current?.id ?? sessionId}
       initialFailure={initial.step === step ? initial.failure : undefined}
       folded={folded}
       fold={fold}
@@ -190,6 +197,7 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
 
 function Page({
   persist,
+  currentSession,
   initialFailure,
   report,
   save,
@@ -197,6 +205,7 @@ function Page({
   error,
   navigate,
   handoff,
+  search,
   folded,
   fold,
   draft,
@@ -204,6 +213,7 @@ function Page({
   step,
 }: Props & {
   persist: Persist
+  currentSession: () => string | null
   initialFailure?: Snapshot['failure']
   folded: boolean
   fold: (value: boolean) => void
@@ -223,7 +233,7 @@ function Page({
   const transcript = useRef<HTMLDivElement>(null)
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review')
   const locked = busy || pending || saving || dictation.active
-  const query = new URLSearchParams(location.search)
+  const query = new URLSearchParams(search)
   const plan = build(draft, report)
   const { outcome, turns } = draft
   const count = step === 'interview' ? turns.length : typeof step === 'number' ? step + 1 : 0
@@ -255,7 +265,7 @@ function Page({
     const scroll = transcript.current
     if (scroll) scroll.scrollTop = scroll.scrollHeight
   }, [pending, failure])
-  const move = (to: Step) => navigate(stepUrl(to))
+  const move = (to: Step) => navigate(stepUrl(to, currentSession(), search))
   const back = () => {
     if (reviewing) {
       const last = turns.at(-1)
@@ -276,7 +286,7 @@ function Page({
       savingNow(false)
     }
   }
-  const exit = () => void checkpoint({ data: draft, step, failure }, () => navigate('/agents'))
+  const exit = () => void checkpoint({ data: draft, step, failure }, () => navigate(AGENTS_HREF))
   const submit: Submit = (brief, access, setup) =>
     checkpoint({ data: draft, step }, (ref) => save(brief, access, setup, ref))
   const share = (copy: boolean) =>
@@ -450,7 +460,7 @@ function Page({
           </Button>
         ) : (
           <>
-            <Button size="sm" className="sky-chat-back" disabled={locked} onClick={() => navigate('/agents')}>
+            <Button size="sm" className="sky-chat-back" disabled={locked} onClick={() => navigate(AGENTS_HREF)}>
               ‹ Agents
             </Button>
             <div className="sky-title">New agent</div>
@@ -605,7 +615,7 @@ function Page({
             onClick={() =>
               void checkpoint({ data: draft, step, failure }, () => {
                 open(false)
-                navigate('/agents/new?step=outcome&fresh=1')
+                navigate(newAgentHref({ step: 'outcome', fresh: true }))
               })
             }
           >

@@ -1,5 +1,6 @@
 import { Button } from '@mantine/core'
 import { ActivitySchema, type Activity } from '#lib/workstreams/types.ts'
+import { agentWorkHref } from '../agents/routes.ts'
 import { ActionResultEvidence } from './ActionResultEvidence.tsx'
 import { DecisionReasoning } from './DecisionReasoning.tsx'
 import { DecisionSources } from './DecisionSources.tsx'
@@ -126,11 +127,7 @@ export function ActivityRow({ activity }: { activity: Activity }) {
         {activity.agentTask?.workId && (
           <Button
             size="xs"
-            onClick={() =>
-              navigate(
-                '/agents/' + activity.agentTask!.key + '?assignment=' + encodeURIComponent(activity.agentTask!.workId!),
-              )
-            }
+            onClick={() => navigate(agentWorkHref(activity.agentTask!.key, activity.agentTask!.workId!))}
           >
             Review {activity.agentTask.name}’s work
           </Button>

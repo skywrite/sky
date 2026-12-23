@@ -1,6 +1,7 @@
 import { Button, NativeSelect, SegmentedControl, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { Selection, Summary } from '../../../service/handler/collections/types.ts'
+import { newAgentHref } from '../agents/routes.ts'
 import { type Go, type Recipients, request, library, view, errorText, priorChoices } from './api.ts'
 import { CollectionSelection } from './CollectionSelection.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
@@ -148,14 +149,7 @@ export function ShareCollections({
               ]}
             />
           )}
-          <button
-            className="skc-link"
-            onClick={() => {
-              const params = new URLSearchParams()
-              for (const item of selection.ids) params.append('collection', item)
-              navigate('/agents/new' + (params.size ? '?' + params : ''))
-            }}
-          >
+          <button className="skc-link" onClick={() => navigate(newAgentHref({ collections: selection.ids }))}>
             Create an agent
           </button>
         </>

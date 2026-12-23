@@ -53,7 +53,7 @@
   row-gap: 0;
   border-bottom: 1px solid var(--sky-border-soft);
 }
-.sky-agent-tabs button {
+.sky-agent-tabs :is(a, button) {
   padding: 10px 2px;
   background: transparent;
   border: none;
@@ -61,9 +61,11 @@
   margin-bottom: -1px;
   color: var(--sky-text-2);
   font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
-.sky-agent-tabs button:hover,
+.sky-agent-tabs :is(a, button):hover,
+.sky-agent-tabs a[aria-current='page'],
 .sky-agent-tabs button[aria-pressed='true'] {
   color: var(--sky-accent);
 }
@@ -72,6 +74,7 @@
   color: var(--sky-accent);
   font-size: 16px;
 }
+.sky-agent-tabs a[aria-current='page'],
 .sky-agent-tabs button[aria-pressed='true'] {
   border-color: currentColor;
   font-weight: 600;
@@ -109,10 +112,12 @@
   background: none;
   border: 0;
   text-align: left;
+  text-decoration: none;
   color: var(--sky-text);
   padding: 0;
 }
 .sky-agent-back {
+  display: inline-block;
   font-size: 16px;
   color: var(--sky-accent);
   margin-bottom: 12px;

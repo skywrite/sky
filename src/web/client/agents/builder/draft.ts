@@ -1,9 +1,10 @@
 import type { BuilderSession, SessionRef, Snapshot } from '#lib/agents/builderSession.ts'
 import { guidance, topicFor } from '#lib/agents/outcomes.ts'
+import { agentRouteOf, newAgentHref } from '../routes.ts'
 import { blank, type Draft, type Step } from './brief.ts'
 
 const prefix = 'sky:new-agent:v1'
-const link = () => new URLSearchParams(location.search).getAll('collection')
+const link = (search = location.search) => new URLSearchParams(search).getAll('collection')
 const key = (ids = link()) => prefix + ':' + JSON.stringify(ids)
 
 // Save & exit may have started from Collections. Keep the shortcut scoped to that draft.
@@ -11,22 +12,17 @@ export function savedDraftUrl() {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(prefix) ?? 'null')
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || !localStorage.getItem(key(ids))) return
-    const params = new URLSearchParams()
-    for (const id of ids) params.append('collection', id)
-    return '/agents/new' + (params.size ? '?' + params : '')
+    return newAgentHref({ collections: ids })
   } catch {
     return
   }
 }
-const tabKey = (ref?: SessionRef) =>
+const tabKey = (ref?: SessionRef, search = location.search) =>
   ref
     ? 'sky:agent-setup:' + ref.id
-    : 'sky:agent-setup:new:' + JSON.stringify([new URLSearchParams(location.search).has('fresh'), ...link()])
+    : 'sky:agent-setup:new:' + JSON.stringify([new URLSearchParams(search).has('fresh'), ...link(search)])
 export function sessionUrl(id: string, step?: Step, revision?: number) {
-  const params = new URLSearchParams({ session: id })
-  if (step !== undefined) params.set('step', String(step))
-  if (revision !== undefined) params.set('revision', String(revision))
-  return '/agents/new?' + params
+  return newAgentHref({ session: id, step, revision })
 }
 
 type PreviousChoice = [label: string, text: string]
@@ -121,8 +117,8 @@ export function clearDraft(ref?: SessionRef) {
   }
 }
 
-export function currentStep(d: Draft, saved: Step): Step {
-  const requested = new URLSearchParams(location.search).get('step')
+export function currentStep(d: Draft, saved: Step, search = location.search): Step {
+  const requested = new URLSearchParams(search).get('step')
   const step = requested ?? String(saved)
   if (!d.outcome.trim()) return 'outcome'
   if (step === 'review') return 'review'
@@ -137,9 +133,14 @@ export function currentStep(d: Draft, saved: Step): Step {
   return 'outcome'
 }
 
-export function stepUrl(step: Step) {
-  const params = new URLSearchParams(location.search)
+export function stepUrl(step: Step, session?: string | null, search = location.search) {
+  const params = new URLSearchParams(search)
   params.set('step', String(step))
   params.delete('edit')
-  return '/agents/new?' + params
+  params.delete('session')
+  const route = session === undefined ? agentRouteOf(location.pathname) : null
+  const id = session ?? (route?.kind === 'new' ? route.session : null)
+  if (id) params.delete('fresh')
+  const base = id ? newAgentHref({ session: id }) : newAgentHref()
+  return base + '?' + params
 }

@@ -8,6 +8,7 @@ import type { NotebookAgent } from '#lib/agents/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
+import { agentRouteOf, legacyAgentPath } from './agents/routes.ts'
 import { type Kept, undoKeep } from './attachments/files.tsx'
 import {
   AutomationDetail,
@@ -129,6 +130,8 @@ function useRoute(): [
     if (window.location.pathname === '/voice') history.replaceState(null, '', `/thread/${crypto.randomUUID()}`)
     const legacyOutboxItem = outboxLegacyItemPath(window.location.pathname, window.location.search)
     if (legacyOutboxItem) history.replaceState(null, '', legacyOutboxItem)
+    const legacyAgent = legacyAgentPath(window.location.pathname, window.location.search, window.location.hash)
+    if (legacyAgent) history.replaceState(null, '', legacyAgent)
     return { path: window.location.pathname, search: window.location.search }
   }
   const [route, setRoute] = useState(readRoute)
@@ -140,7 +143,7 @@ function useRoute(): [
   const navigate = useCallback((to: string, replace = false, state: { automationRequest: string } | null = null) => {
     if (replace) history.replaceState(state, '', to)
     else history.pushState(state, '', to)
-    setRoute({ path: window.location.pathname, search: window.location.search })
+    setRoute(readRoute())
   }, [])
   return [route, navigate]
 }
@@ -239,7 +242,8 @@ function Canvas() {
   const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
   const isProjects = projectsPath !== undefined
   const isCollections = path === '/collections' || path.startsWith('/collections/')
-  const isAgents = path === '/agents' || path.startsWith('/agents/')
+  const agentRoute = agentRouteOf(path)
+  const isAgents = agentRoute !== null
   useEffect(() => {
     if (agent && isAgents) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, go])
@@ -885,11 +889,11 @@ function Canvas() {
           <WhiteboardMain search={search} navigate={navigate} />
         ) : isCollections ? (
           <CollectionsMain key={path + search} path={path} search={search} navigate={navigate} />
-        ) : isAgents ? (
+        ) : agentRoute ? (
           !agent && (
             <AgentsMain
-              key={path}
-              page={path.slice('/agents/'.length)}
+              route={agentRoute}
+              search={search}
               navigate={navigate}
               handoff={(to, request) =>
                 to === 'chat' ? askInNewChat(request) : go('/automations/new', false, { automationRequest: request })

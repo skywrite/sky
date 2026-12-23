@@ -2,6 +2,8 @@ import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { BuilderSession } from '#lib/agents/builderSession.ts'
 import type { Proposal } from '#lib/agents/interview.ts'
+import { inPlace } from '../../shell/inPlace.ts'
+import { AGENTS_HREF } from '../routes.ts'
 import { answer, revisionQuestion, sections } from './brief.ts'
 import { sessionUrl } from './draft.ts'
 import './SessionTranscript.css'
@@ -83,9 +85,9 @@ export function SessionTranscript({
   return (
     <div className="builder-transcript">
       <header className="builder-pair">
-        <button className="builder-link" onClick={() => navigate('/agents')}>
+        <a className="builder-link" href={AGENTS_HREF} onClick={(event) => inPlace(event, () => navigate(AGENTS_HREF))}>
           ‹ Agents
-        </button>
+        </a>
         {!created && <Button onClick={() => navigate(sessionUrl(id))}>Open latest setup</Button>}
       </header>
       <h1>{title}</h1>

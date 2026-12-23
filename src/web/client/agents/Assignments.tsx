@@ -10,11 +10,13 @@ import type {
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { sharing } from '../collections/api.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
 import { request } from './request.ts'
+import { agentHref, agentWorkHref, type AgentTab } from './routes.ts'
 import './Assignments.css'
 
 // Only paired change markers are styled. The rest of the draft remains literal, untrusted text.
@@ -52,12 +54,14 @@ function Review({
   submit,
   busy,
   notebook,
+  workHref,
   openWork,
 }: {
   item: AssignmentDetails
   submit: Submit
   busy: boolean
   notebook?: string
+  workHref?: (id: string) => string
   openWork?: (id: string) => void
 }) {
   const [feedback, setFeedback] = useState('')
@@ -70,14 +74,15 @@ function Review({
     <article className="sky-assignment-review" data-inline={inline || undefined}>
       <div className="sky-assignment-heading">
         <h3>
-          {openWork ? (
-            <button
+          {openWork && workHref ? (
+            <a
               className="sky-agent-work-link"
-              onClick={() => openWork(id)}
+              href={workHref(id)}
+              onClick={(event) => inPlace(event, () => openWork(id))}
               aria-label={'View work · ' + item.title}
             >
               {item.title} ›
-            </button>
+            </a>
           ) : (
             item.title
           )}
@@ -204,11 +209,11 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refresh, refreshNow] = useState(0)
-  const route = '/agents/' + agent.key
   const path = '/' + agent.key
   const active = report?.selected?.id === selected ? report.selected : undefined
   const title = selected ? active?.title || 'Assignment' : view
-  const open = (id: string) => navigate(route + '?assignment=' + encodeURIComponent(id))
+  const workHref = (id: string) => agentWorkHref(agent.key, id)
+  const open = (id: string) => navigate(workHref(id))
   useEffect(() => {
     document.title = ['sky', title, agent.name, 'Agents'].join(' · ')
   }, [title, agent.name])
@@ -331,10 +336,18 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
           disabled={disabled}
           send={submit}
           earlier={earlier}
+          workHref={workHref}
           open={open}
         >
           {view === 'Chat' && chat.selected && (
-            <Review key={chat.selected.id} item={chat.selected} openWork={open} submit={submit} busy={disabled} />
+            <Review
+              key={chat.selected.id}
+              item={chat.selected}
+              workHref={workHref}
+              openWork={open}
+              submit={submit}
+              busy={disabled}
+            />
           )}
         </Conversation>
       )}
@@ -358,9 +371,13 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       {view === 'Work' &&
         (selected ? (
           <>
-            <button className="sky-agent-back" onClick={() => navigate(route + '?tab=work')}>
+            <a
+              className="sky-agent-back"
+              href={agentHref(agent.key, 'work')}
+              onClick={(event) => inPlace(event, () => navigate(agentHref(agent.key, 'work')))}
+            >
               ‹ All work
-            </button>
+            </a>
             {active ? (
               <Review key={active.id} item={active} submit={submit} busy={disabled} notebook={notebook} />
             ) : (
@@ -372,26 +389,42 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
         ) : !report.items.length ? (
           <p>
             Give {agent.name} a task in{' '}
-            <button className="sky-agent-back" onClick={() => navigate(route)}>
+            <a
+              className="sky-agent-back"
+              href={agentHref(agent.key)}
+              onClick={(event) => inPlace(event, () => navigate(agentHref(agent.key)))}
+            >
               Chat
-            </button>{' '}
+            </a>{' '}
             or review the role in{' '}
-            <button className="sky-agent-back" onClick={() => navigate(route + '?tab=profile')}>
+            <a
+              className="sky-agent-back"
+              href={agentHref(agent.key, 'profile')}
+              onClick={(event) => inPlace(event, () => navigate(agentHref(agent.key, 'profile')))}
+            >
               Profile
-            </button>
+            </a>
             . Assignments and drafts will appear here.
           </p>
         ) : (
-          report.items.map((item) => (
-            <button key={item.id} className="sky-assignment-row" onClick={() => open(item.id)}>
-              <span>
-                <strong>{item.title}</strong>
-                {item.due && <small>Due {item.due}</small>}
-                <span>{item.summary}</span>
-              </span>
-              <Status item={item} />
-            </button>
-          ))
+          report.items.map((item) => {
+            const href = workHref(item.id)
+            return (
+              <a
+                key={item.id}
+                className="sky-assignment-row"
+                href={href}
+                onClick={(event) => inPlace(event, () => open(item.id))}
+              >
+                <span>
+                  <strong>{item.title}</strong>
+                  {item.due && <small>Due {item.due}</small>}
+                  <span>{item.summary}</span>
+                </span>
+                <Status item={item} />
+              </a>
+            )
+          })
         ))}
       {error && <div role="alert">{error}</div>}
     </section>
@@ -399,17 +432,28 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   return (
     <>
       <nav className="sky-agent-tabs" aria-label={agent.name}>
-        {(['Chat', 'Work', 'Activity', 'Profile'] as const).map((tab) => (
-          <button
-            key={tab}
-            aria-label={tab}
-            aria-pressed={tab === view}
-            onClick={() => navigate(route + (tab === 'Chat' ? '' : '?tab=' + tab.toLowerCase()))}
-          >
-            {tab}
-            {tab === 'Work' && attention ? <span title="Need your attention"> · {attention}</span> : null}
-          </button>
-        ))}
+        {(
+          [
+            ['Chat', 'chat'],
+            ['Work', 'work'],
+            ['Activity', 'activity'],
+            ['Profile', 'profile'],
+          ] as const satisfies readonly [Props['view'], AgentTab][]
+        ).map(([tab, slug]) => {
+          const href = agentHref(agent.key, slug)
+          return (
+            <a
+              key={tab}
+              href={href}
+              aria-label={tab}
+              aria-current={tab === view ? 'page' : undefined}
+              onClick={(event) => inPlace(event, () => navigate(href))}
+            >
+              {tab}
+              {tab === 'Work' && attention ? <span title="Need your attention"> · {attention}</span> : null}
+            </a>
+          )
+        })}
         {ready && view === 'Chat' && image && (
           <ImagePreview
             className="sky-agent-latest-image"

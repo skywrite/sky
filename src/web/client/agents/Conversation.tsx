@@ -8,6 +8,7 @@ import { useComposerRoom } from '../chat/useComposerRoom.ts'
 import { DictationInput } from '../day/DictationInput.tsx'
 import { EntryMicrophone } from '../day/EntryMicrophone.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { chatPicture } from './pictures.ts'
 import { useDocument } from './useDocument.ts'
 import './Conversation.css'
@@ -22,6 +23,7 @@ interface Props {
   disabled: boolean
   send: (message: AgentMessage) => Promise<boolean>
   earlier: (before: string) => Promise<void>
+  workHref: (id: string) => string
   open: (id: string) => void
   children: ReactNode
 }
@@ -94,6 +96,7 @@ export function Conversation({
   disabled,
   send,
   earlier,
+  workHref,
   open,
   children,
 }: Props) {
@@ -257,9 +260,13 @@ export function Conversation({
                   ? children
                   : work &&
                     lastForProject.get(work.id) === turn && (
-                      <button className="sky-agent-work-link" onClick={() => open(work.id)}>
+                      <a
+                        className="sky-agent-work-link"
+                        href={workHref(work.id)}
+                        onClick={(event) => inPlace(event, () => open(work.id))}
+                      >
                         {work.title} · {work.summary}
-                      </button>
+                      </a>
                     )}
               </Fragment>
             )

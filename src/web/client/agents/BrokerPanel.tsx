@@ -12,6 +12,7 @@ import type {
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { request } from './request.ts'
+import { agentHref } from './routes.ts'
 import './BrokerPanel.css'
 
 type WithoutRegistration<T> = T extends unknown ? Omit<T, 'registration'> : never
@@ -559,10 +560,8 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
             Stop the agent to interrupt running work.
           </p>
           <Group>
-            <Button onClick={() => navigate('/agents/' + agent.key + '?tab=work')}>
-              Approvals · {report.pending.length}
-            </Button>
-            <Button onClick={() => navigate('/agents/' + agent.key + '?tab=activity')}>View activity</Button>
+            <Button onClick={() => navigate(agentHref(agent.key, 'work'))}>Approvals · {report.pending.length}</Button>
+            <Button onClick={() => navigate(agentHref(agent.key, 'activity'))}>View activity</Button>
           </Group>
           {!report.accounts.length && (
             <p>

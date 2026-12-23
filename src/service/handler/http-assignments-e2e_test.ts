@@ -360,8 +360,8 @@ test(
       })
       await ask(brief)
       await agentChat.getByText(question, { exact: true }).waitFor()
-      await tabs.getByRole('button', { name: 'Work' }).click()
-      const row = main.getByRole('button', { name: /Library opening/ })
+      await tabs.getByRole('link', { name: 'Work' }).click()
+      const row = main.getByRole('link', { name: /Library opening/ })
       await row.click()
       const work = page.getByRole('region', { name: 'Work with Atlas' })
       await work.getByText(question, { exact: true }).waitFor()
@@ -375,10 +375,10 @@ test(
       await page.reload()
       await work.getByText(question, { exact: true }).waitFor()
       const direct = await page.title()
-      await tabs.getByRole('button', { name: 'Profile' }).click()
+      await tabs.getByRole('link', { name: 'Profile' }).click()
       await main.getByText('Starting brief').waitFor()
       const profile = await page.title()
-      await tabs.getByRole('button', { name: 'Chat' }).click()
+      await tabs.getByRole('link', { name: 'Chat' }).click()
       await agentChat.getByText(question, { exact: true }).waitFor()
       await ask(answer)
       const approve = agentChat.getByRole('button', { name: 'Approve draft' })
@@ -390,7 +390,7 @@ test(
       const fits = await editor.evaluate((e) => e.getBoundingClientRect().bottom <= window.innerHeight)
       await approve.click()
       await agentChat.getByText('Approved', { exact: true }).waitFor()
-      await tabs.getByRole('button', { name: 'Work' }).click()
+      await tabs.getByRole('link', { name: 'Work' }).click()
       await row.getByText('Approved', { exact: true }).waitFor()
       await row.click()
       await work.getByText('Approved draft', { exact: true }).waitFor()
@@ -398,7 +398,7 @@ test(
         given: 'a request and answer in chat, plus one review after a narrow direct reload',
         should: 'retain a single project, show the approval in Work, and keep titles and navigation current',
         actual: [
-          detail.includes('?assignment='),
+          new URL(detail).pathname.startsWith('/agents/atlas/work/'),
           page.url() === detail,
           title,
           back,
@@ -814,7 +814,7 @@ test(
     try {
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('No test address')
-      const url = 'http://127.0.0.1:' + address.port + '/agents/atlas?tab=work'
+      const url = 'http://127.0.0.1:' + address.port + '/agents/atlas/work'
       browser = await launchSharedBrowser()
       const setup = await browser.newPage({ viewport: { width: 390, height: 844 } })
       setup.setDefaultTimeout(8000)
@@ -841,7 +841,7 @@ test(
       page.setDefaultTimeout(8000)
       await page.goto(url)
       const work = page.getByRole('region', { name: 'Work with Atlas' })
-      const row = work.getByRole('button', { name: /Library announcement/ })
+      const row = work.getByRole('link', { name: /Library announcement/ })
       await row.waitFor()
       const direct = await page.title()
       await row.click()
@@ -853,7 +853,7 @@ test(
       await page.goForward()
       await work.getByRole('button', { name: 'Approve draft' }).waitFor()
       const detailTitle = await page.title()
-      await page.getByRole('navigation', { name: 'Atlas' }).getByRole('button', { name: 'Chat' }).click()
+      await page.getByRole('navigation', { name: 'Atlas' }).getByRole('link', { name: 'Chat' }).click()
       const conversation = page.getByRole('region', { name: 'Chat with Atlas' })
       await conversation.getByText('Welcome to the library.', { exact: true }).waitFor()
       assert({
