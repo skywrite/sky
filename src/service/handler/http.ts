@@ -968,9 +968,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // /projects is every project; /projects/<id> opens one beside them.
   app.on('GET', ['/projects', '/projects/', '/projects/*'], (c) => c.html(renderAppHtml('sky · Projects')))
-  app.on('GET', ['/agents', '/agents/:key'], (c) =>
-    options.agents?.identity() ? c.redirect('/settings/me', 302) : c.html(renderAppHtml('sky · Agents')),
-  )
+  app.on('GET', ['/agents', '/agents/*'], (c) => {
+    if (c.req.path === '/agents/_api' || c.req.path.startsWith('/agents/_api/'))
+      return c.json({ message: 'Not found.' }, 404)
+    return options.agents?.identity() ? c.redirect('/settings/me', 302) : c.html(renderAppHtml('sky · Agents'))
+  })
   app.get('/places', (c) => c.html(renderAppHtml('sky · Places')))
   app.get('/recurring', (c) => c.html(renderAppHtml('sky · Recurring')))
   app.get('/places/*', (c) =>
