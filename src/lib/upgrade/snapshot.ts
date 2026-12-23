@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { chmod, copyFile, link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, mkdir, open, rename, rm, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
-import { missing, readJson, shouldSyncWrites, writeJson } from '#lib/jobs/files.ts'
+import { missing, readJson, renameIfFree, shouldSyncWrites, writeJson } from '#lib/jobs/files.ts'
 import { skyLocalDir } from '#shared/config/roots.ts'
 import type { Range } from './discovery.ts'
 import { gitText } from './git.ts'
@@ -214,6 +214,10 @@ export async function changeFile(install: Installation, record: Snapshot, i: num
     throw new Error(`${edit.from} changed. Preserve the edit before continuing.`)
   const held = forward ? original : retired
   const temp = path.join(path.dirname(held), randomUUID() + '.tmp')
+  // In a folder shared with a VM, SmolVM makes a file read-only when one of its two names is deleted. So there it only
+  // ever has one. Sky is paused during a migration, so the rename needs no lock.
+  // See lib/agents/docs/2026-12-22-shared-folder-hard-links.md.
+  const publish = record.holdingInode === undefined ? link : renameIfFree
   // Prepare and verify on the destination volume before taking possession of
   // the original. A full or read-only mount leaves the live file in place.
   await saveCopy(path.join(dir, `${forward ? 'after' : 'before'}-${i}`), temp, forward ? edit.after : edit.before)
@@ -229,14 +233,14 @@ export async function changeFile(install: Installation, record: Snapshot, i: num
       await rename(current, held)
       if ((await hashFile(held)) !== (forward ? edit.before : edit.after)) {
         // An editor won the last race. Return its bytes without replacing a new destination.
-        await link(held, current)
+        await publish(held, current)
         throw new Error(`${edit.from} was edited during migration. Its contents were preserved.`)
       }
     }
     // Exclusive publication. A sync tool creating the destination wins and we stop.
-    await link(temp, file)
+    await publish(temp, file)
   } finally {
-    await unlink(temp)
+    await rm(temp, { force: true })
   }
 }
 
