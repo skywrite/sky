@@ -5,9 +5,69 @@ import { writeJson } from '#lib/jobs/files.ts'
 import { isolatedWorkerEnv } from '#lib/jobs/mod.ts'
 import { stateDir, vmName } from '../runtime.ts'
 import type { Binding } from '../software/connection.ts'
-import { directory, localOf, logEvent, now, recent } from './state.ts'
+import { endpoint } from './network.ts'
+import type { Activity, ActivityFacts } from './protocol.ts'
+import { directory, history, localOf, logEvent, now } from './state.ts'
 
 export const beatFile = (local: string) => join(directory(local), 'monitor.json')
+const matchWindow = 15000
+// Reading a partial window could turn multiple candidates into a seemingly
+// unique match. Omit the inference when telemetry is too busy or incomplete.
+export async function recentDecisions(local: string, at: number) {
+  const decisions: Activity[] = []
+  let scanned = 0
+  for await (const e of history(local)) {
+    if (at - e.at >= matchWindow) break
+    if (++scanned > 4096) return []
+    if (e.source !== 'network' || e.at > at) continue
+    if (e.status === 'warning' || (e.status === 'allowed' && !e.endpoint)) return []
+    if (e.status === 'allowed') decisions.push(e)
+  }
+  return decisions
+}
+const samplePattern =
+  /^\+(\d{1,10}) (\d{1,10}) (\d{1,10}) (\d{1,20}) ([a-zA-Z0-9_?. +-]{0,40})(?: \| (tcp|udp)6? ([0-9a-f:.]+):(\d{1,5}))?$/
+export function processSample(row: string, network: Activity[], at: number) {
+  const sample = samplePattern.exec(row)
+  if (!sample) return
+  const [, pid, parent, uid, start, name, transport, ip, port] = sample
+  const remote = transport ? endpoint(ip, Number(port), transport === 'udp' ? 'udp' : 'tcp') : undefined
+  if (transport && !remote) return
+  // Only a possible association. Neither the name nor the guest's socket
+  // table proves which process initiated a host connection.
+  const matches =
+    remote?.transport === 'tcp'
+      ? network.filter(
+          (x) =>
+            x.source === 'network' &&
+            x.status === 'allowed' &&
+            x.endpoint?.transport === 'tcp' &&
+            x.endpoint.ip === remote.ip &&
+            x.endpoint.port === remote.port &&
+            x.at <= at &&
+            at - x.at < matchWindow,
+        )
+      : []
+  const facts: ActivityFacts = {
+    operation: remote ? 'socket' : 'process',
+    evidence: 'reported',
+    process: { pid: Number(pid), parent: Number(parent), uid: Number(uid), start, name },
+    endpoint: remote,
+    match: matches.length === 1 ? matches[0].id : undefined,
+  }
+  return {
+    detail:
+      name +
+      (remote ? ' | ' + transport + ' ' + ip + ':' + port : '') +
+      ' · PID ' +
+      pid +
+      ' · parent ' +
+      parent +
+      ' · UID ' +
+      uid,
+    facts,
+  }
+}
 export async function monitor(binding: Binding, done: () => void) {
   const local = localOf(binding)
   const script = await readFile(new URL('./monitor.pl', import.meta.url), 'utf8')
@@ -69,10 +129,7 @@ export async function monitor(binding: Binding, done: () => void) {
       const line = buffer.slice(0, end)
       buffer = buffer.slice(end + 1)
       end = buffer.indexOf('\n')
-      if (
-        /^\+\d+ \d+ \d+ \d+ [a-zA-Z0-9_?. +|-]{0,40}(?: (?:tcp|udp)6? [0-9a-f:.]+)?$/.test(line) &&
-        rows.length < 256
-      ) {
+      if (samplePattern.test(line) && rows.length < 256) {
         rows.push(line)
         continue
       }
@@ -83,21 +140,12 @@ export async function monitor(binding: Binding, done: () => void) {
         await writeJson(beatFile(local), { at: last, sequence, registration: binding.registration })
       if (Number(beat[2]))
         await logEvent(local, 'linux', 'warning', 'Process sample truncated. Some events may be missing.')
-      const network = rows.some((x) => x.includes(' | ')) ? await recent(local, 100) : []
+      const network = rows.some((x) => x.includes(' | ')) ? await recentDecisions(local, last) : []
       for (const row of rows) {
         if (stopped) return
-        const [, pid, parent, uid, , name] = row.match(/^\+(\d+) (\d+) (\d+) (\d+) (.*)$/)!
-        const remote = name.split(' | ')[1]?.split(' ')[1]
-        const match =
-          remote &&
-          network.find((x) => x.source === 'network' && x.detail.split(' ')[0] === remote && last - x.at < 15000)
-        await logEvent(
-          local,
-          'linux',
-          'observed',
-          name + ' · PID ' + pid + ' · parent ' + parent + ' · UID ' + uid + (match ? ' · recent host flow' : ''),
-          match ? match.id : undefined,
-        )
+        const sample = processSample(row, network, last)
+        if (!sample) return fault()
+        await logEvent(local, 'linux', 'observed', sample.detail, sample.facts.match, sample.facts)
       }
       rows = []
     }

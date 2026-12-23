@@ -7,6 +7,8 @@ import { serve } from '@hono/node-server'
 import { MockLanguageModelV4 } from 'ai/test'
 import { AgentChat, AssignmentReport } from '#lib/agents/assignments.ts'
 import { scanInitiative } from '#lib/agents/autonomy.ts'
+import type { ActivityPage } from '#lib/agents/broker/activity.ts'
+import { createBrokerManager } from '#lib/agents/broker/manager.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import * as assets from '#lib/agents/image.ts'
 import { pressRelations, waitForGoAhead, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
@@ -56,7 +58,7 @@ const handoff = () => ({
   due: '2026-01-20',
 })
 
-async function fixture() {
+async function fixture(activity = false) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-assignment-'))
   const timeDir = path.join(root, 'time')
   const profile = path.join(root, 'me/about.md')
@@ -146,6 +148,22 @@ async function fixture() {
       return agent.port
     },
   }
+  if (activity) {
+    host.withAgent = async (_, run) => run(agent)
+    const manager = createBrokerManager(
+      host,
+      {
+        DIR_SKY_LOCAL: path.join(root, 'owner'),
+        agentRoots: () => ({
+          DIR_SKY_LOCAL: path.join(root, 'owner', 'agents', 'atlas'),
+          DIR_BASE: root,
+          DIR_USER_DATA: path.join(root, 'data'),
+        }),
+      },
+      () => () => {},
+    )
+    host.broker = { ...manager, prepare: () => undefined }
+  }
   const owner = createTestHttpApp([path.join(root, 'owner/time')], { agents: host })
   const send = (input: unknown, origin = 'http://localhost', route = endpoint) =>
     owner.request('http://localhost' + route, {
@@ -187,6 +205,34 @@ async function fixture() {
     agent,
   }
 }
+
+test('Owner Activity joins a verified assignment response without storing the brief', async () => {
+  const { owner, guest, send, close } = await fixture(true)
+  const url = 'http://localhost/agents/_api/atlas/activity'
+  try {
+    const input = handoff()
+    const response = AssignmentReport.parse(await (await send(input)).json())
+    const page = (await (await owner.request(url + '?turn=' + input.requestId + '&period=all')).json()) as ActivityPage
+    const [reply, started] = page.events
+    assert({
+      given: 'a handoff through the real owner and guest HTTP bridge',
+      should: 'record the owner request and reported assignment ID and keep this metadata owner-only',
+      actual: [
+        page.events.length,
+        reply.trace === started.id,
+        started.actor,
+        reply.evidence,
+        reply.workId,
+        JSON.stringify(page).includes(brief),
+        (await guest.request(url)).status,
+        (await owner.request(url + '?event=invalid')).status,
+      ],
+      expected: [2, true, 'owner', 'reported', response.selected?.id, false, 403, 400],
+    })
+  } finally {
+    await close()
+  }
+})
 
 test('an owner can hand off a brief once, answer a question, and approve exactly one private draft', async () => {
   const { owner, guest, store, send, get, close, calls, timeDir, profile } = await fixture()

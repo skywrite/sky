@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { readJson, withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import { AgentError } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
-import { preferences, type Account, type Activity, type Grant, type Preferences, type Review } from './protocol.ts'
+import {
+  preferences,
+  type Account,
+  type Activity,
+  type ActivityFacts,
+  type Grant,
+  type Preferences,
+  type Review,
+} from './protocol.ts'
 
 export const now = epochMillisecondsNow
 export const directory = (local: string) => join(local, 'broker')
@@ -56,6 +64,15 @@ export function visible(accounts: Account[], b: Binding) {
   return accounts.filter((a) => a.home === 'owner' || a.home === b.registration)
 }
 
+export function accountFacts(account: Account): ActivityFacts['account'] {
+  return {
+    id: account.id,
+    provider: account.provider,
+    label: account.label.replace(/[\p{C}]/gu, ' ').slice(0, 200),
+    owner: account.home === 'owner' ? 'owner' : 'agent',
+  }
+}
+
 // Append a single bounded record under a short cross-process lock. Never truncate
 // evidence when the reader pages through recent activity or Sky restarts.
 export async function logEvent(
@@ -64,12 +81,21 @@ export async function logEvent(
   status: Activity['status'],
   detail: string,
   ref?: string,
+  facts: ActivityFacts = {},
 ) {
   const root = directory(local)
   return withProcessLockAt(join(root, 'activity.lock'), async () => {
     const at = now()
+    const id = randomUUID()
     const item: Activity = {
-      id: randomUUID(),
+      ...facts,
+      version: 2,
+      agent: basename(local),
+      trace: facts.trace ?? id,
+      actor: facts.actor ?? 'system',
+      operation: facts.operation ?? source,
+      evidence: facts.evidence ?? (status === 'failed' ? 'unconfirmed' : 'observed'),
+      id,
       at,
       source,
       status,
@@ -94,8 +120,9 @@ export async function logEvent(
   })
 }
 
-// Walk backwards in blocks, keeping memory bounded even during a burst of traffic.
-export async function recent(local: string, limit = 80, before?: string) {
+// A generator keeps history searches bounded in memory and closes the file
+// immediately when the caller has its page. Day files use UTC even for local views.
+export async function* history(local: string, since = 0): AsyncGenerator<Activity> {
   const dir = join(directory(local), 'activity')
   const files = (
     await readdir(dir).catch((e: NodeJS.ErrnoException) => {
@@ -103,10 +130,8 @@ export async function recent(local: string, limit = 80, before?: string) {
       throw e
     })
   )
-    .filter((f) => /^\d+\.jsonl$/.test(f))
+    .filter((f) => /^\d+\.jsonl$/.test(f) && parseInt(f) >= Math.floor(since / 86_400_000))
     .sort((a, b) => parseInt(b) - parseInt(a))
-  const result: Activity[] = []
-  let collecting = !before
   for (const name of files) {
     const file = await open(join(dir, name), 'r')
     try {
@@ -128,14 +153,23 @@ export async function recent(local: string, limit = 80, before?: string) {
           } catch {
             continue
           }
-          if (collecting) result.push(event)
-          if (event.id === before) collecting = true
-          if (result.length === limit) return result
+          if (event && typeof event.detail === 'string' && typeof event.id === 'string' && event.at >= since)
+            yield event
         }
       }
     } finally {
       await file.close()
     }
+  }
+}
+
+export async function recent(local: string, limit = 80, before?: string) {
+  const result: Activity[] = []
+  let collecting = !before
+  for await (const event of history(local)) {
+    if (collecting) result.push(event)
+    if (event.id === before) collecting = true
+    if (result.length === limit) break
   }
   return result
 }

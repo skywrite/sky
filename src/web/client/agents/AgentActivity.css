@@ -1,0 +1,499 @@
+.sky-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(254px, 30%);
+  gap: clamp(30px, 4vw, 64px);
+  margin: 28px 0 40px;
+  overflow-wrap: anywhere;
+  color: var(--sky-text);
+}
+.sky-activity :where(button:not(.mantine-Button-root, .mantine-ActionIcon-root)),
+.sky-activity-popup :where(.sky-activity-destination, .sky-activity-relations button, .sky-activity-totals button) {
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+.sky-activity button:focus-visible,
+.sky-activity-popup button:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+}
+.sky-activity button svg,
+.sky-activity-popup button svg {
+  flex: none;
+}
+.sky-activity-timeline {
+  min-width: 0;
+  scroll-margin-top: 18px;
+}
+.sky-activity-timeline > p,
+.sky-activity-overview p,
+.sky-activity-empty p {
+  font-size: 16px;
+  color: var(--sky-text-2);
+  margin-block: 10px;
+}
+.sky-activity-toolbar,
+.sky-activity-tools,
+.sky-activity-toolbar button,
+.sky-activity-shortcuts button,
+.sky-activity-context,
+.sky-activity-context button,
+.sky-activity-overview .sky-activity-heading,
+.sky-activity .sky-activity-concerns,
+.sky-activity-overview .sky-activity-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sky-activity .sky-activity-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  min-height: 38px;
+}
+.sky-activity-toolbar button.sky-activity-period {
+  font-size: 25px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  padding: 4px 0;
+}
+.sky-activity-period svg,
+.sky-activity-heading svg {
+  color: var(--sky-text-2);
+}
+.sky-activity-tools {
+  gap: 6px;
+  margin-left: auto;
+}
+.sky-activity-tools button.sky-activity-filter {
+  color: var(--sky-text-2);
+  font-size: 16px;
+  padding: 6px 9px;
+  border-radius: var(--sky-action-radius);
+}
+.sky-activity-tools button.sky-activity-filter:hover,
+.sky-activity-shortcuts > button:not(.sky-activity-concerns):hover {
+  background: var(--sky-side);
+}
+.sky-activity-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-inline-start: 8px;
+}
+.sky-activity-shortcuts button.sky-activity-shortcut {
+  display: none;
+}
+.sky-activity button.sky-activity-concerns {
+  color: var(--sky-amber);
+  padding: 5px 11px 5px 8px;
+  background: color-mix(in srgb, currentColor 8%, var(--sky-bg));
+  border-radius: var(--sky-action-radius);
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.sky-activity button.sky-activity-concerns:hover {
+  background: color-mix(in srgb, currentColor 13%, var(--sky-bg));
+}
+.sky-activity-context {
+  font-size: 17px;
+  color: var(--sky-accent);
+  justify-content: space-between;
+  margin: 10px 0;
+}
+.sky-activity-feed {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 14px;
+}
+.sky-activity-feed h3 {
+  padding: 10px 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.sky-activity-feed button.sky-activity-entry {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: start;
+  position: relative;
+  padding: 17px 0;
+  border-radius: 8px;
+  line-height: 1.4;
+}
+.sky-activity-feed .sky-activity-entry:hover {
+  background: var(--sky-side);
+  box-shadow: 0 0 0 8px var(--sky-side);
+}
+.sky-activity-entry[data-last='false']::before {
+  content: '';
+  position: absolute;
+  background: var(--sky-border-soft);
+  width: 1.5px;
+  top: 62px;
+  bottom: -11px;
+  left: 18.5px;
+}
+.sky-activity-glyph {
+  display: grid;
+  place-items: center;
+  color: var(--sky-text-2);
+  background: var(--sky-s2);
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+}
+.sky-activity-entry:not([data-tone='quiet']) .sky-activity-glyph {
+  background: color-mix(in srgb, currentColor 10%, var(--sky-bg));
+}
+.sky-activity-entry[data-tone='blue'] .sky-activity-glyph {
+  color: var(--sky-accent);
+}
+.sky-activity-entry[data-tone='warning'] .sky-activity-glyph,
+.sky-activity-blocked {
+  color: var(--sky-amber);
+}
+.sky-activity-entry[data-tone='positive'] .sky-activity-glyph {
+  color: var(--sky-green);
+}
+.sky-activity-entry[data-tone='violet'] .sky-activity-glyph {
+  color: var(--sky-workstream-violet-ink);
+}
+.sky-activity-copy {
+  display: grid;
+  gap: 3px;
+}
+.sky-activity-copy strong {
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.014em;
+}
+.sky-activity-copy > span {
+  color: var(--sky-text-2);
+  font-size: 16px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sky-activity-entry time {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sky-text-2);
+  margin-top: 3px;
+}
+.sky-activity-background {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 20px;
+  margin-block: 18px;
+}
+.sky-activity-background h3 {
+  color: var(--sky-text);
+  font-size: 17px;
+  font-weight: 550;
+  padding-bottom: 8px;
+}
+.sky-activity-background button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  color: var(--sky-text-2);
+  padding-block: 9px;
+}
+.sky-activity-background button svg:last-child {
+  margin-left: auto;
+}
+.sky-activity-background button:hover {
+  color: var(--sky-accent);
+}
+.sky-activity-overview {
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-width: 0;
+}
+.sky-activity-overview > div + div {
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 21px;
+}
+.sky-activity-overview button.sky-activity-heading,
+.sky-activity-overview h3 {
+  width: 100%;
+  justify-content: space-between;
+  color: var(--sky-text);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.sky-activity-overview p {
+  margin: 5px 0 8px;
+}
+.sky-activity-overview button.sky-activity-preview {
+  width: 100%;
+  padding: 9px 0;
+  gap: 10px;
+  line-height: 1.3;
+  font-size: 15px;
+}
+.sky-activity-preview svg {
+  color: var(--sky-text-2);
+}
+.sky-activity-preview > span:first-of-type {
+  min-width: 0;
+  flex: 1;
+}
+.sky-activity-preview strong,
+.sky-activity-destination strong {
+  font-size: 16px;
+  font-weight: 550;
+}
+.sky-activity-preview small,
+.sky-activity-destination small {
+  font-size: 15px;
+  color: var(--sky-text-2);
+  display: block;
+  margin-top: 3px;
+}
+.sky-activity-preview small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sky-activity-preview em,
+.sky-activity-destination em {
+  font-size: 15px;
+  color: var(--sky-accent);
+  font-style: normal;
+}
+.sky-activity-overview button.sky-activity-link {
+  font-size: 16px;
+  color: var(--sky-accent);
+  margin-top: 6px;
+}
+.sky-activity-status {
+  display: grid;
+  gap: 13px;
+  margin: 16px 0 0;
+}
+.sky-activity-status div,
+.sky-activity-overview button.sky-activity-stat {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.sky-activity-status dd {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  color: var(--sky-text-2);
+  gap: 7px;
+  font-size: 15px;
+}
+.sky-activity-status dd::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mantine-color-teal-6);
+}
+.sky-activity-status dd:is([data-state='Off'], [data-state='Offline'])::before {
+  background: var(--sky-dim);
+}
+.sky-activity-status dd:is([data-state='Paused'], [data-state='Waiting'])::before {
+  background: var(--sky-amber);
+}
+.sky-activity-overview button.sky-activity-stat {
+  margin-top: 12px;
+}
+.sky-activity-stat strong {
+  font-weight: 500;
+}
+.sky-activity .sky-activity-entry:hover strong,
+.sky-activity-toolbar button.sky-activity-period:hover,
+.sky-activity-overview button.sky-activity-heading:hover,
+.sky-activity-preview:hover strong,
+.sky-activity-overview button.sky-activity-stat:hover,
+.sky-activity-popup button.sky-activity-destination:hover > span:first-child strong,
+.sky-activity-popup .sky-activity-relations button:hover,
+.sky-activity-popup .sky-activity-totals button:hover strong {
+  color: var(--sky-accent);
+}
+.sky-activity-empty {
+  margin: 40px 0;
+  text-align: center;
+  padding: 24px 16px;
+  color: var(--sky-text-2);
+}
+.sky-activity-empty h3 {
+  margin-top: 10px;
+  color: var(--sky-text);
+  font-size: 19px;
+}
+.sky-activity-popup {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 17px;
+}
+.sky-activity-popup p,
+.sky-activity-popup .sky-activity-status {
+  margin: 0;
+}
+.sky-activity-stamp,
+.sky-activity-popup details p {
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+.sky-activity-fields {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 9px 24px;
+  font-size: 16px;
+}
+.sky-activity-fields dt {
+  color: var(--sky-text-2);
+}
+.sky-activity-fields dd {
+  margin: 0;
+  user-select: text;
+}
+.sky-activity-popup .sky-activity-relations button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--sky-border-soft);
+  padding: 11px 0;
+  gap: 10px;
+}
+.sky-activity-popup details {
+  font-size: 16px;
+  color: var(--sky-text-2);
+}
+.sky-activity-popup details p,
+.sky-activity-popup details dl {
+  margin-top: 12px;
+}
+.sky-activity-popup summary {
+  cursor: pointer;
+}
+.sky-activity-popup .sky-activity-destination {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  gap: 14px;
+  align-items: center;
+  padding: 15px 0;
+  border-top: 1px solid var(--sky-border-soft);
+  line-height: 1.4;
+}
+.sky-activity-destination > span + span {
+  text-align: right;
+}
+.sky-activity-destination em {
+  margin-inline-start: 8px;
+}
+.sky-activity-totals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.sky-activity-popup .sky-activity-totals button {
+  font-size: 15px;
+  color: var(--sky-text-2);
+  line-height: 1.3;
+}
+.sky-activity-totals strong {
+  display: block;
+  font-size: 23px;
+  font-weight: 550;
+  color: var(--sky-text);
+  margin-bottom: 5px;
+}
+@media (max-width: 1110px) and (min-width: 901px), (max-width: 760px) {
+  .sky-activity {
+    display: block;
+    margin-top: 18px;
+  }
+  .sky-activity-overview {
+    display: none;
+  }
+  .sky-activity-shortcuts {
+    order: 1;
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin: 6px 0 0;
+  }
+  .sky-activity-shortcuts button.sky-activity-shortcut {
+    display: flex;
+    font-size: 15px;
+    color: var(--sky-text-2);
+    padding-block: 6px;
+    gap: 6px;
+  }
+  .sky-activity-shortcuts .sky-activity-concerns {
+    margin-left: auto;
+  }
+  .sky-activity-shortcut[data-partial='true'] svg {
+    color: var(--sky-amber);
+  }
+  .sky-activity .sky-activity-toolbar {
+    margin-bottom: 8px;
+  }
+  .sky-activity-toolbar button.sky-activity-period {
+    font-size: 22px;
+  }
+  .sky-activity-toolbar button.sky-activity-filter {
+    font-size: 15px;
+  }
+  .sky-activity-feed button.sky-activity-entry {
+    gap: 11px;
+    padding-block: 15px;
+  }
+  .sky-activity-copy strong {
+    font-size: 17px;
+  }
+  .sky-activity-copy > span {
+    font-size: 15px;
+  }
+  .sky-activity-entry time {
+    font-size: 14px;
+  }
+}
+@media (max-width: 400px) {
+  .sky-activity-shortcuts {
+    column-gap: 10px;
+  }
+  .sky-activity-fields {
+    gap: 8px 13px;
+  }
+  .sky-activity-tools {
+    gap: 0;
+  }
+  .sky-activity-toolbar button.sky-activity-filter {
+    padding-inline: 5px;
+  }
+  .sky-activity-popup button.sky-activity-destination {
+    gap: 8px;
+  }
+}

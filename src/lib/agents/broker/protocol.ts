@@ -92,14 +92,46 @@ export const ownerCommand = z.discriminatedUnion('action', [
 export type OwnerCommand = z.infer<typeof ownerCommand>
 export type Account = { id: string; provider: Provider; identity: string; label: string; home: string }
 export type Grant = Permissions & { account: string; id: string }
-export type Review = { id: string; at: number; request: External; version: string; sender: string }
-export type Activity = {
+export type Review = { id: string; at: number; request: External; version: string; sender: string; turn?: string }
+// The Mac allocates traces. A guest may report a chat turn for cross-reference
+// only. It cannot select a trace, grant, actor, outcome, or approval.
+export const turnRequest = z.strictObject({ turn: z.uuid(), request: action })
+export type ActivityFacts = {
+  trace?: string
+  actor?: 'owner' | 'agent' | 'system'
+  evidence?: 'confirmed' | 'observed' | 'reported' | 'inferred' | 'unconfirmed'
+  operation?: string
+  policyVersion?: number
+  permission?: string
+  access?: Permissions
+  controls?: Pick<Preferences, 'network' | 'monitor' | 'paused' | 'auditor' | 'publish' | 'signup' | 'requestsPerHour'>
+  previousGrant?: string
+  account?: { id: string; provider: Provider; label: string; owner: 'owner' | 'agent' }
+  grant?: string
+  target?: string
+  approval?: string
+  receipt?: string
+  turn?: string
+  workId?: string
+  resultCount?: number
+  endpoint?: { ip: string; port: number; transport: 'tcp' | 'udp'; host?: string }
+  process?: { pid: number; parent: number; uid: number; name: string; start: string }
+  match?: string
+  citations?: string[]
+  packages?: string[]
+}
+export type Activity = ActivityFacts & {
+  version?: 2
+  agent?: string
   id: string
   at: number
-  source: 'policy' | 'message' | 'browser' | 'network' | 'linux' | 'audit' | 'software'
+  source: 'policy' | 'message' | 'browser' | 'network' | 'linux' | 'audit' | 'software' | 'work'
   status: 'allowed' | 'denied' | 'review' | 'started' | 'complete' | 'failed' | 'warning' | 'observed'
   detail: string
   ref?: string
+}
+export type Coverage = Pick<Report, 'connected' | 'network' | 'heartbeat' | 'audited'> & {
+  settings: Pick<Preferences, 'monitor' | 'paused' | 'auditor' | 'network'>
 }
 export type Message = { id: string; from: string; text: string; subject?: string; thread?: string }
 export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions & { personal: boolean }

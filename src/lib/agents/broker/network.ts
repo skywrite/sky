@@ -1,8 +1,35 @@
 import { timingSafeEqual } from 'node:crypto'
 import { createServer, isIP } from 'node:net'
-import type { Preferences } from './protocol.ts'
+import type { ActivityFacts, Preferences } from './protocol.ts'
 
 export type Flow = { machine: string; ip: string; port: number; host?: string }
+export function endpoint(ip: string, port: number, transport: 'tcp' | 'udp', host?: string) {
+  const family = isIP(ip)
+  if (!family || !Number.isInteger(port) || port < 1 || port > 65535) return
+  return {
+    ip: family === 6 ? new URL('http://[' + ip + ']/').hostname.slice(1, -1) : ip,
+    port,
+    transport,
+    host: host?.toLowerCase(),
+  }
+}
+export function decision(settings: Preferences, flow: Flow, version: number) {
+  const allowed = permits(settings, flow)
+  const facts: ActivityFacts = {
+    operation: 'tcp',
+    evidence: 'confirmed',
+    policyVersion: version,
+    permission: settings.paused
+      ? 'paused'
+      : settings.network === 'restrict'
+        ? allowed
+          ? 'allowlist match'
+          : 'outside allowlist'
+        : settings.network,
+    endpoint: endpoint(flow.ip, flow.port, 'tcp', flow.host),
+  }
+  return { allowed, facts }
+}
 export function destination(value: string) {
   const [ip, port, ...rest] = value.split(':')
   return (

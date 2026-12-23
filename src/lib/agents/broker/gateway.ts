@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
-import { decider, permits } from './network.ts'
+import { decider, decision } from './network.ts'
 import { directory, logEvent, now, policy } from './state.ts'
 
 // Detached from service reloads. Only the lifecycle worker can supply this
@@ -33,16 +33,20 @@ input.once('line', async (line) => {
           'network',
           'warning',
           'Connection limit reached. Further requests this second were denied.',
+          undefined,
+          { operation: 'connection limit' },
         )
       return false
     }
-    const { settings } = await policy(local, registration, true)
-    const allowed = permits(settings, flow)
+    const { settings, version } = await policy(local, registration, true)
+    const { allowed, facts } = decision(settings, flow, version)
     await logEvent(
       local,
       'network',
       allowed ? 'allowed' : 'denied',
       flow.ip + ':' + flow.port + (flow.host ? ' · reported ' + flow.host : ''),
+      undefined,
+      facts,
     )
     return allowed
   })

@@ -304,6 +304,15 @@ Publishing and signup require distinct, explicitly listed same-origin POST endpo
 These controls cannot establish the meaning of a website action. A GET can have side effects.
 
 **Activity** reads append-only metadata from the Mac runtime, outside both guest mounts.
+Highlights groups routine network and Linux samples by type and collapses earlier steps of completed actions.
+Use **All events**, search or a detail view to inspect individual records, including older text records.
+The overview uses the agent's time zone and up to 50,000 recent records.
+Network rows group by transport, IP and port. Each Mac allow or deny is a decision on a new TCP connection.
+Linux socket samples count separately and can include UDP.
+Sky suggests a match only for a single recent Mac allow decision within 15 seconds on the same TCP endpoint.
+The process name, reported hostname and time proximity cannot prove who contacted a site or why.
+Older entries without structured addresses remain searchable and contribute no inferred addresses.
+
 The optional hourly auditor sends a bounded sample of recent events to the owner's Reasoning model.
 It receives no tools or approval authority. Findings are advisory and include references to observed events.
 Activity omits message bodies, credentials and packet contents. Account labels, recipients, site names and process

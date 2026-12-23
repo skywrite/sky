@@ -1,16 +1,9 @@
 import { Button, Group, Modal, PasswordInput, Select, Switch, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import type {
-  Account,
-  Activity,
-  Grant,
-  OwnerCommand,
-  Preferences,
-  Provider,
-  Report,
-} from '#lib/agents/broker/protocol.ts'
+import type { Account, Grant, OwnerCommand, Preferences, Provider, Report } from '#lib/agents/broker/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
-import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
+import { AgentActivity } from './AgentActivity.tsx'
+import { Monitoring } from './Monitoring.tsx'
 import { request } from './request.ts'
 import { agentHref } from './routes.ts'
 import './BrokerPanel.css'
@@ -235,7 +228,7 @@ function Settings({ report, send, busy }: Controls & { report: Report }) {
   return (
     <div className="sky-broker-controls">
       <details>
-        <summary>Network and process monitoring</summary>
+        <summary>Network and Process Monitoring</summary>
         <div className="sky-broker-fields">
           <Select
             label="New outbound TCP connections"
@@ -267,7 +260,7 @@ function Settings({ report, send, busy }: Controls & { report: Report }) {
         </div>
       </details>
       <details>
-        <summary>Browser and sign-ins</summary>
+        <summary>Browser and Sign-ins</summary>
         <div className="sky-broker-fields">
           <TextInput
             label="Allowed HTTPS sites"
@@ -314,7 +307,7 @@ function Settings({ report, send, busy }: Controls & { report: Report }) {
         </div>
       </details>
       <details>
-        <summary>Broker limits and AI review</summary>
+        <summary>Broker Limits and AI Review</summary>
         <div className="sky-broker-fields">
           <TextInput
             label="Messaging and browser requests per hour"
@@ -343,82 +336,16 @@ function Settings({ report, send, busy }: Controls & { report: Report }) {
     </div>
   )
 }
-function History({ report, send, busy, older }: Controls & { report: Report; older: (id?: string) => void }) {
-  const [query, search] = useState('')
-  const [source, filter] = useState<string>('all')
-  const rows = report.activity.filter(
-    (e) =>
-      (source === 'all' || e.source === source) &&
-      (e.detail + ' ' + e.status + ' ' + e.id + ' ' + (e.ref ?? '')).toLowerCase().includes(query.trim().toLowerCase()),
-  )
-  function event(item: Activity) {
-    return (
-      <li key={item.id}>
-        <small>
-          {format(item.at)} · {item.source} · <strong data-status={item.status}>{item.status}</strong>
-        </small>
-        <div>{item.detail}</div>
-        {item.ref && <small>Reference · {item.ref}</small>}
-      </li>
-    )
-  }
-  return (
-    <>
-      <Group justify="space-between">
-        <h2>Activity</h2>
-        {report.settings.auditor && (
-          <Button disabled={busy} onClick={() => send({ action: 'audit' })}>
-            Review now
-          </Button>
-        )}
-      </Group>
-      <p>
-        {report.audited
-          ? 'Last AI review · ' + format(report.audited)
-          : report.settings.auditor
-            ? 'Waiting for the first AI review.'
-            : 'You can enable hourly AI review in Profile.'}
-      </p>
-      {!!report.findings.length && (
-        <details open>
-          <summary>Needs attention</summary>
-          <ul>{report.findings.map(event)}</ul>
-        </details>
-      )}
-      <Group>
-        <TextInput
-          placeholder="Search this page"
-          aria-label="Search activity"
-          value={query}
-          onChange={(e) => search(e.currentTarget.value)}
-        />
-        <Select
-          value={source}
-          aria-label="Activity source"
-          data={['all', 'message', 'network', 'linux', 'browser', 'software', 'policy', 'audit']}
-          onChange={(v) => filter(v ?? 'all')}
-        />
-      </Group>
-      {rows.length ? (
-        <ul>{rows.map(event)}</ul>
-      ) : (
-        <p>
-          {report.activity.length
-            ? 'No matching activity on this page.'
-            : 'Broker actions and network decisions will appear here.'}
-        </p>
-      )}
-      <Group>
-        {report.before && <Button onClick={() => older(report.before)}>Earlier events</Button>}
-        <Button onClick={() => older()}>Most recent</Button>
-      </Group>
-    </>
+export function BrokerPanel(props: Props) {
+  return props.view === 'Activity' ? (
+    <AgentActivity agent={props.agent} navigate={props.navigate} />
+  ) : (
+    <BrokerAccess {...props} />
   )
 }
-export function BrokerPanel({ agent, view, navigate }: Props) {
+function BrokerAccess({ agent, view, navigate }: Props) {
   const path = '/' + agent.key + '/broker'
   const [report, set] = useState<Report>()
-  const [before, older] = useState<string>()
   const [busy, saving] = useState(false)
   const [error, fail] = useState('')
   const [problem, warn] = useState('')
@@ -430,7 +357,7 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
     let timer: number
     async function refresh() {
       try {
-        const data = await request<Report>(path + (before ? '?before=' + before : ''), { signal: controller.signal })
+        const data = await request<Report>(path, { signal: controller.signal })
         if (!controller.signal.aborted) {
           set(data)
           warn('')
@@ -445,7 +372,7 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [busy, path, before])
+  }, [busy, path])
   const send: Send = async (command) => {
     saving(true)
     fail('')
@@ -458,7 +385,6 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
         body: JSON.stringify({ ...command, registration: agent.registration }),
       })
       set(next)
-      older(undefined)
       signIn(next.signIn ?? '')
       notify(
         next.signIn
@@ -483,9 +409,7 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
   return (
     <section
       className="sky-agent-info sky-broker"
-      aria-label={
-        view === 'Activity' ? 'Broker activity' : view === 'Profile' ? 'Accounts and permissions' : 'Pending approvals'
-      }
+      aria-label={view === 'Profile' ? 'Accounts and Permissions' : 'Pending Approvals'}
     >
       {(error || problem) && <p role="alert">{error || problem}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -533,11 +457,10 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
             </Group>
           </article>
         ))}
-      {report && view === 'Activity' && <History report={report} send={send} busy={busy} older={older} />}
       {report && view === 'Profile' && (
         <>
           <Group justify="space-between">
-            <h2>Accounts and permissions</h2>
+            <h2>Accounts and Permissions</h2>
             <Button
               disabled={busy}
               onClick={() =>
@@ -575,17 +498,8 @@ export function BrokerPanel({ agent, view, navigate }: Props) {
             )
           })}
           <Connect agent={agent} send={send} busy={busy} />
-          <h3>Host controls</h3>
-          <p>
-            {report.network
-              ? 'New TCP connections are mediated by this Mac.'
-              : 'Start or restart this agent to apply network controls.'}
-            {report.settings.monitor &&
-              report.network &&
-              (report.heartbeat && epochMillisecondsNow() - report.heartbeat < 30000
-                ? ' Process samples received.'
-                : ' Waiting for a Linux heartbeat.')}
-          </p>
+          <h3>Host Controls</h3>
+          <Monitoring agent={agent} report={report} />
           <Settings key={report.version} report={report} send={send} busy={busy} />
         </>
       )}

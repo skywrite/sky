@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { AgentChat, AgentMessage, AssignmentCommand, AssignmentReport } from '#lib/agents/assignments.ts'
 import { initiativeStatus } from '#lib/agents/autonomy.ts'
+import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
@@ -124,6 +125,13 @@ export function createAgentRoutes(
   app.get('/accounts', ownerOnly, async (c) =>
     c.json((await host.broker?.accounts()) ?? [], 200, { 'Cache-Control': 'private, no-store' }),
   )
+  app.get('/:key/activity', ownerOnly, async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (!host.broker) return c.json({ message: 'Open Activity on the owner’s Mac to inspect this agent.' }, 503)
+    const parsed = activityQuery.safeParse(c.req.query())
+    if (!parsed.success) return c.json({ message: 'Check your Activity filters or clear them and try again.' }, 400)
+    return c.json(await host.broker.activity(c.req.param('key'), parsed.data, c.req.raw.signal))
+  })
   app.on(['GET', 'POST'], '/:key/broker', ownerOnly, async (c) => {
     c.header('Cache-Control', 'private, no-store')
     if (!host.broker)
@@ -144,7 +152,9 @@ export function createAgentRoutes(
     if (!parsed.success)
       return c.json({ message: 'Check the selected account, sites, destinations and request limits.' }, 400)
     try {
-      return c.json(await host.broker.profile(key, parsed.data))
+      const report = await host.broker.profile(key, parsed.data)
+      if (parsed.data.action === 'audit' && c.req.query('receipt') === '1') return c.json({ audited: report.audited })
+      return c.json(report)
     } catch (error) {
       if (error instanceof AgentError) throw error
       return c.json(

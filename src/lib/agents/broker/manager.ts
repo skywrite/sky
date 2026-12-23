@@ -7,6 +7,7 @@ import { AgentError, type AgentsHost } from '../host.ts'
 import { findSmolvm, runningMachine, type Roots } from '../runtime.ts'
 import { launchBroker, type Binding } from '../software/connection.ts'
 import { connectAccount, forget } from './accounts.ts'
+import { activityPage, type ActivityQuery, type ActivityPage } from './activity.ts'
 import { audit, auditState } from './auditor.ts'
 import { browser, webAddress } from './browser.ts'
 import { broker } from './dispatch.ts'
@@ -246,6 +247,32 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
     })
     void prepare(b.key)
   }
+  async function coverage(b: Binding) {
+    const local = localOf(b)
+    const beat = await readJson<{ at: number; registration: string }>(beatFile(local))
+    const live = active.get(b.key)
+    return {
+      connected: live?.binding.registration === b.registration && live.channel.ready(),
+      network: await mediated(local, b.registration),
+      audited: (await auditState(local))?.through,
+      heartbeat:
+        observers.get(b.key)?.registration === b.registration && beat?.registration === b.registration
+          ? beat.at
+          : undefined,
+    }
+  }
+  async function activity(key: string, query: ActivityQuery, signal?: AbortSignal): Promise<ActivityPage> {
+    const { registration, timezone } = await host.withAgent(key, async (record) => record)
+    const b = binding(key, registration)
+    const page = await activityPage(localOf(b), timezone, query, undefined, signal)
+    return host.withAgent(key, async (record) => {
+      if (record.registration !== registration) throw new AgentError(changed)
+      const {
+        settings: { monitor, paused, auditor, network },
+      } = await policy(localOf(b), registration)
+      return { ...page, registration, ...(await coverage(b)), settings: { monitor, paused, auditor, network } }
+    })
+  }
   async function profile(key: string, command?: OwnerCommand, before?: string): Promise<Report> {
     const b = await host.withAgent(key, async (r) => binding(key, r.registration))
     if (command && command.registration !== b.registration) throw new AgentError(changed)
@@ -256,9 +283,6 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
       if (record.registration !== b.registration) throw new AgentError(changed)
       const { version, settings, grants, pending } = await policy(local, b.registration)
       const accounts = visible(await registry(owner), b)
-      const beat = await readJson<{ at: number; registration: string }>(beatFile(local))
-      const live = active.get(key)
-      const connected = live?.binding.registration === b.registration && live.channel.ready()
       return {
         version,
         settings,
@@ -267,19 +291,48 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
           ({ request }) => request.op !== 'send' || accounts.some((a) => a.id === request.account),
         ),
         accounts,
-        connected,
+        ...(await coverage(b)),
         signIn,
         activity: activity.slice(0, 80),
         before: activity.length > 80 ? activity[79].id : undefined,
-        network: await mediated(local, b.registration),
-        audited: (await auditState(local))?.through,
-        heartbeat: observers.has(key) && beat?.registration === b.registration ? beat.at : undefined,
         findings: (await readJson<Activity[]>(join(directory(local), 'findings.json'))) ?? [],
       }
     })
   }
   return {
     profile,
+    activity,
+    async beginWork(key: string, operation: string, turn?: string, workId?: string) {
+      const local = config.agentRoots(key).DIR_SKY_LOCAL
+      const { registration, started } = await host.withAgent(key, async (record) => ({
+        registration: record.registration,
+        started: await logEvent(local, 'work', 'started', 'Owner request · ' + operation, undefined, {
+          actor: 'owner',
+          operation,
+          turn,
+          workId,
+        }),
+      }))
+      return async (reported: boolean, selected?: string) =>
+        host.withAgent(key, async (record) => {
+          if (record.registration !== registration) return
+          await logEvent(
+            local,
+            'work',
+            reported ? 'complete' : 'failed',
+            reported ? 'Agent responded · ' + operation : 'No confirmed response · ' + operation,
+            started.id,
+            {
+              actor: 'agent',
+              operation,
+              trace: started.id,
+              turn,
+              workId: selected ?? workId,
+              evidence: reported ? 'reported' : 'unconfirmed',
+            },
+          )
+        })
+    },
     prepare,
     disconnect,
     async detach(id: string) {

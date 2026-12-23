@@ -59,6 +59,7 @@ async function exchange<T extends AssignmentReport>(
   if (channel === 'chat') await host.inference?.prepareChat(key, !!input)
   const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/' + channel
   const options = { redirect: 'error', signal: AbortSignal.timeout(15000) } as const
+  let finish: ((reported: boolean, selected?: string) => Promise<void>) | undefined
   try {
     const get = (suffix: string) => fetch(url + suffix, options).then((response) => readReport(response, key, schema))
     if (!input) return await get(query)
@@ -69,6 +70,12 @@ async function exchange<T extends AssignmentReport>(
       throw new AgentError(
         'This agent needs a Sky update to read attachments. Update its notebook and retry. No document was sent.',
       )
+    finish = await host.broker?.beginWork(
+      key,
+      'action' in input ? input.action : 'chat',
+      'requestId' in input ? input.requestId : undefined,
+      'id' in input ? input.id : 'replyTo' in input ? input.replyTo?.id : undefined,
+    )
     const response = await fetch(url + (channel === 'chat' ? '?documents=1' : ''), {
       ...options,
       signal: channel === 'chat' ? AbortSignal.timeout(130_000) : options.signal,
@@ -76,11 +83,21 @@ async function exchange<T extends AssignmentReport>(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     })
-    return await readReport(response, key, schema)
+    const report = await readReport(response, key, schema)
+    const selected = workReference(report, input)
+    // A logging failure after dispatch must not invite a duplicate submission.
+    await finish?.(true, selected).catch(() => {})
+    return report
   } catch (error) {
+    await finish?.(false).catch(() => {})
     if (error instanceof AgentError) throw error
     throw new AgentError('The agent did not confirm the request. Refresh to check its progress before retrying.')
   }
+}
+
+function workReference(report: AssignmentReport | AgentChat, input: AssignmentCommand | AgentMessage) {
+  if ('action' in input) return report.selected?.id
+  return 'turns' in report ? report.turns.find((t) => t.requestId === input.requestId)?.workId : undefined
 }
 
 /** Fetch only a turn's PNG on the registered guest. Never let VM content choose an origin or file path. */
