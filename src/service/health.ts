@@ -1,4 +1,5 @@
 import { slackIssueMessage, type SlackIssue } from '#commands/all/slack/lib/connection.ts'
+import type { OperationalIssue } from '#lib/agents/maintenance/health.ts'
 import type { BeeperNotice } from '#lib/beeper/notice.ts'
 import type { Installation } from '#lib/upgrade/state.ts'
 import { notice, updateProblem, type UpdateEvent } from '#lib/upgrade/status.ts'
@@ -10,12 +11,15 @@ interface ServiceStatusHost {
   reload: () => ReloadStatus
   slackIssues: () => Promise<SlackIssue[]>
   beeperNotice: () => BeeperNotice | null
+  operationalIssues?: () => Promise<OperationalIssue[]>
 }
 
 type HealthIssue = { message: string; href: string } & (
   | { component: 'update'; phase?: UpdateEvent['phase']; target?: string; at?: number; gate?: UpdateEvent['gate'] }
   | { component: 'slack'; reason?: SlackIssue['reason'] }
   | { component: 'beeper'; title: string }
+  | OperationalIssue
+  | { component: 'agent-health' }
 )
 
 const headers = { 'Cache-Control': 'no-store' }
@@ -65,9 +69,10 @@ export function serviceStatusRoutes(host: ServiceStatusHost) {
 
   routes.set('/health', async (req) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed('GET, HEAD')
-    const [update, slack] = await Promise.allSettled([
+    const [update, slack, operations] = await Promise.allSettled([
       updateProblem(host.install),
       host.slackIssues().then((issues) => issues.map(slackProblem)),
+      host.operationalIssues?.() ?? [],
     ])
     const issues: HealthIssue[] = []
     if (update.status === 'rejected') {
@@ -83,6 +88,13 @@ export function serviceStatusRoutes(host: ServiceStatusHost) {
     }
     const beeper = host.beeperNotice()
     if (beeper) issues.push({ component: 'beeper', ...beeper, href: '/settings/connections/beeper' })
+    if (operations.status === 'fulfilled') issues.push(...operations.value)
+    else
+      issues.push({
+        component: 'agent-health',
+        message: 'Could not read guest health. Check local Sky storage.',
+        href: '/automations',
+      })
 
     const { pending, holding } = host.reload()
     const restart = pending && { since: pending.since, reasons: pending.reasons, holding }

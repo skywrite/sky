@@ -1,0 +1,242 @@
+import { join } from 'node:path'
+import { z } from 'zod'
+import type { PassSummary } from '#lib/automations/runDue.ts'
+import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import type { JobRecord } from '#lib/jobs/mod.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { readDay } from '#shared/nbfs/mod.ts'
+import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+
+// The service observes results. Heartbeat, the CLI and HTTP only read this file, even if the
+// notebook or automation ledger is unwritable. Never put raw errors or charter text in a brief.
+export const failureThreshold = 3
+const file = (local: string) => join(local, 'agent-health.json')
+const labels = {
+  'day-start': 'Starting the day',
+  'automation-worker': 'Running scheduled automations',
+  'automation-config': 'Reading automation settings or history',
+  heartbeat: 'Running Heartbeat',
+  projects: 'Running Projects',
+  automation: 'Running a scheduled automation',
+}
+export const operationalComponent = z.enum([
+  'day-start',
+  'automation-worker',
+  'automation-config',
+  'heartbeat',
+  'projects',
+  'automation',
+])
+export const operationalCode = z.enum([
+  'EBADF',
+  'EINVAL',
+  'EACCES',
+  'EIO',
+  'EPERM',
+  'EROFS',
+  'ENOSPC',
+  'ENOENT',
+  'EDQUOT',
+  'EMFILE',
+])
+const failure = z.object({
+  component: operationalComponent,
+  day: z
+    .string()
+    .regex(/^\d{4}-\d\d-\d\d$/)
+    .optional(),
+  source: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  command: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  code: operationalCode.optional(),
+  firstAt: z.number().int().nonnegative(),
+  at: z.number().int().nonnegative(),
+  attempts: z.number().int().positive(),
+})
+type Failure = z.infer<typeof failure>
+// Absence of an alert can mean a pause, rollover or lost state. Only a real successful attempt
+// can issue a receipt. Retain a bounded history for Projects to inspect on a later pass.
+const recovery = failure.extend({ recoveredAt: z.number().int().nonnegative() })
+const state = z.object({
+  failures: z.array(failure),
+  recoveries: z.array(recovery).default([]),
+  lastPass: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+})
+type State = z.infer<typeof state>
+const read = async (local: string) => state.parse((await readJson(file(local))) ?? { failures: [] })
+
+function errorCode(error: unknown) {
+  const parsed = operationalCode.safeParse((error as NodeJS.ErrnoException | undefined)?.code)
+  if (parsed.success) return parsed.data
+  // Some child commands return only a message. Extract a known errno, never the path or diagnostic.
+  if (error instanceof Error) return operationalCode.safeParse(error.message.match(/\bE[A-Z]+\b/)?.[0]).data
+}
+
+function incidentId({ component, source, day, firstAt, command }: Failure) {
+  return hash(JSON.stringify([component, source, day, firstAt, ...(command ? [command] : [])]))
+}
+
+function describe(item: Failure) {
+  const { source: _, command: _command, ...record } = item
+  const { component, day, firstAt, code, attempts } = record
+  const label = labels[component] + (day ? ' for ' + day : '')
+  const action = day ? 'Check the day page and its saved start time.' : 'Check run history in Automations.'
+  return {
+    ...record,
+    id: incidentId(item),
+    message: label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
+    href: day ? '/' + day : '/automations',
+  }
+}
+export type OperationalIssue = ReturnType<typeof describe>
+
+function activeIssues(saved: State, today: string) {
+  return saved.failures.filter((f) => f.attempts >= failureThreshold && (!f.day || f.day === today)).map(describe)
+}
+
+export async function operationalIssues(local: string, today = PlainDate.today().ymd) {
+  return activeIssues(await read(local), today)
+}
+
+/** One snapshot keeps an incident from appearing both active and resolved across a concurrent retry. */
+export async function operationalHistory(local: string, today = PlainDate.today().ymd) {
+  const saved = await read(local)
+  return {
+    active: activeIssues(saved, today),
+    resolved: saved.recoveries.map((item) => ({ ...describe(item), recoveredAt: item.recoveredAt })),
+  }
+}
+
+export type OperationStatus =
+  | { state: 'failing'; issue: OperationalIssue; hint?: string }
+  | { state: 'recovered'; evidence: string }
+  | { state: 'unknown'; reason: string }
+
+export async function operationStatus(
+  local: string,
+  timeDir: string,
+  today: string,
+  id: string,
+): Promise<OperationStatus> {
+  try {
+    const saved = await read(local)
+    const active = saved.failures.find((item) => incidentId(item) === id && item.attempts >= failureThreshold)
+    if (active && (!active.day || active.day === today))
+      return {
+        state: 'failing',
+        issue: describe(active),
+        hint: active.source && 'Match the affected automation by the SHA-256 of its name (no newline) ' + active.source,
+      }
+    const receipt = saved.recoveries.find((item) => incidentId(item) === id)
+    if (!receipt) return { state: 'unknown', reason: 'No successful retry was recorded for this incident.' }
+    if (receipt.day) {
+      const stamp = (await readDay(receipt.day, timeDir)).started
+      if (!stamp) return { state: 'unknown', reason: 'The day page no longer has a saved start time.' }
+      return {
+        state: 'recovered',
+        evidence: 'Day startup succeeded on ' + receipt.day + ' and Sky reread the saved start time.',
+      }
+    }
+    return { state: 'recovered', evidence: labels[receipt.component] + ' succeeded on a subsequent scheduled pass.' }
+  } catch {
+    return {
+      state: 'unknown',
+      reason: 'Sky could not verify the operation. Check guest storage and the original result.',
+    }
+  }
+}
+
+function observe(
+  saved: State,
+  item: Pick<Failure, 'component' | 'source' | 'day' | 'code' | 'command'>,
+  failed: boolean,
+  at: number,
+) {
+  const same = (f: Failure) =>
+    item.source ? f.source === item.source : f.component === item.component && f.day === item.day
+  const index = saved.failures.findIndex(
+    (f) => same(f) || (item.component === 'day-start' && f.component === 'day-start'),
+  )
+  const previous = saved.failures[index]
+  const matches =
+    previous && previous.component === item.component && previous.day === item.day && previous.command === item.command
+  if (!failed) {
+    if (matches && previous.attempts >= failureThreshold) {
+      saved.recoveries = [...saved.recoveries.filter((f) => !same(f)), { ...previous, recoveredAt: at }].slice(-64)
+    }
+    if (previous) saved.failures.splice(index, 1)
+    return
+  }
+  saved.recoveries = saved.recoveries.filter((f) => !same(f))
+  if (matches) {
+    previous.at = at
+    previous.attempts++
+    previous.code = item.code
+  } else {
+    const next = { ...item, at, firstAt: at, attempts: 1 }
+    if (previous) saved.failures[index] = next
+    else saved.failures.push(next)
+  }
+}
+
+export function operationalMonitor(local: string, now = epochMillisecondsNow) {
+  async function change(update: (saved: State) => void) {
+    // Recording a failure must never prevent the next retry, or turn a successful start into a failure.
+    try {
+      await withProcessLock(file(local) + '.lock', async () => {
+        const saved = await read(local)
+        const before = JSON.stringify(saved)
+        update(saved)
+        if (JSON.stringify(saved) !== before) await writeJson(file(local), saved)
+      })
+    } catch {
+      console.warn('Could not record guest health. Check local Sky storage.')
+    }
+  }
+  return {
+    async startDay(day: string, start: () => Promise<void>, started: () => Promise<boolean>) {
+      try {
+        await start()
+        if (!(await started())) throw new Error('The day has no saved start time.')
+      } catch (error) {
+        await change((s) => observe(s, { component: 'day-start', day, code: errorCode(error) }, true, now()))
+        throw error
+      }
+      await change((s) => observe(s, { component: 'day-start', day }, false, now()))
+    },
+    async automation(job: JobRecord<PassSummary> | null, launchFailed = false) {
+      if (!launchFailed && (!job || job.status === 'running')) return
+      await change((s) => {
+        const at = now()
+        const passId = job && hash(job.id)
+        if (!launchFailed && s.lastPass === passId) return
+        const pass = job?.status === 'complete' ? job.result : undefined
+        observe(s, { component: 'automation-worker' }, launchFailed || !pass, at)
+        if (pass && s.lastPass !== passId) {
+          observe(s, { component: 'automation-config' }, !!pass.stateError || !!pass.charterErrors.length, at)
+          // A quiet minute proves nothing about a job that wasn't due. Retire paused or removed jobs.
+          const active = new Set([...pass.notDue, ...pass.ran.map((r) => r.name)].map(hash))
+          s.failures = s.failures.filter((f) => !f.source || active.has(f.source))
+          for (const { name, run, outcome } of pass.ran) {
+            const component =
+              run === 'agent:heartbeat' ? 'heartbeat' : run === 'workstreams:scan' ? 'projects' : 'automation'
+            const source = hash(name)
+            observe(s, { component, source, command: hash(run) }, outcome === 'failed', at)
+          }
+        }
+        // After a status read outage the last result can be older than the incident. Even a healthy
+        // worker must be identified so that rereading its result cannot prove a successful retry.
+        if (passId) s.lastPass = passId
+      })
+    },
+  }
+}
+export type OperationalMonitor = ReturnType<typeof operationalMonitor>

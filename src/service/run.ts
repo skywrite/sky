@@ -10,6 +10,7 @@ import { createBrokerManager } from '#lib/agents/broker/manager.ts'
 import { agentHeartbeatSetup, readHeartbeat } from '#lib/agents/heartbeat.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
+import { operationalIssues, operationalMonitor } from '#lib/agents/maintenance/health.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -151,11 +152,13 @@ setInterval(async () => {
 
 // The Beeper heartbeat owns this notice. Status reads never trigger a sync.
 let beeperNoticeNow: BeeperNotice | null = null
+const guestMonitor = config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined
 const customRoutes = serviceStatusRoutes({
   install: currentInstallation(),
   reload: reload.status,
   slackIssues: () => slackConnection.issues(),
   beeperNotice: () => beeperNoticeNow,
+  operationalIssues: guestMonitor && (() => operationalIssues(config.DIR_SKY_LOCAL)),
 })
 customRoutes.set('/service/interaction', async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
@@ -186,7 +189,7 @@ customRoutes.set('/service/restart', (req: Request) => {
 // Create server using factory
 // Tracking and Future read the same trackers through one store.
 const tracking = createTrackingHost(config)
-const dayReview = createReviewRuntime(config, env.toObject())
+const dayReview = createReviewRuntime(config, env.toObject(), guestMonitor)
 const ownerAddresses = keptOwnerAddresses(() => listOwnAddresses(new KeychainSecretsProvider()))
 const needsResponse = createServiceNeedsResponseHost({
   config,
@@ -743,7 +746,10 @@ export default async function run() {
         // command calls and ledger in another process; a later tick, including
         // after a restart, reads its result before launching the next pass.
         release.update('scheduled automation status check')
-        const automationJob = await automationProcess.status()
+        const automationJob = await automationProcess.status().catch(async (error) => {
+          await guestMonitor?.automation(null, true)
+          throw error
+        })
         const pass = automationJob?.status === 'complete' ? automationJob.result : undefined
         tick.set({ automationsRunning: automationJob?.status === 'running' })
         if (automationJob?.status === 'failed') {
@@ -754,9 +760,19 @@ export default async function run() {
         }
         if (automationJob?.status !== 'running') {
           release.update('scheduled automation startup')
-          await ensureAgentHeartbeat()
-          const started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
-          if (started.status === 'failed') throw new Error(started.error ?? 'Scheduled worker could not start.')
+          let started
+          try {
+            await ensureAgentHeartbeat()
+            started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
+          } catch (error) {
+            await guestMonitor?.automation(automationJob, true)
+            throw error
+          }
+          await guestMonitor?.automation(automationJob)
+          if (started.status === 'failed') {
+            await guestMonitor?.automation(started)
+            throw new Error(started.error ?? 'Scheduled worker could not start.')
+          }
           tick.set({ automationsRunning: true })
         }
 

@@ -3,12 +3,13 @@ import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { findRecapFile } from '#commands/all/recap/lib/writeRecapFile.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import type { OperationalMonitor } from '#lib/agents/maintenance/health.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { getDarwinIdleMs, getDarwinWakeMs, isCommandAvailable, runCommand } from '#lib/sys/mod.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { exists } from '#shared/fs/mod.ts'
-import { dayDir, fetchNow } from '#shared/nbfs/mod.ts'
+import { dayDir, fetchNow, readDay } from '#shared/nbfs/mod.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import currentTimezoneIANA from '#universal/dates/timezones/currentTimezoneIANA.ts'
 import { hold } from '../../../activity.ts'
@@ -19,11 +20,12 @@ import type { ReviewRuntime } from './types.ts'
 export function createReviewRuntime(
   config: typeof ConfigModule,
   env: Record<string, string>,
+  monitor?: OperationalMonitor,
 ): ReviewRuntime & { monitor(): void } {
   const run = async (command: string, args: Record<string, unknown>, signal?: AbortSignal) => {
     const tasks = new CommandService(CommandContext.server(config, env))
     const result = await (signal ? tasks.withSignal(signal) : tasks).run(command, args)
-    if (result.status !== 'success') throw new Error(result.message ?? `${command} did not finish.`)
+    if (result.status !== 'success') throw result.error ?? new Error(result.message ?? `${command} did not finish.`)
   }
   const unavailableRecapSource = async (id: string) => {
     if (id === 'codex') {
@@ -45,12 +47,11 @@ export function createReviewRuntime(
   const calendar = new CalendarStart(async (startedAt) => {
     const release = hold('starting the day')
     try {
-      await run('day:start', {
-        day: startedAt.plainDateTime.plainDate,
-        startedAt,
-        ifUnstarted: true,
-        skipLocation: true,
-      })
+      const day = startedAt.plainDateTime.plainDate
+      const start = () => run('day:start', { day, startedAt, ifUnstarted: true, skipLocation: true })
+      if (monitor) {
+        await monitor.startDay(day.ymd, start, async () => Boolean((await readDay(day, config.DIR_TIME)).started))
+      } else await start()
     } finally {
       release()
     }

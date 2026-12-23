@@ -68,10 +68,12 @@ Both routes read local state without contacting providers, checking for updates 
 | HTTP | JSON `status` | Meaning |
 | --- | --- | --- |
 | 200 | `healthy` | No known issues. A pending restart is informational. |
-| 503 | `degraded` | Sky is serving requests but an update failed or was blocked, a sync has a warning, or a status read failed. |
+| 503 | `degraded` | Sky is serving requests with an update, sync, guest operation or status read problem. |
 | 503 | `unavailable` | Sky has paused requests for an upgrade. Retry after the interval in `Retry-After`. |
 
-Each degraded response lists `issues` with a `component`, a `message` and a settings `href`.
+Each degraded response lists `issues` with a `component`, a `message` and an `href` for inspection.
+In a managed VM, [recurring operation failures](../../lib/agents/docs/README.md#operational-health) include an incident ID,
+an attempt count and the first and latest failure times in epoch milliseconds.
 Update failures include the phase and timestamp in epoch milliseconds, plus the target commit and CI gate when known.
 Dismissing the sidebar notice or starting another check leaves the failure in effect until Sky reports a successful
 check, update or restore.

@@ -7,11 +7,15 @@ import {
   type InferParams,
 } from '#commands/mod.ts'
 import { grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
+import { operationalIssues } from '#lib/agents/maintenance/health.ts'
 import { localSky } from '#lib/agents/maintenance/localSky.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
 const params = {
+  health: Flag.bool('Show recurring local failures without running a check or changing permissions.', {
+    default: false,
+  }),
   enable: Flag.bool(
     'Let Heartbeat investigate failed app updates and repair user-level tools in this VM using the terminal agent.',
     { default: false },
@@ -35,6 +39,19 @@ export default class AgentMaintenance extends Command {
   async run({ context, args }: CommandArgs<InferParams<typeof params>>): Promise<CommandResult> {
     if (!terminalGuest()) return CommandResult.fail('Maintenance is available only inside a managed Sky agent VM.')
     const replying = args.reply !== undefined || args.target !== undefined
+    if (args.health) {
+      if (args.enable || args.disable || args.sky !== undefined || replying)
+        return CommandResult.fail('Use --health on its own to read operational status.')
+      try {
+        const local = context.config.DIR_SKY_LOCAL
+        const issues = await operationalIssues(local)
+        if (!issues.length) context.output.log('No recurring day or automation failures recorded.')
+        for (const issue of issues) context.output.log(issue.message + ' ' + issue.href)
+        return CommandResult.success({ issues })
+      } catch {
+        return CommandResult.fail('Could not read guest health. Check local Sky storage.')
+      }
+    }
     if ((args.enable && args.disable) || (replying && (args.enable || args.disable)))
       return CommandResult.fail('Choose --enable, --disable or --target with --reply.')
     const install = currentInstallation()

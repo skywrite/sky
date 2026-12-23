@@ -192,6 +192,17 @@ Before accepting a proposal the agent rechecks its identity, role, Heartbeat cha
 Saving the decision before creating the project lets a later run finish an interrupted handoff without
 creating a second project or restoring a revoked grant.
 
+### Operational health
+
+In a managed VM the service checks whether automatic day startup actually saved a start time.
+It also observes the scheduled worker, automation settings and run history, and each active automation.
+Three consecutive failed attempts against the same operation appear in `/health` and `sky agent:maintenance --health`.
+Repeated polls of a worker result count once. A quiet minute leaves a job’s failure count alone.
+A successful retry clears the failure. Day failures apply only to the current local date.
+
+The service keeps counts, timestamps and known error codes in `~/.sky/agent-health.json` across restarts.
+It excludes raw errors and uses a digest to distinguish automations without copying charter names into a brief.
+
 ### Recovering from a failed app update
 
 Inside a managed VM, `sky agent:maintenance --enable` allows an active Heartbeat to investigate failed app updates.
