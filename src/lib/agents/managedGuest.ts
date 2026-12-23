@@ -5,9 +5,11 @@ import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 
 // A headless installation or an agent name alone must never authorize guest-only operations.
 export function managedGuest(): boolean {
+  const uid = process.getuid?.()
   return (
     process.platform === 'linux' &&
-    Boolean(process.getuid?.()) &&
+    Boolean(uid) &&
+    process.geteuid?.() === uid &&
     DIR_SKY_LOCAL === '/home/sky/.sky' &&
     DIR_BASE === '/home/sky/Sky' &&
     DIR_USER_DATA === '/home/sky/Sky-Data' &&

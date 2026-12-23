@@ -7,8 +7,8 @@ import type { UpdateEvent } from '#lib/upgrade/status.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import type { HeartbeatResult } from '../autonomy.ts'
 import type { TerminalHarness } from '../terminal/mod.ts'
-import { terminalResult } from '../terminal/outcome.ts'
-import { boundaries, checked, type Mission, type Supervisor, type Decision } from './loop.ts'
+import { checked, terminalResult } from '../terminal/outcome.ts'
+import { boundaries, type Mission, type Supervisor, type Decision } from './loop.ts'
 
 interface Duty {
   target: string

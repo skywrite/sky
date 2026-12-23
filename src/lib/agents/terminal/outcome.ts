@@ -6,15 +6,26 @@ export const terminalResult = z.strictObject({
   report: z.string().trim().min(1).max(12000),
   evidence: items,
   changes: items,
+  rollback: z.string().trim().min(1).max(2000).optional(),
   checks: items,
   outstanding: items,
 })
 export type TerminalResult = z.infer<typeof terminalResult>
 
+export function checked(result?: TerminalResult) {
+  return (
+    result?.outcome === 'completed' &&
+    result.checks.length > 0 &&
+    result.evidence.length > 0 &&
+    !result.outstanding.length
+  )
+}
+
 export const reporting = [
   'End by calling finish_mission alone with the structured result. Do not end with ordinary prose.',
   'Report the outcome of the investigation itself. Discovering an unsafe migration can be a completed investigation.',
   'Include concrete facts and paths in evidence. Include verification results in checks. List unfinished checks in outstanding.',
+  'For a repair, describe how to undo your changes in rollback.',
   'For completed missions outstanding MUST be empty. Put observations, caveats and later work outside the requested scope in report instead.',
   'Use completed only for a verified result. Use partial for unfinished work, blocked for a restriction, failed for an unsuccessful attempt.',
 ].join(' ')

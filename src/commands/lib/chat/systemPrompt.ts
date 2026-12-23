@@ -4,6 +4,7 @@ import {
   gatherGroupEntities,
   gatherPeopleEntities,
 } from '#commands/all/ai/context/_entityContext.ts'
+import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
 import { LEGAL_REVIEW_CHAT_INSTRUCTIONS } from '#lib/legalReview/chat.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { WRITING_VOICE_CHAT_INSTRUCTIONS } from '#lib/writingVoice/tools.ts'
@@ -70,7 +71,7 @@ export async function renderChatSystemPrompt(
   })
   return {
     prompt: [
-      output,
+      await withAgentAutonomy(output),
       notebookBlock(input.config),
       profile,
       WRITING_VOICE_CHAT_INSTRUCTIONS,

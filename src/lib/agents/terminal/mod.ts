@@ -39,8 +39,8 @@ export type TerminalHarness = (
 ) => Promise<TerminalResult>
 
 export const terminalDescription =
-  'Delegate an objective to an autonomous agent with a terminal in your own Linux VM. ' +
-  'It can investigate problems, process files, compute, operate the system, write programs and run tests. ' +
+  'Delegate an objective to an autonomous agent with a terminal in your own virtual machine. ' +
+  'It can investigate and repair local problems, manage user tools and services, process files, write programs and test local Sky fixes. ' +
   'Give it the outcome even when you do not know the steps. It sees only your brief and its environment. ' +
   'Use read-only investigation for questions. Respect the owner’s scope, approvals and privacy. ' +
   'Never bypass a refusal, access the parent notebook or authorize external actions through this tool. ' +

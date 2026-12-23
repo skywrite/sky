@@ -132,6 +132,12 @@ The optional `agent` object in the installation's `~/.sky/config.jsonc` identifi
 the phone's More menu. It is independent of headless operation and update settings.
 Only the name and role are required.
 
+Chat, Heartbeat, project execution, maintenance and terminal sessions share the
+[autonomy instructions](../prompts/autonomy.prompt.md) when the installation has a valid agent identity.
+Sky loads them when assembling each system prompt so existing agents inherit updates without rewriting their profiles.
+These instructions guide decisions within each task. Tool access, review requirements and host permissions remain
+separate checks.
+
 Only the owner's Sky can create and manage agents.
 Once the service sees an agent configuration it refuses those operations for the rest of its lifetime,
 even if the file temporarily disappears during a settings update.
@@ -199,7 +205,7 @@ The guest’s Reasoning model reads the failure and commissions a read-only inve
 It can then delegate a reversible user-level prerequisite repair or ask the owner for a decision.
 The terminal runs with the guest user’s shell access.
 The VM provides isolation from the host. The inspection and repair limits are instructions to the terminal agent.
-Heartbeat grants no extra privileges, notebook access or authority to approve changes to Sky.
+The update duty grants no extra privileges, notebook access or authority to approve releases.
 
 The guest records each mission in its local upgrade state before launching it.
 If a mission is interrupted or needs a decision, inspect the evidence before answering with
@@ -371,7 +377,7 @@ This keeps the relay independent of provider-stored message threads in the owner
 The package is pinned in the app install and loads on first delegation.
 
 Only a managed guest exposes this tool.
-Pi has the Linux user's shell access, including the guest’s own persistent notebook and data.
+Pi has the guest user's shell access, including the guest’s own persistent notebook and data.
 The VM mounts and network configuration enforce the host boundary.
 Scope and read-only instructions guide the model inside the guest. Shell actions can change files immediately.
 Reviewing a report does not roll back changes. Migration investigations leave approval and installation to the updater.

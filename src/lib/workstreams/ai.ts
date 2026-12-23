@@ -1,5 +1,6 @@
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output } from 'ai'
 import { z } from 'zod'
+import { withAgentAutonomy } from '#lib/agents/autonomyPrompt.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { aiModel, ASTRA_PROFILE, getProfile, resolveProfile } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
@@ -99,7 +100,10 @@ type OngoingPrompt = 'review' | 'report' | 'verify-action' | 'assignment' | 'age
 
 async function instructions(name: 'draft' | OngoingPrompt): Promise<string> {
   const file = new URL(`./prompts/${name}.prompt.md`, import.meta.url).pathname
-  return renderPromptFile(await readPromptFile(file), file, {}).output
+  const { output } = renderPromptFile(await readPromptFile(file), file, {})
+  if (name === 'agent-chat' || name === 'initiative' || name === 'assignment' || name === 'review')
+    return withAgentAutonomy(output)
+  return output
 }
 
 /** Reuses Sky's configured models, prompt overrides, usage accounting, and provider middleware. */

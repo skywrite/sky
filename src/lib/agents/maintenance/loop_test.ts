@@ -3,8 +3,10 @@ import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as models from '#shared/ai/models.ts'
+import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
-import { supervise } from './loop.ts'
+import { withAgentAutonomy } from '../autonomyPrompt.ts'
+import { boundaries, supervise } from './loop.ts'
 
 function step(id: string, toolName: string, input: unknown) {
   return {
@@ -42,10 +44,12 @@ test('The maintenance supervisor must observe a diagnosis and a verified repair 
       ],
     })
     const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const identity = { name: 'Atlas', role: 'Writer' }
+    const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { agent: identity } })
     const actions: string[] = []
     try {
       const result = await supervise({
-        identity: { name: 'Atlas', role: 'Writer' },
+        identity,
         signal: new AbortController().signal,
         inspect: async () => {
           actions.push('status')
@@ -64,6 +68,16 @@ test('The maintenance supervisor must observe a diagnosis and a verified repair 
         },
       })
       const prompts = model.doStreamCalls.map((call) => JSON.stringify(call.prompt))
+      const system = model.doStreamCalls[0]!.prompt.filter((part) => part.role === 'system')
+        .map((part) => part.content)
+        .join('\n')
+      const guidance = await withAgentAutonomy('')
+      assert({
+        given: 'a supervised update repair',
+        should: 'include both standing guidance and the specific maintenance restrictions',
+        actual: [guidance.length > 0 && system.includes(guidance), system.includes(boundaries)],
+        expected: [true, true],
+      })
       assert({
         given: verified ? 'successful checks' : 'a success claim with no checks',
         should: 'reason from observed evidence, refuse shortcuts and stop after the decision',
@@ -85,6 +99,7 @@ test('The maintenance supervisor must observe a diagnosis and a verified repair 
         ],
       })
     } finally {
+      settings.mockRestore()
       select.mockRestore()
     }
   }

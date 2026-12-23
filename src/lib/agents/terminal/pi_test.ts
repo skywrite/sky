@@ -7,7 +7,9 @@ import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
+import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
+import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { forward } from '../inference/policy.ts'
 import { openJob } from './jobs.ts'
 import { createTerminalTools, delegateToTerminalAgent, terminalGuest, terminalMission } from './mod.ts'
@@ -89,6 +91,10 @@ const reply = (useTool: boolean) =>
 
 test('Pi runs its own terminal loop through the existing Sky inference policy', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'sky-pi-test-'))
+  const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({
+    text: '{}',
+    parsed: { agent: { name: 'Atlas', role: 'Writer' } },
+  })
   try {
     await writeFile(join(cwd, 'sample.txt'), 'SYNTHETIC_RECORD_COUNT=3')
     const requests: string[] = []
@@ -125,12 +131,15 @@ test('Pi runs its own terminal loop through the existing Sky inference policy', 
       AbortSignal.timeout(10000),
       (line) => progress.push(line),
     )
+    const { system } = JSON.parse(requests[0]!) as { system: { text: string }[] }
+    const guidance = await withAgentAutonomy('')
     assert({
       given: 'a real Pi session with scripted provider responses and a disposable working directory',
       should: 'forward the brief and tool output, report progress and return only the final answer',
       actual: [
         requests.length,
         requests[0]?.includes('Read only.'),
+        system.some((part) => guidance.length > 0 && part.text.includes(guidance)),
         requests[0]?.includes('lastMigratedHead'),
         requests[1]?.includes('Count the records.'),
         requests[1]?.includes('cat sample.txt'),
@@ -138,9 +147,10 @@ test('Pi runs its own terminal loop through the existing Sky inference policy', 
         progress,
         report,
       ],
-      expected: [2, true, true, true, true, true, ['Pi · 1 · bash'], result],
+      expected: [2, true, true, true, true, true, true, ['Pi · 1 · bash'], result],
     })
   } finally {
+    settings.mockRestore()
     await rm(cwd, { recursive: true, force: true })
   }
 })
