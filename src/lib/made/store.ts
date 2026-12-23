@@ -1,8 +1,9 @@
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { imageCreationStamp } from '#lib/notebook/imageName.ts'
 import { slugify } from '#lib/string/mod.ts'
+import { claimRecord, shiftRecord } from './recordFiles.ts'
 import type { MadeRecord } from './types.ts'
 
 const Source = z.object({ label: z.string(), url: z.string().optional() })
@@ -37,9 +38,6 @@ const HIDDEN = 'hidden.json'
 
 const HiddenList = z.object({ hidden: z.array(z.string()) })
 
-/** An id is a file name and nothing more: it never reaches outside the records' folder. */
-const plainName = (id: string): boolean => id !== '' && id !== '.' && id !== '..' && path.basename(id) === id
-
 /** Where the records are kept under Sky's state: the chat writes them there and the page reads them. */
 export function madeDir(stateDir: string): string {
   return path.join(stateDir, 'made')
@@ -68,27 +66,12 @@ export class MadeStore {
     private readonly stamp: () => string = imageCreationStamp,
   ) {}
 
-  /**
-   * Keep a new record under a name no other record has, whatever the letters' case: the folder can
-   * be copied to a disk that tells `Atlas` from `atlas` or to one that does not. The name is claimed
-   * by creating the file, so two makes in one second each get their own.
-   */
+  /** Keep a new record under a name no other record has. */
   async add(input: Omit<MadeRecord, 'schema' | 'id'>): Promise<MadeRecord> {
-    await mkdir(this.dir, { recursive: true })
-    const taken = new Set((await readdir(this.dir)).map((name) => name.toLowerCase()))
     const base = `${this.stamp()}_${madeSlug(input.title)}`
-    for (let suffix = 1; ; suffix++) {
-      const id = suffix === 1 ? base : `${base}-${suffix}`
-      if (taken.has(`${id}.json`.toLowerCase())) continue
-      const record: MadeRecord = { schema: 1, id, ...input }
-      try {
-        await writeFile(path.join(this.dir, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' })
-        this.cached.delete(`${id}.json`)
-        return record
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-    }
+    const record = await claimRecord(this.dir, base, (id): MadeRecord => ({ schema: 1, id, ...input }))
+    this.cached.delete(`${record.id}.json`)
+    return record
   }
 
   /** Every record, in no promised order. A file that is not a record is passed over. */
@@ -137,18 +120,8 @@ export class MadeStore {
   }
 
   private async shift(id: string, from: string, to: string): Promise<boolean> {
-    if (!plainName(id)) return false
-    const name = `${id}.json`
-    try {
-      await mkdir(to, { recursive: true })
-      // A rename would replace a record of the same name without a word.
-      if ((await readdir(to)).some((taken) => taken.toLowerCase() === name.toLowerCase())) return false
-      await rename(path.join(from, name), path.join(to, name))
-    } catch (error) {
-      if (missing(error)) return false
-      throw error
-    }
-    this.cached.delete(name)
+    if (!(await shiftRecord(id, from, to))) return false
+    this.cached.delete(`${id}.json`)
     return true
   }
 
