@@ -17,6 +17,7 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
   const answer = 'Use three sections for progress, blockers, and next steps.'
   const partial = 'Start with **progress** on the Atlas plan.'
   const dropped = 'AI stream went silent for 60s mid-response — connection aborted'
+  const overflow = 'OpenAI API error (400): Your input exceeds the context window of this model.'
   let replies = 0
 
   await runWysiwygE2e(
@@ -33,6 +34,7 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
               sink.write(partial)
               throw new Error(dropped)
             }
+            if (replies === 4) throw new Error(overflow)
             return { text: answer, content: [], steps: [], responseMessages: [{ role: 'assistant', content: answer }] }
           },
         }),
@@ -130,6 +132,24 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
       await page.goBack()
       await failed.getByRole('heading', { name: 'The reply was interrupted' }).waitFor()
       await page.waitForFunction((title) => document.title === title, chatTitle)
+      await retry.click()
+      const tooLarge = page.locator('.sky-reply-error').filter({ hasText: 'This request was too large' })
+      await tooLarge.waitFor()
+      await page.reload()
+      await tooLarge.getByRole('button', { name: 'Retry reply' }).waitFor()
+      assert({
+        given: 'a restored overflow from a provider that omitted token counts',
+        should: 'explain the limit and recovery in the card, keep diagnostics folded and preserve the chat title',
+        actual: [
+          await tooLarge.getByText(/start a new chat with just the relevant text or pages/).isVisible(),
+          await tooLarge.getByText(overflow, { exact: true }).isVisible(),
+          await page.title(),
+          errors,
+        ],
+        expected: [true, false, chatTitle, []],
+      })
+      await retry.click()
+      await page.getByText(answer, { exact: true }).nth(1).waitFor()
       await page.goForward()
       await page.waitForFunction(() => document.title === 'sky:chat - New chat')
     },

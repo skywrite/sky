@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Chat model — the pieces under every chat host
@@ -198,6 +198,9 @@ measured by that estimate
 ([2026-11-24](2026-11-24-gemini-was-measured-by-estimate.md)). If a counting
 endpoint is unavailable or cannot count a supported generation input, a
 context-length rejection still triggers the same bounded retry.
+OpenAI can reject the input without giving either token count.
+In that case Sky aims to free a quarter of the request's text and leaves the model's configured window unchanged.
+Only a local count that fits the full window can relax the working target without reducing the request first.
 
 A request that does not fit is compacted: it frees a quarter of what the request may hold, in one step, so the next
 compaction is many replies away.
@@ -237,6 +240,11 @@ recording relevant findings and inspecting deferred files separately. Both
 local byte-limit errors and provider 413s retry only the rejected model request;
 irreducible input reports the file/request limit rather than suggesting a larger
 token window. No attachment is uploaded to separate provider file storage.
+
+On a context overflow, even the last file can be deferred if it still cannot fit after compaction.
+In older snapshots, a failure notice can be the only record that the provider rejected a file.
+The next reply keeps that file pending by reference so retrying the message cannot send the same oversized input.
+Only a later read of the same source and contents can clear that pending state.
 
 The SDK's and engine's original history is never shortened: reductions exist
 only in the outgoing request. Their checkpoint survives recovery and filing;

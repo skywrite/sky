@@ -1,10 +1,11 @@
 import { Buffer } from 'node:buffer'
 import { createAnthropic } from '@ai-sdk/anthropic'
+import { createOpenAI } from '@ai-sdk/openai'
 import { APICallError, jsonSchema, type ModelMessage, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
 import { ANTHROPIC_REQUEST_BYTES, withAnthropicTokenCount } from '#shared/ai/inputTokenLimit.ts'
 import { assert, test } from '#test'
-import ChatEngine from './mod.ts'
+import ChatEngine, { type ChatEngineEvent } from './mod.ts'
 import { WorkingContext } from './workingContext.ts'
 
 function claudeReply() {
@@ -52,6 +53,105 @@ const native = (name: string, data: string) => ({
       providerOptions: { sky: { attachmentPath: `/mock/Archive/${name}` } },
     },
   ],
+})
+
+test('a single rejected PDF stays pending on a fresh turn and after recovery of a failed conversation', async () => {
+  const payload = 'YWFh'.repeat(2000)
+  const history: ModelMessage[] = [
+    { role: 'user', content: 'Compare the Atlas totals.' },
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: 'open', toolName: 'read_file', input: { path: '/mock/Atlas.pdf' } }],
+    },
+    {
+      role: 'tool',
+      content: [
+        { type: 'tool-result', toolCallId: 'open', toolName: 'read_file', output: native('Atlas.pdf', payload) },
+      ],
+    },
+  ]
+  const requests: string[] = []
+  const provider = createOpenAI({
+    apiKey: 'test-key',
+    fetch: (async (_url, init) => {
+      const body = init!.body as string
+      requests.push(body)
+      if (body.includes(payload))
+        return Response.json(
+          { error: { code: 'context_length_exceeded', message: 'Too much input.', type: 'invalid_request_error' } },
+          { status: 400 },
+        )
+      const events = [
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'answer' } },
+        { type: 'response.output_text.delta', item_id: 'answer', delta: 'I still need the totals page.' },
+        { type: 'response.output_item.done', output_index: 0, item: { type: 'message', id: 'answer' } },
+        { type: 'response.completed', response: {} },
+      ]
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    }) as typeof fetch,
+  })
+  const events: ChatEngineEvent[] = []
+  const options = {
+    model: { model: provider('test-model'), contextWindow: 100000 },
+    approvalHandler: async () => ({ approved: false, reason: '' }),
+    onEvent: (event: ChatEngineEvent) => events.push(event),
+  }
+  const turn = { instructions: [], tools: {}, toolApproval: {} }
+  const engine = new ChatEngine(options)
+  engine.seedConversation([], history)
+  await engine.runTurn(turn)
+  const snapshot = engine.snapshotMessages()
+  const restored = new ChatEngine(options)
+  restored.seedConversation([], snapshot)
+  restored.workingContext = new WorkingContext(engine.workingContext.snapshot(snapshot))
+  restored.appendUserMessage('What remains?')
+  await restored.runTurn(turn)
+
+  // Snapshots from before the fix have only the failure notice, without a deferral checkpoint.
+  const failed = new ChatEngine(options)
+  failed.seedConversation([], history)
+  const error = 'OpenAI API error (400): Your input exceeds the context window of this model.'
+  for (let i = 0; i < 2; i++) {
+    failed.seedConversation([
+      {
+        role: 'assistant',
+        error,
+        content: `[The response failed: ${error}. Completed tool results above remain valid; check them before retrying any action.]`,
+      },
+    ])
+    failed.appendUserMessage('Compare the Atlas totals.')
+  }
+  const result = await failed.runTurn(turn)
+  const notices = events.flatMap((event) =>
+    event.type === 'context-adjusted' ? [event.adjustment.deferredFilenames] : [],
+  )
+  assert({
+    given: 'a code-only overflow following a PDF read, a restart, and an older thread stuck on repeated failures',
+    should: 'send the file only on the first attempt and otherwise keep its source, receipt and pending inspection',
+    actual: {
+      files: requests.map((request) => request.includes(payload)),
+      pending: requests
+        .slice(1)
+        .every(
+          (request) =>
+            request.includes('This file still needs inspection') &&
+            request.includes('/mock/Archive/Atlas.pdf') &&
+            request.includes('function_call_output'),
+        ),
+      original: [snapshot, failed.snapshotMessages()].every((messages) => JSON.stringify(messages).includes(payload)),
+      notices,
+      text: result.text,
+    },
+    expected: {
+      files: [true, false, false, false],
+      pending: true,
+      original: true,
+      notices: [['Atlas.pdf'], ['Atlas.pdf'], ['Atlas.pdf']],
+      text: 'I still need the totals page.',
+    },
+  })
 })
 
 test('the real Claude adapter recovers oversized saved history and a new batch before any HTTP request', async () => {

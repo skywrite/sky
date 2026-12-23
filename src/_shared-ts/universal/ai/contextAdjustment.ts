@@ -1,5 +1,12 @@
 import { formatTokens } from './tokenUsage.ts'
 
+/** Also recognize provider messages stored on failed replies before Sky handled unnumbered rejections. */
+export function isContextOverflowMessage(message: string): boolean {
+  return /\b(?:your input exceeds the context window|context_length_exceeded|prompt is too long: \d+ tokens > \d+ maximum|this conversation and its attachments still exceed the model’s capacity)\b/i.test(
+    message,
+  )
+}
+
 /** What was reduced for this reply; the selected notebook allowance stays unchanged. */
 export interface ContextAdjustment {
   notebookTokens?: number
@@ -7,6 +14,7 @@ export interface ContextAdjustment {
   compactedSources?: number
   referencedAttachments?: number
   deferredAttachments?: number
+  deferredFilenames?: string[]
   /**
    * Set when the chat was compacted for this reply: it had reached what the model holds, and older
    * material was cleared in one step to make room. The counts are what was cleared.
@@ -38,7 +46,11 @@ function attachmentNotes(adjustment: ContextAdjustment): string[] {
       ? ['Earlier attachments are available by file reference. Their originals and recorded findings are preserved.']
       : []),
     ...(adjustment.deferredAttachments
-      ? ['Some attachments will need to be read separately to fit the request size limit.']
+      ? [
+          adjustment.deferredFilenames?.length
+            ? `Sky couldn’t fit ${adjustment.deferredFilenames.join(', ')} in this request. The originals are saved. Try a smaller excerpt if you need those details.`
+            : 'Some attachments will need to be read separately to fit the request size limit.',
+        ]
       : []),
   ]
 }

@@ -1,13 +1,19 @@
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
+import { basename } from 'node:path'
 import type { LanguageModelV4FilePart, LanguageModelV4Prompt } from '@ai-sdk/provider'
+import { isContextOverflowMessage } from '#universal/ai/contextAdjustment.ts'
 
-interface Attachment {
+interface Position {
+  earlier: boolean
+  currentTurn: boolean
+  rejected: boolean
+}
+
+interface Attachment extends Position {
   key: string
   file: LanguageModelV4FilePart
   source: string
-  earlier: boolean
-  currentTurn: boolean
   bytes: number
 }
 
@@ -22,32 +28,41 @@ function mapFiles(
     file: LanguageModelV4FilePart,
     key: string,
     header: string,
-    earlier: boolean,
-    currentTurn: boolean,
+    position: Position,
   ) => LanguageModelV4FilePart | { type: 'text'; text: string },
 ): LanguageModelV4Prompt {
   let user = -1
   const lastUser = prompt.findLastIndex((message) => message.role === 'user')
-  const lastAssistant = prompt.findLastIndex((message) => {
-    if (message.role !== 'assistant' || message.providerOptions?.sky?.hostNotice === true) return false
-    // Legacy recovery snapshots stored the host's failure notice as assistant
-    // prose. That notice is not a model step that could have read a new file.
-    if (
-      message.content.some(
-        (part) =>
-          part.type === 'text' &&
-          /\[The response failed:[\s\S]*Completed tool results above remain valid; check them before retrying any action\.\]$/.test(
-            part.text,
-          ),
-      )
+  let lastOverflow = -1
+  const lastAssistant = prompt.findLastIndex((message, index) => {
+    if (message.role !== 'assistant') return false
+    // Older snapshots lack hostNotice. Only a host failure after the last real model step
+    // can identify a file the provider already rejected, even across several retries.
+    const notice = message.content.find(
+      (part) =>
+        part.type === 'text' &&
+        /\[The response failed:[\s\S]*Completed tool results above remain valid; check them before retrying any action\.\]$/.test(
+          part.text,
+        ),
     )
+    if (message.providerOptions?.sky?.hostNotice === true || notice) {
+      if (
+        lastOverflow < 0 &&
+        message.content.some((part) => part.type === 'text' && isContextOverflowMessage(part.text))
+      )
+        lastOverflow = index
       return false
+    }
     return message.content.some((part) =>
       part.type === 'text' || part.type === 'reasoning' ? part.text.trim().length > 0 : true,
     )
   })
   return prompt.map((message, index) => {
-    const earlier = index < lastAssistant
+    const position = {
+      earlier: index < lastAssistant,
+      currentTurn: index >= lastUser,
+      rejected: index > lastAssistant && index < lastOverflow,
+    }
     if (message.role === 'user') {
       user++
       let header = ''
@@ -55,9 +70,7 @@ function mapFiles(
         ...message,
         content: message.content.map((part, partIndex) => {
           if (part.type === 'text') header = part.text
-          return part.type === 'file'
-            ? visit(part, `user:${user}:${partIndex}`, header, earlier, index >= lastUser)
-            : part
+          return part.type === 'file' ? visit(part, `user:${user}:${partIndex}`, header, position) : part
         }),
       }
     }
@@ -74,7 +87,7 @@ function mapFiles(
             value: part.output.value.map((content, contentIndex) => {
               if (content.type === 'text') header = content.text
               return content.type === 'file'
-                ? visit(content, `tool:${part.toolCallId}:${contentIndex}`, header, earlier, index >= lastUser)
+                ? visit(content, `tool:${part.toolCallId}:${contentIndex}`, header, position)
                 : content
             }),
           },
@@ -99,10 +112,10 @@ function inlineBytes(file: LanguageModelV4FilePart): number {
 
 function attachments(prompt: LanguageModelV4Prompt): Attachment[] {
   const found: Attachment[] = []
-  mapFiles(prompt, (file, key, header, earlier, currentTurn) => {
+  mapFiles(prompt, (file, key, header, position) => {
     const bytes = inlineBytes(file)
     const source = sourcePath(file, header)
-    if (bytes && source) found.push({ key, file, source, earlier, currentTurn, bytes })
+    if (bytes && source) found.push({ key, file, source, ...position, bytes })
     return file
   })
   return found
@@ -113,8 +126,6 @@ function contentKey({ file, source }: Attachment): string {
   const bytes = typeof file.data.data === 'string' ? Buffer.from(file.data.data, 'base64') : file.data.data
   return `${file.mediaType}:${createHash('sha256').update(bytes).digest('hex')}`
 }
-
-const identity = (item: Attachment) => `${item.source}:${contentKey(item)}`
 
 function recentImages(files: Attachment[], pending: Set<string>) {
   let room = IMAGE_REPLAY_BYTES
@@ -148,38 +159,48 @@ export class AttachmentContext {
     this.state = state
   }
 
-  prepare(prompt: LanguageModelV4Prompt): { prompt: LanguageModelV4Prompt; referenced: number; deferred: number } {
+  prepare(prompt: LanguageModelV4Prompt) {
     const pending = new Set(this.state.deferredAttachments)
     const files = attachments(prompt)
-    // A deferred batch member stays explicitly pending across turns/restarts.
-    // A later individual read can satisfy it without retaining duplicate bytes.
-    if (pending.size) {
-      const inspected = new Set(files.filter((file) => file.earlier && !pending.has(file.key)).map(identity))
-      for (const file of files) if (pending.has(file.key) && inspected.has(identity(file))) pending.delete(file.key)
+    for (const file of files) if (file.rejected) pending.add(file.key)
+    // Only a later read can satisfy a pending inspection. An older copy of the same file
+    // must not undo the deferral and put the rejected bytes right back in the request.
+    for (const [index, file] of files.entries()) {
+      if (!pending.has(file.key)) continue
+      const reread = files.some(
+        (other, i) =>
+          i > index &&
+          other.earlier &&
+          !pending.has(other.key) &&
+          other.source === file.source &&
+          contentKey(other) === contentKey(file),
+      )
+      if (reread) pending.delete(file.key)
     }
-    if (this.state.deferredAttachments) this.state.deferredAttachments = [...pending]
+    if (pending.size || this.state.deferredAttachments) this.state.deferredAttachments = [...pending]
     const keep = this.replayImages ? recentImages(files, pending) : new Set<string>()
     let referenced = 0
-    let deferred = 0
-    const prepared = mapFiles(prompt, (file, key, header, earlier) => {
+    const deferredFilenames: string[] = []
+    const prepared = mapFiles(prompt, (file, key, header, { earlier }) => {
       const source = sourcePath(file, header)
       if (!source || !inlineBytes(file) || keep.has(key) || (!earlier && !pending.has(key))) return file
-      const postponed = pending.has(key)
-      if (postponed) deferred++
-      else referenced++
+      if (pending.has(key)) {
+        deferredFilenames.push(basename(file.filename ?? source))
+        return {
+          type: 'text',
+          text: `[Attachment ${JSON.stringify(file.filename ?? source)} (${file.mediaType}): contents deferred because the request was too large. This file still needs inspection. The original is preserved at ${JSON.stringify(source)}. If sent in a batch, inspect it separately. If it already failed on its own, do not request the same whole file again. Use other evidence, state what remains unverified and ask for a smaller excerpt if needed.]`,
+        }
+      }
+      referenced++
       const reopen = file.mediaType.startsWith('image/')
         ? `Use read_image with images=[{"path":${JSON.stringify(source)}}] for a transcription or originals=true for visual verification.`
         : `Use read_file with path ${JSON.stringify(source)} to inspect details not already recorded.`
       return {
         type: 'text',
-        text: `[Attachment ${JSON.stringify(file.filename ?? source)} (${file.mediaType}): ${
-          postponed
-            ? 'contents deferred because this batch exceeds the request size limit. This file still needs inspection'
-            : 'earlier binary contents are not repeated in this request. Keep using recorded findings; this reference alone is not evidence of inspection'
-        }. The original file and full history are preserved. ${reopen} Inspect large files one at a time and record the relevant facts before reading the next file.]`,
+        text: `[Attachment ${JSON.stringify(file.filename ?? source)} (${file.mediaType}): earlier binary contents are not repeated in this request. Keep using recorded findings; this reference alone is not evidence of inspection. The original file and full history are preserved. ${reopen} Inspect large files one at a time and record the relevant facts before reading the next file.]`,
       }
     })
-    return { prompt: prepared, referenced, deferred }
+    return { prompt: prepared, referenced, deferred: deferredFilenames.length, deferredFilenames }
   }
 
   /** Drop optional replays before clearing text or deferring an uninspected file. */
@@ -189,15 +210,15 @@ export class AttachmentContext {
     return true
   }
 
-  /** Defer oldest batch members first, always retaining the newest file for inspection. */
-  reduce(prompt: LanguageModelV4Prompt, bytesToRemove: number): boolean {
+  /** Byte limits have a measurable shortfall. For token limits, try the newest file alone before deferring it. */
+  reduce(prompt: LanguageModelV4Prompt, target: number | 'keep-newest' | 'all'): boolean {
     const files = attachments(prompt)
     const pending = new Set(this.state.deferredAttachments)
     let removed = 0
-    for (const file of files.slice(0, -1)) {
+    for (const file of target === 'all' ? files : files.slice(0, -1)) {
       pending.add(file.key)
       removed += file.bytes
-      if (removed >= bytesToRemove) break
+      if (typeof target === 'number' && removed >= target) break
     }
     if (removed) this.state.deferredAttachments = [...pending]
     return removed > 0

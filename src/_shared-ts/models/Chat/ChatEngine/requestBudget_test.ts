@@ -45,6 +45,22 @@ const reply = () =>
     'stop',
   )
 
+function openAIReply(text: string) {
+  return Response.json({
+    id: 'response-example',
+    model: 'test-model',
+    output: [
+      {
+        type: 'message',
+        id: 'message-example',
+        role: 'assistant',
+        content: [{ type: 'output_text', text, annotations: [] }],
+      },
+    ],
+    usage: { input_tokens: 2000, output_tokens: 8 },
+  })
+}
+
 test('OpenAI can inspect a large native image tool result without counting base64 as prose', async () => {
   const image = Buffer.alloc(1_800_000, 1).toString('base64')
   const messages: ModelMessage[] = [
@@ -86,21 +102,7 @@ test('OpenAI can inspect a large native image tool result without counting base6
         image: body.includes(`data:image/png;base64,${image}`),
         question: body.includes('preserving the layout'),
       })
-      return count
-        ? Response.json({ input_tokens: 2000 })
-        : Response.json({
-            id: 'response-example',
-            model: 'test-model',
-            output: [
-              {
-                type: 'message',
-                id: 'message-example',
-                role: 'assistant',
-                content: [{ type: 'output_text', text: 'The image is ready for editing.', annotations: [] }],
-              },
-            ],
-            usage: { input_tokens: 2000, output_tokens: 8 },
-          })
+      return count ? Response.json({ input_tokens: 2000 }) : openAIReply('The image is ready for editing.')
     }) as typeof fetch),
   })
   const result = await generateText({
@@ -440,6 +442,138 @@ test('a provider overflow is recovered at the failed request, and unrelated erro
     should: 'surface it once without changing context',
     actual: [failures, error],
     expected: [1, 'Authentication failed'],
+  })
+})
+
+const contextRejection = 'Your input exceeds the context window of this model. Please adjust your input and try again.'
+
+test('OpenAI Responses can reject context without reporting either token count', async () => {
+  const requests: string[] = []
+  const provider = createOpenAI({
+    apiKey: 'test-key',
+    fetch: withOpenAITokenCount((async (url, init) => {
+      if (String(url).endsWith('/input_tokens')) return new Response(null, { status: 503 })
+      requests.push(init!.body as string)
+      if (requests.length === 1)
+        return Response.json({ error: { type: 'invalid_request_error', message: contextRejection } }, { status: 400 })
+      return openAIReply('The sources agree.')
+    }) as typeof fetch),
+  })
+  const working = new WorkingContext()
+  const messages: ModelMessage[] = [{ role: 'user', content: 'Check the totals.' }, ...lookups(10)]
+  const original = JSON.stringify(messages)
+  const result = await generateText({
+    model: wrapLanguageModel({
+      model: provider('test-model'),
+      middleware: requestBudgetMiddleware({ contextWindow: 100000, workingContext: working, onAdjustment: () => {} }),
+    }),
+    messages,
+    maxOutputTokens: 200,
+  })
+  assert({
+    given: 'an unavailable counter and a 400 with a context message but no numbers or code',
+    should: 'retry with less tool text, keep the question and save the reduction without changing the transcript',
+    actual: [
+      result.text,
+      requests.length,
+      requests[1]!.length < requests[0]!.length,
+      requests[1]!.includes('Check the totals.'),
+      Object.keys(working.state.toolExcerpts).length > 0,
+      JSON.stringify(messages) === original,
+    ],
+    expected: ['The sources agree.', 2, true, true, true, true],
+  })
+})
+
+test('a counted file gets the full window before deferral, without repeatedly discarding the notebook', async () => {
+  const run = async (tokens: number) => {
+    const counted: boolean[] = []
+    const sent: boolean[] = []
+    const notebook = 'Atlas planning notes. '.repeat(1000)
+    const provider = createOpenAI({
+      apiKey: 'test-key',
+      fetch: withOpenAITokenCount((async (url, init) => {
+        const file = (init!.body as string).includes('input_file')
+        if (String(url).endsWith('/input_tokens')) {
+          counted.push(file)
+          return Response.json({ input_tokens: file ? tokens : 2000 })
+        }
+        sent.push(file)
+        return openAIReply('The sources agree.')
+      }) as typeof fetch),
+    })
+    let fits = 0
+    const middleware = requestBudgetMiddleware({
+      contextWindow: 10000,
+      onAdjustment: () => {},
+      notebook: {
+        instructions: notebook,
+        tokens: notebook.length / 4,
+        fit: (budget) => {
+          fits++
+          return { instructions: notebook.slice(0, budget * 4), tokens: budget }
+        },
+      },
+    })
+    await generateText({
+      model: wrapLanguageModel({ model: provider('test-model'), middleware }),
+      instructions: notebook.trim(),
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Check the totals.\nSaved copy: /mock/Atlas.pdf' },
+            { type: 'file', mediaType: 'application/pdf', data: new Uint8Array([1, 2, 3]) },
+          ],
+        },
+      ],
+      maxOutputTokens: 200,
+    })
+    return { counted, sent, fits }
+  }
+  assert({
+    given: 'files over the working target, one within the hard window and one still too large after compaction',
+    should: 'send the first intact and defer the second without repeatedly shrinking the rest of the conversation',
+    actual: [await run(9000), await run(9900)],
+    expected: [
+      { counted: [true, true], sent: [true], fits: 1 },
+      { counted: [true, true, false], sent: [false], fits: 1 },
+    ],
+  })
+})
+
+test('a rejected request with nothing to reduce is never sent again unchanged', async () => {
+  const run = async (message: string) => {
+    const model = new MockLanguageModelV3({
+      provider: 'openai.responses',
+      doStream: async () => {
+        throw new APICallError({
+          url: 'https://example.com/responses',
+          statusCode: 400,
+          requestBodyValues: {},
+          message,
+          responseBody: JSON.stringify({ error: { message } }),
+        })
+      },
+    })
+    const engine = new ChatEngine({
+      model: { model, contextWindow: 50000 },
+      approvalHandler: async () => ({ approved: false, reason: '' }),
+    })
+    engine.appendUserMessage('Keep my request intact.')
+    try {
+      await engine.runTurn({ instructions: [], tools: {}, toolApproval: {} })
+    } catch (error) {
+      return [model.doStreamCalls.length, (error as Error).message]
+    }
+  }
+  const capacity = await run(contextRejection)
+  const invalid = await run('Invalid tool schema.')
+  assert({
+    given: 'user input alone over the limit, or an unrelated invalid request',
+    should: 'explain capacity once and keep the unrelated provider error unchanged',
+    actual: [capacity?.[0], String(capacity?.[1]).includes('larger context window'), invalid],
+    expected: [1, true, [1, 'example.com API error (400): Invalid tool schema.']],
   })
 })
 

@@ -188,3 +188,26 @@ test('pending inspection survives recovery and is cleared only by a subsequent r
     expected: [1, 1, 0],
   })
 })
+
+test('a past reading does not put a rejected copy back into the next request', () => {
+  const report = file('Atlas.pdf')
+  const prompt: LanguageModelV4Prompt = [
+    { role: 'user', content: [report] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Recorded the first total.' }] },
+    { role: 'user', content: [report] },
+    {
+      role: 'assistant',
+      providerOptions: { sky: { hostNotice: true } },
+      content: [{ type: 'text', text: 'OpenAI API error (400): Your input exceeds the context window of this model.' }],
+    },
+    { role: 'user', content: [file('Excerpt.pdf')] },
+  ]
+  const working = new AttachmentContext()
+  const result = working.prepare(prompt)
+  assert({
+    given: 'a second read that overflowed followed by a new upload',
+    should: 'keep the first reference, defer the rejected input and send the new excerpt',
+    actual: [result.referenced, result.deferredFilenames, working.remaining(result.prompt)],
+    expected: [1, ['Atlas.pdf'], ['Excerpt.pdf']],
+  })
+})

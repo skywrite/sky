@@ -12,7 +12,7 @@ import {
 import { withWarmCache } from '#shared/ai/keepWarm.ts'
 import { estimateTokens } from '#shared/models/AI/ContextAssembler/mod.ts'
 import truncate from '#shared/strings/truncate.ts'
-import type { ContextAdjustment } from '#universal/ai/contextAdjustment.ts'
+import { type ContextAdjustment, isContextOverflowMessage } from '#universal/ai/contextAdjustment.ts'
 import { AttachmentContext } from './attachmentContext.ts'
 import { WorkingContext } from './workingContext.ts'
 
@@ -42,15 +42,19 @@ const COMPACT_TO = 0.75
 const KEEP_RESULTS = 20
 const KEEP_RESULTS_AT_LEAST = 3
 
+type Overflow = { tokens: number; limit: number; window?: number } | 'uncounted'
+
 /** Only a provider's context rejection can trigger a retry, never a failed tool or an arbitrary error. */
-function overflow(error: unknown, outputTokens?: number): { tokens: number; limit: number; window?: number } | null {
+function overflow(error: unknown, outputTokens?: number): Overflow | null {
   const cause = RetryError.isInstance(error) ? error.lastError : error
   if (cause instanceof InputTokenLimitError) return cause
   if (!APICallError.isInstance(cause) || cause.statusCode !== 400) return null
   let message = cause.message
+  let code: unknown
   try {
-    const body = JSON.parse(cause.responseBody ?? '{}')
-    message = body.error?.message ?? body.message ?? message
+    const body = cause.responseBody ? JSON.parse(cause.responseBody) : cause.data
+    message = body?.error?.message ?? body?.message ?? message
+    code = body?.error?.code ?? body?.code
   } catch {
     // Some compatible hosts send plain text. The SDK message still names the error.
   }
@@ -59,7 +63,8 @@ function overflow(error: unknown, outputTokens?: number): { tokens: number; limi
   const compatible = /maximum context length is (\d+) tokens[\s\S]*?(?:resulted in|requested) (\d+) tokens/i.exec(
     message,
   )
-  if (!anthropic && !compatible) return null
+  if (!anthropic && !compatible)
+    return code === 'context_length_exceeded' || isContextOverflowMessage(message) ? 'uncounted' : null
   const tokens = Number(anthropic?.[1] ?? compatible?.[2])
   const window = Number(anthropic?.[2] ?? compatible?.[1])
   return { tokens, window, limit: inputTokenLimit(window, outputTokens) }
@@ -130,6 +135,8 @@ export function requestBudgetMiddleware(options: {
     ) {
       adjustment.referencedAttachments = files.referenced
       adjustment.deferredAttachments = files.deferred
+      if (files.deferred) adjustment.deferredFilenames = files.deferredFilenames
+      else delete adjustment.deferredFilenames
       options.onAdjustment({ ...adjustment })
     }
     type PromptMessage = (typeof files.prompt)[number]
@@ -179,14 +186,19 @@ export function requestBudgetMiddleware(options: {
    * Everything cleared here stays cleared: excerpts and source references are kept with the working
    * context, and the host holds the first reading to its new size.
    */
-  function reduce(params: LanguageModelV4CallOptions, failure: { tokens: number; limit: number }): boolean {
-    // The provider count measures the whole request. Convert the shortfall
-    // back to the assembler's units, then recount after the reduction.
-    const estimated = estimateTokens(JSON.stringify({ prompt: params.prompt, tools: params.tools }))
-    const chars = (tokens: number) => Math.max(1, Math.ceil((estimated * tokens) / failure.tokens)) * 4
-    const want = chars(failure.tokens - failure.limit * COMPACT_TO)
-    const must = chars(failure.tokens - failure.limit * 0.95)
-    const room = chars(failure.limit * (1 - COMPACT_TO))
+  function reduce(params: LanguageModelV4CallOptions, failure: Overflow): boolean {
+    // OpenAI can reject the request without counts. Free a quarter of its text in that case,
+    // without guessing a new model window or treating a native file's transport bytes as prose.
+    const estimated = estimateTokens(
+      JSON.stringify({ prompt: params.prompt, tools: params.tools }, (_key, value) =>
+        value?.type === 'file' && value.data?.type === 'data' ? undefined : value,
+      ),
+    )
+    const fraction = failure === 'uncounted' ? 1 : failure.limit / failure.tokens
+    const chars = (share: number) => Math.max(1, Math.ceil(estimated * share)) * 4
+    const want = chars(1 - fraction * COMPACT_TO)
+    const must = chars(1 - fraction * 0.95)
+    const room = chars(fraction * (1 - COMPACT_TO))
     let removed = 0
     let compacted = 0
 
@@ -280,6 +292,7 @@ export function requestBudgetMiddleware(options: {
     call: (params: LanguageModelV4CallOptions) => PromiseLike<T>,
   ): Promise<T> {
     let reserveHeadroom = true
+    let triedCompaction = false
     for (let attempt = 0; ; attempt++) {
       params.abortSignal?.throwIfAborted()
       const fitted = prepared(params)
@@ -314,19 +327,30 @@ export function requestBudgetMiddleware(options: {
         }
         const failure = overflow(error, params.maxOutputTokens)
         if (!failure) throw error
-        window = failure.window ?? window
-        if (attempt < MAX_FIT_ATTEMPTS && attachments.releaseEarlierImages(fitted.prompt)) continue
-        if (attempt >= MAX_FIT_ATTEMPTS || !reduce(fitted, failure)) {
-          // Headroom is a target, not a reason to reject otherwise valid user input.
-          if (reserveHeadroom) {
+        if (failure !== 'uncounted') window = failure.window ?? window
+        if (attempt < MAX_FIT_ATTEMPTS) {
+          if (attachments.releaseEarlierImages(fitted.prompt)) continue
+          // Only a local count within the hard limit can improve by relaxing the working target.
+          // A provider rejection always needs a smaller request.
+          const softLimit =
+            reserveHeadroom &&
+            window !== undefined &&
+            failure instanceof InputTokenLimitError &&
+            failure.tokens <= inputTokenLimit(window, params.maxOutputTokens)
+          if (softLimit) {
             reserveHeadroom = false
+            if (triedCompaction) continue
+          } else if (attachments.reduce(fitted.prompt, triedCompaction ? 'all' : 'keep-newest')) continue
+          if (reduce(fitted, failure)) {
+            triedCompaction = true
+            options.onAdjustment({ ...adjustment })
             continue
           }
-          throw new Error(
-            'This conversation and its attachments still exceed the model’s capacity after reducing notebook reading and earlier tool results. Try a model with a larger context window or start a new chat with the relevant material.',
-          )
+          if (softLimit || attachments.reduce(fitted.prompt, 'all')) continue
         }
-        options.onAdjustment({ ...adjustment })
+        throw new Error(
+          'This conversation and its attachments still exceed the model’s capacity. Start a new chat with the relevant excerpts or use a model with a larger context window.',
+        )
       }
     }
   }

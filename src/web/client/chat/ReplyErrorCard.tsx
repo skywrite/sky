@@ -1,5 +1,6 @@
 import { Button } from '@mantine/core'
 import type { ProviderKeyId } from '#shared/ai/llm/providerKeys.ts'
+import { isContextOverflowMessage } from '#universal/ai/contextAdjustment.ts'
 import type { TokenUsage } from '#universal/ai/tokenUsage.ts'
 import { CONNECTION_PAGE_LABEL, connectionHref } from '../settings/settingsRoutes.ts'
 import { ReplyDetails } from './replyDetails.tsx'
@@ -9,6 +10,13 @@ import './ReplyErrorCard.css'
 const KEY_PROVIDERS = ['anthropic', 'openai', 'gemini', 'cerebras', 'subq'] as const satisfies readonly ProviderKeyId[]
 
 function failureCopy(error: string, partial: boolean) {
+  if (isContextOverflowMessage(error)) {
+    return {
+      title: 'This request was too large',
+      description:
+        'The conversation exceeded the model’s limit. Your messages are still here. If retrying fails, start a new chat with just the relevant text or pages.',
+    }
+  }
   if (/^sky restarted while replying/i.test(error)) {
     return {
       title: 'Sky restarted while replying',
