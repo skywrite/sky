@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Agent setup
@@ -61,7 +61,7 @@ Keep this authority separate from the model output. A description of a duty gran
 Collection sharing requires a review of the selected documents.
 
 Creating an agent requires SmolVM on the service's PATH or in `~/.local/bin`.
-Sky uses the SmolVM 1.41.1 CLI with private network blocking and a separate state directory per agent.
+Sky uses the SmolVM 1.45.0 CLI with private network blocking and a separate state directory per agent.
 Opening **New agent** starts preparing Ubuntu, a public Sky checkout, its pinned Linux Bun and dependencies.
 The first creation waits for that installation only if it is still in progress.
 Later agents boot from the local copy.
