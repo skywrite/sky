@@ -1,5 +1,6 @@
 import { slackIssueMessage, type SlackIssue } from '#commands/all/slack/lib/connection.ts'
 import type { OperationalIssue } from '#lib/agents/maintenance/health.ts'
+import type { AgentNotice } from '#lib/agents/types.ts'
 import type { BeeperNotice } from '#lib/beeper/notice.ts'
 import type { Installation } from '#lib/upgrade/state.ts'
 import { notice, updateProblem, type UpdateEvent } from '#lib/upgrade/status.ts'
@@ -14,6 +15,7 @@ interface ServiceStatusHost {
   slackIssues: () => Promise<SlackIssue[]>
   beeperNotice: () => BeeperNotice | null
   operationalIssues?: () => Promise<GuestIssue[]>
+  agentNotices?: () => AgentNotice[]
 }
 
 type HealthIssue = { message: string; href: string } & (
@@ -49,9 +51,11 @@ export function serviceStatusRoutes(host: ServiceStatusHost) {
     const issue = issues.find((issue) => issue.reason !== 'network') ?? issues[0]
     const update = await notice(host.install).catch(() => null)
     const beeper = host.beeperNotice()
+    const agents = host.agentNotices?.()
     return Response.json(
       jsend.success({
         ...host.reload(),
+        ...(agents?.length && { agents }),
         ...(update ? { update: { id: update.id, phase: update.phase, message: update.message } } : {}),
         ...(issue
           ? {

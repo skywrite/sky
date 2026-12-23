@@ -209,14 +209,22 @@ export function operatingTimezone(zone: unknown): string {
   return zone
 }
 
-/** Only these two display fields may leave the local agent configuration. */
+/** Return only display fields and the stable routing key. Older guests derive it from their name. */
 export function agentIdentity(value: unknown): AgentIdentity | undefined {
   if (!value || typeof value !== 'object' || !('name' in value) || !('role' in value)) return
   if (typeof value.name !== 'string' || typeof value.role !== 'string') return
   const name = value.name.trim()
   const role = value.role.trim()
   if (!name || !role || name.length > 40 || role.length > 80 || /[\r\n]/.test(name + role)) return
-  return { name, role }
+  const folder =
+    'folder' in value && typeof value.folder === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.folder)
+      ? value.folder
+      : undefined
+  return {
+    name,
+    role,
+    ...(folder && { folder }),
+  }
 }
 
 export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {

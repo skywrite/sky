@@ -1431,6 +1431,110 @@ test('Only the owner can change shared model access for an agent', async () => {
 
 test(
   {
+    name: 'A maintenance notice opens the private report and keeps the owner’s decision through refreshes',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 40000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-maintenance-browser-'))
+    const { agents, rows } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    const id = 'b'.repeat(64)
+    const target = 'a'.repeat(40)
+    const revision = 'c'.repeat(64)
+    const message = 'Update needs a decision.'
+    const at = epochMillisecondsNow()
+    rows[0].maintenance = [
+      { id, target, at, state: 'decision', message },
+      { id: 'old', at, state: 'verified', message: 'The scheduled retry succeeded.', workId: 'sample-repair' },
+    ]
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('No test address')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1280, height: 920 } })
+      page.setDefaultTimeout(9000)
+      let reads = 0
+      const answers: unknown[] = []
+      await page.route('**/service/status', (route) =>
+        route.fulfill({
+          json: {
+            data: {
+              pending: null,
+              holding: [],
+              agents: answers.length ? [] : [{ key: 'atlas', name: 'Atlas', message }],
+            },
+          },
+        }),
+      )
+      await page.route('**/agents/_api/atlas/maintenance/*', (route) => {
+        if (route.request().method() === 'POST') answers.push(route.request().postDataJSON())
+        else reads++
+        return route.fulfill({
+          json: {
+            agent: 'atlas',
+            id,
+            target,
+            revision: answers.length ? undefined : revision,
+            summary: 'Which version should I check?',
+            evidence: 'Saved the old tool. <img src="/sample.png">',
+            answered: !!answers.length,
+          },
+        })
+      })
+      const base = 'http://127.0.0.1:' + addr.port
+      await page.goto(base + '/agents')
+      const sidebar = page.getByRole('link', { name: 'Review maintenance' }).first()
+      await sidebar.click()
+      const card = page.getByRole('region', { name: 'Maintenance' })
+      await card.waitFor()
+      const title = await page.title()
+      const lazy = reads
+      await card.getByText('Review update', { exact: true }).click()
+      const input = card.getByRole('textbox', { name: 'Your decision' })
+      const answer = 'Check the version already installed.'
+      await input.fill(answer)
+      await card.getByRole('button', { name: 'Reload report' }).click()
+      await page.waitForFunction(() => document.title === 'sky · Profile · Atlas · Agents')
+      const kept = await input.inputValue()
+      await card.getByRole('button', { name: 'Send answer' }).click()
+      await card.getByText('Answer saved', { exact: false }).waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      const fits = await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      const href = await card.getByRole('link', { name: 'View repair report' }).getAttribute('href')
+      const images = await card.locator('img').count()
+      await page.goBack()
+      await page.waitForFunction(() => document.title === 'sky · Agents')
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Profile · Atlas · Agents')
+      assert({
+        given: 'an owner opening a decision from the sidebar, reloading evidence and answering from Profile',
+        should: 'read on demand, keep text inert and the reply intact, and preserve links and navigation titles',
+        actual: [title, lazy, kept, answers, fits, href, images, await page.title()],
+        expected: [
+          'sky · Profile · Atlas · Agents',
+          0,
+          answer,
+          [{ target, revision, answer }],
+          true,
+          '/agents/atlas/work/sample-repair',
+          0,
+          'sky · Profile · Atlas · Agents',
+        ],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise((resolve) => server.close(resolve))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
     name: 'An agent whose VM went down shows what Sky did about it and what is left to do',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 40000,

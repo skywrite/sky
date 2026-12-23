@@ -54,7 +54,9 @@ when a change lands, `reload-deferred` with what it waits on,
 `reload-waiting` every half hour it goes on waiting, and `reload` as it
 leaves.
 
-`GET /service/status` gives the shell `pending`, `holding` and any `update`, `slack` or `beeper` notices.
+`GET /service/status` gives the shell `pending`, `holding` and any `update`, `slack`, `beeper` or `agents` notices.
+The owner’s shell reads cached [agent maintenance notices](../../lib/agents/docs/README.md#maintenance-reports).
+Opening the sidebar never initiates a guest request.
 The shell shows "Restart pending" under the brand, what the restart is waiting for and a "Restart now" action.
 `POST /service/restart` leaves now.
 The Beeper notice is described in `lib/beeper/docs/README.md`.

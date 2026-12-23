@@ -784,6 +784,52 @@ async function runningAgent() {
   }
 }
 
+test('The host reads maintenance from the registered VM and clears notices when the owner stops it', async () => {
+  const { close, host, key, operations, vm, starts } = await runningAgent()
+  try {
+    const reads: unknown[] = []
+    const check = (minute: number) =>
+      host.keepRunning(1_000_000_000 + minute * 60_000, async (port, agent) => {
+        reads.push([port, agent])
+        return {
+          agent,
+          protocol: 1,
+          items: [
+            { id: 'a'.repeat(64), at: 1, state: 'decision', component: 'day-start', attempts: 4, workId: 'repair' },
+          ],
+        }
+      })
+    vm.port_mappings = []
+    await check(0)
+    await check(10)
+    const unverified = host.notices()
+    delete vm.port_mappings
+    await check(11)
+    await check(11)
+    const sidebar = host.notices()
+    const profile = (await host.list()).agents[0]?.maintenance
+    await host.control(key, 'stop')
+    const stopped = host.notices()
+    await check(20)
+    assert({
+      given: 'a changed port mapping, its restoration, repeated polls and a deliberate stop',
+      should: 'report the setup issue, read once from the verified VM, link the repair, then stay quiet',
+      actual: [
+        unverified[0]?.message.includes('could not verify'),
+        reads,
+        sidebar[0]?.workId,
+        profile?.[0]?.message === sidebar[0]?.message,
+        stopped,
+        host.notices(),
+        starts,
+      ],
+      expected: [true, [[operations[0].port, key]], 'repair', true, [], [], []],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('Sky starts a VM again that went down by itself, and never one that somebody stopped', async () => {
   const results: Record<string, unknown> = {}
   const cases: Record<string, (agent: Awaited<ReturnType<typeof runningAgent>>) => unknown> = {

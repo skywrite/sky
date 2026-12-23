@@ -6,10 +6,11 @@ import {
   type CommandDescription,
   type InferParams,
 } from '#commands/mod.ts'
-import { grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
+import { currentDuty, grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
 import { operationalIssues } from '#lib/agents/maintenance/health.ts'
 import { localSky } from '#lib/agents/maintenance/localSky.ts'
 import { readRecovery, recoveryMessage } from '#lib/agents/maintenance/recovery.ts'
+import { dutyEvidence } from '#lib/agents/maintenance/review.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
@@ -84,7 +85,9 @@ export default class AgentMaintenance extends Command {
     context.output.log('Update maintenance is ' + (access ? 'enabled.' : 'disabled.'))
     if (latest) {
       context.output.log(`${latest.target} · ${latest.phase} · ${latest.summary}`)
-      if (latest.phase === 'owner' && access)
+      const evidence = dutyEvidence(latest)
+      if (evidence) context.output.log(evidence)
+      if (latest.phase === 'owner' && access && (await currentDuty(install)))
         context.output.log(
           latest.reply?.access === access
             ? 'Reply saved for the next eligible Heartbeat.'

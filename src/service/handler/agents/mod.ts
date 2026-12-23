@@ -11,6 +11,7 @@ import { documentBytes } from '#lib/agents/document.ts'
 import { AgentError, agentBrief, type AgentsHost } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
+import { updateAnswer, updateReview } from '#lib/agents/maintenance/review.ts'
 import type { Idea } from '#lib/agents/outcomes.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
@@ -21,7 +22,7 @@ import { hold } from '../../activity.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
-import { agentRequest, chatRequest, chatImage } from './bridge.ts'
+import { agentRequest, chatRequest, chatImage, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { previewDocument } from './document.ts'
 import { trashAgent } from './remove.ts'
@@ -202,7 +203,7 @@ export function createAgentRoutes(
       return c.json(await chatRequest(host, key, input, cursor.data))
     }
     if (!identity || !projects) return c.notFound()
-    const agent = agentKey(identity.name)
+    const agent = identity.folder ?? agentKey(identity.name)
     const documents = c.req.query('documents') === '1'
     if (!input && c.req.query('check') === '1')
       return c.json({ protocol: 1, agent, items: [], turns: [], ...(documents && { acceptsDocuments: true }) })
@@ -230,6 +231,38 @@ export function createAgentRoutes(
       'content-security-policy': "default-src 'none'; sandbox",
     })
   })
+  app.get('/_self/maintenance', async (c) => {
+    const identity = host.identity()
+    if (!identity || !host.maintenance) return c.notFound()
+    c.header('Cache-Control', 'no-store')
+    return c.json(await host.maintenance(identity.folder ?? agentKey(identity.name)))
+  })
+  app.on(['GET', 'POST'], '/:key/maintenance/:id', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    const key = c.req.param('key')
+    const id = updateReview.shape.id.safeParse(c.req.param('id'))
+    if (!id.success) return c.json({ message: 'Choose a valid maintenance report.' }, 400)
+    const origin = c.req.header('origin')
+    if (
+      c.req.method === 'POST' &&
+      (!c.req.header('content-type')?.startsWith('application/json') ||
+        (origin && origin !== new URL(c.req.url).origin) ||
+        c.req.header('sec-fetch-site') === 'cross-site')
+    )
+      return c.json({ message: 'Send your answer from the agent’s Profile in Sky.' }, 403)
+    const input = c.req.method === 'POST' ? updateAnswer.safeParse(await c.req.json().catch(() => null)) : undefined
+    if (input && !input.success)
+      return c.json({ message: 'Review this question and give an answer of up to 1,200 characters.' }, 400)
+    const identity = host.identity()
+    if (key !== selfKey) {
+      if (identity) return c.notFound()
+      return c.json(await updateRequest(host, key, id.data, input?.data))
+    }
+    if (!identity || !host.reviewUpdate) return c.notFound()
+    const report = await host.reviewUpdate(identity.folder ?? agentKey(identity.name), id.data, input?.data)
+    if (!report) return c.json({ message: 'The update or question changed. Review the latest report.' }, 409)
+    return c.json(updateReview.parse(report))
+  })
   app.on(['GET', 'POST'], '/:key/assignments', async (c) => {
     c.header('Cache-Control', 'no-store')
     const key = c.req.param('key')
@@ -248,7 +281,7 @@ export function createAgentRoutes(
       return c.json(await agentRequest(host, key, command, selected.data))
     }
     if (!identity || !projects) return c.notFound()
-    const agent = agentKey(identity.name)
+    const agent = identity.folder ?? agentKey(identity.name)
     if (!command && c.req.query('check') === '1') return c.json({ protocol: 1, agent, items: [] })
     const guest = guestAssignments(projects)
     const report = command ? await guest.submit(agent, command) : await guest.report(agent, selected.data)

@@ -142,6 +142,11 @@ export function describe(e: Activity, missing = false, totals?: ActivityPage['co
     icon: IconName = e.source,
     tone: Presentation['tone'] = 'blue',
   ): Presentation => ({ title, context, icon, tone })
+  if (e.source === 'work' && op === 'maintenance') {
+    if (e.status === 'complete') return simple('Recovery verified', e.detail, 'work', 'positive')
+    if (e.status === 'started') return simple('Checking a problem', e.detail, 'work', 'quiet')
+    return simple('Maintenance needs attention', e.detail, 'warning', 'warning')
+  }
   if (e.status === 'warning' && (e.source === 'linux' || e.source === 'network') && totals && totals.gaps > 1)
     return {
       category: 'gaps',

@@ -12,6 +12,8 @@ import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import { createAgentInference } from '#lib/agents/inference/manager.ts'
 import { operationalIssues, operationalMonitor } from '#lib/agents/maintenance/health.ts'
 import { recoveryIssues } from '#lib/agents/maintenance/recovery.ts'
+import { guestReport } from '#lib/agents/maintenance/report.ts'
+import { reviewUpdate } from '#lib/agents/maintenance/review.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -38,6 +40,7 @@ import { configureTiming } from '#shared/timing/log.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from './activity.ts'
 import { guestScheduler, startGuestScheduler, workerProgress, type ScheduleCheck } from './guestScheduler.ts'
+import { maintenanceRequest } from './handler/agents/bridge.ts'
 import { createAutomationsHost } from './handler/automations/createAutomationsHost.ts'
 import { createChatHost } from './handler/chat/createSession.ts'
 import { createClockHost } from './handler/clock/createClockHost.ts'
@@ -160,6 +163,7 @@ const customRoutes = serviceStatusRoutes({
   reload: reload.status,
   slackIssues: () => slackConnection.issues(),
   beeperNotice: () => beeperNoticeNow,
+  agentNotices: () => agents.notices?.() ?? [],
   operationalIssues:
     guestMonitor &&
     (async () => [...(await operationalIssues(config.DIR_SKY_LOCAL)), ...(await recoveryIssues(config.DIR_SKY_LOCAL))]),
@@ -203,6 +207,11 @@ const needsResponse = createServiceNeedsResponseHost({
   lastLeft: dayReview.lastLeft,
 })
 const agents: AgentsHost = createAgentsHost(config)
+const workstreams = createWorkstreamsHost(config)
+if (guestMonitor) {
+  agents.reviewUpdate = (key, id, input) => reviewUpdate(currentInstallation(), key, id, input)
+  agents.maintenance = (key) => guestReport(key, config.DIR_SKY_LOCAL, currentInstallation(), workstreams.store)
+}
 agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
@@ -256,7 +265,7 @@ const server = createServer({
   automations: createAutomationsHost(config, env.toObject()),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
-  workstreams: createWorkstreamsHost(config),
+  workstreams,
   dayReview,
   needsResponse,
   tracking,
@@ -350,7 +359,8 @@ export default async function run() {
     agents.software?.start()
     agents.broker?.start()
     // Not during an update, because starting a VM runs code that the update is replacing.
-    const keepAgentsRunning = () => upgrading() || void agents.keepRunning().catch(() => {})
+    const keepAgentsRunning = () =>
+      upgrading() || void agents.keepRunning(undefined, maintenanceRequest).catch(() => {})
     keepAgentsRunning()
     setInterval(keepAgentsRunning, 15_000)
     if (terminalGuest()) (await import('#lib/agents/broker/delivery.ts')).startDelivery()

@@ -13,6 +13,7 @@ import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
 import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { installation } from '#lib/upgrade/state.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
@@ -25,6 +26,7 @@ import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
 import { createAgentsHost } from './host.ts'
 import { operationalIssues, operationalMonitor } from './maintenance/health.ts'
+import { guestReport } from './maintenance/report.ts'
 import * as activity from './software/activity.ts'
 import * as terminal from './terminal/mod.ts'
 import { waitForGoAhead, waitForRequest } from './types.ts'
@@ -693,6 +695,14 @@ test('Projects repairs a recurring day failure and waits for an independently ve
     const result = await projects('08:19')
     const verified = (await f.store.get(id))!
     const { content } = await f.store.readArtifact(verified, verified.artifacts[0].id)
+    const local = f.local.DIR_SKY_LOCAL
+    const delivered = await guestReport('atlas', local, installation(local, f.local.DIR_BASE, local, true), f.store)
+    assert({
+      given: 'a verified day repair with a private report in Work',
+      should: 'link the receipt to its assignment without copying the findings into notifications',
+      actual: [delivered.items[0]?.state, delivered.items[0]?.workId, JSON.stringify(delivered).includes(repaired)],
+      expected: ['verified', id, false],
+    })
     const recovered = await f.scan('08:20')
     await fail()
     await fail()
@@ -881,6 +891,14 @@ test('Operational monitoring respects guest identity and the owner’s initiativ
     await writeFile(f.charter, charter)
     const id = (await f.scan('09:15'))!
     const work = (await f.store.get(id))!
+    const local = f.local.DIR_SKY_LOCAL
+    const delivered = await guestReport('atlas', local, installation(local, f.local.DIR_BASE, local, true), f.store)
+    assert({
+      given: 'an operational assignment awaiting permission',
+      should: 'ask the owner for a decision immediately on the right project',
+      actual: [delivered.items[0]?.state, delivered.items[0]?.workId],
+      expected: ['decision', id],
+    })
     assert({
       given: 'the same record outside a VM, with initiative disabled, paused and then requiring approval',
       should: 'propose the investigation only once and hold execution for the owner',

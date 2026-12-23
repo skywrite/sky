@@ -22,6 +22,7 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { maintenanceRequest } from './agents/bridge.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -58,7 +59,7 @@ const handoff = () => ({
   due: '2026-01-20',
 })
 
-async function fixture(activity = false) {
+async function fixture(activity = false, maintenance?: Pick<AgentsHost, 'maintenance' | 'reviewUpdate'>) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-assignment-'))
   const timeDir = path.join(root, 'time')
   const profile = path.join(root, 'me/about.md')
@@ -104,7 +105,7 @@ async function fixture(activity = false) {
     revision: 'a'.repeat(64),
   })
   const guest = createTestHttpApp([timeDir], {
-    agents: { ...agents, heartbeat },
+    agents: { ...agents, heartbeat, ...maintenance },
     workstreams: {
       store,
       now: () => now,
@@ -205,6 +206,68 @@ async function fixture(activity = false) {
     agent,
   }
 }
+
+test('The maintenance bridge checks identity and revision before sending the owner’s answer', async () => {
+  const target = 'a'.repeat(40)
+  const id = 'b'.repeat(64)
+  const revision = 'c'.repeat(64)
+  const route = '/agents/_api/atlas/maintenance/' + id
+  const answers: string[] = []
+  const { owner, agent, root, send, close } = await fixture(false, {
+    maintenance: async (key) => ({
+      agent: key,
+      protocol: 1,
+      items: [{ id, target, state: 'decision', at: 100, component: 'update' }],
+    }),
+    reviewUpdate: async (key, incident, input) => {
+      if (input) answers.push(input.answer)
+      return {
+        agent: key,
+        id: incident,
+        target,
+        revision,
+        summary: 'Check the dependency.',
+        evidence: 'Private diagnosis.',
+        answered: !!input,
+      }
+    },
+  })
+  try {
+    const report = await maintenanceRequest(agent.port, agent.key)
+    const detail = await owner.request('http://localhost' + route)
+    const input = { target, revision, answer: 'Check the existing installation.' }
+    const post = (payload: unknown) => send(payload, 'http://localhost', route)
+    const invalid = await post({ ...input, enable: true })
+    const external = await send(input, 'https://example.com', route)
+    const stale = await post({ ...input, revision: 'd'.repeat(64) })
+    const accepted = await post(input)
+    await writeFile(
+      path.join(root, 'config.jsonc'),
+      JSON.stringify({ agent: { name: 'Studio', role: pressRelations.role } }),
+    )
+    const mismatch = await post(input)
+    const wrong = await maintenanceRequest(agent.port, agent.key).catch(() => null)
+    assert({
+      given: 'a private report, an extra grant, stale review, current answer and a replaced guest',
+      should: 'keep evidence out of polling and send only the current decision to the checked recipient',
+      actual: [
+        report?.items[0].state,
+        JSON.stringify(report).includes('Private'),
+        (await detail.text()).includes('Private diagnosis.'),
+        invalid.status,
+        external.status,
+        stale.status,
+        accepted.status,
+        mismatch.status,
+        wrong,
+        answers,
+      ],
+      expected: ['decision', false, true, 400, 403, 409, 200, 409, null, [input.answer]],
+    })
+  } finally {
+    await close()
+  }
+})
 
 test('Owner Activity joins a verified assignment response without storing the brief', async () => {
   const { owner, guest, send, close } = await fixture(true)

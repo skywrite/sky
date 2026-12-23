@@ -15,6 +15,7 @@ import { clearDraft } from './builder/draft.ts'
 import { SetupHistory } from './builder/SetupHistory.tsx'
 import type { Handoff } from './builder/work.ts'
 import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
+import { Maintenance } from './Maintenance.tsx'
 import { NewAgent } from './NewAgent.tsx'
 import { portrait } from './pictures.ts'
 import { request } from './request.ts'
@@ -33,13 +34,16 @@ const labels = {
 }
 const clock = (timeZone: string) => new Intl.DateTimeFormat('sv-SE', { timeZone, hour: '2-digit', minute: '2-digit' })
 const pending = (a: AgentSummary) => a.status === 'starting' || a.status === 'stopping'
+const needsHelp = (a: AgentSummary) =>
+  a.maintenance?.some((item) => item.state === 'decision' || item.state === 'blocked')
 const hostBrowser = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
 function State({ agent }: { agent: AgentSummary }) {
+  const status = agent.status === 'running' && needsHelp(agent) ? 'degraded' : agent.status
   return (
-    <span className="sky-agent-state" data-status={agent.status}>
+    <span className="sky-agent-state" data-status={status}>
       {pending(agent) ? <Loader size={15} /> : <i />}
-      {labels[agent.status]}
+      {labels[status]}
     </span>
   )
 }
@@ -84,8 +88,16 @@ function Profile({
           <div className="sky-agent-role">
             {a.role}
             <State agent={a} />
+            {needsHelp(a) && ready && view !== 'Profile' && (
+              <a
+                href={agentHref(a.key, 'profile')}
+                onClick={(event) => inPlace(event, () => navigate(agentHref(a.key, 'profile')))}
+              >
+                Review maintenance
+              </a>
+            )}
             {ready && a.restarted && epochMillisecondsNow() - a.restarted < 24 * 60 * 60_000 && (
-              <span title="The VM went down by itself, and Sky started it again.">
+              <span title="Sky initiated an automatic VM restart.">
                 Restarted at {clock(a.timezone).format(a.restarted)}
               </span>
             )}
@@ -132,6 +144,9 @@ function Profile({
         navigate={navigate}
         notebook={hostBrowser ? url : undefined}
       />
+      {(view === 'Profile' || !ready) && a.maintenance?.length ? (
+        <Maintenance agent={a} ready={ready} navigate={navigate} notebook={hostBrowser && ready ? url : undefined} />
+      ) : null}
       <section className="sky-agent-info" aria-live="polite" hidden={ready && view !== 'Profile'}>
         <Group justify="space-between">
           <h2>{ready ? 'Private workspace' : a.message}</h2>
@@ -144,7 +159,7 @@ function Profile({
             <p>
               {a.status === 'degraded'
                 ? a.message
-                : 'Sky is running in a separate Linux VM with its own notebook and browser profile.'}
+                : 'Sky is running in a separate VM with its own notebook and browser profile.'}
             </p>
             <p>
               {hostBrowser ? 'Local address' : 'Open this address on the Sky host'} · {url}

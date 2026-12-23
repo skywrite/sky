@@ -255,6 +255,27 @@ The host checks the request again before shutdown, including upgrade state and s
 The request expires with the boot and cannot be renewed until verification.
 Check `sky agent:maintenance --health` for pending or blocked recovery even if HTTP is down.
 
+### Maintenance reports
+
+The owner’s service checks each registered VM independently of guest Heartbeat and Projects.
+Once a minute it verifies the VM mappings and reads a [bounded report](../maintenance/report.ts) from a responding guest.
+The report carries incident IDs, states, timestamps, attempt counts, known failure codes and optional Work or build IDs.
+The host writes the descriptions. Terminal output, owner replies and model text stay out of automatic notices.
+Older guests can still be monitored for availability without supporting this report.
+
+**Agents → Profile → Maintenance** shows active incidents and recent verified recoveries.
+The sidebar links directly to Work for a repair decision, or to Profile for an update or VM problem.
+An unanswered question, a blocked recovery or an exhausted restart budget needs attention immediately.
+Allow 15 minutes for an investigation to start, an hour for assigned work or an update reply to progress,
+and ten minutes for a missing service or unreadable report.
+An intentional stop clears the outage timer.
+
+The host saves the last snapshot per registration so polling and service restarts do not repeat Activity entries.
+Activity distinguishes guest reports from outages observed by the host.
+A watchdog restart report says if it deselected a stalled local Sky copy and preserved the edits.
+A returning connection clears the outage notice. Only a positive guest check can report verified recovery.
+Open the linked assignment for the diagnosis, changes, checks and undo instructions.
+
 ### Recovering from a failed app update
 
 Inside a managed VM, `sky agent:maintenance --enable` allows an active Heartbeat to investigate failed app updates.
@@ -271,8 +292,9 @@ The VM provides isolation from the host. The inspection and repair limits are in
 The update duty grants no extra privileges, notebook access or authority to approve releases.
 
 The guest records each mission in its local upgrade state before launching it.
-If a mission is interrupted or needs a decision, inspect the evidence before answering with
-`sky agent:maintenance --target <full-commit> --reply "your decision"`.
+Open **Review update** in the agent’s Profile to inspect the evidence and answer an outstanding question.
+The guest checks the question, build and maintenance permission again when saving an answer.
+From inside the VM, use `sky agent:maintenance --target <full-commit> --reply "your decision"`.
 An answer allows a fresh investigation of that target under the same permission and update policy.
 It cannot release a rollback hold.
 

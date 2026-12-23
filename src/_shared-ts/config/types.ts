@@ -59,6 +59,7 @@ export interface PodcastConfig {
 
 /** The identity this Sky represents. It grants no access or permission to act. */
 export interface AgentIdentity {
+  folder?: string
   name: string
   role: string
 }

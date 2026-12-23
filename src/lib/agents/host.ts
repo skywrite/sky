@@ -14,6 +14,9 @@ import type { BrokerManager } from './broker/manager.ts'
 import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
+import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
+import type { MaintenanceReport } from './maintenance/report.ts'
+import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
 import { portraitVersion, readPortrait } from './portrait.ts'
 import { clearRestarts, nextStep, readRestarts, rebootRequest, saveRestarts, wentDown } from './restarts.ts'
 import {
@@ -141,6 +144,7 @@ export function createAgentsHost(
   portraitAvailable = canGeneratePortrait,
 ) {
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
+  const maintenance = maintenanceNotices()
   // Provisioning can happen after startup. Once identified, a guest cannot become a host
   // because its settings are temporarily missing or its display fields are incomplete.
   let guest = false
@@ -231,7 +235,7 @@ export function createAgentsHost(
     return active.id
   }
   /** Recover a crashed VM or honor a live, idle guest watchdog's one-shot request. */
-  async function restart(record: RecordData, binary: string, now: number) {
+  async function restart(record: RecordData, binary: string, now: number): Promise<Reachability | undefined> {
     const roots = config.agentRoots(record.key)
     const job = await runtime.lifecycle(roots).status()
     const restarts = await readRestarts(roots)
@@ -308,6 +312,7 @@ export function createAgentsHost(
     const result = (status: AgentSummary['status'], message: string) => ({
       ...record,
       ...extra,
+      ...(details && maintenance.items(record)?.length && { maintenance: maintenance.items(record) }),
       ...(credentials.length && {
         hasCredentialBindings: true,
         removeCredentials: `smolvm --state-dir '${stateDir(roots)}' machine credentials remove --name ${vmName} ${credentials.join(' ')}`,
@@ -366,6 +371,14 @@ export function createAgentsHost(
   }
   return {
     identity,
+    notices: () => {
+      try {
+        requireOwner()
+        return maintenance.alerts()
+      } catch {
+        return []
+      }
+    },
     requireOwner,
     withAgent,
     async prepare() {
@@ -449,15 +462,28 @@ export function createAgentsHost(
       await withAgent(key, async (record) => {
         await start(record, action)
         await clearRestarts(config.agentRoots(key))
+        if (action === 'stop') await maintenance.stopped(key, config.agentRoots(key).DIR_SKY_LOCAL).catch(() => {})
       })
     },
     /** Bring back the VMs that went down by themselves. After a restart of the Mac, that is every running agent. */
-    async keepRunning(now = epochMillisecondsNow()) {
+    async keepRunning(now = epochMillisecondsNow(), pull?: ReadMaintenance) {
       requireOwner()
       const binary = await runtime.findSmolvm()
       if (!binary) return
-      for (const key of await registered())
-        await withAgent(key, (record) => restart(record, binary, now)).catch(() => {})
+      const keys = await registered()
+      maintenance.retain(keys)
+      for (const key of keys)
+        await withAgent(key, async (record) => {
+          const state = await restart(record, binary, now)
+          if (!state || !pull) return
+          const roots = config.agentRoots(key)
+          await maintenance.refresh(record, roots.DIR_SKY_LOCAL, now, state, async () => {
+            const vm = await runtime.machine(binary, roots).inspect()
+            if (vm?.state !== 'running') return
+            checkMachine(vm, record.port, await mountPaths(roots))
+            return pull(record.port, key)
+          })
+        }).catch(() => {})
     },
     async remove(key: string, registration: string, move: (roots: Roots) => Promise<void>) {
       await withAgent(key, async (record) => {
@@ -506,11 +532,15 @@ export function createAgentsHost(
           )
         }
         await move(roots)
+        maintenance.remove(key)
       })
     },
   }
 }
-export type AgentsHost = ReturnType<typeof createAgentsHost> & {
+export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'notices'> & {
+  notices?: ReturnType<typeof createAgentsHost>['notices']
+  maintenance?: (agent: string) => Promise<MaintenanceReport>
+  reviewUpdate?: (agent: string, id: string, input?: UpdateAnswer) => Promise<UpdateReview | undefined>
   broker?: BrokerManager
   software?: AgentSoftware
   inference?: AgentInference

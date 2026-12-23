@@ -1,0 +1,23 @@
+.sky-agent-maintenance article {
+  overflow-wrap: anywhere;
+  margin-top: 16px;
+  color: var(--sky-text-2);
+  font-size: 16px;
+}
+.sky-agent-maintenance article + article {
+  padding-top: 16px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-agent-maintenance strong {
+  color: var(--sky-text);
+}
+.sky-agent-maintenance summary,
+.sky-agent-maintenance a {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--sky-accent);
+  cursor: pointer;
+}
+.sky-agent-maintenance summary {
+  display: list-item;
+}

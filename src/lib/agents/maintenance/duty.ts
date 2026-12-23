@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
+import { hash } from '#lib/outbox/files.ts'
 import { isCommit } from '#lib/upgrade/git.ts'
 import { nowMs, type Installation } from '#lib/upgrade/state.ts'
-import type { UpdateEvent } from '#lib/upgrade/status.ts'
+import { history, type UpdateEvent } from '#lib/upgrade/status.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
 import type { HeartbeatResult } from '../autonomy.ts'
 import type { TerminalHarness } from '../terminal/mod.ts'
@@ -17,7 +18,7 @@ interface Duty {
   phase: 'working' | 'waiting' | 'verified' | 'owner'
   missions: Mission[]
   summary: string
-  reply?: { access: string; answer: string }
+  reply?: { access: string; answer: string; at?: number }
   retryAt?: number
   finished?: number
 }
@@ -42,20 +43,40 @@ const permission = (install: Installation) => join(folder(install), 'permission.
 const record = (install: Installation) => join(folder(install), 'latest.json')
 const lock = (install: Installation) => join(folder(install), 'lock')
 export const readDuty = (install: Installation) => readJson<Duty>(record(install))
+/** The updater can finish independently while a question is open. A dismissed notice, an empty
+ * status file or a new check alone cannot retire it. Keep the original record for inspection. */
+export async function currentDuty(install: Installation) {
+  const duty = await readDuty(install)
+  if (
+    duty?.phase === 'owner' &&
+    (await history(install)).some(
+      (event) => event.at >= duty.started && (event.phase === 'updated' || event.phase === 'current'),
+    )
+  )
+    return
+  return duty
+}
+export const dutyId = (duty: Duty) => hash('update:' + duty.target + ':' + duty.started)
+export function questionRevision(duty: Duty, access: string | null) {
+  if (!access || duty.phase !== 'owner' || duty.reply?.access === access) return
+  return hash(JSON.stringify([dutyId(duty), duty.original, duty.finished, duty.summary, duty.missions, access]))
+}
 export const grant = (install: Installation) => readJson<string>(permission(install))
 export async function setDuty(install: Installation, enabled: boolean) {
   await writeJson(permission(install), enabled ? randomUUID() : null)
 }
 
 /** An explicit reply reopens only this question. It grants no new authority and cannot lift a rollback hold. */
-export async function replyToDuty(install: Installation, target: string, answer: string) {
+export async function replyToDuty(install: Installation, target: string, answer: string, revision?: string) {
   return withProcessLock(lock(install), async () => {
     const access = await grant(install)
-    const saved = await readDuty(install)
+    const saved = await currentDuty(install)
     if (!access || saved?.phase !== 'owner' || saved.target !== target || !isCommit(target))
       throw new Error('Enable maintenance and select the full commit of the update awaiting your decision.')
+    if (revision && questionRevision(saved, access) !== revision)
+      throw new Error('The maintenance question or its permission changed. Review the latest report before answering.')
     if (!answer.trim() || answer.length > 1200) throw new Error('Give a reply of 1 to 1200 characters.')
-    await writeJson(record(install), { ...saved, reply: { access, answer: answer.trim() } })
+    await writeJson(record(install), { ...saved, reply: { access, answer: answer.trim(), at: nowMs() } })
   })
 }
 

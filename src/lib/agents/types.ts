@@ -1,7 +1,7 @@
 import type { AgentIdentity } from '#shared/config/types.ts'
 
 /** Both the creation form and the guest's initial profile use this brief. */
-export interface AgentBrief extends AgentIdentity {
+export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
   outcome?: string
   responsibilities: string
   success: string
@@ -44,7 +44,23 @@ export const pressRelations: AgentBrief = {
 }
 
 export type AgentAction = 'start' | 'stop'
+export interface MaintenanceItem {
+  id: string
+  at: number
+  state: 'checking' | 'decision' | 'blocked' | 'verified'
+  message: string
+  workId?: string
+  target?: string
+  open?: 'automations' | 'settings/about'
+}
+export interface AgentNotice {
+  key: string
+  name: string
+  message: string
+  workId?: string
+}
 export interface AgentSummary extends AgentBrief {
+  maintenance?: MaintenanceItem[]
   /** A confirmation for one registration must never apply to a replacement with the same key. */
   registration: string
   portraitRequested?: boolean

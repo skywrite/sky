@@ -2,9 +2,16 @@ import type { z } from 'zod'
 import { AgentChat, AssignmentReport, type AgentMessage, type AssignmentCommand } from '#lib/agents/assignments.ts'
 import { AgentError, type AgentsHost } from '#lib/agents/host.ts'
 import { isChatPng, maxImageBytes } from '#lib/agents/image.ts'
+import { maintenanceReport } from '#lib/agents/maintenance/report.ts'
+import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.ts'
 import { selfKey } from '#lib/agents/types.ts'
 
-async function readReport<T extends AssignmentReport>(response: Response, key: string, schema: z.ZodType<T>) {
+async function readReport<T extends { agent: string }>(
+  response: Response,
+  key: string,
+  schema: z.ZodType<T>,
+  limit = 1_000_000,
+) {
   if (!response.body || !response.headers.get('content-type')?.startsWith('application/json')) {
     throw new AgentError('The agent does not support this request yet. Update Sky in its notebook and retry.')
   }
@@ -16,7 +23,7 @@ async function readReport<T extends AssignmentReport>(response: Response, key: s
     const chunk = await reader.read()
     if (chunk.done) break
     text += decoder.decode(chunk.value, { stream: true })
-    if (text.length > 1_000_000) {
+    if (text.length > limit) {
       await reader.cancel()
       throw new AgentError('The agent’s response is too large. Open its notebook to review the work.')
     }
@@ -30,6 +37,38 @@ async function readReport<T extends AssignmentReport>(response: Response, key: s
   if (!result.success || result.data.agent !== key)
     throw new AgentError('The VM did not confirm the expected agent identity. Check the agent setup before retrying.')
   return result.data
+}
+
+/** The background host check already holds the registration lock and has verified the VM mappings. */
+export async function maintenanceRequest(port: number, key: string) {
+  const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/maintenance', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(2500),
+  })
+  if (response.status === 404) return
+  return readReport(response, key, maintenanceReport, 32_768)
+}
+
+export async function updateRequest(host: AgentsHost, key: string, id: string, input?: UpdateAnswer) {
+  const port = await host.assignmentPort(key)
+  const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/maintenance/' + encodeURIComponent(id)
+  const send = async (body?: UpdateAnswer) => {
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      ...(body && { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
+    })
+    if (!response.ok)
+      throw new AgentError('The maintenance report changed or is unavailable. Reload it before answering.')
+    const report = await readReport(response, key, updateReview, 100_000)
+    if (report.id !== id) throw new AgentError('The update changed. Open the latest report.')
+    return report
+  }
+  const report = await send()
+  if (!input) return report
+  if (report.target !== input.target || report.revision !== input.revision)
+    throw new AgentError('The question or permission changed. Reload the report. Your answer was not sent.')
+  return send(input)
 }
 
 export async function agentRequest(host: AgentsHost, key: string, input?: AssignmentCommand, id?: string) {

@@ -4,7 +4,9 @@ import { fixture, problem } from '#lib/upgrade/fixtures.ts'
 import { nowMs, setPolicy, type Installation } from '#lib/upgrade/state.ts'
 import type { UpdateEvent } from '#lib/upgrade/status.ts'
 import { assert, test } from '#test'
-import { grant, maintain, readDuty, replyToDuty, setDuty, type MaintenanceHost } from './duty.ts'
+import { dutyId, grant, maintain, readDuty, replyToDuty, setDuty, type MaintenanceHost } from './duty.ts'
+import { guestReport } from './report.ts'
+import { reviewUpdate } from './review.ts'
 import { requestRetry } from './runtime.ts'
 
 const target = 'a'.repeat(40)
@@ -220,6 +222,94 @@ test('A reply reopens one question without granting a repair or lifting an updat
       should: 'provide the answer once to a fresh investigation and never assume a retry',
       actual: [!!wrong, (seen as { reply?: unknown })?.reply, actions, (await readDuty(install))?.summary],
       expected: [true, { question, answer }, [], 'Needs review.'],
+    })
+  })
+})
+
+test('An update decision stays private and applies once to the precise question and permission reviewed', async () => {
+  await fixture(async ({ install }) => {
+    const { host } = scenario(install)
+    await setDuty(install, true)
+    await maintain({
+      ...host,
+      decide: async (options) => {
+        await host.decide(options)
+        return { action: 'owner', summary: 'Review the prerequisite change.' }
+      },
+      terminal: async (request, signal) => ({
+        ...(await host.terminal(request, signal)),
+        changes: ['Replaced the private helper.'],
+        rollback: 'Restore the saved helper.',
+      }),
+    })
+    const saved = (await readDuty(install))!
+    const id = dutyId(saved)
+    const read = () => reviewUpdate(install, 'atlas', id)
+    const snapshot = () =>
+      guestReport('atlas', install.home, install, { list: async () => [], today: () => '2031-04-10' })
+    const automatic = await snapshot()
+    const initial = (await read())!
+    const reply = (revision: string) =>
+      reviewUpdate(install, 'atlas', id, { target, revision, answer: 'Check the installed version.' })
+    await setDuty(install, false)
+    await setDuty(install, true)
+    const stale = await reply(initial.revision!)
+    const current = (await read())!
+    const accepted = await reply(current.revision!)
+    const repeated = await reply(current.revision!)
+    const stalled = await guestReport(
+      'atlas',
+      install.home,
+      install,
+      { list: async () => [], today: () => '2031-04-10' },
+      nowMs() + 60 * 60_000,
+    )
+    assert({
+      given: 'a question, a revoked and restored permission, then the same submitted answer twice',
+      should: 'disclose only on demand, reject the stale version, and keep the answer private',
+      actual: [
+        automatic.items[0]?.state,
+        JSON.stringify(automatic).includes('helper'),
+        initial.evidence.includes('Restore the saved helper.'),
+        initial.evidence.includes('Tool version'),
+        JSON.stringify(initial).includes((await grant(install))!),
+        stale,
+        accepted?.answered,
+        repeated,
+        (await snapshot()).items[0]?.state,
+        stalled.items[0]?.state,
+        JSON.stringify(await read()).includes('Check the installed version.'),
+      ],
+      expected: ['decision', false, true, true, false, undefined, true, undefined, 'checking', 'blocked', false],
+    })
+  })
+})
+
+test('An independent update closes its owner question even when a browser is still open', async () => {
+  await fixture(async ({ install }) => {
+    const { host } = scenario(install)
+    await setDuty(install, true)
+    await maintain({ ...host, decide: async () => ({ action: 'owner', summary: 'Review this update.' }) })
+    const saved = (await readDuty(install))!
+    const id = dutyId(saved)
+    const review = (await reviewUpdate(install, 'atlas', id))!
+    const file = join(install.state, 'history.json')
+    const event = { ...failure, at: saved.started + 1 }
+    await writeJson(file, [{ ...event, phase: 'checked' }])
+    const checked = await reviewUpdate(install, 'atlas', id)
+    await writeJson(file, [{ ...event, phase: 'updated' }])
+    const input = { target, revision: review.revision!, answer: 'Try again.' }
+    const stale = await reviewUpdate(install, 'atlas', id, input)
+    const late = await problem(replyToDuty(install, target, input.answer, input.revision))
+    const report = await guestReport('atlas', install.home, install, {
+      list: async () => [],
+      today: () => '2031-04-10',
+    })
+    assert({
+      given: 'a later update check and a real completed update after the question appeared',
+      should: 'retire only after installation, reject the pending reply and retain the original evidence',
+      actual: [checked?.revision === review.revision, stale, !!late, report.items, await readDuty(install)],
+      expected: [true, undefined, true, [], saved],
     })
   })
 })
