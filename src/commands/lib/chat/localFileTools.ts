@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto'
 import { constants, createReadStream, type Stats } from 'node:fs'
 import {
   copyFile,
-  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -18,6 +17,8 @@ import {
 import * as path from 'node:path'
 import { tool } from 'ai'
 import { z } from 'zod'
+import { HEADLESS } from '#config'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import { parseWithError } from '#shared/yaml/mod.ts'
 import { createFileTools, resolveFilePath, type FileToolsOptions } from './fileTools.ts'
@@ -138,6 +139,7 @@ export async function writeTextFile(
   input: { path: string; content: string },
   cwd: string,
   signal?: AbortSignal,
+  inAgent = HEADLESS,
 ): Promise<WriteTextFileOutput> {
   let location = input.path
   let staging: string | undefined
@@ -158,8 +160,8 @@ export async function writeTextFile(
         'The written text could not be verified. No destination file was created. Check the disk and retry.',
       )
     signal?.throwIfAborted()
-    // Same-volume linking publishes the complete file and atomically refuses existing files, folders and symlinks.
-    await link(temporaryFile, location)
+    // This publishes the complete file and refuses existing files, folders and symlinks.
+    await linkOrRename(temporaryFile, location, inAgent)
     output = { success: true, path: location, bytes: content.length }
   } catch (error) {
     output = { success: false, path: location, error: problem(error) }
@@ -216,7 +218,12 @@ async function digest(location: string): Promise<string> {
 }
 
 /** Exclusive destination claims prevent clobbering, including two simultaneous moves to the same name. */
-export async function movePath(input: { source: string; destination: string }, cwd: string, signal?: AbortSignal) {
+export async function movePath(
+  input: { source: string; destination: string },
+  cwd: string,
+  signal?: AbortSignal,
+  inAgent = HEADLESS,
+) {
   const source = resolve(input.source, cwd)
   const destination = resolve(input.destination, cwd)
   let filesMoved = 0
@@ -249,8 +256,9 @@ export async function movePath(input: { source: string; destination: string }, c
       }
       if (!current.isFile() || !unchanged(entry.info, current))
         throw new Error(`The source file changed during the move: ${entry.source}`)
+      let how: 'linked' | 'renamed' | 'copied' = 'copied'
       try {
-        await link(entry.source, target)
+        how = await linkOrRename(entry.source, target, inAgent)
       } catch (error) {
         if (codeOf(error) !== 'EXDEV') throw error
         await copyFile(entry.source, target, constants.COPYFILE_EXCL)
@@ -259,10 +267,13 @@ export async function movePath(input: { source: string; destination: string }, c
           throw new Error(`The copied file could not be verified. The source was preserved: ${entry.source}`)
       }
       destinationCreated = true
-      signal?.throwIfAborted()
-      if (!unchanged(entry.info, await lstat(entry.source)))
-        throw new Error(`The source file changed during the move. Both paths were preserved: ${entry.source}`)
-      await unlink(entry.source)
+      // A rename already took the old name away.
+      if (how !== 'renamed') {
+        signal?.throwIfAborted()
+        if (!unchanged(entry.info, await lstat(entry.source)))
+          throw new Error(`The source file changed during the move. Both paths were preserved: ${entry.source}`)
+        await unlink(entry.source)
+      }
       filesMoved++
     }
     // Only remove empty source folders. Files added during the move must never be deleted.

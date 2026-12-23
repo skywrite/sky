@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { link, lstat, mkdir, readFile, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isMap, isScalar, parseDocument, type Document as YamlDocument } from 'yaml'
 import {
@@ -20,6 +20,7 @@ import {
 import { withProcessLock } from '#lib/jobs/files.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import { createNumberedFile } from '#lib/nbfs/createNumberedFile.ts'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { copyFileDedup, safeAttachmentName } from '#lib/notebook/attachments.ts'
 import { atomicWrite, hash } from '#lib/outbox/files.ts'
 import { createCardStaging } from '#lib/people/businessCard.ts'
@@ -468,12 +469,11 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
             await safeFile(source)
             await safeFile(target)
             const contents = await readFile(source, 'utf8')
-            // A new name is linked first, so an existing file is never replaced; a change of case renames in place
+            // An existing file is never replaced; a change of case renames in place
             if (from.toLowerCase() === to.toLowerCase()) await rename(source, target)
             else {
               await mkdir(path.dirname(target), { recursive: true })
-              await link(source, target)
-              await unlink(source)
+              if ((await linkOrRename(source, target)) === 'linked') await unlink(source)
             }
             store.delete(source)
             store.set(target, contents)

@@ -10,8 +10,9 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, existsSync } from 'node:fs'
-import { copyFile, link, mkdir, open, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, unlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { type Attachment, isRelativeAttachmentPath } from '#shared/models/Markdown/Document/attachment.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
@@ -93,7 +94,7 @@ async function publishTemporaryDedup(
     const targetPath = path.join(attachDir, targetName)
     try {
       // Publish complete bytes atomically; concurrent captures must never overwrite a namesake.
-      await link(temporary, targetPath)
+      await linkOrRename(temporary, targetPath)
       return targetName
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error

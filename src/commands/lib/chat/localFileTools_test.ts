@@ -315,6 +315,40 @@ test('simultaneous file and directory moves to one destination have only one win
     }
   }))
 
+test('an agent writes and moves files by renaming them, and still never overwrites', async () =>
+  fixture(async (root) => {
+    const written = await writeTextFile({ path: 'notes/2026/Atlas.md', content: 'Atlas' }, root, undefined, true)
+    const taken = await writeTextFile({ path: 'notes/2026/Atlas.md', content: 'Other' }, root, undefined, true)
+    const moved = await movePath({ source: 'notes', destination: 'archive/notes' }, root, undefined, true)
+    await Promise.all(['one', 'two'].map((name) => writeFile(path.join(root, name), name)))
+    const race = await Promise.all(
+      ['one', 'two'].map((name) => movePath({ source: name, destination: 'result' }, root, undefined, true)),
+    )
+    const winner = race.findIndex((result) => result.success)
+    assert({
+      given: 'a new file, a second write to its name, a folder move and two files that race for one name',
+      should: 'move whole files, refuse the taken names and keep the file that lost',
+      actual: [
+        written.success,
+        taken.success,
+        [moved.success, moved.filesMoved, await exists(path.join(root, 'notes'))],
+        await readFile(path.join(root, 'archive/notes/2026/Atlas.md'), 'utf8'),
+        race.filter((result) => result.success).length,
+        await readFile(path.join(root, 'result'), 'utf8'),
+        (await readdir(root)).sort(),
+      ],
+      expected: [
+        true,
+        false,
+        [true, 1, false],
+        'Atlas',
+        1,
+        ['one', 'two'][winner],
+        ['archive', ['one', 'two'][1 - winner], 'result'].sort(),
+      ],
+    })
+  }))
+
 test('recursive moves reject symlinks and destinations inside the source before changing files', async () =>
   fixture(async (root) => {
     await mkdir(path.join(root, 'source'))

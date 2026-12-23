@@ -49,3 +49,9 @@ On the Mac it still uses the hard link, which also refuses files created by othe
 - Deleting an open file and writing to it afterwards.
 
 Check guest writes in a shared folder of a throwaway VM.
+
+**2026-12-23, the other places.** Notebook migrations, files written or moved in a chat, renamed people, new memories
+and attachments used the same three steps.
+They and `createDayFile` now share `linkOrRename` in `lib/nbfs`, which links on the Mac and renames in an agent.
+A migration calls `renameIfFree` directly, without a lock: Sky is paused, and its recovery bundle has to stay small.
+Browser downloads were never affected, because Sky copies them from the VM's own disk.

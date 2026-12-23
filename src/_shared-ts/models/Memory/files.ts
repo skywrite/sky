@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { link, lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { missing, withProcessLockAt } from '#lib/jobs/files.ts'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { memoryRevision } from './note.ts'
 
 /** Keep process locks off the synced volumes, including for isolated replays. */
@@ -35,7 +36,7 @@ export async function publishMemoryFile(
     await handle.writeFile(content, 'utf8')
     await handle.sync()
     await handle.close()
-    if (mode === 'create') await link(temporary, file)
+    if (mode === 'create') await linkOrRename(temporary, file)
     else {
       // A text editor outside Sky can save while the new file is being staged.
       if ((await readMemoryFile(file)) !== mode.expected) throw new Error('Memory changed before replacement.')
