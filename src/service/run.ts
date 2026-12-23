@@ -44,7 +44,8 @@ import { createReviewRuntime } from './handler/day/review/createReviewHost.ts'
 import { createExtensionsHost } from './handler/extensions/createExtensionsHost.ts'
 import { createFutureHost } from './handler/future/createFutureHost.ts'
 import { createImportHost } from './handler/import/createImportHost.ts'
-import { createMadeHost } from './handler/made/createMadeHost.ts'
+import { createMadeHost, type MadeHost } from './handler/made/createMadeHost.ts'
+import { createReferenceHost } from './handler/made/reference/createReferenceHost.ts'
 import { createMeetingsHost } from './handler/meetings/createMeetingsHost.ts'
 import { createOutboxHost } from './handler/outbox/createOutboxHost.ts'
 import { createMapsHost } from './handler/places/google.ts'
@@ -202,6 +203,11 @@ if (process.platform === 'darwin') {
   agents.software = createAgentSoftware(agents, config, () => hold('agent package installation'))
   agents.broker = createBrokerManager(agents, config, () => hold('agent broker request'))
 }
+// Each asks the other: what a made thing is, and which of its files must stay for the next one.
+const made: MadeHost = createMadeHost(config, () => server.markdownStore, {
+  keptForReuse: () => referenceFiles.files(),
+})
+const referenceFiles = createReferenceHost(config, { made: (id) => made.thing(id) })
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -248,7 +254,8 @@ const server = createServer({
   needsResponse,
   tracking,
   streaks: createStreaksHost(config),
-  made: createMadeHost(config, () => server.markdownStore),
+  made,
+  referenceFiles,
   future: createFutureHost(config, env.toObject(), () => server.markdownStore, tracking.store),
   week: createWeekHost(config, env.toObject()),
   imports: createImportHost(config, env.toObject()),

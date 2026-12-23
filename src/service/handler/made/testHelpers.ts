@@ -5,9 +5,12 @@ import { MadeAttempts } from '#lib/made/attempts.ts'
 import { madeDir, MadeStore } from '#lib/made/store.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { dayActionDir } from '#shared/nbfs/mod.ts'
+import type { ChatRoutesOptions } from '../chat/mod.ts'
 import { chatSourceLinks } from '../chat/sourceLinks.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
-import { createMadeHost, type MadeHostOptions } from './createMadeHost.ts'
+import { createMadeHost, type MadeHost, type MadeHostOptions } from './createMadeHost.ts'
+import { createReferenceHost } from './reference/createReferenceHost.ts'
+import { plainPainter } from './reference/testHelpers.ts'
 
 export const SHEET = 'https://docs.google.com/spreadsheets/d/f1/edit'
 
@@ -22,7 +25,8 @@ type WriteNote = (kind: 'image' | 'googleDoc' | 'chat', day: string, name: strin
 /**
  * A small made-up notebook for Sky Made: an image note, a mission note, the chat that ran the
  * mission, and one record of a PDF a chat made. `more` adds to it before the notebook is read;
- * `host` replaces any of the stand-ins the page's host is given. "Today" is 2026-12-06.
+ * `host` replaces any of the stand-ins the page's host is given, and `chat` answers messages.
+ * "Today" is 2026-12-06.
  */
 export async function madeFixture(
   more?: (f: {
@@ -33,6 +37,7 @@ export async function madeFixture(
     write: WriteNote
   }) => Promise<void>,
   host: MadeHostOptions = {},
+  chat?: (notebook: string) => ChatRoutesOptions,
 ) {
   const root = await mkdtemp(path.join(tmpdir(), 'sky-made-route-'))
   const config = {
@@ -42,6 +47,7 @@ export async function madeFixture(
     DIR_STATE_AI_CHATS: path.join(root, 'state', 'ai', 'chats'),
     DIR_DAY_ATTACHMENTS: path.join(root, 'attachments'),
     DIR_USER_DATA: path.join(root, 'data'),
+    DIR_FILES: path.join(root, 'data', 'files'),
   }
   const home = path.join(root, 'home')
   const desktop = path.join(home, 'Desktop')
@@ -93,7 +99,7 @@ export async function madeFixture(
     'Built three tabs.',
     '',
   ])
-  const chat = await write('chat', '2026-12-03', '16-10_chat_Launch-budget.md', [
+  const budgetChat = await write('chat', '2026-12-03', '16-10_chat_Launch-budget.md', [
     '---',
     'created: 2026-12-03 16:10',
     'rel:',
@@ -135,15 +141,19 @@ export async function madeFixture(
   const attempts = new MadeAttempts()
   const revealed: string[] = []
   const pictured: string[] = []
-  const made = createMadeHost(config, () => notebook, {
-    attempts,
+  const mac = {
     today: async () => '2026-12-06',
     home,
     trashDir: path.join(root, 'trash'),
-    reveal: async (file) => {
+    reveal: async (file: string) => {
       revealed.push(file)
       return true
     },
+  }
+  const made: MadeHost = createMadeHost(config, () => notebook, {
+    ...mac,
+    attempts,
+    keptForReuse: () => referenceFiles.files(),
     // Stands in for the Mac drawing a PDF's first page: a picture a browser can load, and a record of the ask.
     firstPage: async (file) => {
       pictured.push(file)
@@ -151,7 +161,12 @@ export async function madeFixture(
     },
     ...host,
   })
-  const app = createTestHttpApp([config.DIR_TIME], { made })
+  const referenceFiles = createReferenceHost(config, {
+    ...mac,
+    made: (id) => made.thing(id),
+    painter: plainPainter({ notebook: config.DIR_BASE, media: config.DIR_USER_DATA }),
+  })
+  const app = createTestHttpApp([config.DIR_TIME], { made, referenceFiles, chat: chat?.(config.DIR_BASE) })
   const get = (route: string) => app.request(`http://localhost/made/_api${route}`)
   const post = (route: string, headers: Record<string, string> = {}) =>
     app.request(`http://localhost/made/_api${route}`, { method: 'POST', headers })
@@ -163,7 +178,8 @@ export async function madeFixture(
     revealed,
     pictured,
     record,
-    chat,
+    chat: budgetChat,
+    referenceFiles,
     pdf,
     invite,
     desktop,

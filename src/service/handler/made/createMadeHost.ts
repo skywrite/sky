@@ -8,7 +8,7 @@ import { firstPagePng } from '#lib/made/firstPage.ts'
 import { mergeMade } from '#lib/made/list.ts'
 import { aboutOf, attemptView, type MadeReportView, viewOf } from '#lib/made/report.ts'
 import { madeDir, MadeStore } from '#lib/made/store.ts'
-import type { MadeEntry } from '#lib/made/types.ts'
+import type { MadeEntry, MadeKind } from '#lib/made/types.ts'
 import { safeAttachmentName } from '#lib/notebook/attachments.ts'
 import { runCommand } from '#lib/sys/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
@@ -42,6 +42,33 @@ export interface MadeHostOptions {
   desktopDir?: string
   /** Monotonic millisecond clock for cache and undo expiry (defaults to `performance.now`) */
   now?: () => number
+  /** The files Reference Files points at: they stay where they are when the thing they belong to is deleted here */
+  keptForReuse?: () => Promise<Set<string>>
+}
+
+/** A made thing as the rest of Sky may ask for it. */
+export interface MadeThing {
+  kind: MadeKind
+  title: string
+  /** Where it lives outside this Mac */
+  url?: string
+  /** Its files that are still on this Mac */
+  files: string[]
+}
+
+export interface MadeHost extends MadeRoutesOptions {
+  /** The thing with this id, for Reference Files to keep; null when the list has none */
+  thing: (id: string) => Promise<MadeThing | null>
+}
+
+/** The notebook's current day, `YYYY-MM-DD`. */
+export async function notebookToday(timeDir: string): Promise<string> {
+  try {
+    return (await fetchNow({ timeDir })).plainDateTime.date
+  } catch {
+    // A notebook with no started day still has a today.
+    return PlainDate.today().ymd
+  }
 }
 
 /** What one delete did, kept for a while so it can be undone. */
@@ -148,21 +175,12 @@ export function createMadeHost(
   config: MadeHostConfig,
   notebook: () => MarkdownStore | null,
   options: MadeHostOptions = {},
-): MadeRoutesOptions {
+): MadeHost {
   const store = new MadeStore(madeDir(config.DIR_STATE))
   const attempts = options.attempts ?? madeAttempts
   const sourceLinks = chatSourceLinks(path.join(config.DIR_STATE_AI_CHATS, 'source-links'))
   const home = options.home ?? os.homedir()
-  const today =
-    options.today ??
-    (async () => {
-      try {
-        return (await fetchNow({ timeDir: config.DIR_TIME })).plainDateTime.date
-      } catch {
-        // A notebook with no started day still has a today.
-        return PlainDate.today().ymd
-      }
-    })
+  const today = options.today ?? (() => notebookToday(config.DIR_TIME))
   const reveal =
     options.reveal ??
     (async (file: string) => process.platform === 'darwin' && (await runCommand('open', ['-R', file])).success)
@@ -285,6 +303,13 @@ export function createMadeHost(
 
   return {
     report,
+    async thing(id) {
+      const entry = await entryOf(id)
+      if (!entry) return null
+      const files: string[] = []
+      for (const file of entry.paths ?? []) if (await isFile(file)) files.push(file)
+      return { kind: entry.kind, title: entry.title, ...(entry.url ? { url: entry.url } : {}), files }
+    },
     async file(id, index) {
       const file = (await entryOf(id))?.paths?.[index]
       return file && madeContentType(file) && (await isFile(file)) ? file : null
@@ -324,7 +349,9 @@ export function createMadeHost(
       if (!entry) return null
       // A thing is every time it was made: the latest and what came before it go together.
       const makes = [entry, ...(entry.history ?? [])]
-      const files = [...new Set(makes.flatMap((make) => make.paths ?? []))]
+      // One kept for reuse is still wanted: it leaves this list, and its file stays where it is.
+      const reused = (await options.keptForReuse?.()) ?? new Set<string>()
+      const files = [...new Set(makes.flatMap((make) => make.paths ?? []))].filter((file) => !reused.has(file))
       const moves: Removal['moves'] = []
       try {
         for (const file of files) {

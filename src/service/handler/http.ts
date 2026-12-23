@@ -62,6 +62,8 @@ import { createJournalRoutes, type JournalOptions } from './journal/mod.ts'
 import { createLinks } from './links/mod.ts'
 import { localRequestsOnly } from './localRequest.ts'
 import { createMadeRoutes, type MadeRoutesOptions } from './made/mod.ts'
+import type { ReferenceHost } from './made/reference/createReferenceHost.ts'
+import { createReferenceRoutes } from './made/reference/mod.ts'
 import {
   decodeRoutePath,
   exportMarkdownPreviewPdf,
@@ -159,6 +161,8 @@ export interface HttpHandlerOptions {
   streaks?: StreaksRoutesOptions
   /** What Sky has made, for the Sky Made page; without it the page says it is unavailable */
   made?: MadeRoutesOptions
+  /** What is kept to start new things from, for the Reference Files in Sky Made and for a chat's attachments */
+  referenceFiles?: ReferenceHost
   future?: FutureRoutesOptions
   /** The week page's command host; without it the page reads, but starts, ends and creates nothing */
   week?: WeekCommands
@@ -540,6 +544,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.tracking) app.route('/tracking/_api', createTrackingRoutes(options.tracking))
   if (options.streaks) app.route('/streaks/_api', createStreaksRoutes(options.streaks))
   if (options.made) app.route('/made/_api', createMadeRoutes(options.made))
+  if (options.referenceFiles) app.route('/made/reference-files/_api', createReferenceRoutes(options.referenceFiles))
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
 
   // A file dropped on the day: the upload, its read-back, the run, its questions.
@@ -1025,6 +1030,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       : c.html(renderAppHtml('sky · Streaks')),
   )
   app.get('/made', (c) => c.html(renderAppHtml('sky · Sky Made')))
+  app.get('/made/reference-files', (c) => c.html(renderAppHtml('sky · Reference Files')))
+  app.get('/made/reference-files/_api/*', (c) => c.json({ message: 'Reference Files is unavailable.' }, 404))
   app.get('/made/*', (c) =>
     c.req.path === '/made/_api' || c.req.path.startsWith('/made/_api/')
       ? c.json({ message: 'Sky Made is unavailable.' }, 404)

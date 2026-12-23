@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { MadeReportView } from '#lib/made/report.ts'
+import { exists } from '#shared/fs/mod.ts'
 import { dayAttachmentsDir } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -531,6 +532,31 @@ test('Sky Made — deleting an image a chat made takes its working files, and le
         ],
         1,
       ],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
+test('Sky Made — deleting a thing kept for reuse leaves its file where Reference Files points', async () => {
+  const f = await fixture()
+  try {
+    const { items } = (await (await f.get('/list')).json()) as { items: { id: string; kind: string }[] }
+    const pdf = items.find((item) => item.kind === 'pdf')!
+    await f.referenceFiles.keep({ made: pdf.id })
+    const deleted = (await (await f.post(`/delete/${encodeURIComponent(pdf.id)}`)).json()) as { trashed: number }
+    const left = (await (await f.get('/list')).json()) as { items: { id: string }[] }
+    const [kept] = await f.referenceFiles.list()
+    assert({
+      given: 'a PDF on the Desktop, kept for reuse and then deleted from Sky Made',
+      should: 'take it off that list, move nothing to the Trash, and still start from it',
+      actual: [
+        deleted.trashed,
+        left.items.some((item) => item.id === pdf.id),
+        await exists(f.pdf),
+        [kept?.title, kept?.usable],
+      ],
+      expected: [0, false, true, ['Atlas board one-pager', true]],
     })
   } finally {
     await f.dispose()

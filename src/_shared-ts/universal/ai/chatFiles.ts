@@ -25,6 +25,23 @@ export function withChatFiles(message: string, files: readonly ChatFileRef[]): s
   return [message.trim(), ...links].filter(Boolean).join('\n\n')
 }
 
+const REFERENCE_PAGE = '/made/reference-files?ref='
+
+/** The address a reference file rides on a message by, until the service puts its own in place. */
+export const referenceClipUrl = (id: string): string => `${REFERENCE_PAGE}${encodeURIComponent(id)}`
+
+/** The reference file such an address names; null for any other address. */
+export function referenceIdOf(url: string): string | null {
+  if (!url.startsWith(REFERENCE_PAGE)) return null
+  const id = url.slice(REFERENCE_PAGE.length)
+  try {
+    return decodeURIComponent(id)
+  } catch {
+    // Typed by hand and broken: it names nothing, which is what the person is then told.
+    return id
+  }
+}
+
 /** Only trailing attachment links are clips; the person's other markdown stays verbatim. */
 export function splitChatFiles(message: string): { text: string; files: ChatFileRef[] } {
   let text = message.trimEnd()
