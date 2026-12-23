@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, open, readFile, readlink, rename, symlink, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readlink, rename, symlink, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -67,6 +67,23 @@ export async function writeJson(
       if (!missing(error)) throw error
     })
   }
+}
+
+/**
+ * Rename a file to a name that must still be free. Anything holding the name throws `EEXIST`, as it does with `link`,
+ * including a broken symlink. Writers that can race for the same name need a lock around this.
+ */
+export async function renameIfFree(from: string, to: string): Promise<void> {
+  const taken = await lstat(to).then(
+    () => true,
+    (error: unknown) => {
+      if (missing(error)) return false
+      throw error
+    },
+  )
+  if (taken)
+    throw Object.assign(new Error(`EEXIST: file already exists, rename '${from}' -> '${to}'`), { code: 'EEXIST' })
+  await rename(from, to)
 }
 
 /**
