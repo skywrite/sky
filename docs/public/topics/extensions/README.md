@@ -5,23 +5,15 @@ updated: 2026-12-23
 
 # Extensions
 
-An extension is a folder that adds to Sky: commands, screens, settings.
-Version 1 is built: an extension runs inside Sky and can do whatever it
-wants, because its author is its only user. The format evolves once other
-people use these things. How it works is in
-[lib/extensions/docs](../../../../src/lib/extensions/docs/README.md).
+Extensions add commands, screens and settings to Sky.
+**Only install code you trust.** An extension runs inside Sky with the same access to your notebook and accounts.
+Version 1 assumes the author and user are the same person. It has no sandbox or per-extension permissions.
 
-The manifest is the folder's package.json, with Sky's few fields in a
-`sky` block. Identity is `author/slug`. The first extension is HubSpot.
-
-Extensions live in one public repository,
-[skywrite/extensions](https://github.com/skywrite/extensions), one folder
-per extension under `extensions/<author>/<slug>/`, grouped by its author's
-GitHub handle: `extensions/skywrite/hubspot` is the first. A folder is
-installed from a local checkout with
-`sky extensions:add <folder>`; installing by name from the repository
-comes later. An extension names Sky's packages as peer dependencies and
-installs nothing of Sky's: the host links them in.
+Install a folder from a local checkout with `sky extensions:add <folder>`.
+The [extensions repository](https://github.com/skywrite/extensions) groups examples by author and slug,
+including `extensions/skywrite/hubspot`.
+The [implementation guide](../../../../src/lib/extensions/docs/README.md) covers the manifest, shared packages
+and how Sky loads commands and screens.
 
 ## Notes
 

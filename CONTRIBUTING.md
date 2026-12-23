@@ -1,3 +1,8 @@
+---
+created: 2026-04-05
+updated: 2026-12-23
+---
+
 # Contributing to Sky
 
 Thanks for your interest in contributing. Sky is a personal operating system built on plaintext markdown — contributions that make it better for everyone are welcome.
@@ -42,6 +47,22 @@ Every PR gets reviewed. Response times vary — this is a side project. If somet
 - New commands that follow existing patterns
 - Documentation fixes
 - Test coverage for untested code paths
+
+## Refreshing CI timing baselines
+
+The [test workflow](.github/workflows/tests.yml) uses [recorded timings](.github/test-timings/) to distribute
+the `cli` and `web-browser` tests across parallel jobs.
+If some jobs consistently take longer than others, download the timing artifacts from one successful run.
+From `src/`, merge the artifacts for each suite using the shard counts in the workflow.
+
+```bash
+bun run test/mergeTimings.ts --suite cli --expected-shards 2 \
+  --out ../.github/test-timings/cli.json /path/to/downloaded-artifacts
+bun run test/mergeTimings.ts --suite web-browser --expected-shards 4 \
+  --out ../.github/test-timings/web-browser.json /path/to/downloaded-artifacts
+```
+
+The script picks the latest attempt for each shard, rejects overlaps or empty shard outputs and writes sorted JSON.
 
 ## Questions?
 

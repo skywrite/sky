@@ -164,54 +164,54 @@ import { Command, CommandResult } from '#commands/mod.ts'
 | `#test` | `test/mod.ts` |
 | `#test/*` | `test/*` |
 
+## Dependencies
+
+Use the [pinned Bun version](INSTALL.md#1-install-bun) for the app in `src/` and the root `packages/*` workspace.
+Add application dependencies with `bun add <package>` from `src/`.
+The workspace has its own lockfile and installing it alone leaves the app's dependencies missing.
+
+The full developer check also runs the VS Code extension's checks.
+Use the Node version in [`extensions/vscode/.nvmrc`](../../extensions/vscode/.nvmrc) and install its packages with npm.
+You can run these checks without installing the extension in VS Code.
+
+From the checkout root, restore all three installs with their committed lockfiles.
+
+```bash
+(cd src && bun install --frozen-lockfile)
+bun install --frozen-lockfile
+(cd extensions/vscode && npm ci)
+```
+
 ## Toolchain
 
 | Tool | Purpose |
 |---|---|
 | [Bun](https://bun.sh) | Runtime, package manager, test runner |
-| [oxfmt](https://oxc.rs) | Formatting (Rust — 1000+ files in well under a second) |
+| [oxfmt](https://oxc.rs) | Formatting |
 | [oxlint](https://oxc.rs) | Linting (Rust, ESLint-compatible) |
 | [tsc](https://www.typescriptlang.org) | Type checking (TypeScript 7, native Go binary) |
 
-All from `src/`:
+Run these commands from `src/`.
 
 ```bash
 bun run dev:check        # full gate: fmt check + lint + typecheck + VS Code extension checks
 bun run dev:fmt          # format
 bun run dev:lint         # oxlint + banned-API and task-shape checks
 bun run dev:typecheck    # tsc --noEmit
-bun run dev:test:unit    # unit tests (6000+ across 1000+ files)
+bun run dev:test:unit    # unit tests
 ```
 
-**`bun run dev:check` (fmt check, lint, typecheck, and VS Code extension checks) is mandatory after changing code.**
+Run **`bun run dev:check`** after changing code.
 
 ## Testing
 
-- Runner: `bun test`, files colocated with source as `*_test.ts`
-- Assertions are riteway-style: `assert({ given, should, actual, expected })`
-- One file: `bun test path/to/file_test.ts`
-- Everything: `bun run dev:test:unit`
+Tests live beside their source in `*_test.ts` files and use `assert({ given, should, actual, expected })`.
+From `src/`, run one file with `bun test path/to/file_test.ts`.
+Use `bun run dev:test:unit` for the unit suite. A bare `bun test` also picks up end-to-end tests.
 
-Use `dev:test:unit` rather than a bare `bun test`.
-A bare `bun test` also picks up `*e2e*` browser and service end-to-end suites in `src/`, which `dev:test:unit` skips.
-VS Code extension tests live separately in `extensions/vscode/` and run with `bun run dev:test:vscode`.
-
-## Dependencies
-
-`bun add <package>` from `src/`. The repo has two independent installs and only one of them
-matters:
-
-| Directory | Contents |
-|---|---|
-| `src/` | **The application.** Every runtime dependency lives here. |
-| `./` (root) | Thin `packages/*` workspace, no third-party deps — installing here is nearly a no-op. |
-
-Restoring a fresh checkout without touching lockfiles:
-
-```bash
-cd src && bun install --frozen-lockfile
-cd ..  && bun install --frozen-lockfile
-```
+Run the web app's browser tests with `bun run dev:test:web:browser` and the VS Code extension tests with
+`bun run dev:test:vscode`.
+The [contributing guide](../../CONTRIBUTING.md#refreshing-ci-timing-baselines) covers how CI balances test runs.
 
 ## Contributing
 
