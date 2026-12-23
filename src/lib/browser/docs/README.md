@@ -1,13 +1,13 @@
 ---
 created: 2026-09-25
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Sky's browser
 
 Browser and native tasks share download evidence and recovery while keeping separate permissions.
-See [computer use](../../../../docs/topics/computer-use/README.md#what-the-pilot-can-verify) for the checked download
-contract and cross-app handoff.
+See [computer use](../../../../docs/public/topics/computer-use/README.md#what-the-pilot-can-verify)
+for the checked download contract and cross-app handoff.
 
 Sky can do things in a real browser window on the person's behalf: open a
 site, sign in with their help, find what the task names, download files and

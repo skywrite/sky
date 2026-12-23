@@ -1,6 +1,6 @@
 ---
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Browser tasks for account creation and checkout
@@ -17,18 +17,18 @@ Sky must be able to find out what happened without submitting twice.
 
 ## What Sky can reuse
 
-- The [private browser worker](../../src/lib/browser/docs/README.md#credential-backed-tasks) preserves website sessions,
+- The [private browser worker](../../../src/lib/browser/docs/README.md#credential-backed-tasks) preserves website sessions,
   fills saved logins and handles supported authenticator codes.
   Keep the selected Brave connection or Sky's persistent profile across retries.
   A saved session and permission to use a credential have separate lifetimes.
-- The [credential providers](../../src/lib/credentials/docs/README.md) can create vault items.
+- The [credential providers](../../../src/lib/credentials/docs/README.md) can create vault items.
   The browser's sign-in flow handles existing logins and excludes new-password fields.
-- The [agent broker](../../src/lib/agents/broker/browser.ts) already supports restricted signup forms on approved sites.
+- The [agent broker](../../../src/lib/agents/broker/browser.ts) already supports restricted signup forms on approved sites.
   It uses a separate agent profile and accepts ordinary text fields.
-  Reuse its [one-time approvals](../../src/lib/agents/broker/dispatch.ts) and keep agent and owner access separate.
-- [Checked downloads](../../src/lib/browser/task/downloads.ts) use the
-  [operation journal](../../src/lib/computerUse/journal.ts) to recover interrupted file saves.
-  A general [browser completion report](../../src/lib/browser/task/outcome.ts) can still follow a successful click
+  Reuse its [one-time approvals](../../../src/lib/agents/broker/dispatch.ts) and keep agent and owner access separate.
+- [Checked downloads](../../../src/lib/browser/task/downloads.ts) use the
+  [operation journal](../../../src/lib/computerUse/journal.ts) to recover interrupted file saves.
+  A general [browser completion report](../../../src/lib/browser/task/outcome.ts) can still follow a successful click
   without evidence that an account or order exists.
 
 ## 1. Make website submissions recoverable
@@ -44,8 +44,8 @@ The test passes when Sky finds the account and the server has received exactly o
   Recheck the actual form and destination after a wait, then consume the approval once.
   Acknowledging a handoff allows Sky to inspect the page again.
   Ordinary clicks, pressing Enter and switching tools must never bypass a required approval.
-- [ ] Add account and order evidence to [task results](../../src/lib/computerUse/result.ts).
-  Require the matching evidence before either the browser or the [chat plan](../../src/service/handler/chat/plan.ts)
+- [ ] Add account and order evidence to [task results](../../../src/lib/computerUse/result.ts).
+  Require the matching evidence before either the browser or the [chat plan](../../../src/service/handler/chat/plan.ts)
   marks that action complete.
   Keep a verified signup complete if checkout later fails.
 - [ ] On restart, check the account or order history first.
@@ -58,7 +58,7 @@ The test passes when Sky finds the account and the server has received exactly o
 - [ ] **Choose an identity.** Offer a personal or business identity from 1Password.
   Show the destination and requested fields locally, and ask only for missing information or an ambiguous choice.
   Keep provider references and preferences in Sky.
-  Sky's [Keychain store](../../src/lib/credentials/docs/README.md#keychain-compatibility) can be an explicit alternative
+  Sky's [Keychain store](../../../src/lib/credentials/docs/README.md#keychain-compatibility) can be an explicit alternative
   for saved logins.
   Never silently switch vaults or identities.
   Fill only the approved fields on the reviewed site through the private worker.

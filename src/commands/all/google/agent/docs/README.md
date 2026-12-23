@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -249,7 +249,7 @@ A mission that touched files leaves one record in the notebook, under the
 day's `actions/google-docs/` folder, named by time, medium and title
 (`lib/artifact.ts`). Docs, Slides and Sheets share the folder; the medium
 tag tells them apart. The folder is named once, in the notebook's kind
-table ([nbfs](../../../../../../docs/nbfs.md)).
+table ([nbfs](../../../../../../docs/public/nbfs.md)).
 
 The day record keeps the mission, report, links and complete Markdown from
 the agent's last document read. Pagination limits the model's output, not

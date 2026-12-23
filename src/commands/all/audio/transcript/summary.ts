@@ -434,7 +434,7 @@ export default class AudioTranscriptSummaryTask extends Command {
     // 4. Extract structured metadata with second AI call
     // Shape the extract and correction prompts are asked to return. Every field
     // is optional: the model omits what it can't find, and `time` is passed
-    // through verbatim (extended notebook hours are valid — see docs/nbfs.md).
+    // through verbatim (extended notebook hours are valid — see docs/public/nbfs.md).
     interface ExtractedMetadata {
       title?: string
       time?: string

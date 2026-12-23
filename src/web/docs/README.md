@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # The web app's shell and client
@@ -45,7 +45,7 @@ features share goes in `client/lib/`; a piece every page shows goes in
 `client/shell/`.
 
 The Map/Timeline surface and its persistent work, Sky, Today, and Outbox contracts
-are described in the [workstream design](../../../docs/topics/workstreams/README.md).
+are described in the [workstream design](../../../docs/public/topics/workstreams/README.md).
 
 ## Stylesheet ownership
 

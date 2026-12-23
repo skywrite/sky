@@ -44,7 +44,7 @@ test('extractTypedTime preserves extended notebook hours', () => {
     expected: '49:30',
   })
   assert({
-    given: 'a negative hour, valid per docs/nbfs.md',
+    given: 'a negative hour, valid per docs/public/nbfs.md',
     should: 'keep the documented unpadded form',
     actual: value('when: -7:56'),
     expected: '-7:56',

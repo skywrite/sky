@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Chat over HTTP — a thread, its tuning, and the story of its context
@@ -18,8 +18,8 @@ The shared agreement summary, reviewer context, sources and user decisions follo
 
 ### Live plans
 
-See the [computer use pilot](../../../../../docs/topics/computer-use/README.md#what-the-pilot-can-verify) for native app handoffs and
-verification across browser, desktop and file operations.
+See the [computer use pilot](../../../../../docs/public/topics/computer-use/README.md#what-the-pilot-can-verify)
+for native app handoffs and verification across browser, desktop and file operations.
 
 Short delegated work stays in its chat. `plan.ts` owns the versioned checklist,
 result links, browser handoff, and queued instructions; these live in the existing

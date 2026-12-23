@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Notebook time and the notebook filesystem
@@ -90,10 +90,10 @@ someone — the links still resolve.
 `sky day:start` creates its target day when missing. Task moves can prepare a
 single future day without starting it, and `sky week:plan` can save a weekly
 plan before any day files exist. See the
-[day-file lifecycle](../src/commands/all/day/docs/README.md#day-files-are-created-as-needed).
+[day-file lifecycle](../../src/commands/all/day/docs/README.md#day-files-are-created-as-needed).
 
 Tracking records live in annual `data/tracking/<year>/<slug>.csv` files, created
-on first capture. See the [tracking design notes](../src/commands/all/track/docs/README.md)
+on first capture. See the [tracking design notes](../../src/commands/all/track/docs/README.md)
 for migrating legacy weekly CSVs.
 
 ## Storage roots
@@ -115,13 +115,13 @@ Back up the notebook and its data together.
 Some records use the absolute notebook path as a key, so preserve that path when restoring a backup.
 If you sync these two roots, run one active installation per notebook.
 Keep `~/.sky/` local and protect its settings and signed-in profiles separately.
-[Process locks](../src/lib/jobs/docs/README.md) only coordinate writers on the same machine.
+[Process locks](../../src/lib/jobs/docs/README.md) only coordinate writers on the same machine.
 
 ### Agent directories
 
 `agentRoots(key)` in `#config` appends `agents/<key>/` to each of the three resolved roots.
 It returns host paths only.
-For example, with the defaults [agent setup](../src/lib/agents/docs/README.md) uses
+For example, with the defaults [agent setup](../../src/lib/agents/docs/README.md) uses
 `~/Sky/agents/atlas/` for the agent's notebook, `~/Sky-Data/agents/atlas/` for its attachments, files and state,
 and `~/.sky/agents/atlas/` for its local runtime, including the VM disk.
 
@@ -165,10 +165,10 @@ a name resolved to — lives under `DIR_STATE` (`<userDataDir>/state`), keyed so
 finds it again without the file carrying it. A key the properties panel would have to hide
 is the tell. Twice in September 2026 a writer put such a key in a file (`org_refs` on a
 person, `audioClips` on an audio conversation) and both were taken back out; see
-[fingerprints leaving the notebook](../src/service/handler/import/docs/2026-09-28-fingerprints-leave-the-notebook.md)
+[fingerprints leaving the notebook](../../src/service/handler/import/docs/2026-09-28-fingerprints-leave-the-notebook.md)
 and the automations note in `src/_shared-ts/config.ts`.
 The same holds for a block at the end of a file: a saved chat's machine record lives in state, keyed by the chat's
-path ([the chat log leaves the notebook](../src/_shared-ts/models/Chat/docs/2026-11-21-the-chat-log-leaves-the-notebook.md)).
+path ([the chat log leaves the notebook](../../src/_shared-ts/models/Chat/docs/2026-11-21-the-chat-log-leaves-the-notebook.md)).
 
 ## Notebook time
 

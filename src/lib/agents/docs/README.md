@@ -81,9 +81,9 @@ The image provider receives the final name, role and photo description once duri
 Keep photo details out of the guest's instructions and the rest of the brief out of the image prompt.
 Restarts and retries do not request another portrait.
 Connect dedicated accounts in the owner's **Agents → Profile** before trying the
-[press release workflow](../../../../docs/todo/roles-and-agents.md#first-trial-in-smolvm).
+[press release workflow](../../../../docs/public/todo/roles-and-agents.md#first-trial-in-smolvm).
 
-New guests check for [automatic updates](../../../../docs/upgrade.md#turn-on-automatic-updates) every minute.
+New guests check for [automatic updates](../../../../docs/public/upgrade.md#turn-on-automatic-updates) every minute.
 Migration reviews use the agent’s **Reasoning** model through shared access or its own provider connection.
 Each update also migrates the agent's notebook, starting from the build that created it.
 Turn off **Allow notebook changes** in the agent's **About Sky** to update only the app. Restarts preserve that choice.
@@ -475,7 +475,7 @@ Chat can initiate private assignments, supply feedback and create private images
 Only explicit controls can approve, cancel or retry work.
 
 The assignment protocol owns the commitment.
-The guest snapshots its current `me/about.md` and creates a [project](../../../../docs/topics/workstreams/README.md)
+The guest snapshots its current `me/about.md` and creates a [project](../../../../docs/public/topics/workstreams/README.md)
 with one assigned activity linked to Today.
 The project stores the grant, progress, draft versions and decisions.
 The first run uses the same lock and effort limits as the scheduled scan, which can resume drafting after a restart.
@@ -497,7 +497,7 @@ The browser builder starts from the same pack and collects the matching Ubuntu p
 Each guest installs them offline and keeps its own browser profile.
 Stop and start an agent to retry incomplete browser setup without repeating a paid portrait request.
 
-The normalized name reserves [three directories](../../../../docs/nbfs.md#agent-directories) under a creation lock.
+The normalized name reserves [three directories](../../../../docs/public/nbfs.md#agent-directories) under a creation lock.
 Only the agent's notebook and data directories are mounted read/write at `/home/sky/Sky` and `/home/sky/Sky-Data`.
 The guest starts with [mediated networking](#network-browser-and-independent-review) and no mounted host SSH agent,
 browser profile or home directory.

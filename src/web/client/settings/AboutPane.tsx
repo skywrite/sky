@@ -94,7 +94,7 @@ export function AboutPane({ about, agent, navigate }: Props) {
                 : 'Commit unavailable'
           }
         >
-          <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/upgrade.md">
+          <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/public/upgrade.md">
             How to update
           </Button>
         </Row>

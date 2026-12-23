@@ -194,7 +194,7 @@ export async function notesFromImage(options: NotesFromImageOptions): Promise<Co
     if (!typedTime && c.when) {
       // AI may return "HH:MM" or "YYYY-MM-DD HH:MM". Test for a leading date
       // rather than for a hyphen anywhere: a negative hour ("-7:56", valid per
-      // docs/nbfs.md) carries one but has no date.
+      // docs/public/nbfs.md) carries one but has no date.
       const hasDate = /^\d{4}-\d{2}-\d{2}\b/.test(c.when)
       when = new PlainDateTime(hasDate ? c.when : `${when.plainDate} ${c.when}`)
     }

@@ -1,13 +1,13 @@
 ---
 created: 2026-10-01
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # Chat context improvements
 
 Ideas to revisit for reducing unnecessary notebook work during attachment edits and conversation follow-ups.
 The current design lives in the
-[chat host's notes](../../src/service/handler/chat/docs/README.md#ask-first-whether-a-message-needs-the-notebook-experimental).
+[chat host's notes](../../../src/service/handler/chat/docs/README.md#ask-first-whether-a-message-needs-the-notebook-experimental).
 
 - [ ] Give Jev better input while keeping the decision input bounded.
   *Shipped:* `PreflightState.task` passes bounded live-plan state (`title`, `outcome`, `status`, `note`, `nextSteps`,

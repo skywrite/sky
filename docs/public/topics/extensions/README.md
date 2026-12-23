@@ -1,6 +1,6 @@
 ---
 created: 2026-09-26
-updated: 2026-09-30
+updated: 2026-12-23
 ---
 
 # Extensions
@@ -9,7 +9,7 @@ An extension is a folder that adds to Sky: commands, screens, settings.
 Version 1 is built: an extension runs inside Sky and can do whatever it
 wants, because its author is its only user. The format evolves once other
 people use these things. How it works is in
-[lib/extensions/docs](../../../src/lib/extensions/docs/README.md).
+[lib/extensions/docs](../../../../src/lib/extensions/docs/README.md).
 
 The manifest is the folder's package.json, with Sky's few fields in a
 `sky` block. Identity is `author/slug`. The first extension is HubSpot.

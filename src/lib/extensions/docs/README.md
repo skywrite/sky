@@ -1,13 +1,13 @@
 ---
 created: 2026-09-26
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Extensions
 
 An extension is a folder that adds to Sky: commands, screens in the web
 app, settings. Version 1 is trusted code: an extension runs inside Sky and
-can do whatever Sky can. See `docs/topics/extensions/` for the rulings and
+can do whatever Sky can. See `docs/public/topics/extensions/` for the rulings and
 for what was set aside until other people write extensions.
 
 ## The folder

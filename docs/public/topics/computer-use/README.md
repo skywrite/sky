@@ -1,6 +1,6 @@
 ---
 created: 2026-12-18
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Computer use in Sky
@@ -74,7 +74,7 @@ CLI defaults to inspection.
 A supplied goal is an exact final check in the last selected window.
 Without one, the operator must propose observable final checks before changing anything.
 
-The [operator](../../../src/lib/computerUse/operator/run.ts) requests one decision per observation.
+The [operator](../../../../src/lib/computerUse/operator/run.ts) requests one decision per observation.
 The first request carries the window title, control names, roles, parent labels, allowed actions and control state.
 Names and labels can contain personal information.
 Field text is withheld until a bounded read or a checked result needs it.
@@ -122,7 +122,7 @@ bin/sky computer:task 'Export the report' --action export --document-id Atlas --
    A generic receipt proves collection only.
    Determining which portal revision is latest and approved still needs separate evidence from the site.
    A download does not verify an upload.
-2. **Selected window.** The [helper](../../../native/macos/Sources/Main.swift) uses a private, versioned pipe.
+2. **Selected window.** The [helper](../../../../native/macos/Sources/Main.swift) uses a private, versioned pipe.
    The local ad hoc signature and build digest detect a changed installation.
    They assume a trusted checkout and are insufficient for distribution.
    The helper checks process identity, window, document and permissions again after waits.
@@ -132,7 +132,7 @@ bin/sky computer:task 'Export the report' --action export --document-id Atlas --
 3. **Background export.** The pilot reads the selected TextEdit document through Accessibility.
    Core Text renders plain text in memory, with a 250 KB input limit and a 100-page limit.
    It leaves the source intact and does not automate Print or preserve rich formatting.
-   The [host](../../../src/lib/computerUse/runner.ts) independently extracts the PDF text, compares the full
+   The [host](../../../../src/lib/computerUse/runner.ts) independently extracts the PDF text, compares the full
    whitespace-normalized content, checks the report ID and revision, and stages the bytes beside the destination.
    After the helper rechecks the source and focus, the host links the file exclusively and reads it back.
    An existing Desktop file remains untouched.
@@ -193,7 +193,7 @@ Run the task manually with the same save name to review a repaired version while
 
 ### Recovery and rollback
 
-The [operation journal](../../../src/lib/computerUse/journal.ts) and reviewed procedures live under
+The [operation journal](../../../../src/lib/computerUse/journal.ts) and reviewed procedures live under
 `~/.sky/computer-use/`.
 A writer lock serializes Mac control.
 Resource locks also cover browser publication and draft creation across chats.
@@ -215,7 +215,7 @@ No experimental setting is required to keep using browser tasks.
 Run `native/macos/test.sh` to compile the helper and separate Atlas Studio test apps, verify synthetic PDF rendering
 with PDFKit and the host reader, exercise projection and revocation, and check the pipe handshake.
 The script never opens the fixture or requests desktop privileges.
-The [test editor](../../../native/macos/Tests/AtlasStudio.swift) records event kinds and window numbers on stderr.
+The [test editor](../../../../native/macos/Tests/AtlasStudio.swift) records event kinds and window numbers on stderr.
 The separate Studio Helper targets that fixture only.
 On a supervised test Mac, run `sh native/macos/Tests/inspectStudio.sh` after the build.
 It opens the synthetic editor, asks the tester to select four named targets and checks the replies and input log.
@@ -326,18 +326,18 @@ These are the implementation boundaries to preserve as of 2026-12-18.
 
 | Area | Current behavior | Implication |
 | --- | --- | --- |
-| [Chat tasks](../../../src/service/handler/chat/taskTools.ts) and [admission](../../../src/service/handler/chat/taskAdmission.ts) | The model selects a route. Admission distinguishes questions, small actions, workflows and drafts. | Keep a small operation possible without a checklist. Classification grants no authority. |
-| [Live plans](../../../src/service/handler/chat/docs/README.md#live-plans) | The chat owns progress, queued instructions, handoffs and recovery. Actions cite recorded successful tool calls. | Keep one plan and its revision checks across tools. |
-| [Browser command](../../../src/commands/all/browser/task.ts) | Selects the driver, stages files, supplies host tools and writes a report, including incomplete results. | Preserve CLI behavior, result fields and existing task folders. |
-| [Browser runner](../../../src/lib/browser/task/runTask.ts) and [Jev](../../../src/lib/browser/jev/runJevTask.ts) | A bounded ChatEngine turn or an experimental decision loop operates a restricted set of tools. | Make both paths obey the same dispatch and outcome rules. |
-| [Browser session ownership](../../../src/lib/browser/docs/README.md#credential-backed-tasks) | A private worker owns credential access and a live run can lend it to successive tasks. | Generalize the lifecycle while keeping credentials and site state private to the browser. |
-| [Browser recovery](../../../src/lib/browser/signIn/recovery.ts) | A reconnect can retry a snapshot. Input requires inspection before repetition. | Extend this principle across crashes, driver changes and resumed tasks. |
-| [Browser trace](../../../src/lib/browser/task/trace.ts) | Records fixed categories and timings. Logging is best effort and deliberately omits content. | Keep diagnostics separate from the durable record that guards execution. |
-| [Task outcome](../../../src/lib/browser/task/outcome.ts) | A separate `finish_task` call requires an earlier successful browser operation and rejects a failed preceding step. | A successful click can still satisfy the earlier-operation check. Require evidence tied to the requested result. |
+| [Chat tasks](../../../../src/service/handler/chat/taskTools.ts) and [admission](../../../../src/service/handler/chat/taskAdmission.ts) | The model selects a route. Admission distinguishes questions, small actions, workflows and drafts. | Keep a small operation possible without a checklist. Classification grants no authority. |
+| [Live plans](../../../../src/service/handler/chat/docs/README.md#live-plans) | The chat owns progress, queued instructions, handoffs and recovery. Actions cite recorded successful tool calls. | Keep one plan and its revision checks across tools. |
+| [Browser command](../../../../src/commands/all/browser/task.ts) | Selects the driver, stages files, supplies host tools and writes a report, including incomplete results. | Preserve CLI behavior, result fields and existing task folders. |
+| [Browser runner](../../../../src/lib/browser/task/runTask.ts) and [Jev](../../../../src/lib/browser/jev/runJevTask.ts) | A bounded ChatEngine turn or an experimental decision loop operates a restricted set of tools. | Make both paths obey the same dispatch and outcome rules. |
+| [Browser session ownership](../../../../src/lib/browser/docs/README.md#credential-backed-tasks) | A private worker owns credential access and a live run can lend it to successive tasks. | Generalize the lifecycle while keeping credentials and site state private to the browser. |
+| [Browser recovery](../../../../src/lib/browser/signIn/recovery.ts) | A reconnect can retry a snapshot. Input requires inspection before repetition. | Extend this principle across crashes, driver changes and resumed tasks. |
+| [Browser trace](../../../../src/lib/browser/task/trace.ts) | Records fixed categories and timings. Logging is best effort and deliberately omits content. | Keep diagnostics separate from the durable record that guards execution. |
+| [Task outcome](../../../../src/lib/browser/task/outcome.ts) | A separate `finish_task` call requires an earlier successful browser operation and rejects a failed preceding step. | A successful click can still satisfy the earlier-operation check. Require evidence tied to the requested result. |
 
-The [chat engine](../../../src/_shared-ts/models/Chat/docs/README.md) already handles model turns, streaming,
+The [chat engine](../../../../src/_shared-ts/models/Chat/docs/README.md) already handles model turns, streaming,
 tool exchanges, budgets and cancellation.
-The [chat host](../../../src/service/handler/chat/plan.ts) already checks that claimed evidence belongs to a tool run.
+The [chat host](../../../../src/service/handler/chat/plan.ts) already checks that claimed evidence belongs to a tool run.
 The missing piece is a reliable connection between an intended change, the attempt to make it and the evidence
 that the right change happened.
 That is the main reason to build shared infrastructure.
@@ -445,12 +445,12 @@ Both send actions through the same broker.
 | `src/service/handler/chat/` | Register the new tool, extend attention and evidence handling and release grants on existing lifecycle transitions |
 | `src/web/client/chat/` | Reuse the checklist, activity, result links and controls. Keep native consent local to the Mac. |
 
-Separate the shared runner from [scheduled automations](../../../src/service/handler/automations/docs/README.md).
+Separate the shared runner from [scheduled automations](../../../../src/service/handler/automations/docs/README.md).
 A schedule decides when something is due.
 It cannot grant access to a desktop or answer a consent prompt.
 A [workstream](../workstreams/README.md#skys-execution-and-recovery) can own a durable deliverable and cite a result
 without acquiring a permanent input session.
-Keep communication review and delivery evidence with [Outbox](../../../src/lib/outbox/docs/README.md).
+Keep communication review and delivery evidence with [Outbox](../../../../src/lib/outbox/docs/README.md).
 
 ### Alternatives considered
 
@@ -689,20 +689,20 @@ A fresh request with materially changed scope can be considered separately.
 
 ### Browser and desktop isolation
 
-- Respect the [selected browser connection](../../../src/lib/browser/docs/README.md#existing-brave).
+- Respect the [selected browser connection](../../../../src/lib/browser/docs/README.md#existing-brave).
   Connect to the selected Brave profile via the extension and close only owned tabs.
   Otherwise preserve Sky's persistent profile and supported platform behavior.
   Keep sign-ins through cleanup, retries and restarts. An unavailable selected connection needs repair.
-- Preserve the [private worker](../../../src/lib/browser/signIn/worker.ts) and its argument-free `sign_in` tool.
+- Preserve the [private worker](../../../../src/lib/browser/signIn/worker.ts) and its argument-free `sign_in` tool.
   A plan can hold the existing ephemeral worker grant through a live verification handoff.
   Pause, completion, cancellation or loss of that worker ends it.
   A grant never appears in a checkpoint.
 - Exclude browser chrome, unrelated tabs, password managers, system authentication, Sky's consent UI
   and protected dialogs from desktop control. In the first release, exclude the entire browser application.
   A blocked web operation cannot be completed by asking the desktop helper to click in the browser.
-- Keep [browser uploads](../../../src/lib/browser/task/uploads.ts) bound to the approved HTTPS origin and exact
+- Keep [browser uploads](../../../../src/lib/browser/task/uploads.ts) bound to the approved HTTPS origin and exact
   staged regular files. A document, page or second driver cannot add paths or replace bytes.
-- Keep [managed agents](../../../src/lib/agents/docs/README.md#ownership-and-recovery) inside their existing boundary.
+- Keep [managed agents](../../../../src/lib/agents/docs/README.md#ownership-and-recovery) inside their existing boundary.
   A guest, extension, remote session or scheduled job receives no ambient grant to operate the owner's Mac.
   A remote chat can report that a local choice is needed without streaming a desktop to the remote device.
 
@@ -735,7 +735,7 @@ Document the development build separately and test permission behavior after upg
 Follow Apple's [distribution and notarization guidance][apple-distribute].
 
 Use inherited private pipes, following the shape of the
-[browser worker launcher](../../../src/lib/browser/signIn/launch.ts).
+[browser worker launcher](../../../../src/lib/browser/signIn/launch.ts).
 Use a fixed executable selected by trusted installation code and a minimal environment.
 Never inherit model secrets, notebook contents, credential provider tokens or an arbitrary tool-controlled path.
 Avoid a desktop listener on localhost.
@@ -877,7 +877,7 @@ Consider a new attempt only for the missing item once its state is known.
 ### Resource ownership
 
 - Keep the browser's existing worker and profile leases. Preserve task-local tabs and per-task file scope.
-  [PrivateBrowserRun](../../../src/lib/browser/signIn/run.ts) already serializes its borrowers and invalidates
+  [PrivateBrowserRun](../../../../src/lib/browser/signIn/run.ts) already serializes its borrowers and invalidates
   queued borrowers on close.
 - Allow only one desktop writer in a logged-in OS session across chats, CLI invocations and workstreams.
   Start conservatively with a shared local lock and a generation issued by the controlling helper.
@@ -891,7 +891,7 @@ Consider a new attempt only for the missing item once its state is known.
   Bind outstanding approvals to the same owner and target even while the input lease is released.
 - A queued request expires on cancellation, stop, changed scope or host death.
   A new lease cannot redeem an old proposal.
-  Use Sky's [process locking rules](../../../src/lib/jobs/docs/README.md#process-locks) for local coordination.
+  Use Sky's [process locking rules](../../../../src/lib/jobs/docs/README.md#process-locks) for local coordination.
   Those locks cannot coordinate simultaneous machines.
 
 ### Stop, pause and takeover
@@ -1000,7 +1000,7 @@ If safe opening cannot be established, leave the item for review.
 
 Verify generated output before publishing it into a requested folder.
 Use exclusive creation on the destination volume and check the published bytes.
-Follow the [chat file contract](../../../src/commands/lib/chat/docs/README.md#writing-and-moving-files).
+Follow the [chat file contract](../../../../src/commands/lib/chat/docs/README.md#writing-and-moving-files).
 If a name already exists, offer to keep both or let the person resolve the conflict.
 A collision must never overwrite a user file.
 Keep the exact returned path or provider URL in the host result so the plan can link it.
@@ -1139,7 +1139,7 @@ Show the last verified result and the reason whenever work is handed back.
 
 ### Continuation
 
-Follow the [live plan rules](../../../src/service/handler/chat/docs/README.md#live-plans).
+Follow the [live plan rules](../../../../src/service/handler/chat/docs/README.md#live-plans).
 A question about paused work leaves it paused.
 A new unrelated request cannot inherit a pending desktop grant.
 An explicit continuation rechecks the last effect and requests only the access still needed.
@@ -1162,7 +1162,7 @@ additional data exposure and new failure modes.
 | Check a result | Driver or domain-specific verifier | Add a separate reviewer only for semantic requirements. Measure false completion explicitly. |
 | Judge ambiguity or risk | Trusted policy plus existing decision infrastructure as an adviser | Compare abstentions, missed risks, needless prompts, latency and marginal cost. |
 
-These are candidates. Keep the existing [model registry](../../../src/_shared-ts/ai/docs/README.md)
+These are candidates. Keep the existing [model registry](../../../../src/_shared-ts/ai/docs/README.md)
 as the source of provider, role, preset, effort, availability and usage accounting.
 A future per-tool override should use the existing assignment conventions.
 A provider-specific failure can fall back only within the grant's data policy and capability requirements.
@@ -1332,10 +1332,10 @@ The harness can supply coordinates in a driver test if it labels the result as d
 
 Use Bun 1.4.4 for the existing project gates.
 Anchor implementation tests in the current
-[task tool tests](../../../src/service/handler/chat/taskTools_test.ts),
-[worker lease tests](../../../src/lib/browser/signIn/run_test.ts),
-[recovery tests](../../../src/lib/browser/signIn/recovery_test.ts) and
-[trace tests](../../../src/lib/browser/task/trace_test.ts).
+[task tool tests](../../../../src/service/handler/chat/taskTools_test.ts),
+[worker lease tests](../../../../src/lib/browser/signIn/run_test.ts),
+[recovery tests](../../../../src/lib/browser/signIn/recovery_test.ts) and
+[trace tests](../../../../src/lib/browser/task/trace_test.ts).
 After code changes, run `bun run dev:check` from `src/` plus the affected unit tests,
 `bun run dev:test:browser:security` and relevant web browser tests.
 Keep real desktop input behind an explicit opt-in on a controlled machine.

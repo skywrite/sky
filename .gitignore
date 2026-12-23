@@ -8,3 +8,6 @@ Icon?
 extensions/browser/
 node_modules/
 src/commands/extras
+
+/docs/*
+!/docs/public/

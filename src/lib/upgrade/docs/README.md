@@ -1,12 +1,12 @@
 ---
 created: 2026-12-13
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Git updates and notebook verification
 
 Sky treats the machine's Git checkout and the notebook as separate pieces of state.
-The [upgrade guide](../../../../docs/upgrade.md) covers permissions, commands, adoption and recovery.
+The [upgrade guide](../../../../docs/public/upgrade.md) covers permissions, commands, adoption and recovery.
 A headless Linux installation and a personal Mac use the same engine.
 There is no dependency on the VM manager.
 
@@ -88,7 +88,7 @@ The approval ID is a digest of the whole plan.
 CLI approval applies only to that ID, and an automatic retry must recheck the policy before publishing.
 
 The isolated worktree installs both frozen lockfiles with a separate home and data directory.
-The notebook inventory excludes the top-level [agent directories](../../../../docs/nbfs.md#agent-directories).
+The notebook inventory excludes the top-level [agent directories](../../../../docs/public/nbfs.md#agent-directories).
 Each agent has its own build and checkpoint, so a parent migration cannot target an agent path.
 The verification processes get the notebook layout, time zone and headless setting in a minimal configuration.
 Sky omits the owner's credentials, dotenv files and custom command directories from that environment.

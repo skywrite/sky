@@ -1,6 +1,6 @@
 ---
 created: 2026-09-04
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Workstreams — from a loose objective to work that moves forward
@@ -23,7 +23,7 @@ All examples are synthetic.
 Email reports stay in Outbox review, including those with older saved send grants.
 The owner sends them manually from Gmail.
 Slack reports need both report authorization and the Slack connection's
-[sending permission](../../../src/lib/writingVoice/docs/README.md#reviewed-sending).
+[sending permission](../../../../src/lib/writingVoice/docs/README.md#reviewed-sending).
 
 ## Projects in the notebook
 
@@ -72,7 +72,7 @@ The React surface lives in PascalCase components under `src/web/client/workstrea
 `WorkstreamsMain.tsx`), with the existing Sky shell.
 
 Prose and report previews follow the
-[shared HTML selection rule](../../../src/web/docs/README.md#text-selection-and-rendered-html).
+[shared HTML selection rule](../../../../src/web/docs/README.md#text-selection-and-rendered-html).
 
 - **Capture and evolution:** a rough intention can be shaped by the configured
   model, edited, and saved. New context, actions, decisions, sources, people,
@@ -206,7 +206,7 @@ creation remains an explicit action.
 Ongoing reviews, action assessments, and reports use the configured Astra profile (`ASTRA_PROFILE`) independently of
 intake.
 Agent chat, Heartbeat planning, assignment supervision, drafting and verification use the guest’s `reasoning` role.
-See [supervising an assignment](../../../src/lib/agents/docs/README.md#supervising-an-assignment) for the guest's
+See [supervising an assignment](../../../../src/lib/agents/docs/README.md#supervising-an-assignment) for the guest's
 bounded tool loop, evidence checks and recovery.
 Timeline also shows its week ruler.
 An empty filter result offers a way to clear filters. This is an empty state within the full
@@ -348,7 +348,7 @@ immediate relationships.
 The brief counts achieved goals when defined, otherwise completed steps.
 Neither fraction changes the project's lifecycle.
 **Work** lists activities and suggestions. **Decisions** keeps choices, rationales and pinned references.
-**Documents** uses the [project collection](../../../src/service/handler/collections/docs/README.md).
+**Documents** uses the [project collection](../../../../src/service/handler/collections/docs/README.md).
 An interactive owner review can use its pinned text, with gaps and partial coverage identified.
 **Team** records responsibilities. Sending a reviewed brief separately reserves a request ID before delivery
 so a lost response can be retried after restarting without creating a second assignment.
@@ -716,10 +716,10 @@ The workstream layer composes the following existing capabilities:
 
 | Foundation | Existing capability | Workstream integration |
 | --- | --- | --- |
-| [Day](../../../src/service/handler/day/docs/README.md) | Day lists and direct markdown updates. Item operations currently address a list and its raw text. | Stable activity/decision references, canonical write-through, and attributed daily participation. |
-| [Agent runtime](../../../src/_shared-ts/models/Chat/docs/README.md) | Model/tool execution, context assembly, conversation persistence, and approval hooks. | A workstream-aware invocation that reads current work, selects eligible actions, and persists attributable results. |
-| [Outbox](../../../src/lib/outbox/docs/README.md) | Saved conversation scanning, judgment and voice passes, reviewed local items, source freshness checks, and native draft placement after approval. | Explicit links to workstreams/activities/decisions, permitted workstream context during drafting, and result reconciliation. Workstream-originated local requests are also supported. |
-| [Automations](../../../src/service/handler/automations/docs/README.md) | Charters, schedules, pause/run controls, and command execution. | A command taking a workstream identity and responsibility, with durable limits and results. The charter's prose alone is not an execution loop. |
+| [Day](../../../../src/service/handler/day/docs/README.md) | Day lists and direct markdown updates. Item operations currently address a list and its raw text. | Stable activity/decision references, canonical write-through, and attributed daily participation. |
+| [Agent runtime](../../../../src/_shared-ts/models/Chat/docs/README.md) | Model/tool execution, context assembly, conversation persistence, and approval hooks. | A workstream-aware invocation that reads current work, selects eligible actions, and persists attributable results. |
+| [Outbox](../../../../src/lib/outbox/docs/README.md) | Saved conversation scanning, judgment and voice passes, reviewed local items, source freshness checks, and native draft placement after approval. | Explicit links to workstreams/activities/decisions, permitted workstream context during drafting, and result reconciliation. Workstream-originated local requests are also supported. |
+| [Automations](../../../../src/service/handler/automations/docs/README.md) | Charters, schedules, pause/run controls, and command execution. | A command taking a workstream identity and responsibility, with durable limits and results. The charter's prose alone is not an execution loop. |
 
 Current Outbox input is the messages already saved by capture/follow mechanisms.
 It is not a complete view of every connected account. Its judgment and voice passes

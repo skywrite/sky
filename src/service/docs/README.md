@@ -1,6 +1,6 @@
 ---
 created: 2026-09-05
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # The service process
@@ -11,7 +11,8 @@ code 3 when it wants to start again, and the loop starts it; any other exit
 ends the loop and launchd's KeepAlive starts the launcher over. Each start
 gets its own pair of logs under `/tmp/sky-service/`.
 
-On [Linux](../../../docs/INSTALL.md#headless-linux), systemd supervises the launcher per user and captures its output.
+On [Linux](../../../docs/public/INSTALL.md#headless-linux), systemd supervises the launcher per user
+and captures its output.
 The launcher handles exit code 3 itself so a code refresh leaves running workers alone.
 It can also run in the foreground without systemd.
 Linux notebook watchers poll metadata because recursive Bun file watches can miss changes under load.

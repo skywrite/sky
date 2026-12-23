@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-23
 status: proposed
 ---
 
@@ -121,7 +121,7 @@ Each evidence record identifies the owning chat, turn, notebook time, user-autho
 and whether it supports, narrows or contradicts a claim.
 Keep the producing model and policy version so a later review can explain a change.
 Resolve the excerpt against the source on demand to avoid a second archive of private conversation text.
-Use the [storage roots](../../../../../docs/nbfs.md#storage-roots) of the active notebook for all three layers.
+Use the [storage roots](../../../../../docs/public/nbfs.md#storage-roots) of the active notebook for all three layers.
 An agent's notebook has its own evidence and memories.
 
 ## How much evidence is enough

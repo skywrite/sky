@@ -1,0 +1,29 @@
+---
+created: 2026-12-23
+updated: 2026-12-23
+---
+
+# Sky Documentation
+
+## Getting Started
+
+- [Install Sky](INSTALL.md) on [macOS](INSTALL.md#macos) or [headless Linux](INSTALL.md#headless-linux).
+- [Check dependencies](dependencies.md) to see which tools each feature needs.
+- [Upgrade Sky](upgrade.md) and review changes to your notebook before applying them.
+
+## Using Sky
+
+- [Notebook overview](overview.md) explains how the web app, CLI and editor share your files.
+- [File layout and dates](nbfs.md) covers storage locations, day boundaries and notebook time.
+- [CLI commands](commands.md) groups common tasks by what you want to do.
+
+## Development
+
+Start with the [architecture guide](architecture.md) for the code layout and the
+[contributing guide](../../CONTRIBUTING.md) for pull requests and commit conventions.
+Design notes for individual modules live in the `docs/` folders beside their code.
+
+- [Computer use](topics/computer-use/README.md) covers browser and desktop tasks.
+- [Extensions](topics/extensions/README.md) explains how to add capabilities to Sky.
+- [Workstreams](topics/workstreams/README.md) describes how projects move from an objective to a result.
+- [Open work](todo/README.md) lists proposed changes and their tradeoffs.

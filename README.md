@@ -1,6 +1,6 @@
 ---
 created: 2026-04-05
-updated: 2026-12-12
+updated: 2026-12-23
 ---
 
 # Sky
@@ -20,8 +20,8 @@ Sky draws on your notes, conversations, and the data you track to help you decid
 **A note you wrote in March can change the answer you get in June.**
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/decision-mobile.png">
-  <img src="docs/screenshots/decision.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/decision-mobile.png">
+  <img src="docs/public/screenshots/decision.png"
        alt="Sky connects a journal entry about chasing RSVPs with Jane’s offer to handle signups for the next workshop.">
 </picture></kbd></p>
 
@@ -36,8 +36,8 @@ Connect **Gmail** and **Slack** directly.
 Add **iMessage**, **WhatsApp**, **Signal**, and more through **Beeper Desktop**.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/messages-mobile.png">
-  <img src="docs/screenshots/messages.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/messages-mobile.png">
+  <img src="docs/public/screenshots/messages.png"
        alt="Four questions about a book cover, a tent, a group run, and the July workshop appear together in Today.">
 </picture></kbd></p>
 
@@ -52,8 +52,8 @@ Sky learns from your edits.
 For email, Sky can save the draft in Gmail for you to review and send.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/draft-mobile.png">
-  <img src="docs/screenshots/draft.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/draft-mobile.png">
+  <img src="docs/public/screenshots/draft.png"
        alt="A short follow-up prompt becomes an editable email accepting the workshop and Jane’s help with registration.">
 </picture></kbd></p>
 
@@ -66,8 +66,8 @@ Pick the openings you want to offer and choose Jane’s time zone.
 Sky writes a message you can copy into your reply.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/scheduling-mobile.png">
-  <img src="docs/screenshots/scheduling.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/scheduling-mobile.png">
+  <img src="docs/public/screenshots/scheduling.png"
        alt="A calendar shows three openings. The message to Jane lists just the two selected times in Pacific time.">
 </picture></kbd></p>
 
@@ -78,8 +78,8 @@ Sky checks for conflicts and asks for your approval before sending invitations o
 <summary>See the Zoom invitation Sky prepares when Jane picks Thursday</summary>
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/invite-mobile.png">
-  <img src="docs/screenshots/invite.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/invite-mobile.png">
+  <img src="docs/public/screenshots/invite.png"
        alt="A Thursday meeting draft shows Jane as the guest, the workshop agenda, and a calendar conflict check.">
 </picture></kbd></p>
 
@@ -92,8 +92,8 @@ Pick your priorities or ask Sky to suggest them.
 Start a chat from any task and its notes and links come along.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/today-mobile.png">
-  <img src="docs/screenshots/today.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/today-mobile.png">
+  <img src="docs/public/screenshots/today.png"
        alt="Today puts two priorities above a day that includes a cover review, a workshop reply, and booking a campsite.">
 </picture></kbd></p>
 
@@ -104,8 +104,8 @@ See where you met, why she caps workshops at twelve, and the email where she off
 Sky saves each profile as a Markdown file you can open in any editor.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/people-mobile.png">
-  <img src="docs/screenshots/people.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/people-mobile.png">
+  <img src="docs/public/screenshots/people.png"
        alt="Jane’s profile connects her business card and role at Juniper Library with past meetings and email.">
 </picture></kbd></p>
 
@@ -114,8 +114,8 @@ Choose **Add person** to import their **LinkedIn** profile or scan a **business 
 Review the details, jot down how you met, and link them to their organization.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/add-person-mobile.png">
-  <img src="docs/screenshots/add-person.png" width="660"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/add-person-mobile.png">
+  <img src="docs/public/screenshots/add-person.png" width="660"
        alt="Add person offers LinkedIn, X, Instagram, a business card scan, or manual entry.">
 </picture></kbd></p>
 
@@ -126,8 +126,8 @@ Take a photo of one or both sides of the card.
 Sky reads the contact details and lets you keep the photo with the profile.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/card-mobile.png">
-  <img src="docs/screenshots/card.png" width="660"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/card-mobile.png">
+  <img src="docs/public/screenshots/card.png" width="660"
        alt="Jane’s business card is ready to scan. The option to attach the photo to her profile is checked.">
 </picture></kbd></p>
 
@@ -136,8 +136,8 @@ Sky can read a LinkedIn profile using your browser sign-in.
 You can also start from X or Instagram, or just save the link.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/linkedin-mobile.png">
-  <img src="docs/screenshots/linkedin.png" width="660"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/linkedin-mobile.png">
+  <img src="docs/public/screenshots/linkedin.png" width="660"
        alt="The LinkedIn import screen offers to read a profile for review or save the link alone.">
 </picture></kbd></p>
 
@@ -149,8 +149,8 @@ You can also start from X or Instagram, or just save the link.
 Open **Juniper Library** to see who handles registration, who can unlock the room, and what each person confirmed.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/organization-mobile.png">
-  <img src="docs/screenshots/organization.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/organization-mobile.png">
+  <img src="docs/public/screenshots/organization.png"
        alt="Juniper Library’s profile shows Jane and Sam, their roles, and recent messages about the workshop.">
 </picture></kbd></p>
 
@@ -164,8 +164,8 @@ Paper Finch. Your Markdown notes say to ask for the round table by the lemon tre
 Select its pin in **Places** to revisit those notes or open the restaurant in Apple Maps or Google Maps.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/places-map-mobile.png">
-  <img src="docs/screenshots/places-map.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/places-map-mobile.png">
+  <img src="docs/public/screenshots/places-map.png"
        alt="Paper Finch is selected on the Portland map, with links to its notes, Apple Maps, and Google Maps.">
 </picture></kbd></p>
 
@@ -180,8 +180,8 @@ Each place has its own Markdown file.
 Link a meeting to the restaurant and Sky shows the people and organizations connected to that visit.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/places-mobile.png">
-  <img src="docs/screenshots/places.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/places-mobile.png">
+  <img src="docs/public/screenshots/places.png"
        alt="Paper Finch has a quiet table for six by the lemon tree. Its page links to Jane, the library, and two visits.">
 </picture></kbd></p>
 
@@ -196,8 +196,8 @@ Choose what matters most and see how each option measures up.
 Save your reasons and put the first step on today’s list.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/choices-mobile.png">
-  <img src="docs/screenshots/choices.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/choices-mobile.png">
+  <img src="docs/public/screenshots/choices.png"
        alt="Sky compares housing options by commute, rent, and time with friends. The choice is a place near the park.">
 </picture></kbd></p>
 
@@ -207,8 +207,8 @@ While you work on your book, Sky can compare printing quotes, check delivery dat
 and flag the tradeoff that needs your judgment.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/brief-mobile.png">
-  <img src="docs/screenshots/brief.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/brief-mobile.png">
+  <img src="docs/public/screenshots/brief.png"
        alt="Sky compares three print quotes and asks whether saving $320 is worth waiting an extra week.">
 </picture></kbd></p>
 
@@ -218,7 +218,7 @@ and flag the tradeoff that needs your judgment.
 Map out the work, switch to a timeline, and choose where to give Sky ongoing responsibility.
 You can lead the cover design yourself while Sky works on printing and helps with launch events.
 
-<kbd><img src="docs/screenshots/projects.png"
+<kbd><img src="docs/public/screenshots/projects.png"
      alt="A project map connects cover design, printing, and launch readings to publishing a collection of essays."></kbd>
 
 </details>
@@ -238,8 +238,8 @@ Sky writes a script and uses Google’s Gemini voices to record two hosts talkin
 Play the episode in **Sky Made**, jump to a chapter, or keep listening while you plan your day.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/made-mobile.png">
-  <img src="docs/screenshots/made.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/made-mobile.png">
+  <img src="docs/public/screenshots/made.png"
        alt="Sky Made plays a podcast about three endings for a book alongside print quotes and workshop slides.">
 </picture></kbd></p>
 
@@ -250,8 +250,8 @@ Log it from **Today**.
 Choose a date range, select **Discuss with Sky**, and ask *“What was different about the weeks I slept best?”*
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/tracking-mobile.png">
-  <img src="docs/screenshots/tracking.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/tracking-mobile.png">
+  <img src="docs/public/screenshots/tracking.png"
        alt="A 90-day sleep chart shows an average of 7 hours and 16 minutes, with more eight-hour nights in June.">
 </picture></kbd></p>
 
@@ -262,8 +262,8 @@ Connect a tracker to a goal.
 As you log progress, Sky shows how far you’ve come and what it would take to finish on time.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/goal-mobile.png">
-  <img src="docs/screenshots/goal.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/goal-mobile.png">
+  <img src="docs/public/screenshots/goal.png"
        alt="A writer has finished 62 of 100 pages. The chart shows the pace needed to finish the remaining 38 by July 31.">
 </picture></kbd></p>
 
@@ -276,8 +276,8 @@ Check off a habit each day and compare your current streak with your best.
 Open its history to see which days you tend to miss.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/streaks-mobile.png">
-  <img src="docs/screenshots/streaks.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/streaks-mobile.png">
+  <img src="docs/public/screenshots/streaks.png"
        alt="Daily check-ins for walking, writing, reading, and stretching, with current and best streaks.">
 </picture></kbd></p>
 
@@ -289,8 +289,8 @@ Sky suggests questions based on what you’ve been writing about lately.
 See what prompted a question, ask for a follow-up, or turn an answer into a to-do.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/journal-mobile.png">
-  <img src="docs/screenshots/journal.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/journal-mobile.png">
+  <img src="docs/public/screenshots/journal.png"
        alt="A journal prompt about writing before work uncovers a useful habit of leaving a sentence unfinished overnight.">
 </picture></kbd></p>
 
@@ -300,8 +300,8 @@ Compare the week you planned with the one you actually had.
 Sky turns daily summaries into a weekly review, measures progress against your goals, and links back to each day.
 
 <p><kbd><picture>
-  <source media="(max-width: 640px)" srcset="docs/screenshots/week-mobile.png">
-  <img src="docs/screenshots/week.png"
+  <source media="(max-width: 640px)" srcset="docs/public/screenshots/week-mobile.png">
+  <img src="docs/public/screenshots/week.png"
        alt="A weekly review connects a finished chapter to quieter mornings and looks back at two runs and a day off.">
 </picture></kbd></p>
 
@@ -320,19 +320,19 @@ You choose your AI providers and use your own API keys.
 When you use a cloud model, Sky sends it your request and relevant notebook content.
 Open **Context** in a chat to see which files Sky brought in.
 
-[How Sky handles your data](PRIVACY.md) · [How the files fit together](docs/overview.md)
+[How Sky handles your data](PRIVACY.md) · [How the files fit together](docs/public/overview.md)
 
 ## Getting started
 
-Follow the [macOS](docs/INSTALL.md#macos) or [headless Linux](docs/INSTALL.md#headless-linux) installation guide
-to create your notebook and open **Today** in your browser.
+Follow the [macOS](docs/public/INSTALL.md#macos) or [headless Linux](docs/public/INSTALL.md#headless-linux)
+installation guide to create your notebook and open **Today** in your browser.
 Sky runs from a Git clone with [Bun](https://bun.sh).
 
 If you use a coding agent, give it this prompt.
 
 ```text
 Install Sky for me using this guide.
-https://raw.githubusercontent.com/skywrite/sky/main/docs/INSTALL.md
+https://raw.githubusercontent.com/skywrite/sky/main/docs/public/INSTALL.md
 ```
 
 **Start with one thing you’ve been putting off.**
@@ -363,9 +363,13 @@ Longer term, Sky could become a co-CEO for your life, helping you decide what’
 
 ## Documentation
 
-- [Install](docs/INSTALL.md) · [Dependencies](docs/dependencies.md) · [Upgrade](docs/upgrade.md)
-- [Notebook overview](docs/overview.md) · [File layout and dates](docs/nbfs.md) · [CLI commands](docs/commands.md)
-- [Architecture](docs/architecture.md) · [VS Code extension](extensions/vscode/README.md) · [Contributing](CONTRIBUTING.md)
+[All guides, design topics and open work](docs/public/README.md)
+
+- [Install](docs/public/INSTALL.md) · [Dependencies](docs/public/dependencies.md) · [Upgrade](docs/public/upgrade.md)
+- [Notebook overview](docs/public/overview.md) · [File layout and dates](docs/public/nbfs.md) ·
+  [CLI commands](docs/public/commands.md)
+- [Architecture](docs/public/architecture.md) · [VS Code extension](extensions/vscode/README.md) ·
+  [Contributing](CONTRIBUTING.md)
 
 ## License
 

@@ -1,11 +1,12 @@
 ---
 created: 2026-09-03
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # The day's items, the day's rail, and the day's files
 
-Stable activity references and two-way updates with ongoing work are implemented by `lib/workstreams/day.ts`; the complete model is described in the [workstream design](../../../../../docs/topics/workstreams/README.md).
+Stable activity references and two-way updates with ongoing work are implemented by `lib/workstreams/day.ts`.
+The complete model is described in the [workstream design](../../../../../docs/public/topics/workstreams/README.md).
 
 Needs response, the card below Most important on Today, its response score, and the moon a summary opens under are
 described in the [needs-response design](../../../../lib/needsResponse/docs/README.md).

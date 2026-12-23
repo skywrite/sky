@@ -523,7 +523,7 @@ export default class MessageNewTask extends Command {
         if (!typedTime && c.when) {
           // AI may return "HH:MM" or "YYYY-MM-DD HH:MM". Test for a leading
           // date rather than for a hyphen anywhere: a negative hour ("-7:56",
-          // valid per docs/nbfs.md) carries one but has no date.
+          // valid per docs/public/nbfs.md) carries one but has no date.
           const hasDate = /^\d{4}-\d{2}-\d{2}\b/.test(c.when)
           const dateTimeStr = hasDate ? c.when : `${when.plainDate} ${c.when}`
           when = new PlainDateTime(dateTimeStr)

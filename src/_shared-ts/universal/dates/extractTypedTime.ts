@@ -75,7 +75,7 @@ function resolvePartialDate(monthText: string, dayText: string, referenceDate: s
  *
  * Extended hours are preserved verbatim: notebook time files late-night work
  * under the day it started, so `25:30` means 01:30 the next morning and is a
- * deliberate value (see docs/nbfs.md § "Extended and negative hours").
+ * deliberate value (see docs/public/nbfs.md § "Extended and negative hours").
  */
 export function extractTypedTime(correction: string, referenceDate?: string): TypedTime | null {
   const labelled = correction.match(LABELLED_TIME)

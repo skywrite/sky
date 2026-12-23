@@ -1,13 +1,17 @@
 ---
 created: 2026-09-06
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # Outbox — decisions prepared from saved conversations
 
 Slack message timestamps use the shared [Slack conversation parser](../../../_shared-ts/models/Message/slack/docs/README.md).
 
-The connection from objectives and workstreams into Outbox review and back to recorded work is implemented by `lib/workstreams/outbox.ts` and described in the [workstream design](../../../../docs/topics/workstreams/README.md). The scanner continues to discover saved conversations; workstream execution can also prepare a local communication in the same Outbox.
+The connection from objectives and workstreams into Outbox review and back to recorded work is implemented by
+`lib/workstreams/outbox.ts` and described in the
+[workstream design](../../../../docs/public/topics/workstreams/README.md).
+The scanner continues to discover saved conversations.
+Workstream execution can also prepare a local communication in the same Outbox.
 
 Outbox is the first **system automation**. `sky outbox:setup` installs an ordinary charter in `automations/outbox.md`: `kind: system`, `run: outbox:scan`, `every: 5m`. The existing automation scheduler supplies cadence, quiet hours, pausing, and run history. Setup is idempotent and preserves an existing charter's status and schedule. Slack follow checks and Gmail follow sync remain in the service heartbeat; they are not migrated by this feature. `kind` is a designation, not a second scheduler or a new privilege.
 

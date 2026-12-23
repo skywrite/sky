@@ -1,6 +1,6 @@
 ---
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-23
 ---
 
 # Projects and workstreams are one thing
@@ -61,7 +61,7 @@ A different value saved here would be undone by the next read, which is worse th
   That makes two definitions the moment someone edits either one. The one-way rule has no such moment.
 - **Require an overview file for a folder to count.**
   Project completion already settled this the other way
-  ([open folders](../../../src/service/handler/explorer/docs/2026-09-06-project-completion-uses-open-folders.md)):
+  ([open folders](../../../../src/service/handler/explorer/docs/2026-09-06-project-completion-uses-open-folders.md)):
   a visible folder directly inside `projects/open` is a project, named by the folder, overview optional.
   The page follows the same rule through the same helper, `openProjectNames`.
 - **Write the page's edits back into the overview.**

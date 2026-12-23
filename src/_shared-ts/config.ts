@@ -18,7 +18,7 @@ export const HEADLESS = skyConfig.headless === true
 export const TIMEZONE = skyConfig.timezone
 if (TIMEZONE) process.env.TZ = TIMEZONE
 
-// ── Storage roots (docs/nbfs.md) ──────────────────────────────
+// ── Storage roots (docs/public/nbfs.md) ──────────────────────────────
 
 /** Human-readable notebook. */
 export const DIR_BASE = skyConfig.dir

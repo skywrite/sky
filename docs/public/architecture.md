@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Architecture
@@ -16,7 +16,7 @@ sky/
     sky                    # CLI entry point — the thing you symlink onto your PATH
     sky-service            # service launcher for launchd, systemd or foreground use
   services/                # launchd plist templates ({{HOME}}-style placeholders)
-  docs/                    # this documentation
+  docs/public/             # guides, open work and cross-cutting designs
   extensions/
     vscode/                # completions, day-file gutters, AI summarize commands
   packages/                # @skywrite/core, @skywrite/commands — public surface for
@@ -115,7 +115,7 @@ inside `src/`.
 
 `src/service/` serves the web app at `http://127.0.0.1:9999/` by default.
 It runs under launchd on macOS and as a systemd user service or foreground process on [Linux](INSTALL.md#headless-linux).
-The browser loads the [React client](../src/web/docs/README.md) and talks to routes in `src/service/handler/`.
+The browser loads the [React client](../../src/web/docs/README.md) and talks to routes in `src/service/handler/`.
 
 It keeps document stores in memory so that queries over the notebook are instant instead of
 re-walking thousands of markdown files per call. The watcher keeps those stores current as
@@ -216,5 +216,5 @@ cd ..  && bun install --frozen-lockfile
 ## Contributing
 
 Conventions, PR size expectations and commit format are in
-[CONTRIBUTING.md](../CONTRIBUTING.md). Project rules for AI coding agents working in this
-repo are in [AGENTS.md](../AGENTS.md).
+[CONTRIBUTING.md](../../CONTRIBUTING.md). Project rules for AI coding agents working in this
+repo are in [AGENTS.md](../../AGENTS.md).

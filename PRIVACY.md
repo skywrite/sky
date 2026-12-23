@@ -1,11 +1,12 @@
 ---
 created: 2026-09-23
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Privacy
 
-Sky runs on your computer and stores your notebook and attachments in [folders you control](docs/nbfs.md#storage-roots).
+Sky runs on your computer and stores your notebook and attachments in
+[folders you control](docs/public/nbfs.md#storage-roots).
 Sky does not send your notebook or usage reports to the people who make Sky.
 
 ## What leaves your computer

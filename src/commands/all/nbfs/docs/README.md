@@ -1,13 +1,13 @@
 ---
 created: 2026-08-30
-updated: 2026-09-20
+updated: 2026-12-23
 ---
 
 # nbfs commands
 
 Design notes for `src/commands/all/nbfs/`. The layouts themselves — the
 pattern strings, the invariant ladder, the parsers — live in
-`src/_shared-ts/nbfs/` and are documented in `docs/nbfs.md`. This is about
+`src/_shared-ts/nbfs/` and are documented in `docs/public/nbfs.md`. This is about
 the command that moves a tree between them.
 
 ## nbfs:migrate

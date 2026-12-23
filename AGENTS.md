@@ -1,6 +1,6 @@
 ---
 created: 2026-04-12
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # AGENTS.md
@@ -37,7 +37,7 @@ Verify `bun --version` matches the pin before installing dependencies or running
 These declarations do not switch the installed runtime: Sky's launchers use `bun` on `PATH`.
 
 Treat a Bun version bump as explicit upgrade work, with startup performance measured against the current pin first.
-Keep the version declarations and the pinned install instructions in [INSTALL.md](docs/INSTALL.md#1-install-bun) in sync.
+Keep the version declarations in sync with the [pinned install instructions](docs/public/INSTALL.md#1-install-bun).
 
 ## Project Structure
 
@@ -148,7 +148,15 @@ Treat these as readability guidelines; keep code, tables, URLs, and syntax intac
 
 ## Subsystem Docs — Design Notes & Problem Logs
 
-Non-obvious design context lives next to the code that owns it, in a `docs/` folder beside the module (index: `git ls-files '*docs/*.md'`). Before non-trivial work in a subsystem, check for one and read its README.
+Put repository-wide guides, screenshots, open work and cross-cutting designs in [`docs/public/`](docs/public/README.md).
+Link new guides and topics from that index.
+Keep open work in [`docs/public/todo/`](docs/public/todo/README.md).
+The install and upgrade links directly under `docs/` support older bookmarks and releases.
+Edit the guides under `docs/public/`.
+
+Keep subsystem design notes in the `docs/` folder beside the code that owns them.
+Before non-trivial work in a subsystem, check for that folder and read its README.
+Use `git ls-files '*docs/*.md'` to find tracked documentation.
 
 **Document durable reasoning, not every change.** A separate design note or problem narrative is warranted for:
 
@@ -165,7 +173,7 @@ Before adding documentation, identify the future mistake or repeated investigati
 - Every doc opens with YAML frontmatter carrying `created:` and `updated:` dates (`YYYY-MM-DD`). Bump `updated:` on every edit.
 - Dated lists in a README (`## Notes`, `## Verified`) run newest first. A new entry goes at the top of its list, never appended at the bottom.
 - One home per topic — the module where the pieces compose, not where the mechanisms live. Other dirs the topic touches get a pointer line in their README, never a copy.
-- Cross-cutting topics with no owning module: `docs/topics/<slug>/` at repo root.
+- Cross-cutting topics with no owning module: `docs/public/topics/<slug>/` at repo root.
 - These files obey the mock-data rule above. Distill narratives with synthetic examples; raw session transcripts containing real notebook content stay out of the repo.
 
 When a change meets the threshold above, use its existing topic home and the smallest useful addition. Add a dated problem narrative only when the investigation or decision history itself is worth preserving; create a new `docs/` folder only for a topic that needs one.
@@ -333,7 +341,7 @@ Sky reads from `~/.sky/config.jsonc`:
 }
 ```
 
-Use the [storage roots](docs/nbfs.md#storage-roots) from `#config`.
+Use the [storage roots](docs/public/nbfs.md#storage-roots) from `#config`.
 `DIR_BASE` holds the notebook, `DIR_USER_DATA` holds its portable data, and `DIR_SKY_LOCAL` (`~/.sky/`)
 holds settings, sessions, process locks and other machine-specific files.
 `DIR_HOME` is the OS user's home.

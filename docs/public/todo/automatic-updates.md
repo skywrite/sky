@@ -1,12 +1,12 @@
 ---
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-23
 ---
 
 # Automatic updates and notebook migrations
 
 The Git-based updater is implemented for personal and headless installations.
-See the [seven parts of an update](../../src/lib/upgrade/docs/README.md#seven-parts-of-an-update)
+See the [seven parts of an update](../../../src/lib/upgrade/docs/README.md#seven-parts-of-an-update)
 and the [upgrade guide](../upgrade.md) for operation and recovery.
 The remaining work here covers distribution to people without a Git checkout.
 

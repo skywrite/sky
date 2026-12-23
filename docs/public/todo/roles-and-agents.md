@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-18
+updated: 2026-12-23
 status: proposed
 ---
 
@@ -101,13 +101,13 @@ agent identifier to every notebook record.
 
 ### 1. Turn an incoming request into a commitment
 
-*Built:* direct owner requests in [Chat and Work](../../src/lib/agents/docs/README.md#chat-and-work) already create
+*Built:* direct owner requests in [Chat and Work](../../../src/lib/agents/docs/README.md#chat-and-work) already create
 deduplicated assignments with verbatim briefs and role snapshots.
 *Still open:* standing initiative intake, external Slack and email request intake, provider thread/message-ID linkage,
 pre-authorized intake rules for external messages, and capture-gap reporting.
 
-[Needs response](../../src/lib/needsResponse/docs/README.md) identifies conversations awaiting a reply.
-[Outbox](../../src/lib/outbox/docs/README.md) can identify several requests in one saved conversation and prepare
+[Needs response](../../../src/lib/needsResponse/docs/README.md) identifies conversations awaiting a reply.
+[Outbox](../../../src/lib/outbox/docs/README.md) can identify several requests in one saved conversation and prepare
 responses.
 Replying “I'll have it ready Friday” leaves the actual release unfinished.
 
@@ -132,17 +132,17 @@ restarts, waiting drafts detect shared collection changes, and reviews schedule 
 *Still open:* a standing agent initiative loop, cross-project prioritization, agent-managed goals, standalone todos and
 reminders, and external follow-up or deadline escalation.
 
-Reuse the [service heartbeat](../../src/service/run.ts) and
-[Automations](../../src/service/handler/automations/docs/README.md).
-Ongoing project responsibility installs a [five-minute scan](../../src/lib/workstreams/setup.ts).
+Reuse the [service heartbeat](../../../src/service/run.ts) and
+[Automations](../../../src/service/handler/automations/docs/README.md).
+Ongoing project responsibility installs a [five-minute scan](../../../src/lib/workstreams/setup.ts).
 Each project has its own review cadence, selected sources, effort limits and next check.
-The [runner](../../src/lib/workstreams/runner.ts) still considers projects in inventory order and normally attempts up
+The [runner](../../../src/lib/workstreams/runner.ts) still considers projects in inventory order and normally attempts up
 to three per pass; there is still no agent-wide choice about which commitment matters most.
 
 At the start of the day and when relevant evidence changes, review outstanding commitments, deadlines and reminders.
 Choose work that advances the role's goals, record why it takes priority and set the next check.
 Give Sky its own goals, todos and reminders in the notebook.
-When a todo already exists as a project activity, link to it from [the day](../../src/commands/all/day/docs/README.md)
+When a todo already exists as a project activity, link to it from [the day](../../../src/commands/all/day/docs/README.md)
 so completing it in either place resolves the same commitment.
 
 If a quote is missing, record who can supply it, when to follow up and when to escalate.
@@ -155,11 +155,11 @@ When nothing changed and nothing is due, stay quiet.
 SmolVM guests now install headless Chromium with a persistent private profile and Chat supports private image generation
 over the host model relay.
 
-The [project review](../../src/lib/workstreams/ai.ts) returns structured proposals.
+The [project review](../../../src/lib/workstreams/ai.ts) returns structured proposals.
 Its executor can prepare one local artifact or Outbox communication per review, check a deliverable against success
 criteria and resolve individually delegated decisions.
-[Chat](../../src/service/handler/chat/docs/README.md) can use a broader set of tools, including the
-[browser](../../src/lib/browser/docs/README.md).
+[Chat](../../../src/service/handler/chat/docs/README.md) can use a broader set of tools, including the
+[browser](../../../src/lib/browser/docs/README.md).
 The scheduled reviewer has no way to invoke that browser today, even when Chromium is installed in the guest.
 
 Start with a concrete need, such as verifying a release claim against an approved source in the agent's browser.
@@ -175,10 +175,10 @@ workstream reports are in place.
 *Still open:* Outbox drafting and delegated contributor questions from agent assignments (the assignment runner strips
 Outbox and delivery tools today), end-to-end external source-to-delivery lineage, and separate publication evidence.
 
-Today a [Slack report](../../src/lib/workstreams/deliveryTransport.ts) can go to an explicitly approved destination.
-Across Sky generally, [SendPermissions](../../src/lib/messaging/permissions.ts) now supports reviewed sending for Gmail,
+Today a [Slack report](../../../src/lib/workstreams/deliveryTransport.ts) can go to an explicitly approved destination.
+Across Sky generally, [SendPermissions](../../../src/lib/messaging/permissions.ts) now supports reviewed sending for Gmail,
 Slack, and Beeper as well as delegated auto-replies for selected Gmail senders and Slack DMs
-([Needs response](../../src/lib/needsResponse/docs/README.md), [Writing Voice](../../src/lib/writingVoice/docs/README.md)).
+([Needs response](../../../src/lib/needsResponse/docs/README.md), [Writing Voice](../../../src/lib/writingVoice/docs/README.md)).
 Workstream email reports remain draft-only, however, and agent assignments stay local with no Outbox or external
 delivery tools.
 
@@ -197,7 +197,7 @@ Record publication separately and only with evidence that it happened.
 
 ### 5. Resume safely
 
-*Built:* [detached jobs](../../src/lib/jobs/docs/README.md), save-before-apply persistence for Chat commands, report
+*Built:* [detached jobs](../../../src/lib/jobs/docs/README.md), save-before-apply persistence for Chat commands, report
 delivery receipt reconciliation, and automatic retry of interrupted local assignment drafts are in place.
 *Still open:* reconciling uncertain non-report external actions and non-assignment interrupted runs after a guest
 reboot.
@@ -212,8 +212,8 @@ It must never send a second copy on the strength of a timeout.
 
 ### 6. Learn from feedback and results
 
-*Still open for roles:* [Writing Voice](../../src/lib/writingVoice/docs/README.md) learns from edits when writing in the
-owner's name, and scoped [Chat memory](../../src/_shared-ts/models/Memory/docs/README.md) storage exists, but memory is
+*Still open for roles:* [Writing Voice](../../../src/lib/writingVoice/docs/README.md) learns from edits when writing in the
+owner's name, and scoped [Chat memory](../../../src/_shared-ts/models/Memory/docs/README.md) storage exists, but memory is
 not yet wired to live chat or agents and there is no cross-assignment evaluation or lesson-reuse loop.
 
 After each release, compare the result with the brief.
@@ -233,19 +233,19 @@ interruptions so the person can weigh the tradeoff.
 
 ## First trial in SmolVM
 
-The guest infrastructure is built in [Agent setup](../../src/lib/agents/docs/README.md): SmolVM provisioning isolates
+The guest infrastructure is built in [Agent setup](../../../src/lib/agents/docs/README.md): SmolVM provisioning isolates
 each guest with `--block-private`, persistent `/home/sky/Sky` and `/home/sky/Sky-Data` mounts, a persistent VM disk with
 headless Chromium, `supervisord`, a loopback-only relay, and explicit timezone inheritance.
 New-agent setup seeds a press relations brief in `me/about.md`, and the host provides metered
-[model sharing](../../src/lib/agents/docs/README.md#sharing-model-access) (or independent SmolVM credential bindings),
-shared [Collections](../../src/service/handler/collections/docs/README.md), and direct
-[Chat and Work](../../src/lib/agents/docs/README.md#chat-and-work) assignments.
+[model sharing](../../../src/lib/agents/docs/README.md#sharing-model-access) (or independent SmolVM credential bindings),
+shared [Collections](../../../src/service/handler/collections/docs/README.md), and direct
+[Chat and Work](../../../src/lib/agents/docs/README.md#chat-and-work) assignments.
 Use [headless Sky on Linux](../INSTALL.md#headless-linux) and dedicated test accounts inside the guest before adding
 Slack intake or delivery.
 Check that an ordinary question stays in Chat, a request for a draft appears in Work, and the guest cannot reach the
 owner's services, browser sessions, or other agents' directories.
 
-Keep the guest's notebook path stable and preserve [project state](../../src/lib/workstreams/storagePaths.ts).
+Keep the guest's notebook path stable and preserve [project state](../../../src/lib/workstreams/storagePaths.ts).
 Sky stores project records, run history and the project automation outside the notebook, keyed by its path.
 A copy of the notebook alone cannot restore the agent.
 A new installation needs its own grants.
