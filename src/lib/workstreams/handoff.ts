@@ -33,7 +33,14 @@ export async function agentProfile(store: WorkstreamStore) {
 export async function acceptAssignment(
   host: AssignmentHost,
   input: { requestId: string; title: string; brief: string; due?: string; document?: AgentDocument },
-  initiative?: { profile: string; heartbeat: string; sourceId: string; reason: string; askFirst: boolean },
+  initiative?: {
+    profile: string
+    heartbeat: string
+    sourceId: string
+    reason: string
+    askFirst: boolean
+    repairIncident?: string
+  },
 ) {
   const { store } = host
   const operationId = assignmentPrefix + input.requestId
@@ -64,13 +71,14 @@ export async function acceptAssignment(
         title: input.title,
         intent: input.brief,
         due: input.due,
-        outcome: 'Deliver a private draft for the owner to review.',
+        outcome: 'Complete the assignment and deliver a private draft or report for the owner to review.',
         assignment: {
           profile,
           ...(input.document && { document: input.document }),
           requestHash,
           retries: 0,
           initiativeSource: initiative?.sourceId,
+          repairIncident: initiative?.repairIncident,
           heartbeat: initiative?.heartbeat,
           awaitingGoAhead: initiative?.askFirst || undefined,
         },
@@ -81,26 +89,27 @@ export async function acceptAssignment(
             kind: initiative ? 'initiated' : 'assigned',
             at,
             actor: initiative ? 'sky' : 'human',
-            summary: initiative?.reason ?? 'Assigned for private drafting and review.',
+            summary: initiative?.reason ?? 'Assigned for private work and review.',
           },
         ],
       },
       at,
       { operationId, identityTime: host.identityTime?.() ?? workstreamIdentityTime() },
     ))
-  work = await host.planDay(work.id, draftActivity, store.today(), work.revision)
+  // A failed day write can be the very reason this investigation exists.
+  if (initiative?.sourceId !== 'health') work = await host.planDay(work.id, draftActivity, store.today(), work.revision)
   await store.configureSky(
     work.id,
     SkySchema.parse({
       mode: 'assist',
       instruction:
-        'Work within this assignment. Prepare a private draft or ask the owner for missing facts. Stop for review.',
+        'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
       reviewEveryHours: 1,
       actionPolicies: {
         [draftActivity]: {
           mode: 'deliverable',
           successCriteria:
-            'The private draft addresses the brief and owner feedback, supports claims with supplied facts, invents no quotes, and is ready for the owner to review. Approval and publication are separate.',
+            'The private draft or report addresses the brief and owner feedback, supports claims with evidence and invents no quotes. For local actions, document changes, verification and recovery. Approval and publication are separate.',
         },
       },
     }),

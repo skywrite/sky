@@ -184,6 +184,12 @@ All model requests count toward shared usage when enabled.
 A scheduled duty needs a passage from the role or the Heartbeat instructions.
 Work prompted by Heartbeat instructions or a verified delivery must also cite the relevant role responsibility.
 The brief records the reason and passages. The planner’s description cannot serve as evidence for the draft.
+In a managed VM a standing duty can include technical work, such as checking and repairing a local service.
+Projects can delegate this work to the terminal without an owner message, subject to the same go-ahead and pause settings.
+The agent can install tools under its own account and manage its processes.
+It reports what it changed, why, what it verified and how to undo it.
+The system package policy and host permissions still apply.
+
 A shared document can start one assignment across revisions.
 An updated excerpt can answer an outstanding factual question on an existing assignment.
 It cannot grant the go-ahead for a proposal or replace a draft awaiting approval.
@@ -202,6 +208,25 @@ A successful retry clears the failure. Day failures apply only to the current lo
 
 The service keeps counts, timestamps and known error codes in `~/.sky/agent-health.json` across restarts.
 It excludes raw errors and uses a digest to distinguish automations without copying charter names into a brief.
+Keep this state independent of the notebook and skip both Today links and focus rows for repairs.
+The failing operation can be the write to that very page.
+
+An active Heartbeat can open one repair in Projects per incident, subject to initiative settings and daily limits.
+It reserves that handoff separately so an earlier assignment waiting to write to Today can resume after recovery.
+Only the monitor can supply the incident ID. Existing read-only investigations keep their original scope.
+Projects checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
+An interrupted repair needs a check for partial changes before any more work.
+
+Projects releases the worker after the repair so an idle reload and the original operation can run.
+The service retries day startup every 30 seconds. Automations retry on their own schedules.
+Forcing an extra run could duplicate external actions or bypass a pause.
+Only a successful retry of the affected operation records recovery for that incident.
+A missing alert, changed command or new calendar date cannot establish recovery.
+For day startup, Projects also rereads the saved start time.
+
+The agent leaves a private report with the diagnosis, changes, verification and undo instructions.
+Blocked or incomplete work and three further failed attempts go to the owner for review.
+This workflow grants no additional privileges or update permission.
 
 ### Recovering from a failed app update
 
@@ -210,7 +235,7 @@ Use `sky agent:maintenance` to inspect the latest result and `--disable` to revo
 This duty requires automatic updates between assignments.
 A retry leaves any notebook migration to the updater, which checks its plan again.
 Only an actual updater failure for the current CI-approved target can start it.
-A shared document, chat message or ordinary Heartbeat proposal cannot trigger a repair.
+General repairs run through Projects. They cannot trigger this updater retry or change its permissions.
 
 The guest’s Reasoning model reads the failure and commissions a read-only investigation from its terminal agent.
 It can then delegate a reversible user-level prerequisite repair or ask the owner for a decision.
@@ -410,12 +435,14 @@ and requires a new test and activation before using a local fix again.
 
 ### Supervising an assignment
 
-The guest runs one bounded `ChatEngine` turn with its **Reasoning** model for a pending assignment.
+For ordinary assignments the guest runs one bounded `ChatEngine` turn with its **Reasoning** model.
+[Operational repairs](#operational-health) use a fixed sequence so report generation cannot repeat a repair.
 The project holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
-Heartbeat proposals and shared excerpts alone cannot launch a terminal job.
+The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
+Shared excerpts alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.
 
 A terminal mission includes its objective, relevant context, limits and expected evidence.

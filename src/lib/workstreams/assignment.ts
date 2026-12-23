@@ -12,6 +12,27 @@ export function isAssignment(work: Workstream) {
   return Boolean(work.assignment && work.creationOperationId?.startsWith(assignmentPrefix))
 }
 
+export function isHealthInvestigation(work: Workstream) {
+  return (
+    work.assignment?.initiativeSource === 'health' && work.creationOperationId?.startsWith(assignmentPrefix + 'health:')
+  )
+}
+
+// A pre-existing read-only investigation stays read-only after an update.
+export function repairIncident(work: Workstream) {
+  const id = work.assignment?.repairIncident
+  if (id && isHealthInvestigation(work) && work.creationOperationId === assignmentPrefix + 'health:' + id) return id
+}
+
+export function repairBaseline(work: Workstream, previous?: WorkstreamRun) {
+  if (
+    previous?.phase === 'awaiting_recovery' &&
+    typeof previous.repairAttempts === 'number' &&
+    previous.ownerAction === lastOwnerAction(work)
+  )
+    return previous.repairAttempts
+}
+
 // Waiting for facts and waiting for approval share an activity state. A collection update
 // can answer a question, but must never replace a version already in the owner's hands.
 export function awaitingEvidence(task: Activity) {
@@ -74,6 +95,7 @@ export function assignmentHold(work: Workstream, draft: Activity | undefined, gr
 }
 
 export async function assignmentEvidence(store: WorkstreamStore, work: Workstream, draft: Activity) {
+  if (isHealthInvestigation(work)) return { documents: [], versions: {}, changed: [] }
   const documents = await store.sharedSources(
     [work.title, work.intent, draft.notes].join(' '),
     work.assignment?.initiativeSource,
@@ -104,6 +126,8 @@ export function assignmentSources(work: Workstream) {
     ? [
         { id: 'profile', content: assignment.profile },
         ...(assignment.heartbeat ? [{ id: 'heartbeat', content: assignment.heartbeat }] : []),
+        // The monitor observation precedes the instructions in the fixed investigation brief.
+        ...(isHealthInvestigation(work) ? [{ id: 'health', content: work.intent.split('\n\n')[0] }] : []),
       ]
     : [{ id: 'brief', content: work.intent }]
   if (assignment?.document) primary.push({ id: 'attachment', content: assignment.document.text })

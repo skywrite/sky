@@ -2,7 +2,7 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
-import { assignmentContext, assignmentSources } from './assignment.ts'
+import { assignmentContext, assignmentSources, repairIncident } from './assignment.ts'
 import type { WorkstreamStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
 import { WorkstreamError, type Activity, type SkyGrant, type WorkstreamRecord } from './types.ts'
@@ -31,6 +31,7 @@ export function assignmentChecks(options: {
   const { work, activity, grant, now, runId, assess, signal, terminal, shared, search, artifacts } = options
   const policy = grant.actionPolicies[activity.id]
   const preferred = work.assignment?.initiativeSource
+  const repairing = repairIncident(work)
   const linked = options.linked ?? []
   const queries = new Map<string, SharedSource[]>()
   const cache = new Map<string, ActionVerification>()
@@ -123,6 +124,20 @@ export function assignmentChecks(options: {
       })
       const latest = journal?.missions.at(-1)
       const last = latest?.result
+      if (repairing && !observation?.verified) {
+        checked.outcome = 'needs_review'
+        checked.reasons.push('Sky has not confirmed a successful retry for this incident.')
+      }
+      if (preferred === 'health' && !repairing && !latest) {
+        checked.outcome = 'needs_review'
+        checked.reasons.push('Check the current guest health with the terminal before reporting a diagnosis.')
+      }
+      if (preferred === 'health' && !repairing && journal?.missions.some((entry) => entry.result?.changes.length)) {
+        checked.outcome = 'needs_review'
+        checked.reasons.push(
+          'The terminal reported changes during a read-only investigation. Review the changes with the owner.',
+        )
+      }
       if (observation && !observation.verified) {
         checked.outcome = 'needs_review'
         checked.reasons.push(observation.evidence)

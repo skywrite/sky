@@ -2,25 +2,32 @@ import { spyOn } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { withDayNotebook } from '#commands/all/day/_testNotebook.ts'
+import DayStart from '#commands/all/day/start.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { CommandResult } from '#commands/mod.ts'
 import * as config from '#config'
 import { commandOutcome } from '#lib/automations/commandOutcome.ts'
 import { invokeAutomation } from '#lib/automations/invoke.ts'
 import runDueAutomations from '#lib/automations/runDue.ts'
+import { CalendarStart } from '#lib/nbfs/calendarStart.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
-import { scanWorkstreams } from '#lib/workstreams/runner.ts'
+import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
-import { dayFile } from '#shared/nbfs/mod.ts'
+import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { runHeartbeat } from './autonomy.ts'
 import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
 import { createAgentsHost } from './host.ts'
-import { waitForRequest } from './types.ts'
+import { operationalIssues, operationalMonitor } from './maintenance/health.ts'
+import * as activity from './software/activity.ts'
+import * as terminal from './terminal/mod.ts'
+import { waitForGoAhead, waitForRequest } from './types.ts'
 
 const day = '2026-01-12'
 const guestConfig = JSON.stringify({ agent: { name: 'Atlas', role: 'Press relations' } })
@@ -557,6 +564,423 @@ test('Heartbeat and Projects have independent schedules, switches and history', 
     draft.mockRestore()
     verify.mockRestore()
     await f.close()
+  }
+})
+
+test('Projects repairs a recurring day failure and waits for an independently verified retry', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const report = 'A directory blocks the day file.'
+  const repaired = 'Moved the empty directory aside.'
+  const rollback = 'Restore the directory from its saved location.'
+  const run = spyOn(terminal, 'delegateToTerminalAgent')
+    .mockResolvedValueOnce({
+      outcome: 'completed',
+      report,
+      checks: ['Read guest health and the day.'],
+      evidence: [report],
+      changes: [],
+      outstanding: [],
+    })
+    .mockImplementationOnce(async () => {
+      await rename(f.dayPath, path.join(f.local.DIR_SKY_LOCAL, 'obstruction'))
+      return {
+        outcome: 'completed',
+        report: repaired,
+        evidence: [repaired],
+        checks: ['Checked the path.'],
+        changes: [repaired],
+        rollback,
+        outstanding: [],
+      }
+    })
+  try {
+    await mkdir(f.dayPath, { recursive: true })
+    await f.scan('08:00')
+    let time = 0
+    const monitor = operationalMonitor(f.local.DIR_SKY_LOCAL, () => ++time)
+    const fail = () =>
+      monitor
+        .startDay(
+          day,
+          async () => {
+            throw new Error('EBADF Private path')
+          },
+          async () => false,
+        )
+        .catch(() => {})
+    await fail()
+    await fail()
+    const before = await f.scan('08:05')
+    await fail()
+    const id = (await f.scan('08:10'))!
+    await fail()
+    const duplicate = await f.scan('08:15')
+    const work = (await f.store.get(id))!
+    const first = work.intent.split('\n')[0]
+    const projects = (time: string) =>
+      scanWorkstreams({
+        ...f.runtime(),
+        now: day + ' ' + time,
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: report,
+          artifactEvidence: [report],
+          missingInputs: [],
+          requiresExternalResult: false,
+          sourceEvidence: [
+            { sourceId: 'health', quote: first },
+            { sourceId: 'terminal-1', quote: report },
+            { sourceId: 'terminal-2', quote: repaired },
+            { sourceId: 'independent-check', quote: 'Sky reread the saved start time' },
+          ],
+        }),
+      })
+    const firstPass = await projects('08:16')
+    const waiting = await projects('08:17')
+    const [pending] = await f.store.runs(id)
+    assert({
+      given: 'an unwritable Today, a completed terminal repair and another Projects scan before the retry',
+      should: 'keep the activity open without repeating the repair or accepting the terminal report as proof',
+      actual: [
+        firstPass.failed,
+        waiting.reviewed,
+        pending?.phase,
+        (await f.store.get(id))?.artifacts.length,
+        run.mock.calls.length,
+        run.mock.calls[1]?.[0].context?.includes(report),
+      ],
+      expected: [0, 0, 'awaiting_recovery', 0, 2, true],
+    })
+    // A fresh service after an idle reload runs the real day command against the repaired path.
+    await withDayNotebook(async (notebook) => {
+      const context = notebook.context.fork({
+        config: { ...notebook.context.config, HEADLESS: true, DIR_TIME: f.local.DIR_TIME },
+      })
+      const subtasks = spyOn(notebook.tasks, 'run').mockResolvedValue(CommandResult.success())
+      const wake = spyOn(globalThis, 'fetch').mockResolvedValue(new Response())
+      try {
+        const calendar = new CalendarStart((startedAt) =>
+          operationalMonitor(f.local.DIR_SKY_LOCAL).startDay(
+            startedAt.date,
+            async () => {
+              const result = await new DayStart().run({
+                ...notebook,
+                context,
+                args: {
+                  day: new PlainDate(day),
+                  journal: false,
+                  tz: undefined,
+                  startedAt,
+                  ifUnstarted: true,
+                  skipLocation: true,
+                },
+              })
+              if (!result.ok) throw new Error('The retry failed.')
+            },
+            async () => (await readDay(day, f.local.DIR_TIME)).started?.time === '00:00',
+          ),
+        )
+        await calendar.sample(new ZonedDateTime(day + 'T08:18', 'UTC'))
+      } finally {
+        wake.mockRestore()
+        subtasks.mockRestore()
+      }
+    })
+    const result = await projects('08:19')
+    const verified = (await f.store.get(id))!
+    const { content } = await f.store.readArtifact(verified, verified.artifacts[0].id)
+    const recovered = await f.scan('08:20')
+    await fail()
+    await fail()
+    await fail()
+    const recurrence = await f.scan('08:25')
+    assert({
+      given: 'a failure after the daily planning check, repeat alerts, recovery, then a new failure',
+      should: 'verify the saved stamp, report the changes and undo steps and allow a later independent incident',
+      actual: [
+        before,
+        !!id,
+        duplicate,
+        work.assignment?.initiativeSource,
+        work.intent.includes('EBADF'),
+        work.intent.includes('Private path'),
+        result.failed,
+        run.mock.calls.length,
+        content.includes(rollback),
+        content.includes(repaired),
+        run.mock.calls[0]?.[0].constraints?.includes('Read-only'),
+        (await f.store.get(id))?.activities[0].actionVerification?.outcome,
+        recovered,
+        !!recurrence && recurrence !== id,
+        (await f.store.list()).length,
+        plan.mock.calls.length,
+      ],
+      expected: [
+        undefined,
+        true,
+        undefined,
+        'health',
+        true,
+        false,
+        0,
+        2,
+        true,
+        true,
+        true,
+        'accepted',
+        undefined,
+        true,
+        2,
+        1,
+      ],
+    })
+  } finally {
+    run.mockRestore()
+    plan.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('A blocked Today link cannot hold up its own investigation', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)
+  try {
+    await f.share(fact)
+    await mkdir(f.dayPath, { recursive: true })
+    await f.scan('08:00').catch(() => undefined)
+    const [ordinary] = await f.store.list()
+    const before = (await f.store.getGrant(ordinary.id)).mode
+    const monitor = operationalMonitor(f.local.DIR_SKY_LOCAL)
+    for (let i = 0; i < 3; i++)
+      await monitor
+        .startDay(
+          day,
+          async () => {},
+          async () => false,
+        )
+        .catch(() => undefined)
+    const investigation = await f.scan('08:05')
+    const early = await f.scan('08:10')
+    await rename(f.dayPath, path.join(f.local.DIR_SKY_LOCAL, 'obstruction'))
+    await monitor.startDay(
+      day,
+      async () => {},
+      async () => true,
+    )
+    const resumed = await f.scan('09:05')
+    assert({
+      given: 'an ordinary assignment waiting for Today when day startup also starts failing',
+      should: 'open the investigation promptly and preserve the first assignment and its retry time',
+      actual: [
+        before,
+        (await f.store.get(investigation!))?.assignment?.initiativeSource,
+        early,
+        resumed,
+        (await f.store.getGrant(ordinary.id)).mode,
+        (await f.store.list()).length,
+        plan.mock.calls.length,
+      ],
+      expected: ['off', 'health', undefined, ordinary.id, 'assist', 2, 1],
+    })
+  } finally {
+    plan.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('A health investigation interrupted before the grant resumes once with its original evidence', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const grant = spyOn(f.store, 'configureSky').mockRejectedValueOnce(new Error('Interrupted'))
+  try {
+    const monitor = operationalMonitor(f.local.DIR_SKY_LOCAL)
+    for (let i = 0; i < 3; i++) await monitor.automation(null, true)
+    await runHeartbeat(f.local, day + ' 09:00', undefined, f.store).catch(() => undefined)
+    const [partial] = await f.store.list()
+    const before = (await f.store.getGrant(partial.id)).mode
+    await monitor.automation(null, true)
+    const restored = await f.scan('10:05')
+    assert({
+      given: 'a fourth failure of the same worker while its first investigation is being created',
+      should: 'resume using the same incident and brief without relying on the updated failure count',
+      actual: [before, restored, (await f.store.getGrant(partial.id)).mode, (await f.store.list()).length],
+      expected: ['off', partial.id, 'assist', 1],
+    })
+  } finally {
+    grant.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('Only the monitor can initiate health work', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue({ ...start, task: { ...task, sourceId: 'health' } })
+  try {
+    await f.share(fact)
+    await writeFile(path.join(f.local.DIR_SKY_LOCAL, 'agent-health.json'), 'Private invalid state')
+    const service = new CommandService(CommandContext.server(f.local, {}))
+    const read = await service.run('agent:maintenance', { health: true })
+    const error = await f.scan('07:00').catch((e) => e.message)
+    assert({
+      given: 'an unreadable health file and a planner claiming a shared document is a monitor observation',
+      should: 'report the read problem, allow ordinary planning and reject the false attribution',
+      actual: [
+        read.status,
+        read.message?.includes('Private'),
+        plan.mock.calls.length,
+        error?.includes('did not match its source'),
+        (await f.store.list()).length,
+      ],
+      expected: ['fail', false, 1, true, 0],
+    })
+  } finally {
+    plan.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('Operational monitoring respects guest identity and the owner’s initiative settings', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(false)
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    const monitor = operationalMonitor(f.local.DIR_SKY_LOCAL)
+    for (let i = 0; i < 3; i++) await monitor.automation(null, true)
+    const personal = await f.scan('09:00')
+    guest.mockReturnValue(true)
+    const service = new CommandService(CommandContext.server(f.local, {}))
+    const status = await service.run('agent:maintenance', { health: true })
+    const combined = await service.run('agent:maintenance', { health: true, enable: true })
+    assert({
+      given: 'a recorded worker failure inside a guest',
+      should: 'expose the same read-only status independently of permission changes',
+      actual: [status.status, status.data, combined.status],
+      expected: ['success', { issues: await operationalIssues(f.local.DIR_SKY_LOCAL) }, 'fail'],
+    })
+    await writeFile(f.profile, waitForRequest)
+    const waiting = await f.scan('09:05')
+    await writeFile(f.profile, waitForGoAhead)
+    const charter = await readFile(f.charter, 'utf8')
+    await writeFile(f.charter, charter.replace('status: active', 'status: paused'))
+    const paused = await f.scan('09:10')
+    await writeFile(f.charter, charter)
+    const id = (await f.scan('09:15'))!
+    const work = (await f.store.get(id))!
+    assert({
+      given: 'the same record outside a VM, with initiative disabled, paused and then requiring approval',
+      should: 'propose the investigation only once and hold execution for the owner',
+      actual: [
+        personal,
+        waiting,
+        paused,
+        (await f.store.list()).length,
+        work.assignment?.awaitingGoAhead,
+        work.activities[0].state,
+      ],
+      expected: [undefined, undefined, undefined, 1, true, 'waiting'],
+    })
+  } finally {
+    plan.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('Projects can carry out a standing operational duty without an owner message or a failed upgrade', async () => {
+  const duty = 'Check and repair the local preview service every Monday.'
+  const report = 'Restored the user service and verified that the preview opens.'
+  const cases = [
+    { source: 'profile', guest: true, askFirst: false },
+    { source: 'heartbeat', guest: true, askFirst: false },
+    { source: 'heartbeat', guest: true, askFirst: true },
+    { source: 'profile', guest: false, askFirst: false },
+  ]
+  for (const { source, guest, askFirst } of cases) {
+    const f = await fixture()
+    const plan = spyOn(ai, 'planInitiative').mockResolvedValue({
+      summary: 'The preview check is due.',
+      task: {
+        title: 'Check the preview service',
+        objective: duty,
+        sourceId: source,
+        quote: duty,
+        roleQuote: responsibility,
+        askFirst,
+      },
+    })
+    const managed = spyOn(terminal, 'terminalGuest').mockReturnValue(guest)
+    const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+    const run = spyOn(terminal, 'delegateToTerminalAgent').mockResolvedValue({
+      outcome: 'completed',
+      report,
+      checks: ['Opened the preview.'],
+      evidence: ['Preview returned 200.'],
+      changes: ['Restarted the preview service.'],
+      outstanding: [],
+    })
+    try {
+      const file = source === 'profile' ? f.profile : f.charter
+      await writeFile(file, (await readFile(file, 'utf8')) + '\n' + duty)
+      const id = (await f.scan('08:00'))!
+      const project = await runWorkstream({
+        store: f.store,
+        id,
+        now: day + ' 08:05',
+        trigger: 'context',
+        draft: async (_, signal, checks) => {
+          if (!checks?.terminal) return { draft: '', summary: 'No terminal.', question: 'Can you check the service?' }
+          const result = await checks.terminal.delegate({ objective: duty }, signal)
+          return { draft: result.report, summary: result.report, question: '' }
+        },
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: report,
+          artifactEvidence: [report],
+          sourceEvidence: [
+            { sourceId: source, quote: duty },
+            { sourceId: 'terminal-1', quote: report },
+          ],
+          requiresExternalResult: false,
+          missingInputs: [],
+        }),
+      })
+      const work = (await f.store.get(id))!
+      const allowed = guest && !askFirst
+      assert({
+        given: `a ${source} duty with guest=${guest} and askFirst=${askFirst}`,
+        should: 'execute only authorized local work, require the mission evidence and leave the result for review',
+        actual: [
+          work.assignment?.initiativeSource,
+          project.status,
+          run.mock.calls.length,
+          work.activities[0].actionVerification?.outcome === 'accepted',
+          work.history.some((entry) => entry.actor === 'human'),
+          work.activities[0].outboxId,
+        ],
+        expected: [source, askFirst ? 'nothing' : 'completed', allowed ? 1 : 0, allowed, false, undefined],
+      })
+    } finally {
+      run.mockRestore()
+      lock.mockRestore()
+      managed.mockRestore()
+      plan.mockRestore()
+      await f.close()
+    }
   }
 })
 

@@ -127,6 +127,7 @@ export function assignmentTerminal(
           ...result.evidence,
           ...result.checks,
           ...result.changes,
+          ...(result.rollback ? [result.rollback] : []),
           ...result.outstanding,
         ].join('\n')
         return [

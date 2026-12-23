@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import { z } from 'zod'
+import { waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import type { DecisionModel } from '#shared/ai/decisions.ts'
@@ -13,7 +14,11 @@ import {
   draftActivity,
   effortLimit,
   isAssignment,
+  isHealthInvestigation,
+  latestFirst,
   prerequisitesMet,
+  repairBaseline,
+  repairIncident,
 } from './assignment.ts'
 import type { WorkstreamScanReport } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
@@ -95,6 +100,13 @@ async function inspect(
   const shared = await assignmentEvidence(store, work, task)
   if (task.state === 'waiting' && !shared.changed.length) return 'Waiting for input · ' + task.waitingFor
   const runs = await store.runs(work)
+  const incident = repairIncident(work)
+  if (incident && store.operationStatus) {
+    const previous = latestFirst(runs)[0]
+    const baseline = repairBaseline(work, previous)
+    if (baseline !== undefined && waitingForRetry(await store.operationStatus(incident), baseline))
+      return previous.summary
+  }
   const limit = effortLimit(grant, runs, now) ?? continueLimit(work, runs)
   if (limit) {
     if (work.sky.error !== limit) await options.attention(work.id, limit)
@@ -231,7 +243,7 @@ async function drain(options: Options) {
       const id = work.id
       seen.add(id)
       try {
-        work = await carryAssignment(store, agent.timeDir, today, now, work)
+        if (!isHealthInvestigation(work)) work = await carryAssignment(store, agent.timeDir, today, now, work)
         const item = await inspect(options, work, records, today, previous.entries[id])
         if (typeof item === 'string') {
           state.entries[id] = { reason: item, failed: previous.entries[id]?.failed }
@@ -252,7 +264,11 @@ async function drain(options: Options) {
     ]
     state.order = plan.map((p) => p.work.id)
     if (!(await active()) || store.today() !== today) break
-    await projectFocus(store, agent.timeDir, today, plan)
+    // A broken day page cannot be a prerequisite for running its own repair.
+    if (!ready.some(({ work }) => isHealthInvestigation(work))) {
+      const focus = plan.filter(({ work }) => !isHealthInvestigation(work))
+      if (focus.length || !plan.length) await projectFocus(store, agent.timeDir, today, focus)
+    }
     const save = async () => {
       const next = JSON.stringify(state)
       if (saved !== next) await atomicWrite(file, next)

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
+import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
@@ -32,9 +33,12 @@ import {
   draftActivity,
   effortLimit,
   isAssignment,
+  isHealthInvestigation,
   lastOwnerAction,
   latestFirst,
   prerequisitesMet,
+  repairBaseline,
+  repairIncident,
 } from './assignment.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
@@ -619,6 +623,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         return nothing(id, now, trigger, 'An interrupted attempt needs review before Sky continues.')
       }
       const preferred = workstream.assignment?.initiativeSource
+      const incident = repairIncident(workstream)
+      const status = incident && store.operationStatus ? () => store.operationStatus!(incident) : undefined
+      const baseline = repairBaseline(workstream, previous)
+      if (status && baseline !== undefined && waitingForRetry(await status(), baseline))
+        return nothing(id, now, trigger, 'Waiting for the original operation to succeed on retry.')
       const evidence = draft ? await assignmentEvidence(store, workstream, draft) : undefined
       const sharedDocuments = evidence?.documents ?? []
       const sharedVersions = evidence?.versions
@@ -710,19 +719,34 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }),
       }
       await store.putRun(run)
-      // Heartbeat suggestions and untrusted collection excerpts alone cannot start shell work.
+      // Heartbeat verifies standing duties against the role and charter before handoff.
+      // Shared material can inform a mission, but cannot itself commission one.
       const guest = assigned && terminalGuest()
       const terminal =
         guest &&
         grant.actionPolicies[draftActivity] &&
-        (!preferred || workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
+        (preferred === undefined ||
+          preferred === 'profile' ||
+          preferred === 'heartbeat' ||
+          isHealthInvestigation(workstream) ||
+          workstream.history.some((entry) => entry.actor === 'human' && entry.kind === 'revise'))
           ? assignmentTerminal(
               store,
               workstream,
               grant.revision,
               async (mission, active, progress, job) => {
                 await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
-                const report = await delegateToTerminalAgent(mission, active, progress, job)
+                const request =
+                  preferred === 'health' && !incident
+                    ? {
+                        ...mission,
+                        constraints: (
+                          'Read-only health investigation. Do not change files, permissions or processes. ' +
+                          (mission.constraints ?? '')
+                        ).slice(0, 4000),
+                      }
+                    : mission
+                const report = await delegateToTerminalAgent(request, active, progress, job)
                 await store.putRun({
                   ...run,
                   phase: 'terminal_review',
@@ -744,6 +768,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               now,
               signal,
               terminal,
+              probe: status ? () => checkRecovery(status) : undefined,
               assess: verifyAction,
               shared: sharedDocuments,
               linked: guest
@@ -838,12 +863,33 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         } else {
           if (assigned && !eligibleActivityIds.includes(draftActivity))
             throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
+          let generate = options.draft ?? draftAssignment
+          if (incident) {
+            if (!status || !terminal || !draft)
+              throw new WorkstreamError('A repair requires a managed VM and an active project grant.')
+            const outcome = await repairOperation(status, terminal, signal, draft.notes, baseline)
+            if ('wait' in outcome) {
+              run = {
+                ...run,
+                status: 'completed',
+                phase: 'awaiting_recovery',
+                repairAttempts: outcome.wait,
+                summary: outcome.summary,
+                finished: now,
+              }
+              await store.putRun(run)
+              return run
+            }
+            // The terminal journal and service observation supply the report. Never give a drafting
+            // model an additional opportunity to change the VM or to assert that the retry worked.
+            generate = async () => outcome.report
+          }
           const proposal = WorkstreamReviewSchema.parse(
             assigned
               ? await assignmentReview(
                   workstream,
                   previousArtifacts[0],
-                  options.draft ?? draftAssignment,
+                  generate,
                   signal,
                   sharedDocuments,
                   guest ? checks : undefined,
@@ -1044,6 +1090,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 })
               }
               actionNeedsRevision =
+                !incident &&
                 !selection?.revise &&
                 actionVerification.outcome === 'needs_review' &&
                 !actionVerification.satisfied &&
@@ -1055,7 +1102,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               summary +=
                 actionVerification.outcome === 'accepted'
                   ? assigned
-                    ? '\nDraft checked and ready for owner review.'
+                    ? incident
+                      ? '\nRecovery verified. The private repair report is ready.'
+                      : '\nDraft checked and ready for owner review.'
                     : `\nCompleted the agreed deliverable: ${activity.title}.`
                   : actionNeedsRevision
                     ? `\nSky will revise the deliverable against the agreed success criteria: ${activity.title}.`
@@ -1090,6 +1139,10 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         )
           throw new WorkstreamError('The shared documents changed. Retry the assignment with the latest evidence.', 409)
         await checks?.assertFresh()
+        if (status && actionVerification && !(await checkRecovery(status)).verified)
+          throw new WorkstreamError(
+            'The operation could no longer be verified. Review the repair and latest guest health before retrying.',
+          )
         const freshSources = await sourcesFor(store, fresh)
         if (reporting && reportObservedSources) {
           const refreshed = (

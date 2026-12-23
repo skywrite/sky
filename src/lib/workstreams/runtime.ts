@@ -2,6 +2,8 @@ import * as path from 'node:path'
 import { slackAuthStatus } from '#commands/all/slack/lib/authStatus.ts'
 import type * as Config from '#config'
 import { collectionSources } from '#lib/agents/collectionSources.ts'
+import { operationStatus } from '#lib/agents/maintenance/health.ts'
+import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
 import { createOutboxRuntime } from '#lib/outbox/runtime.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -36,6 +38,10 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
     storage.initialize,
   )
   store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
+  store.operationStatus = async (id) =>
+    config.HEADLESS && terminalGuest()
+      ? operationStatus(config.DIR_SKY_LOCAL, config.DIR_TIME, store.today(), id)
+      : { state: 'unknown', reason: 'Operational repairs require a managed agent VM.' }
   return store
 }
 

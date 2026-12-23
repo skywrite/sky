@@ -17,6 +17,8 @@ import type { AgentIdentity } from '#shared/config/types.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
+import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
+import { terminalGuest } from './terminal/mod.ts'
 import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
 
 const Checkpoint = z.object({
@@ -31,6 +33,7 @@ const Checkpoint = z.object({
   retryAt: z.string().optional(),
   revisit: z.record(z.string(), z.string()).default({}),
   pending: z.object({ decision: Initiative, version: digest.optional() }).optional(),
+  pendingHealth: z.object({ id: digest, message: z.string().max(600), retryAt: z.string().optional() }).optional(),
 })
 
 type Checkpoint = z.infer<typeof Checkpoint>
@@ -69,8 +72,8 @@ export async function initiativeStatus(
   const review = await checkpoint(store.stateDir)
   if (review?.scope !== scopeOf(agent, profile, job))
     return empty ? 'Heartbeat will check the agent’s responsibilities on its next run.' : undefined
-  if (atLimit(review) && review.day === store.today() && !review.pending) return limitReached
-  if (empty || review.retryAt) return review.summary.slice(0, 800)
+  if (atLimit(review) && review.day === store.today() && !review.pending && !review.pendingHealth) return limitReached
+  if (empty || review.retryAt || review.pendingHealth?.retryAt) return review.summary.slice(0, 800)
 }
 
 export type HeartbeatResult = { outcome: 'acted' | 'nothing'; message: string; id?: string }
@@ -81,6 +84,7 @@ type InitiativeHost = AssignmentHost & {
   heartbeat: () => Promise<Heartbeat | undefined>
   invocation?: AutomationInvocation
   changes: (seen: Record<string, string>) => Promise<SharedSource[]>
+  issues?: () => Promise<OperationalIssue[] | undefined>
   plan?: typeof planInitiative
 }
 
@@ -118,6 +122,8 @@ function beginReview(saved: Checkpoint | undefined, scope: string, today: string
     revisit,
     reviewedDuties: sameScope && sameDay && saved.reviewedDuties,
     pending: sameScope ? saved.pending : undefined,
+    pendingHealth: sameScope ? saved.pendingHealth : undefined,
+    retryAt: sameScope ? saved.retryAt : undefined,
     checkedAt: now,
     summary: 'Checking for work.',
   }
@@ -130,6 +136,94 @@ type ReviewInput = {
   documents: SharedSource[]
   review: Checkpoint
   save: () => Promise<void>
+}
+
+const needsApproval = (profile: string, heartbeat: string) =>
+  [profile, heartbeat].some((text) => text.includes(waitForGoAhead) || text.includes(checkApproach))
+
+async function unassignedIncident(store: WorkstreamStore, issues: OperationalIssue[]) {
+  for (const issue of issues) {
+    try {
+      if (!(await store.getByCreationOperation(assignmentPrefix + 'health:' + issue.id))) return issue
+    } catch (error) {
+      // A deleted or conflicting project still reserves its operation. Leave other duties eligible.
+      if (!(error instanceof WorkstreamError && error.status === 409)) throw error
+    }
+  }
+}
+
+// An ordinary assignment can itself be waiting on a broken Today write. Keep its reservation and
+// retry time intact while handing the investigation to Projects under the same daily start limit.
+async function investigate(
+  host: InitiativeHost,
+  { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents'>,
+  current: () => Promise<boolean>,
+): Promise<HeartbeatResult | undefined> {
+  if (!host.issues || (!review.pendingHealth && review.starts >= startsPerDay)) return
+  const issues = await host.issues()
+  if (!issues) return
+  const { store } = host
+  const pending = review.pendingHealth
+  const issue = pending ? issues.find((item) => item.id === pending.id) : await unassignedIncident(store, issues)
+  if (!issue) {
+    if (pending) {
+      delete review.pendingHealth
+      review.summary = 'The original health issue is no longer active.'
+      await save()
+    }
+    return
+  }
+  if (!host.invocation?.manual && pending?.retryAt && pending.retryAt > review.checkedAt) return
+  return withLock(assignmentLock(store.stateDir), async () => {
+    if (
+      !(await current()) ||
+      store.today() !== review.day ||
+      profile !== (await agentProfile(store)) ||
+      !(await host.issues?.())?.some((item) => item.id === issue.id)
+    )
+      return quiet('The health issue or instructions changed. No investigation was started.')
+
+    const title = {
+      'day-start': 'Restore day startup on ' + issue.day,
+      'automation-worker': 'Restore the automation worker',
+      'automation-config': 'Restore access to automation settings and history',
+      heartbeat: 'Restore Heartbeat',
+      projects: 'Restore Projects',
+      automation: 'Restore a failing automation',
+    }[issue.component]
+    // Reuse the original message after a restart even as the consecutive failure count increases.
+    const reason = pending?.message ?? issue.message
+    const brief =
+      reason +
+      '\n\nDiagnose the recurring failure in this VM. If it persists, make a reversible repair as the guest user. ' +
+      'Verify the original operation on retry. Report the cause, changes, evidence and how to undo the repair. ' +
+      'If it has already recovered, confirm that without making changes.'
+    const askFirst = needsApproval(profile, heartbeat)
+    if (!pending) review.starts++
+    review.pendingHealth = { id: issue.id, message: reason }
+    review.summary = 'Starting “' + title + '”.'
+    await save()
+    let result
+    try {
+      result = await acceptAssignment(
+        { ...host, now: () => review.checkedAt },
+        { requestId: 'health:' + issue.id, title, brief },
+        { profile, heartbeat, sourceId: 'health', reason, askFirst, repairIncident: issue.id },
+      )
+    } catch (error) {
+      if (error instanceof WorkstreamError && error.status === 409) delete review.pendingHealth
+      else review.pendingHealth.retryAt = new PlainDateTime(review.checkedAt).addHours(1).normalize().toString()
+      review.summary = 'Could not finish starting “' + title + '”. Check the assignment in Projects.'
+      await save()
+      throw new WorkstreamError(review.summary)
+    }
+    delete review.pendingHealth
+    review.summary = result.wake
+      ? (askFirst ? 'Proposed “' : 'Queued “') + title + '”. ' + reason
+      : 'This investigation is already covered.'
+    await save()
+    return result.wake ? { outcome: 'acted' as const, message: review.summary, id: result.id } : quiet(review.summary)
+  })
 }
 
 async function applyDecision(
@@ -153,7 +247,8 @@ async function applyDecision(
     return
   }
 
-  const source = documents.find((doc) => doc.id === task.sourceId)
+  // A delivery can never stand in for a quoted role or Heartbeat instruction.
+  const source = documents.find((doc) => doc.id.startsWith('shared-') && doc.id === task.sourceId)
   const duty = task.sourceId === 'profile' ? profile : task.sourceId === 'heartbeat' ? heartbeat : undefined
   const text = source?.content ?? (!review.reviewedDuties || review.pending ? duty : undefined)
   if (
@@ -198,8 +293,7 @@ async function applyDecision(
   review.summary = 'Starting “' + task.title + '”.'
   review.pending = { decision, version: source?.version }
   await save()
-  const askFirst =
-    task.askFirst || [profile, heartbeat].some((text) => text.includes(waitForGoAhead) || text.includes(checkApproach))
+  const askFirst = task.askFirst || needsApproval(profile, heartbeat)
   const result = await acceptAssignment(
     { ...host, now: () => review.checkedAt },
     { requestId, title: task.title, brief, ...(task.due && task.quote.includes(task.due) && { due: task.due }) },
@@ -226,17 +320,8 @@ async function reviewInitiative(
   const scope = scopeOf(agent, profile, job)
   const saved = await checkpoint(dir)
   const { invocation } = host
-  if (!invocation?.manual && saved?.scope === scope && saved.retryAt && saved.retryAt > now)
-    return quiet('Waiting to retry. ' + saved.summary)
   const review = beginReview(saved, scope, today, now)
-  if (!review.pending && atLimit(review)) return quiet(limitReached)
-  const schedule =
-    job.timeZone && invocation
-      ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }
-      : undefined
-  if (invocation?.manual || schedule) review.reviewedDuties = false
-  const documents = await host.changes(review.seen)
-  if (!review.pending && review.reviewedDuties && !documents.length) return quiet('No changed documents or duties due.')
+  const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review))
   const current = async () => {
     const identity = host.identity()
     return (
@@ -245,9 +330,22 @@ async function reviewInitiative(
       (await host.heartbeat())?.revision === job.revision
     )
   }
+  if (job.status === 'active') {
+    const health = await investigate(host, { profile, heartbeat: job.brief, review, save }, current)
+    if (health) return health
+  }
+  if (!invocation?.manual && review.retryAt && review.retryAt > now) return quiet('Waiting to retry. ' + saved?.summary)
+  delete review.retryAt
+  if (!review.pending && atLimit(review)) return quiet(limitReached)
+  const schedule =
+    job.timeZone && invocation
+      ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }
+      : undefined
+  if (invocation?.manual || schedule) review.reviewedDuties = false
+  const documents = await host.changes(review.seen)
+  if (!review.pending && review.reviewedDuties && !documents.length) return quiet('No changed documents or duties due.')
   if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
   const assignments = inventory(await store.list())
-  const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review))
   try {
     let decision = review.pending?.decision
     if (!decision) {
@@ -334,6 +432,11 @@ export function runHeartbeat(
       store,
       identity: () => agentIdentity(readSkyConfigFile(path.join(config.DIR_SKY_LOCAL, 'config.jsonc'))?.parsed.agent),
       heartbeat: () => readHeartbeat(config, invocation?.name),
+      // The status endpoint reports unreadable health state. Keep unrelated duties available.
+      issues: async () =>
+        config.HEADLESS && terminalGuest()
+          ? operationalIssues(config.DIR_SKY_LOCAL, store.today()).catch(() => undefined)
+          : undefined,
       invocation,
       changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
       setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),

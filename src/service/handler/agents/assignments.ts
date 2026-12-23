@@ -71,6 +71,9 @@ export function guestAssignments(projects: Projects) {
         activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
           ? activeRun.summary
           : 'Preparing the draft and checking it against the brief.'
+    } else if (previous?.phase === 'awaiting_recovery') {
+      status = 'queued'
+      summary = previous.summary
     } else if (work.sky.error) {
       status = 'failed'
       summary = work.sky.error.includes('Terminal work stopped')
