@@ -53,6 +53,10 @@ import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
 import { ConversationMain } from './messages/ConversationMain.tsx'
 import { messageRouteOf } from './messages/messageRoute.ts'
+import { NeedsYouMain } from './needsYou/NeedsYouMain.tsx'
+import { needsYouRouteOf } from './needsYou/routes.ts'
+import { SidebarNeedsYou } from './needsYou/SidebarNeedsYou.tsx'
+import { useNeedsYou } from './needsYou/useNeedsYou.ts'
 import { NoteMain } from './notes/NoteMain.tsx'
 import { noteRouteOf } from './notes/noteRoute.ts'
 import { keepAppInReach } from './offline/register.ts'
@@ -283,6 +287,13 @@ function Canvas() {
   const isTracking = path === '/tracking' || path.startsWith('/tracking/')
   const isStreaks = path === '/streaks' || path.startsWith('/streaks/')
   const isResponseScore = isResponseScorePath(path)
+  // /needs-you is what only the owner can settle, /needs-you/<id> one of those things open over the list.
+  const needsYouRoute = needsYouRouteOf(path)
+  const isNeedsYou = needsYouRoute !== null
+  // An agent's notebook has no owner waiting on it.
+  useEffect(() => {
+    if (agent && isNeedsYou) go('/', true)
+  }, [isNeedsYou, go])
   const isSearch = path === '/search'
   const isWhiteboard = isWhiteboardPath(path)
   // '' is the explorer itself, a path is a file open in it, null is any other page.
@@ -387,6 +398,7 @@ function Canvas() {
     !isTracking &&
     !isStreaks &&
     !isResponseScore &&
+    !isNeedsYou &&
     !isSearch &&
     !isWhiteboard &&
     !isWeek &&
@@ -425,6 +437,7 @@ function Canvas() {
       isTracking ||
       isStreaks ||
       isResponseScore ||
+      isNeedsYou ||
       isWhiteboard ||
       isProjects ||
       isAgents ||
@@ -461,6 +474,7 @@ function Canvas() {
     isAudition,
     isStreaks,
     isResponseScore,
+    isNeedsYou,
     isOutbox,
     peopleRoute,
     placesRoute,
@@ -498,6 +512,7 @@ function Canvas() {
     isWeek ||
     isStreaks ||
     isResponseScore ||
+    isNeedsYou ||
     filesRoute !== null ||
     meetingRoute !== null ||
     messageRoute !== null ||
@@ -517,8 +532,12 @@ function Canvas() {
     (showDateNav && !isWeek && activeDayYmd === day?.today.ymd)
   const tomorrowYmd = day ? new PlainDate(day.today.ymd).addDays(1).ymd : null
   const tomorrowActive = showDateNav && !isWeek && tomorrowYmd !== null && activeDayYmd === tomorrowYmd
-  // Tomorrow, the past days and the two weeks: under Today in the sidebar, and in a phone's days sheet.
+  // The sidebar counts what needs the owner on every page. A phone shows it only on the page and in its sheet.
+  const needsYou = useNeedsYou(!agent && (!narrow || isNeedsYou || daysOpen), isNeedsYou)
+  const needsYouRow = !agent && <SidebarNeedsYou needsYou={needsYou} active={isNeedsYou} navigate={navigate} />
+  // Needs You, tomorrow, the past days and the two weeks: under Today in the sidebar, and in a phone's days sheet.
   const dayNav = {
+    lead: needsYouRow,
     tomorrowYmd,
     tomorrowActive,
     days: (day?.days ?? []).slice(1),
@@ -752,7 +771,11 @@ function Canvas() {
             </>
           ) : (
             <>
-              {showDateNav && <DayNav {...dayNav} />}
+              {showDateNav ? (
+                <DayNav {...dayNav} />
+              ) : (
+                needsYouRow && <div className="sky-side-dates">{needsYouRow}</div>
+              )}
               <button
                 type="button"
                 className="sky-thread sky-side-primary"
@@ -901,6 +924,8 @@ function Canvas() {
           <StreaksMain path={path} search={search} onNavigate={navigate} />
         ) : isResponseScore ? (
           <ResponseScoreMain navigate={navigate} />
+        ) : needsYouRoute && !agent ? (
+          <NeedsYouMain open={needsYouRoute.open} needsYou={needsYou} navigate={navigate} onAsk={askInNewChat} />
         ) : isWhiteboard ? (
           <WhiteboardMain search={search} navigate={navigate} />
         ) : isCollections ? (

@@ -1,0 +1,996 @@
+/* Needs You. A section is one of Sky's tinted blocks, and a row is one sentence with the same quiet button. */
+
+:root {
+  --sky-ny-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---------------------------------------------------------------------------
+   The page
+   --------------------------------------------------------------------------- */
+
+.sky-ny-col {
+  max-width: 1096px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 48px 120px;
+}
+:where(.sky-ny-col, .sky-ny-dialog) :where(h1, h2, h3, p, ul, ol, dl, dd, blockquote) {
+  margin: 0;
+}
+:where(.sky-ny-col, .sky-ny-dialog) :where(ul, ol) {
+  list-style: none;
+  padding: 0;
+}
+
+.sky-ny-crumb {
+  display: none;
+}
+.sky-ny-col h1 {
+  font-size: 32px;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+}
+/* The page answers its own question in one sentence before it lists anything. */
+.sky-ny-glance {
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 1.38;
+  letter-spacing: -0.014em;
+  color: var(--sky-text);
+  text-wrap: balance;
+}
+.sky-ny-glance > span {
+  display: inline-block;
+}
+/* A quieter line of the page's own: how far Sky has read, or what it could not see. */
+.sky-ny-next {
+  margin-top: 24px;
+  font-size: 16px;
+  color: var(--sky-dim);
+}
+.sky-ny-head > .sky-ny-next {
+  margin-top: 8px;
+}
+
+/* Words that lead somewhere. */
+.sky-ny-link,
+.sky-ny-crumb a {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--sky-accent);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+:is(.sky-ny-link, .sky-ny-crumb a, .sky-ny-name):hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+/* A name reads the way a mention does: bold and blue, and it opens that person's page. */
+.sky-ny-name {
+  color: var(--sky-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+/* A person's name stays on one line. A long company name may need two. */
+.sky-ny-name[data-short] {
+  white-space: nowrap;
+}
+:is(.sky-ny-link, .sky-ny-name, .sky-ny-crumb a, .sky-ny-arrow, .sky-ny-line, .sky-ny-option):focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+   A section is one of Sky's tinted blocks, with its name inside
+   --------------------------------------------------------------------------- */
+
+.sky-ny-group {
+  margin-top: 18px;
+  padding: 22px 28px 8px;
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+}
+.sky-ny-head + .sky-ny-group,
+.sky-ny-group[data-first],
+.sky-ny-more:not([data-fold]) > .sky-ny-more-in > .sky-ny-group:first-child {
+  margin-top: 30px;
+}
+.sky-ny-ghead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 6px;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--sky-text);
+}
+.sky-ny-ghead > span {
+  font-weight: 400;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* What can't wait is set like every other row; only its block's name is amber. */
+.sky-ny-group[data-urgent] .sky-ny-ghead {
+  color: var(--sky-amber);
+  transition: color 300ms ease;
+}
+/* With everything in it settled, the block stops calling. */
+.sky-ny-group[data-urgent][data-clear] .sky-ny-ghead {
+  color: var(--sky-dim);
+}
+/* A first visit: a block that holds only the one thing to do. */
+.sky-ny-group:has(> .sky-ny-acts) {
+  padding-bottom: 24px;
+}
+
+/* ---------------------------------------------------------------------------
+   Rows: one sentence each, when it is needed by, and the same button on every one
+   --------------------------------------------------------------------------- */
+
+.sky-ny-item {
+  border-top: 1px solid var(--sky-border-soft);
+}
+.sky-ny-ghead + .sky-ny-item,
+.sky-ny-group > .sky-ny-item:first-child {
+  border-top: 0;
+}
+.sky-ny-row {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) auto 104px;
+  align-items: center;
+  column-gap: 14px;
+  min-height: 60px;
+  margin: 0 -14px;
+  padding: 9px 14px;
+  border-radius: var(--mantine-radius-md);
+  cursor: pointer;
+}
+/* A decision's row ends in its answers: the same button twice, the last one in the buttons' column.
+   A longer answer makes its button wider. Its words are never cut. */
+.sky-ny-row[data-end='answers'] {
+  grid-template-columns: 17px minmax(0, 1fr) auto auto;
+}
+.sky-ny-answers {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.sky-ny-row > .sky-ny-answers > .sky-ny-btn {
+  flex: none;
+  width: auto;
+  min-width: 104px;
+  padding-inline: 8px;
+}
+@media (hover: hover) {
+  .sky-ny-row:hover {
+    background: var(--sky-side);
+  }
+  .sky-ny-group .sky-ny-row:hover {
+    background: var(--sky-s2);
+  }
+}
+.sky-ny-row-line {
+  font-size: var(--sky-content-font-size);
+  line-height: 1.45;
+  color: var(--sky-text);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.sky-ny-row .sky-ny-btn {
+  width: 104px;
+}
+/* A mark in a fixed slot, so every sentence starts on the same line. */
+.sky-ny-row-via,
+.sky-ny-own-mark,
+:is(.sky-ny-col, .sky-ny-dialog) .sky-nr-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+}
+/* The app sets this mark on the first line of a message. Here it stands in its own column. */
+:is(.sky-ny-col, .sky-ny-dialog) .sky-nr-icon {
+  align-self: auto;
+  margin-top: 0;
+}
+/* Work of Sky's own carries the sidebar's icon for it, as quiet as it is there. */
+.sky-ny-own-mark {
+  color: var(--mantine-color-gray-6);
+}
+.sky-ny-own-mark svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.sky-ny-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sky-ny-when[data-tone='soon'] {
+  color: var(--sky-amber);
+  font-weight: 550;
+}
+.sky-ny-when[data-tone='late'] {
+  color: var(--sky-action-danger);
+  font-weight: 550;
+}
+/* The one to start with: a dot beside its time that breathes three times, then rests. */
+.sky-ny-now {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sky-ny-now::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  animation: sky-ny-breathe 1.7s ease-out 0.5s 3;
+}
+@keyframes sky-ny-breathe {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+
+.sky-ny-chevron {
+  display: block;
+  color: var(--mantine-color-gray-5);
+}
+.sky-ny-arrow {
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* Done and deferred items stay where they were, as one quiet line. */
+.sky-ny-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 60px;
+  padding: 9px 0;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.sky-ny-done > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sky-ny-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--sky-green);
+}
+.sky-ny-item[data-state='later'] .sky-ny-done {
+  padding-left: 31px;
+  color: var(--sky-dim);
+}
+
+/* One button on every row: quiet, and plainly a button. On a block it is the white sheet. */
+.sky-ny-btn {
+  font-weight: 500;
+  color: var(--sky-text-2);
+}
+.sky-ny-btn:hover {
+  color: var(--sky-text);
+}
+.sky-ny-group .sky-ny-btn {
+  background: var(--sky-bg);
+}
+.sky-ny-group .sky-ny-btn:hover {
+  background: var(--sky-hover);
+}
+
+/* ---------------------------------------------------------------------------
+   What can't wait is all the page shows at first.
+   Everything that can wait is folded under one line, and unfolds below it.
+   --------------------------------------------------------------------------- */
+
+.sky-ny-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 340ms var(--sky-ny-ease),
+    opacity 220ms ease;
+}
+.sky-ny-fold[data-gone] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.sky-ny-fold-in {
+  min-height: 0;
+  overflow: hidden;
+}
+/* A closed section: one bar in the blocks' own shape. The whole bar opens it. */
+.sky-ny-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 66px;
+  margin-top: 18px;
+  padding: 0 32px 0 28px;
+  border: 0;
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+  font: inherit;
+  font-size: var(--sky-content-font-size);
+  line-height: 1.45;
+  color: var(--sky-text-2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.sky-ny-bar[aria-expanded='true'] {
+  color: var(--sky-text);
+}
+.sky-ny-bar:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .sky-ny-bar:hover {
+    background: var(--sky-s2);
+    color: var(--sky-text);
+  }
+}
+/* Its arrow points down while closed and turns over as it opens. */
+:is(.sky-ny-bar, .sky-ny-line) .sky-ny-chevron {
+  flex: none;
+}
+:is(.sky-ny-bar, .sky-ny-line)[aria-expanded] .sky-ny-chevron {
+  transform: rotate(90deg);
+  transition: transform 320ms var(--sky-ny-ease);
+}
+:is(.sky-ny-bar, .sky-ny-line)[aria-expanded='true'] .sky-ny-chevron {
+  transform: rotate(270deg);
+}
+
+.sky-ny-more[data-fold] {
+  display: grid;
+  grid-template-rows: 0fr;
+}
+.sky-ny-more[data-fold][data-open] {
+  grid-template-rows: 1fr;
+}
+.sky-ny-more[data-fold] > .sky-ny-more-in {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.sky-ny-more[data-fold][data-open] > .sky-ny-more-in {
+  visibility: visible;
+}
+.sky-ny-more[data-fold][data-moved] {
+  transition: grid-template-rows 480ms var(--sky-ny-ease);
+}
+.sky-ny-more[data-fold][data-moved] > .sky-ny-more-in {
+  transition: visibility 0s linear 480ms;
+}
+.sky-ny-more[data-fold][data-moved][data-open] > .sky-ny-more-in {
+  transition-delay: 0s;
+}
+/* Unfolding, the blocks come up one after another. Folding, they fade as the room closes. */
+.sky-ny-more[data-fold][data-moved] .sky-ny-group {
+  transition: opacity 180ms ease;
+}
+.sky-ny-more[data-fold][data-moved]:not([data-open]) .sky-ny-group {
+  opacity: 0;
+}
+.sky-ny-more[data-fold][data-moved][data-open] .sky-ny-group {
+  animation: sky-ny-rise 500ms var(--sky-ny-ease) backwards;
+  animation-delay: calc(70ms + var(--sky-ny-i, 0) * 65ms);
+}
+@keyframes sky-ny-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+/* A count or a sentence that changes steps up into place. */
+.sky-ny-count {
+  display: inline-block;
+}
+.sky-ny-count[data-moved],
+.sky-ny-glance[data-moved] {
+  animation: sky-ny-tick 340ms var(--sky-ny-ease);
+}
+@keyframes sky-ny-tick {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
+
+/* Something just settled: the line lands and its tick pops. */
+.sky-ny-item[data-state='done'] .sky-ny-done {
+  animation: sky-ny-settle 320ms var(--sky-ny-ease);
+}
+.sky-ny-item[data-state='done'] .sky-ny-check {
+  animation: sky-ny-pop 420ms cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+@keyframes sky-ny-settle {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes sky-ny-pop {
+  from {
+    transform: scale(0.3);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   An opened item: Sky's dialog. Every kind reads in the same order: when and why,
+   their words, the answer, what the button causes, the button.
+   --------------------------------------------------------------------------- */
+
+.sky-ny-dialog:focus {
+  outline: none;
+}
+.sky-ny-dialog > * + * {
+  margin-top: 24px;
+}
+.sky-ny-dialog-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin-top: -10px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.sky-ny-dialog-when .sky-ny-when {
+  font-size: 17px;
+}
+
+/* Their words, and where they were said. */
+.sky-ny-quote {
+  padding-left: 16px;
+  border-left: 2px solid var(--mantine-color-gray-4);
+}
+.sky-ny-quote p {
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--sky-text);
+}
+.sky-ny-quote p::before {
+  content: '“';
+}
+.sky-ny-quote p::after {
+  content: '”';
+}
+.sky-ny-quote footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin-top: 5px;
+  font-size: 15.5px;
+  color: var(--sky-dim);
+}
+
+/* The answer: Sky's suggestion, then the field it filled in. */
+.sky-ny-suggests {
+  margin-bottom: 10px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.sky-ny-suggests b {
+  font-weight: 600;
+  color: var(--sky-text);
+}
+.sky-ny-dialog .sky-ny-draft textarea {
+  padding: 13px 16px;
+  border-color: transparent;
+  background: var(--sky-side);
+  font-size: 18px;
+  line-height: 1.5;
+}
+.sky-ny-dialog .sky-ny-draft textarea:focus {
+  border-color: var(--sky-accent);
+}
+.sky-ny-draft > label {
+  margin-bottom: 8px;
+}
+/* What the project or the agent adds, before the answer. */
+.sky-ny-notes {
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--sky-text);
+  white-space: pre-wrap;
+}
+
+/* A decision's choices. */
+.sky-ny-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sky-ny-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: var(--mantine-radius-lg);
+  background: var(--sky-side);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.sky-ny-option:hover {
+  background: var(--sky-s2);
+}
+.sky-ny-option:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* An odd one out takes the whole width rather than leave a hole beside it. */
+.sky-ny-option:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.sky-ny-option[data-on] {
+  background: var(--sky-accent-soft);
+  box-shadow: 0 0 0 2px var(--sky-accent);
+}
+/* An answer pressed on the row lights up here, so it is plain that it came along. */
+.sky-ny-option[data-carried] {
+  animation: sky-ny-carried 480ms var(--sky-ny-ease) 160ms backwards;
+}
+@keyframes sky-ny-carried {
+  from {
+    background: var(--sky-side);
+    box-shadow: 0 0 0 0 var(--sky-accent);
+    transform: scale(0.98);
+  }
+}
+.sky-ny-option-label {
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.008em;
+}
+.sky-ny-option-detail {
+  font-size: 17px;
+  color: var(--sky-text-2);
+}
+.sky-ny-option-rec {
+  margin-top: 8px;
+  font-size: 16px;
+  color: var(--sky-text-2);
+}
+.sky-ny-option-rec b {
+  font-weight: 600;
+  color: var(--sky-accent);
+}
+
+/* The work under review, shown as the page it is. */
+.sky-ny-paper {
+  padding: 22px 26px 24px;
+  border-radius: var(--mantine-radius-lg);
+  background: var(--sky-side);
+  font-size: 17.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sky-ny-paper h3 {
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+.sky-ny-paper .sky-ny-paper-by {
+  margin: 2px 0 12px;
+  font-size: 15.5px;
+  color: var(--sky-dim);
+}
+/* What changed since the version the owner last sent back. */
+.sky-ny-paper del {
+  color: var(--sky-dim);
+  text-decoration-thickness: 1.5px;
+}
+.sky-ny-paper ins {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sky-green) 16%, var(--sky-side));
+  text-decoration: none;
+}
+
+/* What to do stays in sight, however long the conversation above it gets. A phone has no room for
+   that: there it would cover the answer itself, so the buttons follow it as usual. */
+@media (min-width: 901px) {
+  .sky-ny-dialog > .sky-ny-acts {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-bottom: calc(var(--sky-dialog-padding) * -1);
+    padding-bottom: var(--sky-dialog-padding);
+    background: var(--sky-dialog-bg);
+  }
+  .sky-ny-dialog > .sky-ny-acts::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 100%;
+    height: 24px;
+    background: linear-gradient(to top, var(--sky-dialog-bg), transparent);
+    pointer-events: none;
+  }
+}
+/* What the main action causes, its button, then the other ways as plain words. */
+.sky-ny-effect {
+  margin-bottom: 14px;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--sky-text);
+}
+.sky-ny-effect[data-blocked] {
+  color: var(--sky-amber);
+}
+/* The row reaches out by a plain word's padding, so every line of it starts at the text's edge. */
+.sky-ny-acts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 4px;
+  margin-inline: -14px;
+}
+.sky-ny-acts-row > [data-variant='primary'] {
+  margin: 0 8px 0 14px;
+}
+.sky-ny-acts-row > :not([data-variant='primary']) {
+  padding-inline: 14px;
+}
+.sky-ny-step {
+  display: block;
+}
+.sky-ny-step-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+.sky-ny-acts[data-step] .sky-ny-effect {
+  margin-top: 14px;
+}
+/* ---------------------------------------------------------------------------
+   The foot: what is not on the page, and why
+   --------------------------------------------------------------------------- */
+
+.sky-ny-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 28px;
+  margin-top: 56px;
+  padding-top: 16px;
+  border-top: 1px solid var(--sky-border-soft);
+  font-size: 16px;
+  color: var(--sky-dim);
+}
+/* What a sentence opens sits under the whole row. On a phone it sits under its own sentence. */
+.sky-ny-foot-body {
+  order: 1;
+  flex-basis: 100%;
+  padding: 10px 0 4px;
+}
+.sky-ny-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--sky-text-2);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.sky-ny-line:is(:hover, [aria-expanded='true']) {
+  color: var(--sky-text);
+}
+.sky-ny-log {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 104px;
+  align-content: center;
+  align-items: baseline;
+  column-gap: 20px;
+  min-height: 42px;
+  padding-block: 5px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--sky-text);
+}
+.sky-ny-log[data-timed] {
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+}
+.sky-ny-log time,
+.sky-ny-log-rule {
+  font-size: 15.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+.sky-ny-log .sky-ny-btn {
+  justify-self: end;
+}
+/* A check that couldn't finish: the same shape as the blocks, in the day's one warning color. */
+.sky-ny-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-top: 30px;
+  padding: 20px 28px;
+  border-radius: var(--sky-card-radius);
+  background: color-mix(in srgb, var(--sky-amber) 9%, var(--sky-bg));
+}
+.sky-ny-notice p {
+  font-size: 18px;
+  line-height: 1.5;
+}
+.sky-ny-notice b {
+  font-weight: 600;
+}
+.sky-ny-notice-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sky-ny-notice .sky-ny-btn {
+  background: var(--sky-bg);
+}
+/* ---------------------------------------------------------------------------
+   A phone
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .sky-ny-col {
+    padding: 10px 16px 48px;
+  }
+  .sky-ny-crumb {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    margin: 4px 0 14px;
+    font-size: 16px;
+  }
+  .sky-ny-crumb a:first-child {
+    color: var(--sky-text-2);
+  }
+  .sky-ny-glance {
+    font-size: 21px;
+  }
+
+  .sky-ny-group {
+    margin: 14px -4px 0;
+    padding: 18px 14px 6px;
+  }
+  .sky-ny-head + .sky-ny-group,
+  .sky-ny-group[data-first],
+  .sky-ny-more:not([data-fold]) > .sky-ny-more-in > .sky-ny-group:first-child {
+    margin-top: 24px;
+  }
+  .sky-ny-group:has(> .sky-ny-acts) {
+    padding-bottom: 18px;
+  }
+  .sky-ny-fold {
+    margin-inline: -4px;
+  }
+  /* The room at the sides keeps the blocks' edges from being cut while they unfold. */
+  .sky-ny-more[data-fold] {
+    margin-inline: -4px;
+  }
+  .sky-ny-more[data-fold] > .sky-ny-more-in {
+    padding: 0 4px;
+  }
+  .sky-ny-bar {
+    min-height: 60px;
+    margin-top: 14px;
+    padding: 10px 18px 10px 14px;
+  }
+
+  /* A row: the sentence, then its time and its button on the line below. */
+  .sky-ny-row {
+    grid-template-columns: 17px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 6px;
+    min-height: 0;
+    margin: 0;
+    padding: 12px 0;
+  }
+  .sky-ny-row > .sky-ny-row-via {
+    align-self: start;
+    margin-top: 5px;
+  }
+  .sky-ny-row:is([data-end='button'], [data-end='answers']) .sky-ny-row-line {
+    grid-column: 2 / -1;
+  }
+  .sky-ny-row > .sky-ny-when {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .sky-ny-row > .sky-ny-when:empty {
+    display: none;
+  }
+  /* No date to say: the button sits beside the sentence. */
+  .sky-ny-row[data-end='button']:has(> .sky-ny-when:empty) > .sky-ny-row-line {
+    grid-column: 2;
+  }
+  .sky-ny-row[data-end='button']:has(> .sky-ny-when:empty) > .sky-ny-btn {
+    grid-row: 1;
+  }
+  /* The marks follow the time here, so the times stay in one column. */
+  .sky-ny-now {
+    order: 1;
+  }
+  .sky-ny-row > .sky-ny-btn {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  /* Two answers get a line of their own. Beside a date there is no room for their words. */
+  .sky-ny-row > .sky-ny-answers {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    flex-wrap: wrap;
+  }
+  .sky-ny-row:has(> .sky-ny-when:empty) > .sky-ny-answers {
+    grid-row: 2;
+  }
+  /* A row with an arrow: the sentence, its time under it, the arrow at the side. */
+  .sky-ny-row[data-end='arrow'] {
+    row-gap: 2px;
+  }
+  .sky-ny-row[data-end='arrow'] > .sky-ny-arrow {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  .sky-ny-done {
+    column-gap: 10px;
+    padding: 12px 0;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  .sky-ny-done > span {
+    flex: 1;
+  }
+  .sky-ny-done > .sky-ny-check {
+    margin-top: 5px;
+  }
+  .sky-ny-done:has(> .sky-ny-btn + .sky-ny-btn) {
+    flex-wrap: wrap;
+  }
+  .sky-ny-done:has(> .sky-ny-btn + .sky-ny-btn) > span {
+    flex-basis: calc(100% - 40px);
+  }
+  .sky-ny-item[data-state='later'] .sky-ny-done {
+    padding-left: 27px;
+  }
+  .sky-ny-options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .sky-ny-paper {
+    padding: 18px 18px 20px;
+  }
+  .sky-ny-acts-row {
+    gap: 2px 0;
+    margin-inline: -12px;
+  }
+  .sky-ny-acts-row > [data-variant='primary'] {
+    flex: 1 0 calc(100% - 24px);
+    margin: 0 12px 6px;
+  }
+  .sky-ny-acts-row > :not([data-variant='primary']) {
+    padding-inline: 12px;
+  }
+
+  .sky-ny-foot {
+    margin-top: 40px;
+  }
+  /* One sentence a line, each with room for a thumb, and what it opens right under it. */
+  .sky-ny-line {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 48px;
+  }
+  .sky-ny-foot-body {
+    order: 0;
+    padding: 0 0 12px;
+  }
+  .sky-ny-log,
+  .sky-ny-log[data-timed] {
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    padding: 8px 0;
+  }
+  .sky-ny-log time {
+    display: none;
+  }
+  .sky-ny-log-rule {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .sky-ny-log .sky-ny-btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .sky-ny-notice {
+    margin: 24px -4px 0;
+    padding: 16px 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-ny-option,
+  .sky-ny-fold,
+  .sky-ny-bar,
+  :is(.sky-ny-bar, .sky-ny-line)[aria-expanded] .sky-ny-chevron,
+  .sky-ny-more[data-fold][data-moved],
+  .sky-ny-more[data-fold][data-moved] > .sky-ny-more-in,
+  .sky-ny-more[data-fold][data-moved] .sky-ny-group,
+  .sky-ny-group[data-urgent] .sky-ny-ghead {
+    transition: none;
+  }
+  .sky-ny-now::after,
+  .sky-ny-option[data-carried],
+  .sky-ny-more[data-fold][data-moved][data-open] .sky-ny-group,
+  .sky-ny-count[data-moved],
+  .sky-ny-glance[data-moved],
+  .sky-ny-item[data-state='done'] .sky-ny-done,
+  .sky-ny-item[data-state='done'] .sky-ny-check {
+    animation: none;
+  }
+}

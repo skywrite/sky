@@ -1053,6 +1053,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   app.get('/outbox/*', (c) =>
     c.req.path.startsWith('/outbox/_api/') ? c.json({ message: 'Not found.' }, 404) : c.html(renderAppHtml('sky')),
   )
+  app.get('/needs-you', (c) => c.html(renderAppHtml('sky · Needs You')))
+  app.get('/needs-you/*', (c) =>
+    c.req.path === '/needs-you/_api' || c.req.path.startsWith('/needs-you/_api/')
+      ? c.json({ message: 'Not found.' }, 404)
+      : c.html(renderAppHtml('sky · Needs You')),
+  )
   app.get('/streaks', (c) => c.html(renderAppHtml('sky · Streaks')))
   app.get('/responses', (c) => c.html(renderAppHtml('sky · Response Score')))
   app.get('/streaks/*', (c) =>

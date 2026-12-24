@@ -1,11 +1,13 @@
+import type { ReactNode } from 'react'
 import type { DayRef } from '../day/day.tsx'
 import { type WeekData, weekHref } from '../week/week.tsx'
 
 /**
- * Tomorrow, the past days and the two weeks: under Today in the sidebar, and in the
- * sheet a phone opens from the day's date.
+ * Needs You, then tomorrow, the past days and the two weeks: under Today in the sidebar, and in
+ * the sheet a phone opens from the day's date.
  */
 export function DayNav({
+  lead,
   tomorrowYmd,
   tomorrowActive,
   days,
@@ -15,6 +17,8 @@ export function DayNav({
   thisWeek,
   navigate,
 }: {
+  /** Needs You's row. An agent's notebook has no owner waiting on it, so it has none. */
+  lead?: ReactNode
   tomorrowYmd: string | null
   tomorrowActive: boolean
   /** The days before today, newest first */
@@ -27,6 +31,7 @@ export function DayNav({
 }) {
   return (
     <div className="sky-side-dates">
+      {lead}
       {tomorrowYmd && (
         <div className="sky-side-tomorrow">
           <button

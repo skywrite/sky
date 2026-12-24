@@ -20,7 +20,7 @@ import { agentHref, agentSettingsHref, agentWorkHref, type AgentTab } from './ro
 import './Assignments.css'
 
 // Only paired change markers are styled. The rest of the draft remains literal, untrusted text.
-function DraftText({ text }: { text: string }) {
+export function DraftText({ text }: { text: string }) {
   return text.split(/(\[-[^\]\n]+?-\]|\{\+[^}\n]+?\+\})/g).map((part, index) => {
     if (index % 2 === 0) return part
     const words = part.slice(2, -2)

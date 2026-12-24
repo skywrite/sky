@@ -1,6 +1,6 @@
 ---
 created: 2026-09-03
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # The web app's shell and client
@@ -198,15 +198,16 @@ the ask, every request, linked work, and voice questions.
 ## Today and date navigation
 
 Today is a primary sidebar destination above Future, Chat, Outbox (when enabled), Projects, and Agents.
-It always opens the notebook's current day at `/`. Tomorrow, recent days, This Week,
-and Next Week appear beneath it only on day, week, streaks, and day-files pages.
+It always opens the notebook's current day at `/`. Needs You sits beneath it on every page that shows these
+destinations, with how many things are on it; see the [Needs You design](../../service/handler/needsYou/docs/README.md).
+Tomorrow, recent days, This Week, and Next Week follow only on day, week, streaks, and day-files pages.
 Tomorrow shares the indented date group with Yesterday and the other dates.
 Subdued blue text and a divider separate it from **Past Days**, with no extra
 heading or primary navigation icon. Its date is the day after the notebook's
 current day. Today appears once. The current
 day or week keeps its selected state, including direct date URLs and a
 day's files. Chat and other sections keep the date list hidden. On a phone
-the same days open from the day's date; see [Phones](#phones).
+the same rows open from the day's date; see [Phones](#phones).
 
 Chat follows Today's date group as a standard navigation row with no badge outside Chat.
 On chat pages, open live chats expand beneath it in the same indented style as Today's dates, nesting live branches
@@ -268,7 +269,7 @@ Tapping outside, More again, Escape, or going anywhere closes it.
 
 The rest of the sidebar has a place on the page it belongs to:
 
-- The day's date opens Tomorrow, the past days and the weeks in a sheet (`client/shell/DaysSheet.tsx`).
+- The day's date opens Needs You, Tomorrow, the past days and the weeks in a sheet (`client/shell/DaysSheet.tsx`).
   It shares `client/shell/DayNav.tsx` with the sidebar.
 - `/settings` opens the Settings Hub (`client/settings/SettingsHome.tsx`, ordered by `homeSections.ts`) on both
   desktop and phone, keeping the main workspace sidebar in place on wide screens.

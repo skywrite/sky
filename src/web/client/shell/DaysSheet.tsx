@@ -4,7 +4,7 @@ import { DayNav } from './DayNav.tsx'
 import './DaysSheet.css'
 
 /**
- * On a phone the day's date opens the days the sidebar lists under Today: today itself,
+ * On a phone the day's date opens what the sidebar lists under Today: today itself, Needs You,
  * tomorrow, the past days and the two weeks. Choosing one goes there and closes the sheet.
  */
 export function DaysSheet({
@@ -25,7 +25,7 @@ export function DaysSheet({
       onClose={onClose}
       position="bottom"
       size="auto"
-      title="Go to a day"
+      title="Go to"
       classNames={{ content: 'sky-days-sheet-content', body: 'sky-days-sheet' }}
     >
       <button

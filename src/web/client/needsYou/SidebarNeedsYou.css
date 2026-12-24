@@ -1,0 +1,16 @@
+/* Needs You leads what is under Today, the way Sky Made leads Chat's group. */
+
+.sky-side-needs {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--sky-border-soft);
+}
+/* Away from Today's pages it stands there alone. */
+.sky-side-needs:only-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+.sky-side-needs .sky-meta {
+  font-variant-numeric: tabular-nums;
+}

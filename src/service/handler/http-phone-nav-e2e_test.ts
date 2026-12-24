@@ -251,11 +251,22 @@ test(
       })
       await capture('today')
 
-      // 3. The date opens the days the sidebar listed; choosing one goes there.
+      // 3. The date opens what the sidebar listed under Today: Needs You, then the days. Choosing one goes there.
       await page.locator('.sky-day-date').click()
-      const days = page.getByRole('dialog', { name: 'Go to a day' })
+      const days = page.getByRole('dialog', { name: 'Go to', exact: true })
       await days.waitFor()
       await capture('days')
+      await days.getByRole('link', { name: 'Needs You' }).click()
+      await page.waitForURL(`${base}/needs-you`)
+      await days.waitFor({ state: 'hidden' })
+      assert({
+        given: 'Needs You chosen in the sheet',
+        should: 'open its page, keep Today current in the bar, and fit the screen',
+        actual: [await page.title(), await todayTab.getAttribute('aria-current'), await overflows()],
+        expected: ['sky · Needs You', 'page', false],
+      })
+      await page.goBack()
+      await page.locator('.sky-day-date').click()
       const tomorrow = days.getByRole('button', { name: /^Tomorrow/ })
       const tomorrowYmd = await tomorrow.locator('time').getAttribute('datetime')
       await tomorrow.click()

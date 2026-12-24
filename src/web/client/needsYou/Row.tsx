@@ -1,0 +1,111 @@
+import type { Need, NeedKind } from '../../../service/handler/needsYou/types.ts'
+import { Chevron } from './Chevron.tsx'
+import type { Settled } from './dialog.ts'
+import { Due } from './Due.tsx'
+import { Names } from './Names.tsx'
+import { Quiet } from './Quiet.tsx'
+import { QuietLink } from './QuietLink.tsx'
+import { SettledRow } from './SettledRow.tsx'
+import { ViaMark } from './ViaMark.tsx'
+
+/** The row's button. A decision's buttons are its answers, so it has no word of its own here. */
+const VERB: Record<NeedKind, string | null> = {
+  response: 'Reply',
+  decision: null,
+  review: 'Review',
+  direction: 'Answer',
+  followthrough: 'Open',
+}
+
+/** Longer answers wait in the dialog, next to what they mean. */
+const FITS = 16
+
+/** The two answers a decision's row can carry, each short enough for a button. */
+function answersOf(need: Need): { short: string; says: string }[] {
+  if (need.kind !== 'decision') return []
+  const answers =
+    need.type === 'decision'
+      ? need.options.map(({ short, title }) => ({ short, says: title }))
+      : 'answers' in need
+        ? (need.answers ?? [])
+        : []
+  return answers.length === 2 && answers.every(({ short }) => short && short.length <= FITS) ? answers : []
+}
+
+/** One thing that needs the owner: who wants what, when it is needed by, and one quiet button. */
+export function Row({
+  need,
+  settled,
+  first,
+  open,
+  navigate,
+}: {
+  need: Need
+  settled?: Settled
+  /** The one to start with */
+  first?: boolean
+  /** Open it, for a decision with one of its answers already picked. Nothing is decided there yet. */
+  open: (need: Need, picked?: number) => void
+  navigate: (path: string) => void
+}) {
+  if (settled) return <SettledRow settled={settled} navigate={navigate} />
+  const page = need.type === 'page' ? need.href : null
+  const answers = answersOf(need)
+  const verb = page || (need.type === 'assignment' && need.status === 'failed') ? 'Open' : VERB[need.kind]
+  const go = () => (page ? navigate(page) : open(need))
+  return (
+    <article className="sky-ny-item">
+      <div className="sky-ny-row" data-end={answers.length ? 'answers' : verb ? 'button' : 'arrow'} onClick={go}>
+        <span className="sky-ny-row-via">
+          <ViaMark via={need.via} />
+        </span>
+        <span className="sky-ny-row-line">
+          <Names line={need.line} navigate={navigate} />
+        </span>
+        <Due due={need.due} first={first} />
+        {answers.length > 0 ? (
+          <span className="sky-ny-answers">
+            {answers.map(({ short, says }, at) => (
+              <Quiet
+                key={at}
+                aria-label={says}
+                title={says}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  open(need, at)
+                }}
+              >
+                {short}
+              </Quiet>
+            ))}
+          </span>
+        ) : page ? (
+          <QuietLink href={page} navigate={navigate}>
+            {verb}
+          </QuietLink>
+        ) : verb ? (
+          <Quiet
+            onClick={(event) => {
+              event.stopPropagation()
+              go()
+            }}
+          >
+            {verb}
+          </Quiet>
+        ) : (
+          <button
+            type="button"
+            className="sky-ny-arrow"
+            aria-label="Open the choices"
+            onClick={(event) => {
+              event.stopPropagation()
+              go()
+            }}
+          >
+            <Chevron />
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
