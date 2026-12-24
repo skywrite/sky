@@ -296,7 +296,6 @@
 /* ---------- Words over the night ---------- */
 
 .sky-workspace:has(.sky-moon-mark[data-night]) .sky-head,
-.sky-workspace:has(.sky-moon-mark[data-night]) .sky-search-trigger,
 .sky-workspace:has(.sky-moon-mark[data-night]) .sky-search-field:not([data-open]),
 .sky-summary-opening:has(> .sky-moon-mark[data-risen]) {
   --sky-text: #ffffff;
@@ -311,13 +310,8 @@
   color: var(--sky-text);
 }
 
-.sky-workspace:has(.sky-moon-mark[data-night]) .sky-search-trigger,
 .sky-workspace:has(.sky-moon-mark[data-night]) .sky-search-field:not([data-open]) {
   color: var(--sky-dim);
-}
-.sky-workspace:has(.sky-moon-mark[data-night]) .sky-search-trigger:hover {
-  background: rgba(255, 255, 255, 0.16);
-  color: var(--sky-text);
 }
 
 .sky-workspace:has(.sky-moon-mark[data-night]) .sky-day-view-switch {
@@ -340,7 +334,7 @@
 }
 
 /* Night falls on the words a moment after the sky, all at once. */
-.sky-workspace:has(.sky-moon-mark) :is(.sky-head, .sky-search-trigger, .sky-search-field, .sky-summary-opening) {
+.sky-workspace:has(.sky-moon-mark) :is(.sky-head, .sky-search-field, .sky-summary-opening) {
   &,
   & :is(a, h1, p, span, strong, input, button, label) {
     transition: color 180ms ease-out;

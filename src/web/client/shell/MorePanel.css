@@ -87,4 +87,27 @@
   .sky-more-panel .sky-list + .sky-list {
     margin-top: 6px;
   }
+
+  .sky-more-search {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sky-more-shortcut {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--sky-border-soft);
+    background: var(--sky-side);
+    font-family: var(--mantine-font-family);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--sky-dim);
+  }
 }

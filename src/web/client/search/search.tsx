@@ -550,23 +550,6 @@ export function SearchWorkspace({
 
   return (
     <div className="sky-workspace" data-search-open={opened || undefined} data-search-full={full || undefined}>
-      {!full && (
-        <div className="sky-search-corner">
-          <button
-            type="button"
-            className="sky-search-trigger"
-            aria-label="Search anything"
-            aria-keyshortcuts="Meta+K Control+K"
-            aria-haspopup="dialog"
-            aria-expanded={opened}
-            title="Search anything (⌘K)"
-            onClick={reveal}
-          >
-            <Glyph name="search" />
-            <kbd>⌘ K</kbd>
-          </button>
-        </div>
-      )}
       <header className="sky-global-header">
         <div
           className="sky-search-anchor"

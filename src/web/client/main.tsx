@@ -702,6 +702,10 @@ function Canvas() {
         </>
       }
       navigate={navigate}
+      onSearch={() => {
+        setMore(false)
+        openSearch()
+      }}
       onSave={saveShortcuts}
       onClose={closeMore}
     />

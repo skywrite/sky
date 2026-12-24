@@ -41,26 +41,28 @@ test(
           element.setAttribute('data-search-preserved', 'yes')
         })
         const railBox = await page.locator('.sky-day .sky-rail').boundingBox()
-        const trigger = page.locator('.sky-search-trigger')
-        const triggerBox = await trigger.boundingBox()
         const input = page.getByRole('combobox', { name: 'Search anything' })
         assert({
           given: 'a desktop page with its details rail open',
-          should: 'let the page rise to the top with a compact search trigger in the top-right corner',
+          should: 'let the page rise to the top with no floating top-right search pill',
           actual: [
             !!railBox && railBox.y < 16,
-            !!railBox && !!triggerBox && triggerBox.x >= railBox.x && triggerBox.y < 40,
+            await page.locator('.sky-search-corner').count(),
             await input.isVisible(),
           ],
-          expected: [true, true, false],
+          expected: [true, 0, false],
         })
-        await trigger.click()
+        await page.getByRole('button', { name: 'More', exact: true }).click()
+        await page
+          .getByRole('dialog', { name: 'More' })
+          .getByRole('button', { name: /Search/ })
+          .click()
         const dialog = page.getByRole('dialog', { name: 'Search' })
         await dialog.waitFor()
         const mainBox = await page.locator('.sky-day .sky-split-main').boundingBox()
         const dialogBox = await dialog.boundingBox()
         assert({
-          given: 'Spotlight opened with the details rail open',
+          given: 'Spotlight opened from More with the details rail open',
           should: 'center Spotlight over the main column rather than offsetting it into the rail',
           actual:
             !!mainBox &&
@@ -96,18 +98,6 @@ test(
           ],
           expected: ['yes', false],
         })
-        // On a tighter desktop viewport the rail folds automatically; header actions stay clear of the corner pill.
-        await page.setViewportSize({ width: 1140, height: 900 })
-        await page.getByRole('button', { name: 'Show details', exact: true }).waitFor()
-        const foldedTabsBox = await page.locator('.sky-day .sky-tabs').boundingBox()
-        const laptopTriggerBox = await trigger.boundingBox()
-        assert({
-          given: 'a 1140px desktop window with the details rail folded',
-          should: 'keep header controls clear of the top-right search pill',
-          actual: !!foldedTabsBox && !!laptopTriggerBox && foldedTabsBox.x + foldedTabsBox.width <= laptopTriggerBox.x,
-          expected: true,
-        })
-        await page.setViewportSize({ width: 1500, height: 1000 })
         await page.keyboard.press(modShortcut('k'))
         await page.getByRole('dialog', { name: 'Search' }).waitFor()
         await page.keyboard.press(modShortcut('k'))
@@ -131,9 +121,9 @@ test(
         await page.waitForURL('**/search?*')
         assert({
           given: 'the full search results page on desktop',
-          should: 'show the inline search input, hide the corner trigger, and set a specific tab title',
-          actual: [await input.isVisible(), await trigger.isVisible(), await page.title()],
-          expected: [true, false, 'sky · Search · Atlas'],
+          should: 'show the inline search input and set a specific tab title',
+          actual: [await input.isVisible(), await page.title()],
+          expected: [true, 'sky · Search · Atlas'],
         })
         await page
           .locator('.sky-search-list .sky-search-row')

@@ -1,4 +1,4 @@
-/* On desktop, search lives as a compact top-right pill that opens a centered Spotlight palette;
+/* On desktop, Cmd+K (and More → Search) opens a centered Spotlight palette without floating over page headers;
    only /search keeps an inline bar in flow, and phones open full screen from the bottom bar. */
 .sky-workspace {
   display: flex;
@@ -7,7 +7,6 @@
   min-width: 0;
   min-height: 0;
   position: relative;
-  --sky-search-corner-clearance: 132px;
 }
 .sky-workspace-page {
   display: flex;
@@ -17,51 +16,6 @@
 }
 .sky-workspace-page > .sky-main {
   min-height: 0;
-}
-.sky-search-corner {
-  position: absolute;
-  top: 14px;
-  right: 18px;
-  z-index: 28;
-  display: flex;
-  align-items: center;
-}
-.sky-workspace:has(.sky-workstreams) > .sky-search-corner {
-  top: 24px;
-}
-.sky-search-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 8px 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--sky-border-soft);
-  background: var(--sky-side);
-  color: var(--sky-dim);
-  font: inherit;
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    box-shadow 140ms ease;
-}
-.sky-search-trigger > svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
-.sky-search-trigger:hover {
-  background: var(--sky-bg);
-  border-color: color-mix(in srgb, var(--sky-accent) 45%, var(--sky-border-soft));
-  color: var(--sky-text);
-  box-shadow: 0 2px 8px rgba(28, 35, 43, 0.06);
-}
-.sky-search-trigger:focus-visible {
-  outline: 2px solid var(--sky-action-focus);
-  outline-offset: 2px;
 }
 .sky-global-header {
   flex: none;
@@ -131,45 +85,9 @@
     min-height: 0;
     flex: 1;
   }
-  /* Edge-to-edge page headers always reserve room for the top-right search pill. */
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor))
-    :is(.sky-workstreams-header, .sky-group-canvas-header, .sky-out-of-reach) {
-    padding-right: var(--sky-search-corner-clearance);
-  }
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor)) .sky-journal-bar {
-    padding-right: max(var(--journal-gutter), var(--sky-search-corner-clearance));
-  }
-  /* Centered headers only add right clearance when the viewport brings them within 132px of the corner pill. */
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor)) .sky-head {
-    padding-right: max(48px, calc(var(--sky-search-corner-clearance) - max(0px, 50vw - 686px)));
-  }
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor)) :is(.sky-day .sky-head, .sky-doc-column > .sky-head) {
-    padding-right: max(48px, calc(var(--sky-search-corner-clearance) - max(0px, 50vw - 638px)));
-  }
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor))
-    :is(.sky-future-head, .sky-wb-head, .sky-schedule-heading) {
-    padding-right: max(0px, calc(var(--sky-search-corner-clearance) - 48px - max(0px, 50vw - 686px)));
-  }
-  .sky-workspace:not([data-search-full]):not(:has(.skc-editor))
-    :is(
-      .sky-agent-title,
-      .sky-people-heading,
-      .sky-places-header,
-      .sky-recurring-heading,
-      .sky-tracking-heading,
-      .sky-rs-head,
-      .skc-inner > .skc-head
-    ) {
-    padding-right: max(0px, calc(var(--sky-search-corner-clearance) - 48px - max(0px, 50vw - 638px)));
-  }
 }
-/* When a side-by-side Details rail is open, the corner pill sits in its empty top-right corner,
-   so the main column's header needs no extra right padding and Spotlight centers over the main column. */
+/* When a side-by-side rail is open, keep Spotlight centered over the main column. */
 @media (min-width: 1181px) {
-  .sky-workspace:not([data-search-full]):has(.sky-workspace-page .sky-rail)
-    :is(.sky-head, .sky-day .sky-head, .sky-doc-column > .sky-head) {
-    padding-right: 48px;
-  }
   .sky-workspace:not([data-search-full])[data-search-open]:has(.sky-workspace-page .sky-rail) > .sky-global-header {
     padding-right: calc(24px + var(--sky-rail-width));
   }
@@ -185,7 +103,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sky-search-trigger,
   .sky-workspace:not([data-search-full])[data-search-open] .sky-search-anchor {
     animation: none;
     transition: none;
@@ -694,9 +611,6 @@
 /* In the narrow layout search opens from the bar's round button, full screen. Until then its header
    stays out of sight and out of the page's flow. */
 @media (max-width: 900px) {
-  .sky-search-corner {
-    display: none;
-  }
   .sky-global-header {
     position: fixed;
     inset: 0 0 auto;

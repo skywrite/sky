@@ -6,7 +6,6 @@
   max-width: 1000px;
   margin: 0 auto;
 }
-.sky-workspace:has(.skc-editor) > .sky-search-corner,
 .sky-workspace:has(.skc-editor) > .sky-global-header,
 :is(.skc-inner, .sky-agents-inner):has(> .skc-nested) > :not(.skc-nested) {
   display: none;

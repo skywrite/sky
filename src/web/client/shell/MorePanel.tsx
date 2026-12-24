@@ -13,6 +13,7 @@ export function MorePanel({
   brand,
   notices,
   navigate,
+  onSearch,
   onSave,
   onClose,
 }: {
@@ -23,6 +24,7 @@ export function MorePanel({
   brand: ReactNode
   notices: ReactNode
   navigate: (to: string) => void
+  onSearch?: () => void
   onSave: (hrefs: string[]) => void
   onClose: () => void
 }) {
@@ -98,16 +100,32 @@ export function MorePanel({
                   {notices}
                 </>
               ) : (
-                <div className="sky-more-heading">
-                  <strong>More</strong>
-                  <Button
-                    size="compact-sm"
-                    variant="subtle"
-                    onClick={() => setDraft(shortcuts.map((link) => link.href))}
-                  >
-                    Edit shortcuts
-                  </Button>
-                </div>
+                <>
+                  <div className="sky-more-heading">
+                    <strong>More</strong>
+                    <Button
+                      size="compact-sm"
+                      variant="subtle"
+                      onClick={() => setDraft(shortcuts.map((link) => link.href))}
+                    >
+                      Edit shortcuts
+                    </Button>
+                  </div>
+                  {onSearch && (
+                    <div className="sky-list" data-icons role="group" aria-label="Search">
+                      <button
+                        type="button"
+                        className="sky-list-row sky-more-search"
+                        aria-keyshortcuts="Meta+K Control+K"
+                        onClick={onSearch}
+                      >
+                        <SidebarIcon name="search" />
+                        <span className="sky-list-label">Search</span>
+                        <kbd className="sky-more-shortcut">⌘K</kbd>
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
               {groups.map((group) => {
                 const links = group.links.filter((link) => phone || !shortcuts.some((pin) => pin.href === link.href))
