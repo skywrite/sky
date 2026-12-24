@@ -200,6 +200,20 @@ When a change meets the threshold above, use its existing topic home and the sma
   Permanent removal is only for Sky's own disposable staging, temp, or cache files.
 - **Browser sign-ins must persist.** Respect the person's selected browser connection: when their existing Brave is connected, use its live sessions through the Playwright extension and disconnect without quitting Brave. Otherwise use Sky's persistent browser profile across tasks, pauses, retries, and service restarts. Do not create a disposable profile for each run or delete login state during task cleanup. Task authorization and saved browser sessions have separate lifecycles. Temporary profiles belong in isolated tests or an explicitly requested temporary session. See [browser session ownership](src/lib/browser/docs/README.md#credential-backed-tasks).
 
+### Names and Capitalization
+
+- **Names in the interface use Title Case:** pages, sections, lists and navigation entries.
+  Write "Needs You", "Waiting On" and "Review & Approval", not "Needs you" or "Waiting on".
+- Capitalize every word except articles, conjunctions and prepositions of up to three letters,
+  such as "the", "and" or "of".
+  The first and last word are always capitalized, as in "Waiting On".
+  The second half of a hyphenated name stays lowercase, as in "Follow-through" and "To-dos".
+- A name looks the same wherever it appears: its heading, the sidebar, a link, the browser tab or the middle of
+  a sentence, such as "Opens the question on Needs You."
+- **Everything else uses sentence case:** sentences, buttons, field labels, statuses and hints,
+  such as "Add something" or "Checked 2 min ago".
+  So does a heading that says or asks something instead of naming a place, such as "What success looks like".
+
 ### Browser Page Titles
 
 - Whenever creating or changing a web UI screen, ensure its browser tab/page title (`<title>` / `document.title`) reflects what the user is currently viewing or working on. This applies to every screen, including existing screens touched by the change.
@@ -262,7 +276,7 @@ The web client follows the common React file-naming convention.
 
 ### AI model selection
 
-Every new AI-powered task must be configurable in **Settings → AI → Models → By task**.
+Every new AI-powered task must be configurable in **Settings → AI → Models → By Task**.
 Register it in `src/_shared-ts/universal/ai/tasks.ts` with a clear label, description, and default role.
 Resolve the assignment with `taskProfile` at run time so the owner can follow a role or pin a preset for just that task.
 Verify that changing the assignment affects the next run and resetting it restores the default role.
