@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { UpdateLog } from '../../../../service/handler/settings/updates.ts'
 import { refusalOf } from '../settingsBlocks.tsx'
 import { updatesEndpoint } from '../useAbout.ts'
-import { undescribed } from './updateDays.ts'
+import { awaitingSummary } from './updateDays.ts'
 
 const waitingMs = 5000
 const quietMs = 60_000
@@ -25,8 +25,8 @@ export function useUpdateLog() {
       setError(refusal)
       if (next) {
         setLog(next)
-        // Descriptions arrive one by one after an update. Otherwise nothing here changes for hours.
-        if (!next.updates.some((update) => undescribed(update) && !update.failures)) delay = quietMs
+        // Descriptions arrive one by one after an update or format migration. Otherwise nothing changes for hours.
+        if (!next.updates.some((update) => awaitingSummary(update) && !update.failures)) delay = quietMs
       }
       timer = window.setTimeout(refresh, delay)
     }

@@ -1,102 +1,513 @@
-/* Updates: an agenda. The day anchors each group, space separates, and every line in a row sits on one 32px grid. */
+/* Updates: Day Cards with right-side migration accents, structured abilities + improvements, and a quiet status strip. */
+
+.sky-col.sky-set[data-section='updates'] {
+  width: 100%;
+  max-width: 1040px;
+  gap: 24px;
+}
+
+.sky-set[data-section='updates'] .sky-set-heading {
+  margin-bottom: 0;
+}
+
+.sky-set[data-section='updates'] .sky-set-heading h1 {
+  margin: 0 0 8px;
+  font-size: clamp(32px, 2.8vw, 37px);
+  line-height: 1.15;
+  font-weight: 630;
+  letter-spacing: -0.035em;
+}
+
+.sky-set[data-section='updates'] .sky-set-heading p {
+  font-size: 17px;
+  line-height: 1.55;
+}
 
 .sky-updates {
-  container-type: inline-size;
+  --updates-card-bg: var(--sky-side);
+  --updates-row-hover: color-mix(in srgb, var(--sky-text) 3%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
 }
-.sky-updates table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  font-size: 17px;
-  line-height: 32px;
-  letter-spacing: -0.01em;
+
+[data-mantine-color-scheme='dark'] .sky-updates {
+  --updates-card-bg: var(--mantine-color-dark-6);
+  --updates-row-hover: rgba(255, 255, 255, 0.035);
+}
+
+/* ── Top status strip ── */
+
+.sky-updates-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--updates-card-bg);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.sky-updates-summary-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   color: var(--sky-text-2);
 }
-.sky-updates-col-day {
-  width: 142px;
-}
-.sky-updates-col-time {
-  width: 76px;
-}
-.sky-updates-col-migration {
-  width: 226px;
-}
-.sky-updates-col-diff {
-  width: 74px;
-}
-.sky-updates th,
-.sky-updates td {
-  padding: 0 0 26px;
-  text-align: left;
-  vertical-align: baseline;
-  font-weight: 400;
-}
-.sky-updates thead th {
-  padding-bottom: 14px;
-  font-size: 15px;
-  letter-spacing: 0;
-  color: var(--sky-dim);
-}
-.sky-updates thead th:last-child,
-.sky-updates .sky-updates-diff {
-  text-align: right;
-}
-.sky-updates tbody th {
-  font-size: 23px;
-  font-weight: 600;
-  letter-spacing: -0.022em;
-  color: var(--sky-text);
-}
-.sky-updates tbody tr:last-child td {
-  padding-bottom: 58px;
-}
-.sky-updates-time,
-.sky-updates-diff {
+
+.sky-updates-summary-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
-.sky-updates .sky-updates-time {
-  padding-right: 30px;
-  text-align: right;
-}
-.sky-updates .sky-updates-new {
-  padding-right: 16px;
-  font-size: 19px;
-  letter-spacing: -0.015em;
+
+.sky-updates-summary-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
   color: var(--sky-text);
 }
-.sky-updates-new li {
-  font-weight: 500;
+
+.sky-updates-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sky-green);
+  flex: none;
 }
-.sky-updates ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+
+.sky-updates-dot[data-tone='live'] {
+  background: var(--sky-accent);
+  box-shadow: 0 0 0 3px var(--sky-accent-soft);
 }
-.sky-updates .sky-updates-quiet {
-  font-weight: 400;
-  color: var(--sky-dim);
+
+.sky-updates-dot[data-tone='warn'] {
+  background: var(--sky-amber);
 }
-/* A moved folder's path can be longer than the column. */
-.sky-updates-migration {
-  overflow-wrap: anywhere;
+
+.sky-updates-dot[data-tone='muted'] {
+  background: var(--sky-dim);
 }
-.sky-updates-diff a {
-  color: inherit;
-  text-decoration: none;
+
+.sky-updates-mono {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 13px;
+  color: var(--sky-text-2);
 }
-.sky-updates-diff a:hover {
+
+.sky-updates-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--sky-accent);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 540;
+  white-space: nowrap;
 }
-.sky-updates-diff a:focus-visible {
+
+.sky-updates-manage:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.sky-updates-manage:focus-visible,
+.sky-updates-alert a:focus-visible,
+.sky-updates-note a:focus-visible,
+.sky-updates-diff:focus-visible {
   outline: 2px solid var(--sky-action-focus);
-  outline-offset: 4px;
+  outline-offset: 3px;
   border-radius: 4px;
 }
 
-/* Before there is a list, and above it while a description is missing. */
+/* ── Warning banner when the describing model failed ── */
+
+.sky-updates-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sky-workstream-orange-fill) 55%, var(--sky-bg));
+  border: 1px solid color-mix(in srgb, var(--sky-workstream-orange-border) 75%, var(--sky-border-soft));
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+
+.sky-updates-alert > div {
+  flex: 1 1 360px;
+}
+
+.sky-updates-alert strong {
+  color: var(--sky-workstream-orange-ink);
+  font-weight: 600;
+}
+
+.sky-updates-alert a {
+  color: var(--sky-workstream-orange-ink);
+  font-weight: 580;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sky-updates-alert a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── Day Cards ── */
+
+.sky-updates-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.sky-updates-day-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px 10px;
+}
+
+.sky-updates-day-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  color: var(--sky-text);
+}
+
+.sky-updates-date {
+  font-size: 14px;
+  color: var(--sky-dim);
+}
+
+.sky-updates-count {
+  margin-left: auto;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-updates-card {
+  border-radius: var(--sky-card-radius);
+  background: var(--updates-card-bg);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.sky-updates-cols,
+.sky-updates-row {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1.55fr) minmax(185px, 0.72fr) 92px;
+  gap: 6px 20px;
+}
+
+.sky-updates-cols {
+  align-items: center;
+  padding: 11px 24px 9px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--sky-dim);
+}
+
+.sky-updates-cols > span:last-child {
+  text-align: right;
+}
+
+.sky-updates-row {
+  align-items: start;
+  padding: 17px 24px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  transition: background-color 120ms ease;
+}
+
+.sky-updates-row:last-child {
+  border-bottom: 0;
+}
+
+.sky-updates-row:hover {
+  background: var(--updates-row-hover);
+}
+
+.sky-updates-row[data-kind='check'] {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  align-items: center;
+}
+
+.sky-updates-time {
+  font-size: 14px;
+  line-height: 1.55;
+  padding-top: 2px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sky-updates-row[data-kind='check'] .sky-updates-time {
+  padding-top: 0;
+}
+
+.sky-updates-body {
+  min-width: 0;
+}
+
+/* ── Abilities & improvements copy ── */
+
+.sky-updates-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sky-updates-list li {
+  position: relative;
+  padding-left: 15px;
+  font-size: 15.5px;
+  line-height: 1.48;
+  font-weight: 450;
+  letter-spacing: -0.008em;
+  color: var(--sky-text);
+}
+
+.sky-updates-list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.64em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sky-dim);
+  opacity: 0.55;
+}
+
+.sky-updates-list li[data-kind='ability']::before {
+  background: var(--sky-accent);
+  opacity: 0.85;
+}
+
+.sky-updates-item-title {
+  font-weight: 600;
+  color: var(--sky-text);
+}
+
+.sky-updates-item-dash {
+  color: var(--sky-dim);
+  margin: 0 5px;
+}
+
+.sky-updates-item-detail {
+  font-weight: 430;
+  color: var(--sky-text-2);
+}
+
+.sky-updates-also {
+  margin: 9px 0 0;
+  padding-left: 15px;
+  font-size: 14.5px;
+  line-height: 1.48;
+  color: var(--sky-text-2);
+}
+
+.sky-updates-improved {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+
+.sky-updates-improved-label {
+  color: var(--sky-dim);
+  font-weight: 520;
+  margin-right: 4px;
+}
+
+/* ── Status pills & maintenance check row ── */
+
+.sky-updates-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 540;
+  line-height: 1.45;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+
+.sky-updates-pill[data-tone='live'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-updates-pill[data-tone='warn'] {
+  background: color-mix(in srgb, var(--sky-workstream-orange-fill) 75%, var(--sky-bg));
+  color: var(--sky-workstream-orange-ink);
+}
+
+.sky-updates-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14.5px;
+  color: var(--sky-dim);
+  line-height: 1.45;
+}
+
+.sky-updates-check svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sky-green);
+  opacity: 0.85;
+  flex: none;
+}
+
+/* ── Right-side Migration accent column ── */
+
+.sky-updates-mig {
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--sky-text-2);
+  overflow-wrap: anywhere;
+}
+
+.sky-updates-mig-quiet {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  line-height: 1.55;
+  padding-top: 2px;
+}
+
+.sky-updates-mig-quiet[data-state='off'] {
+  opacity: 0.85;
+}
+
+.sky-updates-mig-active {
+  padding-left: 12px;
+  border-left: 2px solid var(--sky-workstream-mint-accent);
+}
+
+.sky-updates-mig-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sky-workstream-mint-ink);
+  margin-bottom: 4px;
+}
+
+.sky-updates-mig-head svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.sky-updates-mig-notes {
+  font-weight: 450;
+  color: var(--sky-dim);
+}
+
+.sky-updates-mig-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sky-updates-mig-token {
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 12.5px;
+  color: var(--sky-text);
+}
+
+.sky-updates-mig-arrow {
+  color: var(--sky-dim);
+  margin: 0 3px;
+}
+
+.sky-updates-mig-more {
+  color: var(--sky-dim);
+  font-size: 12.5px;
+}
+
+/* ── Diff pill link ── */
+
+.sky-updates-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  margin: -1px 0;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--sky-text-2);
+  background: var(--sky-bg);
+  border: 1px solid var(--sky-border-soft);
+  text-decoration: none;
+  justify-self: end;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.sky-updates-diff svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0.65;
+  transition:
+    transform 140ms ease,
+    opacity 140ms ease;
+}
+
+.sky-updates-diff:hover {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  border-color: color-mix(in srgb, var(--sky-accent) 30%, transparent);
+}
+
+.sky-updates-diff:hover svg {
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-updates-row,
+  .sky-updates-diff,
+  .sky-updates-diff svg {
+    transition: none;
+  }
+}
+
+/* ── Loading & empty notes ── */
+
 .sky-updates-note {
   margin: 0;
   max-width: 62ch;
@@ -104,72 +515,56 @@
   line-height: 1.6;
   color: var(--sky-text-2);
 }
-.sky-updates .sky-updates-note {
-  margin-bottom: 28px;
-}
+
 .sky-updates-note a {
   color: var(--sky-accent);
 }
 
-/* Too narrow for the columns: time and diff share a line under the day, the rest follows. */
-@container (max-width: 800px) {
-  .sky-updates thead {
+/* ── Narrow container: time + diff share row 1, summary fills row 2, migration appears on row 3 only if non-empty ── */
+
+@container (max-width: 680px) {
+  .sky-updates-cols {
     display: none;
   }
-  .sky-updates table,
-  .sky-updates tbody {
-    display: block;
+
+  .sky-updates-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+    padding: 15px 18px;
   }
-  .sky-updates tbody + tbody {
-    margin-top: 44px;
+
+  .sky-updates-time {
+    grid-column: 1;
+    grid-row: 1;
+    padding-top: 0;
   }
-  .sky-updates tbody tr {
-    display: grid;
-    grid-template-columns: 1fr max-content;
-    line-height: 28px;
-  }
-  .sky-updates tbody tr + tr {
-    margin-top: 28px;
-  }
-  .sky-updates tbody th,
-  .sky-updates tbody td,
-  .sky-updates tbody tr:last-child td {
-    padding: 0;
-  }
-  .sky-updates tbody th {
-    grid-column: 1 / -1;
-    margin-bottom: 10px;
-  }
-  .sky-updates-new,
-  .sky-updates-migration {
-    grid-column: 1 / -1;
-  }
-  .sky-updates tbody .sky-updates-time {
-    order: 1;
-    padding-right: 0;
-    text-align: left;
-  }
+
   .sky-updates-diff {
-    order: 2;
+    grid-column: 2;
+    grid-row: 1;
   }
-  .sky-updates tbody .sky-updates-new {
-    order: 3;
-    padding-right: 0;
+
+  .sky-updates-body {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
-  .sky-updates-new li + li {
-    margin-top: 2px;
+
+  .sky-updates-mig {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
-  .sky-updates-migration {
-    order: 4;
-    margin-top: 12px;
-  }
-  .sky-updates-migration:empty {
+
+  .sky-updates-mig:empty {
     display: none;
   }
-  .sky-updates-migration::before {
-    content: 'Migration';
-    display: block;
-    font-size: 15px;
-    color: var(--sky-dim);
+}
+
+@media (max-width: 900px) {
+  .sky-col.sky-set[data-section='updates'] {
+    gap: 20px;
+  }
+
+  .sky-updates-summary {
+    padding: 12px 14px;
   }
 }

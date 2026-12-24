@@ -10,7 +10,7 @@ export const SETTINGS_PAGES = {
     label: 'Updates',
     href: '/settings/updates',
     group: null,
-    description: '',
+    description: 'What each automatic update brought to this installation, newest first.',
   },
   'about-me': {
     label: 'About me',
