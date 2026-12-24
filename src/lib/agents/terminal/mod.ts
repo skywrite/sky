@@ -1,5 +1,6 @@
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
+import { delegation } from '#lib/coding/harness.ts'
 import { brokerDescription, requestBroker } from '../broker/client.ts'
 import { action } from '../broker/protocol.ts'
 import { managedGuest } from '../managedGuest.ts'
@@ -49,8 +50,9 @@ export const terminalDescription =
 export const delegateToTerminalAgent: TerminalHarness = async (mission, signal, progress, job) => {
   if (!terminalGuest()) throw new Error('Terminal delegation requires a managed Sky agent VM.')
   signal.throwIfAborted()
-  const { runPi } = await import('./pi.ts')
-  return betweenUpdates(() => runPi(terminalMission.parse(mission), signal, progress, job))
+  const run = delegation('pi')
+  if (!run) throw new Error('The configured harness does not support guest assignments.')
+  return betweenUpdates(() => run(terminalMission.parse(mission), signal, progress, job))
 }
 
 export async function installPackages(input: unknown, signal?: AbortSignal) {
