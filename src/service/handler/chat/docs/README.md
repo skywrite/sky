@@ -559,6 +559,13 @@ a person can see and touch:
   in the day lists opens the conversation; once closed, the title opens the
   notebook document. The conversation header offers **Open document**.
   See the [day's document navigation](../../day/docs/2026-09-08-saved-chat-document-links.md).
+- **Progressive live enrichment and final reconciliation.**
+  Non-temporary live chats run background tag and link enrichment (`chat-enrichment`, default role `balanced`) after
+  each completed turn without blocking chat input or the composer (`GET`/`PATCH /chat/:id/metadata` and
+  `metadata-updated` SSE frames).
+  Manual additions and removals are tracked separately: at Save & close, the final reasoning pass
+  (`chat-enrichment-final`, default role `reasoning`) reconciles untouched live suggestions while preserving every
+  manually added item and honoring every explicit removal.
 - **A name for the thread.** The fast model names the opening question
   alongside the reply; a branch uses its first own question. The header,
   day lists, and browser tab (`sky:chat - <subject>`) follow that subject,

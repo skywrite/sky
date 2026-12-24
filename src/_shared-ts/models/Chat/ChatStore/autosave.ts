@@ -123,8 +123,23 @@ export interface ChatAutosaveInput {
  * real save fills them.
  */
 export async function writeChatAutosave(filePath: string, input: ChatAutosaveInput): Promise<void> {
-  const priorRel = input.resume && input.resume.rel.length > 0 ? input.resume.rel : undefined
-  const priorTags = input.resume && input.resume.tags.length > 0 ? input.resume.tags : undefined
+  const enrichment = input.recovery?.enrichment
+  const priorRel =
+    enrichment !== undefined
+      ? enrichment.rel.length > 0
+        ? enrichment.rel
+        : undefined
+      : input.resume && input.resume.rel.length > 0
+        ? input.resume.rel
+        : undefined
+  const priorTags =
+    enrichment !== undefined
+      ? enrichment.tags.length > 0
+        ? enrichment.tags
+        : undefined
+      : input.resume && input.resume.tags.length > 0
+        ? input.resume.tags
+        : undefined
 
   const doc = ChatDocument.create({
     summary: input.resume?.summary || firstWordsSummary(input.turns),

@@ -20,6 +20,7 @@ import { conversationKey } from '../document/history.ts'
 import { inheritedMessages, joinLineage, prefixOf } from '../document/lineage.ts'
 import ChatDocument, { type ChatParent, type ChatSummary } from '../document/mod.ts'
 import { type ResumeState, stateOfLog } from '../document/resume.ts'
+import { createEnrichmentState } from '../enrichment.ts'
 import { readChatLog } from './logFile.ts'
 import { readChatRecovery, type ChatRecovery } from './recovery.ts'
 
@@ -162,6 +163,12 @@ async function loadLineage(filePath: string, options: LoadResumeOptions, seen: S
   if (recovery?.writingDrafts) own.writingDrafts = recovery.writingDrafts
   if (recovery?.writingDraftFocus) own.writingDraftFocus = recovery.writingDraftFocus
   if (recovery?.pendingContext) own.pendingContext = recovery.pendingContext
+  if (options.snapshot) {
+    if (recovery?.enrichment) own.enrichment = recovery.enrichment
+    else if (doc.tags.size > 0 || doc.rel.size > 0) {
+      own.enrichment = createEnrichmentState({ tags: Array.from(doc.tags), rel: Array.from(doc.rel) })
+    }
+  }
   const parent = doc.parent
 
   let state = own

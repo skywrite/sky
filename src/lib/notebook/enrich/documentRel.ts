@@ -3,7 +3,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import mapLimit from '#commands/all/slack/lib/mapLimit.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
-import { aiModelFor, OPUS } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { PORT_SERVER } from '#shared/config.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import { detectTypeFromPath } from '#shared/models/Markdown/Collection/entityTypes.ts'
@@ -29,6 +29,8 @@ export interface DocumentRelInput {
   baseDir: string
   contextPaths: string[]
   excludePaths?: string[]
+  /** Model choice for mention extraction and matching; defaults to OPUS. */
+  model?: ModelChoice
 }
 
 const mentionSchema = z.object({
@@ -348,7 +350,7 @@ function candidateDetails(content: string, terms: string[]): string {
  */
 export async function resolveDocumentRel(
   input: DocumentRelInput,
-  services: DocumentRelServices = documentRelServicesFor(input.meeting),
+  services: DocumentRelServices = documentRelServicesFor(input.meeting, input.model),
 ): Promise<string[] | undefined> {
   try {
     // Detection sees only conversation. Showing candidate paths here can
@@ -497,16 +499,14 @@ async function request<T>(query: string, variables: Record<string, unknown>): Pr
   return result.data
 }
 
-/** The notebook's search and Opus's judgment, worded for what is being filed. */
-export const documentRelServicesFor = (meeting?: FiledMeeting): DocumentRelServices => ({
+/** The notebook's search and model judgment, worded for what is being filed. */
+export const documentRelServicesFor = (meeting?: FiledMeeting, model: ModelChoice = OPUS): DocumentRelServices => ({
   reportError: (message) =>
     logAIError({ source: meeting ? 'meeting:new' : 'ai:chat', stage: 'rel:documents', message }),
   async extract(transcript, today) {
-    // Reading references is judgment, not lookup: the fast role found the
-    // same two explicit references in one run of three (2026-10-06). It runs
-    // on Opus 5.6, as the match below does: nobody waits on a save.
+    // Reading references is judgment, not lookup: defaults to Opus 5.6, or a caller's task model.
     const { output } = await generateText({
-      ...aiModelFor(OPUS),
+      ...aiModelFor(model),
       abortSignal: AbortSignal.timeout(60_000),
       output: Output.object({ schema: z.object({ mentions: z.array(mentionSchema) }) }),
       instructions: [
@@ -547,7 +547,7 @@ export const documentRelServicesFor = (meeting?: FiledMeeting): DocumentRelServi
   },
   async match(mention, conversation, candidates) {
     const { output } = await generateText({
-      ...aiModelFor(OPUS),
+      ...aiModelFor(model),
       abortSignal: AbortSignal.timeout(60_000),
       output: Output.object({
         schema: z.object({

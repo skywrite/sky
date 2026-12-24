@@ -3,6 +3,7 @@ import { WRITING_DRAFT_ID } from '#lib/writingVoice/draftId.ts'
 import { turnLimitOf, type TurnCut } from '#universal/ai/turnLimit.ts'
 import { readWorkingContext, type WorkingContextState } from '../ChatEngine/workingContext.ts'
 import type { NotebookRead } from '../document/notebookReads.ts'
+import { type ChatEnrichmentState, readChatEnrichment } from '../enrichment.ts'
 import type { ConversationMessage } from '../type.d.ts'
 
 /** Runtime continuation kept in recovery snapshots and the saved transcript's JSON metadata. */
@@ -23,6 +24,8 @@ export interface ChatRecovery {
   notebookReads?: NotebookRead[]
   /** Context waiting for the next turn, such as research that finished after a voice call ended. */
   pendingContext?: string[]
+  /** Live progressive tags/rel plus manual additions and removals. */
+  enrichment?: ChatEnrichmentState
   /** The host's thread settings and identity. */
   host?: Record<string, unknown>
 }
@@ -101,6 +104,8 @@ export function readChatRecovery(value: unknown): ChatRecovery | undefined {
     if (pending.length) recovery.pendingContext = pending
   }
   if (Array.isArray(raw.modelMessages)) recovery.modelMessages = raw.modelMessages as ModelMessage[]
+  const enrichment = readChatEnrichment(raw.enrichment)
+  if (enrichment) recovery.enrichment = enrichment
   if (typeof raw.historyKey === 'string') recovery.historyKey = raw.historyKey
   if (raw.host && typeof raw.host === 'object' && !Array.isArray(raw.host))
     recovery.host = raw.host as Record<string, unknown>

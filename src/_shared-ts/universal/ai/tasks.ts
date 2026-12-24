@@ -66,6 +66,26 @@ export const TASK_GROUPS = [
     ],
   },
   {
+    label: 'Chat',
+    tasks: [
+      {
+        id: 'chat-enrichment',
+        label: 'Live chat links & tags',
+        description: 'Suggest links and tags in the background as a chat progresses',
+        instructions: 'Pick links and tags from your notebook vocabulary after each turn without blocking replies.',
+        role: 'balanced',
+      },
+      {
+        id: 'chat-enrichment-final',
+        label: 'Final chat links & tags',
+        description: 'Reconcile links and tags when a chat is saved and closed',
+        instructions:
+          'Review the full conversation at Save & close and reconcile automatic links and tags while preserving your edits.',
+        role: 'reasoning',
+      },
+    ],
+  },
+  {
     label: 'Documents',
     tasks: [
       {

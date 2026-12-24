@@ -499,12 +499,19 @@ export function aiModelByProfile(name: string, overrides?: ModelOverrides): Reso
   return resolveProfile(getProfile(name), overrides)
 }
 
-/** What a call site asks for: a role, which the owner's config can repoint, or a fixed profile at an effort. */
-export type ModelChoice = Role | { profile: ProfileName; effort?: EffortOverride }
+/** What a call site asks for: a role, a configured task, or a fixed profile at an effort. */
+export type ModelChoice = Role | { task: TaskId } | { profile: ProfileName; effort?: EffortOverride }
 
-/** Resolve a ModelChoice: a role through the owner's config, a profile as named. */
+/** Resolve a ModelChoice: a role or task through the owner's config, or a profile as named. */
 export function aiModelFor(choice: ModelChoice, overrides?: ModelOverrides): ResolvedModel {
   if (typeof choice === 'string') return aiModel(choice, overrides)
+  if ('task' in choice) {
+    const task = MODEL_TASKS.find((entry) => entry.id === choice.task)!
+    const config = readSkyConfigFile()?.parsed.ai
+    const profile = getProfile(taskProfile(choice.task, config), config)
+    const effort = taskEffort(task, assignmentFor(task, config?.taskAssignments), profile)
+    return resolveProfile(profile, effort ? { ...overrides, effort } : overrides)
+  }
   return aiModelByProfile(choice.profile, choice.effort ? { ...overrides, effort: choice.effort } : overrides)
 }
 

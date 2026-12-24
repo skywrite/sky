@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { DIR_PEOPLE, DIR_PEOPLE_OLD, FILE_ABOUT_ME } from '#config'
 import { matchPlace, type PlaceMatch } from '#lib/places/catalog.ts'
 import { ensurePlaceRef } from '#lib/places/geography.ts'
-import { aiModelFor, OPUS } from '#shared/ai/models.ts'
+import { aiModelFor, type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { loadMessageCorpus, relHistoryFor } from './corpus.ts'
 import { type ExtractedSubjects, extractSubjects, MAX_TRANSCRIPT_CHARS } from './extract.ts'
 import { ownerExclusionSet } from './owner.ts'
@@ -113,6 +113,8 @@ export interface AutoRelOptions {
   comprehensive?: boolean
   /** Saved chats can append newly discussed places while preserving their other entity links. */
   placesOnly?: boolean
+  /** Model choice for extraction and selection; defaults to OPUS. */
+  model?: ModelChoice
 }
 
 export interface AutoRelServices {
@@ -235,13 +237,13 @@ export async function proposeRel(
       from: input.from,
       comprehensive: true,
     }
+    const model = opts.model ?? OPUS
     // Every window of the text is read. The extractor grounds each window's
     // places against the window that quoted them, so the union needs no
     // second grounding pass; one failed window loses its evidence, not the save.
     const outcomes = await Promise.all(
-      // Opus, as the selection is: told to list every name, it offered more of the
-      // links the owner had filed by hand than the fast role did (2026-11-30).
-      textWindows(input.body).map((body) => services.extract({ ...request, body }, OPUS)),
+      // Opus by default; callers such as live/final chat enrichment can pass a task-resolved choice.
+      textWindows(input.body).map((body) => services.extract({ ...request, body }, model)),
     )
     const failures = outcomes.filter((o) => o.error)
     if (failures.length === outcomes.length) return { rel: [], unresolvedPlaces: [], error: failures[0]!.error }
@@ -312,7 +314,7 @@ export async function proposeRel(
         candidates,
         exemplars,
       },
-      OPUS,
+      model,
     )
     const rel = validateSelection(selection.rel, candidates).filter(
       (ref) => !opts.placesOnly || ref.startsWith('places/'),

@@ -48,7 +48,7 @@ export type AutoTagInput = {
  */
 export async function autoTagMessage(
   input: AutoTagInput,
-  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean },
+  opts: { mediums: string[]; kind?: string; maxTags?: number; comprehensive?: boolean; model?: ModelChoice },
 ): Promise<string | undefined> {
   try {
     const corpus = await loadMessageCorpus(opts.mediums)
@@ -68,10 +68,9 @@ export async function autoTagMessage(
         tagHistory: tagHistoryFor(records, input.conversation ?? input.to),
         menu,
       },
-      // Every medium tags on Opus. On the same video write-ups the fast role got
-      // more than half its tags wrong, mostly the menu's commonest ones, and Opus
-      // almost none; on chats Opus tied for the most accurate of seven models.
-      OPUS,
+      // Every medium tags on Opus by default; callers such as live/final chat enrichment
+      // can pass a task-resolved model choice.
+      opts.model ?? OPUS,
     )
     return outcome.tags.length > 0 ? outcome.tags.join('; ') : undefined
   } catch {

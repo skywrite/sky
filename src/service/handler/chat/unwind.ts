@@ -110,6 +110,8 @@ export function registerUnwind(app: Hono, host: UnwindHost): void {
     if (blockers.length > 0) return c.json({ message: blockedMessage(blockers), blockedBy: blockers }, 409)
 
     host.accepting.add(id)
+    thread.enrichGen++
+    thread.enriching = false
     thread.busy = true
     const release = hold('chat unwind')
     try {

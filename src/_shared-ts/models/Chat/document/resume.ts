@@ -13,6 +13,7 @@
 
 import type { ModelMessage } from 'ai'
 import type { WorkingContextState } from '../ChatEngine/workingContext.ts'
+import type { ChatEnrichmentState } from '../enrichment.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import type { ContextTurnLog } from './ContextLog/mod.ts'
 import ChatDocument from './mod.ts'
@@ -28,6 +29,8 @@ export interface ResumeState {
   legalReview?: { id: string; turn: number }
   /** Context waiting for the next turn, such as research that finished after a voice call ended. */
   pendingContext?: string[]
+  /** Live progressive tags/rel plus manual additions and removals. */
+  enrichment?: ChatEnrichmentState
   /** A recovery snapshot preserves the full model history, including tool results. */
   modelMessages?: ModelMessage[]
   workingContext?: WorkingContextState

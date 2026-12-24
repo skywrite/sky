@@ -39,7 +39,7 @@ import type { ResearchProgress } from '#universal/ai/researchProgress.ts'
 import { withSources } from '#universal/ai/sources.ts'
 import { turnLimitOf, type TurnLimit } from '#universal/ai/turnLimit.ts'
 import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { type ExternalFileRef, recordExternalFiles } from '../artifactRel.ts'
+import { type ExternalFileRef, artifactRelEntries, recordExternalFiles } from '../artifactRel.ts'
 import { type AttachmentRead, conversationAttachmentReads, documentAttachmentReads } from '../attachmentReads.ts'
 import ChatContext, {
   type ChatContextOptions,
@@ -65,7 +65,10 @@ import { type ChatPrompt, clearChatAutosave, writeChatAutosave, writeChatPrompt 
 import { loadResumeSession, type ResumeSession } from '../ChatStore/mod.ts'
 import { turnCuts, turnErrors } from '../ChatStore/recovery.ts'
 import {
+  canonicalReadRefs,
   chatFilePath,
+  collapseMessageThreadRefs,
+  createdRefs,
   needsSummary,
   type SaveChatInput,
   type SaveChatReport,
@@ -77,6 +80,13 @@ import { conversationKey, hasCompleteModelHistory, modelHistoryThrough } from '.
 import { inheritedMessages, prefixOf } from '../document/lineage.ts'
 import type { ChatParent } from '../document/mod.ts'
 import { mergeNotebookReads, type NotebookRead } from '../document/notebookReads.ts'
+import {
+  applyManualRel,
+  applyManualTags,
+  type ChatEnrichmentState,
+  createEnrichmentState,
+  mergeLiveEnrichment,
+} from '../enrichment.ts'
 import { adjustmentInModelTokens, reportInModelTokens } from '../modelTokens.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { type AmbientContext, buildContextPrompt } from './contextPrompt.ts'
@@ -403,6 +413,75 @@ export default class ChatSession {
   private legalReview: ResumeState['legalReview']
   private writingDrafts: NonNullable<ResumeState['writingDrafts']> = []
   private writingDraftFocus?: string
+  private enrichment: ChatEnrichmentState
+
+  get enrichmentState(): ChatEnrichmentState {
+    return this.enrichment
+  }
+
+  get sessionAttachments(): Attachment[] {
+    const merged = new Map<string, Attachment>()
+    for (const file of this.resumeSession?.attachments ?? []) merged.set(file.file, file)
+    for (const file of this.attachments.values()) merged.set(file.file, file)
+    return [...merged.values()]
+  }
+
+  get createdDocumentPaths(): string[] {
+    return [...this.createdDocuments]
+  }
+
+  get externalArtifactLinks(): Array<{ url: string; title: string }> {
+    return [...this.externalFiles.entries()].map(([url, title]) => ({ url, title }))
+  }
+
+  setManualTags(tags: readonly string[]): ChatEnrichmentState {
+    this.enrichment = applyManualTags(this.enrichment, tags)
+    return this.enrichment
+  }
+
+  setManualRel(rel: readonly string[]): ChatEnrichmentState {
+    this.enrichment = applyManualRel(this.enrichment, rel)
+    return this.enrichment
+  }
+
+  applyLiveEnrichment(update: {
+    tags?: readonly string[]
+    rel?: readonly string[]
+    factualRel?: readonly string[]
+    turn?: number
+  }): ChatEnrichmentState {
+    this.enrichment = mergeLiveEnrichment(this.enrichment, update)
+    return this.enrichment
+  }
+
+  /** Replace non-manual/non-saved auto rels with a deduplicated list (e.g. collapsed multi-day message threads). */
+  setCollapsedRel(rel: readonly string[]): ChatEnrichmentState {
+    this.enrichment = { ...this.enrichment, rel: [...rel] }
+    return this.enrichment
+  }
+
+  /** Deterministic factual links from reads, created docs, external artifacts, and host `about`. */
+  async factualRel(): Promise<string[]> {
+    const selfPath = this.resumeSession?.filePath ?? ''
+    const [about, reads] = await Promise.all([
+      this.opts.about?.().catch(() => []),
+      canonicalReadRefs(
+        this.notebookReads.map((read) => read.path),
+        this.opts.baseDir,
+        selfPath,
+      ),
+    ])
+    const combined = [
+      ...(artifactRelEntries(this.externalFiles, this.enrichment.rel) ?? []),
+      ...(createdRefs([...this.createdDocuments], this.opts.baseDir) ?? []),
+      ...reads,
+      ...(about ?? []),
+    ]
+    const protectedKeys = new Set(
+      [...this.enrichment.manualRel, ...this.enrichment.savedRel].map((r) => r.trim().toLowerCase()),
+    )
+    return collapseMessageThreadRefs(combined, this.opts.baseDir, protectedKeys)
+  }
 
   get writingDraftLinks(): readonly { id: string; turn: number }[] {
     return this.writingDrafts
@@ -443,6 +522,9 @@ export default class ChatSession {
     this.writingDrafts = seed?.writingDrafts?.map((ref) => ({ ...ref })) ?? []
     this.writingDraftFocus = seed?.writingDraftFocus
     this.pendingContext = [...(seed?.pendingContext ?? [])]
+    this.enrichment =
+      seed?.enrichment ??
+      createEnrichmentState(opts.resume ? { tags: opts.resume.tags, rel: opts.resume.rel } : undefined)
     if (seed) this.turns.push(...seed.conversation)
     for (const file of opts.attachments ?? []) this.attachments.set(file.file, file)
     // A recovered continuation may contain replies not yet filed in its original transcript.
@@ -1217,7 +1299,9 @@ export default class ChatSession {
     const resume = this.resumeSession
     // A branch can file the parent's latest turns before its final title and summary are due.
     const unfinished = opts.writeSummary === true && resume !== null && needsSummary(resume)
-    const wanted = opts.save && this.turns.length > this.inherited && (!resume || this.newMessages || unfinished)
+    const metadataChanged = Boolean(this.enrichment.dirty)
+    const wanted =
+      opts.save && this.turns.length > this.inherited && (!resume || this.newMessages || unfinished || metadataChanged)
     if (!wanted) {
       await this.clearSnapshot()
       return null
@@ -1271,6 +1355,7 @@ export default class ChatSession {
         writingDraftFocus: this.writingDraftFocus,
         notebookReads: this.notebookReads,
         ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
+        enrichment: this.enrichment,
         modelMessages: hasCompleteModelHistory(history, this.turns) ? history : undefined,
         workingContext: this.engine.workingContext.state,
         turnErrors: turnErrors(this.turns),
@@ -1293,6 +1378,13 @@ export default class ChatSession {
       createdPaths: [...this.createdDocuments],
       readPaths: this.notebookReads.map((read) => read.path),
       aboutRefs: await this.opts.about?.().catch(() => []),
+      enrichment:
+        this.enrichment.dirty ||
+        this.enrichment.enrichedTurn > 0 ||
+        this.enrichment.manualTags.length > 0 ||
+        this.enrichment.manualRel.length > 0
+          ? this.enrichment
+          : undefined,
       approvals: this.opts.approvals?.(),
       autoTag: opts.autoTag,
       autoRel: opts.autoRel,
@@ -1348,6 +1440,7 @@ export default class ChatSession {
           writingDraftFocus: this.writingDraftFocus,
           notebookReads: this.notebookReads,
           ...(this.pendingContext.length ? { pendingContext: [...this.pendingContext] } : {}),
+          enrichment: this.enrichment,
           modelMessages,
           workingContext: this.engine.workingContext.state,
           turnErrors: turnErrors(this.turns),

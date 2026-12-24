@@ -94,6 +94,7 @@ import { profileLabel, PROVIDER_LABEL, ROLE_LABEL } from '../settings/mod.ts'
 import { approvalCard } from './approvalCard.ts'
 import { calendarApprovalPrompt, restoreAnsweredApprovals } from './calendarApproval.ts'
 import { unsavedDraftsOf } from './drafts.ts'
+import { defaultLiveChatEnricher } from './enrichment.ts'
 import { chatFileContext } from './files.ts'
 import { prepareChatImageResult } from './images.ts'
 import { interruptedOf } from './interrupted.ts'
@@ -789,6 +790,7 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
                   resume: {
                     ...saved.resume,
                     state,
+                    tags: loaded.tags,
                     rel: loaded.rel,
                     relationships: loaded.relationships,
                     attachments: loaded.attachments,
@@ -872,5 +874,6 @@ export function createChatHost(config: typeof ConfigModule, env: Record<string, 
     timeDir: config.DIR_TIME,
     chatLogDir,
     aboutMePath: config.FILE_ABOUT_ME,
+    liveEnrich: defaultLiveChatEnricher,
   }
 }

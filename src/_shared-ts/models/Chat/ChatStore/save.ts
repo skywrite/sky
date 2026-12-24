@@ -33,10 +33,12 @@ import {
 } from '#lib/notebook/enrich/documentRel.ts'
 import { partyNames } from '#lib/notebook/enrich/parties.ts'
 import { summarizeTranscript } from '#lib/notebook/enrich/summarize.ts'
+import { conversationKeys, isMessagePath, joinsDays } from '#lib/notebook/messagePage.ts'
 import { atomicWrite, readOptional } from '#lib/outbox/files.ts'
 import { notebookLocations } from '#lib/places/notebookLocations.ts'
 import { serviceDocumentIO } from '#lib/service/documents.ts'
 import { AI_ERROR_LOG_PATH, logAIError } from '#shared/ai/errorLog.ts'
+import type { ModelChoice } from '#shared/ai/models.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import { unclosedFence } from '#shared/models/Markdown/Document/_stripHtmlComments.ts'
 import { type Attachment, mergeAttachments } from '#shared/models/Markdown/Document/attachment.ts'
@@ -54,7 +56,7 @@ import {
   type PersonSubjectRef,
   type UnlistedPerson,
 } from '#shared/models/Person/write.ts'
-import { dayAIChatsDir, dayFile, readDay, writeDay } from '#shared/nbfs/mod.ts'
+import { dayAIChatsDir, dayFile, readDay, resolveTimeRef, writeDay } from '#shared/nbfs/mod.ts'
 import type { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { artifactRelEntries } from '../artifactRel.ts'
 import { type ContextTurnLog, serializeContextLog } from '../document/ContextLog/mod.ts'
@@ -70,6 +72,7 @@ import {
   MEMORY_TRANSCRIPT_CHARS,
   visibleTurnText,
 } from '../enrich.ts'
+import { type ChatEnrichmentState, reconcileFinalEnrichment } from '../enrichment.ts'
 import { type ChatRecap, writeChatSummary } from '../summarySection.ts'
 import type { ConversationMessage } from '../type.d.ts'
 import { chatLogPath, writeChatLog } from './logFile.ts'
@@ -144,12 +147,15 @@ export interface PersonSaveDistill {
   unlisted: UnlistedPerson[]
 }
 
+const FINAL_CHAT_ENRICH_MODEL: ModelChoice = { task: 'chat-enrichment-final' }
+
 export const corpusEnricher: SaveEnricher = {
   summarize: (transcript) => summarizeTranscript(transcript, { kind: CHAT_ENRICH.kind }),
-  chooseTags: (subject) => autoTagMessage(subject, CHAT_ENRICH),
-  chooseRel: (subject) => autoRelMessage(subject, CHAT_ENRICH),
-  choosePlaceRel: (subject) => autoRelMessage(subject, { ...CHAT_ENRICH, placesOnly: true }),
-  chooseDocumentRel: resolveDocumentRel,
+  chooseTags: (subject) => autoTagMessage(subject, { ...CHAT_ENRICH, model: FINAL_CHAT_ENRICH_MODEL }),
+  chooseRel: (subject) => autoRelMessage(subject, { ...CHAT_ENRICH, model: FINAL_CHAT_ENRICH_MODEL }),
+  choosePlaceRel: (subject) =>
+    autoRelMessage(subject, { ...CHAT_ENRICH, placesOnly: true, model: FINAL_CHAT_ENRICH_MODEL }),
+  chooseDocumentRel: (input) => resolveDocumentRel({ ...input, model: input.model ?? FINAL_CHAT_ENRICH_MODEL }),
   distillMemories: (transcript, memories) => distillMemories({ transcript, memories, kind: CHAT_ENRICH.kind }),
   // Discovery + distill live in the lib (shared with meeting:new): subjects
   // resolve through the service's people index, so people/ vs people-old/
@@ -168,7 +174,7 @@ export const corpusEnricher: SaveEnricher = {
 }
 
 /** The time refs of the documents a session created, in rel's extensionless form. */
-function createdRefs(paths: readonly string[] | undefined, baseDir: string): string[] | undefined {
+export function createdRefs(paths: readonly string[] | undefined, baseDir: string): string[] | undefined {
   const refs = (paths ?? [])
     .map((p) => documentTimeRef(p, baseDir))
     .filter((ref): ref is string => Boolean(ref))
@@ -177,7 +183,7 @@ function createdRefs(paths: readonly string[] | undefined, baseDir: string): str
 }
 
 /** Explicit reads link the original record, including records outside the time tree. */
-function readRefs(paths: readonly string[] | undefined, baseDir: string, self: string): string[] {
+export function readRefs(paths: readonly string[] | undefined, baseDir: string, self: string): string[] {
   return (paths ?? []).flatMap((file) => {
     const absolute = path.resolve(baseDir, file)
     const relative = path.relative(baseDir, absolute)
@@ -194,6 +200,153 @@ function readRefs(paths: readonly string[] | undefined, baseDir: string, self: s
   })
 }
 
+function firstYamlName(raw: unknown): string | undefined {
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (Array.isArray(raw)) {
+    const first = raw.find((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    return first?.trim()
+  }
+  return undefined
+}
+
+const NESTED_PERSON_PATH_RE = /^(?:people|people-old)\/\d{4}\/[^/]+\/([^/]+)\.md$/i
+const PROJECT_OVERVIEW_RE =
+  /^projects\/(?:open|closed|completed|archived|paused|backlog)(?:\/\d{4})?\/([^/]+)\/_project\/overview\.md$/i
+
+/**
+ * Canonicalize explicit notebook reads into Sky's standard `rel` spellings:
+ * - dated records -> `YYYY-MM-DD/...`
+ * - people / orgs profiles -> canonical `name:` from YAML (e.g. `Jane Doe`, `Northwind Labs`)
+ * - project overviews -> `projects/<Name>`
+ * Falls back cleanly to the extensionless relative path when a file is absent on disk.
+ */
+export async function canonicalReadRefs(
+  paths: readonly string[] | undefined,
+  baseDir: string,
+  self: string,
+): Promise<string[]> {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const file of paths ?? []) {
+    const absolute = path.resolve(baseDir, file)
+    const relative = path.relative(baseDir, absolute).replaceAll('\\', '/')
+    if (
+      absolute === self ||
+      !relative ||
+      relative === '..' ||
+      relative.startsWith('../') ||
+      path.isAbsolute(relative) ||
+      !/\.md$/i.test(relative)
+    )
+      continue
+
+    let ref: string | undefined
+    const timeRef = documentTimeRef(relative, baseDir)
+    if (timeRef) {
+      ref = timeRef.replace(/\.md$/i, '')
+    } else if (/^(?:people|people-old|orgs)\//i.test(relative)) {
+      const content = await readTextFile(absolute).catch(() => null)
+      if (content !== null) {
+        const name = firstYamlName(Document.fromMarkdown(content).yaml['name'])
+        if (name) ref = name
+      }
+      if (!ref) {
+        const nested = NESTED_PERSON_PATH_RE.exec(relative)
+        ref = nested ? nested[1]!.replace(/[-_]+/g, ' ').trim() : relative.replace(/\.md$/i, '')
+      }
+    } else {
+      const projectMatch = PROJECT_OVERVIEW_RE.exec(relative)
+      if (projectMatch) {
+        const content = await readTextFile(absolute).catch(() => null)
+        const name = content !== null ? firstYamlName(Document.fromMarkdown(content).yaml['name']) : undefined
+        ref = `projects/${name ?? projectMatch[1]!}`
+      } else {
+        ref = relative.replace(/\.md$/i, '')
+      }
+    }
+
+    const key = ref.toLowerCase()
+    if (!ref || seen.has(key)) continue
+    seen.add(key)
+    out.push(ref)
+  }
+  return out
+}
+
+/**
+ * Collapse multiple daily message files belonging to the same multi-day Slack or email
+ * thread (`joinsDays(medium)` + shared `follow`/`threadId`/`chat` key) down to the newest
+ * day's file, which opens the entire joined conversation page. Protected refs (e.g. manually
+ * added or previously saved links) are never dropped.
+ */
+export async function collapseMessageThreadRefs(
+  refs: readonly string[],
+  baseDir: string,
+  protectedKeys: ReadonlySet<string> = new Set(),
+): Promise<string[]> {
+  type MsgMeta = { index: number; ref: string; keys: string[]; protected: boolean }
+  const messages: MsgMeta[] = []
+  await Promise.all(
+    refs.map(async (ref, index) => {
+      if (!ref.includes('/actions/messages/')) return
+      const candidate = resolveTimeRef(`${ref}.md`) ?? (ref.endsWith('.md') ? ref : `${ref}.md`)
+      if (!isMessagePath(candidate)) return
+      const abs = path.resolve(baseDir, candidate)
+      const content = await readTextFile(abs).catch(() => null)
+      if (content === null) return
+      const doc = Document.fromMarkdown(content)
+      if (!joinsDays(doc.yaml['medium'])) return
+      const keys = conversationKeys(doc.yaml)
+      if (keys.length === 0) return
+      messages.push({
+        index,
+        ref,
+        keys,
+        protected: protectedKeys.has(ref.trim().toLowerCase()),
+      })
+    }),
+  )
+  if (messages.length < 2) return [...refs]
+
+  // Union-find across shared conversation keys.
+  const parent = messages.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)))
+  const byKey = new Map<string, number>()
+  messages.forEach((msg, i) => {
+    for (const key of msg.keys) {
+      const prev = byKey.get(key)
+      if (prev === undefined) byKey.set(key, i)
+      else parent[find(i)] = find(prev)
+    }
+  })
+
+  const groups = new Map<number, MsgMeta[]>()
+  messages.forEach((msg, i) => {
+    const root = find(i)
+    const group = groups.get(root)
+    if (group) group.push(msg)
+    else groups.set(root, [msg])
+  })
+
+  const drop = new Set<number>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const hasProtected = group.some((m) => m.protected)
+    if (hasProtected) {
+      for (const m of group) if (!m.protected) drop.add(m.index)
+    } else {
+      // Keep the newest day's ref (lexical `YYYY-MM-DD/...` puts newest last).
+      let newest = group[0]!
+      for (const m of group) {
+        if (m.ref.localeCompare(newest.ref) > 0) newest = m
+      }
+      for (const m of group) if (m.index !== newest.index) drop.add(m.index)
+    }
+  }
+  if (drop.size === 0) return [...refs]
+  return refs.filter((_, index) => !drop.has(index))
+}
+
 /**
  * The people on the records a session read: the who/from/to of every
  * document its context shipped to the model, as the documents spell them.
@@ -204,7 +357,7 @@ function readRefs(paths: readonly string[] | undefined, baseDir: string, self: s
  * the chat's own, so only full names count. An unreadable record adds no
  * one.
  */
-async function readParties(contextLog: ContextTurnLog[], baseDir: string): Promise<string[]> {
+export async function readParties(contextLog: ContextTurnLog[], baseDir: string): Promise<string[]> {
   const read = new Set<string>()
   for (const entry of contextLog) {
     for (const record of [...(entry.universe ?? []), ...(entry.diff ?? []), ...(entry.added ?? [])]) {
@@ -335,6 +488,8 @@ export interface SaveChatInput {
    * record is about that record, whatever it read: they join rel as facts on every save.
    */
   aboutRefs?: readonly string[]
+  /** Live progressive tags/rel plus manual edits to reconcile at Save & close. */
+  enrichment?: ChatEnrichmentState
   /** Choose tags from the archived-chat corpus when the chat has none */
   autoTag?: boolean
   /** Suggest entities when rel is empty, and add explicitly referenced notebook records on every save */
@@ -429,12 +584,17 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
 
   // Existing tags and entity relationships win. Referenced notebook records
   // are additive on every save, including when an earlier session had rel.
+  // When live progressive enrichment ran during this session, the reasoning
+  // final pass reconciles untouched live picks while preserving saved items
+  // and every manual addition or removal.
+  const enrichment = input.enrichment
   const priorTags = resume && resume.tags.length > 0 ? resume.tags : undefined
   const priorRel = resume && resume.rel.length > 0 ? resume.rel : undefined
-  const wantTags = !priorTags && input.autoTag === true
-  const wantRel = !priorRel && input.autoRel === true
   const addedTurns = turns.length > (resume?.own.conversation.length ?? 0)
-  const wantPlaces = Boolean(priorRel && input.autoRel === true && enricher.choosePlaceRel && addedTurns)
+  const reconcileLive = Boolean(enrichment && enrichment.enrichedTurn > 0 && (!resume || addedTurns))
+  const wantTags = input.autoTag === true && (!priorTags || reconcileLive)
+  const wantRel = input.autoRel === true && (!priorRel || reconcileLive)
+  const wantPlaces = Boolean(!wantRel && priorRel && input.autoRel === true && enricher.choosePlaceRel && addedTurns)
   const wantDocumentRel = input.autoRel === true && Boolean(enricher.chooseDocumentRel)
   const summaryDue = addedTurns || (resume !== null && needsSummary(resume))
   const wantSummary = input.writeSummary === true && Boolean(enricher.writeSummary) && summaryDue
@@ -560,6 +720,48 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     }
   }
 
+  const resolvedReads = await canonicalReadRefs(input.readPaths, baseDir, savePath)
+  const factualRel =
+    mergeDocumentRel(
+      artifactRelEntries(input.externalFiles ?? new Map(), enrichment ? enrichment.savedRel : priorRel),
+      [...(createdRefs(input.createdPaths, baseDir) ?? []), ...resolvedReads, ...(input.aboutRefs ?? [])],
+      baseDir,
+      relDay,
+    ) ?? []
+
+  let finalRel: string[] | undefined
+  let finalTags: string[] | undefined
+  if (enrichment) {
+    const finalAutoRel =
+      autoRel !== undefined || documentRel !== undefined
+        ? (mergeDocumentRel(autoRel, documentRel, baseDir, relDay) ?? [])
+        : undefined
+    const reconciled = reconcileFinalEnrichment(enrichment, {
+      tags: autoTags?.split('; '),
+      rel: finalAutoRel,
+      factualRel,
+    })
+    const protectedKeys = new Set([...enrichment.manualRel, ...enrichment.savedRel].map((r) => r.trim().toLowerCase()))
+    const collapsed = await collapseMessageThreadRefs(reconciled.rel, baseDir, protectedKeys)
+    finalRel = collapsed.length > 0 ? collapsed : undefined
+    finalTags = reconciled.tags.length > 0 ? reconciled.tags : undefined
+  } else {
+    const mergedRel = mergeDocumentRel(
+      mergeDocumentRel(
+        mergeRel(mergeRel(priorRel, autoRel), artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
+        documentRel,
+        baseDir,
+        relDay,
+      ),
+      [...(createdRefs(input.createdPaths, baseDir) ?? []), ...resolvedReads, ...(input.aboutRefs ?? [])],
+      baseDir,
+      relDay,
+    )
+    const protectedKeys = new Set((priorRel ?? []).map((r) => r.trim().toLowerCase()))
+    finalRel = mergedRel ? await collapseMessageThreadRefs(mergedRel, baseDir, protectedKeys) : undefined
+    finalTags = priorTags ?? autoTags?.split('; ')
+  }
+
   const doc = ChatDocument.create({
     summary,
     messages: turns,
@@ -568,25 +770,8 @@ export async function saveChat(input: SaveChatInput): Promise<SaveChatReport> {
     // Artifact links ride alongside whichever rel won (hand-written,
     // resumed, or auto) — a session that touched a Google file always
     // records it, deduped against entries already carrying the URL.
-    rel: relWithReasons(
-      mergeDocumentRel(
-        mergeDocumentRel(
-          mergeRel(mergeRel(priorRel, autoRel), artifactRelEntries(input.externalFiles ?? new Map(), priorRel)),
-          documentRel,
-          baseDir,
-          relDay,
-        ),
-        [
-          ...(createdRefs(input.createdPaths, baseDir) ?? []),
-          ...readRefs(input.readPaths, baseDir, savePath),
-          ...(input.aboutRefs ?? []),
-        ],
-        baseDir,
-        relDay,
-      ),
-      resume?.relationships,
-    ),
-    tags: priorTags ?? autoTags?.split('; '),
+    rel: relWithReasons(finalRel, resume?.relationships),
+    tags: finalTags,
     // Files read into the session join whatever the resumed file already
     // listed — a document is recorded once however many sessions read it.
     attachments: mergeAttachments(resume?.attachments, input.attachments),

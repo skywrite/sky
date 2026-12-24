@@ -40,9 +40,16 @@ import type {
 } from '#shared/models/Chat/ChatSession/mod.ts'
 import { chatActivityDays, type ChatDayCount } from '#shared/models/Chat/ChatStore/dayActivity.ts'
 import { listDayChats, type ResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
+import { collapseMessageThreadRefs } from '#shared/models/Chat/ChatStore/save.ts'
 import { branchDir } from '#shared/models/Chat/document/lineage.ts'
 import type { ChatParent } from '#shared/models/Chat/document/mod.ts'
 import type { ResumeState } from '#shared/models/Chat/document/resume.ts'
+import {
+  applyManualRel,
+  applyManualTags,
+  type ChatEnrichmentState,
+  createEnrichmentState,
+} from '#shared/models/Chat/enrichment.ts'
 import { adjustmentInModelTokens } from '#shared/models/Chat/modelTokens.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -74,6 +81,7 @@ import { branchPoints } from './branchPoint.ts'
 import { recoverCalendarApprovals, restoreAnsweredApprovals, type ReviseCalendarApproval } from './calendarApproval.ts'
 import { callSubject } from './callSubject.ts'
 import { registerWritingDraftRoutes } from './drafts.ts'
+import { type ChatFileItem, chatFilesOf, type ChatMetadataView, type LiveChatEnricher } from './enrichment.ts'
 import { createChatFileRoutes, readChatFiles, readUploadMarkups, wordsWithFiles } from './files.ts'
 import type { InterruptedTurn } from './interrupted.ts'
 import { registerLegalReviewRoutes } from './legalReview.ts'
@@ -367,6 +375,8 @@ export interface ChatRoutesOptions {
   chatLogDir?: string
   /** me/about.md — the day view tells the owner's threads from archival ones by it */
   aboutMePath?: string
+  /** Background progressive tag/rel enricher run after each turn on non-temporary chats. */
+  liveEnrich?: LiveChatEnricher
 }
 
 /**
@@ -415,6 +425,7 @@ type WireEvent =
   | { type: 'tool-finished'; tool: string; at: number; status: 'success' | 'fail' | 'error'; finished: number }
   | { type: 'tool-summary'; tool: string; at: number; text: string }
   | { type: 'title'; title: string }
+  | { type: 'metadata-updated'; metadata: ChatMetadataView }
 
 export interface Thread {
   session: ChatSession
@@ -423,6 +434,10 @@ export interface Thread {
   title: string | null
   /** Prevent overlapping title requests while the reply or another message finishes. */
   naming: boolean
+  /** True while background progressive tag/rel enrichment is running for this thread. */
+  enriching: boolean
+  /** Monotonic generation counter so newer turns or cancel actions supersede stale enrichment runs. */
+  enrichGen: number
   /** The chat this thread branched from, with the live thread it left when there is one */
   parent: ThreadParent | null
   started: boolean
@@ -752,6 +767,8 @@ export function createChatRoutes(
   const activeTurns = new Map<string, AbortController>()
   // Tuning chosen before a thread's first message — applied when it is built.
   const pending = new Map<string, ThreadPrefs>()
+  // Tags/links added in the Details rail before a thread's first message.
+  const pendingEnrichment = new Map<string, ChatEnrichmentState>()
   const app = new Hono()
   registerSelectionStarts(app, options.selectionStarts)
   if (options.attachmentsRoot) app.route('/files', createChatFileRoutes(options.attachmentsRoot))
@@ -893,6 +910,8 @@ export function createChatRoutes(
             // A continued chat goes by its saved title from the start.
             title: restore?.title ?? (restore?.resume?.summary || null),
             naming: false,
+            enriching: false,
+            enrichGen: 0,
             parent: restore?.parent
               ? {
                   ...restore.parent,
@@ -976,6 +995,12 @@ export function createChatRoutes(
             deliveredInstructions: plan.delivered,
           })
           pending.delete(id)
+          const staged = pendingEnrichment.get(id)
+          if (staged && !restore) {
+            if (staged.manualTags.length || staged.removedTags.length) session.setManualTags(staged.tags)
+            if (staged.manualRel.length || staged.removedRel.length) session.setManualRel(staged.rel)
+          }
+          pendingEnrichment.delete(id)
           return thread
         })
         .finally(() => opening.delete(id))
@@ -1018,6 +1043,122 @@ export function createChatRoutes(
       })
   }
 
+  const metadataOf = (id: string, thread?: Thread): ChatMetadataView => {
+    if (!thread) {
+      const staged = pendingEnrichment.get(id) ?? createEnrichmentState()
+      return {
+        tags: [...staged.tags],
+        rel: [...staged.rel],
+        files: [],
+        saved: null,
+        saves: pending.get(id)?.saves ?? true,
+        enriching: false,
+        enrichedTurn: 0,
+        turns: 0,
+      }
+    }
+    const saved = savedOf(thread, baseDir)
+    const enrichment = thread.session.enrichmentState
+    const ownTurns = thread.session.turns.slice(thread.session.inherited)
+    const files: ChatFileItem[] = chatFilesOf({
+      turns: thread.session.turns,
+      attachments: thread.session.sessionAttachments,
+      createdPaths: thread.session.createdDocumentPaths,
+      externalFiles: thread.session.externalArtifactLinks,
+      baseDir,
+      day: thread.session.startTime.plainDate.ymd,
+      savedPath: saved,
+    })
+    return {
+      tags: [...enrichment.tags],
+      rel: [...enrichment.rel],
+      files,
+      saved,
+      saves: thread.saves,
+      enriching: thread.enriching,
+      enrichedTurn: enrichment.enrichedTurn,
+      turns: Math.floor(ownTurns.length / 2),
+    }
+  }
+
+  /**
+   * Sync deterministic factual links immediately and kick off background progressive
+   * tag/rel enrichment using the lighter `chat-enrichment` task. Never blocks replies;
+   * newer turns supersede earlier runs.
+   */
+  const enrich = (id: string, thread: Thread) => {
+    if (thread.session.parent?.kind === 'thread') return
+    const ownTurns = thread.session.turns.slice(thread.session.inherited)
+    const exchanges = Math.floor(ownTurns.length / 2)
+    if (exchanges === 0) return
+
+    const gen = ++thread.enrichGen
+    const shouldRunModel = Boolean(thread.saves && options.liveEnrich)
+    const turnsSnapshot = [...ownTurns]
+    const contextLogSnapshot = [...thread.session.contextLog]
+    thread.enriching = shouldRunModel
+    thread.updatedAt = ++tick
+    // Hold graceful service reloads until enrichment finishes snapshotting; never blocks chat turns.
+    const releaseEnrich = hold('chat enrichment')
+
+    void (async () => {
+      try {
+        const factualRel = await thread.session.factualRel()
+        if (threads.get(id) !== thread || thread.enrichGen !== gen) return
+        if (factualRel.length > 0) {
+          thread.session.applyLiveEnrichment({ factualRel })
+          thread.updatedAt = ++tick
+          thread.sink?.({ type: 'metadata-updated', metadata: metadataOf(id, thread) })
+          if (thread.state !== 'saving') await snapshotThread(thread)
+        }
+        if (!shouldRunModel || !options.liveEnrich || !thread.saves) return
+        const result = await runWithUsageSource('ai:chat', () =>
+          options.liveEnrich!({
+            turns: turnsSnapshot,
+            summary: titleOf(thread) ?? '',
+            contextLog: contextLogSnapshot,
+            baseDir,
+            today: thread.session.startTime.plainDate.ymd,
+            existingRel: [...thread.session.enrichmentState.rel],
+            excludePath: thread.session.resume?.filePath,
+          }),
+        )
+        if (threads.get(id) !== thread || thread.enrichGen !== gen || !thread.saves) return
+        const latestFactual = await thread.session.factualRel()
+        if (threads.get(id) !== thread || thread.enrichGen !== gen || !thread.saves) return
+        thread.session.applyLiveEnrichment({
+          tags: result.tags,
+          rel: result.rel,
+          factualRel: latestFactual,
+          turn: exchanges,
+        })
+        const protectedKeys = new Set(
+          [...thread.session.enrichmentState.manualRel, ...thread.session.enrichmentState.savedRel].map((r) =>
+            r.trim().toLowerCase(),
+          ),
+        )
+        const collapsed = await collapseMessageThreadRefs(thread.session.enrichmentState.rel, baseDir, protectedKeys)
+        if (threads.get(id) !== thread || thread.enrichGen !== gen || !thread.saves) return
+        if (collapsed.length !== thread.session.enrichmentState.rel.length) {
+          thread.session.setCollapsedRel(collapsed)
+        }
+        thread.enriching = false
+        thread.updatedAt = ++tick
+        thread.sink?.({ type: 'metadata-updated', metadata: metadataOf(id, thread) })
+        if (thread.state !== 'saving') await snapshotThread(thread)
+      } catch {
+        // Progressive enrichment is best-effort; never interrupt a conversation.
+      } finally {
+        if (threads.get(id) === thread && thread.enrichGen === gen && thread.enriching) {
+          thread.enriching = false
+          thread.updatedAt = ++tick
+          thread.sink?.({ type: 'metadata-updated', metadata: metadataOf(id, thread) })
+        }
+        releaseEnrich()
+      }
+    })()
+  }
+
   // The threads the last run left behind come back first, in start order,
   // so the newest ends up newest in the list. A snapshot that will not
   // build is skipped, never fatal — the rest of the day must still open.
@@ -1038,6 +1179,10 @@ export function createChatRoutes(
         const thread = await open(ref.id, ref)
         if (ref.title && parents.has(ref.id)) thread.session.pinTitle(ref.title)
         name(ref.id, thread)
+        const ownExchanges = Math.floor(thread.session.turns.slice(thread.session.inherited).length / 2)
+        if (thread.saves && options.liveEnrich && ownExchanges > thread.session.enrichmentState.enrichedTurn) {
+          enrich(ref.id, thread)
+        }
       } catch {
         // Left where it is for a later run to try again.
       }
@@ -1532,7 +1677,10 @@ export function createChatRoutes(
               heldTokens: thread.session.heldTokens,
               branchPoint: turn.error ? undefined : branchPoints(thread.session.turns).at(-1),
             }
-            if (!turn.error) name(id, thread)
+            if (!turn.error) {
+              name(id, thread)
+              enrich(id, thread)
+            }
             // Release turn ownership before emitting the final `turn` frame so an immediate
             // follow-up (branch, unwind, next message) never races `thread.busy` while SSE flushes.
             releaseTurn()
@@ -1634,6 +1782,7 @@ export function createChatRoutes(
       thread.state = 'done'
       thread.updatedAt = ++tick
       name(id, thread)
+      enrich(id, thread)
       return c.json({ appended: conversation.length })
     } finally {
       if (thread && reserved) thread.busy = false
@@ -1682,6 +1831,49 @@ export function createChatRoutes(
     return c.text('This source chat is no longer available. It may have been temporary or deleted.', 404)
   })
 
+  app.get('/:id/metadata', async (c) => {
+    await restored
+    const id = c.req.param('id')
+    return c.json(metadataOf(id, threads.get(id)))
+  })
+
+  app.patch('/:id/metadata', async (c) => {
+    await restored
+    const id = c.req.param('id')
+    const body = (await c.req.json().catch(() => null)) as { tags?: unknown; rel?: unknown } | null
+    const tags =
+      body?.tags === undefined
+        ? undefined
+        : Array.isArray(body.tags) && body.tags.every((item) => typeof item === 'string')
+          ? (body.tags as string[])
+          : null
+    const rel =
+      body?.rel === undefined
+        ? undefined
+        : Array.isArray(body.rel) && body.rel.every((item) => typeof item === 'string')
+          ? (body.rel as string[])
+          : null
+    if (tags === null || rel === null) return c.json({ message: 'tags and rel must be string arrays' }, 400)
+    if (tags === undefined && rel === undefined) return c.json({ message: 'tags or rel is required' }, 400)
+
+    const thread = threads.get(id)
+    if (!thread) {
+      let staged = pendingEnrichment.get(id) ?? createEnrichmentState()
+      if (tags !== undefined) staged = applyManualTags(staged, tags)
+      if (rel !== undefined) staged = applyManualRel(staged, rel)
+      pendingEnrichment.set(id, staged)
+      return c.json(metadataOf(id))
+    }
+    if (thread.state === 'saving') return c.json({ message: 'This chat is currently saving.' }, 409)
+    if (tags !== undefined) thread.session.setManualTags(tags)
+    if (rel !== undefined) thread.session.setManualRel(rel)
+    thread.updatedAt = ++tick
+    await snapshotThread(thread)
+    const meta = metadataOf(id, thread)
+    thread.sink?.({ type: 'metadata-updated', metadata: meta })
+    return c.json(meta)
+  })
+
   app.get('/:id', async (c) => {
     await restored
     const id = c.req.param('id')
@@ -1728,6 +1920,7 @@ export function createChatRoutes(
       ],
       usage: [...thread.usage].map(([at, usage]) => ({ at, ...usage })),
       timings: [...thread.timings].map(([at, text]) => ({ at, text })),
+      metadata: metadataOf(id, thread),
       adjustments: thread.session.contextLog.flatMap((entry) =>
         entry.adjustment
           ? [
@@ -2045,7 +2238,14 @@ export function createChatRoutes(
       if (thread?.busy) return c.json({ message: 'a turn is still running on this thread' }, 409)
       if (typeof saves === 'boolean') {
         if (thread) {
+          const changed = thread.saves !== saves
           thread.saves = saves
+          if (!saves) {
+            thread.enrichGen++
+            thread.enriching = false
+          } else if (changed && thread.session.turns.length > thread.session.inherited) {
+            enrich(id, thread)
+          }
           await snapshotThread(thread)
           thread.updatedAt = ++tick
         } else if (held) held.saves = saves
@@ -2077,7 +2277,14 @@ export function createChatRoutes(
         thread.effort = nextEffort
       }
       if (typeof saves === 'boolean') {
+        const changed = thread.saves !== saves
         thread.saves = saves
+        if (!saves) {
+          thread.enrichGen++
+          thread.enriching = false
+        } else if (changed && thread.session.turns.length > thread.session.inherited) {
+          enrich(id, thread)
+        }
       }
       await snapshotThread(thread)
       thread.updatedAt = ++tick
@@ -2190,6 +2397,8 @@ export function createChatRoutes(
           })
     const priorStates = new Map(participants.map((participant) => [participant, participant.state]))
     for (const participant of participants) {
+      participant.enrichGen++
+      participant.enriching = false
       participant.busy = true
       participant.state = 'saving'
     }
