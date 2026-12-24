@@ -59,6 +59,12 @@ export function migrationLines(migration: Exclude<FinishedUpdate['migration'], '
   const more = lines.length - CHANGES_SHOWN
   return {
     lines: lines.slice(0, CHANGES_SHOWN),
-    rest: [...(more > 0 ? [`${more} more`] : []), ...(migration.notes ? [plural(migration.notes, 'note')] : [])],
+    rest: [
+      ...(more > 0 ? [`${more} more`] : []),
+      ...(migration.notes ? [plural(migration.notes, 'note')] : []),
+      ...(migration.inspector === 'pi'
+        ? [migration.notes || lines.length ? 'Pi inspected the code' : 'Pi inspected the code. No changes needed.']
+        : []),
+    ],
   }
 }

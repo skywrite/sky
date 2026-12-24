@@ -30,6 +30,7 @@ const finished: FinishedUpdate[] = [
     news: ['Document quotes in project decisions', 'Goals and progress on each project', 'Shared PDF and Word files'],
     migration: {
       notes: 11,
+      inspector: 'pi',
       changes: [
         { kind: 'move', from: 'streaks', to: 'habits' },
         { kind: 'key', from: 'Done', to: 'Outcome' },
@@ -37,7 +38,7 @@ const finished: FinishedUpdate[] = [
     },
   }),
   update('2030-01-16T11:38:00Z', { files: 84, news: ['Repair of failed updates, off by default'] }),
-  update('2030-01-15T23:40:00Z', { to: build('a'), files: 0 }),
+  update('2030-01-15T23:40:00Z', { to: build('a'), files: 0, migration: { notes: 0, changes: [], inspector: 'pi' } }),
   update('2030-01-15T23:13:00Z', { news: ['Decision list that stays current'], migration: 'off' }),
   update('2030-01-12T14:51:00Z', {
     files: 181,
@@ -124,11 +125,11 @@ test(
                 'Goals and progress on each project',
                 'Shared PDF and Word files',
               ],
-              ['“streaks” moved to “habits”', '“Done” is now “Outcome”', '11 notes'],
+              ['“streaks” moved to “habits”', '“Done” is now “Outcome”', '11 notes', 'Pi inspected the code'],
               ['119 files'],
             ],
             [['11:38'], ['Repair of failed updates, off by default'], ['Nothing to change'], ['84 files']],
-            [['Yesterday'], ['23:40'], ['Notebook check'], ['Nothing to change'], ['']],
+            [['Yesterday'], ['23:40'], ['Notebook check'], ['Pi inspected the code. No changes needed.'], ['']],
             [['23:13'], ['Decision list that stays current'], ['Notebook changes are off'], ['1 file']],
             [
               ['Saturday'],

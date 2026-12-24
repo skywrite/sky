@@ -159,7 +159,7 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
         {enabled && (
           <Row
             label="Allow notebook changes"
-            sub="Leave off to update only the app. Turn on to let your reasoning model review code and structural counts. Sky tests changes on a copy and backs up affected files."
+            sub="Leave off to update only the app. Sky reviews code and structural counts with your selected models. Managed agents use Pi to inspect the code. Sky tests changes on a copy and backs up affected files."
           >
             <OnOff
               label="Allow notebook changes"

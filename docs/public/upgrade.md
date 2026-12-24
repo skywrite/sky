@@ -18,7 +18,8 @@ Update history records significant results, including completed installations.
 ## Turn on automatic updates
 
 New [managed agents](../../src/lib/agents/docs/README.md) start in autonomous mode with notebook changes on.
-Their reasoning model reviews each update. Turn off **Allow notebook changes** to update only the app without it.
+Pi investigates source changes and Sky decides whether the agent's notebook needs a migration.
+Turn off **Allow notebook changes** to update only the app and skip both steps.
 Creating or starting an agent leaves the host's settings alone.
 Other installations start with automatic updates off.
 In **About Sky**, turn on **Update overnight** on a personal Mac or **Update between assignments** on a headless host.
@@ -85,10 +86,19 @@ It checks old and new readers and writers against the structure of the actual no
 A folder renamed twice can move directly to its final name.
 The code is authoritative, so a missing migration note cannot exclude a commit.
 
-Sky sends commit messages, committed changes and selected source files to the reasoning model configured in Settings.
-For test files ending in `_test.ts` and generated GitHub test timings it sends just the paths and change status.
-It includes structural counts for identifiers found in the inspected readers and writers.
-Check that provider and any usage costs before enabling migrations.
+In a managed agent VM, Pi reads commit messages and committed changes.
+It can follow imports and compare selected readers and writers in the two Git versions.
+During this review Pi has no shell, file editing tools or access to the notebook.
+Sky checks the findings against the source and structural counts from the agent's notebook.
+Other installations use Sky directly for both steps.
+After a managed agent updates, **Settings → Updates** shows which migrations used Pi, even when no files needed changes.
+
+In **Settings → AI → Models → By Task**, **Agent coding** selects Pi's model and **Migration review** selects Sky's.
+Both follow **Reasoning** by default.
+Check the selected providers and any usage costs before enabling migrations.
+
+For test files ending in `_test.ts` and generated GitHub test timings, Sky sends just the paths and change status.
+Sky counts only identifiers found in the inspected readers and writers.
 The review omits notebook bodies, field values, personal filenames and local configuration.
 An incomplete review or unavailable model leaves the checkpoint unchanged.
 When a connection is missing, add it on the affected installation and the scheduler will check again automatically.

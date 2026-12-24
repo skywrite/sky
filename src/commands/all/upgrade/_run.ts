@@ -7,6 +7,7 @@ export function planOutput(value: UpgradePlan | null, applied: boolean) {
   const lines = [
     `${range.lastMigratedHead ?? range.reviewFrom ?? 'Unverified notebook'} → ${range.target} (${commits} commits)`,
     `Plan  ${id}`,
+    ...(value.inspector === 'pi' ? ['Pi inspected the source. Sky reviewed the notebook changes.'] : []),
     assessment.summary,
     ...assessment.dependencies,
     ...assessment.compatibility,
