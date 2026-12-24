@@ -457,6 +457,9 @@
 .builder-person {
   gap: 20px;
 }
+.builder-person .sky-agent-photo {
+  cursor: pointer;
+}
 .builder-person > div {
   flex: 1;
   min-width: 0;

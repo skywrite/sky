@@ -99,18 +99,10 @@ export function createAgentRoutes(
     onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
   })
   const sessions = builderSessions(sessionDir)
-  app.use(
-    '/builder/*',
-    ownerOnly,
-    async (c, next) => {
-      c.header('Cache-Control', 'private, no-store')
-      await next()
-    },
-    bodyLimit({
-      maxSize: 1024 * 1024,
-      onError: (c) => c.json({ message: 'This setup is too large to save. Shorten the brief and try again.' }, 413),
-    }),
-  )
+  app.use('/builder/*', ownerOnly, async (c, next) => {
+    c.header('Cache-Control', 'private, no-store')
+    await next()
+  })
   app.route('/builder/sessions', sessions.routes)
   const chatLimit = bodyLimit({
     maxSize: 448 * 1024,
@@ -391,10 +383,10 @@ export function createAgentRoutes(
         },
         409,
       )
-    const create = async () => {
+    const create = async (photo?: Buffer) => {
       const release = hold('agent creation')
       try {
-        const { key, waitForSetup } = await host.create(brief, setup)
+        const { key, waitForSetup } = await host.create(brief, setup, photo)
         // Return 202 immediately, but keep the progress endpoint available even
         // when the user leaves the page or the final transcript write fails.
         void waitForSetup().then(release, release)

@@ -12,13 +12,19 @@ import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { browserMode, copyPortrait, finishBackground, taskStatus } from './background.ts'
 import type { BrokerManager } from './broker/manager.ts'
 import type { Heartbeat } from './heartbeat.ts'
-import { isChatPng } from './image.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
 import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
 import type { MaintenanceReport } from './maintenance/report.ts'
 import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
-import { maxPortraitBytes, replacePortrait, portraitVersion, readPortrait } from './portrait.ts'
+import {
+  maxPortraitBytes,
+  portraitPath,
+  replacePortrait,
+  portraitVersion,
+  readPortrait,
+  validPortrait,
+} from './portrait.ts'
 import { repositories, type RepositoryAction } from './repositories.ts'
 import { planSchema } from './resources.ts'
 import { clearRestarts, nextStep, readRestarts, rebootRequest, saveRestarts, wentDown } from './restarts.ts'
@@ -529,7 +535,7 @@ export function createAgentsHost(
             next.role = input.role
             if (input.photo !== undefined) {
               const bytes = input.photo === null ? null : Buffer.from(input.photo, 'base64')
-              if (bytes && (bytes.length > maxPortraitBytes || !isChatPng(bytes)))
+              if (bytes && !validPortrait(bytes))
                 throw new AgentError('Choose a PNG photo up to 8 MB and 10 megapixels. The current photo is unchanged.')
               await replacePortrait(roots.DIR_SKY_LOCAL, bytes, trash)
               next.hidePortrait = !bytes
@@ -601,9 +607,11 @@ export function createAgentsHost(
       const agents = rows.filter((a): a is AgentSummary => a !== null)
       return { agents, problems, available: !!binary, timezone: await timezone(), codingModels: await codingModels() }
     },
-    async create(input: AgentBrief, setup?: AgentSetup) {
+    async create(input: AgentBrief, setup?: AgentSetup, photo?: Buffer) {
       requireOwner()
       const brief = agentBrief.parse(input)
+      if (photo && !validPortrait(photo))
+        throw new AgentError('Couldn’t read the profile photo. Upload it again or remove it before creating the agent.')
       if (setup?.codingModel && !(await codingModels()).some((model) => model.value === setup.codingModel))
         throw new AgentError('Choose an available coding model before creating this agent.')
       const plan = setup?.plan && planSchema.parse(setup.plan)
@@ -626,7 +634,7 @@ export function createAgentsHost(
               throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
           }
           // A missing image connection must never block creation or trigger retries at startup.
-          const portrait = setup?.portrait && (await portraitAvailable().catch(() => false))
+          const portrait = !photo && setup?.portrait && (await portraitAvailable().catch(() => false))
           const record = {
             ...brief,
             ...(plan && { plan }),
@@ -641,6 +649,7 @@ export function createAgentsHost(
           await mountPaths(roots)
           await mkdir(path.join(roots.DIR_BASE, 'me'), { mode: 0o700 })
           await writeFile(path.join(roots.DIR_BASE, 'me', 'about.md'), profile(brief), { flag: 'wx', mode: 0o600 })
+          if (photo) await writeFile(portraitPath(roots.DIR_SKY_LOCAL), photo, { flag: 'wx', mode: 0o600 })
           if (setup?.models) {
             // Seed the same host-only ledger Profile uses, before the new VM can connect.
             const { ledger } = await import('./inference/manager.ts')

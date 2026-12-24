@@ -22,10 +22,11 @@ import { clearDraft, currentStep, readDraft, sessionUrl, stepUrl, storeDraft } f
 import { withIdentity } from './builder/identity.ts'
 import { InterviewComposer } from './builder/InterviewComposer.tsx'
 import { OutcomeStep } from './builder/OutcomeStep.tsx'
-import { ReviewStep, type Submit } from './builder/ReviewStep.tsx'
+import { ReviewStep, type ReviewPhoto, type Submit } from './builder/ReviewStep.tsx'
 import { SessionTranscript } from './builder/SessionTranscript.tsx'
 import { SetupProgress } from './builder/SetupProgress.tsx'
 import { suggestedPath, type Handoff } from './builder/work.ts'
+import { cropPhoto } from './pictures.ts'
 import { request } from './request.ts'
 import { AGENTS_HREF, newAgentHref } from './routes.ts'
 import './NewAgent.css'
@@ -157,6 +158,39 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
   const step = currentStep(draft, initial.step, props.search)
   const requested = new URLSearchParams(props.search).get('step')
   const { navigate, search, sessionId } = props
+  const [uploading, setUploading] = useState(false)
+  const photo: ReviewPhoto = {
+    src:
+      draft.photoRevision && sessionId
+        ? '/agents/_api' + sessions + '/' + encodeURIComponent(sessionId) + '/photo/' + draft.photoRevision
+        : undefined,
+    uploading,
+    async change(file) {
+      setUploading(true)
+      try {
+        if (!file) {
+          const data = { ...draft, photoRevision: undefined }
+          await persist({ data, step })
+          update(data)
+          return
+        }
+        const canvas = await cropPhoto(file)
+        const body = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+        if (!body) throw new Error('Sky couldn’t prepare this photo. Choose another image.')
+        if (!mounted.current) return
+        const ref = await persist({ data: draft, step })
+        const next = await request<SessionRef>(sessions + '/' + ref.id + '/photo?revision=' + ref.revision, {
+          method: 'POST',
+          body,
+        })
+        if (!mounted.current) return
+        saved.current = next
+        update((current) => ({ ...current, photoRevision: next.revision }))
+      } finally {
+        setUploading(false)
+      }
+    },
+  }
   useEffect(() => {
     // Prepare only public software while the owner writes. Creation retries a failed download.
     if (!missingLegacy && props.report.available) void request('/prepare', { method: 'POST' }).catch(() => {})
@@ -184,6 +218,7 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
       key={step}
       {...props}
       persist={persist}
+      photo={photo}
       currentSession={() => saved.current?.id ?? sessionId}
       initialFailure={initial.step === step ? initial.failure : undefined}
       folded={folded}
@@ -197,6 +232,7 @@ function Interview(props: Props & { session?: BuilderSession; adopt: (ref: Sessi
 
 function Page({
   persist,
+  photo,
   currentSession,
   initialFailure,
   report,
@@ -213,6 +249,7 @@ function Page({
   step,
 }: Props & {
   persist: Persist
+  photo: ReviewPhoto
   currentSession: () => string | null
   initialFailure?: Snapshot['failure']
   folded: boolean
@@ -232,7 +269,7 @@ function Page({
   const controller = useRef<AbortController | null>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review')
-  const locked = busy || pending || saving || dictation.active
+  const locked = busy || pending || saving || photo.uploading || dictation.active
   const query = new URLSearchParams(search)
   const plan = build(draft, report)
   const { outcome, turns } = draft
@@ -502,6 +539,7 @@ function Page({
           <ReviewStep
             draft={draft}
             change={update}
+            photo={photo}
             plan={plan}
             report={report}
             save={submit}

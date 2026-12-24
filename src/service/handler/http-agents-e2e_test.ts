@@ -11,12 +11,14 @@ import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
+import { blank } from '../../web/client/agents/builder/brief.ts'
 import { createReloadGate, RELOAD_EXIT_CODE } from '../reload.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot, PNG_1X1_BASE64 } from './httpWysiwygE2eTestHelpers.ts'
 
 function fixture() {
   const rows: AgentSummary[] = []
+  const photos = new Map<string, Buffer<ArrayBuffer>>()
   const agents: AgentsHost = {
     prepare: async () => {},
     keepRunning: async () => {},
@@ -26,17 +28,20 @@ function fixture() {
       throw new Error('No guest in this fixture')
     },
     async portrait(key) {
+      if (photos.has(key)) return photos.get(key)!
       return rows.some((a) => a.key === key) ? Buffer.from(PNG_1X1_BASE64, 'base64') : null
     },
     async list() {
       return { agents: rows, available: true, timezone: 'UTC' }
     },
-    async create(brief, setup) {
+    async create(brief, setup, photo) {
       const key = agentKey(brief.name)
+      if (photo) photos.set(key, Buffer.from(photo))
       rows.push({
         ...brief,
         key,
         registration: key,
+        ...(photo && { portraitVersion: 1 }),
         ...(setup?.portrait && { portraitRequested: true, portraitPending: true }),
         timezone: 'UTC',
         port: 19001,
@@ -267,6 +272,70 @@ test('agent setups survive a restart, protect revisions from stale tabs and isol
   }
 })
 
+test('setup photos belong to the saved revision and cannot be replaced by a stale tab', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-setup-photos-'))
+  try {
+    const { agents, rows } = fixture()
+    const app = createTestHttpApp([path.join(root, 'time')], { agents, userDataDir: root })
+    const base = 'http://localhost/agents/_api'
+    const sessions = base + '/builder/sessions'
+    const send = (url: string, input: unknown, method = 'POST') =>
+      app.request(url, {
+        method,
+        headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+    const data = { ...blank(), shared: false, outcome: 'Prepare a weekly brief.' }
+    const { id } = await (await send(sessions, { data, step: 'review' })).json()
+    const url = sessions + '/' + id
+    const png = Buffer.from(PNG_1X1_BASE64, 'base64')
+    const upload = (body: Buffer<ArrayBuffer>, revision: number) =>
+      app.request(url + '/photo?revision=' + revision, {
+        method: 'POST',
+        headers: { origin: 'http://localhost', 'content-type': 'image/png' },
+        body,
+      })
+    const bad = await upload(Buffer.from('broken'), 1)
+    const saved = await upload(png, 1)
+    const stale = await upload(png, 1)
+    const forged = await send(url, { data: { ...data, photoRevision: 1 }, revision: 2, step: 'review' }, 'PUT')
+    const preview = await app.request(url + '/photo/2')
+    const draft = await (await app.request(url)).json()
+    assert({
+      given: 'a valid upload between a broken image and two outdated edits',
+      should: 'save just the reference, preserve the image, and keep previews private',
+      actual: [
+        bad.status,
+        saved.status,
+        stale.status,
+        forged.status,
+        draft.revision,
+        draft.data.photoRevision,
+        JSON.stringify(draft).includes(PNG_1X1_BASE64),
+        (await app.request(url + '/photo/1')).status,
+        preview.headers.get('cache-control'),
+        Buffer.from(await preview.arrayBuffer()).equals(png),
+      ],
+      expected: [400, 201, 409, 409, 2, 2, false, 404, 'private, no-store', true],
+    })
+    await writeFile(path.join(root, 'state/ai/agent-builder', id, '2.png'), 'corrupt')
+    const failed = await send(base, { ...pressRelations, session: { id, revision: 2 }, setup: { portrait: true } })
+    assert({
+      given: 'a saved photo that can no longer be read',
+      should: 'keep the setup editable and explain how to proceed before creating any agent',
+      actual: [
+        failed.status,
+        (await failed.json()).message.includes('Upload it again'),
+        rows.length,
+        (await upload(png, 2)).status,
+      ],
+      expected: [409, true, 0, 201],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('agent mode blocks the management API and redirects bookmarked agent pages to the local profile', async () => {
   const { agents, rows } = fixture()
   await agents.create({ ...pressRelations, name: 'Atlas' })
@@ -305,6 +374,8 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/guidance')).status,
       (await app.request(base + '/_api/builder/sessions')).status,
       (await post('/builder/sessions')).status,
+      (await post('/builder/sessions/example/photo')).status,
+      (await app.request(base + '/_api/builder/sessions/example/photo/2')).status,
       (await post('/dictation')).status,
       (await post('/dictation/names')).status,
       (await Promise.all(['profile', 'preview', 'repositories'].map((path) => post('/atlas/' + path)))).every(
@@ -321,6 +392,8 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
     ],
     expected: [
       true,
+      403,
+      403,
       403,
       403,
       403,
@@ -611,6 +684,135 @@ test(
       reply.resolve()
       await status.filter({ hasText: 'Moved to Trash' }).waitFor()
       await main.getByText('Create your first agent').waitFor()
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Review lets the owner upload, replace and remove a photo before creating the agent',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 45000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-builder-photo-'))
+    const { agents, rows } = fixture()
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const addr = server.address()
+      if (!addr || typeof addr === 'string') throw new Error('No test address')
+      const base = 'http://127.0.0.1:' + addr.port
+      const data = { ...blank(), shared: false, outcome: 'Prepare a weekly brief.', edits: { name: 'Atlas' } }
+      const session = await app.request(base + '/agents/_api/builder/sessions', {
+        method: 'POST',
+        headers: { origin: base, 'content-type': 'application/json' },
+        body: JSON.stringify({ data, step: 'review' }),
+      })
+      const { id } = await session.json()
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      page.setDefaultTimeout(8000)
+      await page.addInitScript(() => localStorage.setItem('mantine-color-scheme-value', 'dark'))
+      await page.goto(base + '/agents/new/' + id + '?step=review')
+      const main = page.locator('.sky-agents')
+      const button = (name: string) => main.getByRole('button', { name, exact: true })
+      const photo = main.locator('.builder-person img')
+      const choose = async (label: string, buffer: Buffer) => {
+        const chooser = page.waitForEvent('filechooser')
+        await button(label).click()
+        await (await chooser).setFiles({ name: 'sample.png', mimeType: 'image/png', buffer })
+      }
+      const png = Buffer.from(PNG_1X1_BASE64, 'base64')
+      await choose('Upload photo', png)
+      await photo.evaluate((img) => (img as HTMLImageElement).decode())
+      const first = await photo.getAttribute('src')
+      await choose('Change photo', Buffer.from('broken'))
+      await main.getByRole('alert').filter({ hasText: 'couldn’t read this photo' }).waitFor()
+      assert({
+        given: 'a broken replacement',
+        should: 'keep the original preview and allow the owner to retry',
+        actual: [await photo.getAttribute('src'), await button('Change photo').isEnabled()],
+        expected: [first, true],
+      })
+      await button('Remove photo').click()
+      await main.locator('.builder-appearance').waitFor()
+      await choose('Choose a profile photo for Atlas', png)
+      await button('Remove photo').waitFor()
+      const jpeg = await page.evaluate(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 240
+        canvas.height = 120
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#217a94'
+        ctx.fillRect(60, 0, 120, 120)
+        ctx.fillStyle = '#f9cb86'
+        ctx.fillRect(90, 30, 60, 60)
+        return canvas.toDataURL('image/jpeg').split(',')[1]!
+      })
+      await main.locator('input[type=file]').setInputFiles({
+        name: 'sample.jpg',
+        mimeType: 'image/jpeg',
+        buffer: Buffer.from(jpeg, 'base64'),
+      })
+      await page.waitForFunction(
+        () => document.querySelector<HTMLImageElement>('.builder-person img')?.naturalWidth === 120,
+      )
+      const selected = await photo.getAttribute('src')
+      await maybeScreenshot(page, 'agent-photo-review-mobile.png')
+      await button('Save & exit').click()
+      await main
+        .getByRole('link', { name: /Resume/ })
+        .first()
+        .waitFor()
+      await page.evaluate(() => sessionStorage.clear())
+      await main
+        .getByRole('link', { name: /Resume/ })
+        .first()
+        .click()
+      await photo.evaluate((img) => (img as HTMLImageElement).decode())
+      await button('Back to interview').click()
+      await page.goBack()
+      await button('Create Atlas').waitFor()
+      await page.goForward()
+      await button('Review now').waitFor()
+      await page.goBack()
+      await photo.evaluate((img) => (img as HTMLImageElement).decode())
+      assert({
+        given: 'the saved setup after resuming, Back and Forward',
+        should: 'restore the chosen image and title without the photo prompt or generation notice',
+        actual: [
+          await photo.getAttribute('src'),
+          await page.title(),
+          await main.locator('.builder-appearance').count(),
+          await main.getByText(/Sky creates a profile photo/).count(),
+          await main.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ],
+        expected: [selected, 'sky · Meet Atlas · New agent', 0, 0, true],
+      })
+      await page.setViewportSize({ width: 1380, height: 920 })
+      await maybeScreenshot(page, 'agent-photo-review.png')
+      await button('Create Atlas').click()
+      await button('View and download Atlas’s photo').waitFor()
+      const installed = await agents.portrait('atlas')
+      const preview = await app.request(base + selected)
+      assert({
+        given: 'a landscape photo on the review screen',
+        should: 'create the agent with that exact square PNG without requesting image generation',
+        actual: [
+          installed?.readUInt32BE(16),
+          installed?.readUInt32BE(20),
+          installed?.equals(Buffer.from(await preview.arrayBuffer())),
+          rows[0]?.portraitRequested,
+          await page.title(),
+        ],
+        expected: [120, 120, true, undefined, 'sky · Chat · Atlas · Agents'],
+      })
     } finally {
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))

@@ -1,5 +1,5 @@
 import { Button, Checkbox, Modal, Select, Textarea, TextInput } from '@mantine/core'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { SessionRef } from '#lib/agents/builderSession.ts'
 import { plans } from '#lib/agents/resources.ts'
 import type { AgentSetup, AgentBrief, AgentsReport } from '#lib/agents/types.ts'
@@ -7,6 +7,7 @@ import type { Selection } from '../../../../service/handler/collections/types.ts
 import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { AgentPortrait } from '../AgentPortrait.tsx'
+import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
 import { downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
@@ -19,17 +20,25 @@ export type Submit = (
   session?: SessionRef,
 ) => Promise<void>
 
+export interface ReviewPhoto {
+  src?: string
+  uploading: boolean
+  change: (file: File | null) => Promise<void>
+}
+
 export function ReviewStep({
   draft,
   change,
+  photo,
   plan,
   report,
   save,
-  busy,
+  busy: saving,
   error,
 }: {
   draft: Draft
   change: (d: Draft) => void
+  photo: ReviewPhoto
   plan: Plan
   report: AgentsReport
   save: Submit
@@ -39,6 +48,22 @@ export function ReviewStep({
   const [panel, setPanel] = useState<'name' | 'brief' | 'approval'>()
   const [review, show] = useState(false)
   const [settings, expand] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const [photoError, setPhotoError] = useState('')
+  const busy = saving || photo.uploading
+  const choosePhoto = () => picker.current?.click()
+  const changePhoto = async (file: File | null) => {
+    setPhotoError('')
+    try {
+      await photo.change(file)
+    } catch (error) {
+      setPhotoError(
+        error instanceof Error && !(error instanceof TypeError)
+          ? error.message
+          : 'Couldn’t change the profile photo. Check your Sky connection and try again.',
+      )
+    }
+  }
   const { access, setup, fields, brief, issue } = plan
   const approval = fields.approach
     .trim()
@@ -55,7 +80,31 @@ export function ReviewStep({
   return (
     <div className="builder-review">
       <div className="builder-person">
-        <AgentPortrait name={name} size={78} />
+        <input
+          hidden
+          ref={picker}
+          type="file"
+          accept={photoAccept}
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) void changePhoto(file)
+          }}
+        />
+        <button
+          className="sky-agent-photo"
+          disabled={busy}
+          aria-label={'Choose a profile photo for ' + name}
+          onClick={choosePhoto}
+        >
+          <AgentPortrait
+            name={name}
+            size={78}
+            src={photo.src}
+            onImageError={() => setPhotoError('Couldn’t load the saved photo. Upload it again or remove it.')}
+          />
+        </button>
         <div>
           <div aria-live="polite" aria-atomic="true">
             <h1>Meet {name}</h1>
@@ -75,11 +124,21 @@ export function ReviewStep({
               className="builder-link"
               disabled={busy}
               onClick={regenerate}
-              title={draft.portrait ? 'Suggest a new name and photo description' : 'Suggest a new name'}
+              title={setup.portrait ? 'Suggest a new name and photo description' : 'Suggest a new name'}
             >
-              Regenerate
+              {draft.photoRevision ? 'Regenerate name' : 'Regenerate'}
             </button>
+            <button className="builder-link" disabled={busy} onClick={choosePhoto}>
+              {draft.photoRevision ? 'Change photo' : 'Upload photo'}
+            </button>
+            {draft.photoRevision && (
+              <button className="builder-link" disabled={busy} onClick={() => void changePhoto(null)}>
+                Remove photo
+              </button>
+            )}
           </div>
+          {photo.uploading && <p role="status">Updating photo…</p>}
+          {photoError && <p role="alert">{photoError}</p>}
         </div>
       </div>
       <p className="builder-summary">{brief.outcome}</p>
@@ -118,7 +177,7 @@ export function ReviewStep({
               disabled={busy}
               onChange={(e) => setField('role', e.currentTarget.value)}
             />
-            {draft.portrait && identity && (
+            {setup.portrait && identity && (
               <Textarea
                 label="Photo description"
                 description="Sky sends this with the name and role to OpenAI when you create the agent."
@@ -141,7 +200,7 @@ export function ReviewStep({
         <div className="builder-pair builder-modal-actions">
           {panel === 'name' ? (
             <button className="builder-link" disabled={busy} onClick={regenerate}>
-              {draft.portrait ? 'Regenerate name and photo description' : 'Regenerate name'}
+              {setup.portrait ? 'Regenerate name and photo description' : 'Regenerate name'}
             </button>
           ) : (
             <button disabled={busy || !!issue} className="builder-link" onClick={() => downloadBrief(plan)}>
@@ -271,6 +330,7 @@ export function ReviewStep({
         {error && <p role="alert">{error}</p>}
         <div className="builder-pair">
           <small>
+            {draft.photoRevision && 'Sky will use your uploaded photo. '}
             {setup.portrait && 'Sky creates a profile photo when OpenAI is connected. '}
             {setup.models
               ? 'Your provider’s usage rates apply.'
@@ -278,8 +338,8 @@ export function ReviewStep({
           </small>
           <Button
             variant="primary"
-            loading={busy}
-            disabled={!report.available || !!issue}
+            loading={saving}
+            disabled={busy || !report.available || !!issue}
             onClick={() => (access ? show(true) : void save(brief, undefined, setup))}
           >
             {access ? 'Review access' : label}

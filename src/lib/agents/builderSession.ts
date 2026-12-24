@@ -44,6 +44,8 @@ const draft = z.strictObject({
   codingModel: z.string().max(160).optional(),
   useForReasoning: z.boolean().optional(),
   portrait: z.boolean(),
+  // The image stays with the revision that uploaded it, even when subsequent edits reuse it.
+  photoRevision: sessionRef.shape.revision.optional(),
   identity: z
     .strictObject({
       name: z.string().max(40),

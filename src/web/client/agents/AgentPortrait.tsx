@@ -7,11 +7,13 @@ import './AgentPortrait.css'
 interface Props {
   agent?: Pick<AgentSummary, 'name' | 'key' | 'portraitVersion' | 'portraitPending'>
   name?: string
+  src?: string
+  onImageError?: () => void
   size?: number
   preview?: boolean
 }
 
-export function AgentPortrait({ agent, name, size = 54, preview }: Props) {
+export function AgentPortrait({ agent, name, src, onImageError, size = 54, preview }: Props) {
   const photo = portrait(agent)
   const generating = agent?.portraitPending && !photo
   const avatar = (
@@ -27,7 +29,8 @@ export function AgentPortrait({ agent, name, size = 54, preview }: Props) {
         size="100%"
         radius="50%"
         color="blue"
-        src={photo?.src}
+        src={photo?.src ?? src}
+        imageProps={{ onError: onImageError }}
         alt=""
         classNames={{ placeholder: 'sky-agent-portrait-initials' }}
       >

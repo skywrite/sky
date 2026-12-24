@@ -113,12 +113,15 @@ export function withIdentity(draft: Draft, report: AgentsReport, replace?: strin
     replace === undefined && explicit ? { name: explicit, subject: preference } : suggest(report, previous, preference)
   const subject = preference !== 'unspecified' ? preference : choice.subject
   const look = subject !== 'unspecified' ? subjects[subject] : 'Adult'
-  const identity: Identity = {
-    name: choice.name,
-    subject,
-    appearance: [look, pick(ages), pick(hair), pick(accents)].join(', '),
-    previous,
-  }
+  const identity: Identity =
+    draft.photoRevision && saved && replace !== undefined
+      ? { ...saved, name: choice.name, previous }
+      : {
+          name: choice.name,
+          subject,
+          appearance: [look, pick(ages), pick(hair), pick(accents)].join(', '),
+          previous,
+        }
   if (replace === undefined) return { ...draft, identity }
   return { ...draft, identity, edits: { ...draft.edits, name: identity.name } }
 }

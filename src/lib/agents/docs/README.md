@@ -76,8 +76,10 @@ Model sharing and collection access have separate controls. The brief grants no 
 The interview preserves an explicit name or portrait preference.
 Sky suggests a name and photo description locally during review and saves the pair with the setup.
 **Regenerate** changes that suggestion without requesting an image or repeating the interview.
-Creating an agent requests one paid portrait when OpenAI is connected. Otherwise the agent uses an initial.
-The image provider receives the final name, role and photo description once during initial setup.
+**Upload photo** saves a square PNG alongside the setup revision. Later revisions reference the same file.
+Creation copies the selected PNG into the host registration before first boot and skips image generation.
+Without an upload, creation requests one paid portrait when OpenAI is connected. Otherwise the agent uses an initial.
+For a generated portrait, the image provider receives the final name, role and photo description once during setup.
 Keep photo details out of the guest's instructions and the rest of the brief out of the image prompt.
 Restarts and retries do not request another portrait.
 Connect dedicated accounts in the owner's **Agents → Profile** before trying the

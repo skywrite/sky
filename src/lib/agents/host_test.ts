@@ -263,6 +263,54 @@ test('a missing image connection leaves the agent with initials', async () => {
   }
 })
 
+test('an uploaded profile photo is ready on first boot without requesting a generated portrait', async () => {
+  const { config, runtime, operations, close } = await fixture()
+  try {
+    let checks = 0
+    const host = createAgentsHost(config, runtime, async () => {
+      checks++
+      return true
+    })
+    const brief = { ...pressRelations, name: 'Atlas' }
+    const setup = { portrait: true, appearance: 'Round glasses' }
+    const invalid = await failure(() => host.create(brief, setup, Buffer.from('invalid')))
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    )
+    const { key } = await host.create(brief, setup, png)
+    const agent = (await host.list()).agents[0]!
+    await host.control(key, 'start')
+    assert({
+      given: 'an invalid upload, then a valid one with generation also requested',
+      should: 'reserve the agent only once, use the uploaded PNG and skip the image provider on both starts',
+      actual: [
+        invalid.includes('photo'),
+        (await host.portrait(key))?.equals(png),
+        agent.portraitVersion !== undefined,
+        agent.portraitRequested,
+        agent.portraitPending,
+        checks,
+        operations.map((op) => [op.portrait, op.appearance]),
+      ],
+      expected: [
+        true,
+        true,
+        true,
+        undefined,
+        undefined,
+        0,
+        [
+          [undefined, undefined],
+          [undefined, undefined],
+        ],
+      ],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('creation separates permission grants and one-time portrait generation from the guest brief', async () => {
   const { host, config, operations, close } = await fixture()
   try {

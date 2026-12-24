@@ -110,10 +110,11 @@ export function build(d: Draft, report: AgentsReport) {
     ...(d.plan && { plan: d.plan }),
     ...(d.codingModel && { codingModel: d.codingModel }),
     ...(d.codingModel && d.useForReasoning && { useForReasoning: true }),
-    ...(d.portrait && {
-      portrait: true,
-      ...(d.identity?.appearance.trim() && { appearance: d.identity.appearance.trim() }),
-    }),
+    ...(d.portrait &&
+      !d.photoRevision && {
+        portrait: true,
+        ...(d.identity?.appearance.trim() && { appearance: d.identity.appearance.trim() }),
+      }),
     ...(d.shared && {
       models: {
         dailyRequests: Number(d.requests),

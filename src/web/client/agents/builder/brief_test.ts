@@ -201,6 +201,31 @@ test('an identity stays with the draft, separate from the agent brief and interv
   })
 })
 
+test('an uploaded photo takes precedence over a portrait suggestion', () => {
+  const draft = {
+    ...blank(),
+    outcome: description,
+    identity: { name: 'Atlas', appearance: 'Round glasses', previous: [] },
+    photoRevision: 2,
+  }
+  const renamed = withIdentity(draft, report, 'Atlas')
+  const { brief, setup } = build(renamed, report)
+  const removed = build({ ...renamed, photoRevision: undefined }, report)
+  assert({
+    given: 'an uploaded photo and a request for another name',
+    should: 'keep the upload out of inference and restore the saved description only when the upload is removed',
+    actual: [
+      brief.name !== 'Atlas',
+      renamed.photoRevision,
+      setup.portrait,
+      setup.appearance,
+      interviewInput(renamed, 0, true),
+      removed.setup.appearance,
+    ],
+    expected: [true, 2, undefined, undefined, { description, exchanges: [], finish: true }, 'Round glasses'],
+  })
+})
+
 test('explicit naming and portrait preferences survive review', () => {
   const reply = { ...proposal, portraitSubject: 'man' as const }
   const d = withIdentity({ ...blank(), outcome: description, turns: [{ reply, selected: [], text: '' }] }, report)

@@ -1,35 +1,8 @@
 import { Avatar, Button, FileButton, Group, Modal, Stack, Text, TextInput, Textarea } from '@mantine/core'
 import { useState } from 'react'
 import { agentName, type AgentSummary } from '#lib/agents/types.ts'
-import { portrait } from './pictures.ts'
+import { cropPhoto, photoAccept, portrait } from './pictures.ts'
 import { request } from './request.ts'
-
-async function upload(file: File) {
-  if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
-    throw new Error('Choose a PNG, JPEG or WebP photo up to 8 MB.')
-  const bitmap = await createImageBitmap(file)
-  try {
-    const canvas = document.createElement('canvas')
-    const size = Math.min(bitmap.width, bitmap.height)
-    canvas.width = canvas.height = Math.min(1024, size)
-    canvas
-      .getContext('2d')!
-      .drawImage(
-        bitmap,
-        (bitmap.width - size) / 2,
-        (bitmap.height - size) / 2,
-        size,
-        size,
-        0,
-        0,
-        canvas.width,
-        canvas.height,
-      )
-    return canvas.toDataURL('image/png').split(',')[1]!
-  } finally {
-    bitmap.close()
-  }
-}
 
 export function EditIdentity({
   agent,
@@ -78,7 +51,7 @@ export function EditIdentity({
         refresh()
       } else {
         const picture = file
-          ? await upload(file)
+          ? (await cropPhoto(file)).toDataURL('image/png').split(',')[1]!
           : (await request<{ photo: string }>(path + '/preview', post({ appearance }))).photo
         setDraft({ ...draft, photo: picture })
       }
@@ -125,7 +98,7 @@ export function EditIdentity({
                 onChange={(file) => {
                   if (file) void change('upload', file)
                 }}
-                accept="image/png,image/jpeg,image/webp"
+                accept={photoAccept}
               >
                 {(props) => (
                   <Button {...props} disabled={!!busy}>

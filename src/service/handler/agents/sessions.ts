@@ -1,7 +1,8 @@
-import { lstat, mkdir, readdir } from 'node:fs/promises'
+import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import {
@@ -14,6 +15,7 @@ import {
   type Snapshot,
 } from '#lib/agents/builderSession.ts'
 import { agentBrief } from '#lib/agents/host.ts'
+import { maxPortraitBytes, readPortraitFile, validPortrait } from '#lib/agents/portrait.ts'
 import type { AgentBrief } from '#lib/agents/types.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { currentProfileName, PROFILES } from '#shared/ai/models.ts'
@@ -85,9 +87,20 @@ export function builderSessions(root: string) {
     })
   }
 
-  async function complete(ref: SessionRef, brief: AgentBrief, create: () => Promise<{ key: string }>) {
+  const photoPath = (id: string, revision: number) => path.join(directory(id), revision + '.png')
+  async function photoFor(id: string, revision: number) {
+    const bytes = await readPortraitFile(photoPath(id, revision))
+    if (!bytes)
+      throw new HTTPException(409, {
+        message: 'Sky couldn’t read the saved photo. Upload it again or remove it before creating the agent.',
+      })
+    return bytes
+  }
+
+  async function complete(ref: SessionRef, brief: AgentBrief, create: (photo?: Buffer) => Promise<{ key: string }>) {
     return edit(ref, async (current) => {
-      const result = await create()
+      const photo = current.data.photoRevision
+      const result = await create(photo ? await photoFor(ref.id, photo) : undefined)
       try {
         await write(ref.id, ref.revision + 1, { data: current.data, step: 'review' }, brief)
       } catch {
@@ -101,6 +114,49 @@ export function builderSessions(root: string) {
   }
 
   const routes = new Hono()
+  routes.post(
+    '/:id/photo',
+    bodyLimit({
+      maxSize: maxPortraitBytes,
+      onError: (c) => c.json({ message: 'Choose a photo up to 8 MB. Your setup is unchanged.' }, 413),
+    }),
+    async (c) => {
+      const id = c.req.param('id')
+      const revision = Number(c.req.query('revision'))
+      const bytes = Buffer.from(await c.req.arrayBuffer())
+      if (!validPortrait(bytes)) return c.json({ message: 'Sky couldn’t read this photo. Choose another image.' }, 400)
+      return c.json(
+        await edit({ id, revision }, async ({ data, step }) => {
+          // Never overwrite a previous upload, including one left by an interrupted save.
+          for (let next = revision + 1; ; next++) {
+            try {
+              await writeFile(photoPath(id, next), bytes, { flag: 'wx', mode: 0o600 })
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+              throw error
+            }
+            return write(id, next, { data: { ...data, photoRevision: next }, step })
+          }
+        }),
+        201,
+      )
+    },
+  )
+  routes.get('/:id/photo/:revision', async (c) => {
+    const session = await load(c.req.param('id'), Number(c.req.param('revision')))
+    if (session.data.photoRevision !== session.revision) return c.notFound()
+    return c.body(await photoFor(session.id, session.revision), 200, {
+      'Content-Type': 'image/png',
+      'X-Content-Type-Options': 'nosniff',
+    })
+  })
+  routes.use(
+    '*',
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: (c) => c.json({ message: 'This setup is too large to save. Shorten the brief and try again.' }, 413),
+    }),
+  )
   routes.get('/', async (c) => {
     const entries = await readdir(root, { withFileTypes: true }).catch((error) => {
       if (missing(error)) return []
@@ -131,6 +187,7 @@ export function builderSessions(root: string) {
   routes.post('/', async (c) => {
     const input = snapshot.safeParse(await c.req.json().catch(() => null))
     if (!input.success || !input.data.data.outcome.trim()) return c.json({ message: invalid }, 400)
+    if (input.data.data.photoRevision) return c.json({ message: 'Upload the photo in this setup first.' }, 400)
     return c.json(await start(input.data), 201)
   })
   routes.put('/:id', async (c) => {
@@ -140,6 +197,8 @@ export function builderSessions(root: string) {
     const id = c.req.param('id')
     return c.json(
       await edit({ id, revision }, async (current) => {
+        if (input.data.photoRevision && input.data.photoRevision !== current.data.photoRevision)
+          throw new HTTPException(409, { message: 'This photo doesn’t match the saved setup. Upload it again.' })
         // Reading or copying a saved transcript should not invalidate another tab.
         if (
           current.step === input.step &&

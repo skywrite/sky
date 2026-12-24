@@ -2,10 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { constants, lstatSync } from 'node:fs'
 import { open, rename, writeFile, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
+import { isChatPng } from './image.ts'
 
 // The host's registration and the guest's copy are both outside the writable mounts.
 export const portraitPath = (local: string) => path.join(local, 'portrait.png')
 export const maxPortraitBytes = 8 * 1024 * 1024
+
+export function validPortrait(bytes: Buffer) {
+  return bytes.length <= maxPortraitBytes && isChatPng(bytes)
+}
 
 /** Prepare the replacement before moving the old portrait to the owner's Trash. */
 export async function replacePortrait(local: string, bytes: Buffer | null, trash: (source: string) => Promise<string>) {
@@ -39,16 +44,18 @@ export function portraitVersion(local: string) {
   return undefined
 }
 
-export async function readPortrait(local: string) {
-  const file = await open(portraitPath(local), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
-    () => null,
-  )
+export function readPortrait(local: string) {
+  return readPortraitFile(portraitPath(local))
+}
+
+export async function readPortraitFile(filePath: string) {
+  const file = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
   if (!file) return null
   try {
     const stat = await file.stat()
     if (!stat.isFile() || stat.size > maxPortraitBytes) return null
     const bytes = await file.readFile()
-    return bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? bytes : null
+    return validPortrait(bytes) ? bytes : null
   } finally {
     await file.close()
   }
