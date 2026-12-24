@@ -75,6 +75,9 @@ import {
   isPathWithinRoots,
 } from './markdown-preview/mod.ts'
 import { createMeetingRoutes } from './meetings/mod.ts'
+import { createNeedsYouHost, type NeedsYouOptions } from './needsYou/host.ts'
+import { createNeedsYouRoutes } from './needsYou/mod.ts'
+import { profileLinks } from './needsYou/rows.ts'
 import { type OutboxRoutesOptions, createOutboxRoutes } from './outbox/mod.ts'
 import { createPeopleRoutes } from './people/mod.ts'
 import { createPeopleStore } from './people/store.ts'
@@ -139,6 +142,8 @@ export interface HttpHandlerOptions {
   /** Test seam: production checks spelling with Harper and the notebook's own names, and grammar with a model */
   proofread?: ProofreadRoutesOptions
   needsResponse?: import('./day/needsResponse.ts').ServiceNeedsResponseHost
+  /** Test seam: production asks the model Settings assigns to Needs You what each request wants */
+  needsYou?: Pick<NeedsYouOptions, 'read' | 'find'>
   todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
   reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
   journal?: JournalOptions
@@ -550,6 +555,26 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.made) app.route('/made/_api', createMadeRoutes(options.made))
   if (options.referenceFiles) app.route('/made/reference-files/_api', createReferenceRoutes(options.referenceFiles))
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
+  app.route(
+    '/needs-you/_api',
+    createNeedsYouRoutes(
+      createNeedsYouHost({
+        stateDir: path.join(userDataDir, 'state/needs-you'),
+        notebook: markdownBaseDir,
+        timeDir: chat?.timeDir ?? path.join(markdownBaseDir, 'time'),
+        now: options.now ?? fetchNowSync,
+        owner,
+        links: profiles ? async () => profileLinks(await profiles.index()) : undefined,
+        messages: options.needsResponse,
+        decisions: options.future,
+        projects: options.workstreams && (() => options.workstreams!.store.list()),
+        agents: options.agents,
+        outbox: options.outbox,
+        ...options.needsYou,
+      }),
+      { available: () => !options.agents?.identity() },
+    ),
+  )
 
   // A file dropped on the day: the upload, its read-back, the run, its questions.
   // A navigation opens the page; a fetch of the same path reads the job.

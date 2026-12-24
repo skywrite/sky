@@ -66,6 +66,19 @@ export const TASK_GROUPS = [
     ],
   },
   {
+    label: 'Today',
+    tasks: [
+      {
+        id: 'needs-you',
+        label: 'Needs You',
+        description: 'Say what each request asks, and find promises you may still owe',
+        instructions:
+          'Read each waiting message and open project question once and put it in one sentence. Look through new daily summaries for promises.',
+        role: 'reasoning',
+      },
+    ],
+  },
+  {
     label: 'Chat',
     tasks: [
       {

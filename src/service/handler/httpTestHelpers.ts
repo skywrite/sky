@@ -54,6 +54,7 @@ export function createTestHttpApp(
     dictation?: DictationNames
     proofread?: ProofreadRoutesOptions
     needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
+    needsYou?: import('./http.ts').HttpHandlerOptions['needsYou']
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
     journal?: import('./journal/mod.ts').JournalOptions
@@ -106,6 +107,8 @@ export function createTestHttpApp(
       grammar: { check: async () => [] },
     },
     needsResponse: options.needsResponse,
+    // Never a model: a test that opens Needs You scripts what each request wants.
+    needsYou: options.needsYou ?? { read: async (asks) => asks.map(() => null), find: async () => [] },
     todoPriority: options.todoPriority ?? { rank: async ({ tasks }) => tasks.map(() => 0), context: async () => [] },
     reminderPriority: options.reminderPriority ?? {
       rank: async ({ tasks }) => tasks.map(() => 0),

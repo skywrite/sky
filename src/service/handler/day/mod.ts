@@ -118,7 +118,7 @@ export interface DayDue {
 }
 
 /** The hour the night ends — the same boundary a day with no start is assumed to begin at. */
-const NIGHT_ENDS = 4
+export const NIGHT_ENDS = 4
 
 /** A day in the sidebar: what to call it, and the short stamp beside it. */
 export interface DayRef {

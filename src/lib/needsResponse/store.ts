@@ -4,7 +4,7 @@ import { parseSlackPermalink } from '#commands/all/slack/lib/parseMessageLink.ts
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { responseActivity, replyInfo, type ReplyStats, type ReplyReceipt } from './activity.ts'
+import { responseActivity, replyInfo, type ReplyRecord, type ReplyStats, type ReplyReceipt } from './activity.ts'
 import { scanCapturedConversations } from './captures.ts'
 import { nextDropAt, pointsAt } from './clock.ts'
 import {
@@ -51,6 +51,7 @@ import type {
   NeedsResponseScreenVerdict,
   NeedsResponseStateFile,
   NeedsResponseTarget,
+  ReplyContext,
   StoredNeedsResponseEntry,
 } from './types.ts'
 
@@ -122,6 +123,24 @@ export interface NeedsResponseList {
   /** Absent on a notebook with no started day. */
   tonight?: Tonight
   stats?: ReplyStats
+}
+
+/** What Needs You builds its rows from: each request with its exchange, and how the last check went. */
+export interface NeedsResponseRequests {
+  requests: {
+    item: NeedsResponseItem
+    /** The thread or chat it came in, which can hold several requests */
+    conversation: string
+    context?: ReplyContext
+    target: NeedsResponseTarget | null
+  }[]
+  /** Today's answers, with who gave them */
+  records: ReplyRecord[]
+  lastScanAt: string | null
+  /** A check is under way, so this can change within seconds */
+  scanning: boolean
+  /** What the last check since Sky started could not read */
+  errors: string[]
 }
 
 export interface NeedsResponseHost {
@@ -257,7 +276,9 @@ function toPublicItem(
   }
 }
 
-export function createNeedsResponseHost(options: NeedsResponseHostOptions): NeedsResponseHost {
+export function createNeedsResponseHost(
+  options: NeedsResponseHostOptions,
+): NeedsResponseHost & { requests: () => Promise<NeedsResponseRequests> } {
   const statePath = path.join(options.stateDir, 'state.json')
   // Kept beside the list's own state so a version of Sky without the response score leaves it alone.
   const earnedPath = path.join(options.stateDir, 'earned.json')
@@ -271,6 +292,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
 
   let activeScan: Promise<NeedsResponseScanReport> | null = null
   let lastScanMs = 0
+  let lastErrors: string[] = []
 
   const eligible = (entry: StoredNeedsResponseEntry, resolved: ResolvedSender) =>
     isSenderEligible({
@@ -361,6 +383,21 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       }
     }
     return listOf(state)
+  }
+
+  const requests = async (): Promise<NeedsResponseRequests> => {
+    const state = await readStateSafely(statePath)
+    const { list, records } = await viewOf(state)
+    return {
+      requests: list.items.map((item) => {
+        const { context, target, conversationId = item.id } = state.items[item.id]!
+        return { item, conversation: conversationId, context, target }
+      }),
+      records,
+      lastScanAt: state.lastScanAt,
+      scanning: activeScan !== null,
+      errors: lastErrors,
+    }
   }
 
   const missed = async () => {
@@ -769,6 +806,7 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
     })
 
     lastScanMs = now.epochMilliseconds
+    lastErrors = [...errors]
     if (replies && !errors.length)
       await replies
         .afterScan()
@@ -888,5 +926,18 @@ export function createNeedsResponseHost(options: NeedsResponseHostOptions): Need
       await clear(entry.id, entry.version, 'responded', { entry, receipt })
     },
   })
-  return { list, missed, addMissed, scan, dismiss, undismiss, score, moon, openInApp, refreshIfStale, replies }
+  return {
+    list,
+    requests,
+    missed,
+    addMissed,
+    scan,
+    dismiss,
+    undismiss,
+    score,
+    moon,
+    openInApp,
+    refreshIfStale,
+    replies,
+  }
 }

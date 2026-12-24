@@ -8,6 +8,7 @@ updated: 2026-12-24
 `lib/needsResponse` finds requests waiting on the owner and scores how fast they get an answer.
 A day when everyone who wrote got one is a full moon.
 Its screens are the Today card, the `/responses` page, and the opening of a day's summary (`web/client/moon/`).
+[Needs You](../../../service/handler/needsYou/docs/README.md) lists the same requests beside everything else that waits.
 The routes live in `service/handler/day/needsResponse.ts`.
 
 ## Screening

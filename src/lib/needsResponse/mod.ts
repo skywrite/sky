@@ -35,6 +35,7 @@ export {
   type NeedsResponseHost,
   type NeedsResponseHostOptions,
   type NeedsResponseList,
+  type NeedsResponseRequests,
   type Tonight,
 } from './store.ts'
 export type {

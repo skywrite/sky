@@ -12,6 +12,7 @@ import {
   createNeedsResponseScreen,
   type GmailInboxClient,
   type NeedsResponseHost,
+  type NeedsResponseRequests,
 } from '#lib/needsResponse/mod.ts'
 import { resolveNeedsResponseSlackPermalink } from '#lib/needsResponse/slackPermalink.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -51,6 +52,8 @@ function createGmailInboxClient(secrets: SecretsProvider): GmailInboxClient {
 
 export interface ServiceNeedsResponseHost extends NeedsResponseHost {
   connectChats?: (access: LiveChatAccess) => void
+  /** The list with the exchange behind each row, for Needs You */
+  requests?: () => Promise<NeedsResponseRequests>
 }
 
 export function createServiceNeedsResponseHost(options: {

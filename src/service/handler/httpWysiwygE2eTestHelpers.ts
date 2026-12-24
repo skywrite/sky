@@ -493,6 +493,8 @@ export async function runWysiwygE2e(
     /** Script what the spelling check finds; left out, it finds nothing */
     proofread?: import('./proofread/mod.ts').ProofreadRoutesOptions
     needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
+    /** Script what Needs You's requests and promises say; left out, each shows its own words */
+    needsYou?: import('./http.ts').HttpHandlerOptions['needsYou']
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
     journal?: import('./journal/mod.ts').JournalOptions
@@ -577,6 +579,7 @@ export async function runWysiwygE2e(
         dictation: options.dictation,
         proofread: options.proofread,
         needsResponse: options.needsResponse,
+        needsYou: options.needsYou,
         reminderPriority: options.reminderPriority ?? {
           rank: async ({ tasks }) => tasks.map(() => 0),
           context: async () => [],
