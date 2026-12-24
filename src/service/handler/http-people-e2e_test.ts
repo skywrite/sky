@@ -102,6 +102,24 @@ test(
         const jane = page.getByRole('link', { name: /Jane Doe/ })
         await jane.waitFor()
         await capture('groups-roster')
+        await canvas.getByRole('button', { name: 'Share collections' }).click()
+        await title('Share Collections · Connection')
+        const recipient = page.getByRole('combobox', { name: 'Member of Atlas Leads' })
+        await recipient.waitFor()
+        const empty = await recipient.inputValue()
+        await recipient.selectOption({ label: 'Jane Doe' })
+        assert({
+          given: 'a group with a single member',
+          should: 'wait for explicit selection and open a private review for that person',
+          actual: [
+            empty,
+            await page.getByRole('textbox', { name: 'Name', exact: true }).inputValue(),
+            await page.getByRole('button', { name: 'Review access' }).isDisabled(),
+          ],
+          expected: ['', 'Jane Doe', true],
+        })
+        await page.goBack()
+        await list()
         await jane.click()
         await title('Jane Doe')
         const group = main.getByRole('link', { name: 'Atlas Leads', exact: true })

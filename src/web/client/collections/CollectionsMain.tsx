@@ -26,7 +26,7 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
       : mode === 'connections'
         ? 'Connections'
         : mode === 'share'
-          ? 'Share collections'
+          ? 'Share Collections'
           : row
             ? (mode === 'edit' ? 'Edit ' : '') + row.name
             : 'Collections'

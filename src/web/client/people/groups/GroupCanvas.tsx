@@ -271,6 +271,11 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
                   Add card or link
                 </Menu.Item>
                 {group && <Menu.Item onClick={() => modeTo('list')}>Members and notes</Menu.Item>}
+                {group && !!group.memberCount && (
+                  <Menu.Item onClick={() => navigate('/collections/share?group=' + encodeURIComponent(group.name))}>
+                    Share collections
+                  </Menu.Item>
+                )}
                 {group && <Menu.Item onClick={() => navigate(newGroupHref)}>Create group</Menu.Item>}
                 {!group && <Menu.Item onClick={() => open({ kind: 'name' })}>Name group</Menu.Item>}
                 <Menu.Item onClick={play}>Play example</Menu.Item>
@@ -344,6 +349,15 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
                     <a className="sky-people-source" href={fileHref(group.id)} target="_blank" rel="noreferrer">
                       Open notebook file ↗
                     </a>
+                  )}
+                  {group && !!group.memberCount && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => navigate('/collections/share?group=' + encodeURIComponent(group.name))}
+                    >
+                      Share collections
+                    </Button>
                   )}
                 </div>
                 <div className="roster-h">Members</div>

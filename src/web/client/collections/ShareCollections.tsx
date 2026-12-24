@@ -1,7 +1,9 @@
 import { Button, NativeSelect, SegmentedControl, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { Selection, Summary } from '../../../service/handler/collections/types.ts'
+import type { GroupDetail } from '../../../service/handler/people/types.ts'
 import { newAgentHref } from '../agents/routes.ts'
+import { peopleApi } from '../people/peopleApi.ts'
 import { type Go, type Recipients, request, library, view, errorText, priorChoices } from './api.ts'
 import { CollectionSelection } from './CollectionSelection.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
@@ -19,8 +21,21 @@ export function ShareCollections({
   const [isAgent, switchType] = useState(params.has('agent'))
   const [agent, choose] = useState(params.get('agent') ?? '')
   const connection = rows.flatMap((c) => c.access).find((g) => g.email && g.id === params.get('connection'))
+  const groupName = params.get('group')
+  const [group, members] = useState<GroupDetail>()
+  const [member, selectMember] = useState('')
   const [name, rename] = useState(connection?.name ?? '')
   const [email, address] = useState(connection?.email ?? '')
+  useEffect(() => {
+    if (!groupName) return
+    const controller = new AbortController()
+    void peopleApi<GroupDetail>('/group?name=' + encodeURIComponent(groupName), undefined, controller.signal)
+      .then(members)
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(errorText(e))
+      })
+    return () => controller.abort()
+  }, [groupName])
   const [selection, set] = useState<Selection>({
     ids: params.getAll('id'),
     mode: isAgent ? 'review' : 'snapshot',
@@ -58,7 +73,7 @@ export function ShareCollections({
   }, [])
   useEffect(() => {
     document.title =
-      'sky · ' + (result ? 'Shared with ' + who : 'Share collections · ' + (isAgent ? 'Agent' : 'Connection'))
+      'sky · ' + (result ? 'Shared with ' + who : 'Share Collections · ' + (isAgent ? 'Agent' : 'Connection'))
   }, [isAgent, result, who])
   async function confirm(revision: string, reviewed: Selection) {
     fail('')
@@ -105,6 +120,21 @@ export function ShareCollections({
           </p>
         )}
         {issue && <p role="alert">{issue}</p>}
+        {groupName && (
+          <Button
+            onClick={() => {
+              finish(undefined)
+              copy(false)
+              address('')
+              rename('')
+              selectMember('')
+              choose('')
+              fail('')
+            }}
+          >
+            Choose another member
+          </Button>
+        )}
         <Button
           variant="primary"
           onClick={() => navigate(selection.ids.length === 1 ? view(selection.ids[0]) : library)}
@@ -122,7 +152,8 @@ export function ShareCollections({
         <FilterIcon name="back" />
         Collections
       </button>
-      <h1>Share collections</h1>
+      <h1>Share Collections</h1>
+      {groupName && <p>{groupName} · Review each person or agent separately. Joining a group never grants access.</p>}
       <SegmentedControl
         className="skc-switch"
         value={isAgent ? 'Agent' : 'Connection'}
@@ -155,7 +186,24 @@ export function ShareCollections({
         </>
       ) : (
         <>
-          {existing.length > 0 && (
+          {groupName && (
+            <NativeSelect
+              size="md"
+              label={'Member of ' + groupName}
+              value={member}
+              data={[
+                { value: '', label: 'Choose a member' },
+                ...(group?.members ?? []).map((m) => ({ value: m.id, label: m.name })),
+              ]}
+              onChange={(e) => {
+                const person = group?.members.find((m) => m.id === e.target.value)
+                selectMember(e.target.value)
+                rename(person?.name ?? '')
+                address(person?.emailBusiness[0] ?? person?.emailPersonal[0] ?? '')
+              }}
+            />
+          )}
+          {!groupName && existing.length > 0 && (
             <NativeSelect
               label="Connection"
               value={existing.find((g) => g.email === email)?.email ?? ''}
@@ -198,7 +246,12 @@ export function ShareCollections({
         <small>Read only</small>
         <Button
           variant="primary"
-          disabled={!selection.ids.length || !who || (!isAgent && !/^\S+@\S+\.\S+$/.test(email.trim()))}
+          disabled={
+            !selection.ids.length ||
+            !who ||
+            (!!groupName && !member && !isAgent) ||
+            (!isAgent && !/^\S+@\S+\.\S+$/.test(email.trim()))
+          }
           onClick={() => {
             fail('')
             open(true)
