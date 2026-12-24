@@ -1129,6 +1129,39 @@ test('The host reads maintenance from the registered VM and clears notices when 
   }
 })
 
+test('Proposal polling shares the verified mapping and a failed exchange cannot report a service outage', async () => {
+  const { close, host, key, vm, operations } = await runningAgent()
+  try {
+    const polls: unknown[] = []
+    const check = (minute: number, supported = true) =>
+      host.keepRunning(
+        1_000_000_000 + minute * 60_000,
+        async (_port, agent) => (supported ? { protocol: 1, agent, items: [] } : undefined),
+        async (agent) => {
+          polls.push([agent.port, agent.key, agent.registration])
+          throw new Error('Proposals unavailable')
+        },
+      )
+    const registration = (await host.list()).agents[0].registration
+    vm.port_mappings = []
+    await check(0)
+    delete vm.port_mappings
+    await check(1, false)
+    await check(2)
+    await check(2)
+    await check(12)
+    const expected = [operations[0].port, key, registration]
+    assert({
+      given: 'a mismatched VM, an old guest and repeated requests after a guest upgrade',
+      should: 'use only confirmed registrations, share the polling interval and keep maintenance healthy',
+      actual: [polls, host.notices()],
+      expected: [[expected, expected], []],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('Sky starts a VM again that went down by itself, and never one that somebody stopped', async () => {
   const results: Record<string, unknown> = {}
   const cases: Record<string, (agent: Awaited<ReturnType<typeof runningAgent>>) => unknown> = {

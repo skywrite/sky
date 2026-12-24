@@ -18,9 +18,13 @@ import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
 import type { BeeperNotice } from '#lib/beeper/mod.ts'
+import { herdrDesktop } from '#lib/coding/herdr.ts'
 import { runAutoClosePass, runAutoRefreshPass, type RecoveryAttempt } from '#lib/dayRecovery/mod.ts'
 import { createLiveSlackEmojiFetcher, createSlackEmojiStore } from '#lib/emoji/mod.ts'
 import { listOwnAddresses } from '#lib/google/ownAddresses.ts'
+import { guestRequests } from '#lib/involvement/guest.ts'
+import { createInvolvement } from '#lib/involvement/owner.ts'
+import { skyProject } from '#lib/involvement/sky.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
@@ -40,7 +44,7 @@ import { configureTiming } from '#shared/timing/log.ts'
 import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from './activity.ts'
 import { guestScheduler, startGuestScheduler, workerProgress, type ScheduleCheck } from './guestScheduler.ts'
-import { maintenanceRequest } from './handler/agents/bridge.ts'
+import { involvementPeer, maintenanceRequest } from './handler/agents/bridge.ts'
 import { createAutomationsHost } from './handler/automations/createAutomationsHost.ts'
 import { createChatHost } from './handler/chat/createSession.ts'
 import { createClockHost } from './handler/clock/createClockHost.ts'
@@ -209,6 +213,7 @@ const needsResponse = createServiceNeedsResponseHost({
 const agents: AgentsHost = createAgentsHost(config)
 const workstreams = createWorkstreamsHost(config)
 if (guestMonitor) {
+  agents.requests = guestRequests(config.DIR_SKY_LOCAL)
   agents.reviewUpdate = (key, id, input) => reviewUpdate(currentInstallation(), key, id, input)
   agents.maintenance = (key) => guestReport(key, config.DIR_SKY_LOCAL, currentInstallation(), workstreams.store)
 }
@@ -216,6 +221,12 @@ agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
 if (process.platform === 'darwin') {
+  agents.involvement = createInvolvement({
+    local: (key) => config.agentRoots(key).DIR_SKY_LOCAL,
+    projects: { sky: skyProject(config.DIR_CODE) },
+    peer: involvementPeer,
+    desktop: config.HEADLESS ? undefined : herdrDesktop(config.DIR_SKY_LOCAL, config.DIR_CODE),
+  })
   agents.software = createAgentSoftware(agents, config, () => hold('agent package installation'))
   agents.broker = createBrokerManager(agents, config, () => hold('agent broker request'))
 }
@@ -360,7 +371,7 @@ export default async function run() {
     agents.broker?.start()
     // Not during an update, because starting a VM runs code that the update is replacing.
     const keepAgentsRunning = () =>
-      upgrading() || void agents.keepRunning(undefined, maintenanceRequest).catch(() => {})
+      upgrading() || void agents.keepRunning(undefined, maintenanceRequest, agents.involvement?.sync).catch(() => {})
     keepAgentsRunning()
     setInterval(keepAgentsRunning, 15_000)
     if (terminalGuest()) (await import('#lib/agents/broker/delivery.ts')).startDelivery()

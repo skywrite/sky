@@ -3,6 +3,8 @@ import { createServer } from 'node:net'
 import * as path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import type { GuestRequests } from '#lib/involvement/guest.ts'
+import type { Involvement } from '#lib/involvement/owner.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { readSystemTimezone } from '#lib/sys/systemTimezone.ts'
@@ -692,7 +694,7 @@ export function createAgentsHost(
       })
     },
     /** Bring back the VMs that went down by themselves. After a restart of the Mac, that is every running agent. */
-    async keepRunning(now = epochMillisecondsNow(), pull?: ReadMaintenance) {
+    async keepRunning(now = epochMillisecondsNow(), pull?: ReadMaintenance, sync?: Involvement['sync']) {
       requireOwner()
       const binary = await runtime.findSmolvm()
       if (!binary) return
@@ -707,7 +709,10 @@ export function createAgentsHost(
             const vm = await runtime.machine(binary, roots).inspect()
             if (vm?.state !== 'running') return
             checkMachine(vm, record.port, await mountPaths(roots))
-            return pull(record.port, key)
+            const report = await pull(record.port, key)
+            // Proposals have their own bounded channel. A failed exchange is not an outage.
+            if (report?.agent === key && sync) await sync(record).catch(() => {})
+            return report
           })
         }).catch(() => {})
     },
@@ -764,6 +769,8 @@ export function createAgentsHost(
   }
 }
 export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'workspace' | 'notices'> & {
+  involvement?: Involvement
+  requests?: GuestRequests
   notices?: ReturnType<typeof createAgentsHost>['notices']
   maintenance?: (agent: string) => Promise<MaintenanceReport>
   reviewUpdate?: (agent: string, id: string, input?: UpdateAnswer) => Promise<UpdateReview | undefined>

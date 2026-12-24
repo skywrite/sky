@@ -7,7 +7,9 @@ import { advance, fixture, note, problem } from '#lib/upgrade/fixtures.ts'
 import { gitText } from '#lib/upgrade/git.ts'
 import { assert, test } from '#test'
 import { guestRequests } from './guest.ts'
-import { assessSky, skyProposal } from './sky.ts'
+import { createInvolvement } from './owner.ts'
+import { revisionOf } from './protocol.ts'
+import { assessSky, skyProject, skyProposal } from './sky.ts'
 
 const file = 'src/commands/all/service/start.ts'
 const files = { [file]: 'const value = 1\n' }
@@ -104,6 +106,50 @@ test('Review accepts only bounded text from the named source files and a known b
         ])
       ).map(Boolean),
       expected: Array(8).fill(true),
+    })
+  }, files)
+})
+
+test('A failed exchange leaves unrelated reviews and their decisions available across a service restart', async () => {
+  await fixture(async ({ install, base }) => {
+    const agent = { key: 'atlas', name: 'Atlas', port: 1234, registration: 'first' }
+    await note(install.code, file, 'const value = 2\n')
+    const item = await skyProposal(install.code, base, brief, [file])
+    const version = revisionOf(item)
+    let broken = true
+    let delivered = false
+    const open = () =>
+      createInvolvement({
+        local: () => install.home,
+        projects: { sky: skyProject(install.code) },
+        peer: () => ({
+          pending: async () => (broken ? ['b'.repeat(64), version] : [version]),
+          read: async () => item,
+          answer: async (key, reply) => {
+            if (broken) throw new Error('lost connection')
+            delivered = key === version && reply.action === 'incorporated'
+          },
+        }),
+      })
+    const first = open()
+    await first.sync(agent)
+    const visible = await first.pending(agent)
+    await first.act(agent, version, { action: 'decide', decision: { action: 'incorporated' } })
+    await first.sync(agent)
+    const resumed = open()
+    broken = false
+    await resumed.sync(agent)
+    assert({
+      given: 'an incorrect digest from one request and a lost connection while answering another',
+      should: 'flag incomplete work and retry only the saved reply with no reopened request',
+      actual: [
+        first.incomplete(agent),
+        visible.map((p) => p.version),
+        delivered,
+        resumed.incomplete(agent),
+        await resumed.pending(agent),
+      ],
+      expected: [true, [version], true, false, []],
     })
   }, files)
 })

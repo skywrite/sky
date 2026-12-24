@@ -5,6 +5,7 @@ import { isChatPng, maxImageBytes } from '#lib/agents/image.ts'
 import { maintenanceReport } from '#lib/agents/maintenance/report.ts'
 import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.ts'
 import { selfKey } from '#lib/agents/types.ts'
+import { pendingReport, reviewReport, receiptReport, type Decision } from '#lib/involvement/protocol.ts'
 
 async function readReport<T extends { agent: string }>(
   response: Response,
@@ -40,6 +41,31 @@ async function readReport<T extends { agent: string }>(
 }
 
 /** The background host check already holds the registration lock and has verified the VM mappings. */
+export function involvementPeer(port: number, key: string) {
+  const url = 'http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/requests'
+  const options = { redirect: 'error', signal: AbortSignal.timeout(4000) } as const
+  return {
+    async pending() {
+      const response = await fetch(url, options)
+      if (response.status === 404) return []
+      return (await readReport(response, key, pendingReport, 4096)).versions
+    },
+    async read(version: string) {
+      return (await readReport(await fetch(url + '/' + encodeURIComponent(version), options), key, reviewReport)).item
+    },
+    async answer(version: string, decision: Decision) {
+      const response = await fetch(url, {
+        ...options,
+        method: 'POST',
+        body: JSON.stringify({ version, decision }),
+        headers: { 'Content-Type': 'application/json' },
+      })
+      const result = await readReport(response, key, receiptReport, 4096)
+      if (result.received !== version) throw new AgentError('The agent did not confirm the reviewed proposal.')
+    },
+  }
+}
+
 export async function maintenanceRequest(port: number, key: string) {
   const response = await fetch('http://127.0.0.1:' + port + '/agents/_api/' + selfKey + '/maintenance', {
     redirect: 'error',

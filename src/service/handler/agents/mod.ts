@@ -36,6 +36,7 @@ import { agentRequest, chatRequest, chatImage, updateRequest } from './bridge.ts
 import { guestChat } from './chat.ts'
 import { previewDocument } from './document.ts'
 import { trashAgent } from './remove.ts'
+import { requestRoutes } from './requests.ts'
 import { builderSessions } from './sessions.ts'
 
 const creation = agentBrief.extend({
@@ -119,6 +120,7 @@ export function createAgentRoutes(
   app.use('*', (c, next) => (c.req.path.endsWith('/chat') ? chatLimit : standardLimit)(c, next))
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
+  app.route('/', requestRoutes(host, ownerOnly))
   app.on(['GET', 'POST'], '/:key/repositories', ownerOnly, async (c) => {
     if (!host.workspace) return c.notFound()
     c.header('Cache-Control', 'no-store')
