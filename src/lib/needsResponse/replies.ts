@@ -45,7 +45,11 @@ export interface ReplyOptions extends MessageHost {
 const draftRef = { draftId: z.string().min(1), revision: z.number().int().positive() }
 export const ReplyCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('open') }),
-  z.strictObject({ action: z.literal('compose') }),
+  z.strictObject({
+    action: z.literal('compose'),
+    /** The answer the owner picked. The reply says this instead of what Sky would propose. */
+    answer: z.string().trim().min(1).max(400).optional(),
+  }),
   z.strictObject({ action: z.literal('write'), text: z.string().trim().min(1).max(40000) }),
   z.strictObject({
     action: z.literal('change'),
@@ -68,6 +72,8 @@ interface Snapshot {
   /** Older provisional drafts and unattended attempts have no owner-reviewed context. */
   planning?: 'review' | 'automatic'
   plan?: ReplyPlan
+  /** The picked answer the draft gives */
+  answer?: string
   provisional?: WritingDraft
   savedId?: string
   problem?: string
@@ -246,14 +252,37 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       return { context, sent: true }
     }
 
+    const rewrite = async (draft: WritingDraftView, instruction: string) => {
+      const savedId = await adopt()
+      const next = await write(store, { ...draft.input, instruction }, signal, currentDraftVersion(draft).text)
+      if (hasReplyPlaceholder(next.draft))
+        throw new WritingVoiceError(
+          'Ghostwriter left a placeholder in the revision. Your draft is unchanged. Edit it or try a different instruction.',
+          503,
+        )
+      await check()
+      await store.revise(savedId, draft.revision, { ...next, draft: unquotedDraft(next.draft) }, 'sky', instruction)
+    }
+
     if (command.action === 'open') {
       // Once the owner opens a request, leave it in their hands even if drafting is interrupted.
       if (!existing) await save()
       return show()
     }
     if (command.action === 'compose' || command.action === 'write') {
-      if (state.savedId || state.provisional || (automatic && existing)) {
+      const answer = command.action === 'compose' ? command.answer : undefined
+      const picked = answer !== undefined && answer !== state.answer
+      if (!picked && (state.savedId || state.provisional || (automatic && existing))) {
         if (command.action === 'write') throw changed()
+        return show()
+      }
+      if (picked && state.savedId) {
+        // The owner's own draft is kept as its earlier version. A preview nobody used is simply replaced.
+        approvals.delete(key)
+        await rewrite((await read())!, `Change the reply so that it gives this answer: ${answer}`)
+        delete state.plan
+        state.answer = answer
+        await save()
         return show()
       }
       if (!existing) await save()
@@ -266,10 +295,13 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
         await adopt()
       } else {
         const mode = automatic ? 'automatic' : 'review'
-        const proposal = state.plan ?? (await plan(item, signal, mode, automatic ? undefined : options.research))
+        const proposal = answer
+          ? undefined
+          : (state.plan ?? (await plan(item, signal, mode, automatic ? undefined : options.research)))
         state.planning = mode
         state.plan = proposal
-        const input = replyInput(item, proposal.meaning)
+        state.answer = answer
+        const input = replyInput(item, answer ?? proposal!.meaning)
         signal?.throwIfAborted()
         let written = await write(store, input, signal)
         if (!automatic && hasReplyPlaceholder(written.draft)) {
@@ -297,7 +329,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
         state.provisional = store.initial(input, unquotedDraft(written.draft), source, key)
         state.provisional.versions[0].agentModel = written.agentModel
         await save()
-        if (automatic) {
+        if (automatic && proposal) {
           const { category } = proposal
           const saved = await rules.load()
           if (category === 'review' || !saved.categories.includes(category) || !canDelegate(item, saved, queue.now()))
@@ -364,32 +396,12 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       }, 10 * 60000).unref()
       return { context, approval: { review: prepared.review, approvalId: pending.approvalId } }
     }
-    const savedId = await adopt()
     if (command.action === 'change') {
+      const savedId = await adopt()
       const change = command.change
       if ('revision' in change && change.revision !== draft.revision) throw changed()
       if (change.action !== 'adopt') await mutateWritingDraft(store, savedId, change)
-    } else {
-      const next = await write(
-        store,
-        { ...draft.input, instruction: command.instruction },
-        signal,
-        currentDraftVersion(draft).text,
-      )
-      if (hasReplyPlaceholder(next.draft))
-        throw new WritingVoiceError(
-          'Ghostwriter left a placeholder in the revision. Your draft is unchanged. Edit it or try a different instruction.',
-          503,
-        )
-      await check()
-      await store.revise(
-        savedId,
-        draft.revision,
-        { ...next, draft: unquotedDraft(next.draft) },
-        'sky',
-        command.instruction,
-      )
-    }
+    } else await rewrite(draft, command.instruction)
     return show()
   }
   const run = async (id: string, version: string, command: ReplyCommand, signal?: AbortSignal, automatic = false) => {

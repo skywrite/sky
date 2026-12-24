@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Drawer, Loader, Modal, Textarea, UnstyledButton } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { hasReplyPlaceholder } from '#lib/needsResponse/replyPlaceholder.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import { SendReview } from '../chat/SendReview.tsx'
@@ -128,6 +128,9 @@ export function ReplyDialog({
   select,
   open,
   onSent,
+  answer,
+  choices,
+  ways,
 }: {
   item: NeedsResponseItem
   items: NeedsResponseItem[]
@@ -135,8 +138,14 @@ export function ReplyDialog({
   select: (next: NeedsResponseItem) => void
   open: (item: NeedsResponseItem) => void
   onSent: () => void
+  /** What the owner already answered, for Ghostwriter to put in their words */
+  answer?: string
+  /** The answers to pick from, under the message */
+  choices?: ReactNode
+  /** The other ways to be done with it, under the reply */
+  ways?: ReactNode
 }) {
-  const reply = useReply(item, onSent)
+  const reply = useReply(item, onSent, answer)
   const { view, busy, working, approval, problem } = reply
   const [pane, setPane] = useState<'draft' | 'thread' | 'why'>('draft')
   const [editing, setEditing] = useState(false)
@@ -304,6 +313,12 @@ export function ReplyDialog({
             <div className="sky-reply-latest">Latest · {context.messages.at(-1)?.body}</div>
           )}
         </div>
+        {choices && (
+          // Another answer rewrites the reply, so it waits until an edit is saved or left.
+          <fieldset className="sky-reply-choices" disabled={editing || locked || outdated}>
+            {choices}
+          </fieldset>
+        )}
         {view?.plan && (
           <section className="sky-reply-take">
             <div className="sky-reply-line">
@@ -439,6 +454,7 @@ export function ReplyDialog({
             )}
           </div>
         )}
+        {ways && !locked && !outdated && <div className="sky-reply-ways">{ways}</div>}
       </div>
       {pane !== 'draft' && (
         <div className="sky-reply-return">

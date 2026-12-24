@@ -1,6 +1,6 @@
 ---
 created: 2026-11-25
-updated: 2026-12-17
+updated: 2026-12-24
 ---
 
 # Needs Response, the response score and the moon
@@ -61,6 +61,7 @@ It can check the linked Slack or Gmail thread.
 Sky's Take explains the recommendation and any decision left to the owner.
 Ghostwriter receives the proposed answer, the captured exchange and directions for the medium through `me_voice`.
 The research results stay out of the writing draft.
+An answer the owner picked on Needs You takes the place of the proposed one, so that reply has no Sky's Take.
 
 The provisional draft lives in `state/needs-response/drafts/` until first use links it to a normal writing draft.
 An unattended attempt uses only the captured exchange for planning and verification.

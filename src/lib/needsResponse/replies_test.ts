@@ -269,6 +269,52 @@ test('old unsaved previews refresh once and preserve adopted drafts, edits and r
   }
 })
 
+test('an answer the owner picked decides what the reply says, and picking the other one changes the reply', async () => {
+  const f = await replyFixture()
+  try {
+    const { id, version } = f.first
+    const run = (action: ReplyCommand) => f.service.run(id, version, action)
+    const yes = { action: 'compose' as const, answer: 'Yes, this afternoon works.' }
+    const no = { action: 'compose' as const, answer: 'No, email is better.' }
+    await run({ action: 'compose' })
+    const first = await run(yes)
+    const same = await run(yes)
+    const plain = await run({ action: 'compose' })
+    assert({
+      given: 'a preview Sky proposed, then a picked answer, opened again with and without it',
+      should: 'write that answer once, without Sky’s own proposal beside it',
+      actual: [f.generated, f.plans.length, first.plan, first.draft!.unsaved, same.draft, plain.draft],
+      expected: [['Ask for both questions by email.', yes.answer], 1, undefined, true, first.draft, first.draft],
+    })
+    const { id: draftId, revision } = first.draft!
+    const text = 'Yes. Is three o’clock good?'
+    const edited = await run({
+      action: 'change',
+      draftId,
+      revision,
+      change: { action: 'edit', revision, text, explanation: '' },
+    })
+    const review = (await run({ action: 'review', draftId: edited.draft!.id, revision: edited.draft!.revision }))
+      .approval!
+    const other = await run(no)
+    const old = await failure(run({ action: 'send', approvalId: review.approvalId }))
+    assert({
+      given: 'the other answer picked after the reply was edited and reviewed',
+      should: 'keep the edited words as an earlier version and expire the review',
+      actual: [
+        other.draft!.versions.map((entry) => entry.text).slice(-2)[0],
+        currentDraftVersion(other.draft!).text,
+        other.draft!.revision > edited.draft!.revision,
+        old.includes('expired'),
+        f.sent,
+      ],
+      expected: [text, revised, true, true, []],
+    })
+  } finally {
+    await f.dispose()
+  }
+})
+
 test('unattended attempts cannot send incomplete wording or supply the preview for a later owner review', async () => {
   const f = await replyFixture()
   try {

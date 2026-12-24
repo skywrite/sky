@@ -5,7 +5,8 @@ import type { DraftMutation } from '#lib/writingVoice/draftActions.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { readReply, ReplyError } from './replyApi.ts'
 
-export function useReply(item: NeedsResponseItem, onSent: () => void) {
+/** `answer` is what the owner already picked. The reply says that, and changes when they pick another. */
+export function useReply(item: NeedsResponseItem, onSent: () => void, answer?: string) {
   const { id, version } = item
   const [view, setView] = useState<ReplyView>()
   const [busy, setBusy] = useState<ReplyCommand['action']>()
@@ -37,11 +38,13 @@ export function useReply(item: NeedsResponseItem, onSent: () => void) {
           onSent()
           return
         }
-        setView(response)
+        const answering = command.action === 'open' && answer !== undefined
+        // Until the picked answer is written, a draft that may say something else stays out of sight.
+        setView(answering ? { ...response, draft: undefined, plan: undefined } : response)
         if (command.action === 'rewrite') setWorking(false)
-        if (command.action === 'open' && !response.draft) {
+        if (command.action === 'open' && (answering || !response.draft)) {
           setBusy('compose')
-          const draft = await request({ action: 'compose' }, controller.signal)
+          const draft = await request({ action: 'compose', answer }, controller.signal)
           if (!controller.signal.aborted) setView(draft)
         }
       } catch (error) {
@@ -68,7 +71,7 @@ export function useReply(item: NeedsResponseItem, onSent: () => void) {
         }
       }
     },
-    [request, onSent],
+    [request, onSent, answer],
   )
   useEffect(() => {
     void process({ action: 'open' })

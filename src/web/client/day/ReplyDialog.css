@@ -109,6 +109,16 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* The answers it comes down to, right under the message that asks. */
+.sky-reply-choices {
+  min-width: 0;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+.sky-reply-ways {
+  margin-top: 18px;
+}
 .sky-reply-take {
   border-top: 1px solid var(--sky-border-soft);
   margin-top: 24px;
