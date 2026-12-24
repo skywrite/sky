@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-21
+updated: 2026-12-24
 ---
 
 # Settings — the web's settings section
@@ -11,18 +11,20 @@ Design notes for `src/service/handler/settings/` and the pages in
 ## The shape
 
 Mainstream-shaped, ruled 2026-08-30 after the first attempt — a raw
-dump of config.jsonc — was rejected. A settings section reads like a
-normal app's: sections in the sidebar (the way Explorer swaps in the
-file tree), plain words, no plumbing keys. The design boards live in
+dump of config.jsonc — was rejected. `/settings` opens the Settings Hub
+(`web/client/settings/SettingsHome.tsx`) on both desktop and phone while keeping
+Sky's main workspace sidebar in place: two summary hero cards above grouped
+section rows with live values, each drilling into its own page with a `‹ Settings`
+back link. Plain words, no plumbing keys. The original design boards live in
 the "Sky Settings" canvas artifact.
 
 More opens Settings, People, and Organizations from either layout.
 The profile pages and their records are owned by [People & Orgs](../../people/docs/README.md).
 
-The Settings navigation includes Appearance, Me, AI, Connections, Browser automation, Extensions,
-Notebook, Advanced, Experimental, and About Sky.
-Me groups About me, Writing style, and Spelling & grammar. AI groups Models, Speech & audio, and Prompts.
-Group labels open their first page; the adjacent disclosure toggles their children.
+The Settings Hub groups General (Appearance, and Updates on an agent's own Sky),
+Me (About Me, Writing Style, Spelling & Grammar), AI (Models, Speech & Audio, Prompts),
+Notebook (Files & Folders, Day Review & Catch-up, Reminders), Integrations
+(Connections, Browser Automation, Extensions), and System (Advanced, Experimental, About Sky).
 `web/client/settings/settingsRoutes.ts` owns canonical paths and legacy aliases, including
 prompt detail paths. Existing `/settings/ai`, `/settings/voice`,
 `/settings/writing-voice`, and `/settings/prompts/...` links keep working.

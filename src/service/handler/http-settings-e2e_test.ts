@@ -126,12 +126,15 @@ test(
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       const base = `http://127.0.0.1:${address.port}`
-      const nav = page.locator('.sky-settings-nav')
+      const home = page.locator('[data-settings-section="home"]')
       const sidebar = page.locator('.sky-side')
       const outbox = sidebar.getByRole('button', { name: 'Outbox', exact: true })
 
-      // 1. Settings shell opens lazily (no remote build check) and rolls back refused theme changes.
+      // 1. Settings Hub opens lazily (no remote build check), opens Appearance, and rolls back refused theme changes.
       await page.goto(`${base}/settings`)
+      await home.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+      const hubTitle = await page.title()
+      await home.getByRole('link', { name: /^Appearance/ }).click()
       await page.getByRole('heading', { name: 'Appearance', exact: true }).waitFor()
       await page.route(
         '**/settings/_api/set',
@@ -148,14 +151,14 @@ test(
       await savedDark
       await page.locator('html[data-mantine-color-scheme="dark"]').waitFor()
       assert({
-        given: 'opening Settings, a refused theme change, and a saved theme switch',
+        given: 'opening Settings Hub, navigating to Appearance, a refused theme change, and a saved theme switch',
         should: 'keep build checks lazy, roll back failed appearance writes, and apply saved color schemes',
-        actual: [buildChecks, await page.title(), schemeAfterRefusal, settings.theme],
-        expected: [0, 'sky · Appearance', 'light', 'dark'],
+        actual: [buildChecks, hubTitle, await page.title(), schemeAfterRefusal, settings.theme],
+        expected: [0, 'sky · Settings', 'sky · Appearance', 'light', 'dark'],
       })
 
       // 2. About Sky: commit status, real automatic-updates policy writes, and back/forward titles.
-      await sidebar.getByRole('link', { name: 'About Sky' }).click()
+      await sidebar.locator('.sky-brand').click()
       await page.getByText('3 commits behind origin/main · 1 commit ahead', { exact: true }).waitFor()
       const initialBuildVisible = await page.getByText('2030-01-15 16:32 · abcd123', { exact: true }).isVisible()
       await page.getByText('2030-01-18 14:45 · abcd456').waitFor()
@@ -164,7 +167,7 @@ test(
         const saved = page.waitForResponse(
           (response) => response.url().endsWith('/settings/_api/updates') && response.request().method() === 'PUT',
         )
-        await page.locator(`[aria-label="${label}"]`).getByText('On', { exact: true }).click()
+        await page.getByRole('switch', { name: label, exact: true }).click()
         return (await (await saved).json()).policy
       }
       const overnightPolicy = await enableUpdateOption('Update overnight')
@@ -200,9 +203,10 @@ test(
         ],
       })
 
-      // 3. About me: save Markdown profile, reload formatted, and surface concurrent edit conflict safely.
-      await nav.getByRole('button', { name: 'Me', exact: true }).click()
-      await page.waitForFunction(() => document.title === 'sky · About me')
+      // 3. About Me: save Markdown profile, reload formatted, and surface concurrent edit conflict safely.
+      await page.locator('.sky-main > .sky-head').getByRole('button', { name: '‹ Settings', exact: true }).click()
+      await home.getByRole('link', { name: /^About me/i }).click()
+      await page.waitForFunction(() => document.title.toLowerCase() === 'sky · about me')
       await page.getByLabel('Your name', { exact: true }).fill('Jane Doe')
       await page.getByLabel('About you', { exact: true }).click()
       await page.keyboard.insertText('I build tools for small teams.')
@@ -230,14 +234,16 @@ test(
       })
 
       // 4. Live experimental Outbox toggle updates sidebar without a document reload, and prod bundle omits dev traces.
-      await nav.getByRole('button', { name: 'Experimental', exact: true }).click()
+      await page.locator('.sky-main > .sky-head').getByRole('button', { name: '‹ Settings', exact: true }).click()
+      await home.getByRole('link', { name: /^Experimental/ }).click()
       await page.evaluate(() => {
         document.documentElement.dataset.settingsSession = 'same-document'
       })
       const savedOutbox = page.waitForResponse('**/settings/_api/set')
-      await page.locator('[aria-label="Outbox"]').getByText('On', { exact: true }).click()
+      await page.getByRole('switch', { name: 'Outbox', exact: true }).click()
       await savedOutbox
-      await page.locator('.sky-main > .sky-head').getByRole('button', { name: '‹ Today', exact: true }).click()
+      await outbox.waitFor({ state: 'visible' })
+      await sidebar.getByRole('button', { name: 'Today', exact: true }).click()
       await outbox.waitFor({ state: 'visible' })
       const hasDevTraces = await page.evaluate(() =>
         performance.getEntriesByType('measure').some((entry) => {
@@ -453,7 +459,7 @@ test(
       // An overnight success is transient in the shell and stays available in About Sky.
       const message = 'Verified the new build.'
       await report(install, 'updated', message, 'c'.repeat(40))
-      await page.goto(`${base}/settings`)
+      await page.goto(`${base}/settings/appearance`)
       const toast = page.locator('.sky-update-toast')
       const waitForToast = () =>
         page.waitForFunction(() => {

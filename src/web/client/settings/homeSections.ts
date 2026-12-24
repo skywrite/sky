@@ -5,19 +5,19 @@ import type { SettingsGroup, SettingsSection } from './settingsRoutes.ts'
  * groups them. Quiet sections are the ones the sidebar dims at its foot.
  */
 export const HOME_SECTIONS: ReadonlyArray<{
-  heading: SettingsGroup | null
+  heading: SettingsGroup | 'General' | 'Integrations' | 'System' | null
   pages: readonly SettingsSection[]
   quiet?: boolean
   /** Only an agent's own Sky shows these. */
   agent?: boolean
 }> = [
-  { heading: null, pages: ['appearance'] },
+  { heading: 'General', pages: ['appearance'] },
   { heading: null, pages: ['updates'], agent: true },
   { heading: 'Me', pages: ['about-me', 'writing-voice', 'spelling-grammar'] },
   { heading: 'AI', pages: ['models', 'speech', 'prompts'] },
   { heading: 'Notebook', pages: ['files-folders', 'day-review', 'reminders'] },
-  { heading: null, pages: ['connections', 'browser-automation', 'extensions'] },
-  { heading: null, pages: ['advanced', 'experimental', 'about'], quiet: true },
+  { heading: 'Integrations', pages: ['connections', 'browser-automation', 'extensions'] },
+  { heading: 'System', pages: ['advanced', 'experimental', 'about'], quiet: true },
 ]
 
 /**

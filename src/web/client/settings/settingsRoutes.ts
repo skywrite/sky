@@ -1,7 +1,7 @@
 export const SETTINGS_PAGES = {
   appearance: {
     label: 'Appearance',
-    href: '/settings',
+    href: '/settings/appearance',
     group: null,
     description: 'Make Sky feel comfortable, from the light in the room to the size of the text.',
   },

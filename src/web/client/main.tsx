@@ -69,7 +69,6 @@ import { openSearch, SearchWorkspace } from './search/search.tsx'
 import { SettingsMain, useSettingsBoot } from './settings/settings.tsx'
 import { useAboutMeDraftGuard } from './settings/settingsAboutMe.tsx'
 import { SettingsHome } from './settings/SettingsHome.tsx'
-import { SettingsNav } from './settings/settingsNav.tsx'
 import { usePromptDraftGuard } from './settings/settingsPrompts.tsx'
 import {
   CONNECTION_PAGE_LABEL,
@@ -237,8 +236,8 @@ function Canvas() {
     : speechPage?.label
   const connectionPage = settingsSection === 'connections' ? connectionPageOf(path) : null
   const isSettings = settingsSection !== null
-  // A phone's /settings lists every section; a wide screen shows Appearance beside the sidebar's list.
-  const settingsHome = narrow && (path === '/settings' || path === '/settings/')
+  // /settings opens the Settings Hub on both desktop and phone; sub-paths open each section.
+  const settingsHome = path === '/settings' || path === '/settings/'
   const peopleRoute = peopleRouteOf(path)
   const placesRoute = placesRouteOf(path)
   // /projects is every project, /projects/<id> opens its brief. Links saved in day files still say
@@ -679,7 +678,7 @@ function Canvas() {
       <ClockAmbient snap={clock} active={isClock} onOpen={openClock} />
     </>
   )
-  const backToDay = explorerFile !== null || settingsSection || isAutomations
+  const backToDay = explorerFile !== null || isAutomations
   const today = backToDay ? (
     <button type="button" className="sky-thread" onClick={() => navigate('/')}>
       <span>‹ Today</span>
@@ -740,11 +739,6 @@ function Canvas() {
             <>
               <div className="sky-side-label">Explorer</div>
               <Tree file={explorerFile} onOpen={(file) => navigate(fileHref(file))} />
-            </>
-          ) : settingsSection ? (
-            <>
-              <div className="sky-side-label">Settings</div>
-              <SettingsNav agent={!!agent} section={settingsSection} navigate={navigate} />
             </>
           ) : isAutomations ? (
             <>
@@ -971,12 +965,7 @@ function Canvas() {
             section={settingsSection}
             path={path}
             navigate={navigate}
-            // On a phone a section's way back is the Settings list; the bar carries Today.
-            back={
-              narrow
-                ? { label: 'Settings', onClick: () => navigate('/settings') }
-                : { label: 'Today', onClick: () => navigate('/') }
-            }
+            back={{ label: 'Settings', onClick: () => navigate('/settings') }}
           />
         ) : isAudition ? (
           <AuditionMain back={{ label: 'Chat', onClick: newChat }} />

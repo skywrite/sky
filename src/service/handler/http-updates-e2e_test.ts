@@ -101,10 +101,14 @@ test(
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
       const main = page.locator('.sky-main')
-      const nav = page.locator('.sky-settings-nav')
+      const home = page.locator('[data-settings-section="home"]')
 
       await page.goto(`${base}/settings`)
-      await nav.getByRole('link', { name: 'Updates', exact: true }).click()
+      const firstLabels = [
+        await home.locator('.sky-list-row .sky-list-label').first().textContent(),
+        await home.locator('.sky-list-row .sky-list-label').nth(1).textContent(),
+      ]
+      await home.getByRole('link', { name: /^Updates/ }).click()
       await main.getByText('Document quotes').waitFor()
       const days = await main.locator('.sky-updates-day').evaluateAll((sections) =>
         sections.map((section) => ({
@@ -124,8 +128,7 @@ test(
       const opened = [
         await page.title(),
         new URL(page.url()).pathname,
-        await nav.locator('a').first().textContent(),
-        await nav.locator('a').nth(1).textContent(),
+        ...firstLabels,
         await link.getAttribute('href'),
         await main.locator('.sky-updates-summary').textContent(),
         await main.locator('.sky-scroll').getByRole('button').count(),
@@ -264,14 +267,18 @@ test(
       await page.setViewportSize({ width: 1440, height: 1000 })
       await page.goto(`${base}/settings/updates`)
       await page.waitForFunction(() => document.title === 'sky · About Sky')
+      const redirectedUrl = new URL(page.url()).pathname
+      const seeUpdatesCount = await main.getByRole('link', { name: 'See updates' }).count()
+      await page.goto(`${base}/settings`)
+      await home.waitFor()
       assert({
         given: 'a phone, an agent that has not updated yet and the owner’s own Sky',
         should: 'fit the screen, explain the empty page and keep the page out of the owner’s Settings',
         actual: [
           wide,
-          new URL(page.url()).pathname,
-          await nav.getByRole('link', { name: 'Updates', exact: true }).count(),
-          await main.getByRole('link', { name: 'See updates' }).count(),
+          redirectedUrl,
+          await home.getByRole('link', { name: /^Updates/ }).count(),
+          seeUpdatesCount,
           errors,
         ],
         expected: [false, '/settings/about', 0, 0, []],

@@ -270,9 +270,9 @@ The rest of the sidebar has a place on the page it belongs to:
 
 - The day's date opens Tomorrow, the past days and the weeks in a sheet (`client/shell/DaysSheet.tsx`).
   It shares `client/shell/DayNav.tsx` with the sidebar.
-- `/settings` lists every section (`client/settings/SettingsHome.tsx`, ordered by `homeSections.ts`).
-  A wide screen still shows Appearance there, beside the sidebar's list.
-  A section's back button returns to the list, which takes the place of the trail.
+- `/settings` opens the Settings Hub (`client/settings/SettingsHome.tsx`, ordered by `homeSections.ts`) on both
+  desktop and phone, keeping the main workspace sidebar in place on wide screens.
+  Each section page's back button returns to `/settings`.
 - An empty chat lists the live chats above its message box.
   Sky Made's row leads that list once Sky has made something.
   A chat opened from that list carries `returnTo=chat`, so its back button returns there.
