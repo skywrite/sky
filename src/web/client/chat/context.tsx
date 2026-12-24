@@ -4,6 +4,7 @@ import { contextAdjustmentText, type ContextAdjustment } from '#universal/ai/con
 import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { GraphQLQueries } from './chatActivity.tsx'
+import { chatHref } from './routes.ts'
 
 /**
  * What sky read — the thread's context as a story, and the hand on it.
@@ -151,7 +152,7 @@ function ChangeRow({ doc, mark }: { doc: ContextDoc; mark: 'add' | 'cut' }) {
       </span>
       <span className="sky-tl-doc">
         <span className="sky-tl-name">
-          <a href={fileHref(doc.path)}>{name}</a>
+          <a href={chatHref(doc.path) ?? fileHref(doc.path)}>{name}</a>
         </span>
         {dir && <span className="sky-tl-dir">{dir}</span>}
       </span>
@@ -330,7 +331,7 @@ function DocRow({
 }: {
   doc: ContextDoc
   busy: boolean
-  onAct: (action: ContextAction, path: string) => void
+  onAct?: (action: ContextAction, path: string) => void
 }) {
   const { name, dir } = split(doc.path)
   const tag = doc.cut ?? (doc.pinned ? 'pinned' : doc.via)
@@ -338,27 +339,29 @@ function DocRow({
   return (
     <div className="sky-ctx-row" data-cut={Boolean(doc.cut)}>
       <span className="sky-ctx-txt">
-        <a href={fileHref(doc.path)}>{name}</a>
+        <a href={chatHref(doc.path) ?? fileHref(doc.path)}>{name}</a>
         {dir && <span className="sky-ctx-dir">{dir}</span>}
       </span>
       <span className="sky-ctx-tok">{tokens(doc.tokens)}</span>
       {tag && <span className="sky-tag">{tag}</span>}
-      <span className="sky-ctx-acts">
-        {doc.cut ? (
-          <Button size="compact-sm" disabled={busy} onClick={() => onAct(byHand ? 'release' : 'pin', doc.path)}>
-            {byHand ? 'Let back' : 'Pin'}
-          </Button>
-        ) : (
-          <>
-            <Button size="compact-sm" disabled={busy} onClick={() => onAct(doc.pinned ? 'release' : 'pin', doc.path)}>
-              {doc.pinned ? 'Unpin' : 'Pin'}
+      {onAct && (
+        <span className="sky-ctx-acts">
+          {doc.cut ? (
+            <Button size="compact-sm" disabled={busy} onClick={() => onAct(byHand ? 'release' : 'pin', doc.path)}>
+              {byHand ? 'Let back' : 'Pin'}
             </Button>
-            <Button size="compact-sm" disabled={busy} onClick={() => onAct('exclude', doc.path)}>
-              Drop
-            </Button>
-          </>
-        )}
-      </span>
+          ) : (
+            <>
+              <Button size="compact-sm" disabled={busy} onClick={() => onAct(doc.pinned ? 'release' : 'pin', doc.path)}>
+                {doc.pinned ? 'Unpin' : 'Pin'}
+              </Button>
+              <Button size="compact-sm" disabled={busy} onClick={() => onAct('exclude', doc.path)}>
+                Drop
+              </Button>
+            </>
+          )}
+        </span>
+      )}
     </div>
   )
 }
@@ -372,7 +375,7 @@ function Rows({
 }: {
   docs: ContextDoc[]
   busy: boolean
-  onAct: (a: ContextAction, p: string) => void
+  onAct?: (a: ContextAction, p: string) => void
 }) {
   const [all, setAll] = useState(false)
   const shown = all || docs.length <= SHOW + 5 ? docs : docs.slice(0, SHOW)
@@ -392,22 +395,22 @@ function Rows({
   )
 }
 
-export function ContextPanel({
-  id,
-  version,
+/** Shared body for Context — embedded in ChatRail's Context tab and standalone ContextPanel. */
+export function ContextBody({
+  context,
+  note,
   busy,
   live,
-  onClose,
+  readOnly = false,
+  onAct,
 }: {
-  id: string
-  /** Moves whenever the thread's context may have changed — the panel re-reads on it */
-  version: number
+  context: ThreadContext | null
+  note: string | null
   busy: boolean
-  /** The step under way while a reply is prepared, or null between turns */
   live: string | null
-  onClose: () => void
+  readOnly?: boolean
+  onAct?: (action: ContextAction, path: string) => Promise<void> | void
 }) {
-  const { context, note, act } = useThreadContext(id, version, true)
   const [now, setNow] = useState(false)
   const [filter, setFilter] = useState('')
   const [adding, setAdding] = useState('')
@@ -421,24 +424,18 @@ export function ContextPanel({
   const stats = context?.stats
 
   const add = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || !adding.trim()) return
+    if (e.key !== 'Enter' || !adding.trim() || !onAct) return
     e.preventDefault()
-    void act('pin', adding.trim()).then(() => setAdding(''))
+    void Promise.resolve(onAct('pin', adding.trim())).then(() => setAdding(''))
   }
 
   return (
-    <aside className="sky-panel">
-      <div className="sky-panel-head">
-        <span className="sky-panel-title">Context</span>
-        {context && stats && (
-          <span className="sky-mini">
-            {context.kept.length} in · {context.cut.length} out · {budgetLine(stats)}
-          </span>
-        )}
-        <Button size="compact-sm" onClick={onClose} aria-label="Close context">
-          ×
-        </Button>
-      </div>
+    <>
+      {context && stats && (
+        <div className="sky-ctx-summary-line">
+          {context.kept.length} in · {context.cut.length} out · {budgetLine(stats)}
+        </div>
+      )}
 
       {note && !live && <div className="sky-condensed">— {note} —</div>}
 
@@ -447,7 +444,7 @@ export function ContextPanel({
       {context && (
         <>
           <div className="sky-panel-label sky-now">
-            What sky sees now
+            {readOnly ? 'What sky saw' : 'What sky sees now'}
             <span className="sky-mini">
               {context.kept.length} in · {context.cut.length} out
             </span>
@@ -469,30 +466,74 @@ export function ContextPanel({
                 In context <span className="sky-mini">{kept.length}</span>
               </div>
               {kept.length === 0 && <div className="sky-ctx-empty">Nothing{filter ? ' matches' : ' in context'}.</div>}
-              <Rows docs={kept} busy={busy} onAct={act} />
+              <Rows docs={kept} busy={busy} onAct={readOnly ? undefined : onAct} />
 
               {cut.length > 0 && (
                 <>
                   <div className="sky-panel-label">
                     Left out <span className="sky-mini">{cut.length}</span>
                   </div>
-                  <Rows docs={cut} busy={busy} onAct={act} />
+                  <Rows docs={cut} busy={busy} onAct={readOnly ? undefined : onAct} />
                 </>
               )}
             </>
           )}
 
-          <div className="sky-panel-label">Pin a file</div>
-          <TextInput
-            size="sm"
-            value={adding}
-            onChange={(e) => setAdding(e.currentTarget.value)}
-            onKeyDown={add}
-            disabled={busy}
-            placeholder="path/in/your/notebook.md — Enter to pin"
-          />
+          {readOnly ? (
+            <p className="sky-chat-rail-note">Recorded from this chat’s saved log. Send a follow-up to pin files.</p>
+          ) : (
+            onAct && (
+              <>
+                <div className="sky-panel-label">Pin a file</div>
+                <TextInput
+                  size="sm"
+                  value={adding}
+                  onChange={(e) => setAdding(e.currentTarget.value)}
+                  onKeyDown={add}
+                  disabled={busy}
+                  placeholder="path/in/your/notebook.md — Enter to pin"
+                />
+              </>
+            )
+          )}
         </>
       )}
+    </>
+  )
+}
+
+export function ContextPanel({
+  id,
+  version,
+  busy,
+  live,
+  onClose,
+}: {
+  id: string
+  /** Moves whenever the thread's context may have changed — the panel re-reads on it */
+  version: number
+  busy: boolean
+  /** The step under way while a reply is prepared, or null between turns */
+  live: string | null
+  onClose: () => void
+}) {
+  const { context, note, act } = useThreadContext(id, version, true)
+  const stats = context?.stats
+
+  return (
+    <aside className="sky-panel">
+      <div className="sky-panel-head">
+        <span className="sky-panel-title">Context</span>
+        {context && stats && (
+          <span className="sky-mini">
+            {context.kept.length} in · {context.cut.length} out · {budgetLine(stats)}
+          </span>
+        )}
+        <Button size="compact-sm" onClick={onClose} aria-label="Close context">
+          ×
+        </Button>
+      </div>
+      <ContextBody context={context} note={note} busy={busy} live={live} onAct={act} />
     </aside>
   )
 }

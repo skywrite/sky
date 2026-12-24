@@ -1,4 +1,5 @@
 import type { WorkstreamSource } from '#lib/workstreams/types.ts'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 
 const sourceName = (sources: WorkstreamSource[], id: string) => {
@@ -21,7 +22,7 @@ export function Evidence({
           <blockquote key={`${entry.sourceId}-${index}`}>
             <p>{entry.quote}</p>
             {source ? (
-              <a href={fileHref(source.path)}>{sourceName(sources, entry.sourceId)} ↗</a>
+              <a href={chatHref(source.path) ?? fileHref(source.path)}>{sourceName(sources, entry.sourceId)} ↗</a>
             ) : (
               <span>Source unavailable</span>
             )}

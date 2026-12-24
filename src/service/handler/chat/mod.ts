@@ -53,6 +53,7 @@ import {
 import { adjustmentInModelTokens } from '#shared/models/Chat/modelTokens.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { thrownOutcome, TimingSpan } from '#shared/timing/mod.ts'
 import { timingLine } from '#shared/timing/summary.ts'
 import {
@@ -88,6 +89,7 @@ import { registerLegalReviewRoutes } from './legalReview.ts'
 import { restoredModelPrefs } from './modelSettings.ts'
 import { ChatPlanController } from './plan.ts'
 import { registerReplyThreads, type ReplyThreadHost } from './replyThreads.ts'
+import { chatHref, chatPathOf, readSavedChatView, updateSavedChatMetadata } from './savedChat.ts'
 import { registerSelectionStarts, type SelectionStartOptions } from './selection.ts'
 import { sourceChatHref, type ChatSourceLinks } from './sourceLinks.ts'
 import { timelineOf } from './timeline.ts'
@@ -377,6 +379,8 @@ export interface ChatRoutesOptions {
   aboutMePath?: string
   /** Background progressive tag/rel enricher run after each turn on non-temporary chats. */
   liveEnrich?: LiveChatEnricher
+  /** Live notebook index, refreshed when a saved chat's tags/rel are edited directly. */
+  markdownStore?: MarkdownStore | null
 }
 
 /**
@@ -1826,9 +1830,86 @@ export function createChatRoutes(
       for (const [liveId, thread] of threads) {
         if (savedOf(thread, baseDir) === saved) return c.redirect(`/thread/${encodeURIComponent(liveId)}`)
       }
-      if (await options.openSaved?.(saved)) return c.redirect(explorerHref(saved))
+      if (await options.openSaved?.(saved)) return c.redirect(chatHref(saved) ?? explorerHref(saved))
     }
     return c.text('This source chat is no longer available. It may have been temporary or deleted.', 404)
+  })
+
+  // Dedicated saved-chat view: reads a closed transcript without turning it into a live thread.
+  // If that transcript is already open live, reports its thread ID so the client jumps straight there.
+  app.get('/saved', async (c) => {
+    await restored
+    const rawPath = c.req.query('path')?.trim()
+    const day = c.req.query('day')?.trim()
+    const slug = c.req.query('slug')?.trim()
+    const relPath = rawPath || (day && slug ? chatPathOf(day, slug, options.timeDir, baseDir) : null)
+    if (!relPath) return c.json({ message: 'Valid chat day and slug (or path) are required.' }, 400)
+
+    for (const [liveId, thread] of threads) {
+      if (savedOf(thread, baseDir) === relPath) return c.json({ liveThreadId: liveId })
+    }
+    try {
+      const view = await readSavedChatView({
+        relPath,
+        baseDir,
+        chatLogDir: options.chatLogDir,
+        settings: options.settings,
+      })
+      if (!view) return c.json({ message: 'Chat not found.' }, 404)
+      return c.json(view)
+    } catch (error) {
+      return c.json({ message: error instanceof Error ? error.message : 'Could not read this chat.' }, 400)
+    }
+  })
+
+  // Direct frontmatter edit on a closed saved chat (tags / rel) without reopening a live thread.
+  app.patch('/saved/metadata', async (c) => {
+    await restored
+    const body = (await c.req.json().catch(() => null)) as {
+      path?: unknown
+      tags?: unknown
+      rel?: unknown
+      version?: unknown
+    } | null
+    const relPath = typeof body?.path === 'string' ? body.path.trim() : ''
+    if (!relPath) return c.json({ message: 'path is required' }, 400)
+    const tags =
+      body?.tags === undefined
+        ? undefined
+        : Array.isArray(body.tags) && body.tags.every((item) => typeof item === 'string')
+          ? (body.tags as string[])
+          : null
+    const rel =
+      body?.rel === undefined
+        ? undefined
+        : Array.isArray(body.rel) && body.rel.every((item) => typeof item === 'string')
+          ? (body.rel as string[])
+          : null
+    if (tags === null || rel === null) return c.json({ message: 'tags and rel must be string arrays' }, 400)
+    if (tags === undefined && rel === undefined) return c.json({ message: 'tags or rel is required' }, 400)
+    // If a live thread owns this file right now, edit the live session instead so nothing diverges.
+    for (const [liveId, thread] of threads) {
+      if (savedOf(thread, baseDir) === relPath) {
+        if (tags !== undefined) thread.session.setManualTags(tags)
+        if (rel !== undefined) thread.session.setManualRel(rel)
+        thread.updatedAt = ++tick
+        await snapshotThread(thread)
+        return c.json({ liveThreadId: liveId, ...metadataOf(liveId, thread) })
+      }
+    }
+    try {
+      const updated = await updateSavedChatMetadata({
+        relPath,
+        baseDir,
+        tags,
+        rel,
+        expectedVersion: typeof body?.version === 'number' ? body.version : undefined,
+        markdownStore: options.markdownStore,
+      })
+      return c.json(updated)
+    } catch (error) {
+      return c.json({ message: error instanceof Error ? error.message : 'Could not update chat metadata.' }, 400)
+    }
   })
 
   app.get('/:id/metadata', async (c) => {

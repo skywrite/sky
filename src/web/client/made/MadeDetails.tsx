@@ -1,5 +1,6 @@
 import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref as explorerHref } from '../explorer/explorer.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { madeApi } from './api.ts'
@@ -58,7 +59,7 @@ export function MadeDetails({
     item.chat?.thread && live
       ? `/thread/${encodeURIComponent(item.chat.thread)}?returnTo=chat`
       : item.chat?.saved
-        ? explorerHref(item.chat.saved)
+        ? (chatHref(item.chat.saved) ?? explorerHref(item.chat.saved))
         : null
   // Something new can start from what can be looked at: not from an episode, nor from a file that is gone.
   const keepable = !track && Boolean(item.url || item.file?.present)

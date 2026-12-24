@@ -1,4 +1,5 @@
 import { Button } from '@mantine/core'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { Prose } from './Prose.tsx'
 import { RelatedWork } from './RelatedWork.tsx'
@@ -83,7 +84,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
           </p>
         ))}
         {item.sources.map((source) => (
-          <a className="sky-workstream-source" key={source.id} href={fileHref(source.path)}>
+          <a className="sky-workstream-source" key={source.id} href={chatHref(source.path) ?? fileHref(source.path)}>
             {source.label || source.path}
             {source.sensitive ? ' · Sensitive' : ''} ↗
           </a>

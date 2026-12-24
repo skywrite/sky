@@ -2,6 +2,7 @@ import { ActionIcon, Button, FileButton, Menu, UnstyledButton } from '@mantine/c
 import { type DragEvent, Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import { calendarDurationMinutes } from '../../../service/handler/import/calendarDuration.ts'
 import { filesHref, type Kept, moveIn, readListing } from '../attachments/files.tsx'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { acceptsImports, type ImportJob, importStateWord, type MeetingImport, useFileDrop } from '../import/import.tsx'
 import { meetingHref } from '../meetings/meetingPage.tsx'
@@ -566,7 +567,7 @@ function ChatsSection({
               href={
                 row.target.kind === 'live'
                   ? `/thread/${encodeURIComponent(row.target.id)}?returnTo=${encodeURIComponent(today ? '/' : `/${ymd}`)}`
-                  : fileHref(row.target.path)
+                  : (chatHref(row.target.path) ?? fileHref(row.target.path))
               }
             >
               {row.title}

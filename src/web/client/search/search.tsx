@@ -20,6 +20,7 @@ import {
   type SearchResult,
 } from '../../../service/handler/search/types.ts'
 import type { Backlink } from '../../../service/handler/vocabulary/mod.ts'
+import { chatHref } from '../chat/routes.ts'
 import { type ExplorerDoc, fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { LinkIcon } from '../links/linkIcon.tsx'
@@ -343,7 +344,7 @@ function Preview({
               current.backlinks?.map((link) => (
                 <a
                   key={link.path}
-                  href={meetingHref(link.path) ?? messageHref(link.path) ?? fileHref(link.path)}
+                  href={meetingHref(link.path) ?? messageHref(link.path) ?? chatHref(link.path) ?? fileHref(link.path)}
                   className="sky-search-related"
                 >
                   <span>

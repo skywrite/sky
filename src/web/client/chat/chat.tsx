@@ -36,6 +36,7 @@ import { toolDisplayName } from '#universal/ai/toolDisplay.ts'
 import { turnLimitOf, turnLimitText, type TurnLimit } from '#universal/ai/turnLimit.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
+import type { ChatMetadataView } from '../../../service/handler/chat/enrichment.ts'
 import type { ToolFilePath } from '../../../service/handler/chat/toolFilePath.ts'
 import type { UnwindBlocker } from '../../../service/handler/chat/unwind.ts'
 import { threadsChanged } from '../day/day.tsx'
@@ -44,6 +45,7 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedBlocks, RenderedHtml } from '../lib/renderedHtml.tsx'
 import { RunMade } from '../made/RunMade.tsx'
 import { focusRaisesKeyboard } from '../shell/focusRaisesKeyboard.ts'
+import { RailToggle } from '../shell/railToggle.tsx'
 import { useKeyboardFrame } from '../shell/useKeyboardFrame.ts'
 import { VoiceButton, VoiceStatus, VoiceTranscript } from '../voice/voice.tsx'
 import { writerLabel } from '../writing/writerLabel.ts'
@@ -52,20 +54,27 @@ import { ChatActivity, type TurnQueries } from './chatActivity.tsx'
 import { agentModelDetails } from './chatAgentModel.ts'
 import { calendarActivitySummary, calendarRunLabel } from './chatCalendarActivity.ts'
 import { ChatCalendarDraft } from './chatCalendarDraft.tsx'
-import { clearChatDraft, useChatDraft, type ChatDraft, type DraftReference } from './chatDraft.ts'
+import {
+  clearChatDraft,
+  takePendingReply,
+  takePendingSend,
+  useChatDraft,
+  type ChatDraft,
+  type DraftReference,
+} from './chatDraft.ts'
 import { FileClips, Paperclip, type PendingChatFile, useChatFiles } from './chatFiles.tsx'
 import { ChatImages, replyImages } from './chatImages.tsx'
 import { chatLinkHref, onChatLinkClick } from './chatLinks.ts'
 import { renderChatMarkdown, renderStreamingChatMarkdown } from './chatMarkdown.ts'
 import { chatMessageId, ChatTurnNavigation } from './chatNavigation.tsx'
 import { ChatPlanBar, ChatPlanPanel } from './chatPlan.tsx'
+import { ChatRail, type ChatRailBranch } from './ChatRail.tsx'
 import { ChatSelectionMenu } from './chatSelection.tsx'
 import { QuestionMenu, UnwindNote, type UnwindNoteState, useUnwind } from './chatUnwind.tsx'
 import { useChatVoice } from './chatVoice.ts'
 import { ChatWritingDraft, WritingDraftReply } from './chatWritingDraft.tsx'
 import { splitWritingDrafts, useWritingDrafts, writingDraftReplies, writingDraftRequest } from './chatWritingDrafts.ts'
 import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
-import { ContextPanel } from './context.tsx'
 import { ChatControls, TemporaryControl } from './controls.tsx'
 import { CopyResponseButton } from './CopyResponseButton.tsx'
 import { recordChoice, type ChatDefault } from './defaultChoice.ts'
@@ -83,10 +92,12 @@ import {
   type ReplyThreadSummary,
 } from './replyThreads.tsx'
 import { ResearchBar } from './ResearchBar.tsx'
+import { chatHref } from './routes.ts'
 import { slackToMarkdown } from './slackMarkdown.ts'
 import { compactLine } from './toolLines.ts'
 import { FieldsView, RunLines } from './toolLinesView.tsx'
 import { awaitReturn, frames } from './turnStream.ts'
+import { useChatMetadata } from './useChatMetadata.ts'
 import { useComposerRoom } from './useComposerRoom.ts'
 import { useMessageDelivery } from './useMessageDelivery.ts'
 import { useTapToWrite } from './useTapToWrite.ts'
@@ -262,6 +273,8 @@ export interface ThreadState {
   defaultOffer?: 'inline' | 'suggest'
   /** Moves whenever the context may have changed — a rebuild, a finished turn, a new budget; the panel re-reads on it */
   contextVersion: number
+  /** Latest tags, links, files, and progressive enrichment status for this thread */
+  metadata: ChatMetadataView | null
   /** Tool calls waiting for the person's go, oldest first */
   approvals: Approval[]
   /** Calls answered this thread, oldest first */
@@ -283,6 +296,7 @@ type Action =
   | { type: 'research'; id: string; progress: ResearchProgress }
   | { type: 'plan'; id: string; plan: ChatPlan | null; queued: QueuedChatInstruction[] }
   | { type: 'title'; id: string; title: string }
+  | { type: 'metadata'; id: string; metadata: ChatMetadataView }
   | {
       type: 'loaded'
       research?: ResearchProgress
@@ -303,6 +317,7 @@ type Action =
       day?: string | null
       branches?: SavedBranch[]
       interrupted?: Interrupted | null
+      metadata?: ChatMetadataView | null
     }
   /** The thread as the service holds it, read back while a turn runs without a stream on this page */
   | {
@@ -320,6 +335,7 @@ type Action =
       queries?: TurnQueries[]
       interrupted?: Interrupted | null
       fixed?: number
+      metadata?: ChatMetadataView | null
     }
   /** A delete from the first question: nothing of the thread is left but its tuning */
   | { type: 'emptied'; id: string }
@@ -414,6 +430,7 @@ function initial(id: string): ThreadState {
     documents: null,
     settings: null,
     contextVersion: 0,
+    metadata: null,
     approvals: [],
     answered: [],
     runs: [],
@@ -447,6 +464,8 @@ function reduce(state: ThreadState, action: Action): ThreadState {
       return { ...state, plan: action.plan, queued: action.queued }
     case 'title':
       return { ...state, title: action.title }
+    case 'metadata':
+      return { ...state, metadata: action.metadata }
     case 'loaded': {
       // A read-back that lands after the person already typed must not
       // erase what they sent; the service holds it either way.
@@ -477,6 +496,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         runs: action.runs ?? [],
         queries: action.queries ?? [],
         interrupted: action.interrupted ?? null,
+        metadata: action.metadata ?? state.metadata,
         plan: action.plan === undefined ? state.plan : action.plan,
         research: busy ? (action.research ?? null) : null,
         queued: action.queued ?? state.queued,
@@ -498,6 +518,7 @@ function reduce(state: ThreadState, action: Action): ThreadState {
         runs: action.runs,
         queries: action.queries ?? state.queries,
         interrupted: action.interrupted ?? null,
+        metadata: action.metadata ?? state.metadata,
         plan: action.plan === undefined ? state.plan : action.plan,
         research: action.busy || action.research?.id === state.research?.id ? (action.research ?? null) : null,
         queued: action.queued ?? state.queued,
@@ -807,7 +828,7 @@ export function threadTitle(turns: Turn[], inherited = 0): string | null {
 // -----------------------------------------------------------------------------
 
 /** A thread as the service reads it back. */
-interface ThreadBody {
+export interface ThreadBody {
   plan?: ChatPlan | null
   research?: ResearchProgress
   queued?: QueuedChatInstruction[]
@@ -831,6 +852,7 @@ interface ThreadBody {
   timings?: Array<{ at: number; text: string }>
   adjustments?: Array<{ at: number; adjustment: ContextAdjustment }>
   interrupted?: { message: string; when?: string | null } | null
+  metadata?: ChatMetadataView | null
 }
 
 /** The message a restart took, as the page shows it — its stamp cut to the hour and minute. */
@@ -838,7 +860,9 @@ function interruptedOf(body: ThreadBody): Interrupted | null {
   return body.interrupted ? { message: body.interrupted.message, time: body.interrupted.when?.slice(11) } : null
 }
 
-function turnsOf(body: ThreadBody): Turn[] {
+export function turnsOf(
+  body: Pick<ThreadBody, 'turns' | 'usage' | 'timings' | 'adjustments' | 'branchPoints'>,
+): Turn[] {
   const usageAt = new Map(
     (body.usage ?? []).map(({ at, model, modelLabel, effort, ...usage }) => [at, { usage, model, modelLabel, effort }]),
   )
@@ -903,6 +927,7 @@ export function useChat(id: string) {
       runs: body.runs ?? [],
       queries: body.queries ?? [],
       interrupted: interruptedOf(body),
+      metadata: body.metadata ?? null,
       plan: body.plan ?? null,
       queued: body.queued ?? [],
       research: body.research,
@@ -963,6 +988,7 @@ export function useChat(id: string) {
           day: body.day ?? null,
           branches: body.branches ?? [],
           interrupted: interruptedOf(body),
+          metadata: body.metadata ?? null,
           plan: body.plan ?? null,
           queued: body.queued ?? [],
           research: body.research,
@@ -1003,6 +1029,7 @@ export function useChat(id: string) {
             runs: body.runs ?? [],
             queries: body.queries ?? [],
             interrupted: interruptedOf(body),
+            metadata: body.metadata ?? null,
             plan: body.plan ?? null,
             queued: body.queued ?? [],
             research: body.research,
@@ -1273,6 +1300,9 @@ export function useChat(id: string) {
               break
             case 'title':
               if (typeof d.title === 'string') dispatch({ id, type: 'title', title: d.title })
+              break
+            case 'metadata-updated':
+              if (d.metadata) dispatch({ id, type: 'metadata', metadata: d.metadata as ChatMetadataView })
               break
             case 'user-message':
               dispatch({ id, type: 'user-message', content: d.content as string })
@@ -2474,7 +2504,9 @@ export function ThreadColumn({
                 {state.parent.id ? (
                   <a href={`/thread/${state.parent.id}`}>{state.parent.title ?? 'the chat it left'}</a>
                 ) : (
-                  <a href={`/explorer/${state.parent.chat}`}>{state.parent.title ?? 'the chat it left'}</a>
+                  <a href={chatHref(state.parent.chat) ?? fileHref(state.parent.chat)}>
+                    {state.parent.title ?? 'the chat it left'}
+                  </a>
                 )}{' '}
                 from turn {state.parent.turn} —
               </div>
@@ -2487,6 +2519,8 @@ export function ThreadColumn({
                     {k > 0 && ', '}
                     {b.id !== null ? (
                       <a href={`/thread/${b.id}`}>{b.title ?? 'a new chat'}</a>
+                    ) : b.chat ? (
+                      <a href={chatHref(b.chat) ?? fileHref(b.chat)}>{b.title ?? 'a saved chat'}</a>
                     ) : onOpenSaved && b.chat ? (
                       <button type="button" className="sky-link" onClick={() => onOpenSaved(b.chat!)}>
                         {b.title ?? 'a saved chat'}
@@ -2883,6 +2917,7 @@ export function ChatMain({
   branches,
   onBranched,
   onOpenSaved,
+  onNavigate,
   liveChats,
 }: {
   chat: Chat
@@ -2895,6 +2930,8 @@ export function ChatMain({
   onBranched?: (id: string) => void
   /** A saved branch opens as a thread to continue */
   onOpenSaved?: (chat: string) => void
+  /** Turn the page in place when opening a linked record or branch from the rail */
+  onNavigate?: (to: string) => void
   /** On a phone, the live chats an empty chat lists in place of its hint */
   liveChats?: ReactNode
 }) {
@@ -2995,6 +3032,24 @@ export function ChatMain({
     }
   }
   useEffect(() => {
+    if (!state.id || !state.loaded || !state.settings || state.phase !== 'idle' || chat.tuning) return
+    const pending = takePendingSend(state.id)
+    if (!pending) return
+    void chat.send(pending).then((result) => {
+      if (!result.ok) draft.setText(pending)
+    })
+  }, [state.id, state.loaded, state.settings, state.phase, chat.tuning, chat.send, draft.setText])
+
+  useEffect(() => {
+    if (!state.id || !state.loaded || replyMode) return
+    const pending = takePendingReply(state.id)
+    if (!pending) return
+    void openReply(pending)
+    // Only consume once when a thread loads.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.id, state.loaded, replyMode])
+
+  useEffect(() => {
     if (!endRequested) return
     setEndRequested(false)
     onEnd()
@@ -3003,244 +3058,282 @@ export function ChatMain({
     if (await call.end()) setEndRequested(true)
   }
 
+  const metadataVersion = `${state.turns.length}:${state.contextVersion}:${state.phase}:${state.settings?.saves ?? ''}`
+  const [metaTick, setMetaTick] = useState(0)
+  useEffect(() => {
+    setMetaTick((n) => n + 1)
+  }, [metadataVersion])
+  const liveMeta = useChatMetadata(state.id, metaTick, state.metadata)
+  const railBranches: ChatRailBranch[] = useMemo(
+    () =>
+      (branches ?? []).map((b) => ({
+        key: b.id ?? b.chat ?? `${b.turn}:${b.title ?? ''}`,
+        title: b.title || `Branch from turn ${b.turn}`,
+        turn: b.turn,
+        href: b.id ? `/thread/${encodeURIComponent(b.id)}` : (chatHref(b.chat ?? '') ?? fileHref(b.chat ?? '')),
+        live: Boolean(b.id),
+      })),
+    [branches],
+  )
+
   return (
     <div
-      className="sky-main"
+      className="sky-main sky-main-rail"
+      data-rail={panel && !voiceMode ? 'open' : 'closed'}
       data-temporary={state.settings?.saves === false}
       data-conversation={!empty || undefined}
       onClick={onChatLinkClick}
     >
-      <header className="sky-head sky-chat-head">
-        <Button size="sm" className="sky-chat-back" onClick={back.onClick} style={{ marginLeft: -10 }}>
-          ‹ {back.label}
-        </Button>
-        <span className="sky-title" title={title}>
-          {title}
-        </span>
-        {(state.saved || !voiceMode) && (
-          <nav className="sky-tabs">
-            {state.saved && (
-              <Button size="sm" component="a" href={fileHref(state.saved)}>
-                Open document
-              </Button>
-            )}
-            {!voiceMode && state.documents !== null && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  closeReply()
-                  closePlan()
-                  setPanel((open) => !open)
-                }}
-                data-active={panel}
-              >
-                Context · {state.documents}
-              </Button>
-            )}
-            {!voiceMode && <TemporaryControl chat={chat} />}
-            {!voiceMode && endable && (
-              <Button
-                size="sm"
-                className="sky-chat-close"
-                onClick={() => void endConversation()}
-                disabled={
-                  busy ||
-                  !state.loaded ||
-                  !state.settings ||
-                  chat.tuning ||
-                  call.syncing ||
-                  replies.some((reply) => reply.busy)
-                }
-              >
-                {!started || state.settings?.saves === false
-                  ? state.phase === 'saving'
-                    ? 'Closing…'
-                    : 'Discard'
-                  : state.phase === 'saving'
-                    ? 'Saving…'
-                    : 'Save & close'}
-              </Button>
-            )}
-          </nav>
-        )}
-      </header>
-
-      {state.plan && (
-        <ChatPlanBar
-          plan={state.plan}
-          busy={busy}
-          needsApproval={state.approvals.length > 0}
-          opened={planOpen}
-          onOpen={() => {
-            closeReply()
-            setPanel(false)
-            setPlanOpen(true)
-          }}
-        />
-      )}
-      <div
-        className="sky-split"
-        data-reply-open={(!voiceMode && (activeReply !== null || openingReply !== null)) || undefined}
-      >
-        <div className="sky-split-main sky-chat-drop-target" {...attachments.drop}>
-          {!replyMode && !voiceMode && <LegalReviewSummary chatId={state.id} busy={busy} />}
-          {!voiceMode && state.research && (
-            <ResearchBar key={state.research.id} chat={chat} progress={state.research} />
-          )}
-          {attachments.dragging && (
-            <div className="sky-chat-drop" role="status">
-              <Paperclip />
-              <span>Drop files to attach. You can mark up photos before sending.</span>
-            </div>
-          )}
-          <div className="sky-chat-viewport" hidden={voiceMode}>
-            <div className="sky-scroll" ref={scrollRef}>
-              {empty ? (
-                (liveChats ?? (
-                  <div className="sky-blank">
-                    <p>
-                      Ask a question, or hand Sky a task.
-                      <br />
-                      For work with several steps, a live plan will track progress here.
-                    </p>
-                  </div>
-                ))
-              ) : (
-                <div className="sky-col">
-                  <ThreadColumn
-                    chat={chat}
-                    sendDisabled={sendDisabled}
-                    title={title}
-                    branches={branches}
-                    onBranched={replyMode ? undefined : onBranched}
-                    onOpenSaved={onOpenSaved}
-                    replyMode={replyMode}
-                    onReplyThread={replyMode ? undefined : (point, draftId) => void openReply(point, draftId)}
-                    replyThreads={replies}
-                    activeReplyId={activeReply ?? undefined}
-                  />
-                  {replyError && (
-                    <p className="sky-chat-file-error" role="alert">
-                      {replyError}
-                    </p>
-                  )}
-                  {call.visible && <VoiceTranscript voice={call.voice} />}
-                </div>
+      <div className="sky-chat-column">
+        <header className="sky-head sky-chat-head">
+          <Button size="sm" className="sky-chat-back" onClick={back.onClick} style={{ marginLeft: -10 }}>
+            ‹ {back.label}
+          </Button>
+          <span className="sky-title" title={title}>
+            {title}
+          </span>
+          {(state.saved || !voiceMode) && (
+            <nav className="sky-tabs">
+              {state.saved && (
+                <Button size="sm" component="a" href={fileHref(state.saved)}>
+                  Open in Explorer
+                </Button>
               )}
-            </div>
-            <ChatTurnNavigation
-              chatId={state.id}
-              turns={state.turns}
-              scroll={scrollRef}
-              onNavigate={pauseFollow}
-              firstVisible={replyMode ? state.inherited : 0}
-              temporary={state.settings?.saves === false}
-              visible={!voiceMode}
-            />
-          </div>
+              {!voiceMode && <TemporaryControl chat={chat} />}
+              {!voiceMode && endable && (
+                <Button
+                  size="sm"
+                  className="sky-chat-close"
+                  onClick={() => void endConversation()}
+                  disabled={
+                    busy ||
+                    !state.loaded ||
+                    !state.settings ||
+                    chat.tuning ||
+                    call.syncing ||
+                    replies.some((reply) => reply.busy)
+                  }
+                >
+                  {!started || state.settings?.saves === false
+                    ? state.phase === 'saving'
+                      ? 'Closing…'
+                      : 'Discard'
+                    : state.phase === 'saving'
+                      ? 'Saving…'
+                      : 'Save & close'}
+                </Button>
+              )}
+              {!voiceMode && !panel && (
+                <RailToggle
+                  open={false}
+                  openLabel="Show sidebar"
+                  closeLabel="Hide sidebar"
+                  onClick={() => {
+                    closeReply()
+                    closePlan()
+                    setPanel(true)
+                  }}
+                />
+              )}
+            </nav>
+          )}
+        </header>
 
-          {voiceMode && <VoicePresence voice={call.voice} />}
-          <VoiceStatus
-            voice={call.voice}
-            syncing={call.syncing}
-            error={call.error}
-            onEnd={() => void call.end()}
-            onRetry={() => void call.retry()}
-          />
-          <Composer
-            chat={chat}
-            draft={draft}
-            hidden={voiceMode}
-            autoFocus={!opensQuietly}
-            placeholder={
-              busy && state.plan
-                ? 'Add an instruction…'
-                : draft.references.length > 0
-                  ? 'What should Sky make from this?'
-                  : state.saved
-                    ? 'Continue this chat…'
-                    : 'Message sky…'
-            }
-            attach={attachments.attach}
-            status={
-              attachments.error && (
-                <p className="sky-chat-file-error" role="alert">
-                  {attachments.error}
-                </p>
-              )
-            }
-            sendDisabled={sendDisabled}
-            trailingAction={
-              <VoiceButton
-                active={call.active}
-                disabled={
-                  !call.active &&
-                  (busy || call.preparing || call.syncing || chat.tuning || !state.loaded || !state.settings)
-                }
-                onClick={() => {
-                  if (call.active) void call.end()
-                  else void call.start()
-                }}
-              />
-            }
-          />
-        </div>
-        {planOpen && state.plan && (
-          <ChatPlanPanel
-            id={state.id}
+        {state.plan && (
+          <ChatPlanBar
             plan={state.plan}
-            queued={state.queued}
             busy={busy}
             needsApproval={state.approvals.length > 0}
-            approvals={state.approvals.map((approval) => (
-              <Fragment key={approval.id}>
-                <ApprovalCard
-                  approval={approval}
-                  chatId={state.id}
-                  onChange={chat.updateApproval}
-                  onAnswer={(...args) => chat.answer(approval.id, ...args)}
-                />
-              </Fragment>
-            ))}
-            onAction={chat.planAction}
-            onClose={closePlan}
-            onAdjust={() => {
-              closePlan()
-              setTimeout(() => window.dispatchEvent(new CustomEvent('sky-draft-focus', { detail: state.id })), 250)
+            opened={planOpen}
+            onOpen={() => {
+              closeReply()
+              setPanel(false)
+              setPlanOpen(true)
             }}
           />
         )}
-        {panel && !voiceMode && (
-          <ContextPanel
-            id={state.id}
-            version={state.contextVersion}
-            busy={busy}
-            live={busy ? state.gather : null}
-            onClose={() => setPanel(false)}
-          />
-        )}
-        {openingReply && !voiceMode && (
-          <aside className="sky-reply-panel" aria-label="Thread" aria-busy="true">
-            <header className="sky-reply-panel-head">
-              <h2>Thread</h2>
-              <ActionIcon aria-label="Close thread" onClick={closeReply}>
-                ×
-              </ActionIcon>
-            </header>
-            <p className="sky-reply-empty" role="status">
-              Opening thread…
-            </p>
-          </aside>
-        )}
-        {openReplies.map((reply) => (
-          <ReplyThreadPanel
-            key={reply.id}
-            thread={reply}
-            visible={!voiceMode && activeReply === reply.id}
-            onClose={closeReply}
-          />
-        ))}
+        <div
+          className="sky-split"
+          data-reply-open={(!voiceMode && (activeReply !== null || openingReply !== null)) || undefined}
+        >
+          <div className="sky-split-main sky-chat-drop-target" {...attachments.drop}>
+            {!replyMode && !voiceMode && <LegalReviewSummary chatId={state.id} busy={busy} />}
+            {!voiceMode && state.research && (
+              <ResearchBar key={state.research.id} chat={chat} progress={state.research} />
+            )}
+            {attachments.dragging && (
+              <div className="sky-chat-drop" role="status">
+                <Paperclip />
+                <span>Drop files to attach. You can mark up photos before sending.</span>
+              </div>
+            )}
+            <div className="sky-chat-viewport" hidden={voiceMode}>
+              <div className="sky-scroll" ref={scrollRef}>
+                {empty ? (
+                  (liveChats ?? (
+                    <div className="sky-blank">
+                      <p>
+                        Ask a question, or hand Sky a task.
+                        <br />
+                        For work with several steps, a live plan will track progress here.
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="sky-col">
+                    <ThreadColumn
+                      chat={chat}
+                      sendDisabled={sendDisabled}
+                      title={title}
+                      branches={branches}
+                      onBranched={replyMode ? undefined : onBranched}
+                      onOpenSaved={onOpenSaved}
+                      replyMode={replyMode}
+                      onReplyThread={replyMode ? undefined : (point, draftId) => void openReply(point, draftId)}
+                      replyThreads={replies}
+                      activeReplyId={activeReply ?? undefined}
+                    />
+                    {replyError && (
+                      <p className="sky-chat-file-error" role="alert">
+                        {replyError}
+                      </p>
+                    )}
+                    {call.visible && <VoiceTranscript voice={call.voice} />}
+                  </div>
+                )}
+              </div>
+              <ChatTurnNavigation
+                chatId={state.id}
+                turns={state.turns}
+                scroll={scrollRef}
+                onNavigate={pauseFollow}
+                firstVisible={replyMode ? state.inherited : 0}
+                temporary={state.settings?.saves === false}
+                visible={!voiceMode}
+              />
+            </div>
+
+            {voiceMode && <VoicePresence voice={call.voice} />}
+            <VoiceStatus
+              voice={call.voice}
+              syncing={call.syncing}
+              error={call.error}
+              onEnd={() => void call.end()}
+              onRetry={() => void call.retry()}
+            />
+            <Composer
+              chat={chat}
+              draft={draft}
+              hidden={voiceMode}
+              autoFocus={!opensQuietly}
+              placeholder={
+                busy && state.plan
+                  ? 'Add an instruction…'
+                  : draft.references.length > 0
+                    ? 'What should Sky make from this?'
+                    : state.saved
+                      ? 'Continue this chat…'
+                      : 'Message sky…'
+              }
+              attach={attachments.attach}
+              status={
+                attachments.error && (
+                  <p className="sky-chat-file-error" role="alert">
+                    {attachments.error}
+                  </p>
+                )
+              }
+              sendDisabled={sendDisabled}
+              trailingAction={
+                <VoiceButton
+                  active={call.active}
+                  disabled={
+                    !call.active &&
+                    (busy || call.preparing || call.syncing || chat.tuning || !state.loaded || !state.settings)
+                  }
+                  onClick={() => {
+                    if (call.active) void call.end()
+                    else void call.start()
+                  }}
+                />
+              }
+            />
+          </div>
+          {planOpen && state.plan && (
+            <ChatPlanPanel
+              id={state.id}
+              plan={state.plan}
+              queued={state.queued}
+              busy={busy}
+              needsApproval={state.approvals.length > 0}
+              approvals={state.approvals.map((approval) => (
+                <Fragment key={approval.id}>
+                  <ApprovalCard
+                    approval={approval}
+                    chatId={state.id}
+                    onChange={chat.updateApproval}
+                    onAnswer={(...args) => chat.answer(approval.id, ...args)}
+                  />
+                </Fragment>
+              ))}
+              onAction={chat.planAction}
+              onClose={closePlan}
+              onAdjust={() => {
+                closePlan()
+                setTimeout(() => window.dispatchEvent(new CustomEvent('sky-draft-focus', { detail: state.id })), 250)
+              }}
+            />
+          )}
+          {openingReply && !voiceMode && (
+            <aside className="sky-reply-panel" aria-label="Thread" aria-busy="true">
+              <header className="sky-reply-panel-head">
+                <h2>Thread</h2>
+                <ActionIcon aria-label="Close thread" onClick={closeReply}>
+                  ×
+                </ActionIcon>
+              </header>
+              <p className="sky-reply-empty" role="status">
+                Opening thread…
+              </p>
+            </aside>
+          )}
+          {openReplies.map((reply) => (
+            <ReplyThreadPanel
+              key={reply.id}
+              thread={reply}
+              visible={!voiceMode && activeReply === reply.id}
+              onClose={closeReply}
+            />
+          ))}
+        </div>
       </div>
+      {panel && !voiceMode && (
+        <ChatRail
+          mode="live"
+          threadId={state.id}
+          contextVersion={state.contextVersion}
+          busy={busy}
+          liveStep={busy ? state.gather : null}
+          documents={state.documents}
+          metadata={liveMeta.metadata}
+          metadataError={liveMeta.error}
+          savingMetadata={liveMeta.saving}
+          branches={railBranches}
+          replyThreads={replies}
+          onOpenReplyThread={
+            replyMode
+              ? undefined
+              : (thread) => {
+                  const point = state.turns[thread.turn * 2 - 1]?.branchPoint
+                  if (point) void openReply(point)
+                }
+          }
+          onNavigate={onNavigate}
+          onUpdateTags={liveMeta.updateTags}
+          onUpdateRel={liveMeta.updateRel}
+          onClose={() => setPanel(false)}
+        />
+      )}
       <audio ref={call.voice.audioRef} autoPlay />
     </div>
   )

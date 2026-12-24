@@ -1,0 +1,78 @@
+/* Saved-chat view styling: quiet Saved pill, inline Summary card, and continue-chat composer note. */
+
+.sky-saved-chat-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-dim);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.sky-saved-summary {
+  margin: 0 0 28px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--sky-line);
+  background: var(--sky-s1);
+}
+
+.sky-saved-summary-head {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sky-dim);
+}
+
+.sky-saved-summary-body {
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--sky-text);
+}
+
+.sky-saved-summary-body > :first-child {
+  margin-top: 0;
+}
+
+.sky-saved-summary-body > :last-child {
+  margin-bottom: 0;
+}
+
+.sky-saved-summary-body ul,
+.sky-saved-summary-body ol {
+  padding-left: 20px;
+  margin: 6px 0;
+}
+
+.sky-saved-summary-body li {
+  margin: 4px 0;
+}
+
+.sky-saved-composer-hint {
+  margin: 8px 4px 0;
+  font-size: 13px;
+  color: var(--sky-dim);
+  text-align: center;
+}
+
+.sky-saved-problem {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sky-red) 10%, transparent);
+  color: var(--sky-red);
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .sky-saved-summary {
+    margin: 0 0 22px;
+    padding: 14px 16px;
+  }
+}

@@ -52,7 +52,7 @@ test({ name: 'Chat highlights GraphQL in context, replies and tool details', tim
       await code.evaluate((el) => window.getSelection()!.selectAllChildren(el))
       busy = false
       await page.clock.fastForward(2100)
-      await page.getByRole('button', { name: 'Context · 2' }).waitFor()
+      await page.getByRole('button', { name: 'Save & close' }).waitFor()
       assert({
         given: 'a highlighted query selected while a turn is finishing',
         should: 'preserve its selection, source and thread title during the refresh',
@@ -75,7 +75,11 @@ test({ name: 'Chat highlights GraphQL in context, replies and tool details', tim
       })
       await activity.getByRole('button', { name: 'Copy query' }).click()
       await activity.getByRole('button', { name: 'Query copied' }).waitFor()
-      await page.getByRole('button', { name: 'Context · 2' }).click()
+      await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+      await page
+        .locator('.sky-chat-rail')
+        .getByRole('tab', { name: /^Context/ })
+        .click()
       await page.locator('.sky-tl').getByRole('button', { name: 'GraphQL queries' }).click()
       await maybeScreenshot(page, 'graphql-context.png')
       assert({
@@ -87,7 +91,7 @@ test({ name: 'Chat highlights GraphQL in context, replies and tool details', tim
         ],
         expected: [query, ['"Atlas Weekly"', '"Atlas Weekly"']],
       })
-      await page.getByRole('button', { name: 'Close context' }).click()
+      await page.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
       await page.getByRole('button', { name: 'Notebook Query details' }).click()
       await page.evaluate(() =>
         window.dispatchEvent(

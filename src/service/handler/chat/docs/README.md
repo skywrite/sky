@@ -549,16 +549,16 @@ a person can see and touch:
   offers no delete on them. Nothing in the notebook is rewritten. What tools
   already did stays done; the confirm names each approved call among the
   turns that go. See [2026-09-20 — delete from here](2026-09-20-delete-from-here.md).
-- **A saved chat opens to continue.** Continue chat in either day list opens a thread
-  whose session writes back to its file — `POST /chat/open` `{ chat }`
-  with the path relative to the notebook root; opening the same file again
-  finds the same thread. Its turns are on the page at once, its title is
-  the saved one, the composer reads "Continue this chat…", and a branch
-  from one of its replies is the retroactive case: a new chat from a
-  morning's conversation, this afternoon. While the chat is open, its title
-  in the day lists opens the conversation; once closed, the title opens the
-  notebook document. The conversation header offers **Open document**.
-  See the [day's document navigation](../../day/docs/2026-09-08-saved-chat-document-links.md).
+- **A saved chat opens in the Chat view and continues on send.**
+  Opening a saved chat from Today, Search, People, Links, Backlinks, Sky Made, or Projects lands on its dedicated
+  `/<YYYY-MM-DD>/chats/<subpath>` view (`GET /chat/saved`, supporting nested branches and `_threads/`).
+  The page displays the saved summary and transcript with a folded right sidebar (`About` | `Context`) and a ready
+  "Continue this chat…" composer without activating a live thread.
+  Editing tags or links in the sidebar writes directly to the saved file's YAML frontmatter (`PATCH /chat/saved/metadata`);
+  if the chat is already live, the route redirects to `/thread/:id`.
+  Sending a follow-up message (or clicking **Continue chat** on the day list) calls `POST /chat/open` `{ chat }` and
+  hands off the message to the live thread.
+  The overflow menu and live header still offer **Open in Explorer** for raw markdown inspection.
 - **Progressive live enrichment and final reconciliation.**
   Non-temporary live chats run background tag and link enrichment (`chat-enrichment`, default role `balanced`) after
   each completed turn without blocking chat input or the composer (`GET`/`PATCH /chat/:id/metadata` and

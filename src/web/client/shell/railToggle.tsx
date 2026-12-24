@@ -10,12 +10,16 @@ export function RailToggle({
   open,
   onClick,
   disabled = false,
+  openLabel = 'Show details',
+  closeLabel = 'Hide details',
 }: {
   open: boolean
   onClick: () => void
   disabled?: boolean
+  openLabel?: string
+  closeLabel?: string
 }) {
-  const label = open ? 'Hide details' : 'Show details'
+  const label = open ? closeLabel : openLabel
   return (
     <ActionIcon
       size="sm"

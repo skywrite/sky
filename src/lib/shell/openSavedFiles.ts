@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import process from 'node:process'
 import open from 'open'
+import { chatHref } from '#lib/notebook/chatPage.ts'
 import { conversationKeys, joinsDays, messageHref } from '#lib/notebook/messagePage.ts'
 import openEditor from '#lib/shell/openEditor.ts'
 import { runCommand } from '#lib/sys/mod.ts'
@@ -135,8 +136,9 @@ async function browserUrls(relativePaths: string[], baseDir: string, port: numbe
   const opening = newestOfEach([...messages.values()])
   return relativePaths.flatMap((relPath) => {
     const message = messages.get(relPath)
-    if (!message) return [explorerFileUrl(relPath, port)]
-    return opening.has(relPath) ? [`http://localhost:${port}${message.href}`] : []
+    if (message) return opening.has(relPath) ? [`http://localhost:${port}${message.href}`] : []
+    const chat = chatHref(relPath)
+    return [chat ? `http://localhost:${port}${chat}` : explorerFileUrl(relPath, port)]
   })
 }
 

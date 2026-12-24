@@ -20,6 +20,8 @@ import {
 import { ChatMain, threadTitle, useChat } from './chat/chat.tsx'
 import { stageChatDraft } from './chat/chatDraft.ts'
 import { LiveChats } from './chat/LiveChats.tsx'
+import { chatRouteOf } from './chat/routes.ts'
+import { SavedChatMain } from './chat/SavedChatMain.tsx'
 import { SidebarChats } from './chat/SidebarChats.tsx'
 import { sidebarChatRows } from './chat/sidebarRows.ts'
 import { ClockAmbient, ClockMain, clockChanged, useClockNow } from './clock/clock.tsx'
@@ -222,6 +224,8 @@ function Canvas() {
   const meetingRoute = meetingRouteOf(path)
   // /<ymd>/messages/<slug> is a conversation's page, under its day.
   const messageRoute = messageRouteOf(path)
+  // /<ymd>/chats/<subpath> is a saved chat's page, under its day.
+  const chatRoute = chatRouteOf(path)
   // /<ymd>/notes/<name> is a note written on the day, /<ymd>/notes/new a blank one.
   const noteRoute = noteRouteOf(path)
   const isAudition = path === '/voice/audition'
@@ -390,6 +394,7 @@ function Canvas() {
     filesRoute === null &&
     meetingRoute === null &&
     messageRoute === null &&
+    chatRoute === null &&
     noteRoute === null &&
     journalRoute === null &&
     explorerFile === null
@@ -407,6 +412,7 @@ function Canvas() {
       journalRoute ||
       meetingRoute ||
       messageRoute ||
+      chatRoute ||
       noteRoute ||
       onDayPage ||
       isWeek ||
@@ -476,6 +482,8 @@ function Canvas() {
     meetingRoute?.slug,
     messageRoute?.ymd,
     messageRoute?.slug,
+    chatRoute?.ymd,
+    chatRoute?.slug,
     noteRoute?.ymd,
     noteRoute?.slug,
     isWeek,
@@ -524,7 +532,7 @@ function Canvas() {
   // The narrow layout's bar marks where the page belongs: Chat, Future, a page behind More, or Today's world.
   const moreActive = currentDestination?.href ?? null
   const barTab: BarTab | null =
-    threadId !== null || isAudition || isMade
+    threadId !== null || chatRoute !== null || isAudition || isMade
       ? 'chat'
       : isFuture
         ? 'future'
@@ -640,6 +648,7 @@ function Canvas() {
       filesRouteOf(url.pathname) === null &&
       meetingRouteOf(url.pathname) === null &&
       messageRouteOf(url.pathname) === null &&
+      chatRouteOf(url.pathname) === null &&
       noteRouteOf(url.pathname) === null &&
       journalRouteOf(url.pathname) === null
     )
@@ -848,6 +857,15 @@ function Canvas() {
           <MeetingMain ymd={meetingRoute.ymd} slug={meetingRoute.slug} go={navigate} removal={removal} />
         ) : messageRoute ? (
           <ConversationMain ymd={messageRoute.ymd} slug={messageRoute.slug} go={navigate} />
+        ) : chatRoute ? (
+          <SavedChatMain
+            ymd={chatRoute.ymd}
+            slug={chatRoute.slug}
+            search={search}
+            todayYmd={day?.today.ymd ?? null}
+            go={navigate}
+            removal={removal}
+          />
         ) : filesRoute ? (
           <DayFilesMain
             ymd={filesRoute.ymd}
@@ -991,6 +1009,7 @@ function Canvas() {
                   .map((b) => ({ id: null, chat: b.chat, title: b.title, turn: b.turn })),
               ]}
               onBranched={openThread}
+              onNavigate={navigate}
               // A saved branch named in the chat opens like its other links, in a new tab. The tab is
               // opened inside the click, the only time a browser allows one; a blocked tab turns this page.
               onOpenSaved={(saved) => {

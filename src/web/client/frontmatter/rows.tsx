@@ -6,6 +6,7 @@
 import { Autocomplete, Textarea, TextInput } from '@mantine/core'
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { When } from '#universal/dates/nbdt/mod.ts'
+import { chatHref } from '../chat/routes.ts'
 import { LinksInput } from '../links/links.tsx'
 import { LocationPicker } from '../places/LocationPicker.tsx'
 import { addPerson, AddPersonError, canAddPerson } from './addPerson.ts'
@@ -20,9 +21,9 @@ const SEARCH_DEBOUNCE_MS = 80
 const FOLD_LENGTH = 160
 const URL_RE = /^https?:\/\/\S+$/i
 
-/** The explorer page for a notebook path. */
+/** The page for a notebook path: saved chats open in the Chat view; other files open in Explorer. */
 export function hrefOf(path: string): string {
-  return `/explorer/${path.split('/').map(encodeURIComponent).join('/')}`
+  return chatHref(path) ?? `/explorer/${path.split('/').map(encodeURIComponent).join('/')}`
 }
 
 /** The file route for a file named beside the document. */

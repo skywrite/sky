@@ -220,6 +220,37 @@ export function stageChatDraft(id: string, text: string, references: DraftRefere
   return draft.snapshot().textError
 }
 
+const pendingSends = new Map<string, string>()
+const pendingReplies = new Map<string, { turn: number; key: string }>()
+
+/**
+ * Hand off a message the person just submitted from the saved-chat view so the
+ * live thread sends it immediately once it finishes loading.
+ */
+export function stagePendingSend(id: string, text: string): void {
+  const trimmed = text.trim()
+  if (trimmed) pendingSends.set(id, trimmed)
+}
+
+/** Consume any pending auto-send staged for this thread (one-shot). */
+export function takePendingSend(id: string): string | null {
+  const text = pendingSends.get(id) ?? null
+  if (text !== null) pendingSends.delete(id)
+  return text
+}
+
+/** Hand off a reply-thread open request when transitioning from the saved-chat view. */
+export function stagePendingReply(id: string, point: { turn: number; key: string }): void {
+  pendingReplies.set(id, point)
+}
+
+/** Consume any pending reply-thread open request staged for this thread (one-shot). */
+export function takePendingReply(id: string): { turn: number; key: string } | null {
+  const point = pendingReplies.get(id) ?? null
+  if (point !== null) pendingReplies.delete(id)
+  return point
+}
+
 /** A thread the service has ended takes its draft, text and attachments, with it. */
 export function clearChatDraft(id: string): void {
   draftFor(id).clear()

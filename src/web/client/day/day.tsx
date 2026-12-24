@@ -16,6 +16,7 @@ import type { DayPriorityStatus } from '../../../service/handler/day/record.ts'
 import type { DaySummary } from '../../../service/handler/day/summary.ts'
 import type { ViewVersion } from '../../../service/viewVersion.ts'
 import { type Kept, KeptToast } from '../attachments/files.tsx'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref, resolvePath } from '../explorer/explorer.tsx'
 import { DocumentImportNotice } from '../import/documentImport.tsx'
 import { type Dragged, DropOverlay, type ImportJob, type MeetingImport, useFileDrop } from '../import/import.tsx'
@@ -1455,7 +1456,7 @@ function MessageLine({
   )
 }
 
-/** An open chat's title opens its conversation; a closed chat's opens its document, with Continue chat beside it. */
+/** An open chat's title opens its live thread; a closed chat's opens its saved Chat view, with Continue chat beside it. */
 function ChatsCard({
   rows,
   ymd,
@@ -1486,7 +1487,12 @@ function ChatsCard({
                   href={
                     target.kind === 'live'
                       ? `/thread/${encodeURIComponent(target.id)}?returnTo=${encodeURIComponent(returnTo)}`
-                      : fileHref(target.path)
+                      : (() => {
+                          const dedicated = chatHref(target.path)
+                          return dedicated
+                            ? `${dedicated}?returnTo=${encodeURIComponent(returnTo)}`
+                            : fileHref(target.path)
+                        })()
                   }
                 >
                   {row.title}

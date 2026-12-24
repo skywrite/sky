@@ -13,6 +13,7 @@ import {
   type ProfileType,
 } from '../../../service/handler/people/types.ts'
 import { placeHref } from '../../../service/handler/places/types.ts'
+import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ExtensionProfileCards } from '../extensions/extensions.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
@@ -287,7 +288,7 @@ function ProfilePage({
               <ul className="sky-people-activity">
                 {profile.activity.map((item) => (
                   <li key={item.path}>
-                    <AppLink href={fileHref(item.path)} navigate={navigate}>
+                    <AppLink href={chatHref(item.path) ?? fileHref(item.path)} navigate={navigate}>
                       {item.label}
                     </AppLink>
                     {item.date && <time dateTime={item.date}>{item.date.slice(0, 10)}</time>}

@@ -340,7 +340,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // Chat over HTTP: a session per thread, each turn streamed as SSE — and
   // the day the threads live in
-  const chatRoutes = chat ? createChatRoutes({ ...chat, referenceFiles: options.referenceFiles }) : undefined
+  const chatRoutes = chat
+    ? createChatRoutes({ ...chat, referenceFiles: options.referenceFiles, markdownStore })
+    : undefined
   // Day forms, group canvases and the agent interview share notebook-aware transcription.
   const dictation =
     options.dictation ??
@@ -1140,6 +1142,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // A conversation's page — /2026-08-27/messages/<slug>. Its data comes from /explorer/_api/conversation?day=&slug=.
   app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/messages/:slug', (c) => {
     return c.html(renderAppHtml('sky'))
+  })
+  // A saved chat's page — /2026-08-27/chats/<subpath> (including nested branches and _threads/).
+  // Its data comes from /chat/saved?day=&slug=.
+  app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/chats/*', (c) => {
+    return c.html(renderAppHtml('sky:chat'))
   })
   // A note written on the day — /2026-08-27/notes/<name>, or /notes/new for a blank one. Its data
   // lives under /day/:ymd/notes and the document API.

@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react'
+import { chatHref } from './routes.ts'
 
 /** App routes that own their leading-slash paths, even when the path ends in `.md`. */
 const APP_ROUTE =
@@ -17,13 +18,19 @@ const NOTEBOOK_ROOT =
 /** A date-structured `time/YYYY/…` path inside a full disk path wins over any parent folder name. */
 const DISK_TIME_DOC = /\/(time\/\d{4}\/.+)$/
 
+function notebookHref(pathname: string, search: string, hash: string): string {
+  const relative = pathname.replace(/^\/+/, '')
+  const dedicated = chatHref(relative)
+  return `${dedicated ?? `/explorer${pathname}`}${search}${hash}`
+}
+
 /** Notebook paths in messages are relative to the notebook root, not the thread's browser URL. */
 export function chatLinkHref(href: string): string {
   if (/^\/(?!\/)/.test(href)) return rootedLinkHref(href)
   if (/^(?:[a-z][a-z\d+.-]*:|\/|[?#])/i.test(href)) return href
   const url = new URL(href, 'https://notebook.invalid/')
   if (!/\.md$/i.test(url.pathname)) return href
-  return `/explorer${url.pathname}${url.search}${url.hash}`
+  return notebookHref(url.pathname, url.search, url.hash)
 }
 
 /**
@@ -38,7 +45,7 @@ function rootedLinkHref(href: string): string {
   if (dayFile) return dayFile
   if (!/\.md$/i.test(url.pathname)) return href
   const notebookPath = notebookPathOf(url.pathname)
-  return notebookPath ? `/explorer${notebookPath}${url.search}${url.hash}` : href
+  return notebookPath ? notebookHref(notebookPath, url.search, url.hash) : href
 }
 
 /**

@@ -28,8 +28,8 @@ partition date takes precedence over its last edit date. Day results open
 `/<YYYY-MM-DD>`. A recognized day can be opened even without a day file, but
 that navigation shortcut does not count as an existing document.
 
-People, organizations, places, meetings (`meetingHref`), and messages or conversations (`messageHref`) open on their
-dedicated pages; other records open in Explorer.
+People, organizations, places, meetings (`meetingHref`), messages (`messageHref`), and saved chats (`chatHref`) open on
+their dedicated pages; other records open in Explorer.
 A profile's address is the slug People & Orgs reserves for it, so the route asks that store; when it cannot answer,
 profiles open as files and search still works.
 A place opens at its ref, unless another record claims the same ref: the page cannot tell them apart, so both open in

@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Modal, Tabs, Textarea } from '@mantine/core'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { Activity, Artifact, Workstream, WorkstreamRecord, WorkstreamRun } from '#lib/workstreams/types.ts'
+import { chatHref } from '../chat/routes.ts'
 import { ProjectCollections } from '../collections/ProjectCollections.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ActionCompletionEditor } from './ActionCompletionEditor.tsx'
@@ -675,7 +676,7 @@ function ArtifactReader({
       {artifact && (
         <div className="sky-workstream-artifact-reader">
           <Prose text={artifact.content} />
-          <a href={fileHref(artifact.artifact.path)}>Open document ↗</a>
+          <a href={chatHref(artifact.artifact.path) ?? fileHref(artifact.artifact.path)}>Open document ↗</a>
         </div>
       )}
     </Modal>

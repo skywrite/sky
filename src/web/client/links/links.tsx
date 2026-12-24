@@ -9,6 +9,7 @@ import {
   type LinkSearch,
   PRIMARY_LINK_KINDS,
 } from '../../../service/handler/links/types.ts'
+import { chatHref } from '../chat/routes.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
@@ -31,7 +32,12 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 
 function href(file: string): string {
-  return meetingHref(file) ?? messageHref(file) ?? `/explorer/${file.split('/').map(encodeURIComponent).join('/')}`
+  return (
+    meetingHref(file) ??
+    messageHref(file) ??
+    chatHref(file) ??
+    `/explorer/${file.split('/').map(encodeURIComponent).join('/')}`
+  )
 }
 
 const DATED_LINK_KINDS = new Set<LinkKind>(['message', 'meeting', 'chat', 'video', 'note', 'journal'])

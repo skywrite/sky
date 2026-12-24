@@ -741,7 +741,8 @@ const LINK_THREAD = 'atlas-links'
 const BRIEF = 'projects/Atlas/Brief.md'
 const JOURNAL = 'time/2030/W14/04-01/journal/Reflection.md'
 const ROSTER = 'time/2030/W14/04-02/actions/messages/Guest list.md'
-const SAVED_BRANCH = 'projects/Atlas/Board-outline.md'
+const SAVED_BRANCH = 'time/2030/W14/04-01/actions/ai-chats/09-00_Atlas/10-00_Board-outline.md'
+const SAVED_BRANCH_HREF = '/2030-04-01/chats/09-00_Atlas/10-00_Board-outline'
 const LINK_REPLY = [
   'Read [the Atlas brief](/explorer/projects/Atlas/Brief.md) and [the status page](https://example.com/status).',
   '',
@@ -803,13 +804,36 @@ test(
             },
           }),
         )
-        await context.route('**/chat/board-outline', (route) =>
-          route.fulfill({ json: linkThread('Board outline', 'Start with the agenda.') }),
+        await context.route('**/chat/saved**', (route) =>
+          route.fulfill({
+            json: {
+              path: SAVED_BRANCH,
+              day: '2030-04-01',
+              title: 'Board outline',
+              created: '2030-04-01',
+              summarySection: null,
+              turns: [
+                { role: 'user', content: 'Where do I start?' },
+                { role: 'assistant', content: 'Start with the agenda.' },
+              ],
+              inherited: 0,
+              parent: null,
+              branchPoints: [null, { turn: 1, key: 'board-1' }],
+              branches: [],
+              replyThreads: [],
+              usage: [],
+              timings: [],
+              adjustments: [],
+              tags: [],
+              rel: [],
+              files: [],
+              context: null,
+              documents: 0,
+              kept: 0,
+              version: 1,
+            },
+          }),
         )
-        await context.route('**/chat/open', (route) => {
-          opened.push(route.request().postDataJSON().chat)
-          return route.fulfill({ json: { id: 'board-outline' } })
-        })
         await context.route('**/chat/*/settings', (route) =>
           route.fulfill({
             json: {
@@ -899,15 +923,15 @@ test(
         await status.close()
 
         const branchTab = context.waitForEvent('page')
-        await page.getByRole('button', { name: 'Board outline', exact: true }).click()
+        await page.getByRole('link', { name: 'Board outline', exact: true }).click()
         const branch = await branchTab
-        await branch.waitForURL(`${origin}/thread/board-outline`)
+        await branch.waitForURL(`${origin}${SAVED_BRANCH_HREF}`)
         await branch.getByText('Start with the agenda.', { exact: true }).waitFor()
         assert({
           given: 'a saved branch named under the reply',
-          should: 'continue it in a new tab and keep this conversation where it is',
+          should: 'open its saved Chat view in a new tab without leaving this conversation or activating a live thread',
           actual: { opened, chat: await chat() },
-          expected: { opened: [SAVED_BRANCH], chat: unchanged },
+          expected: { opened: [], chat: unchanged },
         })
         await branch.close()
         await chatDocument.dispose()
