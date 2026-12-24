@@ -76,16 +76,30 @@ test(
         await title('Groups')
         await main.getByRole('heading', { name: 'No groups yet' }).waitFor()
         await main.getByRole('button', { name: /Create group/ }).click()
+        const canvas = page.locator('.sky-group-canvas')
+        const save = async () => {
+          await canvas.getByRole('button', { name: 'Save group' }).click()
+          await dialog.getByRole('button', { name: 'Save group' }).click()
+          await canvas.getByRole('button', { name: 'Saved' }).waitFor()
+        }
+        const list = async () => {
+          await title('Atlas Leads · Canvas')
+          await canvas.getByText('List', { exact: true }).click()
+          await title('Atlas Leads · Members')
+        }
+        await canvas.getByRole('button', { name: 'Save group' }).click()
         await dialog.getByLabel('Group name').fill('Atlas Leads')
         await dialog.getByLabel('Notes (optional)').fill('Product and design leads.')
-        await dialog.getByRole('button', { name: 'Create group' }).click()
-        await title('Atlas Leads')
-        await main.getByText('No members yet').waitFor()
-        await main.getByRole('button', { name: /Add person/ }).click()
-        await dialog.getByPlaceholder('Search people').fill('Jane')
-        await page.getByRole('option', { name: /Jane Doe/ }).click()
-        await dialog.getByRole('button', { name: 'Add to group' }).click()
-        const jane = main.getByRole('link', { name: /Jane Doe/ })
+        await dialog.getByRole('button', { name: 'Save group' }).click()
+        await title('Atlas Leads · Canvas')
+        await canvas.getByRole('heading', { name: 'Who belongs together?' }).waitFor()
+        await canvas.getByRole('button', { name: 'Add person' }).click()
+        await dialog.getByLabel('Search people').fill('Jane')
+        await dialog.getByRole('button', { name: /Jane Doe/ }).click()
+        await save()
+        await list()
+        await canvas.getByText('Product and design leads.').waitFor()
+        const jane = page.getByRole('link', { name: /Jane Doe/ })
         await jane.waitFor()
         await capture('groups-roster')
         await jane.click()
@@ -93,20 +107,20 @@ test(
         const group = main.getByRole('link', { name: 'Atlas Leads', exact: true })
         await group.waitFor()
         await page.goBack()
-        await title('Atlas Leads')
+        await title('Atlas Leads · Canvas')
         await page.goForward()
         await title('Jane Doe')
         await group.click()
-        await title('Atlas Leads')
+        await title('Atlas Leads · Canvas')
         await page.reload()
-        await title('Atlas Leads')
-        await jane.waitFor()
+        await title('Atlas Leads · Canvas')
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await waitForSettle(page)
-        await main.getByRole('button', { name: /Remove Jane/ }).click()
-        await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
-        await main.getByText('No members yet').waitFor()
-        await main.getByRole('link', { name: /Groups/ }).click()
+        await canvas.getByRole('button', { name: 'View Jane Doe' }).click()
+        await dialog.getByRole('button', { name: 'Remove from group' }).click()
+        await save()
+        await canvas.getByRole('heading', { name: 'Who belongs together?' }).waitFor()
+        await canvas.getByRole('button', { name: 'Groups', exact: true }).click()
         await title('Groups')
         await main.getByText('0 members').waitFor()
         await main.getByRole('link', { name: /People 2/ }).click()
@@ -117,9 +131,9 @@ test(
         await page.getByRole('option', { name: 'Atlas Leads' }).click()
         await dialog.getByRole('button', { name: 'Save changes' }).click()
         await group.click()
-        await jane.waitFor()
+        await canvas.getByRole('button', { name: 'View Jane Doe' }).waitFor()
         await page.setViewportSize({ width: 375, height: 780 })
-        await main.getByRole('link', { name: /Groups/ }).click()
+        await canvas.getByRole('button', { name: 'Groups', exact: true }).click()
         await title('Groups')
         await main.getByText('1 member', { exact: true }).waitFor()
         await capture('groups-mobile')
@@ -1377,6 +1391,249 @@ test(
           actual: [await page.locator('.sky-people-tags span').allTextContents(), overflow, errors],
           expected: [['Circle/Advisors', 'Book club', 'Outdoors/Hiking', 'Mentors/Local'], false, []],
         })
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  { name: 'Group canvas previews speech-style edits, resolves names and persists only on Save', timeout: 60000 },
+  async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-canvas-browser-'))
+    try {
+      const [peopleDir, orgsDir, groupsDir] = ['people', 'orgs', 'groups'].map((dir) => path.join(root, dir))
+      await Promise.all([mkdir(peopleDir), mkdir(orgsDir)])
+      for (const [name, role] of [
+        ['Jane Doe', 'Chief executive'],
+        ['Taylor Example', 'Engineering'],
+        ['Casey Sample', 'Finance'],
+        ['Alex Sample', 'Design'],
+        ['Alex Example', 'Strategy'],
+      ]) {
+        await writeFile(path.join(peopleDir, name + '.md'), '---\nname: ' + name + '\ntitle: ' + role + '\n---\n')
+      }
+      const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir], groupsDir })
+      const app = createTestHttpApp([peopleDir, orgsDir, groupsDir], {
+        markdownStore: store,
+        people: {
+          peopleDir,
+          orgsDir,
+          stateDir: path.join(root, '.state'),
+          interpretGroup: async ({ text }) =>
+            JSON.stringify({
+              changes: text.includes('supervise')
+                ? [{ action: 'hierarchy', label: 'Supervises', names: ['Alex Example'], target: 'Taylor' }]
+                : [],
+            }),
+        },
+      })
+      await withPeopleServer(t, app, { width: 1440, height: 900 }, async ({ page, base, capture, errors }) => {
+        page.setDefaultTimeout(7500)
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const input = page.getByLabel('Ask Sky', { exact: true })
+        const dialog = page.getByRole('dialog')
+        const ask = async (s: string) => {
+          await input.fill(s)
+          await input.press('Enter')
+        }
+        const title = (s: string) => page.waitForFunction((value) => document.title === value, 'sky · ' + s)
+        const save = async () => {
+          await button('Save group').click()
+          await dialog.getByRole('button', { name: 'Save group' }).click()
+          await button('Saved').waitFor()
+        }
+        await page.goto(base + '/groups')
+        await button('Create group').click()
+        await title('New group · Canvas')
+        await input.waitFor()
+        await capture('canvas-empty')
+        await input.fill('Let’s create the Atlas team. Add Jane, Taylor and Casey.')
+        await button('View Jane Doe').waitFor()
+        await title('Atlas Team · Canvas')
+        await input.press('Enter')
+        await ask('Taylor and Casey report to Jane.')
+        await page.locator('.wire.hierarchy').nth(1).waitFor({ state: 'attached' })
+        await ask('Add Alex')
+        await dialog.getByText('Alex Example', { exact: true }).click()
+        await ask('I would like Taylor to supervise Alex Example.')
+        await page.locator('.wire.hierarchy').nth(2).waitFor({ state: 'attached' })
+        await button('Undo (⌘ Z)').click()
+        await page.locator('.wire.hierarchy').nth(2).waitFor({ state: 'detached' })
+        await button('Redo (⌘ Shift Z)').click()
+        await button('Add person').click()
+        await dialog.getByLabel('Search people').fill('Morgan Doe')
+        await dialog.getByRole('button', { name: /new person/ }).click()
+        await ask('Morgan reports to Casey')
+        await page.locator('.wire.hierarchy').nth(3).waitFor({ state: 'attached' })
+        assert({
+          given: 'a draft with a new profile',
+          should: 'leave every file alone',
+          actual: [store.groups.getAll().toArray().length, store.people.getAll().toArray().length],
+          expected: [0, 5],
+        })
+        await save()
+        await title('Atlas Team · Canvas')
+        await page.reload()
+        await button('View Morgan Doe').waitFor()
+        await page.locator('.wire.hierarchy').nth(3).waitFor({ state: 'attached' })
+        await page.locator('.sky-group-canvas').evaluate((el) =>
+          Promise.all(
+            el
+              .getAnimations({ subtree: true })
+              .filter((a) => a.effect?.getComputedTiming().iterations === 1)
+              .map((a) => a.finished.catch(() => {})),
+          ),
+        )
+        await capture('canvas-saved')
+        const jane = button('View Jane Doe')
+        const position = () => jane.evaluate((el) => el.parentElement!.style.left)
+        const before = await position()
+        const bounds = await jane.boundingBox()
+        if (!bounds) throw new Error('Missing profile card')
+        await page.mouse.move(bounds.x + 50, bounds.y + 24)
+        await page.mouse.down()
+        await page.mouse.move(bounds.x + 90, bounds.y + 24, { steps: 6 })
+        await page.mouse.up()
+        await button('Save group').waitFor()
+        const after = await position()
+        await button('Draw arrow').click()
+        await button('View Taylor Example').hover()
+        await page.mouse.down()
+        await jane.hover()
+        await page.locator('.wire-temp.directional').waitFor({ state: 'attached' })
+        await page.keyboard.down('Shift')
+        await page.locator('.wire-temp.association').waitFor({ state: 'attached' })
+        await page.keyboard.press('Escape')
+        await page.mouse.up()
+        await page.keyboard.up('Shift')
+        assert({
+          given: 'a canceled arrow drag with Shift held for a plain line',
+          should: 'clear the preview and leave the draft unchanged',
+          actual: [
+            await page.locator('.wire-temp, .wire.directional, .wire.association').count(),
+            await dialog.count(),
+          ],
+          expected: [0, 0],
+        })
+        await button('Draw line').click()
+        await button('View Taylor Example').dragTo(jane)
+        await page.locator('.wire.association').waitFor({ state: 'attached' })
+        assert({
+          given: 'the line tool and a drag from one card body to another',
+          should: 'connect them immediately without moving the cards or opening a dialog',
+          actual: [
+            await position(),
+            await dialog.count(),
+            await page.locator('.wire.association [marker-end]').count(),
+          ],
+          expected: [after, 0, 0],
+        })
+        await button('Undo (⌘ Z)').click()
+        await page.locator('.wire.association').waitFor({ state: 'detached' })
+        await button('View Taylor Example').hover()
+        await button('Connect Taylor Example').dragTo(button('View Casey Sample'))
+        const arrow = page.locator('.wire.directional .hit')
+        await arrow.waitFor({ state: 'attached' })
+        assert({
+          given: 'a drop from a card’s connection handle',
+          should: 'draw a directed arrow before opening the optional label editor',
+          actual: [await dialog.count(), await page.locator('.wire.directional .stroke[marker-end]').count()],
+          expected: [0, 1],
+        })
+        await arrow.press('Enter')
+        await dialog.getByLabel('Connection type').waitFor()
+        await dialog.getByLabel('Label (optional)').fill('Advises')
+        await dialog.getByRole('button', { name: 'Apply' }).click()
+        await page.locator('.wire.directional').waitFor()
+        await save()
+        await page.reload()
+        await jane.waitFor()
+        await page.locator('.wire.directional').waitFor()
+        assert({
+          given: 'a moved card and a connection made by dragging',
+          should: 'restore the new position and link',
+          actual: [after !== before, await position()],
+          expected: [true, after],
+        })
+        await page.locator('.wire.directional .wire-label').getByText('Advises', { exact: true }).click()
+        await dialog.getByRole('button', { name: 'Remove connection' }).click()
+        await button('Auto-arrange').click()
+        await page.waitForFunction(
+          (left) => document.querySelector<HTMLElement>('[data-person="people/Jane Doe.md"]')?.style.left === left,
+          before,
+        )
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll('[data-person]')].every((el) => {
+            const r = el.getBoundingClientRect()
+            return (
+              r.left >= 0 &&
+              r.right <= innerWidth &&
+              r.bottom < document.querySelector('.composer')!.getBoundingClientRect().top
+            )
+          }),
+        )
+        await capture('canvas-mobile')
+        await page.getByText('List', { exact: true }).click()
+        await title('Atlas Team · Members')
+        await page.locator('.roster').getByRole('button', { name: 'View Morgan Doe' }).click()
+        await dialog.getByRole('link', { name: /Open profile/ }).waitFor()
+        await dialog.getByRole('button', { name: 'Remove from group' }).click()
+        await save()
+        await button('Groups').click()
+        await title('Groups')
+        await page.getByRole('link', { name: /Atlas Team/ }).click()
+        await title('Atlas Team · Canvas')
+        await page.goBack()
+        await title('Groups')
+        await page.goForward()
+        await title('Atlas Team · Canvas')
+        await button('View Jane Doe').waitFor()
+        assert({
+          given: 'a saved canvas reopened after removal and navigation',
+          should: 'retain the other members and connections',
+          actual: [await page.locator('[data-person]').count(), await page.locator('.wire').count(), errors],
+          expected: [4, 3, []],
+        })
+        await page.setViewportSize({ width: 1280, height: 840 })
+        await button('Group options').click()
+        await page.getByRole('menuitem', { name: 'Add card or link' }).click()
+        await dialog.getByLabel('Card name or link').fill('Product')
+        await dialog.getByRole('button', { name: 'Add card', exact: true }).click()
+        await button('View Product').waitFor()
+        await ask('Connect Jane to Product with the label Sponsors.')
+        await page.locator('.wire.association .wire-label').getByText('Sponsors', { exact: true }).waitFor()
+        await button('View Product').click()
+        await dialog.getByLabel('Card name or link').fill('projects/Atlas')
+        await dialog.getByRole('button', { name: 'Update card' }).click()
+        await ask('Add a card called Open role.')
+        await save()
+        await page.reload()
+        await button('View projects/Atlas').waitFor()
+        await button('View Open role').waitFor()
+        await page.getByText('4 people', { exact: true }).waitFor()
+        const file = store.groups.getAll().toArray()[0]
+        const raw = await readFile(file.path, 'utf8')
+        assert({
+          given: 'a card linked to a project and an unconnected role',
+          should: 'restore the link and the standalone card without creating profiles or a second roster',
+          actual: [
+            await page.locator('[data-person]').count(),
+            await page.locator('.wire.association .wire-label text').textContent(),
+            store.people.getAll().toArray().length,
+            /(?:people\/|\.md|rel:|nodes:|members:|node: node:)/.test(raw),
+            raw.includes('from: Jane Doe'),
+            raw.includes('node: Open role'),
+            raw.includes('to: projects/Atlas'),
+            errors,
+          ],
+          expected: [6, 'Sponsors', 6, false, true, true, true, []],
+        })
+        await page.locator('.wire.association .wire-label').click()
+        await dialog.getByRole('button', { name: 'Cancel' }).click()
+        await capture('canvas-links')
       })
     } finally {
       await rm(root, { recursive: true, force: true })

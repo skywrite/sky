@@ -4,6 +4,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } fro
 import { SOCIAL_NETWORK_LABEL, type SocialImport } from '#lib/social/types.ts'
 import {
   groupHref,
+  newGroupHref,
   profileHref,
   type GroupDetail,
   type PeopleIndex,
@@ -16,7 +17,8 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { ExtensionProfileCards } from '../extensions/extensions.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
-import { GroupDialog, type GroupAction } from './GroupDialog.tsx'
+import { CanvasIcon } from './groups/CanvasIcon.tsx'
+import { GroupCanvas } from './groups/GroupCanvas.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
@@ -24,18 +26,23 @@ import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleRefer
 interface PeopleRoute {
   type: ProfileType | 'group'
   slug: string
+  canvas?: boolean
 }
 export function peopleRouteOf(path: string): PeopleRoute | null {
   const match = /^\/(people|orgs|groups)(?:\/(.*))?$/.exec(path)
   if (!match) return null
   const type = match[1] === 'people' ? 'person' : match[1] === 'orgs' ? 'org' : 'group'
   let slug = match[2] ?? ''
+  const canvas = type === 'group' && !!slug
+  // Preserve old editor bookmarks. A group whose name starts with ~ escapes it as ~~.
+  if (canvas && (slug === '~new' || slug === '~canvas')) slug = ''
+  else if (canvas && slug.startsWith('~canvas/')) slug = slug.slice('~canvas/'.length)
   try {
     slug = decodeURIComponent(slug)
   } catch {
     // A literal percent sign can appear in a manually entered name.
   }
-  return { type, slug: type === 'group' ? slug.replace(/^~/, '') : slug }
+  return { type, slug: type === 'group' ? slug.replace(/^~/, '') : slug, ...(canvas && { canvas }) }
 }
 
 function AppLink({
@@ -421,11 +428,16 @@ function ProfilePage({
   )
 }
 
-export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: (path: string) => void }) {
+export function PeopleMain({
+  route,
+  navigate,
+}: {
+  route: PeopleRoute
+  navigate: (path: string, replace?: boolean) => void
+}) {
   const [index, setIndex] = useState<PeopleIndex | null>(null)
   const [profile, setProfile] = useState<ProfileDetail | null>(null)
   const [group, setGroup] = useState<GroupDetail | null>(null)
-  const [groupAction, setGroupAction] = useState<GroupAction | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<string | null>(null)
@@ -478,8 +490,11 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   }, [load])
   const section = route.type === 'person' ? 'People' : route.type === 'org' ? 'Organizations' : 'Groups'
   useEffect(() => {
-    document.title = `sky · ${profile?.name || group?.name || section}`
-  }, [profile?.name, group?.name, section])
+    if (!route.canvas || !index)
+      document.title = route.canvas
+        ? `sky · ${route.slug || 'New group'} · Canvas`
+        : `sky · ${profile?.name || group?.name || section}`
+  }, [profile?.name, group?.name, section, route.canvas, route.slug, !!index])
   const socialAvailable = Boolean(
     route.type !== 'group' &&
     index &&
@@ -505,7 +520,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   }, [socialAvailable, editing, job?.status])
   const lookups = profile?.organizationLookups
   useEffect(() => {
-    if (editing || groupAction || noteOpen || referencesOpen || unlinking !== null) return
+    if (route.canvas || editing || noteOpen || referencesOpen || unlinking !== null) return
     const abort = new AbortController()
     const refresh = () => {
       if (!document.hidden) void load(abort.signal)
@@ -530,7 +545,7 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
       clearInterval(lookupTimer)
       window.removeEventListener('focus', refresh)
     }
-  }, [load, editing, groupAction, noteOpen, referencesOpen, unlinking, lookups])
+  }, [route.canvas, load, editing, noteOpen, referencesOpen, unlinking, lookups])
   const saved = (next: ProfileDetail) => {
     // A new name leaves the old one in other files: offer to update them, as a rename does
     if (profile && profile.id === next.id && profile.name !== next.name)
@@ -611,11 +626,13 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
   )
 
   if (route.type === 'group') {
+    if (route.canvas && index && !error)
+      return <GroupCanvas key={group?.revision} index={index} group={group} navigate={navigate} refresh={load} />
     const needle = query.trim().toLowerCase()
     const visible = index?.groups.filter((item) => [item.name, item.org].join(' ').toLowerCase().includes(needle)) ?? []
     return (
       <main className="sky-main sky-people-main">
-        {route.slug && (
+        {route.canvas && (
           <div className="sky-people-breadcrumb">
             <AppLink href="/groups" navigate={navigate}>
               ‹ Groups
@@ -623,16 +640,18 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
           </div>
         )}
         {status}
-        {index && !route.slug && (
+        {index && !route.canvas && (
           <>
             <header className="sky-people-heading">
               <div>
                 <h1>Groups</h1>
                 <p>Keep track of teams, boards, and other groups of people.</p>
               </div>
-              <Button variant="primary" onClick={() => setGroupAction({ kind: 'create' })}>
-                ＋ Create group
-              </Button>
+              <div className="sky-group-actions">
+                <Button variant="primary" leftSection={<CanvasIcon n="map" />} onClick={() => navigate(newGroupHref)}>
+                  Create group
+                </Button>
+              </div>
             </header>
             {tabs}
             {index.groups.length > 0 && (
@@ -674,79 +693,6 @@ export function PeopleMain({ route, navigate }: { route: PeopleRoute; navigate: 
               </div>
             )}
           </>
-        )}
-        {index && group && (
-          <>
-            <header className="sky-people-heading">
-              <div>
-                <h1>{group.name}</h1>
-                {group.org && <p>{group.org}</p>}
-              </div>
-              {index.people.length > group.memberCount && (
-                <Button variant="primary" onClick={() => setGroupAction({ kind: 'add', group })}>
-                  ＋ Add person
-                </Button>
-              )}
-            </header>
-            {group.conflict && (
-              <p className="sky-people-error" role="alert">
-                Several group files use “{group.name}”. Give each a unique name in the notebook to see its notes.
-              </p>
-            )}
-            {group.html && <RenderedHtml className="sky-people-prose" html={group.html} />}
-            <section className="sky-group-members">
-              <h2>
-                Members <span className="sky-people-count">{group.memberCount}</span>
-              </h2>
-              {!group.memberCount && (
-                <div className="sky-people-empty">
-                  <h2>No members yet</h2>
-                  {index.people.length ? (
-                    <p>Choose Add person to select someone from People.</p>
-                  ) : (
-                    <p>
-                      <AppLink href="/people" navigate={navigate}>
-                        Add your first person
-                      </AppLink>{' '}
-                      and choose this group on their profile.
-                    </p>
-                  )}
-                </div>
-              )}
-              {group.members.map((person) => (
-                <div className="sky-group-member" key={person.id}>
-                  <ProfileRow profile={person} navigate={navigate} />
-                  <Button
-                    size="compact-sm"
-                    variant="subtle"
-                    color="gray"
-                    aria-label={`Remove ${person.name} from ${group.name}`}
-                    onClick={() => setGroupAction({ kind: 'remove', group, person })}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
-            </section>
-            {group.id && (
-              <AppLink href={fileHref(group.id)} navigate={navigate} className="sky-people-source">
-                Open notebook file ↗
-              </AppLink>
-            )}
-          </>
-        )}
-        {index && groupAction && (
-          <GroupDialog
-            action={groupAction}
-            index={index}
-            close={() => setGroupAction(null)}
-            saved={(name, exists) => {
-              setGroupAction(null)
-              if (!exists) navigate('/groups')
-              else if (!route.slug) navigate(groupHref(name))
-              else void load()
-            }}
-          />
         )}
       </main>
     )

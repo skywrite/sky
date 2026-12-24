@@ -106,6 +106,7 @@ function PickerBody({
   onPick,
   selected,
   selectedPaths,
+  deferCreation,
   file,
 }: {
   opened: boolean
@@ -117,6 +118,7 @@ function PickerBody({
   onPick: (items: LinkItem[]) => Promise<void>
   selected: string[]
   selectedPaths: string[]
+  deferCreation?: boolean
   file?: string
 }) {
   const [query, setQuery] = useState('')
@@ -176,7 +178,7 @@ function PickerBody({
       const choices: LinkItem[] = []
       for (const item of pending) {
         choices.push(
-          item.needsCreation
+          item.needsCreation && !deferCreation
             ? (await request<{ item: LinkItem }>('/docs/_api/links/choose', { value: item.value })).item
             : item,
         )
@@ -383,6 +385,7 @@ function Picker({
   onPick,
   selected,
   selectedPaths,
+  deferCreation,
   file,
 }: {
   opened: boolean
@@ -391,6 +394,7 @@ function Picker({
   onPick: (items: LinkItem[]) => Promise<void>
   selected: string[]
   selectedPaths: string[]
+  deferCreation?: boolean
   file?: string
 }) {
   const phone = useMediaQuery('(max-width: 900px)') ?? false
@@ -411,6 +415,7 @@ function Picker({
       onPick={onPick}
       selected={selected}
       selectedPaths={selectedPaths}
+      deferCreation={deferCreation}
       file={file}
     />
   )
@@ -452,6 +457,7 @@ export function LinksInput({
   pickerOpen,
   onPickerOpenChange,
   hideAddButton = false,
+  deferCreation,
 }: {
   values: string[]
   onChange?: (values: string[]) => void | Promise<void>
@@ -462,6 +468,8 @@ export function LinksInput({
   onPickerOpenChange?: (opened: boolean) => void
   /** Hide the inline "+ Add link" button when an external trigger opens the picker. */
   hideAddButton?: boolean
+  /** A draft diagram can keep a reference even when there is no corresponding file. */
+  deferCreation?: boolean
 }) {
   const [internalOpened, setInternalOpened] = useState(false)
   const opened = pickerOpen ?? internalOpened
@@ -568,6 +576,7 @@ export function LinksInput({
         onClose={() => setOpened(false)}
         file={file}
         selected={values}
+        deferCreation={deferCreation}
         selectedPaths={values.flatMap((value) => items[value]?.path ?? [])}
         onPick={async (choices) => {
           setItems((known) => ({ ...known, ...Object.fromEntries(choices.map((item) => [item.value, item])) }))

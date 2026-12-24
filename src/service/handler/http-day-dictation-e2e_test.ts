@@ -4,7 +4,7 @@ import type { MIDraftInput } from '#lib/mostImportant/types.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 const DAY = new PlainDate('2026-01-27')
 const EMPTY = '---\nstarted: 08:00\ntz: UTC\n---\n\n# 2026-01-27\n'
@@ -830,6 +830,679 @@ test(
             errors.map((line) => line.includes('502')),
           ],
           expected: [true, [true]],
+        })
+      },
+    )
+  },
+)
+
+test(
+  { name: 'Group canvas follows interim voice words and replaces them with the checked transcript', timeout: 60000 },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-canvas-speech-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: { 'people/Jane.md': '---\nname: Jane Doe\n---\n', 'people/Robin.md': '---\nname: Robin Example\n---\n' },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/dictation/names', (r) =>
+          r.fulfill({ json: { text: r.request().postDataJSON().text.replaceAll('Robyn', 'Robin') } }),
+        )
+        await page.route('**/group/interpret', (r) => {
+          const { text, pass } = r.request().postDataJSON()
+          if (text.includes('supervise'))
+            return r.fulfill({
+              json: {
+                changes: [
+                  { action: 'add', names: ['Jane', 'Robin'] },
+                  { action: 'hierarchy', names: ['Robin'], target: 'Jane', label: 'Supervises' },
+                ],
+              },
+            })
+          // Reproduce an incomplete model reply during the next sentence.
+          const changes = pass === 'preview' && text.endsWith('Jane leads') ? [{ action: 'add', names: ['Jane'] }] : []
+          return r.fulfill({ json: { changes } })
+        })
+        await page.goto(origin + '/groups/~new')
+        const start = page.getByRole('button', { name: 'Start voice mode' })
+        await start.click()
+        const delta = (s: string) =>
+          sendEvent(page, { type: 'conversation.item.input_audio_transcription.delta', item_id: 'word', delta: s })
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await delta('Create the Atlas Team So we will have Ja')
+        const card = await page.getByRole('button', { name: 'View Ja', exact: true }).elementHandle()
+        await delta('ne')
+        await page.getByRole('button', { name: 'View Jane Doe' }).waitFor()
+        assert({
+          given: 'a partial name followed by its remaining letters',
+          should: 'update the same visible card with the resolved profile',
+          actual: await card?.evaluate((el) => el.isConnected && el.getAttribute('aria-label')),
+          expected: 'View Jane Doe',
+        })
+        await delta(', we will have Robin, we’ll have Jules, we will have')
+        await page.getByRole('button', { name: 'View Jules' }).waitFor()
+        await page.getByRole('button', { name: 'View Robin Example' }).waitFor()
+        const preview = (end: string) =>
+          page.waitForResponse((r) => {
+            if (!r.url().endsWith('/group/interpret')) return false
+            const { pass, text } = r.request().postDataJSON()
+            return pass === 'preview' && text.endsWith(end)
+          })
+        await Promise.all([preview('Jane leads'), delta('. Put Robin under Jane. Jane leads')])
+        // The next preview cannot start until the first reply has been handled.
+        await Promise.all([preview('Jane leads the'), delta(' the')])
+        assert({
+          given: 'an incomplete proposal for the trailing phrase',
+          should: 'keep the previous roster and relationship visible',
+          actual: [await page.locator('[data-person]').count(), await page.locator('.wire.hierarchy').count()],
+          expected: [3, 1],
+        })
+        await page.getByRole('button', { name: 'Cancel voice' }).click()
+        await page.getByRole('heading', { name: 'New group' }).waitFor()
+        await start.click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await delta('I would like Jane to supervise Robin.')
+        await page.getByRole('button', { name: 'View Robin Example' }).waitFor()
+        await page.locator('.wire-label').getByText('Supervises', { exact: true }).waitFor({ state: 'attached' })
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Done', exact: true }).click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: 'Create the Atlas Team. Add Jane and Robyn. Robyn reports to Jane.',
+        })
+        await page
+          .locator('.wire.hierarchy .wire-label')
+          .getByText('Manages', { exact: true })
+          .waitFor({ state: 'attached' })
+        assert({
+          given: 'corrected speech after a cancelled recording',
+          should: 'use the checked names once and stop the microphone',
+          actual: [
+            await page.locator('[data-person]').count(),
+            await page.evaluate(() =>
+              (window as unknown as DictationWindow).entryAudio.tracks.every((track) => track.readyState === 'ended'),
+            ),
+            errors,
+          ],
+          expected: [2, true, []],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'Group canvas renders during uninterrupted speech and keeps reviewed edits when a late preview arrives',
+    timeout: 60000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-voice-canvas-stream-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: {
+          'people/Jane.md': '---\nname: Jane Doe\ntitle: Designer\n---\n',
+          'people/Robin.md': '---\nname: Robin Example\ntitle: Director\n---\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        page.setDefaultTimeout(6500)
+        const first = Promise.withResolvers<void>()
+        const late = Promise.withResolvers<void>()
+        const releaseReview = Promise.withResolvers<void>()
+        const seen: string[] = []
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { error: 'Name check unavailable' } }))
+        await page.route('**/group/interpret', async (r) => {
+          const { pass } = r.request().postDataJSON()
+          if (pass === 'preview' && seen.filter((p) => p === 'preview').length >= 2)
+            return r.fulfill({ json: { changes: [] } })
+          const pending = pass === 'review' ? releaseReview : seen.includes('preview') ? late : first
+          seen.push(pass)
+          await pending.promise
+          await r.fulfill({
+            json: {
+              changes: [
+                { action: 'add', names: ['Jane', 'Robin'] },
+                {
+                  action: 'hierarchy',
+                  names: ['Jane'],
+                  target: 'Robin',
+                  label: pass === 'review' ? 'Leads' : 'Guides',
+                },
+              ],
+            },
+          })
+        })
+        await page.goto(origin + '/groups/~new')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        await button('Start voice mode').click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        const speech = 'For the next round I was thinking Jane and Robin could share the work'
+        const delta = (value: string) =>
+          sendEvent(page, { type: 'conversation.item.input_audio_transcription.delta', item_id: 'word', delta: value })
+        await delta(speech)
+        const stream = await page.evaluate(() => {
+          const audio = (window as unknown as DictationWindow).entryAudio
+          return window.setInterval(() => {
+            audio.channel!.send(
+              JSON.stringify({
+                type: 'conversation.item.input_audio_transcription.delta',
+                item_id: 'word',
+                delta: ' um',
+              }),
+            )
+          }, 80)
+        })
+        try {
+          await button('View Jane Doe').waitFor()
+          await button('View Robin Example').waitFor()
+          assert({
+            given: 'a continuous stream and two blocked model responses',
+            should: 'already draw both people and keep the transcript and send control off the canvas',
+            actual: [
+              await page.locator('.listening .caption, .composer').count(),
+              await page.getByText(/For the next round/).count(),
+              await page.locator('[data-person]').count(),
+            ],
+            expected: [0, 0, 2],
+          })
+          first.resolve()
+          await page.locator('.wire-label text').filter({ hasText: 'Guides' }).waitFor({ state: 'attached' })
+          releaseReview.resolve()
+          await page.locator('.wire-label text').filter({ hasText: 'Leads' }).waitFor({ state: 'attached' })
+        } finally {
+          await page.evaluate((id) => window.clearInterval(id), stream)
+          first.resolve()
+          releaseReview.resolve()
+          late.resolve()
+        }
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await maybeScreenshot(page, 'canvas-live.png', { envVar: 'SKY_PEOPLE_SCREENSHOTS' })
+        assert({
+          given: 'a preview and a review during continuous speech',
+          should: 'start both requests and correct the line without committing audio',
+          actual: [
+            seen.includes('preview'),
+            seen.includes('review'),
+            await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.commits),
+            await page.locator('.wire-label text').allTextContents(),
+          ],
+          expected: [true, true, 0, ['Leads']],
+        })
+        await button('Done').click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: 'Add Jane and Robin. Jane reports to Robin.',
+        })
+        await button('Start voice mode').waitFor()
+        assert({
+          given: 'a name check that could not return text',
+          should: 'leave the draft ready for review without requiring Send or repopulating the typing field',
+          actual: [
+            await page.locator('[data-person]').count(),
+            await page.locator('.wire-label text').allTextContents(),
+            await page.getByLabel('Ask Sky', { exact: true }).inputValue(),
+            await button('Apply request').count(),
+            errors,
+          ],
+          expected: [2, ['Manages'], '', 0, []],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'Group canvas resolves names during speech and keeps the chosen profile across spelling changes',
+    timeout: 60000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-canvas-name-choice-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: {
+          'people/Morgan.md': '---\nname: Morgan Sample\n---\n',
+          'people/Cara.md': '---\nname: Cara Example\ntags: family\n---\n',
+          'people/Kara.md': '---\nname: Kara Sample\norg: Atlas Studio\n---\n',
+          'people/Jane.md': '---\nname: Jane Doe\n---\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        page.setDefaultTimeout(7000)
+        const spoken = 'The name of this group is My Household. Add Jane and Cara again. Cara reports to Jane.'
+        const checked = 'Add Jane and Kara again, Kara reports to Jane.'
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { text: checked } }))
+        await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
+        const questions: unknown[] = []
+        await page.route('**/group/resolve', (r) => {
+          const { group, members, mentions } = r.request().postDataJSON()
+          questions.push([group, members, mentions[0].name, mentions[0].ids.length])
+          return r.fulfill({ json: [{ key: 'cara', id: 'people/Cara.md' }] })
+        })
+        await page.goto(origin + '/groups/~new')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        await button('Start voice mode').click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.delta',
+          item_id: 'word',
+          delta: spoken,
+        })
+        await button('View Cara Example').waitFor()
+        await button('Done').click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: checked,
+        })
+        await button('Start voice mode').waitFor()
+        assert({
+          given: 'a draft named in the same utterance and a homophone in the final transcript',
+          should: 'ask once with the other members, keep the contextual choice and skip the chooser',
+          actual: [
+            questions,
+            await button('View Cara Example').count(),
+            await button('View Kara Sample').count(),
+            await page.getByRole('dialog').count(),
+            errors,
+          ],
+          expected: [[['My Household', ['Jane Doe'], 'cara', 2]], 1, 0, 0, []],
+        })
+        await page.waitForFunction(() => document.title === 'sky · My Household · Canvas')
+        await button('View Cara Example').click()
+        await page.locator('.person-inspector').waitFor()
+        await button('View Jane Doe').click()
+        await page.waitForFunction(() => document.title === 'sky · Jane Doe · My Household')
+        await button('View Cara Example').click()
+        await button('Change match').click()
+        await page.getByRole('dialog').getByText('Kara Sample', { exact: true }).click()
+        await button('View Kara Sample').waitFor()
+        assert({
+          given: 'the owner corrects an automatic choice on its card',
+          should: 'replace the person in place and keep the line',
+          actual: [await button('View Cara Example').count(), await page.locator('.wire.hierarchy').count(), errors],
+          expected: [0, 1, []],
+        })
+        await button('Undo (⌘ Z)').click()
+        await button('View Cara Example').waitFor()
+        const input = page.getByLabel('Ask Sky', { exact: true })
+        await input.fill('Add Morgan Example. Morgan Example reports to Jane.')
+        await input.press('Enter')
+        await button('View Morgan Example').click()
+        await page.getByLabel('Use an existing profile').waitFor()
+        await page.getByRole('dialog').getByText('Morgan Sample', { exact: true }).click()
+        await button('View Morgan Sample').waitFor()
+        assert({
+          given: 'a draft card with a misheard surname and a connection',
+          should: 'offer the existing first-name match and keep the connection after correction',
+          actual: [await button('View Morgan Example').count(), await page.locator('.wire.hierarchy').count(), errors],
+          expected: [0, 2, []],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'Group canvas checks even a familiar first name while listening and reuses the result on Done',
+    timeout: 60000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-voice-spelling-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: {
+          'people/Jane.md': '---\nname: Jane Doe\n---\n',
+          'people/Mara.md': '---\nname: Mara Example\n---\n',
+          'people/Mira.md': '---\nname: Mira Doe\n---\n',
+          'people/Sam.md': '---\nname: Sam Doe\n---\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        page.setDefaultTimeout(7000)
+        const phrase = 'My Household. Add Jane and Mara'
+        const more = ' and Sam'
+        const checked: string[] = []
+        const release = Promise.withResolvers<void>()
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
+        await page.route('**/group/dictation/names', async (r) => {
+          const { text } = r.request().postDataJSON()
+          checked.push(text)
+          if (checked.length === 1) await release.promise
+          return r.fulfill({ json: { text: text.replace('Jane and Mara', 'Mira') } })
+        })
+        await page.goto(origin + '/groups/~new')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const delta = (value: string) =>
+          sendEvent(page, { type: 'conversation.item.input_audio_transcription.delta', item_id: 'word', delta: value })
+        await button('Start voice mode').click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        const secondReply = page.waitForResponse(
+          (r) => r.url().endsWith('/group/dictation/names') && r.request().postDataJSON().text === phrase + more,
+        )
+        try {
+          await Promise.all([page.waitForRequest('**/group/dictation/names'), delta(phrase)])
+          await button('View Mara Example').waitFor()
+          await delta(more)
+          await button('View Sam Doe').waitFor()
+        } finally {
+          release.resolve()
+        }
+        await button('View Mira Doe').waitFor()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await secondReply
+        assert({
+          given: 'one spelling correction, an omitted adjacent name and another person added during the check',
+          should: 'correct only the intended card and retain the other two without committing audio',
+          actual: [
+            await button('View Mara Example').count(),
+            await button('View Jane Doe').count(),
+            await button('View Sam Doe').count(),
+            await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.commits),
+          ],
+          expected: [0, 1, 1, 0],
+        })
+        await button('Done').click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: phrase + more + '.',
+        })
+        await button('Start voice mode').waitFor()
+        assert({
+          given: 'the same transcript finalized with a period',
+          should: 'retain the corrected card and avoid paying for a duplicate spelling check',
+          actual: [checked, await button('View Mira Doe').count(), await page.locator('[data-person]').count(), errors],
+          expected: [[phrase, phrase + more], 1, 3, []],
+        })
+      },
+    )
+  },
+)
+
+test(
+  { name: 'Group canvas keeps the spoken roster and suggests a name while listening', timeout: 60000 },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-voice-roster-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: {
+          'me/about.md': '# About Me - Jane Doe\n',
+          'people/Jane.md': '---\nname: Jane Doe\n---\n',
+          'people/Robin.md': '---\nname: Robin Doe\ntags: family\n---\n',
+          'people/Sam.md': '---\nname: Sam Doe\ntags: family\n---\n',
+          'people/Alex.md': '---\nname: Alex Doe\n---\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        page.setDefaultTimeout(7000)
+        const shortened = 'Add Sam and myself.'
+        const titles: string[][] = []
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
+        await page.route('**/group/dictation/names', (r) => r.fulfill({ json: { text: shortened } }))
+        await page.route('**/group/title', (r) => {
+          titles.push(
+            r
+              .request()
+              .postDataJSON()
+              .members.map((m: { id: string }) => m.id),
+          )
+          return r.fulfill({ json: { name: 'Doe Household' } })
+        })
+        await page.goto(origin + '/groups/~new')
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        await button('Start voice mode').click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        const correction = page.waitForResponse('**/group/dictation/names')
+        for (const delta of ['My bro', 'ther', ' Robin, Sam and myself.'])
+          await sendEvent(page, { type: 'conversation.item.input_audio_transcription.delta', item_id: 'word', delta })
+        await correction
+        await page.waitForFunction(() => document.title === 'sky · Doe Household · Canvas')
+        await page.getByText('Listening', { exact: true }).waitFor()
+        assert({
+          given: 'a spelling check drops a name and the speaker has an existing profile',
+          should: 'show the complete roster and suggested title before the speaker clicks Done',
+          actual: [
+            await button('View Robin Doe').count(),
+            await button('View Jane Doe').count(),
+            await page.locator('[data-person]').count(),
+            await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.commits),
+          ],
+          expected: [1, 1, 3, 0],
+        })
+        await button('Done').click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: shortened,
+        })
+        await button('Start voice mode').waitFor()
+        await button('Save group').click()
+        const dialog = page.getByRole('dialog')
+        assert({
+          given: 'the same omission in the final transcript',
+          should: 'prefill the editable title once and leave every actual person in the draft',
+          actual: [
+            await dialog.getByLabel('Group name').inputValue(),
+            await dialog.getByText('Add Robin Doe', { exact: true }).count(),
+            titles,
+          ],
+          expected: ['Doe Household', 1, [['people/Robin.md', 'people/Sam.md', 'people/Jane.md']]],
+        })
+        await button('Cancel').click()
+        await button('Doe Household').click()
+        await dialog.getByLabel('Group name').fill('Atlas Club')
+        await button('Apply').click()
+        const input = page.getByLabel('Ask Sky', { exact: true })
+        await input.fill('Add Alex and me')
+        await input.press('Enter')
+        await button('View Alex Doe').waitFor()
+        await page.waitForFunction(() => document.title === 'sky · Atlas Club · Canvas')
+        assert({
+          given: 'an explicit title and the owner mentioned a second time',
+          should: 'keep that title and reuse the same card',
+          actual: [await page.locator('[data-person]').count(), errors],
+          expected: [4, []],
+        })
+      },
+    )
+  },
+)
+
+test(
+  { name: 'Group canvas draws a shared family branch before Done and respects manual changes', timeout: 60000 },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: EMPTY,
+        tempPrefix: 'sky-voice-family-',
+        file: 'time/' + dayFile(DAY),
+        store: true,
+        people: true,
+        files: {
+          'me/about.md': '# About Me - Jane Doe\n',
+          'groups/Sample.md': '---\nname: Sample Household\n---\n',
+          'people/Jane.md': '---\nname: Jane Doe\ngroups: [Sample Household]\n---\n',
+          'people/Pat.md': '---\nname: Pat Sample\ngroups: [Sample Household]\n---\nMy spouse.\n',
+          'people/Alex.md': '---\nname: Alex Doe\ngroups: [Sample Household]\ntags: social/family/son\n---\n',
+          'people/Mira.md': '---\nname: Mira Doe\ntags: social/family/daughter\n---\n',
+          'people/Sam.md': '---\nname: Sam Doe\ntags: social/family/son\n---\n',
+          'people/Taylor.md': '---\nname: Taylor Doe\ntags: family/child\n---\n',
+        },
+      },
+      async ({ page, origin, errors }) => {
+        await connectPeers(page)
+        page.setDefaultTimeout(7500)
+        await page.setViewportSize({ width: 1100, height: 770 })
+        await page.route('**/group/dictation', (r) => r.fulfill({ json: { value: 'synthetic-token' } }))
+        await page.route('**/group/interpret', (r) => r.fulfill({ json: { changes: [] } }))
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const lines = page.locator('.wire.hierarchy')
+        await page.goto(origin + '/groups/Sample%20Household')
+        await button('Saved').waitFor()
+        const before = await lines.count()
+        await button('Auto-arrange').click()
+        await lines.nth(1).waitFor({ state: 'attached' })
+        await button('Save group').waitFor()
+        assert({
+          given: 'a saved group without a diagram',
+          should: 'leave it unchanged on open and draft both parent links on Arrange',
+          actual: [before, await lines.count()],
+          expected: [0, 2],
+        })
+        await button('Undo (⌘ Z)').click()
+        await button('Saved').waitFor()
+        await page.goto(origin + '/groups/~new')
+        const phrase = 'My Household. Add myself, Pat, Alex, Mira, Sam and Taylor.'
+        await button('Start voice mode').click()
+        await page.getByText('Listening', { exact: true }).waitFor()
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.delta',
+          item_id: 'word',
+          delta: phrase,
+        })
+        await lines.nth(7).waitFor({ state: 'attached' })
+        const rows = () =>
+          page
+            .locator('.person-card')
+            .evaluateAll((cards) =>
+              [...new Set(cards.map((c) => (c as HTMLElement).style.top))].map(
+                (y) => cards.filter((c) => (c as HTMLElement).style.top === y).length,
+              ),
+            )
+        assert({
+          given: 'an owner, a spouse and four children in an explicitly named roster',
+          should: 'arrange both parents above all four children without adding cards or committing audio',
+          actual: [
+            await rows(),
+            await lines.count(),
+            await page.locator('.wire [marker-end]').count(),
+            await page.evaluate(() => (window as unknown as DictationWindow).entryAudio.commits),
+          ],
+          expected: [[2, 4], 8, 0, 0],
+        })
+        await button('Done').click()
+        await page.waitForFunction(() => (window as unknown as DictationWindow).entryAudio.commits === 1)
+        await sendEvent(page, { type: 'input_audio_buffer.committed', item_id: 'word' })
+        await sendEvent(page, {
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: 'word',
+          transcript: phrase,
+        })
+        await button('Start voice mode').waitFor()
+        await page.mouse.move(2, 2)
+        const settled = async () =>
+          page.locator('.sky-group-canvas').evaluate((el) =>
+            Promise.all(
+              el
+                .getAnimations({ subtree: true })
+                .filter((a) => a.effect?.getComputedTiming().iterations === 1)
+                .map((a) => a.finished.catch(() => {})),
+            ),
+          )
+        await settled()
+        await maybeScreenshot(page, 'canvas-family.png', { envVar: 'SKY_PEOPLE_SCREENSHOTS' })
+        const visibleHandles = () =>
+          page
+            .locator('.port')
+            .evaluateAll((nodes) => nodes.filter((el) => getComputedStyle(el).pointerEvents !== 'none').length)
+        const idle = await visibleHandles()
+        await button('View Jane Doe').focus()
+        const focused = await visibleHandles()
+        await button('View Jane Doe').blur()
+        await button('View Jane Doe').hover()
+        const hovered = await visibleHandles()
+        await button('Draw line').click()
+        const drawing = await visibleHandles()
+        await page.keyboard.press('Escape')
+        assert({
+          given: 'idle cards, keyboard focus, one hovered card and the drawing tool',
+          should: 'show connection handles only where needed',
+          actual: [idle, focused, hovered, drawing],
+          expected: [0, 1, 1, 6],
+        })
+        await button('Undo (⌘ Z)').click()
+        await lines.first().waitFor({ state: 'detached' })
+        await button('Redo (⌘ Shift Z)').click()
+        await lines.nth(7).waitFor({ state: 'attached' })
+        await page.setViewportSize({ width: 390, height: 810 })
+        await page.waitForFunction(
+          () => new Set([...document.querySelectorAll<HTMLElement>('.person-card')].map((c) => c.style.top)).size === 3,
+        )
+        await settled()
+        await maybeScreenshot(page, 'canvas-family-phone.png', { envVar: 'SKY_PEOPLE_SCREENSHOTS' })
+        const mobileRows = await rows()
+        await page.setViewportSize({ width: 1100, height: 770 })
+        await button('View Alex Doe').click()
+        const detail = page.getByRole('dialog')
+        await detail.getByRole('button', { name: /Jane Doe.*Child of/ }).click()
+        await detail.getByRole('button', { name: 'Remove connection' }).click()
+        await lines.nth(7).waitFor({ state: 'detached' })
+        await button('Save group').click()
+        await detail.getByText('6 people · 7 connections').waitFor()
+        await detail.getByRole('button', { name: 'Save group' }).click()
+        await button('Saved').waitFor()
+        await page.reload()
+        await button('Saved').waitFor()
+        await button('Auto-arrange').click()
+        await lines.nth(6).waitFor({ state: 'attached' })
+        await settled()
+        await maybeScreenshot(page, 'canvas-family-edited.png', { envVar: 'SKY_PEOPLE_SCREENSHOTS' })
+        assert({
+          given: 'a phone view and removal of one suggested link',
+          should: 'keep two columns and preserve the edit after saving, reloading and arranging',
+          actual: [mobileRows, await lines.count(), await page.title(), errors],
+          expected: [[2, 2, 2], 7, 'sky · My Household · Canvas', []],
         })
       },
     )

@@ -73,6 +73,12 @@
   gap: 14px;
   margin-bottom: 26px;
 }
+.sky-group-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .sky-group-members {
   margin: 36px 0;
 }

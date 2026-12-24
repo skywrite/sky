@@ -534,6 +534,7 @@ export async function runWysiwygE2e(
       for (const dir of ['people', 'orgs', 'time']) await mkdir(path.join(notebookBaseDir, dir), { recursive: true })
       markdownStore = await MarkdownStore.build({
         peopleDirs: [path.join(notebookBaseDir, 'people')],
+        groupsDir: roots.has('groups') ? path.join(notebookBaseDir, 'groups') : undefined,
         orgDirs: [path.join(notebookBaseDir, 'orgs')],
         timeDirs: [path.join(notebookBaseDir, 'time')],
         libraryDir: path.join(notebookBaseDir, 'library'),

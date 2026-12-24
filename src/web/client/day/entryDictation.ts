@@ -1,6 +1,7 @@
 import type { RealtimeServerEvent } from 'openai/resources/realtime/realtime'
 import { liveOffer } from '../voice/liveTransport.ts'
 import { describeVoiceError, micConstraints } from '../voice/voiceController.ts'
+import { LiveNameCheck } from './liveNameCheck.ts'
 import { MicrophoneLevel } from './microphoneLevel.ts'
 
 export type DictationPhase = 'idle' | 'connecting' | 'listening' | 'finishing' | 'checking'
@@ -18,6 +19,7 @@ export function appendDictation(draft: string, speech: string): string {
 }
 
 const NAMES_UNCHECKED = 'Sky could not check the names in this text. Review them before saving.'
+class NameCheckError extends Error {}
 
 // A day can have an inline composer and a Most Important dialog open together.
 let recording: EntryDictation | undefined
@@ -27,7 +29,7 @@ export function stopDayMicrophone(): void {
 
 /**
  * One press starts one transcription turn. Stop releases the mic, then waits for that turn's final text.
- * The final text is checked once for misheard names before it becomes an editable draft.
+ * Text fields check names once at the end. A live canvas can opt into checking during capture.
  */
 export class EntryDictation {
   readonly microphone = new MicrophoneLevel()
@@ -44,16 +46,26 @@ export class EntryDictation {
   private commitSent = false
   private committed?: string
   private needsKey = false
+  private readonly liveNames?: LiveNameCheck
+  private checked?: string
 
   constructor(
     private endpoint: string,
     private changed: (view: DictationView) => void,
-  ) {}
+    options?: { liveNames: (heard: string, checked: string) => string },
+  ) {
+    if (options)
+      this.liveNames = new LiveNameCheck(
+        async (heard, signal) => options.liveNames(heard, await this.correctNames(heard, signal)),
+        () => this.publish(),
+      )
+  }
 
   private publish(error?: string): void {
+    const speech = [...this.parts.values()].reduce(appendDictation, '')
     this.changed({
       phase: this.phase,
-      speech: [...this.parts.values()].reduce(appendDictation, ''),
+      speech: this.checked ?? this.liveNames?.read(speech, this.phase === 'listening') ?? speech,
       error,
       needsKey: this.needsKey,
     })
@@ -71,6 +83,7 @@ export class EntryDictation {
 
   cancel(): void {
     this.abort.abort()
+    this.liveNames?.cancel()
     window.clearTimeout(this.deadline)
     window.clearTimeout(this.flush)
     window.clearTimeout(this.reconnect)
@@ -89,6 +102,18 @@ export class EntryDictation {
     this.peer?.close()
   }
 
+  private async correctNames(text: string, signal: AbortSignal) {
+    const response = await fetch(this.endpoint + '/names', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal,
+    })
+    const data = (await response.json()) as { text?: string; error?: string }
+    if (!response.ok || typeof data.text !== 'string') throw new NameCheckError(data.error ?? NAMES_UNCHECKED)
+    return data.text
+  }
+
   /** Names the transcriber misheard are put right while the words are still read-only. */
   private async checkNames(): Promise<void> {
     const speech = [...this.parts.values()].reduce(appendDictation, '')
@@ -99,18 +124,14 @@ export class EntryDictation {
     this.deadline = window.setTimeout(() => this.finish(NAMES_UNCHECKED), 7000)
     this.publish()
     try {
-      const response = await fetch(this.endpoint + '/names', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: speech }),
-        signal: this.abort.signal,
-      })
-      const data = (await response.json()) as { text?: string; error?: string }
-      if (!response.ok || typeof data.text !== 'string') return this.finish(data.error ?? NAMES_UNCHECKED)
-      this.parts = new Map([['checked', data.text]])
+      const checked = this.liveNames
+        ? await this.liveNames.finish(speech)
+        : await this.correctNames(speech, this.abort.signal)
+      if (this.abort.signal.aborted) return
+      this.checked = checked
       this.finish()
-    } catch {
-      this.finish(NAMES_UNCHECKED)
+    } catch (error) {
+      this.finish(error instanceof NameCheckError ? error.message : NAMES_UNCHECKED)
     }
   }
 

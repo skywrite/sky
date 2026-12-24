@@ -1,6 +1,6 @@
 ---
 created: 2026-09-23
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # People, Organizations and Groups
@@ -30,14 +30,74 @@ alias links the person to the existing organization.
 
 A person’s `groups` list holds their current memberships by group name.
 Group files in `groups/` carry a unique `name`, an optional `org` and Markdown notes.
-The group page updates only the selected person when someone joins or leaves.
+The list updates only the selected person when someone joins or leaves.
 A group file keeps a group discoverable even with no members. A name on a person also works without a group file.
 A name matches across case and spacing differences.
 Keep names unique across organizations and update the people and links together when renaming a group by hand.
 
+Each group has one canvas at `/groups/<encoded name>`.
+Canvas and List are two views of the same group. A new group starts as a draft at `/groups/~new`.
+The [shared diagram model](../../../../_shared-ts/models/Markdown/docs/README.md#canvas) adds optional geometry and links.
+Every member appears even when the group has no file or no diagram data.
+Linking to a person, role or project leaves membership unchanged.
+Removing a membership through the profile keeps explicit links to that person on the canvas.
+Removing a card in the editor removes its connections and placement too.
+The editor uses profile IDs internally and writes names or unique aliases.
+Older path-based diagrams convert on the next explicit save.
+
+Each dictation update rebuilds the preview from the draft as it was when recording started.
+The browser draws provisional cards immediately and resolves exact commands locally.
+For unclear speech, Qwen on Cerebras suggests edits while a separate OpenAI review checks the meaning.
+Each pass keeps just the newest pending input and runs even during continuous speech.
+Replies apply only to the words they heard. A revised phrase invalidates an older interpretation.
+An occasional dropped word in a revised list can otherwise remove a member the speaker still wants.
+The canvas aligns successive lists, retaining known names in gaps and honoring replacements and explicit removals.
+The group canvas also checks spelling during capture, even when a misheard first name matches a real profile.
+Only one spelling request runs at a time. Each correction applies to its original words and preserves later speech.
+Done stops capture, reuses a matching check, and requests another only if the transcript changed or the check failed.
+Voice never submits through the typed composer.
+
+Typed and spoken edits share name resolution.
+First-person references resolve through the full name in About Me and a unique People name or alias.
+If the match is missing or ambiguous the other members stay on the canvas and Sky asks for the owner's name.
+Voice also considers known sound-alike first names so the spelling check cannot silently exclude a profile.
+Exact full names and explicit selections win. A single matching member takes precedence over global rank.
+When a spoken surname has no match, the decision model can check for a transcription error among first-name matches.
+A first-name match alone leaves the new profile in the draft for review.
+For other bare names a threefold interaction score lead gives an immediate provisional match.
+The name resolver checks the draft title, spoken name, aliases, organization and profiles across the roster.
+A likely profile is tentative evidence for resolving other names. It never supports its own selection.
+Family context can come from the group title or, for unnamed groups, two other members’ family tags.
+Two other members with a shared surname can then corroborate a unique candidate who leads by at least
+threefold among exact first names and aliases, even when a sound-alike has more interactions.
+It uses Sky's decision model for uncertain choices and only accepts a shortlisted profile at 80% probability or above.
+The model receives local labels for candidates. Profile paths, contact fields and note text stay out of its input.
+A weak or unavailable answer leaves the ranked fallback or a manual choice.
+Changing a match replaces the endpoint and keeps its position and connections.
+
+For a new unnamed group, the Group name task suggests an editable title as soon as there are two members.
+It uses the selected members’ names, roles, organizations, groups, tags and links within the roster.
+New profiles contribute only their draft names. Reference cards, contact fields and notes stay out of the prompt.
+The suggestion belongs to that roster and stays outside undo history and identity decisions.
+Otherwise a name inferred from a provisional profile could reinforce that same match.
+Naming the group explicitly takes precedence, including while a request is in flight.
+
+With the owner on the canvas, Sky checks selected profiles for explicit family tags or an opening description
+such as “My spouse.” The Group connections task sees only the group title and counts of roles in the roster.
+It chooses whether to draft direct links, suggest a second parent, or leave the canvas unconnected.
+Suggestions follow the roster during dictation. Undo and manual edits take precedence.
+Opening a saved group leaves its diagram alone. Arrange can request a suggestion for a group without connections.
+The shared branch is drawn from separate parent-to-child connections, one per pair.
+It adds no junction card and makes no family claims in profile files.
+
+Save reviews membership changes and any new profiles before writing. Under the People lock the batch checks the
+group revision (file and roster), validates the graph and prepares membership edits before writing any file.
+Each replacement is atomic individually. A failure partway through reports which profiles were saved.
+Saving a canvas for a group known only through memberships creates its group file.
+
 The directory indexes people by path so namesakes count separately and people without recent interactions still appear.
 A profile can bring group notes into chat context without loading other profiles.
-Chat can retrieve the current roster on demand with `group_lookup`.
+Chat can retrieve the current roster and group-specific connections on demand with `group_lookup`.
 A `groups/Atlas Leads` reference in `rel` links a document to that group explicitly (`aboutGroup`).
 `involvesGroup` finds records naming a current member or an unambiguous alias.
 A match alone says nothing about the membership at the time of the record.

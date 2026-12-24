@@ -1,0 +1,1369 @@
+.sky-group-editor {
+  display: contents;
+  --fl: color-mix(in srgb, var(--sky-workstream-blue-accent) 13%, transparent);
+  --pale: color-mix(in srgb, var(--sky-bg) 95%, transparent);
+  --panel: 0 5px 19px #252e4410, 0 1px 3px #141c3310;
+  --fg: var(--sky-text);
+  --sub: var(--sky-text-2);
+  --mut: var(--sky-dim);
+  --bdr: var(--sky-border-soft);
+  --hover: var(--sky-side);
+  --primary: var(--sky-action-primary);
+  --line: color-mix(in srgb, var(--sky-dim) 57%, var(--sky-border-soft));
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  :is(.sky-group-canvas, .dialog-content, .detail-panel)
+    button:not(
+      .mantine-Button-root,
+      .mantine-UnstyledButton-root,
+      .mantine-ActionIcon-root,
+      .mantine-CloseButton-root
+    ) {
+    color: inherit;
+    border: 0;
+    background: transparent;
+    padding: 0;
+  }
+  :is(.sky-group-canvas, .dialog-content, .detail-panel) button:focus-visible {
+    outline: 2px solid var(--sky-accent);
+    outline-offset: 3px;
+  }
+  .sky-group-canvas svg,
+  .dialog-content svg,
+  .detail-panel svg {
+    flex: none;
+  }
+  .sky-group-canvas-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 9px 34px 20px;
+    border-bottom: 1px solid var(--bdr);
+  }
+  .group-name {
+    flex: 1;
+    min-width: 0;
+  }
+  .sky-group-canvas .group-name .crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--sub);
+    font-size: 15px;
+    margin-left: -4px;
+  }
+  .crumb:hover,
+  .title-line button:hover {
+    color: var(--sky-accent) !important;
+  }
+  .title-line,
+  .head-actions,
+  .head-actions .mantine-SegmentedControl-label span,
+  .head-actions .mantine-Button-label,
+  .small-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .title-line {
+    gap: 13px;
+  }
+  .title-line h1 {
+    font-size: 28px;
+    margin: 0;
+    letter-spacing: -0.04em;
+    font-weight: 650;
+    line-height: 1.26;
+    display: flex;
+    min-width: 0;
+  }
+  .title-line h1 button {
+    font: inherit;
+    letter-spacing: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .title-line > span {
+    white-space: nowrap;
+    color: var(--mut);
+    font-size: 15px;
+    margin-top: 4px;
+    flex: none;
+  }
+  .head-actions {
+    gap: 10px;
+    flex: none;
+    padding-top: 10px;
+  }
+  .head-actions .mantine-SegmentedControl-root {
+    margin-right: 5px;
+    padding: 4px;
+    border-radius: 13px;
+    background: var(--sky-s2);
+  }
+  .head-actions .mantine-SegmentedControl-label {
+    border-radius: 10px;
+    font-size: 15px;
+    padding: 6px 11px;
+  }
+  .head-actions .mantine-SegmentedControl-indicator {
+    border-radius: 10px;
+  }
+  .head-actions .mantine-Button-root {
+    height: 42px;
+    padding: 0 18px;
+    font-size: 15px;
+  }
+  .sky-group-canvas .smoothed {
+    width: 32px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--sub);
+  }
+  .sky-group-canvas .smoothed:hover {
+    background: var(--sky-s2) !important;
+  }
+  .group-workspace {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .map-area {
+    min-width: 0;
+    container-type: inline-size;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .sky-group-canvas .sky-canvas {
+    width: 100%;
+    height: 100%;
+    background-size: 22px 22px;
+    --sky-canvas-dot: color-mix(in srgb, var(--sky-workstreams-canvas-dot) 84%, var(--sky-dim));
+  }
+  .sky-group-canvas .sky-canvas-dock,
+  .action-shell {
+    top: 18px;
+    bottom: auto;
+    z-index: 4;
+    left: 23px;
+    transform: none;
+    background: var(--pale);
+    box-shadow: var(--panel);
+    border-radius: 15px;
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--bdr);
+    padding: 5px;
+    gap: 1px;
+  }
+  .sky-group-canvas .sky-canvas-dock button {
+    height: 32px;
+    color: var(--sub);
+    font-weight: 500;
+    min-width: 33px;
+    font-size: 16px;
+    border-radius: 10px;
+  }
+  .sky-group-canvas .sky-canvas-dock button:nth-child(1) {
+    font-size: 21px;
+  }
+  .sky-group-canvas .sky-canvas-dock .sky-canvas-zoom,
+  .sky-group-canvas .sky-canvas-dock .mantine-Button-root {
+    font-size: 14px;
+    padding: 0 9px;
+  }
+  .sky-group-canvas .sky-canvas-dock .mantine-Button-root {
+    background: transparent;
+    color: var(--sub);
+  }
+  .sky-group-canvas .sky-canvas-dock button:hover {
+    background: var(--sky-s2);
+  }
+  .sky-group-canvas .sky-canvas-dock .mantine-ActionIcon-root[data-variant='light'] {
+    color: var(--sky-accent);
+  }
+  .canvas-extra {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: absolute;
+    right: 23px;
+    top: 18px;
+    z-index: 4;
+  }
+  .action-shell {
+    display: flex;
+    align-items: center;
+  }
+  .sky-group-canvas .canvas-extra button.small-btn {
+    line-height: 1;
+    justify-content: center;
+    border-radius: 10px;
+    min-width: 34px;
+    height: 32px;
+    color: var(--sub);
+    font-weight: 500;
+    font-size: 14px;
+  }
+  .action-shell:last-child button.small-btn {
+    padding: 0 10px !important;
+  }
+  .small-btn:not(:disabled):hover {
+    background: var(--sky-s2) !important;
+  }
+  .small-btn:disabled {
+    opacity: 0.34;
+  }
+  .person-card {
+    position: absolute;
+    z-index: 2;
+    border: 1.5px solid var(--stroke);
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--fill) 60%, var(--sky-card));
+    box-shadow:
+      0 2px 3px rgba(47, 53, 74, 0.06),
+      0 4px 14px rgba(47, 53, 74, 0.04);
+    transition:
+      left 0.33s cubic-bezier(0.21, 0.83, 0.32, 1),
+      top 0.33s cubic-bezier(0.21, 0.83, 0.32, 1),
+      border-color 0.15s,
+      box-shadow 0.18s;
+    animation: sky-group-arrive 0.32s cubic-bezier(0.16, 0.9, 0.25, 1.15);
+  }
+
+  .person-card[data-provisional] {
+    opacity: 0.82;
+    border-style: dashed;
+  }
+  .dragging .person-card,
+  .moving {
+    transition: none;
+  }
+  .sky-group-canvas .person-body {
+    width: 100%;
+    height: 100%;
+    outline-offset: 5px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 8px 13px !important;
+    text-align: left;
+    user-select: none;
+    cursor: grab;
+    border-radius: inherit;
+  }
+  .sky-group-canvas .moving,
+  .sky-group-canvas .moving .person-body {
+    cursor: grabbing;
+    z-index: 5;
+  }
+  .sky-group-canvas .person-card:is(:hover, .highlighted, :focus-within) {
+    border-color: var(--sky-workstream-blue-accent);
+    box-shadow:
+      0 0 0 3px var(--fl),
+      0 6px 18px #264c841a;
+    z-index: 3;
+  }
+  .sky-group-canvas .person-card.highlighted {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--sky-workstream-blue-accent) 22%, transparent),
+      0 6px 21px #638add2c;
+    border-color: var(--sky-workstream-blue-accent);
+  }
+  .face,
+  .initials {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 50%;
+    overflow: hidden;
+    box-shadow: 0 0 0 2px var(--sky-card);
+    background: var(--sky-workstream-quiet-border);
+    color: var(--sky-workstream-quiet-ink);
+    font-weight: 600;
+  }
+  .person-copy {
+    min-width: 0;
+    line-height: 1.3;
+  }
+  .person-body strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.18;
+    overflow-wrap: anywhere;
+    font-size: 17.5px;
+    font-weight: 640;
+    letter-spacing: -0.022em;
+    color: var(--fg);
+    white-space: normal;
+    overflow: hidden;
+  }
+  .person-copy > span {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    font-size: 13.6px;
+    line-height: 1.28;
+    letter-spacing: -0.008em;
+    color: var(--ink);
+    margin-top: 3px;
+  }
+  .plug {
+    width: 8px;
+    height: 8px;
+    position: absolute;
+    border: 1.6px solid var(--line);
+    border-radius: 50%;
+    background: var(--sky-card);
+    left: calc(50% - 4px);
+    pointer-events: none;
+  }
+  .plug.top {
+    top: -5px;
+  }
+  .plug.bottom {
+    bottom: -5px;
+  }
+  .sky-group-canvas button.port {
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    right: -12px;
+    top: calc(50% - 12px);
+    display: grid;
+    place-items: center;
+    cursor: crosshair;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--stroke) !important;
+    background: var(--sky-card) !important;
+    color: var(--ink) !important;
+    box-shadow: 0 1px 4px #26384915;
+    transition:
+      opacity 0.12s,
+      transform 0.15s,
+      background 0.15s;
+  }
+  .sky-group-canvas .person-card:is(:hover, :focus-within) .port,
+  .sky-group-canvas .drawing .person-card .port {
+    opacity: 1;
+    pointer-events: auto;
+    background: var(--primary) !important;
+    color: var(--sky-card) !important;
+    border-color: var(--primary) !important;
+    transform: scale(1.12);
+  }
+  .sky-group-canvas .drawing .person-body {
+    cursor: crosshair;
+  }
+  .sky-group-canvas .canvas-extra button[aria-pressed='true'].small-btn {
+    background: var(--fl) !important;
+    color: var(--sky-accent);
+  }
+  .wires {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    z-index: 1;
+  }
+  .wire {
+    color: var(--line);
+    cursor: pointer;
+  }
+  .wire .stroke,
+  .wire-temp {
+    stroke: currentColor;
+    stroke-width: 2;
+    fill: none;
+    stroke-linecap: round;
+    transition:
+      d 0.33s cubic-bezier(0.21, 0.83, 0.32, 1),
+      stroke 0.16s;
+    animation: sky-group-connect 0.33s ease;
+  }
+
+  .wire .hit {
+    stroke: transparent;
+    stroke-width: 20;
+    fill: none;
+    outline: none;
+    pointer-events: stroke;
+  }
+  .wire.directional .stroke {
+    stroke: var(--sky-workstream-violet-accent);
+  }
+  .wire.association .stroke,
+  .wire-temp.association {
+    stroke-dasharray: 6 6;
+    stroke: var(--sky-workstream-violet-accent);
+  }
+  .wire-temp {
+    stroke: var(--sky-workstream-violet-accent);
+    transition: none;
+    animation: none;
+    pointer-events: none;
+  }
+  .wire.lit,
+  .wire:hover,
+  .wire:focus-within {
+    color: var(--sky-workstream-blue-accent);
+  }
+  .wire:hover .stroke,
+  .wire:focus-within .stroke {
+    stroke-width: 3;
+  }
+  .wire-label rect {
+    fill: var(--sky-card);
+    stroke: var(--bdr);
+  }
+  .wire-label text {
+    font-size: 12px;
+    fill: var(--sub);
+  }
+  .dragging .stroke {
+    transition: none;
+  }
+  .assistant {
+    position: absolute;
+    bottom: 17px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    gap: 10px;
+    width: min(632px, calc(100% - 36px));
+    pointer-events: none;
+  }
+  .assistant > * {
+    pointer-events: auto;
+  }
+  .composer,
+  .listening {
+    background: var(--sky-card);
+    border: 1px solid color-mix(in srgb, var(--bdr) 80%, var(--sky-workstream-blue-accent));
+    box-shadow:
+      0 10px 34px #25366412,
+      0 2px 7px #2536640a,
+      0 1px 2px #25366408;
+    width: 100%;
+    border-radius: 27px;
+  }
+  .composer {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 11px 10px 17px;
+  }
+  .composer:focus-within {
+    border-color: var(--sky-workstream-blue-accent);
+    box-shadow:
+      0 0 0 3px var(--fl),
+      0 6px 30px #27334712;
+  }
+  .composer input {
+    font: inherit;
+    font-size: 17px;
+    flex: 1;
+    width: 0;
+    background: none;
+    border: none;
+    color: var(--fg);
+    padding: 0;
+    outline: none;
+    min-width: 0;
+  }
+  .composer input::placeholder {
+    color: var(--mut);
+  }
+  .composer button.voice {
+    background: var(--primary) !important;
+    color: white !important;
+    height: 45px;
+    font-weight: 550;
+    font-size: 16px;
+    border-radius: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    justify-content: center;
+    padding: 0 18px !important;
+  }
+  .composer button.send {
+    width: 45px;
+    padding: 0 !important;
+  }
+  .composer button.voice:hover {
+    background: var(--sky-action-primary-hover) !important;
+  }
+  .pulse {
+    display: inline-block;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    position: relative;
+    border-radius: 50%;
+    isolation: isolate;
+    overflow: hidden;
+    box-shadow:
+      0 1px 8px #9eaff15c,
+      inset 0 0 6px #fff8;
+    background: radial-gradient(ellipse at 75% 35%, #fcf9ff 1%, #c2d5ff 45%, #aea0e7 85%);
+  }
+  .pulse span {
+    filter: blur(3.5px);
+    position: absolute;
+    border-radius: 48% 55% 42% 57%;
+    background: #867ce0;
+    inset: 22% 6% 5% 58%;
+    transform: rotate(38deg);
+  }
+  .pulse span:nth-child(2) {
+    background: #65afa9;
+    inset: 57% 45% 2% 4%;
+    opacity: 0.75;
+  }
+  .pulse span:nth-child(3) {
+    background: #548fde;
+    inset: 4% 49% 43% 6%;
+  }
+  .pulse span:nth-child(4) {
+    background: white;
+    inset: 24% -5% 29% -20%;
+    transform: rotate(-27deg);
+    opacity: 0.84;
+  }
+  .pulse.active {
+    animation: sky-group-breathe 2.2s ease-in-out infinite alternate;
+  }
+  .pulse.active span {
+    animation: sky-group-cloud 3s ease-in-out infinite alternate;
+  }
+  .pulse.active span:nth-child(2n) {
+    animation-delay: -1.2s;
+  }
+
+  .assist-links,
+  .intro-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    color: var(--sub);
+    font-size: 14px;
+  }
+  .assist-links b {
+    color: var(--mut);
+    font-weight: 500;
+  }
+  .assist-links button,
+  .intro-actions button,
+  .sky-group-canvas .quote {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .assist-links button:hover,
+  .intro-actions button:hover {
+    color: var(--sky-accent) !important;
+  }
+  .assist-links button:first-child {
+    color: var(--sky-workstream-blue-ink) !important;
+    font-weight: 600;
+  }
+  .status,
+  .drawtip {
+    background: var(--sky-card);
+    border-radius: 18px;
+    padding: 8px 16px;
+    box-shadow: var(--panel);
+    border: 1px solid var(--bdr);
+    font-size: 14px;
+    color: var(--sub);
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    line-height: 1.4;
+  }
+  .status button {
+    display: flex;
+  }
+  .drawtip {
+    position: absolute;
+    top: 77px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9;
+    pointer-events: none;
+    max-width: calc(100% - 26px);
+    text-align: center;
+  }
+  .listening {
+    padding: 13px 17px 17px;
+    border: 1px solid var(--sky-workstream-blue-accent);
+  }
+  .listening.live-voice {
+    width: min(100%, 450px);
+    padding: 10px 13px 10px 16px;
+    border-radius: 32px;
+  }
+  .live-voice .wave {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .live-voice .wave i {
+    flex: none;
+  }
+  .live-voice .meterline b {
+    white-space: nowrap;
+  }
+  .meterline {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 16px;
+    color: var(--sky-workstream-blue-ink);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .wave {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 30px;
+  }
+  .wave i {
+    background: currentColor;
+    opacity: 0.85;
+    border-radius: 20px;
+    width: 3px;
+    height: var(--h);
+    transform: scaleY(var(--l, 0.42));
+    transition: transform 0.06s;
+  }
+  .wave.animate i {
+    animation: sky-group-beat 0.56s ease-in-out infinite alternate;
+  }
+
+  .caption {
+    margin: 10px 8px 0;
+    font-size: 19px;
+    max-height: 60px;
+    overflow: auto;
+    line-height: 1.4;
+  }
+  .caption i {
+    display: inline-block;
+    vertical-align: middle;
+    width: 2px;
+    height: 20px;
+    background: var(--sky-accent);
+    margin-left: 3px;
+    animation: sky-group-blink 1.2s steps(1) infinite;
+  }
+
+  .starting {
+    margin: auto;
+    position: absolute;
+    top: calc(50% - 34px);
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    max-width: 600px;
+    width: 90%;
+    display: flex;
+    flex-flow: column;
+    align-items: center;
+    gap: 12px;
+    color: var(--sub);
+  }
+  .intro-graphic .pulse {
+    width: 58px;
+    height: 58px;
+  }
+  .starting h2,
+  .detail-panel h2 {
+    color: var(--fg);
+    letter-spacing: -0.04em;
+    font-size: 31px;
+    line-height: 1.18;
+    margin: 0;
+  }
+  .starting p {
+    font-size: 17px;
+    line-height: 1.45;
+    margin: 0;
+  }
+  .sky-group-canvas .quote {
+    background: var(--sky-card) !important;
+    border: 1px solid var(--bdr) !important;
+    border-radius: 15px;
+    padding: 14px 18px !important;
+    gap: 12px;
+    box-shadow: var(--panel);
+    font-size: 16px;
+    margin: 8px 0;
+  }
+  .sky-group-canvas .quote:hover {
+    border-color: var(--sky-workstream-blue-accent) !important;
+  }
+  .intro-actions {
+    font-size: 16px;
+    gap: 24px;
+  }
+  .dialog-content,
+  .detail-panel,
+  .roster {
+    font-size: 17px;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+  .dialog-content p,
+  .detail-panel p {
+    font-size: 16px;
+    color: var(--sub);
+    margin: 9px 0 17px;
+  }
+  .dialog-content small,
+  .detail-panel small,
+  .roster small {
+    display: block;
+    color: var(--mut);
+    font-size: 14px;
+  }
+  .dialog-content > small {
+    margin: 15px 0;
+  }
+  .dialog-buttons,
+  .rename-guest {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-top: 20px;
+  }
+  .dialog-content .mantine-NativeSelect-root {
+    margin-bottom: 12px;
+  }
+  .dialog-content [role='alert'],
+  .detail-panel [role='alert'] {
+    color: var(--sky-action-danger);
+    margin: 12px 0 0;
+  }
+  .dialog-content h4,
+  .detail-heading {
+    margin: 24px 0 10px;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+  }
+  .dialog-content button.row,
+  .detail-panel button.row,
+  .sky-group-canvas .roster .row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 8px;
+    border-top: 1px solid var(--bdr);
+    width: 100%;
+    text-align: left;
+    font-size: 16px;
+  }
+  .dialog-content button.row:hover,
+  .detail-panel button.row:hover,
+  .sky-group-canvas .roster .row:hover {
+    background: var(--hover);
+    border-radius: 10px;
+  }
+  .row > span:not(.initials) {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .row b {
+    font-weight: 600;
+  }
+  .results {
+    max-height: min(52vh, 460px);
+    overflow: auto;
+  }
+  .person-inspector {
+    background: var(--sky-card);
+    border-left: 1px solid var(--bdr);
+    width: clamp(318px, 27vw, 388px);
+    min-height: 0;
+    flex: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .detail-panel {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 26px 24px 16px;
+    gap: 20px;
+    overflow-wrap: anywhere;
+    .detail-header {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+    }
+    .detail-header > div {
+      min-width: 0;
+      flex: 1;
+    }
+    .detail-header .initials {
+      background: var(--sky-workstream-blue-border);
+      color: var(--sky-workstream-blue-ink);
+    }
+    h2 {
+      font-size: 23px;
+      letter-spacing: -0.035em;
+      margin: 0;
+    }
+    .detail-header small {
+      margin-top: 4px;
+      color: var(--sub);
+      line-height: 1.3;
+    }
+    button.panel-close {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      align-self: flex-start;
+      display: grid;
+      place-items: center;
+      color: var(--sub);
+      flex: none;
+      margin: -4px -8px 0 0;
+    }
+    button.panel-close:hover {
+      background: var(--sky-s2);
+    }
+    .detail-actions,
+    .rename-person,
+    .details-heading {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .detail-actions {
+      flex-wrap: wrap;
+    }
+    .detail-actions .mantine-Button-root {
+      padding: 0 12px;
+    }
+    .mantine-Button-label {
+      gap: 6px;
+    }
+    .rename-person {
+      align-items: end;
+    }
+    .rename-person .mantine-InputWrapper-root {
+      flex: 1;
+      min-width: 0;
+    }
+    section {
+      border-top: 1px solid var(--bdr);
+      padding-top: 18px;
+    }
+    .match-section .mantine-InputWrapper-root {
+      margin-bottom: 13px;
+    }
+    .details-heading {
+      justify-content: space-between;
+    }
+    h3 {
+      margin: 0;
+      letter-spacing: -0.02em;
+      font-size: 17px;
+      font-weight: 650;
+    }
+    section p {
+      font-size: 15px;
+      line-height: 1.5;
+      margin: 9px 0 0;
+      text-wrap: pretty;
+    }
+    .details-connections .row {
+      border: 0;
+      padding: 10px 3px;
+      border-radius: 12px;
+    }
+    .row b {
+      font-size: 16px;
+      white-space: normal;
+      line-height: 1.3;
+    }
+    .details-groups > div {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .details-groups a {
+      background: var(--sky-s2);
+      color: var(--sub);
+      border-radius: 12px;
+      padding: 6px 12px;
+      font-size: 14px;
+      text-decoration: none;
+    }
+    .details-groups a:hover {
+      color: var(--sky-accent);
+    }
+    .detail-foot {
+      margin-top: auto;
+      padding-top: 13px;
+      border-top: 1px solid var(--bdr);
+    }
+    .detail-foot button {
+      margin-left: -12px;
+    }
+  }
+  @media (max-width: 1040px) {
+    .detail-panel {
+      min-height: 0;
+      max-height: 84dvh;
+      overflow: auto;
+      padding: 23px 23px max(16px, env(safe-area-inset-bottom));
+      gap: 16px;
+    }
+  }
+  .roster {
+    width: 100%;
+    padding: 20px max(28px, (100% - 850px) /2) 165px;
+    overflow: auto;
+  }
+  .roster-h {
+    display: flex;
+    font-size: 16px;
+    color: var(--sub);
+    margin: 0 0 13px 8px;
+  }
+  .roster-info {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+    margin: 0 0 24px 8px;
+  }
+  .roster-info :is(strong, .sky-people-prose) {
+    width: 100%;
+  }
+  .roster-info:empty {
+    display: none;
+  }
+  .roster .row a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .roster .row a:hover {
+    text-decoration: underline;
+  }
+  .ref-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: 14px;
+    color: var(--ink, var(--sub));
+    background: color-mix(in srgb, var(--ink, var(--sub)) 10%, transparent);
+  }
+  .map-area.list:after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    height: 150px;
+    background: linear-gradient(transparent, var(--sky-bg) 35%);
+    pointer-events: none;
+  }
+  @media (max-width: 1150px) {
+    .head-actions button.add-person {
+      padding: 0 12px;
+    }
+    .add-person .mantine-Button-label > span {
+      display: none;
+    }
+    .sky-group-canvas-header {
+      gap: 10px;
+      padding: 9px 22px 17px;
+    }
+    .head-actions {
+      gap: 7px;
+    }
+    .head-actions .mantine-SegmentedControl-root {
+      margin: 0;
+    }
+    .head-actions .mantine-SegmentedControl-label {
+      padding: 5px 8px;
+    }
+    .title-line h1 {
+      font-size: 25px;
+    }
+    .title-line {
+      gap: 8px;
+    }
+    .title-line > span {
+      font-size: 13px;
+    }
+    .sky-group-canvas-header .mantine-SegmentedControl-label svg {
+      display: none;
+    }
+  }
+  @media (max-width: 900px) {
+    .sky-group-canvas-header {
+      padding: 10px 18px 16px;
+    }
+    .sky-group-canvas .head-actions {
+      padding: 0;
+    }
+    .sky-group-canvas .sky-canvas-dock {
+      top: 12px;
+      left: 13px;
+    }
+    .canvas-extra {
+      top: 12px;
+      right: 13px;
+    }
+    .assistant {
+      bottom: 10px;
+    }
+    .title-line h1 {
+      font-size: 24px;
+    }
+    .sky-group-canvas .add-person .mantine-Button-label > span {
+      display: none;
+    }
+  }
+  @media (max-width: 650px) {
+    .sky-group-canvas-header {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      padding: 10px 14px 12px;
+    }
+    .sky-group-canvas-header .head-actions {
+      display: flex;
+      justify-content: space-between;
+    }
+    .title-line h1 {
+      font-size: 24px;
+    }
+    .group-name .crumb {
+      font-size: 13px !important;
+    }
+    .title-line > span {
+      margin-left: auto;
+    }
+    .head-actions .mantine-Button-root {
+      height: 36px;
+      padding: 0 10px;
+      font-size: 14px;
+    }
+    .head-actions .mantine-SegmentedControl-label {
+      font-size: 14px;
+      padding: 4px 9px;
+    }
+    .sky-group-canvas .sky-canvas-dock {
+      left: 10px;
+      top: 10px;
+      padding: 3px;
+    }
+    .sky-group-canvas .sky-canvas-dock button {
+      min-width: 26px;
+      height: 28px;
+      font-size: 15px;
+    }
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Snap'],
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Hand'],
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Select'],
+    .sky-group-canvas .sky-canvas-dock .sky-canvas-dock-divider {
+      display: none;
+    }
+    .sky-group-canvas .sky-canvas-dock button.sky-canvas-zoom,
+    .sky-group-canvas .sky-canvas-dock button.mantine-Button-root {
+      font-size: 13px;
+      padding: 0 6px;
+    }
+    .canvas-extra {
+      right: 10px;
+      top: 10px;
+      gap: 6px;
+    }
+    .action-shell {
+      padding: 3px;
+    }
+    .sky-group-canvas .canvas-extra button.small-btn {
+      height: 28px;
+      min-width: 30px;
+      font-size: 13px;
+    }
+    .small-btn span {
+      display: none;
+    }
+    .assistant {
+      width: calc(100% - 22px);
+      bottom: 11px;
+    }
+    .assist-links {
+      font-size: 13px;
+      gap: 9px;
+    }
+    .composer {
+      padding: 7px 8px 7px 11px;
+      gap: 9px;
+      border-radius: 23px;
+    }
+    .composer .pulse {
+      width: 28px;
+      height: 28px;
+    }
+    .composer input {
+      font-size: 16px;
+    }
+    .composer button.voice {
+      padding: 0 12px !important;
+      height: 40px;
+      font-size: 14px;
+    }
+    .composer button.send {
+      width: 40px;
+      padding: 0 !important;
+    }
+    .caption {
+      font-size: 17px;
+      max-height: 47px;
+    }
+    .listening {
+      padding: 8px 12px 12px;
+      border-radius: 21px;
+    }
+    .meterline {
+      gap: 7px;
+      font-size: 14px;
+    }
+    .meterline .pulse {
+      width: 27px;
+      height: 27px;
+    }
+    .meterline .wave i:nth-child(n + 11) {
+      display: none;
+    }
+    .starting h2 {
+      font-size: 24px;
+    }
+    .starting p,
+    .sky-group-canvas .quote,
+    .intro-actions {
+      font-size: 14px;
+    }
+    .starting {
+      gap: 8px;
+    }
+    .intro-graphic .pulse {
+      width: 39px;
+      height: 39px;
+    }
+    .sky-group-canvas .quote {
+      padding: 9px 12px !important;
+    }
+    .roster {
+      padding: 15px 14px 135px;
+    }
+    .sky-group-canvas .roster .row {
+      gap: 8px;
+    }
+    .roster .row .face {
+      width: 38px;
+      height: 38px;
+    }
+    .row small {
+      font-size: 13px;
+    }
+  }
+  @media (max-height: 640px) {
+    .sky-group-canvas-header {
+      padding-top: 8px;
+      padding-bottom: 9px;
+    }
+    .starting .intro-graphic,
+    .starting p {
+      display: none;
+    }
+    .intro-actions {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sky-group-canvas *,
+    .sky-group-canvas *:before,
+    .sky-group-canvas *:after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+  .sky-group-canvas .sky-canvas-dock {
+    --sky-canvas-control-size: 32px;
+  }
+  .person-copy > span {
+    font-size: 14.5px;
+  }
+  @media (max-width: 650px) {
+    .sky-group-canvas .sky-canvas-dock {
+      --sky-canvas-control-size: 28px;
+    }
+    .person-body strong {
+      font-size: 18.5px;
+    }
+    .person-copy > span {
+      font-size: 16.5px;
+    }
+    .sky-group-canvas .person-body {
+      gap: 11px;
+      padding: 11px !important;
+    }
+    .composer input {
+      font-size: 16px;
+    }
+  }
+  .sky-group-canvas {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .sky-group-canvas .sky-canvas {
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    --sky-canvas-bg: var(--sky-workstreams-canvas-bg);
+  }
+  .sky-group-canvas .person-card .initials {
+    background: var(--stroke);
+    color: var(--ink);
+  }
+  .sky-group-canvas .title-line h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sky-group-canvas .title-line h1 span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sky-group-canvas .status {
+    max-width: 100%;
+    max-height: 30vh;
+    overflow: auto;
+    pointer-events: auto;
+  }
+  .status[role='alert'] {
+    color: var(--sky-action-danger);
+  }
+  .status a,
+  .detail-panel a,
+  .dialog-content a {
+    color: var(--sky-accent);
+  }
+  .dialog-content .mantine-InputWrapper-root + .mantine-InputWrapper-root {
+    margin-top: 12px;
+  }
+  .dialog-content ul {
+    padding-left: 1.25em;
+    max-height: 32vh;
+    overflow: auto;
+  }
+  .detail-panel .row small {
+    font-size: 14px;
+  }
+  .roster .row > span:first-of-type.initials {
+    flex: none;
+  }
+  .listening .caption {
+    overflow-wrap: anywhere;
+  }
+  @container (max-width:730px) {
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Snap'],
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Hand'],
+    .sky-group-canvas .sky-canvas-dock button[aria-label^='Select'],
+    .sky-group-canvas .sky-canvas-dock .sky-canvas-dock-divider,
+    .canvas-extra .small-btn span {
+      display: none;
+    }
+    .canvas-extra {
+      gap: 5px;
+    }
+    .action-shell:last-child button.small-btn {
+      padding: 0 3px !important;
+    }
+  }
+  @container (max-width:385px) {
+    .sky-group-canvas .sky-canvas-dock .sky-canvas-zoom {
+      display: none;
+    }
+    .sky-group-canvas .canvas-extra button.small-btn {
+      min-width: 26px;
+    }
+    .canvas-extra {
+      gap: 3px;
+    }
+  }
+}
+
+@keyframes sky-group-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.87);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sky-group-connect {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes sky-group-breathe {
+  to {
+    transform: scale(1.09) rotate(-20deg);
+  }
+}
+@keyframes sky-group-cloud {
+  to {
+    transform: rotate(42deg) translate(-3px, 4px) scale(1.35);
+  }
+}
+@keyframes sky-group-beat {
+  from {
+    transform: scaleY(0.18);
+  }
+  to {
+    transform: scaleY(1.1);
+  }
+}
+@keyframes sky-group-blink {
+  50% {
+    opacity: 0;
+  }
+}
