@@ -1008,6 +1008,81 @@ async function runningAgent() {
   }
 }
 
+test('An owner restart belongs to the confirmed profile and keeps automatic recovery enabled', async () => {
+  const { host, key, job, vm, world, starts, crash, check, close } = await runningAgent()
+  try {
+    Object.assign(vm, { cpus: 2, memory_mib: 4096, storage_gb: 24, overlay_gb: 8 })
+    const { registration } = (await host.list()).agents[0]!
+    const version = { registration, revision: 1 }
+    const restart = () => host.control(key, 'restart', version)
+    await host.workspace.edit(
+      key,
+      { registration, revision: 0, action: 'resources', plan: plans.Developer },
+      async () => {
+        throw new Error('No files to remove')
+      },
+    )
+    const stale = await failure(() => host.control(key, 'restart', { registration, revision: 0 }))
+    const replaced = await failure(() => host.control(key, 'restart', { ...version, registration: 'other' }))
+    vm.credentials = [{ name: 'sample' }]
+    const blocked = await failure(restart)
+    delete vm.credentials
+    job.status = 'running'
+    const busy = await failure(restart)
+    job.status = 'complete'
+    vm.state = 'stopped'
+    const stopped = await failure(restart)
+    assert({
+      given: 'an older profile, a replacement agent, direct credentials, ongoing setup or a stopped VM',
+      should: 'reject the restart before queuing any work',
+      actual: [!!stale, !!replaced, !!blocked, !!busy, !!stopped, job.input.action],
+      expected: [true, true, true, true, true, 'start'],
+    })
+    vm.state = 'running'
+    world.hangs = true
+    const unresponsive = (await host.list()).agents[0]!
+    await restart()
+    world.hangs = false
+    const input = job.input
+    job.status = 'running'
+    const during = (await host.list()).agents[0]!
+    const repeated = await failure(restart)
+    job.status = 'failed'
+    const failed = (await host.list()).agents[0]!
+    job.status = 'complete'
+    crash()
+    await check(1)
+    assert({
+      given: 'an unresponsive guest, a repeat click, a worker failure while reachable and a later crash after success',
+      should: 'queue the saved size once, report progress and errors and recover a crashed VM',
+      actual: [
+        unresponsive.unresponsive,
+        input.action,
+        input.registration,
+        input.resources,
+        during.status,
+        !!repeated,
+        failed.status,
+        failed.restartError,
+        starts,
+      ],
+      expected: [
+        true,
+        'restart',
+        registration,
+        plans.Developer.machine,
+        'restarting',
+        true,
+        'running',
+        'The disk is full.',
+        [1],
+      ],
+    })
+  } finally {
+    await close()
+  }
+})
+
 test('The host reads maintenance from the registered VM and clears notices when the owner stops it', async () => {
   const { close, host, key, operations, vm, starts } = await runningAgent()
   try {
@@ -1109,7 +1184,7 @@ test('Sky starts a VM again that went down by itself, and never one that somebod
       'a VM that hangs': [
         0,
         'failed',
-        'The VM is running but Sky did not answer. Stop and start the agent again.',
+        'The VM is running but Sky did not answer. Restart the agent to try again.',
         false,
       ],
       'a crash beside agents that can’t be read': [1, 'running', 'Sky is running', true],
@@ -1224,6 +1299,8 @@ test('VM recovery checks the guest again before shutdown and resumes through the
     const { roots, port } = op
     await writeJson(installFile(roots), 4)
     let state = 'running'
+    let storage = 24
+    let shutdown = true
     let answer = '22222222-2222-4222-8222-222222222222'
     let healthy = false
     const actions: string[] = []
@@ -1233,6 +1310,10 @@ test('VM recovery checks the guest again before shutdown and resumes through the
         inspect: async () => ({
           name: vmName,
           state,
+          cpus: 2,
+          memory_mib: 4096,
+          storage_gb: storage,
+          overlay_gb: 8,
           port_mappings: [{ host: port, guest: guestPort }],
           shared_folders: [
             { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
@@ -1241,8 +1322,8 @@ test('VM recovery checks the guest again before shutdown and resumes through the
         }),
         command: async (args: string[]) => {
           if (args[0] === 'exec') return answer
-          actions.push(args[0]!)
-          if (args[0] === 'stop') state = 'stopped'
+          actions.push(args[0] === 'update' ? args.join(' ') : args[0]!)
+          if (args[0] === 'stop' && shutdown) state = 'stopped'
           return ''
         },
         install: async (step: string) => {
@@ -1275,6 +1356,44 @@ test('VM recovery checks the guest again before shutdown and resumes through the
       should: 'honor only the last request and restore the existing VM with its mediated network',
       actual: [skipped, actions, state, healthy],
       expected: [[], ['stop', 'mediated start', 'identity'], 'running', true],
+    })
+    actions.length = 0
+    const manual: Operation = { ...operations[0]!, action: 'restart', resources: plans.Developer.machine }
+    storage = 64
+    const shrink = await failure(() => provision(manual, runner))
+    storage = 24
+    state = 'stopped'
+    const stopped = await failure(() => provision(manual, runner))
+    state = 'running'
+    shutdown = false
+    const unverified = await failure(() => provision(manual, runner))
+    assert({
+      given: 'a disk that grew since confirmation, a terminal stop and an unsuccessful shutdown',
+      should: 'only try to stop the last machine and never resize or start it',
+      actual: [
+        shrink.includes('only grow'),
+        stopped.includes('no longer running'),
+        unverified.includes('verify shutdown'),
+        actions,
+      ],
+      expected: [true, true, true, ['stop']],
+    })
+    actions.length = 0
+    shutdown = true
+    await provision(manual, runner)
+    assert({
+      given: 'a healthy VM and an explicit owner restart with saved resources',
+      should: 'stop, resize the existing VM and start with network mediation in one job',
+      actual: [actions, state],
+      expected: [
+        [
+          'stop',
+          'update --name ' + vmName + ' --cpus 4 --mem 8192 --storage 48 --overlay 16',
+          'mediated start',
+          'identity',
+        ],
+        'running',
+      ],
     })
   } finally {
     await close()

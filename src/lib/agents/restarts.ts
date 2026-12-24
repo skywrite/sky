@@ -56,7 +56,7 @@ export function wentDown(
   vm: MachineInfo | null | undefined,
   { at }: Restarts,
 ) {
-  if (job?.input.action !== 'start' || vm?.state !== 'stopped') return false
+  if (!job || job.input.action === 'stop' || vm?.state !== 'stopped') return false
   // A failed start can clear the number too. Sky repeats its own attempts and leaves the owner's to them.
   return job.status === 'failed' ? at.length > 0 : job.status === 'complete' && vm.pid != null
 }

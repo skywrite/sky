@@ -154,6 +154,12 @@ export function AgentSettings({
             <MachineSettings
               agent={agent}
               ready={ready}
+              pending={pending}
+              busy={busy}
+              onRestart={() => {
+                setToast('')
+                control('restart')
+              }}
               usage={usage.usage}
               usageFailed={usage.failed}
               reloadUsage={usage.reload}

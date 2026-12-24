@@ -1,4 +1,4 @@
-import { Button, NumberInput } from '@mantine/core'
+import { Button, Group, NumberInput } from '@mantine/core'
 import { useState } from 'react'
 import {
   plans,
@@ -10,6 +10,7 @@ import {
 } from '#lib/agents/resources.ts'
 import type { SoftwareReport } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { restartBlock, vmRunning } from '../lifecycle.ts'
 import { request } from '../request.ts'
 
 type PresetKey = keyof typeof plans
@@ -50,6 +51,9 @@ function draftFrom(plan: AgentPlan): Draft {
 export function MachineSettings({
   agent,
   ready,
+  pending,
+  busy,
+  onRestart,
   usage,
   usageFailed,
   reloadUsage,
@@ -60,6 +64,9 @@ export function MachineSettings({
 }: {
   agent: AgentSummary
   ready: boolean
+  pending: boolean
+  busy: boolean
+  onRestart: () => void
   usage?: MachineSample
   usageFailed: boolean
   reloadUsage: () => void
@@ -147,11 +154,12 @@ export function MachineSettings({
       : 'Custom'
 
   const machinePendingRestart = Boolean(agent.actual && !sameMachine(saved.machine, agent.actual))
-  const savedMemoryGiB = saved.machine.memory / 1024
+  const locked = saving || busy || pending
+  const restartBlocked = restartBlock(agent, software?.running) || (dirty ? 'Save your changes before restarting.' : '')
+  const memoryGiB = (agent.actual ?? saved.machine).memory / 1024
   const cpuPct = usage?.cpu !== undefined ? Math.min(100, Math.max(0, Math.round(usage.cpu))) : undefined
   const ramUsedGiB = usage?.usedMiB !== undefined ? usage.usedMiB / 1024 : undefined
-  const ramPct =
-    ramUsedGiB !== undefined ? Math.min(100, Math.round((ramUsedGiB / Math.max(1, savedMemoryGiB)) * 100)) : 0
+  const ramPct = ramUsedGiB !== undefined ? Math.min(100, Math.round((ramUsedGiB / Math.max(1, memoryGiB)) * 100)) : 0
   const diskPct =
     usage?.diskUsedGiB !== undefined && usage.diskTotalGiB
       ? Math.min(100, Math.round((usage.diskUsedGiB / usage.diskTotalGiB) * 100))
@@ -181,11 +189,11 @@ export function MachineSettings({
   }
 
   async function save() {
-    if (!parsedCandidate?.success || saving || !dirty) return
+    if (!parsedCandidate?.success || locked || !dirty) return
     setSaving(true)
     setError('')
     try {
-      const { pending } = await request<{ pending: boolean }>('/' + agent.key + '/profile', {
+      const { pending: syncPending } = await request<{ pending: boolean }>('/' + agent.key + '/profile', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -198,9 +206,11 @@ export function MachineSettings({
       setDraft(null)
       refresh()
       onToast(
-        pending
-          ? 'Saved. The agent will use these limits on the next start.'
-          : 'Saved. New work limits apply on the next attempt.',
+        vmRunning(agent) && agent.actual && !sameMachine(parsedCandidate.data.machine, agent.actual)
+          ? 'Saved. Restart the agent to apply the new machine size.'
+          : syncPending
+            ? 'Saved. The agent will use these limits on the next start.'
+            : 'Saved. New work limits apply on the next attempt.',
       )
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save machine settings.')
@@ -250,7 +260,7 @@ export function MachineSettings({
                 <div className="sky-as-usage-top">
                   <span>Memory</span>
                   <strong>
-                    {ramUsedGiB !== undefined ? `${ramUsedGiB.toFixed(1)} / ${savedMemoryGiB} GiB` : 'Unavailable'}
+                    {ramUsedGiB !== undefined ? `${ramUsedGiB.toFixed(1)} / ${memoryGiB} GiB` : 'Unavailable'}
                   </strong>
                 </div>
                 <div className="sky-as-bar">
@@ -276,17 +286,34 @@ export function MachineSettings({
 
       <div className="sky-as-block">
         <div className="sky-as-block-head">
-          <span>Machine Size</span>
-          {machinePendingRestart && (
-            <span className="sky-as-chip" data-tone="amber">
-              Applies on next start
-            </span>
+          <Group gap="sm">
+            <span>Machine Size</span>
+            {machinePendingRestart && (
+              <span className="sky-as-chip" data-tone="amber">
+                Applies on next start
+              </span>
+            )}
+          </Group>
+          {vmRunning(agent) && (
+            <Button
+              size="sm"
+              variant={machinePendingRestart || agent.unresponsive ? 'primary' : 'secondary'}
+              disabled={locked || !!restartBlocked}
+              onClick={onRestart}
+            >
+              Restart agent
+            </Button>
           )}
         </div>
         <div className="sky-as-block-pad">
-          {machinePendingRestart && (
+          {(pending || agent.status === 'failed') && (
+            <p className="sky-as-block-note" role={pending ? 'status' : 'alert'}>
+              {agent.message}
+            </p>
+          )}
+          {vmRunning(agent) && (restartBlocked || machinePendingRestart) && (
             <p className="sky-as-block-note">
-              Machine size changes on the next start. {ready && 'Stop and start when current work is finished.'}
+              {restartBlocked || 'Restart after current work finishes to apply the saved size.'}
             </p>
           )}
           <div className="sky-as-preset-grid" role="group" aria-label="Machine preset">
@@ -299,7 +326,7 @@ export function MachineSettings({
                   type="button"
                   className="sky-as-preset-card"
                   aria-pressed={selectedPreset === name}
-                  disabled={saving}
+                  disabled={locked}
                   onClick={() => selectPreset(name)}
                 >
                   <strong>{name}</strong>
@@ -316,7 +343,7 @@ export function MachineSettings({
               type="button"
               className="sky-as-preset-card"
               aria-pressed={selectedPreset === 'Custom'}
-              disabled={saving}
+              disabled={locked}
               onClick={() => selectPreset('Custom')}
             >
               <strong>Custom</strong>
@@ -334,7 +361,7 @@ export function MachineSettings({
                 allowDecimal={false}
                 value={values.cpus}
                 error={cpusError}
-                disabled={saving}
+                disabled={locked}
                 onChange={(value) => patch({ custom: true, cpus: value })}
               />
               <NumberInput
@@ -344,7 +371,7 @@ export function MachineSettings({
                 decimalScale={2}
                 value={values.memoryGiB}
                 error={memoryError}
-                disabled={saving}
+                disabled={locked}
                 onChange={(value) => patch({ custom: true, memoryGiB: value })}
               />
               <NumberInput
@@ -354,7 +381,7 @@ export function MachineSettings({
                 allowDecimal={false}
                 value={values.storage}
                 error={storageError}
-                disabled={saving}
+                disabled={locked}
                 onChange={(value) => patch({ custom: true, storage: value })}
               />
               <NumberInput
@@ -364,7 +391,7 @@ export function MachineSettings({
                 allowDecimal={false}
                 value={values.overlay}
                 error={overlayError}
-                disabled={saving}
+                disabled={locked}
                 onChange={(value) => patch({ custom: true, overlay: value })}
               />
             </div>
@@ -393,7 +420,7 @@ export function MachineSettings({
               allowDecimal={false}
               value={values.minutes}
               error={minutesError}
-              disabled={saving}
+              disabled={locked}
               onChange={(value) => patch({ minutes: value })}
             />
             <NumberInput
@@ -404,7 +431,7 @@ export function MachineSettings({
               allowDecimal={false}
               value={values.missions}
               error={missionsError}
-              disabled={saving}
+              disabled={locked}
               onChange={(value) => patch({ missions: value })}
             />
           </div>
@@ -467,8 +494,8 @@ export function MachineSettings({
               <div className="sky-as-set-txt">
                 <div className="sky-as-set-label">Browser setup</div>
                 <div className="sky-as-set-sub" role="alert">
-                  Chromium setup didn’t finish for {agent.name}. Chat is still available. Stop and start the agent to
-                  retry browser setup.
+                  Chromium setup didn’t finish for {agent.name}. Chat is still available. Restart the agent to retry
+                  browser setup.
                 </div>
               </div>
             </div>
@@ -480,12 +507,12 @@ export function MachineSettings({
 
       <div className="sky-as-savebar">
         <span className="sky-as-savebar-status" data-dirty={dirty || undefined}>
-          {dirty ? 'Unsaved machine or work limit changes' : 'Machine settings are up to date.'}
+          {dirty ? 'Unsaved machine or work limit changes' : pending ? agent.message : 'Machine settings saved.'}
         </span>
         <Button
           variant="primary"
           loading={saving}
-          disabled={!dirty || !parsedCandidate?.success || saving}
+          disabled={!dirty || !parsedCandidate?.success || locked}
           onClick={() => void save()}
         >
           Save machine settings

@@ -331,7 +331,7 @@ Reminders stay separate from assignment scheduling.
 ## Host broker and activity
 
 Update Sky on the Mac and in the VM to get the guest tools.
-Stop and start an existing agent once from its profile to bind the network gateway.
+Use **Restart agent** once to bind the network gateway for an existing agent.
 The disk and both notebook mounts stay in place.
 Until that restart, the profile reports that network controls are inactive.
 
@@ -375,7 +375,7 @@ Private assignment approval continues to authorize only the draft.
 SmolVM starts with private destinations blocked and a separate loopback decision process per VM.
 The launch token travels through host pipes and the SmolVM environment.
 The gateway survives a Sky service reload. If it exits, new mediated TCP connections fail closed.
-Stop and start the VM to bind a replacement.
+Restart the agent to bind a replacement.
 Built-in SmolVM credential substitution conflicts with mediation. Review older bindings before restarting.
 
 By default Sky records new public TCP flows and allows them.
@@ -615,7 +615,7 @@ Never use an existing agent as the template.
 Its disk can contain accounts, sign-ins, private settings and work, even with the notebook unmounted.
 The browser builder starts from the same pack and collects the matching Ubuntu packages and Playwright binaries.
 Each guest installs them offline and keeps its own browser profile.
-Stop and start an agent to retry incomplete browser setup without repeating a paid portrait request.
+Restart an agent to retry incomplete browser setup without repeating a paid portrait request.
 
 The normalized name reserves [three directories](../../../../docs/public/nbfs.md#agent-directories) under a creation lock.
 Only the agent's notebook and data directories are mounted read/write at `/home/sky/Sky` and `/home/sky/Sky-Data`.
@@ -636,6 +636,9 @@ smolvm --state-dir "$HOME/.sky/agents/atlas/vm" machine ls
 Retries skip completed installation steps.
 Starting the VM again launches its installed supervisor.
 Sky checks the saved port and both folder mappings before restarting a machine.
+Saving a machine size leaves current work running.
+**Restart agent** in **Machine & Work Limits** confirms the registration and saved revision.
+One host job verifies shutdown, applies the saved size and starts the same disk even if the owner closes the tab.
 The host checks the guest's `/health` endpoint before offering **Open notebook**.
 Stopping an agent preserves its files and disk. Keep all three roots when moving an installation.
 

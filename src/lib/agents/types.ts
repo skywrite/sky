@@ -47,7 +47,7 @@ export const pressRelations: AgentBrief = {
     'Be curious, direct and precise. Lead with the most important verified fact. Write in plain language and distinguish evidence from assumptions.',
 }
 
-export type AgentAction = 'start' | 'stop'
+export type AgentAction = 'start' | 'stop' | 'restart'
 export interface MaintenanceItem {
   id: string
   at: number
@@ -78,13 +78,17 @@ export interface AgentSummary extends AgentBrief {
   removeCredentials?: string
   /** The VM went down by itself. */
   down?: boolean
+  /** The verified VM is running, but its Sky service isn't responding. */
+  unresponsive?: boolean
   /** When Sky last started this VM again after that. */
   restarted?: number
+  /** The owner's last restart failed but the guest is still reachable. */
+  restartError?: string
   key: string
   portraitVersion?: number
   timezone: string
   port: number
-  status: 'starting' | 'stopping' | 'running' | 'degraded' | 'stopped' | 'failed'
+  status: 'starting' | 'stopping' | 'restarting' | 'running' | 'degraded' | 'stopped' | 'failed'
   message: string
 }
 

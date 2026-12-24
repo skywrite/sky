@@ -12,6 +12,7 @@ import { clearDraft } from './builder/draft.ts'
 import { SetupHistory } from './builder/SetupHistory.tsx'
 import type { Handoff } from './builder/work.ts'
 import { DeleteAgentDialog } from './DeleteAgentDialog.tsx'
+import { pending, restartBlock, vmRunning } from './lifecycle.ts'
 import { Maintenance } from './Maintenance.tsx'
 import { NewAgent } from './NewAgent.tsx'
 import { Repositories } from './Repositories.tsx'
@@ -31,13 +32,13 @@ import './AgentsMain.css'
 const labels = {
   running: 'Running',
   starting: 'Starting',
+  restarting: 'Restarting',
   failed: 'Needs attention',
   degraded: 'Needs attention',
   stopped: 'Stopped',
   stopping: 'Stopping',
 }
 const clock = (timeZone: string) => new Intl.DateTimeFormat('sv-SE', { timeZone, hour: '2-digit', minute: '2-digit' })
-const pending = (a: AgentSummary) => a.status === 'starting' || a.status === 'stopping'
 const needsHelp = (a: AgentSummary) =>
   a.maintenance?.some((item) => item.state === 'decision' || item.state === 'blocked')
 const hostBrowser = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
@@ -82,8 +83,16 @@ function AgentPage({
   available: boolean
   navigate: (path: string) => void
 }) {
-  const [confirm, ask] = useState(false)
+  const [confirm, setConfirm] = useState<{ opened: boolean; action: 'stop' | 'restart'; revision?: number }>({
+    opened: false,
+    action: 'stop',
+  })
+  const ask = (action: 'stop' | 'restart') => setConfirm({ opened: true, action, revision: a.revision })
+  const close = () => setConfirm({ ...confirm, opened: false })
   const ready = a.status === 'running' || a.status === 'degraded'
+  const restart = confirm.action === 'restart'
+  const restartBlocked = restartBlock(a)
+  const changed = restart && confirm.revision !== a.revision
   const url = 'http://127.0.0.1:' + a.port + '/'
   const view = viewOf[tab]
   const maintenanceHref = agentSettingsHref(a.key, 'software')
@@ -117,7 +126,7 @@ function AgentPage({
           )}
           {!pending(a) && available && (
             <>
-              {!ready && (
+              {!vmRunning(a) && (
                 <Button loading={busy} variant="primary" onClick={() => control('start')}>
                   {a.status === 'failed' && !a.down ? 'Retry setup' : 'Start agent'}
                 </Button>
@@ -133,7 +142,12 @@ function AgentPage({
                     {view !== 'Settings' && (
                       <Menu.Item onClick={() => navigate(agentSettingsHref(a.key))}>Settings</Menu.Item>
                     )}
-                    <Menu.Item onClick={() => ask(true)}>Stop agent</Menu.Item>
+                    {vmRunning(a) && section !== 'machine' && (
+                      <Menu.Item disabled={!!restartBlocked} title={restartBlocked} onClick={() => ask('restart')}>
+                        Restart agent
+                      </Menu.Item>
+                    )}
+                    <Menu.Item onClick={() => ask('stop')}>Stop agent</Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
               )}
@@ -141,6 +155,11 @@ function AgentPage({
           )}
         </div>
       </header>
+      {a.restartError && (
+        <p role="alert">
+          Couldn’t restart {a.name}. {a.restartError}
+        </p>
+      )}
       <Assignments
         agent={a}
         ready={ready}
@@ -169,6 +188,10 @@ function AgentPage({
               , remove the credential in a terminal, and start the agent:
               <code className="sky-agent-command">{a.removeCredentials}</code>
             </p>
+          ) : a.unresponsive ? (
+            <Button variant="primary" disabled={busy || !!restartBlocked} onClick={() => ask('restart')}>
+              Restart agent
+            </Button>
           ) : (
             <p>The notebook, data, and VM disk are saved. Start the agent to continue, or open Settings.</p>
           )}
@@ -183,31 +206,37 @@ function AgentPage({
           pending={pending(a)}
           busy={busy}
           available={available}
-          control={control}
+          control={(action) => (action === 'restart' ? ask(action) : control(action))}
           refresh={refresh}
           remove={remove}
           navigate={navigate}
           notebook={hostBrowser ? url : undefined}
         />
       )}
-      <Modal opened={confirm} onClose={() => ask(false)} centered title={'Stop ' + a.name + '?'}>
-        <p>Running work will be interrupted. The notebook, data and VM disk will be kept.</p>
-        {a.hasCredentialBindings && (
+      <Modal opened={confirm.opened} onClose={close} centered title={(restart ? 'Restart ' : 'Stop ') + a.name + '?'}>
+        <p>
+          Running work will be interrupted. {restart && 'Sky will apply the saved machine size. '}
+          The notebook, data and VM disk will be kept.
+        </p>
+        {changed && <p role="alert">Settings changed. Cancel and review the saved machine size before restarting.</p>}
+        {restart && restartBlocked && <p role="alert">{restartBlocked}</p>}
+        {!restart && a.hasCredentialBindings && (
           <p role="alert">
             {a.name} has direct SmolVM credentials. Sky can’t restart this VM with network controls until you remove
             those bindings. Check that any programs using them have another way to connect before stopping.
           </p>
         )}
         <div className="sky-agent-buttons">
-          <Button onClick={() => ask(false)}>Cancel</Button>
+          <Button onClick={close}>Cancel</Button>
           <Button
             variant="primary"
+            disabled={busy || pending(a) || !available || (restart && (!!restartBlocked || changed))}
             onClick={() => {
-              ask(false)
-              control('stop')
+              close()
+              control(confirm.action)
             }}
           >
-            Stop agent
+            {restart ? 'Restart agent' : 'Stop agent'}
           </Button>
         </div>
       </Modal>
@@ -292,7 +321,13 @@ export function AgentsMain({
       const result = await request<{ key: string }>(creatingAgent ? '' : '/' + page + '/' + input, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(creatingAgent ? { ...input, setup, session } : {}),
+        body: JSON.stringify(
+          creatingAgent
+            ? { ...input, setup, session }
+            : input === 'restart' && agent
+              ? { registration: agent.registration, revision: agent.revision ?? 0 }
+              : {},
+        ),
       })
       if (creatingAgent) clearDraft(session)
       if (creatingAgent && access) {

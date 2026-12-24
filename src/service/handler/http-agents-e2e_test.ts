@@ -114,6 +114,35 @@ test('the agent API accepts only local briefs, without host configuration or com
   })
 })
 
+test('an agent restart accepts only the confirmed registration and saved revision', async () => {
+  const { agents } = fixture()
+  const calls: unknown[] = []
+  agents.control = async (...args) => {
+    calls.push(args)
+  }
+  const app = createTestHttpApp(['/sample/time'], { agents })
+  const restart = async (input: unknown) =>
+    (
+      await app.request('http://localhost/agents/_api/atlas/restart', {
+        method: 'POST',
+        headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+    ).status
+  const version = { registration: 'atlas', revision: 1 }
+  assert({
+    given: 'an empty request, a machine override and the confirmation for a saved profile',
+    should: 'only restart with the saved configuration',
+    actual: [
+      await restart({}),
+      await restart({ ...version, resources: plans.Developer.machine }),
+      await restart(version),
+      calls,
+    ],
+    expected: [400, 400, 202, [['atlas', 'restart', version]]],
+  })
+})
+
 test('a pending restart waits for agent creation after the HTTP response', async () => {
   const { agents } = fixture()
   const first = Promise.withResolvers<void>()
@@ -378,9 +407,9 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await app.request(base + '/_api/builder/sessions/example/photo/2')).status,
       (await post('/dictation')).status,
       (await post('/dictation/names')).status,
-      (await Promise.all(['profile', 'preview', 'repositories'].map((path) => post('/atlas/' + path)))).every(
-        (response) => response.status === 403,
-      ),
+      (
+        await Promise.all(['profile', 'preview', 'repositories', 'restart'].map((path) => post('/atlas/' + path)))
+      ).every((response) => response.status === 403),
       (await app.request(base + '/_api/atlas/usage')).status,
       (await post('/atlas/start')).status,
       (await post('/atlas/stop')).status,
@@ -418,7 +447,7 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
 
 test(
   {
-    name: 'Edit a profile and switch to Heavy Coding without losing the agent URL or browser title',
+    name: 'Edit a profile and restart with Heavy Coding without losing the agent URL or browser title',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 45000,
   },
@@ -427,6 +456,14 @@ test(
     const { agents, rows } = fixture()
     await agents.create({ ...pressRelations, name: 'Atlas' })
     const row = rows[0]!
+    row.actual = plans.Standard.machine
+    const controls: unknown[] = []
+    agents.control = async (key, action, version) => {
+      controls.push([key, action, version])
+      row.status = 'restarting'
+      row.actual = undefined
+      row.message = 'Applying virtual machine resources'
+    }
     let uploaded = false
     const id = '2025-03-15_123456_Example-Atlas'
     const digest = 'a'.repeat(64)
@@ -473,6 +510,7 @@ test(
       if (!address || typeof address === 'string') throw new Error('No test address')
       browser = await launchSharedBrowser()
       const page = await browser.newPage({ viewport: { width: 1240, height: 960 } })
+      await page.addInitScript(() => localStorage.setItem('mantine-color-scheme-value', 'dark'))
       page.setDefaultTimeout(8000)
       const url = 'http://127.0.0.1:' + address.port + '/agents/atlas/profile'
       await page.goto(url)
@@ -495,11 +533,54 @@ test(
       await page.getByRole('link', { name: /All Settings/ }).click()
       await page.getByRole('link', { name: /Machine & Work Limits/ }).click()
       await page.getByRole('button', { name: /Heavy Coding/ }).click()
+      const restart = button('Restart agent')
+      const unsaved = await restart.isDisabled()
       await maybeScreenshot(page, 'heavy-coding.png')
       await button('Save machine settings').click()
-      await page.getByText(/180 min per attempt/).waitFor()
+      const nextStart = page.getByText('Applies on next start', { exact: true })
+      await nextStart.waitFor()
+      await page.getByText('2.0 / 4 GiB').waitFor()
+      await maybeScreenshot(page, 'restart-size.png', { animations: 'disabled' })
+      await restart.click()
+      await dialog.getByText(/Running work will be interrupted/).waitFor()
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')!).opacity === '1')
+      await maybeScreenshot(dialog, 'restart-confirm.png')
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      assert({
+        given: 'unsaved limits, a saved size and a canceled restart',
+        should: 'only offer restart once saved and leave the running machine alone until confirmation',
+        actual: [unsaved, controls, row.status, row.actual],
+        expected: [true, [], 'running', plans.Standard.machine],
+      })
       await page.setViewportSize({ width: 390, height: 844 })
+      await maybeScreenshot(page, 'restart-size-phone.png')
+      const machineFits = await page.locator('.sky-agents').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await restart.click()
+      await dialog.getByRole('button', { name: 'Restart agent' }).click()
+      await page.getByText('Restarting', { exact: true }).waitFor()
+      const locked = await page.getByRole('button', { name: /Heavy Coding/ }).isDisabled()
+      row.actual = row.plan?.machine
+      row.status = 'running'
+      row.message = 'Ready'
+      await page.getByText('2.0 / 16 GiB').waitFor()
+      assert({
+        given: 'confirmation for the edited profile followed by the host reporting the new size',
+        should: 'send one restart, show progress and resume live usage on the same screen',
+        actual: [controls, locked, machineFits, await nextStart.count(), await page.title()],
+        expected: [
+          [['atlas', 'restart', { registration: 'atlas', revision: 2 }]],
+          true,
+          true,
+          0,
+          'sky · Machine & Work Limits · Nova · Agents',
+        ],
+      })
       await page.getByRole('link', { name: /All Settings/ }).click()
+      await button('Agent actions').click()
+      await page.getByRole('menuitem', { name: 'Restart agent' }).click()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await dialog.waitFor({ state: 'detached' })
       await maybeScreenshot(page, 'profile-phone.png')
       await page.getByRole('link', { name: /Knowledge & Code/ }).click()
       await button('＋ Connect repository').click()
@@ -1981,6 +2062,24 @@ test(
       const recent = await show({ restarted: now - day / 2 }, 'agent-restarted.png')
       const old = await show({ restarted: now - day - 1000 }, 'agent-restarted-long-ago.png')
       const running = await show({ removeCredentials: command }, 'agent-credential.png', '/profile')
+      const machine = '/settings/machine'
+      const restart = main.getByRole('button', { name: 'Restart agent' })
+      await show({ removeCredentials: command }, 'agent-restart-blocked.png', machine)
+      const cannotStart = await restart.isDisabled()
+      await show({ status: 'stopped' }, 'agent-machine-stopped.png', machine)
+      const whileStopped = await restart.count()
+      await show(
+        { status: 'failed', unresponsive: true, message: 'Sky did not answer.' },
+        'agent-unresponsive.png',
+        machine,
+      )
+      assert({
+        given: 'a direct credential, a stopped VM and a verified VM with an unresponsive service',
+        should: 'only enable restart for the last VM and preserve the direct settings title',
+        actual: [cannotStart, whileStopped, await restart.isEnabled(), await page.title()],
+        expected: [true, 0, true, 'sky · Machine & Work Limits · Atlas · Agents'],
+      })
+      delete rows[0].unresponsive
       const failed = await show({ status: 'failed', message: 'Setup failed. Sample.' }, 'agent-setup-failed.png')
       const down = await show({ message: 'The VM went down.', down: true }, 'agent-down.png')
       const blocked = await show({ down: true, removeCredentials: command }, 'agent-down-credential.png')

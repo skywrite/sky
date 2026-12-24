@@ -8,7 +8,14 @@ import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
-import { AgentError, agentBrief, profileEdit, portraitPreview, type AgentsHost } from '#lib/agents/host.ts'
+import {
+  AgentError,
+  agentBrief,
+  profileEdit,
+  profileVersion,
+  portraitPreview,
+  type AgentsHost,
+} from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
 import { updateAnswer, updateReview } from '#lib/agents/maintenance/review.ts'
@@ -414,9 +421,15 @@ export function createAgentRoutes(
   })
   app.post('/:key/:action', ownerOnly, async (c) => {
     const { key, action } = c.req.param()
-    if (action !== 'start' && action !== 'stop') return c.json({ message: 'Choose start or stop.' }, 400)
-    await host.control(key, action)
-    if (action === 'stop') host.broker?.disconnect(key)
+    if (action === 'restart') {
+      const version = profileVersion.safeParse(await c.req.json().catch(() => null))
+      if (!version.success) return c.json({ message: 'Refresh the agent and confirm the restart again.' }, 400)
+      await host.control(key, action, version.data)
+    } else {
+      if (action !== 'start' && action !== 'stop') return c.json({ message: 'Choose start, stop or restart.' }, 400)
+      await host.control(key, action)
+    }
+    if (action !== 'start') host.broker?.disconnect(key)
     return c.json({ key }, 202)
   })
   return app

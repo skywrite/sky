@@ -76,10 +76,13 @@ const preferences = agentBrief.pick({ name: true, role: true }).extend({
   plan: planSchema.optional(),
   hidePortrait: z.boolean().optional(),
 })
-const editBase = z.strictObject({ registration: z.string().min(1).max(128), revision: z.number().int().nonnegative() })
+export const profileVersion = z.strictObject({
+  registration: z.string().min(1).max(128),
+  revision: z.number().int().nonnegative(),
+})
 export const profileEdit = z.discriminatedUnion('action', [
-  editBase.extend({ action: z.literal('resources'), plan: planSchema }),
-  editBase.extend({
+  profileVersion.extend({ action: z.literal('resources'), plan: planSchema }),
+  profileVersion.extend({
     action: z.literal('identity'),
     name: agentBrief.shape.name,
     role: agentBrief.shape.role,
@@ -91,7 +94,7 @@ export const profileEdit = z.discriminatedUnion('action', [
       .optional(),
   }),
 ])
-export const portraitPreview = editBase.extend({
+export const portraitPreview = profileVersion.extend({
   name: agentBrief.shape.name,
   role: agentBrief.shape.role,
   appearance: z.string().trim().max(160),
@@ -304,7 +307,7 @@ export function createAgentsHost(
     const agent = guestSettings(record)
     const saved = await read(record.key)
     if (!saved) throw new AgentError('Restore the agent registration before managing this VM.')
-    if (action === 'start') {
+    if (action !== 'stop') {
       const { policy, savePolicy } = await import('./broker/state.ts')
       const local = roots.DIR_SKY_LOCAL
       await savePolicy(local, await policy(local, saved.registration))
@@ -337,7 +340,7 @@ export function createAgentsHost(
     const vm = await machine.inspect()
     if (vm?.credentials?.length) return wentDown(job, vm, restarts) ? 'credentials' : undefined
     let recoverBoot: string | undefined
-    if (vm?.state === 'running' && job?.status === 'complete' && job.input.action === 'start') {
+    if (vm?.state === 'running' && job?.status === 'complete') {
       checkMachine(vm, record.port, await mountPaths(roots))
       recoverBoot = await rebootRequest(machine.command)
       if (!recoverBoot || job.input.recoverBoot === recoverBoot || (await taskStatus(roots, 'browser')) === 'running')
@@ -385,7 +388,7 @@ export function createAgentsHost(
     const roots = config.agentRoots(record.key)
     const version = record.hidePortrait ? undefined : portraitVersion(roots.DIR_SKY_LOCAL)
     const job = await runtime.lifecycle(roots).status()
-    const extra: Pick<AgentSummary, 'portraitPending' | 'browserSetup' | 'actual'> = {}
+    const extra: Pick<AgentSummary, 'portraitPending' | 'browserSetup' | 'actual' | 'unresponsive'> = {}
     if (details && !record.hidePortrait && record.portraitRequested && version === undefined) {
       const photo = await taskStatus(roots, 'portrait')
       if (photo === 'running' || (!photo && job?.status === 'running' && job.input.portrait))
@@ -413,9 +416,11 @@ export function createAgentsHost(
     })
     if (!binary) return result('failed', 'Install SmolVM on this machine to manage this agent.')
     if (job?.status === 'running') {
-      return job.input.action === 'stop'
-        ? result('stopping', 'Stopping the virtual machine')
-        : result('starting', (await readJson<string>(stageFile(roots))) || 'Preparing the virtual machine')
+      if (job.input.action === 'stop') return result('stopping', 'Stopping the virtual machine')
+      return result(
+        job.input.action === 'restart' ? 'restarting' : 'starting',
+        (await readJson<string>(stageFile(roots))) || 'Preparing the virtual machine',
+      )
     }
     const vm = await runtime
       .machine(binary, roots)
@@ -439,8 +444,11 @@ export function createAgentsHost(
             state,
             state === 'running' ? 'Sky is running' : 'Sky needs attention. Open the notebook to review the issue.',
           ),
+          ...(job?.status === 'failed' && job.input.action === 'restart' && { restartError: job.error }),
           ...(restarts.at.length && { restarted: restarts.at.at(-1) }),
         }
+      // An interrupted installation can resume in place through Retry setup.
+      if (job?.status !== 'failed' || job.input.action === 'restart') extra.unresponsive = true
     }
     if (wentDown(job, vm, restarts)) {
       const down = (status: AgentSummary['status'], message: string) => ({ ...result(status, message), down: true })
@@ -456,13 +464,13 @@ export function createAgentsHost(
     if (job?.status === 'failed')
       return result('failed', ((await readJson<string>(stageFile(roots))) || 'Setup') + ' failed. ' + job.error)
     if (vm === null) return result('failed', 'Could not read the VM state. Check SmolVM and retry.')
-    if (vm?.state === 'running')
-      return result('failed', 'The VM is running but Sky did not answer. Stop and start the agent again.')
+    if (extra.unresponsive)
+      return result('failed', 'The VM is running but Sky did not answer. Restart the agent to try again.')
     return result('stopped', 'The notebook is saved. Start this agent to reopen it.')
   }
-  function matching(record: RecordData, input: { registration: string; revision: number }) {
+  function matching(record: RecordData, input: z.infer<typeof profileVersion>) {
     if (record.registration !== input.registration || (record.revision ?? 0) !== input.revision)
-      throw new AgentError('This profile has changed. Reopen it and review the latest settings before saving.')
+      throw new AgentError('This profile has changed. Reopen it and review the latest settings before continuing.')
   }
   async function verified(record: RecordData) {
     const roots = config.agentRoots(record.key)
@@ -661,8 +669,23 @@ export function createAgentsHost(
         }),
       )
     },
-    async control(key: string, action: AgentAction) {
+    async control(key: string, action: AgentAction, version?: z.infer<typeof profileVersion>) {
       await withAgent(key, async (record) => {
+        if (action === 'restart') {
+          if (!version) throw new AgentError('Refresh the agent and confirm the restart again.')
+          matching(record, version)
+          const roots = config.agentRoots(key)
+          if (
+            (await runtime.lifecycle(roots).status())?.status === 'running' ||
+            (await taskStatus(roots, 'browser')) === 'running'
+          )
+            throw new AgentError('Wait for the current operation to finish before restarting ' + record.name + '.')
+          const { current } = await verified(record)
+          if (current?.state !== 'running')
+            throw new AgentError(record.name + ' is no longer running. Refresh and choose Start agent if needed.')
+          if (current.credentials?.length)
+            throw new AgentError('Remove direct SmolVM credentials before restarting ' + record.name + '.')
+        }
         await start(record, action)
         await clearRestarts(config.agentRoots(key))
         if (action === 'stop') await maintenance.stopped(key, config.agentRoots(key).DIR_SKY_LOCAL).catch(() => {})

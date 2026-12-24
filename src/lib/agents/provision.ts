@@ -14,6 +14,7 @@ import {
   health,
   machine,
   mountPaths,
+  resizeNeeded,
   stageFile,
   stateDir,
   updateArgs,
@@ -50,7 +51,14 @@ export default async function provision(
   else if (installed)
     throw new Error('The virtual machine is missing. Restore its local runtime to reconnect the notebook.')
 
-  if (operation.recoverBoot) {
+  if (action === 'restart') {
+    // Check again in the worker. A terminal stop or a disk change can race the owner's confirmation.
+    if (!operation.registration || current?.state !== 'running')
+      throw new Error('The machine is no longer running. Refresh the agent and choose Start agent if needed.')
+    if (current.credentials?.length)
+      throw new Error('Remove direct SmolVM credentials before restarting. The machine is still running.')
+    if (operation.resources) resizeNeeded(current, operation.resources)
+  } else if (operation.recoverBoot) {
     // The owner may have stopped it, new work may have started or the service may have
     // recovered since the host scheduled this job. Check again at the point of disruption.
     if (
@@ -62,7 +70,11 @@ export default async function provision(
       (await rebootRequest(vm.command)) !== operation.recoverBoot
     )
       return
-    await stage('Restarting the VM after service recovery failed')
+  }
+  if (action === 'restart' || operation.recoverBoot) {
+    await stage(
+      action === 'restart' ? 'Stopping the virtual machine' : 'Restarting the VM after service recovery failed',
+    )
     await vm.command(['stop', '--name', vmName], 90_000)
     current = await vm.inspect()
     if (current?.state !== 'stopped')

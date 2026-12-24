@@ -7,6 +7,7 @@ import { pendingReviews, type SoftwareReport } from '#lib/agents/software/policy
 import type { AgentAction, AgentSummary } from '#lib/agents/types.ts'
 import type { Summary as CollectionSummary } from '../../../../service/handler/collections/types.ts'
 import { inPlace } from '../../shell/inPlace.ts'
+import { restartBlock, vmRunning } from '../lifecycle.ts'
 import { agentSettingsHref, type AgentSettingsSection } from '../routes.ts'
 import { SettingsIcon, type SettingsIconName } from './SettingsIcon.tsx'
 
@@ -132,10 +133,14 @@ export function SettingsHub({
   const activePlan = agent.plan ?? { ...plans.Standard, machine: agent.actual ?? plans.Standard.machine }
   const { machine, work } = activePlan
   const presetLabel = planName(activePlan)
+  const vmState = pending ? agent.status : vmRunning(agent) ? 'running' : 'stopped'
   const memoryGiB = machine.memory / 1024
   const cpuPct = usage?.cpu !== undefined ? Math.min(100, Math.max(0, Math.round(usage.cpu))) : undefined
   const ramUsedGiB = usage?.usedMiB !== undefined ? usage.usedMiB / 1024 : undefined
-  const ramPct = ramUsedGiB !== undefined ? Math.min(100, Math.round((ramUsedGiB / Math.max(1, memoryGiB)) * 100)) : 0
+  const ramPct =
+    usage?.usedMiB !== undefined
+      ? Math.min(100, Math.round((usage.usedMiB / (agent.actual ?? machine).memory) * 100))
+      : 0
   const diskPct =
     usage?.diskUsedGiB !== undefined && usage?.diskTotalGiB
       ? Math.min(100, Math.round((usage.diskUsedGiB / usage.diskTotalGiB) * 100))
@@ -200,7 +205,11 @@ export function SettingsHub({
             ? cpuPct !== undefined && ramUsedGiB !== undefined
               ? `${cpuPct}% CPU · ${ramUsedGiB.toFixed(1)} GiB RAM`
               : `${memoryGiB} GiB RAM · ${work.minutes} min`
-            : 'Stopped',
+            : agent.unresponsive
+              ? 'Needs attention'
+              : pending
+                ? agent.message
+                : 'Stopped',
         }
       case 'security': {
         if (!broker) return { primary: brokerError ? 'Unavailable' : 'Loading…' }
@@ -249,13 +258,24 @@ export function SettingsHub({
                 ? 'You can leave this page and return to check progress.'
                 : agent.removeCredentials
                   ? 'SmolVM can’t start this VM while it has a direct credential. Check that shared models are on, remove the credential in a terminal, then start the agent.'
-                  : 'The notebook, data, and VM disk are saved. Start the agent to chat, view live usage, or connect repositories.'}
+                  : agent.unresponsive
+                    ? 'Restarting interrupts running work and keeps the notebook, data and VM disk.'
+                    : 'The notebook, data, and VM disk are saved. Start the agent to chat, view live usage, or connect repositories.'}
             </p>
             {agent.removeCredentials && <code className="sky-agent-command">{agent.removeCredentials}</code>}
           </div>
           {!pending && available && (
-            <Button variant="primary" loading={busy} onClick={() => control('start')}>
-              {agent.status === 'failed' && !agent.down ? 'Retry setup' : 'Start agent'}
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={agent.unresponsive && !!restartBlock(agent, software?.running)}
+              onClick={() => control(agent.unresponsive ? 'restart' : 'start')}
+            >
+              {agent.unresponsive
+                ? 'Restart agent'
+                : agent.status === 'failed' && !agent.down
+                  ? 'Retry setup'
+                  : 'Start agent'}
             </Button>
           )}
         </div>
@@ -361,12 +381,10 @@ export function SettingsHub({
           <footer>
             <span className="sky-as-status">
               <span className="sky-as-dot" data-tone={ready ? 'running' : 'stopped'} />
-              {software?.inventory
+              {ready && software?.inventory
                 ? `Linux ${software.inventory.kernel.split('-')[0]}` +
                   (software.versions ? ` · SmolVM ${software.versions.smolvm}` : '')
-                : ready
-                  ? 'VM running'
-                  : 'VM stopped'}
+                : 'VM ' + vmState}
             </span>
             <a
               className="sky-as-hero-link"

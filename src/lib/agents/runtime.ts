@@ -96,12 +96,16 @@ export function actualResources(vm: MachineInfo): Resources | undefined {
   return { cpus, memory, storage, overlay }
 }
 
-export function updateArgs(current: MachineInfo, requested: Resources) {
+export function resizeNeeded(current: MachineInfo, requested: Resources) {
   const actual = actualResources(current)
   if (!actual) throw new Error('SmolVM could not report the current disk sizes. Check the machine before resizing.')
-  if (sameMachine(actual, requested)) return
   if (requested.storage < actual.storage || requested.overlay < actual.overlay)
     throw new Error('SmolVM disks can only grow. Keep at least the current storage and overlay sizes.')
+  return !sameMachine(actual, requested)
+}
+
+export function updateArgs(current: MachineInfo, requested: Resources) {
+  if (!resizeNeeded(current, requested)) return
   if (!['stopped', 'created'].includes(current.state))
     throw new Error('Stop the agent before applying new machine resources.')
   return ['update', '--name', vmName, ...sizeArgs(requested)]
