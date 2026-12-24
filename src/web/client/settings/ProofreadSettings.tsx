@@ -1,15 +1,10 @@
-import { Button, SegmentedControl } from '@mantine/core'
+import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { SettingsData } from './settings.tsx'
-import { Block, Row } from './settingsBlocks.tsx'
+import { Block, OnOff, Row } from './settingsBlocks.tsx'
 import { connectionHref } from './settingsRoutes.ts'
 
 type Change = (key: string, value: string, next: (current: SettingsData) => SettingsData) => void
-
-const ON_OFF = [
-  { value: 'off', label: 'Off' },
-  { value: 'on', label: 'On' },
-]
 
 /**
  * Spelling and grammar for every text input: two switches, each saying where the check runs. Grammar needs a
@@ -48,12 +43,7 @@ export function ProofreadSettings({
         label="Check spelling"
         sub="Misspelled words get a red dotted line in every text input. Click one to pick a fix. The check runs on this Mac. When this is off, your browser’s own spell check takes over."
       >
-        <SegmentedControl
-          aria-label="Check spelling"
-          value={proofread.spelling ? 'on' : 'off'}
-          onChange={(next) => set('spelling', next === 'on')}
-          data={ON_OFF}
-        />
+        <OnOff label="Check spelling" value={proofread.spelling} onChange={(on) => set('spelling', on)} />
       </Row>
       <Row
         label="Check grammar"
@@ -65,7 +55,7 @@ export function ProofreadSettings({
               <span className="sky-proofread-needs-key" role="status">
                 {' '}
                 Grammar is on, but there is no Cerebras key yet, so nothing is checked.{' '}
-                <Button variant="subtle" size="compact-sm" onClick={() => navigate(connectionHref('cerebras'))}>
+                <Button variant="primary-quiet" size="compact-sm" onClick={() => navigate(connectionHref('cerebras'))}>
                   Add a Cerebras key
                 </Button>
               </span>
@@ -74,12 +64,7 @@ export function ProofreadSettings({
         }
         last
       >
-        <SegmentedControl
-          aria-label="Check grammar"
-          value={proofread.grammar ? 'on' : 'off'}
-          onChange={(next) => set('grammar', next === 'on')}
-          data={ON_OFF}
-        />
+        <OnOff label="Check grammar" value={proofread.grammar} onChange={(on) => set('grammar', on)} />
       </Row>
     </Block>
   )

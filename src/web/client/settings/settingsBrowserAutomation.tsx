@@ -47,12 +47,11 @@ export function BrowserAutomationMain({
   }, [reload])
   const count = data?.passwordManagers.length ?? 0
   return (
-    <div className="sky-main">
+    <div className="sky-main" data-settings-section="browser-automation">
       <header className="sky-head">
         <Button size="sm" style={{ marginLeft: -10 }} onClick={back.onClick}>
           ‹ {back.label}
         </Button>
-        <span className="sky-set-breadcrumb">Settings</span>
       </header>
       <div className="sky-scroll">
         <div className="sky-col sky-set" data-section="browser-automation">
@@ -122,7 +121,7 @@ export function BrowserAutomationMain({
                       {count > 0 && <span className="sky-set-status">Setup saved</span>}
                       <Button
                         size="sm"
-                        variant={count ? 'default' : 'primary'}
+                        variant={count ? 'secondary' : 'primary'}
                         onClick={() => (count ? setManaging(true) : setConnecting(''))}
                       >
                         {count ? 'Manage' : 'Connect'}
@@ -137,7 +136,7 @@ export function BrowserAutomationMain({
                     </div>
                     <Button
                       size="sm"
-                      variant={data.nativeBrowser?.applePasswords ? 'default' : 'primary'}
+                      variant={data.nativeBrowser?.applePasswords ? 'secondary' : 'primary'}
                       onClick={() => {
                         setNativeError(null)
                         setNativeSetup('apple')
@@ -227,62 +226,65 @@ export function BrowserAutomationMain({
             {nativeError}
           </p>
         )}
-        <Button
-          loading={nativeBusy}
-          onClick={async () => {
-            setNativeBusy(true)
-            setNativeError(null)
-            try {
-              await browserSetupRequest('native-browser', {
-                browser: 'brave',
-                applePasswords: nativeSetup === 'apple' || !!data?.nativeBrowser?.applePasswords,
-              })
-              await reload()
-              setNativeSetup(null)
-            } catch (error) {
-              setNativeError(browserSetupFailure(error))
-            } finally {
-              setNativeBusy(false)
-            }
-          }}
-        >
-          {data?.nativeBrowser
-            ? 'Refresh setup'
-            : nativeSetup === 'apple'
-              ? 'Use Brave and connect'
-              : 'Use Brave for passkeys'}
-        </Button>
-        {data?.nativeBrowser && (
-          <>
-            <Button
-              disabled={nativeBusy}
-              onClick={() =>
-                void browserSetupRequest('autofill-settings', {}).catch((error) =>
-                  setNativeError(browserSetupFailure(error)),
-                )
+        <div className="sky-dialog-actions">
+          <Button
+            variant="primary"
+            loading={nativeBusy}
+            onClick={async () => {
+              setNativeBusy(true)
+              setNativeError(null)
+              try {
+                await browserSetupRequest('native-browser', {
+                  browser: 'brave',
+                  applePasswords: nativeSetup === 'apple' || !!data?.nativeBrowser?.applePasswords,
+                })
+                await reload()
+                setNativeSetup(null)
+              } catch (error) {
+                setNativeError(browserSetupFailure(error))
+              } finally {
+                setNativeBusy(false)
               }
-            >
-              Open macOS AutoFill settings
-            </Button>
-            <Button
-              disabled={nativeBusy}
-              onClick={async () => {
-                setNativeBusy(true)
-                try {
-                  await browserSetupRequest('bundled-browser', {})
-                  await reload()
-                  setNativeSetup(null)
-                } catch (error) {
-                  setNativeError(browserSetupFailure(error))
-                } finally {
-                  setNativeBusy(false)
+            }}
+          >
+            {data?.nativeBrowser
+              ? 'Refresh setup'
+              : nativeSetup === 'apple'
+                ? 'Use Brave and connect'
+                : 'Use Brave for passkeys'}
+          </Button>
+          {data?.nativeBrowser && (
+            <>
+              <Button
+                disabled={nativeBusy}
+                onClick={() =>
+                  void browserSetupRequest('autofill-settings', {}).catch((error) =>
+                    setNativeError(browserSetupFailure(error)),
+                  )
                 }
-              }}
-            >
-              Use bundled Chromium
-            </Button>
-          </>
-        )}
+              >
+                Open macOS AutoFill settings
+              </Button>
+              <Button
+                disabled={nativeBusy}
+                onClick={async () => {
+                  setNativeBusy(true)
+                  try {
+                    await browserSetupRequest('bundled-browser', {})
+                    await reload()
+                    setNativeSetup(null)
+                  } catch (error) {
+                    setNativeError(browserSetupFailure(error))
+                  } finally {
+                    setNativeBusy(false)
+                  }
+                }}
+              >
+                Use bundled Chromium
+              </Button>
+            </>
+          )}
+        </div>
       </Modal>
     </div>
   )

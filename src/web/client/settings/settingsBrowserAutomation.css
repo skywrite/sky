@@ -5,39 +5,40 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 18px 0;
+  padding: 15px 0;
 }
 .sky-browser-manager-row + .sky-browser-manager-row {
   border-top: 1px solid var(--sky-border-soft);
 }
 .sky-cred-provider-icon {
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   display: grid;
   place-items: center;
-  border-radius: 13px;
+  border-radius: 11px;
   flex: none;
-  background: var(--sky-bg);
+  background: var(--sky-s2);
   border: 1px solid var(--sky-border-soft);
   color: var(--sky-text-2);
 }
 .sky-cred-provider-icon[data-provider='1password'] {
-  background: #eaf2ff;
-  border-color: #dce7f8;
-  color: #2463b4;
+  background: color-mix(in srgb, var(--sky-workstream-blue-border) 42%, var(--sky-bg));
+  border-color: transparent;
+  color: var(--sky-workstream-blue-ink);
 }
 .sky-browser-manager-copy {
   flex: 1;
   min-width: 0;
 }
 .sky-browser-manager-title {
-  font-weight: 550;
-  font-size: 18px;
+  font-weight: 560;
+  font-size: 16.5px;
   line-height: 1.4;
 }
 .sky-browser-manager-sub {
-  color: var(--sky-dim);
-  font-size: 15px;
+  color: var(--sky-text-2);
+  font-size: 14.5px;
+  line-height: 1.5;
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
@@ -141,11 +142,6 @@
 }
 .sky-browser-provider-setup li span {
   display: block;
-}
-[data-mantine-color-scheme='dark'] .sky-cred-provider-icon[data-provider='1password'] {
-  background: #21344e;
-  border-color: #304968;
-  color: #96bce8;
 }
 @media (max-width: 600px) {
   .sky-browser-manager-row {

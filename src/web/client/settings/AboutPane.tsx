@@ -3,7 +3,7 @@ import type { AboutBuild, BuildCheck } from '../../../service/handler/settings/b
 import { inPlace } from '../shell/inPlace.ts'
 import { AboutTime } from './AboutTime.tsx'
 import { AutomaticUpdates } from './AutomaticUpdates.tsx'
-import { Block, mono, plural, Row } from './settingsBlocks.tsx'
+import { mono, plural, Row } from './settingsBlocks.tsx'
 import { SETTINGS_PAGES } from './settingsRoutes.ts'
 import { useAbout } from './useAbout.ts'
 
@@ -83,66 +83,78 @@ export function AboutPane({ about, agent, navigate }: Props) {
       : comparison(checking ? undefined : build)
   return (
     <>
-      <Block>
-        <Row
-          label={disconnected || failed || (checking && changed) ? 'Last known HEAD' : 'Current HEAD'}
-          sub={
-            head?.version
-              ? commit(head)
-              : checking || service === 'connecting'
-                ? 'Reading commit…'
-                : 'Commit unavailable'
-          }
-        >
+      <div className="sky-block">
+        <div className="sky-about-banner">
+          <div className="sky-about-brand">
+            <span className="sky-about-mark" aria-hidden="true">
+              sky
+            </span>
+            <div>
+              <strong>Sky</strong>
+              <span>Personal notebook and local sync service</span>
+            </div>
+          </div>
           <Button size="sm" component="a" href="https://github.com/skywrite/sky/blob/main/docs/public/upgrade.md">
             How to update
           </Button>
-        </Row>
-        <Row
-          label={<span role="status">{label}</span>}
-          sub={
-            <>
-              {sub}
-              {build && (
-                <span className="sky-set-line">
-                  {build.cached ? 'Last attempt' : 'Last checked'} <AboutTime at={build.checkedAt} />
-                </span>
-              )}
-            </>
-          }
-        >
-          <Button size="sm" loading={checking} disabled={!checkAgain} onClick={checkAgain}>
-            Check again
-          </Button>
-        </Row>
-        {agent && (
-          <Row label="Updates" sub="What each update brought.">
-            <Button
-              size="sm"
-              component="a"
-              href={SETTINGS_PAGES.updates.href}
-              onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.updates.href))}
-            >
-              See updates
+        </div>
+        <div className="sky-block-pad">
+          <Row
+            label={disconnected || failed || (checking && changed) ? 'Last known HEAD' : 'Current HEAD'}
+            sub={
+              head?.version
+                ? commit(head)
+                : checking || service === 'connecting'
+                  ? 'Reading commit…'
+                  : 'Commit unavailable'
+            }
+          />
+          <Row
+            label={<span role="status">{label}</span>}
+            sub={
+              <>
+                {sub}
+                {build && (
+                  <span className="sky-set-line">
+                    {build.cached ? 'Last attempt' : 'Last checked'} <AboutTime at={build.checkedAt} />
+                  </span>
+                )}
+              </>
+            }
+          >
+            <Button size="sm" loading={checking} disabled={!checkAgain} onClick={checkAgain}>
+              Check again
             </Button>
           </Row>
-        )}
-        <Row
-          label="Service"
-          sub={
-            disconnected
-              ? 'Sky will reconnect automatically. Showing the last known update status.'
-              : service === 'unavailable'
-                ? 'Sky couldn’t read update activity. Retrying automatically.'
-                : 'Update activity refreshes every 5 seconds.'
-          }
-          last
-        >
-          <span role="status" className={service === 'running' ? 'sky-set-status' : undefined}>
-            {serviceLabels[service]}
-          </span>
-        </Row>
-      </Block>
+          {agent && (
+            <Row label="Updates" sub="What each update brought.">
+              <Button
+                size="sm"
+                component="a"
+                href={SETTINGS_PAGES.updates.href}
+                onClick={(event) => inPlace(event, () => navigate(SETTINGS_PAGES.updates.href))}
+              >
+                See updates
+              </Button>
+            </Row>
+          )}
+          <Row
+            label="Service"
+            sub={
+              disconnected
+                ? 'Sky will reconnect automatically. Showing the last known update status.'
+                : service === 'unavailable'
+                  ? 'Sky couldn’t read update activity. Retrying automatically.'
+                  : 'Update activity refreshes every 5 seconds.'
+            }
+            last
+          >
+            <span role="status" className={service === 'running' ? 'sky-set-status' : 'sky-set-off'}>
+              {serviceLabels[service]}
+            </span>
+          </Row>
+        </div>
+      </div>
       <AutomaticUpdates {...updates} />
     </>
   )

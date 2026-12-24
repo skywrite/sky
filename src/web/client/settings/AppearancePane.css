@@ -1,0 +1,315 @@
+/* Appearance — visual theme and text-size cards extending Sky's card language. */
+
+.sky-appear-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 4px;
+}
+
+.sky-appear-grid-size {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sky-appear-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 15px;
+  border: 1.5px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-appear-card > input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+}
+
+.sky-appear-card:hover {
+  border-color: var(--sky-dim);
+}
+
+.sky-appear-card:has(input:focus-visible) {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-appear-card[data-selected='true'] {
+  border-color: var(--sky-action-primary);
+  background: color-mix(in srgb, var(--sky-workstream-blue-fill) 42%, var(--sky-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sky-action-primary) 22%, transparent);
+}
+
+/* ── Miniature Sky window previews ── */
+
+.sky-appear-preview {
+  position: relative;
+  display: block;
+  height: 112px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--sky-border-soft);
+}
+
+.sky-appear-window {
+  display: grid;
+  grid-template-columns: 31% 1fr;
+  width: 100%;
+  height: 100%;
+}
+
+.sky-appear-window[data-mode='light'] {
+  --win-side: #f3f5f8;
+  --win-bg: #ffffff;
+  --win-card: #f6f8fb;
+  --win-border: #e5e9f0;
+  --win-ink: #2c3440;
+  --win-muted: #c6cfdb;
+  --win-accent: #536f91;
+  --win-active: #ffffff;
+}
+
+.sky-appear-window[data-mode='dark'] {
+  --win-side: #1d2026;
+  --win-bg: #15171c;
+  --win-card: #22262e;
+  --win-border: #2e333d;
+  --win-ink: #e4e8ef;
+  --win-muted: #4b5260;
+  --win-accent: #9ab4d4;
+  --win-active: #2a2f3a;
+}
+
+.sky-appear-win-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 9px;
+  background: var(--win-side);
+  border-right: 1px solid var(--win-border);
+}
+
+.sky-appear-win-brand {
+  width: 52%;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--win-ink);
+  opacity: 0.72;
+  margin-bottom: 6px;
+}
+
+.sky-appear-win-nav {
+  width: 82%;
+  height: 9px;
+  border-radius: 4px;
+  background: var(--win-muted);
+  opacity: 0.55;
+}
+
+.sky-appear-win-nav[data-active='true'] {
+  width: 100%;
+  height: 14px;
+  border-radius: 5px;
+  background: var(--win-active);
+  border: 1px solid var(--win-border);
+  opacity: 1;
+}
+
+.sky-appear-win-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 13px 10px;
+  background: var(--win-bg);
+}
+
+.sky-appear-win-title {
+  width: 48%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--win-ink);
+  opacity: 0.8;
+}
+
+.sky-appear-win-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--win-card);
+  border: 1px solid var(--win-border);
+}
+
+.sky-appear-win-line {
+  width: 85%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--win-muted);
+  opacity: 0.7;
+}
+
+.sky-appear-win-line[data-accent='true'] {
+  width: 56%;
+  background: var(--win-accent);
+  opacity: 0.9;
+}
+
+.sky-appear-win-line[data-short='true'] {
+  width: 62%;
+  margin-top: 2px;
+}
+
+/* Split light/dark preview for System */
+.sky-appear-preview-split .sky-appear-half {
+  position: absolute;
+  inset: 0;
+}
+
+.sky-appear-half-light {
+  clip-path: inset(0 50% 0 0);
+}
+
+.sky-appear-half-dark {
+  clip-path: inset(0 0 0 50%);
+}
+
+.sky-appear-preview-split::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--sky-border-soft);
+}
+
+/* ── Text size sample pane ── */
+
+.sky-appear-size-sample {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 92px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+}
+
+[data-mantine-color-scheme='dark'] .sky-appear-size-sample {
+  background: var(--mantine-color-dark-7);
+}
+
+.sky-appear-size-aa {
+  flex: none;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--sky-action-primary);
+  font-size: 28px;
+}
+
+.sky-appear-size-sample[data-size='large'] .sky-appear-size-aa {
+  font-size: 33px;
+}
+
+.sky-appear-size-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sky-appear-size-lines strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+  line-height: 1.3;
+}
+
+.sky-appear-size-lines span {
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+  line-height: 1.4;
+}
+
+.sky-appear-size-sample[data-size='large'] .sky-appear-size-lines strong {
+  font-size: 18px;
+}
+
+.sky-appear-size-sample[data-size='large'] .sky-appear-size-lines span {
+  font-size: 15.5px;
+}
+
+/* ── Card footer label & check mark ── */
+
+.sky-appear-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 2px;
+}
+
+.sky-appear-card-copy {
+  min-width: 0;
+}
+
+.sky-appear-card-copy strong {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--sky-text);
+  line-height: 1.3;
+}
+
+.sky-appear-card-copy small {
+  display: block;
+  font-size: 13px;
+  color: var(--sky-text-2);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.sky-appear-check {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: none;
+  border: 1.5px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.sky-appear-card[data-selected='true'] .sky-appear-check {
+  border-color: var(--sky-action-primary);
+  background: var(--sky-action-primary);
+  color: var(--sky-action-primary-text);
+}
+
+@media (max-width: 720px) {
+  .sky-appear-grid,
+  .sky-appear-grid-size {
+    grid-template-columns: 1fr;
+  }
+
+  .sky-appear-preview {
+    height: 96px;
+  }
+}

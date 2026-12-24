@@ -1,26 +1,8 @@
-.sky-main[data-settings-section='models'] > .sky-head {
-  padding-top: 8px;
-  padding-bottom: 4px;
-}
 .sky-col.sky-set[data-section='models'] {
-  max-width: 1060px;
-  width: 100%;
-  padding: 27px 48px 65px;
   gap: 0;
-}
-.sky-set[data-section='models'] .sky-set-heading {
-  margin: 0;
-}
-.sky-set[data-section='models'] .sky-set-heading h1 {
-  font-size: clamp(34px, 2.8vw, 39px);
-  letter-spacing: -0.04em;
-  line-height: 1.13;
-  margin-bottom: 9px;
-  font-weight: 630;
 }
 .sky-set[data-section='models'] .sky-set-heading p {
   max-width: none;
-  font-size: 17px;
 }
 .sky-models,
 .sky-model-form {
@@ -498,28 +480,12 @@
   }
 }
 @media (max-width: 900px) {
-  .sky-main[data-settings-section='models'] > .sky-head {
-    padding-left: 24px;
-  }
-  .sky-col.sky-set[data-section='models'] {
-    padding: 19px 24px 50px;
-  }
   .sky-model-notice:not(:empty) {
     left: 50%;
     bottom: calc(var(--sky-bar-height) + var(--sky-bar-bottom) + 10px);
   }
 }
 @media (max-width: 650px) {
-  .sky-main[data-settings-section='models'] > .sky-head {
-    padding-left: 18px;
-  }
-  .sky-col.sky-set[data-section='models'] {
-    padding: 16px 18px 44px;
-  }
-  .sky-set[data-section='models'] .sky-set-heading p {
-    font-size: 16px;
-    line-height: 1.5;
-  }
   .sky-model-views {
     margin: 13px 0 16px;
   }

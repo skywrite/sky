@@ -1,7 +1,7 @@
-import { Button, NumberInput, SegmentedControl } from '@mantine/core'
+import { Button, NumberInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { saveSetting, type SettingsData } from './settings.tsx'
-import { Block, Row } from './settingsBlocks.tsx'
+import { Block, OnOff, Row } from './settingsBlocks.tsx'
 
 type Change = (key: string, value: string, next: (current: SettingsData) => SettingsData) => void
 
@@ -71,9 +71,10 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
         <Row
           label="Start the day after time away"
           sub="Once the calendar has moved past your notebook day and these idle hours have elapsed, Sky starts the new day. Day Review opens when you return. Set 0 to turn off both."
+          stacked
           last
         >
-          <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
+          <div className="sky-set-inline-ctl">
             <NumberInput
               label="Idle hours"
               value={value}
@@ -99,7 +100,11 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
             >
               Save
             </Button>
-            {note && <span role="status">{note}</span>}
+            {note && (
+              <span className="sky-set-saved-note" role="status">
+                {note}
+              </span>
+            )}
           </div>
         </Row>
         <p className="sky-set-help">
@@ -115,37 +120,29 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
           label="Multi-day Catch-Up"
           sub="When two or more past days are unreviewed, offer a single Catch-Up screen with a multi-day Streaks & Tracking grid, combined unfiled meetings, and one Close all button."
         >
-          <SegmentedControl
-            aria-label="Multi-day Catch-Up"
-            value={effective.multiDayCatchUp ? 'on' : 'off'}
-            onChange={(next) => {
-              const multiDayCatchUp = next === 'on'
+          <OnOff
+            label="Multi-day Catch-up"
+            value={effective.multiDayCatchUp}
+            onChange={(multiDayCatchUp) => {
               change('dayReview.multiDayCatchUp', String(multiDayCatchUp), patchReview({ multiDayCatchUp }))
             }}
-            data={[
-              { value: 'off', label: 'Off' },
-              { value: 'on', label: 'On' },
-            ]}
           />
         </Row>
 
         <Row
           label="Expire unfiled meetings"
-          sub="Stop surfacing unfiled calendar meetings and inline notes older than this many days in Day Review and Catch-Up. Older meetings are treated as closed."
+          sub="Stop surfacing unfiled calendar meetings and inline notes older than this many days in Day Review and Catch-up. Older meetings are treated as closed."
+          stacked={meetingExpiryEnabled}
         >
-          <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
-            <SegmentedControl
-              aria-label="Expire unfiled meetings"
-              value={meetingExpiryEnabled ? 'on' : 'off'}
-              onChange={(next) => {
-                const days = next === 'on' ? Math.max(1, Number(meetingDays) || 7) : 0
+          <div className="sky-set-inline-ctl">
+            <OnOff
+              label="Expire unfiled meetings"
+              value={meetingExpiryEnabled}
+              onChange={(on) => {
+                const days = on ? Math.max(1, Number(meetingDays) || 7) : 0
                 setMeetingNote(null)
                 change('dayReview.meetingExpireDays', String(days), patchReview({ meetingExpireDays: days }))
               }}
-              data={[
-                { value: 'off', label: 'Off' },
-                { value: 'on', label: 'On' },
-              ]}
             />
             {meetingExpiryEnabled && (
               <>
@@ -175,7 +172,11 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
                 >
                   Save
                 </Button>
-                {meetingNote && <span role="status">{meetingNote}</span>}
+                {meetingNote && (
+                  <span className="sky-set-saved-note" role="status">
+                    {meetingNote}
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -185,42 +186,33 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
           label="Refreshable closed days"
           sub="Allow late streak, tracking, and task edits on summarized days, and refresh summary.md when late meeting transcripts or edits arrive."
         >
-          <SegmentedControl
-            aria-label="Refreshable closed days"
-            value={effective.autoRefreshSummaries ? 'on' : 'off'}
-            onChange={(next) => {
-              const autoRefreshSummaries = next === 'on'
+          <OnOff
+            label="Refreshable closed days"
+            value={effective.autoRefreshSummaries}
+            onChange={(autoRefreshSummaries) => {
               change(
                 'dayReview.autoRefreshSummaries',
                 String(autoRefreshSummaries),
                 patchReview({ autoRefreshSummaries }),
               )
             }}
-            data={[
-              { value: 'off', label: 'Off' },
-              { value: 'on', label: 'On' },
-            ]}
           />
         </Row>
 
         <Row
           label="Auto-close untouched days"
           sub="Automatically backfill recaps and generate summary.md for untouched past days older than this many days."
+          stacked={effective.autoCloseDays}
           last
         >
-          <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
-            <SegmentedControl
-              aria-label="Auto-close untouched days"
-              value={effective.autoCloseDays ? 'on' : 'off'}
-              onChange={(next) => {
-                const autoCloseDays = next === 'on'
+          <div className="sky-set-inline-ctl">
+            <OnOff
+              label="Auto-close untouched days"
+              value={effective.autoCloseDays}
+              onChange={(autoCloseDays) => {
                 setCloseAfterNote(null)
                 change('dayReview.autoCloseDays', String(autoCloseDays), patchReview({ autoCloseDays }))
               }}
-              data={[
-                { value: 'off', label: 'Off' },
-                { value: 'on', label: 'On' },
-              ]}
             />
             {effective.autoCloseDays && (
               <>
@@ -254,7 +246,11 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
                 >
                   Save
                 </Button>
-                {closeAfterNote && <span role="status">{closeAfterNote}</span>}
+                {closeAfterNote && (
+                  <span className="sky-set-saved-note" role="status">
+                    {closeAfterNote}
+                  </span>
+                )}
               </>
             )}
           </div>

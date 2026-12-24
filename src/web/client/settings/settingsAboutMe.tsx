@@ -2,6 +2,7 @@ import { Button, Input, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { AboutMeInput, AboutMeProfile, AboutMeSuggestion } from '../../../service/handler/settings/aboutMe.ts'
 import { MarkdownField } from '../editor/markdownEditor.tsx'
+import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { Block, UNREACHABLE } from './settingsBlocks.tsx'
 
 interface Draft {
@@ -311,13 +312,14 @@ export function AboutMePane({ memoryNotes }: { memoryNotes: number }) {
       </div>
       {memoryNotes > 0 && (
         <div className="sky-set-memory">
-          <div>
+          <ConnectionIcon kind="memory" />
+          <div className="sky-set-memory-copy">
             <strong>What Sky remembers</strong>
             <p>
               {memoryNotes} {memoryNotes === 1 ? 'note' : 'notes'} learned across your conversations.
             </p>
           </div>
-          <Button component="a" href="/explorer/ai/memory">
+          <Button size="sm" component="a" href="/explorer/ai/memory">
             View memories
           </Button>
         </div>

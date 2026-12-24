@@ -1,7 +1,7 @@
-import { Button, NumberInput, SegmentedControl } from '@mantine/core'
+import { Button, NumberInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { saveSetting, type SettingsData } from './settings.tsx'
-import { Block, Row, plural } from './settingsBlocks.tsx'
+import { Block, OnOff, Row, plural } from './settingsBlocks.tsx'
 
 type Change = (key: string, value: string, next: (current: SettingsData) => SettingsData) => void
 
@@ -36,24 +36,19 @@ export function RemindersSettings({
         label="Roll over automatically"
         sub="When a new day starts, Sky brings unfinished reminders forward from recent days that are still open, keeping one copy of each. Turn this off to move reminders in Day Review."
       >
-        <SegmentedControl
-          aria-label="Roll over reminders automatically"
-          value={reminders.autoRollover ? 'on' : 'off'}
-          onChange={(next) => {
-            const autoRollover = next === 'on'
+        <OnOff
+          label="Roll over reminders automatically"
+          value={reminders.autoRollover}
+          onChange={(autoRollover) => {
             change('reminders.autoRollover', String(autoRollover), (current) => ({
               ...current,
               reminders: { ...(current.reminders ?? reminders), autoRollover },
             }))
           }}
-          data={[
-            { value: 'off', label: 'Off' },
-            { value: 'on', label: 'On' },
-          ]}
         />
       </Row>
-      <Row label="When reminders expire" sub={expiryDescription} last>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
+      <Row label="When reminders expire" sub={expiryDescription} stacked last>
+        <div className="sky-set-inline-ctl">
           <NumberInput
             label="Days until expiry"
             value={value}
@@ -83,9 +78,13 @@ export function RemindersSettings({
           >
             Save
           </Button>
-          {note && <span role="status">{note}</span>}
+          {note && (
+            <span className="sky-set-saved-note" role="status">
+              {note}
+            </span>
+          )}
           {navigate && reminders.autoRollover && saved > 0 && (
-            <Button variant="subtle" size="sm" onClick={() => navigate('/automations/reminder-expunge')}>
+            <Button variant="primary-quiet" size="sm" onClick={() => navigate('/automations/reminder-expunge')}>
               View automation
             </Button>
           )}

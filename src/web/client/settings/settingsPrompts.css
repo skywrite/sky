@@ -3,7 +3,7 @@
   width: 100%;
   max-width: 1060px;
   margin: 0 auto;
-  padding: 27px 48px 65px;
+  padding: 24px 48px 72px;
 }
 .sky-prompt-heading {
   display: flex;
@@ -13,17 +13,18 @@
   margin-bottom: 24px;
 }
 .sky-prompt-heading h1 {
-  font-size: clamp(34px, 2.8vw, 39px);
-  letter-spacing: -0.04em;
-  line-height: 1.13;
+  font-size: clamp(32px, 2.7vw, 38px);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
   margin: 0 0 8px;
-  font-weight: 650;
+  font-weight: 630;
 }
 .sky-prompt-heading p {
   color: var(--sky-text-2);
   margin: 0;
-  font-size: 17px;
-  max-width: 65ch;
+  font-size: 16.5px;
+  line-height: 1.55;
+  max-width: 64ch;
 }
 .sky-prompt-search {
   display: flex;

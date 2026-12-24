@@ -349,11 +349,11 @@ test(
       }
 
       await page.goto(`${origin}/settings/notebook/files-folders`)
-      const setting = page.getByRole('radiogroup', { name: 'Move imported originals to Trash' })
-      const shown = await setting.getByRole('radio', { name: 'On', exact: true }).isChecked()
+      const setting = page.getByRole('switch', { name: 'Move imported originals to Trash' })
+      const shown = await setting.isChecked()
       await Promise.all([
         page.waitForResponse((response) => response.url().endsWith('/settings/_api/set') && response.ok()),
-        setting.getByText('Off', { exact: true }).click(),
+        setting.click(),
       ])
       const [kept] = await drop('atlas-sync.vtt')
       await dialog.getByRole('button', { name: 'Import meeting', exact: true }).waitFor()

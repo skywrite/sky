@@ -263,7 +263,7 @@ export function PromptsMain({
     }
   }
   return (
-    <div className="sky-main sky-prompts">
+    <div className="sky-main sky-prompts" data-settings-section="prompts">
       <header className="sky-head">
         <Button
           size="sm"
@@ -280,7 +280,13 @@ export function PromptsMain({
           ‹ {id ? 'Prompts' : back.label}
         </Button>
         <span className="sky-set-breadcrumb">
-          Settings<span aria-hidden="true"> / </span>AI
+          {id ? (
+            <>
+              Settings<span aria-hidden="true"> / </span>AI
+            </>
+          ) : (
+            'AI'
+          )}
         </span>
       </header>
       <div className="sky-scroll">

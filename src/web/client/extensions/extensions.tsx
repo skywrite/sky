@@ -12,6 +12,7 @@
 
 import { Button, Switch } from '@mantine/core'
 import { Component, type ReactNode, useEffect, useState } from 'react'
+import { ConnectionIcon } from '../settings/ConnectionIcon.tsx'
 import { Block, mono, Row, UNREACHABLE } from '../settings/settingsBlocks.tsx'
 import type { ExtensionModule, ProfileRef, Run, RunAnswer, SettingsKit } from './extensionContract.ts'
 import { extensionModules } from './extensionsGenerated.ts'
@@ -280,18 +281,23 @@ export function ExtensionsPane({ path, navigate }: { path: string; navigate: (to
           : 'No extensions yet. Add one from the terminal: sky extensions:add <folder>'
       }
     >
-      {installed.map((row, index) => {
+      {installed.map((row) => {
         const hasPage = extensionModules.some((e) => e.id === row.id && e.ui.Settings)
         return (
           <Row
             key={row.id}
-            label={row.name}
+            icon={<ConnectionIcon kind="extension" />}
+            label={
+              <>
+                {row.name}
+                <span className="sky-set-chip">{row.version}</span>
+              </>
+            }
             sub={
               row.problem
                 ? `Not loaded: ${row.problem}`
-                : `${row.version} · by ${row.authorName} · ${row.categories.join(', ')} · ${row.description}`
+                : `by ${row.authorName} · ${row.categories.join(', ')} · ${row.description}`
             }
-            last={index === installed.length - 1}
           >
             {hasPage && row.enabled && (
               <Button size="compact-sm" onClick={() => navigate(extensionSettingsHref(row.id))}>
@@ -308,22 +314,11 @@ export function ExtensionsPane({ path, navigate }: { path: string; navigate: (to
           </Row>
         )
       })}
-      <div className="sky-set-row" data-last="true">
-        <div className="sky-set-txt">
-          <div>{note ?? 'Reload'}</div>
-          {!note && <div className="sky-set-sub">After adding or editing an extension in its folder.</div>}
-        </div>
-        <div className="sky-set-ctl">
-          <Button
-            size="compact-sm"
-            loading={busy === 'reload'}
-            disabled={busy !== null}
-            onClick={() => void reloadAll()}
-          >
-            Reload
-          </Button>
-        </div>
-      </div>
+      <Row label={note ?? 'Reload'} sub={note ? undefined : 'After adding or editing an extension in its folder.'} last>
+        <Button size="compact-sm" loading={busy === 'reload'} disabled={busy !== null} onClick={() => void reloadAll()}>
+          Reload
+        </Button>
+      </Row>
     </Block>
   )
 }

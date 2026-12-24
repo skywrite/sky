@@ -24,12 +24,16 @@ import { portrait } from '../agents/pictures.ts'
 import { ExtensionsPane, extensionSettingsTitle } from '../extensions/extensions.tsx'
 import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
+import { AdvancedPane } from './AdvancedPane.tsx'
+import { AppearancePane } from './AppearancePane.tsx'
+import { ConnectionIcon } from './ConnectionIcon.tsx'
+import { ModelIcon } from './models/ModelIcon.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
 import { ProofreadSettings } from './ProofreadSettings.tsx'
 import { RemindersSettings } from './RemindersSettings.tsx'
 import { AboutMePane } from './settingsAboutMe.tsx'
 import { BeeperMain } from './settingsBeeper.tsx'
-import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
+import { Block, codePill, OnOff, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { BrowserAutomationMain } from './settingsBrowserAutomation.tsx'
 import { ConnectionsPane, TypeSafeMain } from './settingsConnections.tsx'
 import { DayReviewSettings } from './settingsDayReview.tsx'
@@ -157,6 +161,7 @@ const SETTING_CHANGED = 'sky:setting-changed'
 const SETTINGS_READ = 'sky:settings-read'
 type SettingChange = { key: string; value: string }
 type ShellSettings = Pick<SettingsData, 'theme' | 'textSize' | 'experimental'>
+let cachedSettings: SettingsData | null = null
 
 function notifySettingChange(key: string, value: string): void {
   window.dispatchEvent(new CustomEvent<SettingChange>(SETTING_CHANGED, { detail: { key, value } }))
@@ -246,7 +251,7 @@ export function useSettingsBoot(): SidebarExperiments {
 }
 
 export function useSettings(section?: SettingsSection) {
-  const [data, setData] = useState<SettingsData | null>(null)
+  const [data, setData] = useState<SettingsData | null>(cachedSettings)
   const [note, setNote] = useState<string | null>(null)
   const latestRead = useRef(0)
 
@@ -257,6 +262,7 @@ export function useSettings(section?: SettingsSection) {
         if (r.ok) {
           const saved = (await r.json()) as SettingsData
           if (read !== latestRead.current) return
+          cachedSettings = saved
           setData(saved)
           const { theme, textSize, experimental } = saved
           window.dispatchEvent(
@@ -280,7 +286,11 @@ export function useSettings(section?: SettingsSection) {
   /** Applies the change to the page at once; the file follows, or the page falls back. */
   const change = useCallback(
     (key: string, value: string, patch: (data: SettingsData) => SettingsData) => {
-      setData((current) => (current ? patch(current) : current))
+      setData((current) => {
+        const next = current ? patch(current) : current
+        cachedSettings = next
+        return next
+      })
       void saveSetting(key, value).then((refusal) => {
         if (!refusal) return
         setNote(refusal)
@@ -295,105 +305,82 @@ export function useSettings(section?: SettingsSection) {
 
 // ── The panes ───────────────────────────────────────────────────────
 
-function AppearancePane({ data, change }: { data: SettingsData; change: ReturnType<typeof useSettings>['change'] }) {
-  const { setColorScheme } = useMantineColorScheme()
-  return (
-    <Block>
-      <Row label="Theme" sub="Follow the system, or pick one.">
-        <SegmentedControl
-          value={data.theme}
-          onChange={(value) => {
-            const theme = value as Theme
-            setColorScheme(theme === 'system' ? 'auto' : theme)
-            change('web.theme', theme, (current) => ({ ...current, theme }))
-          }}
-          data={[
-            { value: 'system', label: 'System' },
-            { value: 'light', label: 'Light' },
-            { value: 'dark', label: 'Dark' },
-          ]}
-        />
-      </Row>
-      <Row label="Text size" sub="Everything scales together." last>
-        <SegmentedControl
-          value={data.textSize}
-          onChange={(value) => {
-            const textSize = value as TextSize
-            applyTextSize(textSize)
-            change('web.textSize', textSize, (current) => ({ ...current, textSize }))
-          }}
-          data={[
-            { value: 'default', label: 'Default' },
-            { value: 'large', label: 'Larger' },
-          ]}
-        />
-      </Row>
-    </Block>
-  )
-}
-
 /** Features still taking shape. Each row is one switch, in plain words, with what it costs to try. */
 function ExperimentalPane({ data, change }: { data: SettingsData; change: ReturnType<typeof useSettings>['change'] }) {
   const on = data.experimental.contextPreflight
   return (
-    <Block>
-      <Row
-        label="Jev preflight for notebook context"
-        sub="Before a chat reads your notebook, Jev checks whether the message needs it. When Jev is confident it does not, the reply skips the reading. Needs your TypeSafe API key, under Connections. Each turn’s context story shows what Jev judged."
-      >
-        <SegmentedControl
-          value={on ? 'on' : 'off'}
-          onChange={(value) => {
-            const contextPreflight = value === 'on'
-            change('experimental.contextPreflight', String(contextPreflight), (current) => ({
-              ...current,
-              experimental: { ...current.experimental, contextPreflight },
-            }))
-          }}
-          data={[
-            { value: 'off', label: 'Off' },
-            { value: 'on', label: 'On' },
-          ]}
-        />
-      </Row>
-      <Row
-        label="Jev drives the browser"
-        sub="Off by default: when Sky does a task in the browser, GPT 6.1 Sol (Ultrafast) reads the page and makes each move, or your reasoning model if you have no OpenAI key. On, Jev picks each move from a table of what is on the page, and your reasoning model reads the page when Jev is stuck, types into fields, checks the files, and writes the report. Needs your TypeSafe API key, under Connections."
-      >
-        <SegmentedControl
-          aria-label="Jev drives the browser"
-          value={data.experimental.jevBrowser === true ? 'on' : 'off'}
-          onChange={(value) => {
-            const jevBrowser = value === 'on'
-            change('experimental.jevBrowser', String(jevBrowser), (current) => ({
-              ...current,
-              experimental: { ...current.experimental, jevBrowser },
-            }))
-          }}
-          data={[
-            { value: 'off', label: 'Off' },
-            { value: 'on', label: 'On' },
-          ]}
-        />
-      </Row>
-      <Row label="Outbox" sub="Show Outbox in the sidebar to review replies Sky drafts for your messages." last>
-        <SegmentedControl
-          aria-label="Outbox"
-          value={data.experimental.outbox === true ? 'on' : 'off'}
-          onChange={(value) => {
-            const outbox = value === 'on'
-            change('experimental.outbox', String(outbox), (current) => ({
-              ...current,
-              experimental: { ...current.experimental, outbox },
-            }))
-          }}
-          data={[
-            { value: 'off', label: 'Off' },
-            { value: 'on', label: 'On' },
-          ]}
-        />
-      </Row>
-    </Block>
+    <>
+      <div className="sky-set-banner" role="note">
+        <ModelIcon name="info" />
+        <span>
+          These features are still evolving and may change or move as they settle. Each one stays off until you turn it
+          on.
+        </span>
+      </div>
+      <Block head="Opt-in Features">
+        <Row
+          label={
+            <>
+              Jev preflight for notebook context
+              <span className="sky-set-chip">TypeSafe</span>
+            </>
+          }
+          sub="Before a chat reads your notebook, Jev checks whether the message needs it. When Jev is confident it does not, the reply skips the reading. Needs your TypeSafe API key, under Connections. Each turn’s context story shows what Jev judged."
+        >
+          <OnOff
+            label="Jev preflight for notebook context"
+            value={on}
+            onChange={(contextPreflight) => {
+              change('experimental.contextPreflight', String(contextPreflight), (current) => ({
+                ...current,
+                experimental: { ...current.experimental, contextPreflight },
+              }))
+            }}
+          />
+        </Row>
+        <Row
+          label={
+            <>
+              Jev drives the browser
+              <span className="sky-set-chip">TypeSafe</span>
+            </>
+          }
+          sub="Off by default: when Sky does a task in the browser, GPT 6.1 Sol (Ultrafast) reads the page and makes each move, or your reasoning model if you have no OpenAI key. On, Jev picks each move from a table of what is on the page, and your reasoning model reads the page when Jev is stuck, types into fields, checks the files, and writes the report. Needs your TypeSafe API key, under Connections."
+        >
+          <OnOff
+            label="Jev drives the browser"
+            value={data.experimental.jevBrowser === true}
+            onChange={(jevBrowser) => {
+              change('experimental.jevBrowser', String(jevBrowser), (current) => ({
+                ...current,
+                experimental: { ...current.experimental, jevBrowser },
+              }))
+            }}
+          />
+        </Row>
+        <Row
+          label={
+            <>
+              Outbox
+              <span className="sky-set-chip">Sidebar</span>
+            </>
+          }
+          sub="Show Outbox in the sidebar to review replies Sky drafts for your messages."
+          last
+        >
+          <OnOff
+            label="Outbox"
+            value={data.experimental.outbox === true}
+            onChange={(outbox) => {
+              change('experimental.outbox', String(outbox), (current) => ({
+                ...current,
+                experimental: { ...current.experimental, outbox },
+              }))
+            }}
+          />
+        </Row>
+      </Block>
+    </>
   )
 }
 
@@ -401,15 +388,20 @@ function FilesFoldersPane({ data, change }: { data: SettingsData; change: Return
   const { notebook } = data
   return (
     <>
-      <Block head="Where things live">
-        <Row label="Your notebook" sub="Every note, as plain files.">
-          {mono(notebook.dir)}
+      <Block head="Where Things Live">
+        <Row icon={<ConnectionIcon kind="folder" />} label="Your notebook" sub="Every note, as plain files.">
+          {codePill(notebook.dir)}
           <Button size="sm" onClick={() => reveal('dir')}>
             Show in Finder
           </Button>
         </Row>
-        <Row label="Attachments and data" sub="Images, recordings, Sky’s working files." last>
-          {mono(notebook.userDataDir)}
+        <Row
+          icon={<ConnectionIcon kind="folder" />}
+          label="Attachments and data"
+          sub="Images, recordings, Sky’s working files."
+          last
+        >
+          {codePill(notebook.userDataDir)}
           <Button size="sm" onClick={() => reveal('userDataDir')}>
             Show in Finder
           </Button>
@@ -454,79 +446,23 @@ function FilesFoldersPane({ data, change }: { data: SettingsData; change: Return
           label="Move imported originals to Trash"
           sub="After Sky imports a local file from Desktop or Downloads, move the original to the OS Trash once saved. Completed imports still offer Put back."
         >
-          <SegmentedControl
-            aria-label="Move imported originals to Trash"
-            value={notebook.trashImportedOriginals === false ? 'off' : 'on'}
-            onChange={(value) => {
-              const trashImportedOriginals = value === 'on'
+          <OnOff
+            label="Move imported originals to Trash"
+            value={notebook.trashImportedOriginals !== false}
+            onChange={(trashImportedOriginals) => {
               change('trashImportedOriginals', String(trashImportedOriginals), (current) => ({
                 ...current,
                 notebook: { ...current.notebook, trashImportedOriginals },
               }))
             }}
-            data={[
-              { value: 'off', label: 'Off' },
-              { value: 'on', label: 'On' },
-            ]}
           />
         </Row>
         <Row label="Save exports to" sub="PDFs, images, transcripts.">
-          {mono(notebook.outputDir)}
+          {codePill(notebook.outputDir)}
         </Row>
         <Row label="Look for dropped files in" sub="When a command asks for a file and you don’t name one." last>
-          {mono(notebook.inputDir)}
+          {codePill(notebook.inputDir)}
         </Row>
-      </Block>
-    </>
-  )
-}
-
-function AdvancedPane({ data }: { data: SettingsData }) {
-  const view = data.advanced
-  return (
-    <>
-      <p className="sky-set-lead">
-        For people who set Sky up by hand. These live in <code>{view.path}</code> — read them here, change them in the
-        file. A value marked <em>default</em> is not in the file.
-      </p>
-      <Block head={view.exists ? `config.jsonc · version ${view.version}` : 'config.jsonc — not written yet'}>
-        {view.sections.map((section) => (
-          <Fragment key={section.id}>
-            <div className="sky-set-adv-label">{section.title}</div>
-            {section.rows.map((row) => (
-              <Fragment key={row.key}>
-                <div className="sky-set-adv-row" data-source={row.source}>
-                  <span className="sky-set-adv-key">{row.key}</span>
-                  <span className="sky-set-adv-value">
-                    {row.value === null ? (
-                      <span className="sky-set-unset">not set</span>
-                    ) : Array.isArray(row.value) ? (
-                      row.value.length === 0 ? (
-                        <span className="sky-set-unset">none</span>
-                      ) : (
-                        <ul>
-                          {row.value.map((item, i) => (
-                            <li key={i}>{item}</li>
-                          ))}
-                        </ul>
-                      )
-                    ) : (
-                      String(row.value)
-                    )}
-                  </span>
-                  <span className="sky-set-adv-source">
-                    {row.source === 'env' ? `env · ${row.via}` : row.source === 'default' ? 'default' : ''}
-                  </span>
-                </div>
-              </Fragment>
-            ))}
-          </Fragment>
-        ))}
-        <div className="sky-set-foot">
-          <Button size="sm" onClick={() => reveal('config')}>
-            Open config file
-          </Button>
-        </div>
       </Block>
     </>
   )
@@ -587,15 +523,7 @@ export function SettingsMain({
         <Button size="sm" onClick={parent.onClick} style={{ marginLeft: -10 }}>
           ‹ {parent.label}
         </Button>
-        <span className="sky-set-breadcrumb">
-          Settings
-          {page.group && (
-            <>
-              <span aria-hidden="true"> / </span>
-              {page.group}
-            </>
-          )}
-        </span>
+        {page.group && <span className="sky-set-breadcrumb">{page.group}</span>}
       </header>
 
       <div className="sky-scroll">
@@ -673,7 +601,7 @@ export function SettingsMain({
                 navigate={navigate}
               />
             ) : (
-              <AdvancedPane data={data} />
+              <AdvancedPane data={data} onReveal={() => reveal('config')} />
             ))
           )}
         </div>

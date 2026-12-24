@@ -3,7 +3,6 @@
  * monospace value, and how a refusal from the service is read.
  */
 
-import { SegmentedControl } from '@mantine/core'
 import type { ReactNode } from 'react'
 
 export const UNREACHABLE = "Couldn't reach sky — is the service running?"
@@ -16,9 +15,19 @@ export async function refusalOf(r: Response | null): Promise<string | null> {
   return body.message ?? `The service answered ${r.status}.`
 }
 
-export function Block({ head, note, children }: { head?: ReactNode; note?: string; children: ReactNode }) {
+export function Block({
+  head,
+  note,
+  className,
+  children,
+}: {
+  head?: ReactNode
+  note?: string
+  className?: string
+  children: ReactNode
+}) {
   return (
-    <div className="sky-block">
+    <div className={className ? `sky-block ${className}` : 'sky-block'}>
       {head && <div className="sky-block-head">{head}</div>}
       <div className="sky-block-pad">
         {note && <p className="sky-set-note">{note}</p>}
@@ -31,26 +40,33 @@ export function Block({ head, note, children }: { head?: ReactNode; note?: strin
 export function Row({
   label,
   sub,
+  icon,
   children,
   last,
+  stacked,
 }: {
   label: ReactNode
   sub?: ReactNode
+  icon?: ReactNode
   children?: ReactNode
   last?: boolean
+  stacked?: boolean
 }) {
   return (
-    <div className="sky-set-row" data-last={last}>
+    <div className="sky-set-row" data-last={last} data-stacked={stacked || undefined}>
+      {icon}
       <div className="sky-set-txt">
-        <div>{label}</div>
+        <div className="sky-set-label">{label}</div>
         {sub && <div className="sky-set-sub">{sub}</div>}
       </div>
-      <div className="sky-set-ctl">{children}</div>
+      {children !== undefined && <div className="sky-set-ctl">{children}</div>}
     </div>
   )
 }
 
 export const mono = (text: string) => <span className="sky-set-mono">{text}</span>
+
+export const codePill = (text: string) => <code className="sky-set-path">{text}</code>
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -66,7 +82,7 @@ export function sinceLabel(at: string | number, now = Date.now()): string {
   return days === 1 ? 'Yesterday' : `${days} days ago`
 }
 
-/** The two-way switch a connection page gives a rule. */
+/** The two-way switch for boolean preferences across Settings. */
 export function OnOff({
   value,
   label,
@@ -79,15 +95,14 @@ export function OnOff({
   onChange: (on: boolean) => void
 }) {
   return (
-    <SegmentedControl
+    <button
+      type="button"
+      role="switch"
+      className="sky-set-switch"
       aria-label={label}
+      aria-checked={value}
       disabled={disabled}
-      value={value ? 'on' : 'off'}
-      onChange={(next) => onChange(next === 'on')}
-      data={[
-        { value: 'off', label: 'Off' },
-        { value: 'on', label: 'On' },
-      ]}
+      onClick={() => onChange(!value)}
     />
   )
 }
