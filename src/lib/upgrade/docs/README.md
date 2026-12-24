@@ -152,6 +152,13 @@ The journal, verified copies, credentials and checkout stay off the notebook mou
 Local edits, a mismatched Git tree or replaced dependencies require manual resolution.
 The Git tree and branch ref can switch separately, so recovery compares each against both authorized states.
 
+An image can carry Git's cached file metadata from its builder.
+Refresh the index before checking unstaged changes with `diff-files`, including during recovery.
+The checkout and snapshot can also share a device while OverlayFS refuses to rename an image directory with `EXDEV`.
+For that case the snapshot records both the live dependency directory and a reserved backup directory before publishing.
+Move entries between them and remove each source directory only when empty.
+After an interruption, recovery can move the saved entries back into the original tree and refuse conflicting paths.
+
 Before publishing, Sky bundles a recovery program outside the checkout and starts a separate watcher.
 After a reboot the launcher can run the same program before importing application dependencies.
 Recovery must be able to take its locks even when `config.jsonc` is invalid.

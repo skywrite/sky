@@ -52,6 +52,8 @@ software() {
 workspace() {
   check_workspace
   cd "$app"
+  # The packed Git index still describes the builder's filesystem.
+  as_sky git update-index -q --refresh
   if [ ! -f "$HOME/.sky/config.jsonc" ]; then
     as_sky "$app/bin/sky" init --headless --timezone "$TZ" --port 9999
   fi

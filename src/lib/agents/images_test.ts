@@ -111,7 +111,7 @@ esac
         JSON.parse(stdout),
         calls.map((args) => args.includes('--image ubuntu:24.04')),
         calls[2]?.includes('--from ') && calls[2].includes('sky.smolmachine'),
-        calls[2]?.includes(`-bun-${pin}/sky.smolmachine`),
+        calls[2]?.includes(`ubuntu-24.04-v2-${process.arch}-${process.getuid?.() ?? 0}-bun-${pin}/sky.smolmachine`),
         calls.every((args) => args.includes('--block-private') && args.includes('--no-workspace')),
         calls.some((args) => /--volume|--port|--ssh-agent|atlas|studio/.test(args)),
       ],

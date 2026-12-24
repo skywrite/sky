@@ -26,14 +26,15 @@ async function prepared(target: string) {
   }
 }
 
-// Older packs can predate the in-guest Bun updater. Keep the browser archive paired
-// with its base and never start a new agent on a pack made for a previous pin.
+// A v1 pack can contain an updater that cannot move the image's dependency
+// directories on OverlayFS, so it may never install the fix on its own.
+// Keep the browser archive paired with the same base and Bun pin.
 async function prepare(local: string, part: Part, wait: boolean) {
   const parent = path.join(local, 'agent-images')
   const pin = (await readFile(new URL('../../../.bun-version', import.meta.url), 'utf8')).trim()
   if (!/^\d+\.\d+\.\d+$/.test(pin))
     throw new Error('Check the Bun version in the Sky checkout before preparing an agent.')
-  const dir = path.join(parent, `ubuntu-24.04-v1-${process.arch}-${uid}-bun-${pin}`)
+  const dir = path.join(parent, `ubuntu-24.04-v2-${process.arch}-${uid}-bun-${pin}`)
   for (const folder of [parent, dir]) {
     await mkdir(folder, { recursive: true, mode: 0o700 })
     await checkFolder(folder)

@@ -125,8 +125,6 @@ export async function fixture(
     const gitConfig = path.join(install.code, '.git', 'config')
     const config = await readFile(gitConfig, 'utf8')
     await writeFile(gitConfig, config.replaceAll(template.origin, origin))
-    // Refresh copied stat cache so `git diff-files --quiet` sees a clean checkout.
-    execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
     await run({ install, origin, base: template.base })
   } finally {
     await rm(root, { recursive: true, force: true })

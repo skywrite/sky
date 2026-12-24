@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { rmSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
@@ -427,7 +427,6 @@ function getSetupTemplate(): Promise<SetupTemplate> {
       ])
       const gitConfig = path.join(install.code, '.git', 'config')
       await writeFile(gitConfig, (await readFile(gitConfig, 'utf8')).replaceAll(baseFixture.origin, origin))
-      execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
       const target = await advance(origin, source('habits'), 'Update', baseFixture.base)
       await note(install.notebook, oldName, body)
       await note(install.notebook, 'other.md', 'More')
@@ -469,7 +468,6 @@ async function setup({ origin, install }: Fixture) {
   ])
   const gitConfig = path.join(install.code, '.git', 'config')
   await writeFile(gitConfig, (await readFile(gitConfig, 'utf8')).replaceAll(template.origin, origin))
-  execFileSync('git', ['-C', install.code, 'update-index', '-q', '--refresh'])
   return { tools: makeTools(), plan: structuredClone(template.plan), target: template.target }
 }
 
