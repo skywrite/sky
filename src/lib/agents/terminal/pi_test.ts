@@ -9,6 +9,7 @@ import * as models from '#shared/ai/models.ts'
 import * as shared from '#shared/ai/sharedInference.ts'
 import * as config from '#shared/config/loader.ts'
 import { assert, test } from '#test'
+import { piCall as call } from '#test/pi.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { forward } from '../inference/policy.ts'
 import { openJob } from './jobs.ts'
@@ -59,32 +60,6 @@ test('Terminal completion needs a structured, verified and observed result', () 
     expected: ['partial', 'partial', 'partial', 'partial', 'blocked'],
   })
 })
-
-function call(id: string, name: string, input: unknown) {
-  const usage = { input_tokens: 18, output_tokens: 7 }
-  const events = [
-    { type: 'message_start', message: { type: 'message', id: 'msg_1', role: 'assistant', content: [], model, usage } },
-    {
-      type: 'content_block_start',
-      index: 0,
-      content_block: { type: 'tool_use', name, id, input: {} },
-    },
-    {
-      type: 'content_block_delta',
-      index: 0,
-      delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
-    },
-    { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage },
-    { type: 'message_stop' },
-  ]
-  return new Response(
-    events.map((item) => 'event: ' + item.type + '\ndata: ' + JSON.stringify(item) + '\n\n').join(''),
-    {
-      headers: { 'content-type': 'text/event-stream' },
-    },
-  )
-}
 
 const reply = (useTool: boolean) =>
   useTool ? call('toolu_1', 'bash', { command: 'cat sample.txt' }) : call('toolu_2', 'finish_mission', result)

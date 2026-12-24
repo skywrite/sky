@@ -15,7 +15,7 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
 import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
-import { getProfile, taskProfile } from '#shared/ai/models.ts'
+import { getProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
 import { installDescription } from '../software/client.ts'
@@ -54,8 +54,7 @@ type Connection = {
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
-export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
-  const { provider, model } = getProfile(taskProfile('agent-coding'))
+function codingConnection({ provider, model }: ModelProfile): Connection {
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini' && provider !== 'openrouter')
     throw new Error(
       'Choose an Anthropic, OpenAI, Gemini or OpenRouter preset in the agent’s AI → Models → By Task → Agent coding.',
@@ -69,8 +68,13 @@ export const runPi: TerminalHarness = async (mission, signal, progress, job) => 
         PROVIDER_KEYS[provider].secret,
         'Connect the agent’s coding model or enable shared model access.',
       )
+  return { provider, model, network }
+}
+
+export const runPi: TerminalHarness = async (mission, signal, progress, job) => {
+  const connection = codingConnection(getProfile(taskProfile('agent-coding')))
   const folder = job && (await openJob(job))
-  return piSession({ provider, model, network }, homedir(), mission, signal, progress, undefined, folder)
+  return piSession(connection, homedir(), mission, signal, progress, undefined, folder)
 }
 
 // Only the selected provider's inference endpoint can receive a signed request. The SDK
@@ -131,8 +135,105 @@ export async function piSession(
   folder?: string,
 ): Promise<TerminalResult> {
   signal.throwIfAborted()
+  const install: ToolDefinition = {
+    name: 'install_packages',
+    label: 'Install Ubuntu packages',
+    description: installDescription,
+    parameters: z.toJSONSchema(installRequest, { target: 'draft-7' }) as ToolDefinition['parameters'],
+    executionMode: 'sequential',
+    async execute(_id, input) {
+      const result = await installPackages(input, signal)
+      if (!result.success) throw new Error(result.message)
+      return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
+    },
+  }
+  const reply = await runSession(connection, signal, {
+    kind: 'terminal',
+    cwd,
+    folder,
+    progress,
+    onUsage,
+    brief: JSON.stringify(mission),
+    tools: terminalGuest() ? [install] : [],
+    finish: { name: 'finish_mission', description: reporting, schema: terminalResult },
+  })
+  return 'report' in reply ? incomplete(reply.report) : observedOutcome(reply.result, reply.observed, reply.lastFailed)
+}
+
+/** The updater owns its lock and supplies immutable evidence. This session has no terminal,
+ * working checkout, persistent job, package broker or access to either notebook. */
+export async function inspectWithPi<T>(
+  profile: ModelProfile,
+  system: string,
+  evidence: string,
+  readSource: (path: string) => Promise<string>,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+) {
+  if (!terminalGuest()) throw new Error('Pi source inspection requires a managed Sky agent VM.')
+  const request = z.object({ path: z.string().max(500) })
+  let opened = false
+  let reads = 0
+  const read: ToolDefinition = {
+    name: 'read_source',
+    label: 'Inspect committed source',
+    description:
+      'First use path "" for the assigned evidence. Then use exact repository paths for original and candidate source.',
+    parameters: z.toJSONSchema(request, { target: 'draft-7' }) as ToolDefinition['parameters'],
+    executionMode: 'sequential',
+    async execute(_id, input) {
+      signal.throwIfAborted()
+      const { path } = request.parse(input)
+      if (!opened && path) throw new Error('Read the assigned evidence first with path "".')
+      if (opened && !path) throw new Error('The assigned evidence is already in this session.')
+      if (++reads > 9) throw new Error('List the remaining files in readers for Sky to check.')
+      const text = path ? await readSource(path) : evidence
+      opened = true
+      return { content: [{ type: 'text', text }], details: {} }
+    },
+  }
+  const reply = await runSession(codingConnection(profile), signal, {
+    kind: 'inspection',
+    system,
+    brief:
+      'Inspect the assigned source with read_source using path "". Follow relevant imports as needed. Call finish_inspection alone to return your finding to Sky.',
+    tools: [read],
+    finish: {
+      name: 'finish_inspection',
+      description: 'Report this source finding and the exact readers Sky should verify.',
+      schema,
+    },
+  })
+  if ('report' in reply || !opened || !reply.observed || reply.lastFailed) return null
+  return reply.result
+}
+
+type SessionTask<T> = {
+  brief: string
+  tools: ToolDefinition[]
+  finish: { name: string; description: string; schema: z.ZodType<T> }
+} & (
+  | {
+      kind: 'terminal'
+      cwd: string
+      folder?: string
+      progress?: (text: string) => void
+      onUsage?: (stats: { tokens: { total: number }; cost: number }) => void
+    }
+  | { kind: 'inspection'; system: string }
+)
+
+async function runSession<T>(
+  connection: Connection,
+  signal: AbortSignal,
+  task: SessionTask<T>,
+): Promise<{ result: T; observed: boolean; lastFailed: boolean } | { report: string }> {
+  signal.throwIfAborted()
   const agentDir = await mkdtemp(join(tmpdir(), 'sky-terminal-'))
   try {
+    const terminal = task.kind === 'terminal' ? task : undefined
+    const cwd = terminal?.cwd ?? agentDir
+    const folder = terminal?.folder
     const { provider, model: id } = connection
     const runtime = await ModelRuntime.create({
       authPath: join(agentDir, 'auth.json'),
@@ -155,10 +256,24 @@ export async function piSession(
         provider === 'anthropic'
           ? { ...selected, compat: { ...selected.compat, supportsMessageThreads: false } }
           : selected
+      // Pi normally adds its local working directory to the prompt. Source review
+      // has no working tree and needs only the pinned evidence and instructions.
+      if (!terminal) {
+        const messages = context.messages.map((message) => {
+          if (message.role !== 'system' || !message.sections?.cwd) return message
+          const sections = { ...message.sections }
+          delete sections.cwd
+          return { ...message, sections }
+        })
+        context = { ...context, messages }
+      }
       return stream(inline, context, { ...options, fetch: transport, transport: 'sse' })
     }
     // Pi waits 2, 4, 8, 16 and 32 seconds. That outlasts a restart of the owner's Sky or a Mac waking up.
-    const settingsManager = SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 5 } })
+    const settingsManager = SettingsManager.inMemory({
+      retry: { enabled: true, maxRetries: 5 },
+      ...(terminal ? {} : { compaction: { enabled: false } }),
+    })
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir,
@@ -168,38 +283,31 @@ export async function piSession(
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      appendSystemPrompt: [await withAgentAutonomy(instructions)],
+      ...(task.kind === 'inspection'
+        ? { systemPrompt: task.system }
+        : { appendSystemPrompt: [await withAgentAutonomy(instructions)] }),
     })
     await resourceLoader.reload()
-    let finished: { id: string; result: TerminalResult } | undefined
+    let finished: { id: string; result: T } | undefined
     const end: ToolDefinition = {
-      name: 'finish_mission',
+      name: task.finish.name,
       label: 'Report to Sky',
-      promptSnippet: 'Finish the mission with observed evidence and outstanding issues.',
-      description: reporting,
+      promptSnippet: terminal
+        ? 'Finish the mission with observed evidence and outstanding issues.'
+        : task.finish.description,
+      description: task.finish.description,
       // Pi consumes JSON Schema. Keep the exact same bounds on the Sky side of the adapter.
-      parameters: z.toJSONSchema(terminalResult, { target: 'draft-7' }) as ToolDefinition['parameters'],
+      parameters: z.toJSONSchema(task.finish.schema, { target: 'draft-7' }) as ToolDefinition['parameters'],
       executionMode: 'sequential',
       async execute(id, input) {
-        const result = terminalResult.parse(input)
+        const result = task.finish.schema.parse(input)
         if (JSON.stringify(result).length > 24000) throw new Error('Shorten the report to 24000 characters.')
         finished = { id, result }
         return { content: [{ type: 'text', text: 'Report received.' }], details: {}, terminate: true }
       },
     }
-    const install: ToolDefinition = {
-      name: 'install_packages',
-      label: 'Install Ubuntu packages',
-      description: installDescription,
-      parameters: z.toJSONSchema(installRequest, { target: 'draft-7' }) as ToolDefinition['parameters'],
-      executionMode: 'sequential',
-      async execute(_id, input) {
-        const result = await installPackages(input, signal)
-        if (!result.success) throw new Error(result.message)
-        return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
-      },
-    }
-    const customTools = terminalGuest() ? [end, install] : [end]
+    const customTools = [end, ...task.tools]
+    const builtins = terminal ? ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'] : []
     const continuing = !!folder && (await readdir(folder)).length > 0
     const { session } = await createAgentSession({
       cwd,
@@ -209,7 +317,8 @@ export async function piSession(
       settingsManager,
       resourceLoader,
       sessionManager: folder ? reopen(cwd, folder) : SessionManager.inMemory(cwd),
-      tools: ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls', ...customTools.map((t) => t.name)],
+      tools: [...builtins, ...customTools.map((t) => t.name)],
+      excludeTools: terminal ? undefined : ['mcp__*'],
       customTools,
     })
     const abort = () => {
@@ -236,9 +345,9 @@ export async function piSession(
           observed ||= !lastFailed
         }
         if (event.type === 'tool_execution_start' && event.toolName !== end.name)
-          progress?.('Pi · ' + ++count + ' · ' + event.toolName)
+          terminal?.progress?.('Pi · ' + ++count + ' · ' + event.toolName)
       })
-      const brief = JSON.stringify(mission)
+      const { brief } = task
       await session.prompt(continuing ? interrupted + '\n\n' + brief : brief, { expandPromptTemplates: false })
       signal.throwIfAborted()
       const last = session.messages.at(-1)
@@ -252,7 +361,7 @@ export async function piSession(
         request.stopReason === 'toolUse' &&
         request.content.filter((part) => part.type === 'toolCall').length === 1
       ) {
-        return observedOutcome(finished.result, observed, lastFailed)
+        return { result: finished.result, observed, lastFailed }
       }
       if (last?.role !== 'assistant' || last.stopReason !== 'stop') {
         if (last?.role === 'assistant' && last.stopReason === 'length')
@@ -264,10 +373,10 @@ export async function piSession(
       }
       const report = session.getLastAssistantText()?.trim()
       if (!report) throw new Error('Pi returned no report. Check what changed before retrying.')
-      return incomplete(report)
+      return { report }
     } finally {
       signal.removeEventListener('abort', abort)
-      onUsage?.(session.getSessionStats())
+      terminal?.onUsage?.(session.getSessionStats())
       session.dispose()
     }
   } finally {
