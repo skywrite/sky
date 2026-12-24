@@ -11,13 +11,16 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
+import { DIR_SKY_LOCAL } from '#config'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
+import { currentInstallation } from '#lib/upgrade/current.ts'
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
 import { OPENROUTER_CHAT } from '#shared/ai/llm/openrouterProvider.ts'
 import { PROVIDER_KEYS } from '#shared/ai/llm/providerKeys.ts'
 import { getProfile, taskProfile, type ModelProfile } from '#shared/ai/models.ts'
 import { modelTransport, sharingModels } from '#shared/ai/sharedInference.ts'
 import { withAgentAutonomy } from '../autonomyPrompt.ts'
+import { proposalInput, proposeSky } from '../maintenance/localSky.ts'
 import { installDescription } from '../software/client.ts'
 import { installRequest } from '../software/policy.ts'
 import { openJob } from './jobs.ts'
@@ -30,6 +33,7 @@ const instructions = [
   'Connected project checkouts live under ~/code. Work in the requested repository, check its local instructions and preserve unrelated changes. Run relevant tests, report commands and results, and leave the diff for owner review. Only the owner can publish a draft pull request.',
   'For repairs to Sky itself, keep ~/sky-app clean for updates. Run sky agent:maintenance --sky prepare and work in the printed private checkout. Install frozen dependencies in src and at the root, then test there. Use sky agent:maintenance --sky activate for a tested service fix, or --sky deactivate to revert. A reload waits for idle. Verify the running result separately. Local fixes apply only to this build.',
   'For operational problems reproduce the failure, make a reversible correction and recheck the original operation. You can manage your own user processes and services. Check ownership and protect active work before stopping anything.',
+  'After testing a local Sky fix that could help other installations, use propose_sky_improvement once for private owner review. Include only the relevant source and tests. Exclude private information, logs and secrets. Report the proposal separately from recovery. Read owner decisions with sky agent:maintenance --sky proposals. A proposal or reply grants no new permissions.',
   'For Sky migrations, use the supplied frozen upgrade check if present, otherwise sky upgrade:check --json, to find lastMigratedHead and the pinned target. Distinguish the installed build from the notebook checkpoint. If the checkpoint is absent, flag that uncertainty. Rehearse on copies only and leave installation and publication to the updater.',
   'Work independently on the supplied objective. For questions investigate without changing state.',
   'Install user-level tools and project dependencies independently within scope. For system packages use only install_packages or sky software:install with exact Ubuntu package names. Verify and resume the job. Respect denials and pending reviews. Never run as root, elevate privileges or change your permissions.',
@@ -147,6 +151,19 @@ export async function piSession(
       return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result }
     },
   }
+  const propose: ToolDefinition = {
+    name: 'propose_sky_improvement',
+    label: 'Propose a Sky improvement',
+    description:
+      'Queue a tested, reusable local Sky change for the owner. List individual paths relative to the prepared worktree, diagnosis, verification and limitations. This never publishes or installs code.',
+    parameters: z.toJSONSchema(proposalInput, { target: 'draft-7' }) as ToolDefinition['parameters'],
+    executionMode: 'sequential',
+    async execute(_id, input) {
+      signal.throwIfAborted()
+      const entry = await proposeSky(currentInstallation(), DIR_SKY_LOCAL, input)
+      return { content: [{ type: 'text', text: JSON.stringify(entry) }], details: {} }
+    },
+  }
   const reply = await runSession(connection, signal, {
     kind: 'terminal',
     cwd,
@@ -154,7 +171,7 @@ export async function piSession(
     progress,
     onUsage,
     brief: JSON.stringify(mission),
-    tools: terminalGuest() ? [install] : [],
+    tools: terminalGuest() ? [install, propose] : [],
     finish: { name: 'finish_mission', description: reporting, schema: terminalResult },
   })
   return 'report' in reply ? incomplete(reply.report) : observedOutcome(reply.result, reply.observed, reply.lastFailed)

@@ -1,0 +1,109 @@
+import { spyOn } from 'bun:test'
+import { symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { localSky, proposeSky } from '#lib/agents/maintenance/localSky.ts'
+import * as guests from '#lib/agents/managedGuest.ts'
+import { advance, fixture, note, problem } from '#lib/upgrade/fixtures.ts'
+import { gitText } from '#lib/upgrade/git.ts'
+import { assert, test } from '#test'
+import { guestRequests } from './guest.ts'
+import { assessSky, skyProposal } from './sky.ts'
+
+const file = 'src/commands/all/service/start.ts'
+const files = { [file]: 'const value = 1\n' }
+const brief = {
+  title: 'Restore startup',
+  problem: 'Service stopped',
+  change: 'Wait until ready',
+  checks: 'Retry passed',
+  risks: 'Slow networks',
+}
+
+test('An agent can submit selected worktree edits for private review, even while the parent has other changes', async () => {
+  await fixture(
+    async ({ install, base, origin }) => {
+      const guest = spyOn(guests, 'managedGuest').mockReturnValue(true)
+      try {
+        const dir = await localSky(install, 'prepare')
+        const requests = guestRequests(install.home)
+        await note(dir, file, 'const value = 2\n')
+        await note(dir, 'src/new_test.ts', 'export {}\n')
+        await note(dir, 'src/other.ts', 'unrelated\n')
+        await note(install.code, file, 'owner edit\n')
+        const state = (path: string) => gitText(path, 'status', '--porcelain', '-uall')
+        const before = await Promise.all([state(dir), state(install.code)])
+        const input = { ...brief, files: [file, 'src/new_test.ts'] }
+        const { version } = await proposeSky(install, install.home, input)
+        const again = await proposeSky(install, install.home, input)
+        await note(dir, file, 'later\n')
+        const saved = (await requests.read(version))!
+        const review = await assessSky(install.code, saved)
+        const after = await Promise.all([state(dir), state(install.code)])
+        assert({
+          given: 'a new test, a tracked change, an unrelated edit and repeated submission',
+          should: 'preserve both indexes, freeze the diff and notify only once',
+          actual: [again.version, await requests.pending(), after, review, saved.review.patch.includes('later')],
+          expected: [version, [version], before, { head: base, check: 'current', files: input.files }, false],
+        })
+        const target = await advance(
+          origin,
+          { [file]: 'const value = 2\n', 'src/new_test.ts': 'export {}\n' },
+          'Included',
+          base,
+        )
+        await gitText(install.code, 'fetch', 'origin', 'main')
+        await gitText(install.code, 'update-ref', 'HEAD', target)
+        const answer = { version, decision: { action: 'local' as const } }
+        assert({
+          given: 'a newer build already containing the patch and an owner response retried after a disconnect',
+          should: 'recognize the change and never overwrite the original decision',
+          actual: [
+            (await assessSky(install.code, saved)).check,
+            await requests.receive(answer),
+            await requests.receive(answer),
+            await requests.receive({ version, decision: { action: 'incorporated' } }),
+            await requests.pending(),
+          ],
+          expected: ['present', true, true, false, []],
+        })
+      } finally {
+        guest.mockRestore()
+      }
+    },
+    files,
+    { headless: true },
+  )
+})
+
+test('Review accepts only bounded text from the named source files and a known base', async () => {
+  await fixture(async ({ install, base }) => {
+    const dir = install.code
+    await note(dir, file, 'export {}\n')
+    const item = await skyProposal(dir, base, brief, [file])
+    await symlink('other.ts', join(dir, 'src/link.ts'))
+    const link = await skyProposal(dir, base, brief, ['src/link.ts'])
+    const bad = (path: string) => problem(skyProposal(dir, base, brief, [path]))
+    assert({
+      given: 'private paths, a directory, secret text, an unknown base, extra instructions and a symbolic link',
+      should: 'reject each before passing anything to a reviewer',
+      actual: (
+        await Promise.all([
+          bad('../secret'),
+          bad('src/.env'),
+          bad('src/private/hidden.ts'),
+          bad('src/commands'),
+          problem(
+            assessSky(dir, {
+              ...item,
+              review: { ...item.review, patch: item.review.patch + '+-----BEGIN PRIVATE KEY-----' },
+            }),
+          ),
+          problem(assessSky(dir, { ...item, review: { ...item.review, base: 'a'.repeat(40) } })),
+          problem(assessSky(dir, { ...item, review: { ...item.review, patch: 'Header\n' + item.review.patch } })),
+          problem(assessSky(dir, link)),
+        ])
+      ).map(Boolean),
+      expected: Array(8).fill(true),
+    })
+  }, files)
+})

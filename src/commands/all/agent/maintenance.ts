@@ -8,10 +8,11 @@ import {
 } from '#commands/mod.ts'
 import { currentDuty, grant, readDuty, replyToDuty, setDuty } from '#lib/agents/maintenance/duty.ts'
 import { operationalIssues } from '#lib/agents/maintenance/health.ts'
-import { localSky } from '#lib/agents/maintenance/localSky.ts'
+import { localSky, proposeSky } from '#lib/agents/maintenance/localSky.ts'
 import { readRecovery, recoveryMessage } from '#lib/agents/maintenance/recovery.ts'
 import { dutyEvidence } from '#lib/agents/maintenance/review.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
+import { guestRequests } from '#lib/involvement/guest.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
 const params = {
@@ -24,11 +25,14 @@ const params = {
   ),
   disable: Flag.bool('Revoke the guest’s failed update maintenance permission.', { default: false }),
   sky: Flag.string(
-    'Manage a private copy of the current Sky service. Choose prepare, activate, deactivate or status.',
+    'Manage a private copy of Sky. Choose prepare, activate, deactivate, status, propose or proposals.',
     {
       optional: true,
     },
   ),
+  proposal: Flag.string('For --sky propose, JSON with title, problem, change, checks, risks and files.', {
+    optional: true,
+  }),
   target: Flag.string('Full commit of the failed update awaiting your answer.', { optional: true }),
   reply: Flag.string('Answer the agent’s question and allow a fresh investigation of this update.', { optional: true }),
 }
@@ -40,6 +44,8 @@ export default class AgentMaintenance extends Command {
   }
   async run({ context, args }: CommandArgs<InferParams<typeof params>>): Promise<CommandResult> {
     if (!terminalGuest()) return CommandResult.fail('Maintenance is available only inside a managed Sky agent VM.')
+    if ((args.sky === 'propose') !== (args.proposal !== undefined))
+      return CommandResult.fail('Use --sky propose with --proposal and the JSON describing the change.')
     const replying = args.reply !== undefined || args.target !== undefined
     if (args.health) {
       if (args.enable || args.disable || args.sky !== undefined || replying)
@@ -63,6 +69,15 @@ export default class AgentMaintenance extends Command {
       if (args.enable || args.disable || replying)
         return CommandResult.fail('Use --sky separately from update maintenance.')
       try {
+        if (args.sky === 'proposals' || args.sky === 'propose') {
+          const local = context.config.DIR_SKY_LOCAL
+          const result =
+            args.sky === 'proposals'
+              ? await guestRequests(local).list()
+              : await proposeSky(install, local, JSON.parse(args.proposal!))
+          context.output.log(JSON.stringify(result, null, 2))
+          return CommandResult.success(result)
+        }
         context.output.log(await localSky(install, args.sky))
         return CommandResult.success()
       } catch (error) {

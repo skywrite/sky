@@ -1,0 +1,145 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { reviewPatch } from '#lib/agents/repositories.ts'
+import { runCommand } from '#lib/sys/command.ts'
+import { gitText } from '#lib/upgrade/git.ts'
+import {
+  maxPatch,
+  request,
+  type InvolvementRequest,
+  type ReviewBrief,
+  type Assessment,
+  type ReviewProject,
+} from './protocol.ts'
+
+export function skyProject(code: string): ReviewProject {
+  return { name: 'Sky', folder: code, validate: checkSubmission, assess: (item) => assessSky(code, item) }
+}
+
+const source = /^(?:src|packages|bin|services|extensions|docs\/public)\/[a-zA-Z0-9_@+./-]+$/
+const restricted = /(^|\/)(?:\.|node_modules(?:\/|$)|private(?:\/|$))|\.(?:key|pem|p12|pfx|jks|sqlite|db)$/i
+const unsafe =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[baprs]-[\w-]{10,}|AKIA[A-Z0-9]{16})|(?:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*["'][^"'\s]{10,}["']/i
+
+function checkFiles(files: string[]) {
+  if (
+    !files.length ||
+    files.length > 64 ||
+    files.some((f) => !source.test(f) || restricted.test(f) || f.includes('//'))
+  )
+    throw new Error('Choose up to 64 individual Sky source files. Omit private, hidden and generated files.')
+}
+
+// This is a first pass. The owner still reviews the text before sharing it with a coding tool.
+export function checkSubmission(item: InvolvementRequest) {
+  const patch = item.review.patch
+  if (
+    Buffer.byteLength(patch) > maxPatch ||
+    /^GIT binary patch$|^Binary files /m.test(patch) ||
+    /[\0\uFFFD\u202a-\u202e\u2066-\u2069]/u.test(patch)
+  )
+    throw new Error('Submit a text change of at most 256 KB without hidden direction markers.')
+  if (Object.values(item.review).some((value) => unsafe.test(value)))
+    throw new Error('A possible credential was found. Remove it from the proposal and retry.')
+}
+
+const env = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1', LC_ALL: 'C' }
+async function git(dir: string, args: string[], index?: string) {
+  const result = await runCommand(
+    'git',
+    ['-C', dir, '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', ...args],
+    {
+      env: index ? { ...env, GIT_INDEX_FILE: index } : env,
+      timeout: 15000,
+      maxBuffer: 1024 * 1024,
+    },
+  )
+  if (!result.success) throw new Error('Could not read the proposed files. Check their paths, size and Sky revision.')
+  return result.stdout
+}
+
+/** Take only the requested paths, including new files. Leave the agent's real Git index alone. */
+export async function skyProposal(dir: string, base: string, brief: ReviewBrief, files: string[]) {
+  checkFiles(files)
+  if ((await gitText(dir, 'rev-parse', 'HEAD')) !== base)
+    throw new Error('The Sky worktree changed. Check the installed build and retry.')
+  const scratch = await mkdtemp(join(tmpdir(), 'sky-proposal-'))
+  try {
+    const index = join(scratch, 'index')
+    await git(dir, ['read-tree', base], index)
+    await git(dir, ['--literal-pathspecs', 'add', '-A', '--', ...files], index)
+    const changed = (await git(dir, ['diff', '--cached', '--name-only', '-z', base], index)).split('\0').filter(Boolean)
+    if (!changed.length || changed.some((file) => !files.includes(file)))
+      throw new Error(
+        'List the individual changed files to propose, including new tests. Directories are not accepted.',
+      )
+    const patch = await git(
+      dir,
+      [
+        'diff',
+        '--cached',
+        '--full-index',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-renames',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        base,
+        '--',
+      ],
+      index,
+    )
+    const item = request.parse({ project: 'sky', review: { ...brief, kind: 'code-review', base, patch } })
+    checkSubmission(item)
+    return item
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+/** Reconstruct against a known commit, never against the owner's working files. The bare repository
+ * reads shared objects, but its index and all objects produced by the review are disposable. */
+export async function assessSky(code: string, item: InvolvementRequest): Promise<Assessment> {
+  checkSubmission(item)
+  const { base, patch } = item.review
+  const head = await gitText(code, 'rev-parse', 'HEAD')
+  const objects = await gitText(code, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+  if (/[\r\n]/.test(objects)) throw new Error('Check the configured Sky checkout.')
+  const scratch = await mkdtemp(join(tmpdir(), 'sky-review-'))
+  const repo = join(scratch, 'base')
+  try {
+    await git(scratch, ['init', '--bare', '--template=', 'base'])
+    await writeFile(join(repo, 'objects/info/alternates'), objects + '\n')
+    await git(repo, ['merge-base', '--is-ancestor', base, head]).catch(() => {
+      throw new Error(
+        'The proposed Sky build is missing from this checkout’s history. Update Sky or ask for a new patch.',
+      )
+    })
+    const result = await reviewPatch(scratch, base, patch)
+    if (!result || result.diff !== patch)
+      throw new Error('The patch does not match the reconstructed Sky change. Ask the agent to regenerate it.')
+    const entries = (await git(repo, ['diff', '--raw', '--no-renames', '-z', base, result.tree])).split('\0')
+    const files: string[] = []
+    for (let i = 0; i < entries.length - 1; i += 2) {
+      if (!/^:(?:100644|100755|000000) (?:100644|100755|000000) /.test(entries[i]))
+        throw new Error('Only regular files can be reviewed. Ask the agent to omit links and submodules.')
+      files.push(entries[i + 1])
+    }
+    checkFiles(files)
+    if (base === head) return { head, files, check: 'current' }
+    await git(repo, ['read-tree', head])
+    const path = join(scratch, 'check.patch')
+    await writeFile(path, patch, { mode: 0o600 })
+    const applies = (...flags: string[]) =>
+      git(repo, ['apply', '--cached', '--check', ...flags, path]).then(
+        () => true,
+        () => false,
+      )
+    const check = (await applies('--reverse')) ? 'present' : (await applies()) ? 'applies' : 'conflict'
+    return { head, files, check }
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}

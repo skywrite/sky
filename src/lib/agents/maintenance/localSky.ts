@@ -1,6 +1,10 @@
 import { existsSync, watchFile, unwatchFile, type Stats } from 'node:fs'
 import { mkdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
+import { guestRequests } from '#lib/involvement/guest.ts'
+import { reviewBrief } from '#lib/involvement/protocol.ts'
+import { skyProposal } from '#lib/involvement/sky.ts'
 import { boot, isProcessAlive, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { paused } from '#lib/upgrade/gate.ts'
 import { gitText, isCommit } from '#lib/upgrade/git.ts'
@@ -32,6 +36,24 @@ async function workspace(i: Installation, base: string, create = false) {
   )
     throw new Error('Check the local Sky worktree for this build. Prepare it with sky agent:maintenance --sky prepare.')
   return dir
+}
+
+export const proposalInput = reviewBrief.extend({ files: z.array(z.string().min(1).max(300)).min(1).max(64) })
+
+export async function proposeSky(i: Installation, local: string, input: unknown) {
+  if (!managedGuest() || !i.headless) throw new Error('Only a managed agent can propose a local Sky change.')
+  const parsed = proposalInput.safeParse(input)
+  if (!parsed.success)
+    throw new Error('Provide a title, problem, change, checks, risks and a list of relative file paths.')
+  const { files, ...brief } = parsed.data
+  return withProcessLock(lock(i), async () => {
+    if (paused(i.root)) throw new Error('Wait for Sky to finish updating and check the current build.')
+    const base = await gitText(i.code, 'rev-parse', 'HEAD')
+    const item = await skyProposal(await workspace(i, base), base, brief, files)
+    if (paused(i.root) || (await gitText(i.code, 'rev-parse', 'HEAD')) !== base)
+      throw new Error('The installed build changed. Test against the current build before proposing the fix.')
+    return guestRequests(local).submit(item)
+  })
 }
 
 export async function localSky(i: Installation, action: string) {
