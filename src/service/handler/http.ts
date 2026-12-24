@@ -40,6 +40,7 @@ import type { Store } from '../store.ts'
 import { notebookIdeas } from './agents/ideas.ts'
 import { createAgentRoutes } from './agents/mod.ts'
 import { defaultTrashDir, type KeepOptions } from './attachments/keep.ts'
+import { createMediaRoutes, type MediaRoutesOptions } from './attachments/mediaRoutes.ts'
 import { attachmentCandidates } from './attachments/mod.ts'
 import { createAttachmentRoutes } from './attachments/routes.ts'
 import { serveVideo } from './attachments/serveVideo.ts'
@@ -183,6 +184,21 @@ export interface HttpHandlerOptions {
   trashDir?: string
   /** Custom Slack workspace emoji catalog and local image cache; without it, standard Unicode shortcodes still render */
   slackEmoji?: SlackEmojiStore
+  /** Test seam for document photo/video previews, reveal, naming, and local face recognition. */
+  media?: Partial<
+    Pick<
+      MediaRoutesOptions,
+      | 'skyLocalDir'
+      | 'cacheDir'
+      | 'readPhotosConfig'
+      | 'reveal'
+      | 'platform'
+      | 'describeCaller'
+      | 'faceEngine'
+      | 'downloadFetch'
+      | 'reverseGeocode'
+    >
+  >
 }
 
 /**
@@ -817,7 +833,33 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // A file kept beside a document (CLP-16) — pasted into the editor, or added from the rail: the
   // bytes as a copy, or the original moved in when this Mac has it.
-  app.route('/', createAttachmentRoutes({ markdownBaseDir, markdownDirs, userDataDir, keep }))
+  const photoReverseGeocode = options.media?.reverseGeocode ?? options.places?.maps?.reverseGeocode
+  app.route(
+    '/',
+    createAttachmentRoutes({
+      markdownBaseDir,
+      markdownDirs,
+      userDataDir,
+      keep,
+      readPhotosConfig: options.media?.readPhotosConfig,
+      describeCaller: options.media?.describeCaller,
+      placesStore,
+      reverseGeocode: photoReverseGeocode,
+    }),
+  )
+  app.route(
+    '/',
+    createMediaRoutes({
+      markdownBaseDir,
+      markdownDirs,
+      userDataDir,
+      markdownStore: options.markdownStore,
+      placesStore,
+      mapsHost: options.places?.maps ?? null,
+      ...options.media,
+      ...(photoReverseGeocode ? { reverseGeocode: photoReverseGeocode } : {}),
+    }),
+  )
 
   app.put('/docs/_api/content/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/content/')

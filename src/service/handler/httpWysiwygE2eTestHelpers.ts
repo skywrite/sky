@@ -507,6 +507,8 @@ export async function runWysiwygE2e(
     week?: (notebookBaseDir: string) => WeekCommands
     /** Custom Slack emoji store for browser tests */
     slackEmoji?: (userDataDir: string) => SlackEmojiStore
+    /** Custom media preview / reveal / face recognition seam for browser tests */
+    media?: (notebookBaseDir: string, userDataDir: string) => import('./http.ts').HttpHandlerOptions['media']
   },
   run: (fixture: WysiwygE2eFixture) => Promise<void>,
 ) {
@@ -530,6 +532,10 @@ export async function runWysiwygE2e(
       await mkdir(path.dirname(target), { recursive: true })
       await writeFile(target, content)
       roots.add(extra.split('/')[0]!)
+    }
+    if (options.places) {
+      await mkdir(path.join(notebookBaseDir, 'places'), { recursive: true })
+      roots.add('places')
     }
     let markdownStore: MarkdownStore | null = null
     if (options.store) {
@@ -596,6 +602,7 @@ export async function runWysiwygE2e(
         settings: options.settings?.(notebookBaseDir),
         ...(options.week ? { week: options.week(notebookBaseDir) } : {}),
         ...(options.slackEmoji ? { slackEmoji: options.slackEmoji(userDataDir) } : {}),
+        ...(options.media ? { media: options.media(notebookBaseDir, userDataDir) } : {}),
       },
     )
     if (options.watch ?? options.day) {

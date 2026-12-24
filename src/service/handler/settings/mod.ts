@@ -42,6 +42,7 @@ import {
   ENV_OVERRIDES,
   OPEN_SAVED_TARGETS,
   openSavedIn,
+  photosConfig,
   proofreadConfig,
   remindersConfig,
   trashImportedOriginals,
@@ -50,6 +51,7 @@ import type {
   DayReviewConfig,
   GoogleAccountCategory,
   OpenSavedTarget,
+  PhotosConfig,
   ProofreadConfig,
   RemindersConfig,
   SkyConfig,
@@ -370,6 +372,8 @@ export interface SettingsData {
   reminders?: RemindersConfig
   /** The Spelling & Grammar page's two switches */
   proofread?: ProofreadConfig
+  /** Document photos/videos naming and local face recognition settings */
+  photos?: PhotosConfig
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
   /** Two-host podcast voice choices and Google Gemini TTS voice catalog */
@@ -477,6 +481,10 @@ export const SETTABLE_KEYS = {
   'reminders.expireDays': ['reminders', 'expireDays'],
   'proofread.spelling': ['proofread', 'spelling'],
   'proofread.grammar': ['proofread', 'grammar'],
+  'photos.faceRecognition': ['photos', 'faceRecognition'],
+  'photos.faceModel': ['photos', 'faceModel'],
+  'photos.autoDescribe': ['photos', 'autoDescribe'],
+  'photos.firstNamesInFilenames': ['photos', 'firstNamesInFilenames'],
   'calendar.classifyEvents': ['calendar', 'classifyEvents'],
   'web.theme': ['web', 'theme'],
   'web.textSize': ['web', 'textSize'],
@@ -513,6 +521,9 @@ export const BOOLEAN_KEYS: ReadonlySet<SettableKey> = new Set<SettableKey>([
   'reminders.autoRollover',
   'proofread.spelling',
   'proofread.grammar',
+  'photos.faceRecognition',
+  'photos.autoDescribe',
+  'photos.firstNamesInFilenames',
   'calendar.classifyEvents',
   'experimental.contextPreflight',
   'experimental.outbox',
@@ -599,12 +610,17 @@ async function refuse(host: SettingsHost, key: SettableKey, value: string): Prom
       return Object.hasOwn(getAllDecisionProfiles(host.load().config.ai), value)
         ? null
         : 'Choose an available decision preset.'
+    case 'photos.faceModel':
+      return value === 'buffalo_l' || value === 'auraface_v1' ? null : 'Choose buffalo_l or auraface_v1.'
     case 'dayReview.autoRefreshSummaries':
     case 'dayReview.autoCloseDays':
     case 'dayReview.multiDayCatchUp':
     case 'reminders.autoRollover':
     case 'proofread.spelling':
     case 'proofread.grammar':
+    case 'photos.faceRecognition':
+    case 'photos.autoDescribe':
+    case 'photos.firstNamesInFilenames':
     case 'experimental.contextPreflight':
     case 'experimental.outbox':
     case 'experimental.jevBrowser':
@@ -643,6 +659,7 @@ async function settingsData(host: SettingsHost): Promise<SettingsData> {
     dayReview: dayReviewConfig(config),
     reminders: remindersConfig(config),
     proofread: proofreadConfig(config),
+    photos: photosConfig(config),
     decisions: {
       profile: decisionProfileName,
       provider: decisionProfile.provider,

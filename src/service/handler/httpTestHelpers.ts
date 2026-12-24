@@ -76,6 +76,8 @@ export function createTestHttpApp(
     userDataDir?: string
     /** Where a dropped file's original is looked for; a test points this at its own folders, Spotlight off */
     keep?: KeepOptions
+    /** Override media preview / reveal / face recognition seams in tests */
+    media?: import('./http.ts').HttpHandlerOptions['media']
     /** Where a deleted file goes; a test's own folder */
     trashDir?: string
     /** Custom Slack workspace emoji catalog for tests */
@@ -138,6 +140,8 @@ export function createTestHttpApp(
     userDataDir: options.userDataDir ?? path.join(markdownBaseDir, '.user-data'),
     // Never the real Desktop, Downloads, or Spotlight unless the test supplies its own folders.
     keep: options.keep ?? { searchDirs: [], spotlight: false },
+    // Never call a live vision model in tests unless a test explicitly supplies its own describeCaller.
+    media: { describeCaller: async () => '', ...options.media },
     // Never the Mac's Trash: what a test deletes stays in its temp notebook.
     trashDir: options.trashDir ?? path.join(markdownBaseDir, '.trash'),
     slackEmoji: options.slackEmoji,
