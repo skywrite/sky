@@ -28,7 +28,7 @@ export function ChatPlanBar({
   const label = planLabel(plan, busy, needsApproval)
   const current = plan.steps.find((step) => step.status === 'working' || step.status === 'blocked')
   return (
-    <div className="sky-plan-bar" data-attention={label === 'Needs you'}>
+    <div className="sky-plan-bar" data-attention={label === 'Needs You'}>
       <div className="sky-plan-bar-copy">
         <span className="sky-plan-status">
           <span className="sky-plan-dot" data-working={label === 'Working'} />
@@ -155,8 +155,8 @@ export function ChatPlanPanel({
           </p>
         )}
         {(plan.attention || needsApproval) && (
-          <section className="sky-plan-attention" aria-label="Needs you">
-            <h3>Needs you</h3>
+          <section className="sky-plan-attention" aria-label="Needs You">
+            <h3>Needs You</h3>
             {plan.attention && (
               <>
                 <p>{plan.attention.message}</p>
@@ -223,7 +223,7 @@ export function ChatPlanPanel({
         </ol>
         {plan.artifacts.length > 0 && (
           <section className="sky-plan-files">
-            <h3>Files & results</h3>
+            <h3>Files & Results</h3>
             <ul>
               {plan.artifacts.map((artifact, index) => (
                 <li key={`${artifact.evidence}:${artifact.location}`}>
@@ -246,14 +246,14 @@ export function ChatPlanPanel({
         )}
         {showDetails && plan.finalCheck && (
           <section className="sky-plan-check">
-            <h3>Final check</h3>
+            <h3>Final Check</h3>
             <p>{plan.finalCheck}</p>
           </section>
         )}
         {showDetails && plan.note && plan.status !== 'paused' && <p className="sky-plan-note">{plan.note}</p>}
         {queued.length > 0 && (
           <section className="sky-plan-queued">
-            <h3>Next instructions</h3>
+            <h3>Next Instructions</h3>
             {showDetails && (
               <p>Sky reads new instructions after the current tool. Paused instructions wait until you send them.</p>
             )}

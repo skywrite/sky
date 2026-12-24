@@ -455,7 +455,7 @@ export default class MessageNewTask extends Command {
         }
         if (!owner && [from, to, ...messages.map((m) => m.sender)].some(isOwnerLabel)) {
           output.log(
-            colors.gray('  Your messages read "Me". Set your name in Settings > Me > About me and they file under it.'),
+            colors.gray('  Your messages read "Me". Set your name in Settings > Me > About Me and they file under it.'),
           )
         }
         output.log(colors.white(`  Medium:   ${medium}`))

@@ -384,7 +384,7 @@ export function WorkstreamsMain({
               setDeletedView('list')
             }}
           >
-            Deleted work ({deleted.length})
+            Deleted Work ({deleted.length})
           </Button>
         )}
         <Button variant="primary" onClick={() => start()}>

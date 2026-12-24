@@ -254,7 +254,7 @@ export function NotionMain({ navigate }: { navigate: (to: string) => void }) {
         </Block>
       )}
       {live && (
-        <Block head="In a chat">
+        <Block head="In a Chat">
           <Row label="Find a page" sub="Ask Sky to find a Notion page by its name or by what it says." />
           <Row
             label="Read a page"

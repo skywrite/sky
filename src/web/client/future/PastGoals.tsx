@@ -17,7 +17,7 @@ export function PastGoals({
   return (
     <section className="sky-future-section" aria-labelledby="sky-future-past">
       <h2 id="sky-future-past">
-        Past goals<small>{goals.length}</small>
+        Past Goals<small>{goals.length}</small>
       </h2>
       <div className="sky-future-rows">
         {goals.map((goal) => (

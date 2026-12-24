@@ -282,7 +282,7 @@ export function JournalTypesReview({
       {suggestedOptions.length > 0 && <div className="sky-journal-type-options">{choices(true)}</div>}
       {otherOptions.length > 0 && (
         <details open={suggestedOptions.length === 0}>
-          <summary>{suggestedOptions.length ? 'Other journal types' : 'Choose a type for this recording'}</summary>
+          <summary>{suggestedOptions.length ? 'Other Journal Types' : 'Choose a type for this recording'}</summary>
           <div className="sky-journal-type-options">{choices(false)}</div>
         </details>
       )}

@@ -101,7 +101,7 @@ test(
         }
         await page.getByRole('button', { name: '+ Add link', exact: true }).click()
         await search('jd')
-        await page.getByRole('heading', { name: 'Search results', exact: true }).waitFor()
+        await page.getByRole('heading', { name: 'Search Results', exact: true }).waitFor()
         await page.getByLabel('Search notebook links').press('ArrowDown')
         await page.keyboard.press('Enter')
         const saved = await waitForSaveResponse(page, `/docs/_api/content/${relativePath}`, () =>

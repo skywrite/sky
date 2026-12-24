@@ -71,7 +71,7 @@ the notebook:
   `**Maya Okafor** (voice note, 0:42)` — and its day line starts with
   "Voice note:". It keeps its words inline:
   Beeper's transcription when it offers one (WhatsApp does), else the
-  provider chosen under Settings → AI → Speech & audio → File transcription listens to the
+  provider chosen under Settings → AI → Speech & Audio → File Transcription listens to the
   copy during the sync, so nothing waits on the person; a voice note that
   could not be transcribed is listed by file name and the run says why. The
   words also name a message that has no text of its own.

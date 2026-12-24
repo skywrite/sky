@@ -110,7 +110,7 @@ parent-argument leakage in command composition. Its target argument remains
 `document`, not the Google agent's `file` argument.
 
 Annotation uses Sky's shared browser connection (connected Brave in Settings →
-Browser automation, or Sky's persistent browser via `sky google:browser`).
+Browser Automation, or Sky's persistent browser via `sky google:browser`).
 Findings use real anchored comments and concrete suggested
 edits; document text is not directly edited. Browser failures leave unplaced
 findings in the report, never downgraded to unanchored panel comments. Only the

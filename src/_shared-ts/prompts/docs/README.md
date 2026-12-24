@@ -8,7 +8,7 @@ updated: 2026-11-28
 Settings → AI → Prompts (`/settings/ai/prompts`) lists the real `.prompt.md` files under the code directory’s `src/`
 and custom notebook prompts.
 Daily, meeting, and weekly summary instructions appear first, with links to their model assignments.
-My customizations shows both new prompts and edited built-ins.
+My Customizations shows both new prompts and edited built-ins.
 Search covers task names, file names, descriptions, and source usage.
 One editor handles instructions, output templates, and subprompts. Visual and
 Markdown views share the existing Markdown editor's document model, preserving

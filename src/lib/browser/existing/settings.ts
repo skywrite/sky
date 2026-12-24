@@ -41,7 +41,7 @@ export class ExistingBrowserSettingsStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw new ExistingBrowserError(
-        'The saved Brave connection could not be read. Reconnect Brave in Settings → Browser automation.',
+        'The saved Brave connection could not be read. Reconnect Brave in Settings → Browser Automation.',
       )
     }
   }
@@ -56,7 +56,7 @@ export class ExistingBrowserSettingsStore {
       )
     }
     throw new ExistingBrowserError(
-      'The Brave connection token is missing. Reconnect Brave in Settings → Browser automation.',
+      'The Brave connection token is missing. Reconnect Brave in Settings → Browser Automation.',
     )
   }
 

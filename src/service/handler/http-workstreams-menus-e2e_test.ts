@@ -737,11 +737,11 @@ test(
         given: 'Hide followed by a full page reload',
         should: 'keep deletion notices dismissed without discarding either recovery record',
         actual: [await notice.count(), (await store.report()).deleted.length, await deletedButton.textContent()],
-        expected: [0, 2, 'Deleted work (2)'],
+        expected: [0, 2, 'Deleted Work (2)'],
       })
       await deletedButton.focus()
       await page.keyboard.press('Enter')
-      const manager = page.getByRole('dialog', { name: 'Deleted work', exact: true })
+      const manager = page.getByRole('dialog', { name: 'Deleted Work', exact: true })
       await manager.waitFor()
       await manager.getByRole('button', { name: `Undo delete ${second.title}`, exact: true }).click()
       await page.getByRole('dialog', { name: second.title, exact: true }).waitFor()
@@ -749,7 +749,7 @@ test(
       await page.locator(`.sky-workstreams-card[data-workstream="${second.id}"]`).waitFor()
       const restored = (await store.get(second.id))!
       assert({
-        given: 'a hidden deletion opened through Deleted work and restored',
+        given: 'a hidden deletion opened through Deleted Work and restored',
         should: 'recover that exact project while retaining the other deleted record',
         actual: [restored.id, (await store.report()).deleted.map((receipt) => receipt.id)],
         expected: [second.id, [first.id]],
@@ -828,7 +828,7 @@ test(
         given: 'the completed permanent deletion followed by a reload',
         should: 'retain only the other hidden recovery record and keep the canvas clear of notices',
         actual: [await notice.count(), await deletedButton.textContent()],
-        expected: [0, 'Deleted work (1)'],
+        expected: [0, 'Deleted Work (1)'],
       })
 
       const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
@@ -855,19 +855,19 @@ test(
       await mobileDeleted.waitFor()
       assert({
         given: 'a phone notice hidden before reloading',
-        should: 'retain the dismissal and an accessible Deleted work control',
+        should: 'retain the dismissal and an accessible Deleted Work control',
         actual: [await mobileNotice.count(), await onScreen(mobileDeleted)],
         expected: [0, true],
       })
       await mobileDeleted.tap()
-      const mobileManager = mobile.getByRole('dialog', { name: 'Deleted work', exact: true })
+      const mobileManager = mobile.getByRole('dialog', { name: 'Deleted Work', exact: true })
       await mobileManager.waitFor()
       const mobilePurge = mobileManager.getByRole('button', {
         name: `Delete permanently ${first.title}`,
         exact: true,
       })
       assert({
-        given: 'Deleted work opened with a tap on a phone',
+        given: 'Deleted Work opened with a tap on a phone',
         should: 'present a bottom sheet with its recovery and permanent deletion actions on screen',
         actual: [
           await mobile.locator('.mantine-Drawer-content').count(),

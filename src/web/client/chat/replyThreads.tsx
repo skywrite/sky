@@ -110,7 +110,7 @@ export function ReplyThreadPanel({
     <aside className="sky-reply-panel" aria-label="Thread" hidden={!visible} ref={panel}>
       <header className="sky-reply-panel-head">
         <div>
-          <h2>{thread.draftId ? 'Draft discussion' : 'Thread'}</h2>
+          <h2>{thread.draftId ? 'Draft Discussion' : 'Thread'}</h2>
           <span>
             {busy
               ? state.approvals.length

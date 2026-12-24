@@ -11,7 +11,7 @@ function OnePasswordSetup({ onError }: { onError: (message: string) => void }) {
   const [opening, setOpening] = useState(false)
   return (
     <section className="sky-browser-provider-setup" aria-label="1Password setup">
-      <strong>One-time setup in 1Password</strong>
+      <strong>One-time Setup in 1Password</strong>
       <p>In Settings → Developer, enable both:</p>
       <ul>
         <li>
@@ -199,7 +199,7 @@ export function PasswordManagers({
     try {
       await browserSetupRequest(operation, body)
       setConfirm(null)
-      await reload().catch(() => setError('Your change was saved. Close this window and refresh Browser automation.'))
+      await reload().catch(() => setError('Your change was saved. Close this window and refresh Browser Automation.'))
     } catch (error) {
       setError(browserSetupFailure(error))
     } finally {
@@ -213,7 +213,7 @@ export function PasswordManagers({
       closeOnEscape={!busy}
       closeOnClickOutside={!busy}
       withCloseButton={!busy}
-      title="1Password accounts"
+      title="1Password Accounts"
       size="650px"
       centered
     >

@@ -898,8 +898,8 @@ function PlanRow({
                   type="button"
                   className="sky-item-details"
                   data-item={dayItemKey({ ...item, raw: item.raw.split(/\r?\n/)[0] })}
-                  aria-label="Item details"
-                  title={item.workstream ? 'Open activity details' : 'Item details'}
+                  aria-label="Item Details"
+                  title={item.workstream ? 'Open activity details' : 'Item Details'}
                   disabled={Boolean(phase) || editor.busy || (locked && !active)}
                   onClick={() =>
                     item.workstream && item.link
@@ -1003,7 +1003,7 @@ function PlanRow({
   )
 }
 
-/** Most important retains its own card and ordering. */
+/** Most Important retains its own card and ordering. */
 function PlanCard({
   head,
   items,
@@ -1049,7 +1049,7 @@ function PlanCard({
   return (
     <Block
       head={head}
-      mini={items.length && head !== 'Most important' ? mini : undefined}
+      mini={items.length && head !== 'Most Important' ? mini : undefined}
       className={className}
       action={action}
     >
@@ -1351,14 +1351,14 @@ function ReminderCard({
           <>
             <div className="sky-reminders-group" data-group="expiring">
               <div className="sky-igroup sky-igroup-expiring" role="heading" aria-level={3}>
-                Expiring soon
+                Expiring Soon
               </div>
               {expiring.map(renderRow)}
             </div>
             {shownRegular.length > 0 && (
               <div className="sky-reminders-group" data-group="other">
                 <div className="sky-igroup" role="heading" aria-level={3}>
-                  Other reminders
+                  Other Reminders
                 </div>
                 {shownRegular.map(renderRow)}
               </div>
@@ -1810,11 +1810,11 @@ export function DayView({
   const modeTitle = currentDay
     ? showingSummary
       ? 'Summary'
-      : 'Day record'
+      : 'Day Record'
     : selectedView === 'summary'
       ? 'Summary'
       : selectedView === 'record'
-        ? 'Day record'
+        ? 'Day Record'
         : null
   useEffect(() => {
     document.title = `sky · ${dateTitle}${modeTitle ? ` · ${modeTitle}` : ''}`
@@ -1906,7 +1906,7 @@ export function DayView({
   const at = view?.day.dayRelativePath ? view.day.dayRelativePath.split('/').slice(0, -1).join('/') : ''
   const tasks = record ? [...record.mostImportant, ...record.commitments, ...record.todos] : []
 
-  // Checked tasks stay in the plan; Done today holds the separate Complete lists.
+  // Checked tasks stay in the plan; Done Today holds the separate Complete lists.
   const doneToday = [...(record?.done ?? [])].sort(
     (a, b) => (minutesOf(a.time) ?? NO_TIME) - (minutesOf(b.time) ?? NO_TIME),
   )
@@ -2084,7 +2084,7 @@ export function DayView({
             onChange={selectView}
             data={[
               { value: 'summary', label: 'Summary' },
-              { value: 'record', label: 'Day record' },
+              { value: 'record', label: 'Day Record' },
             ]}
           />
         )}
@@ -2166,7 +2166,7 @@ export function DayView({
                     <DayMostImportant key={view!.day.ymd} day={view!} onSaved={setView}>
                       {({ action, body }) => (
                         <PlanCard
-                          head="Most important"
+                          head="Most Important"
                           className={record.mostImportant.length ? 'sky-day-priority' : undefined}
                           items={record.mostImportant}
                           today={isToday}
@@ -2280,7 +2280,7 @@ export function DayView({
                     />
 
                     {(doneToday.length > 0 || entryComposer) && (
-                      <Block head={isToday ? 'Done today' : 'Done'} mini={String(doneToday.length)}>
+                      <Block head={isToday ? 'Done Today' : 'Done'} mini={String(doneToday.length)}>
                         {doneToday.length === 0 && <p className="sky-plan-note">Record something from your day.</p>}
                         <Fold
                           rows={doneToday}

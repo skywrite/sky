@@ -358,7 +358,7 @@ function AccountsBlock({
 
   return (
     <div className="sky-set-google">
-      <Block head="Google account">
+      <Block head="Google Account">
         {!connected && !running && !starting && (
           <Row label="Google" sub="Mail, Calendar, Drive, Docs and read-only Apps Script reviews." last>
             <span className="sky-set-off">Not connected</span>
@@ -589,7 +589,7 @@ function CategoryBlock({
   return (
     <div className="sky-set-google">
       <Block
-        head="Professional or personal"
+        head="Professional or Personal"
         note="Mail Sky saves from an account is filed under this side of your day."
       >
         {accounts.map((account, index) => (

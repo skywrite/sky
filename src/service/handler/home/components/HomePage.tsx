@@ -493,7 +493,7 @@ export function HomePage({ data }: { data: HomePageData }) {
 
                   {today.mostImportant.length > 0 ? (
                     <>
-                      <p className="home-subheading">Most important</p>
+                      <p className="home-subheading">Most Important</p>
                       <ul className="home-list">
                         {today.mostImportant.map((item) => (
                           <li key={item.relativePath}>

@@ -92,7 +92,7 @@ test(
             yield {
               type: 'stage',
               id: 'actions',
-              label: 'Action items',
+              label: 'Action Items',
               detail: null,
               command: 'meeting:new',
               depth: 1,
@@ -530,7 +530,7 @@ test(
           ],
           expected: [0, 'Atlas Notes', 'Merge into Atlas Notes'],
         })
-        await types.getByText('Other journal types', { exact: true }).click()
+        await types.getByText('Other Journal Types', { exact: true }).click()
         await types.getByRole('checkbox', { name: 'Leadership', exact: true }).check()
         await types.getByRole('combobox', { name: 'Journal type for Leadership', exact: true }).fill('Hea')
         await page.getByRole('option', { name: 'Health', exact: true }).click()
@@ -853,7 +853,7 @@ test(
           expected: 'false',
         })
         await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-        await page.waitForFunction(() => document.title === 'sky · Saturday, April 5, 2031 · Day record')
+        await page.waitForFunction(() => document.title === 'sky · Saturday, April 5, 2031 · Day Record')
         await page.goto(`${origin}/import/${jobs[0].id}`)
         await page.waitForFunction((title) => document.title === title, `sky · ${jobs[0].title}`)
         await page.goto(`${origin}/import/${jobs[1].id}`)

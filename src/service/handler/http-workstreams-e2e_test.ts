@@ -263,8 +263,8 @@ test(
         actual: [
           await page.getByRole('tab', { name: 'Brief', exact: true }).getAttribute('aria-selected'),
           await page.getByRole('heading', { name: 'What success looks like', exact: true }).isVisible(),
-          await page.getByRole('heading', { name: 'Actions & follow-through', exact: true }).count(),
-          await page.getByRole('heading', { name: 'People, timing & details', exact: true }).count(),
+          await page.getByRole('heading', { name: 'Actions & Follow-through', exact: true }).count(),
+          await page.getByRole('heading', { name: 'People, Timing & Details', exact: true }).count(),
           await page
             .getByRole('textbox', { name: 'What changed, or what would you like to move forward?', exact: true })
             .count(),
@@ -415,12 +415,12 @@ test(
       await page.getByRole('button', { name: 'Save note only', exact: true }).click()
       await page.getByText('Note saved to this project.', { exact: true }).waitFor()
       await page.getByRole('tab', { name: 'Work', exact: false }).click()
-      await page.getByRole('heading', { name: 'Actions & follow-through', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Actions & Follow-through', exact: true }).waitFor()
       await page.getByRole('tab', { name: 'Details', exact: true }).click()
-      await page.getByRole('heading', { name: 'People, timing & details', exact: true }).waitFor()
-      await page.getByText('Working notes', { exact: true }).click()
+      await page.getByRole('heading', { name: 'People, Timing & Details', exact: true }).waitFor()
+      await page.getByText('Working Notes', { exact: true }).click()
       await page
-        .getByText('Working notes', { exact: true })
+        .getByText('Working Notes', { exact: true })
         .locator('..')
         .getByText('The next discussion is scheduled; no preparation is needed yet.', { exact: true })
         .waitFor()
@@ -616,7 +616,7 @@ test(
       await page.getByLabel('Minimum confidence (%)', { exact: true }).fill('95')
       await maybeScreenshot(page, 'sky-workstreams-decision-authority.png')
       await page.getByRole('button', { name: 'Delegate this decision', exact: true }).click()
-      await page.getByRole('heading', { name: 'Decisions Sky is handling', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Decisions Sky Is Handling', exact: true }).waitFor()
       item = (await store.get(item.id))!
       const permission = await store.getGrant(item.id)
       const assumption = item.activities.find((activity) => activity.id === 'approval')!.decisionAssumptions![0]!

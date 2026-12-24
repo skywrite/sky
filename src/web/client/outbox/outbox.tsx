@@ -46,7 +46,7 @@ export function OutboxMain({ item, navigate }: { item: string; navigate: (path: 
   })
   const record = item ? editor.item : undefined
   useEffect(() => {
-    document.title = record ? `sky:outbox - ${outboxHeading(record)}` : 'sky · outbox'
+    document.title = record ? `sky:outbox - ${outboxHeading(record)}` : 'sky · Outbox'
   }, [record])
   // The list keeps its place: an item opens at its top, the way back lands where the person was.
   useEffect(() => {

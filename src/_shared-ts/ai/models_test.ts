@@ -472,7 +472,7 @@ test('tool selection uses the active caller, a live model role, or a pinned lang
   assert({
     given: 'a tool preset removed by hand',
     should: 'identify the tool and direct the user to its settings',
-    actual: /Ghostwriter.*missing.*By tool/.test(message),
+    actual: /Ghostwriter.*missing.*By Tool/.test(message),
     expected: true,
   })
 })

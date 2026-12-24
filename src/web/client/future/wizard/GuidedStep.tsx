@@ -119,7 +119,7 @@ function Tradeoffs({ plan, answers: a, set }: Pick<Props, 'plan' | 'answers' | '
         }}
       />
       <details>
-        <summary>Timing, reversibility and consequences</summary>
+        <summary>Timing, Reversibility and Consequences</summary>
         <label className="sky-guide-field">
           Decide by
           <input type="date" value={a.by ?? ''} onChange={(e) => set({ by: e.currentTarget.value })} />
@@ -227,7 +227,7 @@ function Forecast({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'plan' 
               </>
             )}
             <details>
-              <summary>Outcomes and risks</summary>
+              <summary>Outcomes and Risks</summary>
               {option.outcomes.map((o, j) => (
                 <p key={j}>{o.text}</p>
               ))}
@@ -532,7 +532,7 @@ export function GuidedStep(props: Props) {
       )}
       {guide.questions.length > 0 && (
         <details className="sky-guide-history">
-          <summary>Assumptions and evidence · {guide.questions.length}</summary>
+          <summary>Assumptions and Evidence · {guide.questions.length}</summary>
           {guide.questions.map((item, n) => {
             const check = a.checks?.[n]
             return (

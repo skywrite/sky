@@ -50,7 +50,7 @@ export function CommunicationEditor({
         />
         {item.activities.some((value) => value.kind === 'decision') && (
           <div className="sky-workstream-source-permissions">
-            <strong>Decisions this message depends on</strong>
+            <strong>Decisions This Message Depends On</strong>
             {item.activities
               .filter((value) => value.kind === 'decision')
               .map((value) => (

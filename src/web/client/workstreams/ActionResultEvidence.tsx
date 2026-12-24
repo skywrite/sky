@@ -25,7 +25,7 @@ export function ActionResultEvidence({
         </ul>
       )}
       <details className="sky-workstream-disclosure">
-        <summary>Evidence for this result</summary>
+        <summary>Evidence for This Result</summary>
         {verification.artifactEvidence.map((quote, index) => (
           <blockquote key={index}>{quote}</blockquote>
         ))}

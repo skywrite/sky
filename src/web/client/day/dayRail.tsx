@@ -513,7 +513,7 @@ function ScheduleSection({
         )}
       </Section>
       {schedule?.hideNotifications === false && Boolean(schedule.notifications?.length) && (
-        <Section title="Family & reminders" count={schedule?.notifications?.length}>
+        <Section title="Family & Reminders" count={schedule?.notifications?.length}>
           {schedule?.notifications?.map((m) => (
             <Fragment key={m.classification?.key}>
               <MeetingRow meeting={m} ymd={ymd} />

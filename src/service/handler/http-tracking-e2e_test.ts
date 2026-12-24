@@ -248,7 +248,7 @@ test(
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
       await page.goto(`${origin}/tracking/new`)
-      await waitForTitle('sky · New tracker')
+      await waitForTitle('sky · New Tracker')
       const setupTitle = await page.title()
       await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Energy')
       await page.getByRole('textbox', { name: 'Question to ask you', exact: true }).fill('How was your energy today?')
@@ -269,7 +269,7 @@ test(
           (await f.store.report()).metrics.find((m) => m.tracker.name === 'energy')!.tracker.ask,
           await page.title(),
         ],
-        expected: ['sky · New tracker', 'evening', 'sky · Energy'],
+        expected: ['sky · New Tracker', 'evening', 'sky · Energy'],
       })
       await page.getByRole('button', { name: 'Tracker settings', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Edit tracker', exact: true }).click()
@@ -301,7 +301,7 @@ test(
               route === '/tracking/sleep'
                 ? 'sky · Sleep'
                 : route === '/tracking/new'
-                  ? 'sky · New tracker'
+                  ? 'sky · New Tracker'
                   : route.endsWith('/edit')
                     ? 'sky · Edit Evening energy'
                     : 'sky · Tracking',

@@ -12,7 +12,7 @@ export function SchedulePage({ find, navigate }: { find: boolean; navigate: (pat
         <Button size="compact-sm" onClick={() => navigate('/clock')}>
           ‹ Clock
         </Button>
-        <h1>Schedule meeting</h1>
+        <h1>Schedule Meeting</h1>
       </header>
       <Tabs
         className="sky-schedule-tabs"
@@ -20,8 +20,8 @@ export function SchedulePage({ find, navigate }: { find: boolean; navigate: (pat
         onChange={(tab) => navigate(tab === 'find' ? '/schedule?tab=find' : '/schedule')}
       >
         <Tabs.List aria-label="Scheduling">
-          <Tabs.Tab value="book">Book a meeting</Tabs.Tab>
-          <Tabs.Tab value="find">Find a time</Tabs.Tab>
+          <Tabs.Tab value="book">Book a Meeting</Tabs.Tab>
+          <Tabs.Tab value="find">Find a Time</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="book">
           <MeetingComposer opened={!find} query={query} setQuery={setQuery} onClose={() => navigate('/clock')} />

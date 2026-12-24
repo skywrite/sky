@@ -238,7 +238,7 @@ function NotePage({
                 value={view}
                 onChange={switchView}
                 data={[
-                  { value: 'rich', label: 'Rich text' },
+                  { value: 'rich', label: 'Rich Text' },
                   { value: 'markdown', label: 'Markdown' },
                 ]}
               />

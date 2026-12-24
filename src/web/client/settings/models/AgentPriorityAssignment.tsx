@@ -51,7 +51,7 @@ export function AgentPriorityAssignment({
         </span>
         <span className="sky-task-method" data-pinned={Boolean(pin)}>
           <ModelIcon name={pin ? 'pin' : 'assignments'} />
-          {pin ? 'Specific preset' : 'Background decisions'}
+          {pin ? 'Specific preset' : 'Background Decisions'}
         </span>
         <div className="sky-task-model">
           <Select

@@ -32,7 +32,7 @@ Turning this option on later lets the updater review the skipped changes and mig
 
 An agent lists what each finished update brought under **Settings → Updates** in its own Sky.
 After an update, a model reads the code difference once and names what is new. It never reads the notebook.
-Choose that model in **Settings → AI → Models → By task → Agent updates**.
+Choose that model in **Settings → AI → Models → By Task → Agent updates**.
 A model that doesn't answer never delays or undoes an update.
 
 You can also choose one mode from the terminal.

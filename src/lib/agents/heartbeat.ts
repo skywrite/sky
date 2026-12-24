@@ -22,7 +22,7 @@ status: active
 
 Look for timely work within my role.
 
-Check my responsibilities in About me and the material shared with me.
+Check my responsibilities in About Me and the material shared with me.
 Notice upcoming commitments, changed facts and opportunities that need attention.
 Suggest a next step when the owner wants to decide first. Otherwise prepare private work for review.
 Leave existing assignments to Projects. Stay quiet when there is nothing useful to do.

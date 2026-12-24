@@ -104,7 +104,7 @@ export function LegalReviewSummary({ chatId, busy }: { chatId: string; busy: boo
   return (
     <details className="sky-legal-review">
       <summary>
-        <span>Agreement review</span>
+        <span>Agreement Review</span>
         <span className="sky-legal-counts">
           {documents.length}
           {review.expectedDocuments ? ` of ${review.expectedDocuments}` : ''} agreements ·{' '}
@@ -141,7 +141,7 @@ export function LegalReviewSummary({ chatId, busy }: { chatId: string; busy: boo
             {review.lastError}
           </p>
         )}
-        <h4>Document map</h4>
+        <h4>Document Map</h4>
         <ul className="sky-legal-documents">
           {review.documents.map((doc) => (
             <li key={doc.id}>
@@ -174,12 +174,12 @@ export function LegalReviewSummary({ chatId, busy }: { chatId: string; busy: boo
             </li>
           ))}
         </ul>
-        <h4>Across the agreements</h4>
+        <h4>Across the Agreements</h4>
         <p>{review.comparison.summary}</p>
         {review.missingDocuments.length > 0 && (
           <p className="sky-legal-notice">Missing documents: {review.missingDocuments.join('; ')}</p>
         )}
-        <h4>Findings and your decisions</h4>
+        <h4>Findings and Your Decisions</h4>
         {review.findings.length === 0 && (
           <p>
             {review.comparison.status === 'current'

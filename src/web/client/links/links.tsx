@@ -54,7 +54,7 @@ function titleText(title: string): string {
 }
 
 function dateLabel(date: string | undefined, today: string): string {
-  if (!date) return 'Elsewhere in the notebook'
+  if (!date) return 'Elsewhere in the Notebook'
   if (date === today) return 'Today'
   if (date === new PlainDate(today).addDays(-1).ymd) return 'Yesterday'
   return date
@@ -231,13 +231,13 @@ function PickerBody({
   const typesLabel = linkTypesLabel(kinds)
   for (const item of result?.items ?? []) {
     const label = query.trim()
-      ? 'Search results'
+      ? 'Search Results'
       : item.frequent
         ? 'Suggested'
         : PRIMARY_LINK_KINDS.includes(item.kind)
           ? primaryOnly
-            ? 'More records'
-            : 'Elsewhere in the notebook'
+            ? 'More Records'
+            : 'Elsewhere in the Notebook'
           : dateLabel(item.date, today)
     groups.set(label, [...(groups.get(label) ?? []), item])
   }

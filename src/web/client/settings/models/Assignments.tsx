@@ -84,7 +84,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
         {chat && (
           <Feature
             kind="chat"
-            title="New chats"
+            title="New Chats"
             model={preset ? prettyModel(preset.model) : 'Preset unavailable'}
             description={
               preset
@@ -104,7 +104,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
         )}
         <Feature
           kind="decision"
-          title="Background decisions"
+          title="Background Decisions"
           model={decisions?.providerLabel ?? 'Decision settings unavailable'}
           description={
             decisions
@@ -117,7 +117,7 @@ export function Assignments({ data, profiles }: { data: SettingsData; profiles: 
         />
       </section>
       <section className="sky-model-tasks">
-        <h2>Model roles</h2>
+        <h2>Model Roles</h2>
         <div className="sky-model-columns" aria-hidden="true">
           <span>Used for</span>
           <span>Preset</span>

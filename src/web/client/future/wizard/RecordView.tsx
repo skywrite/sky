@@ -9,7 +9,7 @@ export function RecordView({ record, today }: { record: DecisionRecord; today: s
       : `Decided ${niceDate(record.when ?? today, today)}${record.when ? `. Written down ${niceDate(today, today)}` : ''}.`
   return (
     <div className="sky-wizard-doc">
-      <h3>The decision</h3>
+      <h3>The Decision</h3>
       <p>{record.title}</p>
       <small>
         {when ?? (record.target ? `Open. Decide by ${niceDate(record.target, today)}.` : 'Open.')}{' '}
@@ -17,7 +17,7 @@ export function RecordView({ record, today }: { record: DecisionRecord; today: s
       </small>
       {record.call !== null && (
         <>
-          <h3>The call</h3>
+          <h3>The Call</h3>
           <p>{record.call}</p>
           {record.callNote && <small>{record.callNote}</small>}
           {record.because && <p>Because: {record.because}</p>}

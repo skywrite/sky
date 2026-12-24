@@ -313,7 +313,7 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
       })
       await page.getByRole('button', { name: 'Continue', exact: true }).click()
       await review.waitFor()
-      await page.getByText('More conditions', { exact: true }).click()
+      await page.getByText('More Conditions', { exact: true }).click()
       assert({
         given: 'a described group advancing to Configure',
         should: 'load every command and shared setting on its own step without writing a file',
@@ -506,7 +506,7 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         expected: [5, 'paused', 'EVERY-DAY 07:15', 2],
       })
 
-      await page.getByText('Describe a change', { exact: true }).click()
+      await page.getByText('Describe a Change', { exact: true }).click()
       const change = page.getByRole('textbox', {
         name: 'Tell sky what to change — “run at 8 instead”, “skip fridays”…',
         exact: true,
@@ -527,8 +527,8 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         expected: [['recap:journal', 'recap:notes'], '10:20', 'The revised recap instructions.', 'morning-recaps'],
       })
       await page.getByLabel('Time', { exact: true }).fill('10:45')
-      await page.getByText('Describe a change', { exact: true }).click()
-      await page.getByText('Commands & conditions', { exact: true }).first().click()
+      await page.getByText('Describe a Change', { exact: true }).click()
+      await page.getByText('Commands & Conditions', { exact: true }).first().click()
       assert({
         given: 'switching editor modes',
         should: 'preserve unfinished changes',

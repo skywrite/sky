@@ -160,10 +160,10 @@ export async function connectExistingBrowser(
     if (error instanceof ExistingBrowserError) throw error
     if (error instanceof Error && error.message.startsWith('Playwright extension did not connect within'))
       throw new ExistingBrowserError(
-        'Sky’s Brave connection timed out. Repairing or reinstalling the Playwright Extension can reset its token. Update the connection in Settings → Browser automation, then retry. Your browser task has not started.',
+        'Sky’s Brave connection timed out. Repairing or reinstalling the Playwright Extension can reset its token. Update the connection in Settings → Browser Automation, then retry. Your browser task has not started.',
       )
     throw new ExistingBrowserError(
-      'Sky could not connect to your Brave browser. Open Brave with the Playwright extension enabled in the connected profile. If its token changed, reconnect in Settings → Browser automation. Your browser task has not started.',
+      'Sky could not connect to your Brave browser. Open Brave with the Playwright extension enabled in the connected profile. If its token changed, reconnect in Settings → Browser Automation. Your browser task has not started.',
     )
   } finally {
     await launcher?.close().catch(() => {})

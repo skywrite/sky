@@ -95,7 +95,7 @@ export function VoiceChatPane({ data, reload }: { data: SettingsData; reload: ()
         </div>
       </section>
       <details className="sky-speech-devices">
-        <summary>Devices on this browser</summary>
+        <summary>Devices on This Browser</summary>
         <Row label="Microphone">
           <Select
             aria-label="Microphone"

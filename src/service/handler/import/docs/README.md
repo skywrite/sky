@@ -251,7 +251,7 @@ The first import with an unambiguous local original asks, switched on,
 and starting it saves the answer (`rememberTrashSource`).
 The question says whether the file keeps a copy in the day's attachments (`copiesToDayAttachments`) or, like
 voice memos filed as meetings, notes, messages, or events and iMessage Audio clips, does not.
-Later imports follow the answer without asking, and **Settings → Notebook → Files & folders** changes it.
+Later imports follow the answer without asking, and **Settings → Notebook → Files & Folders** changes it.
 Unless the answer is no, identical copies in competing folders still ask which one goes, or to keep them all.
 That choice is for the one import and is never saved; the server rejects any path it did not locate.
 

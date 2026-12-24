@@ -5,7 +5,7 @@ updated: 2026-12-23
 
 # Agent setup
 
-Open **Agents → New agent** in the owner’s Sky and describe a responsibility.
+Open **Agents → New Agent** in the owner’s Sky and describe a responsibility.
 An agent owns decisions across assignments and learns from the owner's feedback.
 A routine can run in the current Sky without a separate workspace.
 The builder suggests **Automations** for scheduled work and **Chat** for a single request.
@@ -17,7 +17,7 @@ A starter example begins the interview immediately.
 Choosing a notebook suggestion puts its proposed wording in the editor for review.
 Supporting excerpts stay on the owner’s Sky.
 
-Each turn uses **Settings → AI → Models → By task → Agent builder**, which defaults to Reasoning.
+Each turn uses **Settings → AI → Models → By Task → Agent builder**, which defaults to Reasoning.
 This setting controls setup questions and the brief independently of the new agent’s own model.
 Sky sends only the description, the questions and answers so far, and a finish flag to the interview model.
 Tapping a single reply sends it immediately.
@@ -26,7 +26,7 @@ Enter adds a line in either interview editor. Command+Enter or Ctrl+Enter submit
 Each turn proposes a complete brief and can ask one follow-up about a consequential gap.
 If the work is clear but the intended result is missing, ask how the owner would recognize a good result in context.
 Use a result the owner has already described without asking them to repeat it.
-**Setup progress** shows what the model understood, the current topic and likely follow-ups.
+**Setup Progress** shows what the model understood, the current topic and likely follow-ups.
 The topics can change as the owner answers. They never gate creation or grant access.
 **Review now** uses the current proposal or incorporates a pending answer before review.
 Review replaces the conversation. **Back to interview** restores it without another model call.
@@ -39,7 +39,7 @@ If the model remains unavailable, the owner can edit a local draft.
 The first submission or explicit save gives the setup its own ID.
 The owner’s Sky keeps revisions under `DIR_USER_DATA/state/ai/agent-builder/<id>/`, outside guest mounts.
 The tab keeps unsent edits against the revision they came from.
-**Save & exit** saves them to the session, and **Agents → Agent setups** resumes the latest revision.
+**Save & exit** saves them to the session, and **Agents → Agent Setups** resumes the latest revision.
 Starting a new setup leaves earlier sessions intact, even with the same collections.
 An old tab cannot overwrite a newer revision.
 Creation records the final brief and leaves a read-only transcript.
@@ -55,14 +55,14 @@ Keep access choices, diagnostics and session history out of the agent’s notebo
 
 ## Review and creation
 
-Review shows the outcome and approval rule. **Full brief** opens the editable Markdown.
-**Settings & access** controls initiative, approvals, shared models and collections.
+Review shows the outcome and approval rule. **Full Brief** opens the editable Markdown.
+**Settings & Access** controls initiative, approvals, shared models and collections.
 Keep this authority separate from the model output. A description of a duty grants no access.
 Collection sharing requires a review of the selected documents.
 
 Creating an agent requires SmolVM on the service's PATH or in `~/.local/bin`.
 Sky uses the SmolVM 1.45.0 CLI with private network blocking and a separate state directory per agent.
-Opening **New agent** starts preparing Ubuntu, a public Sky checkout, its pinned Linux Bun and dependencies.
+Opening **New Agent** starts preparing Ubuntu, a public Sky checkout, its pinned Linux Bun and dependencies.
 The first creation waits for that installation only if it is still in progress.
 Later agents boot from the local copy.
 Chat can open as soon as the guest service responds, while Chromium and the optional portrait finish separately.
@@ -70,7 +70,7 @@ The guest uses the host notebook's timezone, falling back to the host system tim
 
 The starting brief seeds `me/about.md` in a new notebook.
 The host keeps the original brief so the owner can see exactly what they provided.
-Subsequent edits in the guest's **Settings → About me** belong to that Sky.
+Subsequent edits in the guest's **Settings → About Me** belong to that Sky.
 Agent mode uses these responsibilities to decide when to take initiative.
 Model sharing and collection access have separate controls. The brief grants no credentials or external access.
 The interview preserves an explicit name or portrait preference.
@@ -94,11 +94,11 @@ For an agent created before this default, turn on both switches there.
 
 ## Sharing model access
 
-New agent setup selects **Use my AI connections** by default under **Settings & access**.
+New agent setup selects **Use my AI connections** by default under **Settings & Access**.
 The owner can adjust the daily limits or opt out before creation.
 The creation screen discloses provider charges beside the action.
 Saved drafts and existing agents keep their settings.
-Change access later in **Agents → Profile → Shared models**.
+Change access later in **Agents → Profile → Shared Models**.
 
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
@@ -145,7 +145,7 @@ Only the owner's Sky can create and manage agents.
 Once the service sees an agent configuration it refuses those operations for the rest of its lifetime,
 even if the file temporarily disappears during a settings update.
 The guest still serves its own portrait, chat and assignment endpoints.
-A link to the agent directory in a guest opens **About me**.
+A link to the agent directory in a guest opens **About Me**.
 
 ```json
 {
@@ -156,7 +156,7 @@ A link to the agent directory in a guest opens **About me**.
 On setup and subsequent starts the host supplies those two fields from the registration and copies its optional
 `portrait.png` to the guest's own `~/.sky/portrait.png`.
 The guest renders its local copy or the agent's initial. It never needs access to the host's registration directory.
-Click the identity to open **About me**. The Sky wordmark still opens **About Sky**.
+Click the identity to open **About Me**. The Sky wordmark still opens **About Sky**.
 
 ### Heartbeat
 
@@ -164,7 +164,7 @@ Every agent gets a **Heartbeat** system automation in its own notebook, includin
 The service installs it when it sees an agent identity. It preserves edits, pauses and deliberate removal.
 The ordinary Automations scheduler runs `agent:heartbeat`. No open chat or prior assignment is needed.
 
-**Settings → About me** defines the role and review expectations.
+**Settings → About Me** defines the role and review expectations.
 New briefs default to suggesting work. **Wait for my request** skips planning and still follows up on accepted work.
 In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
@@ -310,7 +310,7 @@ A later Heartbeat checks the running service, installed revision, runtime and he
 Chat handoffs and the Projects automation share one workload loop in the guest.
 It considers active assignments, checks grants, prerequisites, start dates, effort limits and outstanding questions,
 then compares the work that can advance.
-The agent’s **Settings → AI → Models → By task → Agent priorities** follows **Background decisions** by default.
+The agent’s **Settings → AI → Models → By Task → Agent priorities** follows **Background Decisions** by default.
 The decision model scores urgency, importance, role fit, possible progress and the cost of delay.
 It sees bounded context from the agent’s own profile, goals, commitments, projects, recent decisions and relevant memory.
 That context helps order the work. The drafter still needs authorized evidence for each claim.
@@ -344,7 +344,7 @@ The process boundary keeps guest frames out of the main service but gives no pro
 execution under that Mac user.
 The package worker and privileged Linux observer receive no messaging requests.
 
-**Profile → Accounts and permissions** connects Slack user tokens, Gmail with a separate OAuth grant, and
+**Profile → Accounts and Permissions** connects Slack user tokens, Gmail with a separate OAuth grant, and
 Telegram accounts by Beeper Desktop account ID.
 Start Gmail sign-in from a browser on the Mac with a Google OAuth client configured under **Settings → Connections**.
 For Slack, use a user token with the history scopes for the intended conversation types and posting access if needed.

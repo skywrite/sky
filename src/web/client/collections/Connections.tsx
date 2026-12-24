@@ -20,7 +20,7 @@ export function Connections({ rows, navigate, refresh }: { rows: Summary[]; navi
     <>
       <button className="skc-link skc-back" onClick={() => navigate(library)}>
         <FilterIcon name="back" />
-        All collections
+        All Collections
       </button>
       <div className="skc-title skc-pair">
         <h1>Connections</h1>

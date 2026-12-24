@@ -210,7 +210,7 @@ export function AutomationBuilder({
 
   return (
     <section className="sky-block">
-      <div className="sky-block-head">Commands & conditions</div>
+      <div className="sky-block-head">Commands & Conditions</div>
       <fieldset className="sky-block-pad sky-auto-builder" disabled={busy}>
         <TextInput
           label="Automation name"
@@ -355,7 +355,7 @@ export function AutomationBuilder({
         )}
 
         <details className="sky-auto-options">
-          <summary>More conditions</summary>
+          <summary>More Conditions</summary>
           <div className="sky-auto-condition-grid">
             {repeat !== 'interval' && (
               <TextInput

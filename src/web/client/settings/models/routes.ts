@@ -11,9 +11,9 @@ export const presetHref = (name: string) => `${libraryHref}/edit/${encodeURIComp
 
 export const modelViews = {
   assignments: { href: assignmentsHref, prefix: `${assignmentsHref}/roles/`, kind: 'role', title: 'Models' },
-  tasks: { href: tasksHref, prefix: `${tasksHref}/`, kind: 'task', title: 'Models by task' },
-  tools: { href: toolsHref, prefix: `${toolsHref}/`, kind: 'tool', title: 'Models by tool' },
-  library: { href: libraryHref, prefix: `${libraryHref}/edit/`, kind: 'preset', title: 'Preset library' },
+  tasks: { href: tasksHref, prefix: `${tasksHref}/`, kind: 'task', title: 'Models by Task' },
+  tools: { href: toolsHref, prefix: `${toolsHref}/`, kind: 'tool', title: 'Models by Tool' },
+  library: { href: libraryHref, prefix: `${libraryHref}/edit/`, kind: 'preset', title: 'Preset Library' },
 } as const
 
 type View = keyof typeof modelViews

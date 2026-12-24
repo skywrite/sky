@@ -56,7 +56,7 @@ export function PresetLibrary({
     rows.splice(chat && profiles.has(chat.profile) ? 1 : 0, 0, {
       title: decision.providerLabel,
       meta: decision.model,
-      roles: ['Background decisions'],
+      roles: ['Background Decisions'],
       href: `${libraryHref}/decisions`,
       keywords: [decision.provider, decision.profile ?? '', 'pinned release'],
       custom: false,
@@ -73,7 +73,7 @@ export function PresetLibrary({
     <section className="sky-model-library">
       <header>
         <div>
-          <h2>Preset library</h2>
+          <h2>Preset Library</h2>
           <p>Model and provider settings shared by the roles, tasks, and tools that use them.</p>
         </div>
         <Button
@@ -100,7 +100,7 @@ export function PresetLibrary({
           value={filter}
           onChange={setFilter}
           data={[
-            { value: 'used', label: 'In use' },
+            { value: 'used', label: 'In Use' },
             { value: 'all', label: 'All' },
             { value: 'custom', label: 'Custom' },
           ]}

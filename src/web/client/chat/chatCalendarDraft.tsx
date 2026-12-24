@@ -540,11 +540,11 @@ export function ChatCalendarDraft({
   return (
     <section
       className="sky-writing-draft sky-calendar-draft"
-      aria-label={drafts.length > 1 ? 'Meeting drafts' : 'Meeting draft'}
+      aria-label={drafts.length > 1 ? 'Meeting Drafts' : 'Meeting Draft'}
     >
       <header className="sky-writing-draft-head">
         <div>
-          <strong>{drafts.length > 1 ? `Meeting drafts · ${drafts.length}` : 'Meeting draft'}</strong>
+          <strong>{drafts.length > 1 ? `Meeting Drafts · ${drafts.length}` : 'Meeting Draft'}</strong>
           <span aria-live="polite">{status}</span>
         </div>
         {!editing && (

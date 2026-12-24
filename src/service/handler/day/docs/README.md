@@ -8,14 +8,14 @@ updated: 2026-12-23
 Stable activity references and two-way updates with ongoing work are implemented by `lib/workstreams/day.ts`.
 The complete model is described in the [workstream design](../../../../../docs/public/topics/workstreams/README.md).
 
-Needs response, the card below Most important on Today, its response score, and the moon a summary opens under are
+Needs Response, the card below Most Important on Today, its response score, and the moon a summary opens under are
 described in the [needs-response design](../../../../lib/needsResponse/docs/README.md).
 
 Design notes for `src/service/handler/day/` and the page that drives it,
 `web/client/day/day.tsx` with `dayRail.tsx`.
 
 The day view opens on the saved summary when `summary.md` exists, with a
-Summary / Day record switch back to the plan and record. Without a summary,
+Summary / Day Record switch back to the plan and record. Without a summary,
 the plan and record open directly. Conversations open on their own chat
 pages; the day has no embedded chat composer.
 Add a file beside Meetings in Details opens the import picker on desktop and mobile.
@@ -46,7 +46,7 @@ The header’s Journal action and Reflections entry open the [focused journal](.
 
 Most Important creation uses the shared [MI workflow](../../../../lib/mostImportant/docs/README.md): ranked suggestions, a relevant interview, and an editable draft accepted into the day. Its checkbox also updates the linked MI's completion state.
 
-The plan on the page is Most important, To-dos, and Reminders.
+The plan on the page is Most Important, To-dos, and Reminders.
 To-dos combines the file's Commitments and Todos lists without changing their headings or API kinds.
 To-dos and Reminders each show their five highest-priority open items; Show more reveals the rest of that list.
 Jev suggests priority from goals, the week's plan, recent journals, Most Important and linked task notes.
@@ -194,7 +194,7 @@ otherwise reverses only those items and preserves unrelated edits. Changed
 items or source references require reviewing the files instead of overwriting
 them. Request IDs make retries of a successful save idempotent.
 
-**Add entry** in Done today writes `HH:MM > text` to the category's Complete list.
+**Add entry** in Done Today writes `HH:MM > text` to the category's Complete list.
 On the day under way its time starts at the notebook clock's now
 (`/clock/_api/now`, past 24:00 after midnight); on other days it starts empty.
 An optional length is attached to the time in parentheses: `09:30(90m) > text`
@@ -203,9 +203,9 @@ with a length (`splitItemTime`); older `09:30 90m > text` entries remain readabl
 A plan row keeps such words as written.
 Entries with a meeting medium such as `Jane Doe In Person -> reviewed the plan`
 appear under Meetings, with their notes and duration. An ordinary `->` in a
-completed activity does not hide it from Done today.
+completed activity does not hide it from Done Today.
 
-Done today, To-dos, Reminders, and Most important share the same dictation field.
+Done Today, To-dos, Reminders, and Most Important share the same dictation field.
 The microphone on a card opens its input and streams audio from the browser directly to OpenAI.
 Sky issues a short-lived credential for `gpt-live-transcribe`.
 The session carries the notebook's names as keywords, so most names are spelled right as the words stream.
@@ -217,9 +217,9 @@ The draft stays read-only under "Checking names…" until the check answers.
 It becomes editable either way: a failed check keeps every word and says the names went unchecked.
 Each form keeps its usual save action.
 Why this takes two steps, and what was rejected: [names in live dictation](2026-11-26-names-in-live-dictation.md).
-Most important accepts the task into the day only after the person reviews the generated draft.
+Most Important accepts the task into the day only after the person reviews the generated draft.
 
-A saved `summary.md` beside the day file makes its task lists read-only, including Done today, deletion and Undo.
+A saved `summary.md` beside the day file makes its task lists read-only, including Done Today, deletion and Undo.
 The record shows **Summarized** beside the task count.
 Every app mutation checks the summary file again and returns 409 with the current view to a stale client.
 Deleting the summary reopens editing; legacy `ended` frontmatter is preserved but never controls the cutoff.
@@ -229,12 +229,12 @@ Filed documents, attachments, and continuing chats remain accessible.
 - **The checkbox** strikes a task in the file (`~~task~~`, or for a timed
   item `HH:MM > ~~task~~`, the time kept readable). Checked tasks remain in
   their original file list and can be unchecked there.
-  In the web app, checked to-dos appear under Completed; Most important remains its own card.
+  In the web app, checked to-dos appear under Completed; Most Important remains its own card.
   Unless manually ordered, the file groups checked tasks at the top.
   To-dos keep their relative order within the checked and unchecked groups,
   matching the VS Code extension's Cmd+Shift+C behavior. Commitments sort
   by time within each group. The web To-dos list changes presentation only;
-  additions and restores preserve it too. Done today shows entries from the
+  additions and restores preserve it too. Done Today shows entries from the
   separate Complete lists, without repeating checked plan items. The header's
   progress counts both. A checked reminder is deleted through the same action
   as Delete; its row collapses and the pill says "Reminder cleared".
@@ -308,7 +308,7 @@ and the Mac has been idle for the configured number of hours.
 The effective start is the later of local midnight and the idle deadline, recorded to notebook minute precision even
 when the service first sees it after sleep.
 This timestamp governs where recordings from around the cutoff are filed.
-Settings → Notebook → Day review & catch-up changes the idle hours live.
+Settings → Notebook → Day Review & Catch-up changes the idle hours live.
 Zero turns off automatic starts and review prompts.
 Browser polls are not activity, and service downtime alone is not evidence of sleep.
 Time asleep counts as away: the idle timer does not count it and a closed Mac wakes itself every few minutes,

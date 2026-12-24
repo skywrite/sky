@@ -61,7 +61,7 @@ export function signInProblem(result: SignInResult | null, pageUrl: string): str
   const next = ' Resume the plan to start a fresh sign-in attempt.'
   switch (result?.reason) {
     case 'not_connected':
-      return `No 1Password account is connected for ${site}. Connect it in Sky’s Browser automation settings, or choose In browser next time.${next}`
+      return `No 1Password account is connected for ${site}. Connect it in Sky’s Browser Automation settings, or choose In browser next time.${next}`
     case 'page_changed':
       return `The sign-in form at ${site} changed while Sky was preparing sign-in. Sky stopped using that form.${next}`
     case 'inspection_failed':
@@ -77,7 +77,7 @@ export function signInProblem(result: SignInResult | null, pageUrl: string): str
     case 'no_matching_login':
       return `No available 1Password login permits filling at ${site}. Review the saved website address, autofill settings and included vaults, or complete sign-in in the browser.${next}`
     case 'provider_access_required':
-      return `1Password needs access restored before Sky can sign in at ${site}. Open and unlock 1Password, then reconnect it in Sky’s Browser automation settings.${next}`
+      return `1Password needs access restored before Sky can sign in at ${site}. Open and unlock 1Password, then reconnect it in Sky’s Browser Automation settings.${next}`
     case 'approval_unavailable':
       return `Sky’s native sign-in dialog failed for ${site}. Sky could not record your choice, so this sign-in attempt stopped.${next}`
     case 'provider_unavailable':
@@ -95,7 +95,7 @@ export function signInProblem(result: SignInResult | null, pageUrl: string): str
     case 'blocked_navigation':
       return `Sky blocked the website’s navigation to ${site} because it could not safely forward that request. The blocked page cannot complete sign-in. Open the website’s dedicated sign-in page before retrying; changing Brave settings will not resolve this Sky restriction.${next}`
     case 'settings_changed':
-      return `The 1Password account or vault permissions changed during sign-in at ${site}. Review the connection in Sky’s Browser automation settings.${next}`
+      return `The 1Password account or vault permissions changed during sign-in at ${site}. Review the connection in Sky’s Browser Automation settings.${next}`
     case 'unsupported_page':
       return `Sky does not support the sign-in form at ${site}, so it did not request a saved login. Sign in manually in your browser, then resume the plan to reuse that session.`
     case 'browser_not_approved':

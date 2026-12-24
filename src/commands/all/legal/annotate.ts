@@ -89,7 +89,7 @@ export default class LegalAnnotateTask extends Command {
     if (context.platform !== CommandPlatform.Test) {
       if (!(await hasGoogleBrowser())) {
         return CommandResult.fail(
-          'Anchored comments need a Chromium-family browser installed or Brave connected in Settings → Browser automation — legal:annotate does not degrade to panel comments',
+          'Anchored comments need a Chromium-family browser installed or Brave connected in Settings → Browser Automation — legal:annotate does not degrade to panel comments',
         )
       }
     }

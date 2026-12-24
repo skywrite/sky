@@ -96,7 +96,7 @@ function Review({
           <div className="sky-assignment-text">{item.brief}</div>
           {item.feedback && (
             <>
-              <strong>Your feedback</strong>
+              <strong>Your Feedback</strong>
               <div className="sky-assignment-text">{item.feedback}</div>
             </>
           )}
@@ -105,7 +105,7 @@ function Review({
       {item.draft && (
         <div className="sky-assignment-draft">
           {(!inline || status === 'approved') && (
-            <h3>{status === 'approved' ? 'Approved draft' : status === 'review' ? 'Draft' : 'Latest draft'}</h3>
+            <h3>{status === 'approved' ? 'Approved Draft' : status === 'review' ? 'Draft' : 'Latest Draft'}</h3>
           )}
           {/* Guest output stays inert. Embedded images or links must never issue requests from the owner’s browser. */}
           <div className="sky-assignment-text">

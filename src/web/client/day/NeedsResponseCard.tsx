@@ -278,7 +278,7 @@ export function NeedsResponseCard({
     <>
       {showCard && (
         <Block
-          head="Needs response"
+          head="Needs Response"
           mini={mini}
           action={
             <>

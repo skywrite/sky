@@ -21,7 +21,7 @@ export function webAddress(value: string, settings: Preferences) {
   const site = url.hostname
   if (!settings.browserSites.includes(site))
     throw new AgentError(
-      `${site} isn’t on this agent’s list of allowed sites. To allow it, open the agent’s Profile, then Browser and sign-ins, and add ${site}.`,
+      `${site} isn’t on this agent’s list of allowed sites. To allow it, open the agent’s Profile, then Browser and Sign-ins, and add ${site}.`,
     )
   return url
 }

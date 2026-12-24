@@ -88,7 +88,7 @@ Short writes use an atomic replacement and a content revision checked under a se
 
 ## Human review and native handoff
 
-`/outbox` lives in Sky's existing shell. Its list separates **Needs review** from **Ready in apps**, with a focused draft editor and source-message rail. Details exposes individual requests, review scope, resolution evidence, and links to their source messages. Explicit approval stores the original/final pair before calling a native draft command. Approval checks the saved source version again and requires acknowledgement of new messages. A provider preflight refuses to overwrite an existing unrelated draft or edits made in the native app.
+`/outbox` lives in Sky's existing shell. Its list separates **Needs Review** from **Ready in apps**, with a focused draft editor and source-message rail. Details exposes individual requests, review scope, resolution evidence, and links to their source messages. Explicit approval stores the original/final pair before calling a native draft command. Approval checks the saved source version again and requires acknowledgement of new messages. A provider preflight refuses to overwrite an existing unrelated draft or edits made in the native app.
 
 Item ids come in two shapes. Items created before 2026-09-14 keep their 32-character hash. A new scanner item is named `YYYY-MM-DD_HHMM_Slug` from the notebook-local time and the proposed title, for example `2026-09-12_1705_Approve-the-Atlas-pilot-budget`; a namesake in the same minute gets `-2`. The id is allocated once, when the record is first written, and every later write reuses it. Follow-ups keep deterministic hash ids so a repeated approval finds the child it already queued. Both shapes are valid in routes, the store, the workers, and the writing-draft source `outbox:<id>`; `isOutboxItemId` in `itemId.ts` is the single validator. The scanner finds an existing item by its conversation key.
 
@@ -123,7 +123,7 @@ before native writes; follow-up validation cannot block the native handoff.
 
 The parent stores the approved reply and conversation snapshot before placement.
 Approval returns as soon as the app confirms its draft. A service-owned worker
-then prepares each follow-up as its own **Needs review** item, with persistent
+then prepares each follow-up as its own **Needs Review** item, with persistent
 `pending`, `preparing`, `complete`, or `failed` state and a per-item process lock.
 A status read resumes interrupted work from its approved snapshot. A failed model
 call waits for an explicit **Retry follow-up drafts** action; this retry has no

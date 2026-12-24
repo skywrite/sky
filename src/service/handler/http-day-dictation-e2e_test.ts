@@ -155,7 +155,7 @@ async function finishSpeech(page: Page, form: Locator, transcript: string) {
 
 test(
   {
-    name: 'Done today streams dictation, releases the microphone on Stop, and saves the edited final text',
+    name: 'Done Today streams dictation, releases the microphone on Stop, and saves the edited final text',
     timeout: 45_000,
   },
   async (t) => {
@@ -166,7 +166,7 @@ test(
         await page.setViewportSize({ width: 390, height: 844 })
         await connectPeers(page)
         await page.goto(`${origin}/${DAY.ymd}?view=record`)
-        const block = page.locator('.sky-block').filter({ has: page.locator('.sky-bhead', { hasText: 'Done today' }) })
+        const block = page.locator('.sky-block').filter({ has: page.locator('.sky-bhead', { hasText: 'Done Today' }) })
         const mic = block.getByRole('button', { name: 'Dictate entry', exact: true })
         await mic.waitFor()
         const hit = await mic.boundingBox()
@@ -318,7 +318,7 @@ test(
         })
         await page.goto(origin + '/2026-01-28?view=record')
         const nextDayTitle = () =>
-          page.waitForFunction(() => document.title.includes('28') && document.title.endsWith('Day record'))
+          page.waitForFunction(() => document.title.includes('28') && document.title.endsWith('Day Record'))
         await nextDayTitle()
         await page.goBack()
         await page.waitForFunction((title) => document.title === title, dayTitle)
@@ -399,7 +399,7 @@ test(
           return fixture.commits
         })
         await page.getByRole('button', { name: 'Dictate most important task', exact: true }).click()
-        const dialog = page.getByRole('dialog', { name: 'Most important' })
+        const dialog = page.getByRole('dialog', { name: 'Most Important' })
         await dialog.getByRole('button', { name: 'Cancel dictation' }).waitFor()
         await page.waitForFunction(
           (previous) => (window as unknown as DictationWindow).entryAudio.commits > previous,
@@ -613,7 +613,7 @@ test(
         await launch.waitFor()
         const originalTitle = await page.title()
         await launch.click()
-        const dialog = page.getByRole('dialog', { name: 'Most important' })
+        const dialog = page.getByRole('dialog', { name: 'Most Important' })
         const next = dialog.getByRole('button', { name: 'Continue', exact: true })
         await dialog.getByRole('button', { name: 'Stop dictation' }).waitFor()
         await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -630,7 +630,7 @@ test(
             0,
             true,
             'sky-entry-listening-fade',
-            `sky · ${DAY.ymd} · Most important · Dictating most important task`,
+            `sky · ${DAY.ymd} · Most Important · Dictating most important task`,
           ],
         })
         await finishSpeech(page, dialog, 'Review the Atlas draft')

@@ -112,7 +112,7 @@ export function TrackingSetup({
           Tracking
         </TrackingLink>
         <TrackingIcon name="chevron" />
-        <span>{tracker ? 'Edit tracker' : 'New tracker'}</span>
+        <span>{tracker ? 'Edit tracker' : 'New Tracker'}</span>
       </div>
       <header className="sky-tracking-heading">
         <div>
@@ -297,7 +297,7 @@ export function TrackingSetup({
             </p>
           </section>
           <details className="sky-tracking-advanced">
-            <summary>More options</summary>
+            <summary>More Options</summary>
             <div className="sky-tracking-form-grid">
               <TextInput
                 label="Category"

@@ -117,7 +117,7 @@ export function MissedRepliesDialog({
               <Button
                 variant="secondary"
                 size="compact-sm"
-                aria-label={`Add ${item.sender} on ${item.source} to Needs response`}
+                aria-label={`Add ${item.sender} on ${item.source} to Needs Response`}
                 loading={adding === item.id}
                 disabled={adding !== null}
                 onClick={() => void add(item)}

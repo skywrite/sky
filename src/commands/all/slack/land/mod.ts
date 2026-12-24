@@ -101,7 +101,7 @@ export default class SlackLandTask extends Command {
     }
     if (!rules.dms && !rules.mentions && !rules.own) {
       output.log(
-        'Everything under For you is off; nothing lands. Switch something on under Settings › Connections › Slack.',
+        'Everything under For You is off; nothing lands. Switch something on under Settings › Connections › Slack.',
       )
       return CommandResult.success(empty)
     }

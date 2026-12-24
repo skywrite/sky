@@ -804,7 +804,7 @@ test(
           await page.goto(`${origin}/${JAN_DAY}`)
           if (index === 1) await page.getByRole('button', { name: 'Show details', exact: true }).click()
           await page.waitForSelector('.sky-day button[aria-label="Add a file"]:not([disabled])')
-          const title = 'sky · Tuesday, January 27, 2026 · Day record'
+          const title = 'sky · Tuesday, January 27, 2026 · Day Record'
           await page.waitForFunction((title) => document.title === title, title)
           if (index === 0) {
             await dispatchFileDrop(page, '.sky-day .sky-col', [

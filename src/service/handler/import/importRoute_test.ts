@@ -1104,7 +1104,7 @@ test('start runs the door, streams its output, parks its questions, and files', 
       run: 'Personal',
       // The plan and the progress line land on the job as the stream is read.
       plan: ['transcribe', 'file'],
-      line: 'Needs you · Interactive Review',
+      line: 'Needs You · Interactive Review',
     },
   })
 
@@ -1941,7 +1941,7 @@ test('a waiting text import strips prompt hints in its status line and deduplica
   assert({
     given: 'dragged text started as a meeting and waiting on its write-up check, then dropped again (LF and CRLF)',
     should:
-      'expose the clean Needs you status line and return the existing import without staging or running a second one',
+      'expose the clean Needs You status line and return the existing import without staging or running a second one',
     actual: {
       title: waitingList[0]?.title,
       state: waitingList[0]?.state,
@@ -1956,7 +1956,7 @@ test('a waiting text import strips prompt hints in its status line and deduplica
     expected: {
       title: 'Text 9:31',
       state: 'needs-you',
-      line: 'Needs you · Any corrections?',
+      line: 'Needs You · Any corrections?',
       redropStatuses: [200, 200],
       existingIds: [job.id, job.id],
       newJobs: [undefined, undefined],

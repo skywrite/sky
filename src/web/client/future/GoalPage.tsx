@@ -228,7 +228,7 @@ export function GoalPage({
       )}
 
       {goal.smaller.length > 0 && (
-        <Section title="Smaller goals" count={goal.smaller.length}>
+        <Section title="Smaller Goals" count={goal.smaller.length}>
           <p className="sky-future-note">
             A different outcome that serves this one. It has its own file, with a line saying it serves this goal.
           </p>
@@ -242,7 +242,7 @@ export function GoalPage({
         </Section>
       )}
       {goal.inForce.length > 0 && (
-        <Section title="In force" count={goal.inForce.length}>
+        <Section title="In Force" count={goal.inForce.length}>
           <div className="sky-future-rows">
             {goal.inForce.map((tie) => (
               <Row key={tie.file} end={tie.since && `Since ${when(tie.since)}`}>
@@ -253,7 +253,7 @@ export function GoalPage({
         </Section>
       )}
       {goal.toDecide.length > 0 && (
-        <Section title="To decide" count={goal.toDecide.length}>
+        <Section title="To Decide" count={goal.toDecide.length}>
           <div className="sky-future-rows">
             {goal.toDecide.map((tie) => (
               <Row key={tie.file} end={tie.since && `Open since ${when(tie.since)}`}>
@@ -264,7 +264,7 @@ export function GoalPage({
         </Section>
       )}
       {goal.habits.length > 0 && (
-        <Section title="Habits that move it" count={goal.habits.length}>
+        <Section title="Habits That Move It" count={goal.habits.length}>
           <div className="sky-future-rows">
             {goal.habits.map((tie) => (
               <Row key={tie.name}>
@@ -300,7 +300,7 @@ export function GoalPage({
         </Section>
       )}
       {goal.bodyHtml.trim() && (
-        <Section title="In your words">
+        <Section title="In Your Words">
           <RenderedHtml className="sky-future-document" html={goal.bodyHtml} />
         </Section>
       )}

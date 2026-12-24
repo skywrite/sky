@@ -21,7 +21,7 @@ commitments. Its model has no tools or delivery authority. Chat exposes it as
 communications call the same writer. Chat's shared system prompt routes personal
 drafting and accepted revisions to this tool, including when a built-in prompt is customized.
 
-Settings → AI → Models → By tool selects the [chat tool model](../../../_shared-ts/ai/docs/README.md) for Ghostwriter.
+Settings → AI → Models → By Tool selects the [chat tool model](../../../_shared-ts/ai/docs/README.md) for Ghostwriter.
 The draft store serves many conversations and Outbox at once.
 `runGhostwriter` scopes the calling model to a single tool invocation or retry so simultaneous chats can inherit
 different models without changing the shared writer.
@@ -37,7 +37,7 @@ Without a token, it can instead try the same draft once at the next lower suppor
 The draft records the effort that worked. A failed chat call retains the last effort attempted.
 An explicit output limit stands. Recovery happens inside generation, before any draft version is written.
 
-Settings → Me → Writing style selects `ai.writingVoiceProfile` for other calls, including Outbox and writing practice.
+Settings → Me → Writing Style selects `ai.writingVoiceProfile` for other calls, including Outbox and writing practice.
 It defaults to `default-fable-5.2-high`.
 `model.ts` reads the selection and custom profile definition on every call.
 An unavailable selection reports the setting to repair.

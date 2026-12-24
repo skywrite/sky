@@ -18,8 +18,8 @@ export function CalendarPicker({
           Calendars · {count}/{calendars.length}
         </Button>
       </Popover.Target>
-      <Popover.Dropdown className="sky-find-calendar-picker" aria-label="Calendars for availability">
-        <strong>Calendars for availability</strong>
+      <Popover.Dropdown className="sky-find-calendar-picker" aria-label="Calendars for Availability">
+        <strong>Calendars for Availability</strong>
         <div className="sky-find-calendar-list">
           {calendars.map(({ id, label }) => {
             const on = !disabled.includes(id)

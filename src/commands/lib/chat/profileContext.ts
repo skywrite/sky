@@ -1,6 +1,6 @@
 import { readOptional } from '#lib/outbox/files.ts'
 
-/** Read at session creation so About me edits apply to the next conversation. */
+/** Read at session creation so About Me edits apply to the next conversation. */
 export async function profileContext(config: Record<string, unknown>): Promise<string> {
   if (typeof config.FILE_ABOUT_ME !== 'string') return ''
   const profile = (await readOptional(config.FILE_ABOUT_ME))?.trim()

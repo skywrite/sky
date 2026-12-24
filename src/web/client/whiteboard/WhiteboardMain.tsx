@@ -1,6 +1,6 @@
 /**
  * Persistent notebook whiteboard (`time/whiteboard.md`) with two tabs:
- * - Rich text: Sky's shared WYSIWYG Markdown editor with formatting toolbar & `/` menu
+ * - Rich Text: Sky's shared WYSIWYG Markdown editor with formatting toolbar & `/` menu
  * - Raw: Markdown-highlighted native `<textarea>` for guaranteed plain-text copy/paste
  */
 
@@ -233,7 +233,7 @@ export function WhiteboardMain({
               onClick={() => switchTab('rich')}
               onKeyDown={onTabKeyDown}
             >
-              Rich text
+              Rich Text
             </button>
             <button
               ref={rawTabRef}

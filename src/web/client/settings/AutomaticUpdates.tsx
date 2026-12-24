@@ -132,7 +132,7 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
     : 'Check once between 10 pm and 4 am after more than three hours away, before you start the new notebook day. Installs wait for the full CI suite (personal-ready).'
   return (
     <>
-      <Block head="Automatic updates">
+      <Block head="Automatic Updates">
         {event && event.id !== notice?.id && <ActivityRow entry={event} />}
         {notice && (
           <ActivityRow

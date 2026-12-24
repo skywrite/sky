@@ -80,7 +80,7 @@ test('resume() names the next step from what is done', async () => {
     [['review', 'writeup'], 'Writing it up'],
     [['writeup', 'extract'], 'Checking the write-up'],
     [['extract', 'questions'], 'Filing'],
-    [['extract', 'filed'], 'Action items'],
+    [['extract', 'filed'], 'Action Items'],
   ]
   assert({
     given: 'each combination of kept stages',

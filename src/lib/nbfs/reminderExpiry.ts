@@ -3,7 +3,7 @@ import { calendarDayStart, Instant, PlainDate, ZonedDateTime } from '#universal/
 export const HOUR_MS = 3_600_000
 export const DAY_MS = 24 * HOUR_MS
 
-/** Reminders dropping within this window rise to the top "Expiring soon" tier. */
+/** Reminders dropping within this window rise to the top "Expiring Soon" tier. */
 export const EXPIRING_SOON_HOURS = 24
 export const EXPIRING_SOON_MS = EXPIRING_SOON_HOURS * HOUR_MS
 
@@ -100,7 +100,7 @@ export function legacyFirstSeenEpochMs(firstSeenYmd: string, timezone: string): 
 
 /**
  * Compute when an ad-hoc reminder becomes eligible to expunge and whether it belongs
- * in the top 24-hour "Expiring soon" priority tier.
+ * in the top 24-hour "Expiring Soon" priority tier.
  *
  * The 3-day window is approximate: expiry is held until both the rolling window AND
  * today's 6-hour active-day grace floor have elapsed, and never fires during overnight

@@ -38,7 +38,7 @@ async function fixture() {
   return { root, file, host, app, send, reads, dispose: () => rm(root, { recursive: true, force: true }) }
 }
 
-test('About me saves a usable first profile, preserves metadata, and rejects stale edits', async () => {
+test('About Me saves a usable first profile, preserves metadata, and rejects stale edits', async () => {
   const f = await fixture()
   try {
     const initial = await f.host.read()
@@ -90,7 +90,7 @@ test('About me saves a usable first profile, preserves metadata, and rejects sta
   }
 })
 
-test('About me learns from readable links as an unsaved suggestion and handles inaccessible sources', async () => {
+test('About Me learns from readable links as an unsaved suggestion and handles inaccessible sources', async () => {
   const f = await fixture()
   try {
     const input = {
@@ -127,7 +127,7 @@ test('About me learns from readable links as an unsaved suggestion and handles i
   }
 })
 
-test('About me edits retain legacy sections and do not overwrite malformed frontmatter', async () => {
+test('About Me edits retain legacy sections and do not overwrite malformed frontmatter', async () => {
   const f = await fixture()
   try {
     await mkdir(path.dirname(f.file), { recursive: true })

@@ -41,7 +41,7 @@ export function ModelsPane({
   let title: string = modelViews[view].title
   if (detail?.kind === 'task') title = task ? `${task.label} model` : 'Task unavailable'
   if (detail?.kind === 'tool') title = tool ? `${tool.label} model` : 'Tool unavailable'
-  if (detail?.kind === 'decisions') title = 'Background decisions'
+  if (detail?.kind === 'decisions') title = 'Background Decisions'
   if (detail?.kind === 'new') title = 'New language preset'
   if (detail?.kind === 'preset') title = preset ? presetTitle(preset) : detail.name || 'Preset'
   if (detail?.kind === 'role')
@@ -94,15 +94,15 @@ export function ModelsPane({
         </a>
         <a href={tasksHref} aria-current={view === 'tasks' ? 'page' : undefined}>
           <ModelIcon name="tasks" />
-          By task
+          By Task
         </a>
         <a href={toolsHref} aria-current={view === 'tools' ? 'page' : undefined}>
           <ModelIcon name="tools" />
-          By tool
+          By Tool
         </a>
         <a href={libraryHref} aria-current={library ? 'page' : undefined}>
           <ModelIcon name="layers" />
-          Preset library
+          Preset Library
         </a>
       </nav>
       {loadError && (

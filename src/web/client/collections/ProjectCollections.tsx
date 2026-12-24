@@ -20,7 +20,7 @@ export function ProjectCollections({ project, name }: { project: string; name: s
   const [preview, open] = useState<Evidence>()
   useEffect(() => {
     const old = document.title
-    document.title = 'sky · ' + (editing ? 'Edit documents' : creating ? 'New collection' : 'Documents') + ' · ' + name
+    document.title = 'sky · ' + (editing ? 'Edit documents' : creating ? 'New Collection' : 'Documents') + ' · ' + name
     return () => {
       document.title = old
     }
@@ -91,7 +91,7 @@ export function ProjectCollections({ project, name }: { project: string; name: s
   const options = overview?.collections.filter((c) => !links?.some((l) => l.id === c.id)) ?? []
   return (
     <section className="skc-select">
-      <h2>Project documents</h2>
+      <h2>Project Documents</h2>
       <p>
         {primary
           ? 'Add individual files or include other collections. Pin the versions you want Sky to use when you ask for a project review.'

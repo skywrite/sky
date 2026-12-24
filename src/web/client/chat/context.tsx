@@ -267,7 +267,7 @@ function Entry({ entry, last }: { entry: TimelineEntry; last: boolean }) {
         )}
         {entry.pushedOut.length > 0 && (
           <>
-            <div className="sky-tl-label">Pushed out by budget · {entry.pushedOut.length}</div>
+            <div className="sky-tl-label">Pushed Out by Budget · {entry.pushedOut.length}</div>
             {entry.pushedOut.map((doc) => (
               <Fragment key={doc.path}>
                 <ChangeRow doc={doc} mark="cut" />
@@ -277,7 +277,7 @@ function Entry({ entry, last }: { entry: TimelineEntry; last: boolean }) {
         )}
         {entry.tools.length > 0 && (
           <>
-            <div className="sky-tl-label">Also used</div>
+            <div className="sky-tl-label">Also Used</div>
             {entry.tools.map((call, i) => (
               <Fragment key={i}>
                 <ToolRow call={call} />
@@ -463,7 +463,7 @@ export function ContextBody({
                 className="sky-panel-filter"
               />
               <div className="sky-panel-label">
-                In context <span className="sky-mini">{kept.length}</span>
+                In Context <span className="sky-mini">{kept.length}</span>
               </div>
               {kept.length === 0 && <div className="sky-ctx-empty">Nothing{filter ? ' matches' : ' in context'}.</div>}
               <Rows docs={kept} busy={busy} onAct={readOnly ? undefined : onAct} />
@@ -471,7 +471,7 @@ export function ContextBody({
               {cut.length > 0 && (
                 <>
                   <div className="sky-panel-label">
-                    Left out <span className="sky-mini">{cut.length}</span>
+                    Left Out <span className="sky-mini">{cut.length}</span>
                   </div>
                   <Rows docs={cut} busy={busy} onAct={readOnly ? undefined : onAct} />
                 </>

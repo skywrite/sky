@@ -693,7 +693,7 @@ a person can see and touch:
   and the turn's context-log entry (`usage`). The routes keep each reply's
   counts with the thread (`usage` on `GET /chat/:id`, by turn index) and
   send them on the `turn` frame with the profile that answered. The page
-  keeps the model, token usage, and timing under **Reply details**, closed
+  keeps the model, token usage, and timing under **Reply Details**, closed
   by default beneath each completed reply. Opening it shows labeled
   values grouped into Tokens and Time; cached input is identified as part
   of total input. Errors remain visible beside the reply. The terminal

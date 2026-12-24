@@ -52,7 +52,7 @@ export function OutboxRail({
       </section>
       {asks.length > 0 && (
         <section className="sky-rail-sec">
-          <h3 className="sky-rail-sec-h">The ask</h3>
+          <h3 className="sky-rail-sec-h">The Ask</h3>
           {asks.map((request) => {
             const who = authorOf(request.origin)
             const at = request.origin.at ? askedLabel(request.origin.at) : ''
@@ -72,7 +72,7 @@ export function OutboxRail({
       )}
       {requests.length > 0 && (
         <details className="sky-outbox-requests">
-          <summary>Requests in this conversation · {requests.length}</summary>
+          <summary>Requests in This Conversation · {requests.length}</summary>
           {requests.map((request) => (
             <section key={request.id}>
               <strong>{request.summary}</strong>
@@ -113,7 +113,7 @@ export function OutboxRail({
       )}
       {Boolean(item.workstreams?.length) && (
         <section className="sky-rail-sec">
-          <h3 className="sky-rail-sec-h">Linked work</h3>
+          <h3 className="sky-rail-sec-h">Linked Work</h3>
           <div className="sky-outbox-pills">
             {item.workstreams!.map((link) => (
               <Button

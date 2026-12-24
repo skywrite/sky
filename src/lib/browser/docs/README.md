@@ -28,7 +28,7 @@ Without an OpenAI key, the person's reasoning model does. Jev drives only behind
 
 ## Existing Brave
 
-Settings → Browser automation can select the person's everyday Brave profile.
+Settings → Browser Automation can select the person's everyday Brave profile.
 The person installs Microsoft's Playwright extension in that profile and supplies
 its connection token. `existing/settings.ts` stores the token in the OS Keychain
 as `browser/playwright-extension`; `~/.sky/browser/connection.json` holds only
@@ -633,7 +633,7 @@ are the person's to pick once, in the terminal. A manager that is locked
 or waiting for approval is reported, and the keychain entry stands in when
 there is one.
 
-Connecting the account under Settings → Browser automation, or saving the
+Connecting the account under Settings → Browser Automation, or saving the
 keychain entry, is the grant, so a 07:00 automation can use the login
 with no one at the machine. This is the owner's ruling of 2026-09-30 for
 a batch integration's own origin; the private worker's run-scoped native

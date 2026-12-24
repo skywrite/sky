@@ -248,9 +248,9 @@ export function PlacesMain({ route, navigate }: { route: string; navigate: (href
                   <div className="sky-places-navigation">
                     <nav className="sky-places-tabs" aria-label="Place kinds">
                       {[
-                        ['all', 'All places'],
+                        ['all', 'All Places'],
                         ['venues', 'Venues'],
-                        ['areas', 'Cities & areas'],
+                        ['areas', 'Cities & Areas'],
                       ].map(([kind, label]) => (
                         <button
                           key={kind}
@@ -353,7 +353,7 @@ export function PlacesMain({ route, navigate }: { route: string; navigate: (href
                             {areas.length > 0 && (
                               <>
                                 <h2 className="sky-places-group">
-                                  Cities &amp; areas <span>{areas.length}</span>
+                                  Cities &amp; Areas <span>{areas.length}</span>
                                 </h2>
                                 {rows(areas)}
                               </>

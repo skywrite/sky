@@ -2534,7 +2534,7 @@ function ActionItems({
       return next
     })
   return (
-    <Block head="Action items" mini={`${options.length} from the summary`}>
+    <Block head="Action Items" mini={`${options.length} from the summary`}>
       <div className="sky-lead" style={{ marginBottom: 6 }}>
         {prompt.prompt.message.replace(/\s*\(.*\)\s*$/, '')}
       </div>
@@ -2693,7 +2693,7 @@ function PlaceItems({
 
   return (
     <Block
-      head="Action items"
+      head="Action Items"
       mini={`${p.items.length} from the summary${items.length > p.items.length ? ` · ${items.length - p.items.length} added` : ''}`}
     >
       <ActionSource source={p.source} />
@@ -3089,7 +3089,7 @@ function Placed({ placed, lines }: { placed: NonNullable<Derived['placed']>; lin
   }
 
   return (
-    <Block head="Action items" mini={`${acceptedCount} accepted · ${declined} stay in the notes`}>
+    <Block head="Action Items" mini={`${acceptedCount} accepted · ${declined} stay in the notes`}>
       <ActionSource source={p.source} />
       {acceptedCount === 0 && <p className="sky-lead">No tasks added.</p>}
       <div className="sky-placed">

@@ -73,7 +73,7 @@ export function MorePanel({
                 onClose()
               }}
             >
-              <strong>Sidebar shortcuts</strong>
+              <strong>Sidebar Shortcuts</strong>
               {draft.map((href, slot) => (
                 <NativeSelect
                   key={slot}

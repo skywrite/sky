@@ -22,7 +22,7 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
   const missingId = key ? new URLSearchParams('id=' + key).get('id') : null
   const title =
     mode === 'new'
-      ? 'New collection'
+      ? 'New Collection'
       : mode === 'connections'
         ? 'Connections'
         : mode === 'share'
@@ -115,7 +115,7 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
                 <p>
                   Collection unavailable.{' '}
                   <button className="skc-link" onClick={() => navigate(library)}>
-                    All collections
+                    All Collections
                   </button>
                 </p>
                 {!report.guest && missingId && report.problems.length > 0 && <EvidenceReview row={{ id: missingId }} />}

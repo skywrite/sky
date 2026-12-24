@@ -23,7 +23,7 @@ The group's root commands, and where the depth lives:
   Sheets and Slides from a mission. Its docs live in
   [`agent/docs/`](../agent/docs/README.md).
 - `google:browser` signs in to Google in Sky's shared browser connection (connected
-  Brave when enabled in Settings → Browser automation, otherwise Sky's persistent
+  Brave when enabled in Settings → Browser Automation, otherwise Sky's persistent
   browser) for anchored comments, suggested edits, and Calendar/Zoom invitations.
 - `google:email:*` (Gmail) and `google:calendar:*` have their own trees;
   Gmail's docs live in [`email/docs/`](../email/docs/README.md).

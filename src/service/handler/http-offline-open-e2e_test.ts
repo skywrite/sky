@@ -40,7 +40,7 @@ test({ name: 'the app opens from its saved copy while the Mac is out of reach', 
         given: 'no connection to the Mac, on the start page',
         should: 'open the app from its saved copy, on the open day as last saved',
         actual: [await frameShown(page), await page.title()],
-        expected: [true, 'sky · Monday, April 8, 2030 · Day record'],
+        expected: [true, 'sky · Monday, April 8, 2030 · Day Record'],
       })
 
       await page.goto(`${link.origin}/${DAY.ymd}`)

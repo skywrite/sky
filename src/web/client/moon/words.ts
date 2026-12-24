@@ -25,7 +25,7 @@ function chase(tonight: Tonight, left: number): 'first' | 'best' | 'another' {
   return tonight.answered + left > held.answered ? 'best' : 'another'
 }
 
-/** The banner over Needs response. `left` is how many of today's messages still wait. */
+/** The banner over Needs Response. `left` is how many of today's messages still wait. */
 export function bannerWords(tonight: Tonight, left: number): { title: string; line: string } {
   const name = `${moonLook(tonight.day).name} Moon`
   const month = MONTHS[Number(tonight.day.slice(5, 7)) - 1]

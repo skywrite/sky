@@ -11,7 +11,7 @@ import { wizardHref } from './routes.ts'
 import { TieLink } from './TieLink.tsx'
 import { listed } from './words.ts'
 
-const TITLE: Record<FutureDecision['state'], string> = { open: 'To decide', inForce: 'In force', decided: 'Decided' }
+const TITLE: Record<FutureDecision['state'], string> = { open: 'To Decide', inForce: 'In Force', decided: 'Decided' }
 const STANDS: Record<WizardSummary['status'], string> = {
   thinking: 'Sky is thinking it through',
   ready: 'Ready to pick up',
@@ -175,7 +175,7 @@ export function DecisionsList({
       {unfinished.length > 0 && (
         <section className="sky-future-section" aria-labelledby="sky-future-decisions-unfinished">
           <h2 id="sky-future-decisions-unfinished">
-            Being worked through<small>{unfinished.length}</small>
+            Being Worked Through<small>{unfinished.length}</small>
           </h2>
           <div className="sky-future-rows">
             {unfinished.map((wizard) => (

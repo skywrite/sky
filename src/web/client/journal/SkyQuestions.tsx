@@ -26,10 +26,10 @@ export function SkyQuestions({
   return (
     <section className="sky-journal-suggestions">
       <h1 ref={heading} tabIndex={-1}>
-        Sky’s questions
+        Sky’s Questions
       </h1>
       {reviewed ? (
-        <p>You’ve set these questions aside. You can revisit them in Your reflections.</p>
+        <p>You’ve set these questions aside. You can revisit them in Your Reflections.</p>
       ) : running ? (
         <div role="status" className="sky-journal-progress">
           <Loader size="sm" aria-hidden="true" />
@@ -48,7 +48,7 @@ export function SkyQuestions({
       )}
       <div className="sky-journal-suggestion-actions">
         {reviewed ? (
-          <Button onClick={onReview}>Your reflections</Button>
+          <Button onClick={onReview}>Your Reflections</Button>
         ) : (
           !running && (
             <Button variant="primary" disabled={busy} onClick={onRetry}>

@@ -54,7 +54,7 @@ export function DecisionDialog({
         }).catch(() => null),
       )
       if (failure) setError(`Couldn’t save the background decision model. ${failure}`)
-      else if (onSaved) await onSaved(`Background decisions now use ${selected.providerLabel}.`)
+      else if (onSaved) await onSaved(`Background Decisions now use ${selected.providerLabel}.`)
       else {
         await reload()
         onClose()
@@ -68,7 +68,7 @@ export function DecisionDialog({
     <Modal
       opened
       centered
-      title="Background decisions"
+      title="Background Decisions"
       onClose={() => !busy && onClose()}
       closeOnEscape={!busy}
       closeOnClickOutside={!busy}
@@ -110,7 +110,7 @@ export function DecisionDialog({
           </div>
           <section className="sky-model-access">
             <header>
-              <h3>{providerName} API access</h3>
+              <h3>{providerName} API Access</h3>
               <KeyStatus configured={selected.configured} />
             </header>
             <p>

@@ -56,7 +56,7 @@ export function BrowserAutomationMain({
       <div className="sky-scroll">
         <div className="sky-col sky-set" data-section="browser-automation">
           <div className="sky-set-heading">
-            <h1>Browser automation</h1>
+            <h1>Browser Automation</h1>
             <p>How Sky works with websites and signs in with your help.</p>
           </div>
           {error && (
@@ -104,8 +104,8 @@ export function BrowserAutomationMain({
                   uses its existing extensions and sign-ins.
                 </p>
               )}
-              <section className="sky-block sky-browser-managers" aria-label="Password managers">
-                <div className="sky-block-head">Password managers</div>
+              <section className="sky-block sky-browser-managers" aria-label="Password Managers">
+                <div className="sky-block-head">Password Managers</div>
                 <div className="sky-block-pad">
                   <div className="sky-browser-manager-row">
                     <CredentialProviderIcon provider="1password" />
@@ -210,7 +210,7 @@ export function BrowserAutomationMain({
         onClose={() => {
           if (!nativeBusy) setNativeSetup(null)
         }}
-        title="Apple Passwords and passkeys"
+        title="Apple Passwords and Passkeys"
         centered
       >
         <p>

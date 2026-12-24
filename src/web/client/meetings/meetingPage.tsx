@@ -290,7 +290,7 @@ export function MeetingRail({
           </dl>
           {view.previous.length > 0 && (
             <section>
-              <h3>Previous meetings</h3>
+              <h3>Previous Meetings</h3>
               <ul>
                 {view.previous.map((m) => (
                   <li key={m.path}>

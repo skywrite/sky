@@ -25,7 +25,7 @@ import type {
 //      remembered as (1) once used; several such items are the person's to
 //      choose between, once;
 //   3. the integration's own entry in Sky's keychain.
-// The grant is connecting the account under Settings → Browser automation, or
+// The grant is connecting the account under Settings → Browser Automation, or
 // saving the keychain entry, and switching the integration on: the owner's
 // ruling of 2026-09-30 for batch integrations' own origins. Trusted code only.
 // The purpose and origin are the integration's, never-fill items and excluded

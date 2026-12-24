@@ -48,7 +48,7 @@ test(
       c.json({
         theme: 'system',
         textSize: 'default',
-        models: [{ role: 'chat', label: 'New chats', value: '', profile: 'sol' }],
+        models: [{ role: 'chat', label: 'New Chats', value: '', profile: 'sol' }],
         profiles: [{ name: 'sol', builtin: true, provider: 'openai', model: 'gpt-6.1-sol', roles: ['chat'] }],
         experimental: { contextPreflight: false },
       }),
@@ -145,13 +145,13 @@ test(
         should: 'keep the sidebar with its days and leave the bar out',
         actual: [
           await side.isVisible(),
-          await side.getByText('Past days', { exact: true }).isVisible(),
+          await side.getByText('Past Days', { exact: true }).isVisible(),
           await bar.isVisible(),
         ],
         expected: [true, true, false],
       })
 
-      const footer = side.getByRole('group', { name: 'Sidebar shortcuts' })
+      const footer = side.getByRole('group', { name: 'Sidebar Shortcuts' })
       const desktopMore = footer.getByRole('button', { name: 'More' })
       const panel = page.getByRole('dialog', { name: 'More', exact: true })
       const pins = () =>
@@ -408,7 +408,7 @@ test(
       await capture('conversation')
       await chatBack.click()
       await chatTab.click()
-      const live = page.getByRole('region', { name: 'Live chats' })
+      const live = page.getByRole('region', { name: 'Live Chats' })
       await live.waitFor()
       await capture('chat')
       assert({

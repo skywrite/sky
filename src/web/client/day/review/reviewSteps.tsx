@@ -7,7 +7,7 @@ import {
 
 export const steps: Record<ReviewStep, { label: string; title: string; description: string; empty: string }> = {
   important: {
-    label: 'Most important',
+    label: 'Most Important',
     title: 'How did your Most Importants go?',
     description: 'Save an outcome on this day or copy unfinished work to today.',
     empty: 'No unfinished Most Importants to review.',

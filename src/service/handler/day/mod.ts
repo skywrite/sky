@@ -170,7 +170,7 @@ export interface DayView {
   allowSummarizedEdits?: boolean
   /** True when this summarized past day can be refreshed from the UI. */
   canRefreshSummary?: boolean
-  /** Present on Today when Multi-day Catch-Up is enabled and >=2 past days are open. */
+  /** Present on Today when Multi-day Catch-up is enabled and >=2 past days are open. */
   catchUp?: { days: string[] } | null
   /**
    * The notebook clock when this view was built, `YYYY-MM-DD HH:MM`. A device that shows its saved

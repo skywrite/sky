@@ -20,9 +20,9 @@ export function WeekSummary({
   const partial = Boolean(view?.missing.length)
 
   return (
-    <section aria-label="Weekly summary">
+    <section aria-label="Weekly Summary">
       <Block
-        head="Weekly summary"
+        head="Weekly Summary"
         mini={view?.path ? 'Saved' : view ? `${view.availableDays} of 7 daily summaries` : undefined}
       >
         <div className="sky-week-summary">

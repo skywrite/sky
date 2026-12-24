@@ -86,7 +86,7 @@ export function BriefTab({
                 </span>
               </div>
               <details className="sky-workstream-disclosure">
-                <summary>Goals and evidence</summary>
+                <summary>Goals and Evidence</summary>
                 {goals.map((goal) => (
                   <div key={goal.id}>
                     <strong>
@@ -140,14 +140,14 @@ export function BriefTab({
         )}
         {active && attention && (
           <section className="sky-workstream-section sky-workstream-brief-next sky-project-decision">
-            <h3>{attention.kind === 'decision' ? 'Your next decision' : 'Needs your review'}</h3>
+            <h3>{attention.kind === 'decision' ? 'Your Next Decision' : 'Needs Your Review'}</h3>
             <ActivityRow key={attention.id} activity={attention} />
           </section>
         )}
         {!active ? null : nextActions.length || waiting ? (
           <section className="sky-workstream-section sky-workstream-brief-next">
             <div className="sky-workstream-section-head">
-              <h3>Next steps</h3>
+              <h3>Next Steps</h3>
               <Button size="xs" onClick={() => showView('work')}>
                 View all work
               </Button>
@@ -160,7 +160,7 @@ export function BriefTab({
         ) : (
           <section className="sky-workstream-section">
             <div className="sky-workstream-section-head">
-              <h3>Next move</h3>
+              <h3>Next Move</h3>
               <Button size="xs" onClick={() => showView('work')}>
                 View all work
               </Button>
@@ -254,7 +254,7 @@ export function BriefTab({
         )}
         <section className="sky-workstream-section sky-workstream-brief-relations">
           <div className="sky-workstream-section-head">
-            <h3>The wider picture</h3>
+            <h3>The Wider Picture</h3>
             <Button size="xs" onClick={() => onRelate(item.id)}>
               Relate to…
             </Button>

@@ -20,7 +20,7 @@ export function DecisionReasoning({ activity, item }: { activity: DecisionWork; 
           </p>
           {record.outcome === 'escalated' && (
             <div className="sky-workstream-decision-escalation">
-              <strong>Needs your judgment</strong>
+              <strong>Needs Your Judgment</strong>
               <ul>
                 {record.reasons.map((reason, index) => (
                   <li key={index}>{readableReason(item, reason)}</li>
@@ -30,7 +30,7 @@ export function DecisionReasoning({ activity, item }: { activity: DecisionWork; 
           )}
           {!!record.contradictions.length && (
             <div className="sky-workstream-decision-escalation">
-              <strong>Conflicting information</strong>
+              <strong>Conflicting Information</strong>
               <ul>
                 {record.contradictions.map((contradiction, index) => (
                   <li key={index}>{contradiction}</li>
@@ -59,7 +59,7 @@ export function DecisionReasoning({ activity, item }: { activity: DecisionWork; 
       )}
       {record && (
         <details className="sky-workstream-disclosure">
-          <summary>Options, evidence & stakeholder input</summary>
+          <summary>Options, Evidence & Stakeholder Input</summary>
           {record.options.map((option) => (
             <div className="sky-workstream-decision-option" key={option.id}>
               <strong>{option.label}</strong>
@@ -74,7 +74,7 @@ export function DecisionReasoning({ activity, item }: { activity: DecisionWork; 
           <Evidence sources={item.sources} evidence={record.evidence} />
           {!!record.stakeholderEvidence.length && (
             <>
-              <strong>Stakeholder input</strong>
+              <strong>Stakeholder Input</strong>
               {record.stakeholderEvidence.map((entry, index) => (
                 <div key={`${entry.stakeholderId}-${index}`}>
                   <p>{item.stakeholders.find((person) => person.id === entry.stakeholderId)?.name ?? 'Stakeholder'}</p>
@@ -85,7 +85,7 @@ export function DecisionReasoning({ activity, item }: { activity: DecisionWork; 
           )}
           {!!record.risks.length && (
             <>
-              <strong>Risks considered</strong>
+              <strong>Risks Considered</strong>
               <ul>
                 {record.risks.map((risk, index) => (
                   <li key={index}>{risk}</li>

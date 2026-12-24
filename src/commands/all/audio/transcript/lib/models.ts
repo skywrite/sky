@@ -72,7 +72,7 @@ export function resolveTranscriptionModel(value?: string, provider?: string): Tr
   }
   const model = TRANSCRIPTION_MODELS.find((entry) => (provider ? entry.provider === provider : entry.value === saved))
   if (!model)
-    throw new Error('Choose OpenAI, Mistral, or MacWhisper in Settings → AI → Speech & audio → File transcription.')
+    throw new Error('Choose OpenAI, Mistral, or MacWhisper in Settings → AI → Speech & Audio → File Transcription.')
   return model
 }
 

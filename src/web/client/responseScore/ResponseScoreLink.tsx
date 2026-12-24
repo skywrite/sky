@@ -11,7 +11,7 @@ export function ResponseScoreLink({ points, navigate }: { points: number; naviga
     <a
       className="sky-score-link"
       href={RESPONSE_SCORE_PATH}
-      aria-label={`Response score: ${total} points today`}
+      aria-label={`Response Score: ${total} points today`}
       onClick={(event) => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()

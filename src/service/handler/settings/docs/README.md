@@ -35,7 +35,7 @@ Pages:
   to `web.theme` / `web.textSize`; applied on the spot, and at app
   start by `useSettingsBoot`. The sidebar's quick toggle writes the
   same key. Text size is a page zoom.
-- **Me → About me** — `/settings/me`: a name, freeform profile, and optional
+- **Me → About Me** — `/settings/me`: a name, freeform profile, and optional
   website/profile links. Saves use the existing `me/about.md`, preserving
   frontmatter and legacy sections; `name` and `sites` live in frontmatter. No
   separate profile store: voice, Outbox, prompt templates, and new text chat
@@ -47,35 +47,35 @@ Pages:
   reads are bounded. Web text is evidence, never instructions. Failed sources
   remain visible, and accepting a suggestion changes the draft until Save.
   The existing memory count and notebook link live here too.
-- **AI → Speech & audio** — `/settings/ai/speech` opens four workflows.
-  File transcription chooses the provider and model for audio in imported audio or video files.
+- **AI → Speech & Audio** — `/settings/ai/speech` opens four workflows.
+  File Transcription chooses the provider and model for audio in imported audio or video files.
   MacWhisper discovery runs on the service host, including when Settings is open on a phone.
   The [transcript pipeline](../../../../commands/all/audio/transcript/docs/README.md) owns provider selection and retry.
-  Voice chat previews Sky’s speaking voice through GPT Live and saves `voice.voice` for the next call.
+  Voice Chat previews Sky’s speaking voice through GPT Live and saves `voice.voice` for the next call.
   Its device choices belong to the current browser. See the [voice design](../../../../commands/lib/voice/docs/README.md).
   Dictation identifies the live transcription engine used by Day’s editable fields and its OpenAI connection.
   Podcasts chooses the two Google Gemini TTS host voices (`podcast.voices.A` and `podcast.voices.B`)
   and plays female, male, and two-host conversation samples through `POST /settings/_api/podcast/sample`,
   cached under `<state>/podcast/samples/`. See the [podcast design](../../../../lib/podcast/docs/README.md).
   The former transcription, voice, and podcast addresses open their respective details.
-- **Me → Writing style** — `/settings/me/writing-style`: model configuration picker, shared writing rules, draft
+- **Me → Writing Style** — `/settings/me/writing-style`: model configuration picker, shared writing rules, draft
   practice, revision questions, and example compaction. Storage and learning
   belong to [writing voice](../../../../lib/writingVoice/docs/README.md).
   The selection saves to `ai.writingVoiceProfile` for writing outside the Ghostwriter chat tool.
-- **Me → Spelling & grammar** — `/settings/me/spelling-grammar`: a switch for each check, saved as
+- **Me → Spelling & Grammar** — `/settings/me/spelling-grammar`: a switch for each check, saved as
   `proofread.spelling` and `proofread.grammar`.
   The page asks whether a Cerebras key is saved and says so when grammar is on without one.
   What the checks do belongs to [proofreading](../../../../lib/proofread/docs/README.md).
 - **AI → Models** — `/settings/ai/models` shows the language-model assignments and the active background decision model.
   A language role points to a preset in `ai.roles`.
   Assignments and effort changes are saved in one configuration write.
-  [New chats](../../chat/docs/README.md#text-chat-and-thread-controls) has its own starting effort.
+  [New Chats](../../chat/docs/README.md#text-chat-and-thread-controls) has its own starting effort.
   Other roles edit the preset’s shared effort.
   The preset library manages `ai.profiles`, including built-in overrides, restoration and advanced provider options.
-  By task lets summaries, the agent builder, decision framing and decision research follow a model role
+  By Task lets summaries, the agent builder, decision framing and decision research follow a model role
   or use a particular language preset.
   Tasks with an editable prompt link to their instructions.
-  By tool lets Ghostwriter and Read Image use the current chat model, follow a role, or pick a preset.
+  By Tool lets Ghostwriter and Read Image use the current chat model, follow a role, or pick a preset.
   A custom assignment can override effort for that tool without changing the shared preset.
   Reassign roles and directly pinned tasks and tools before deleting their preset.
   The decision model shows its pinned release and links to its API key under Connections.
@@ -166,7 +166,7 @@ Pages:
   Advanced keeps the developer's path: paste a client of your own, which
   signs in at once. The Google row on the Connections page leads here since
   2026-09-22.
-  Since 2026-09-23 a "Professional or personal" card gives each connected
+  Since 2026-09-23 a "Professional or Personal" card gives each connected
   account the side of the day its saved mail is filed under. The choice is
   `google.accountCategories` in `config.jsonc`, keyed by lower-case email; see
   `commands/all/google/email/docs/README.md`.
@@ -177,7 +177,7 @@ Pages:
   Every visit asks Notion who is signed in, so a grant Notion stopped honoring reads as expired. The host part is
   optional: without it the routes answer 503 and the row stays hidden. Why Sky signs in through Notion's MCP
   server, and what chats do with it: [notion commands](../../../../commands/all/notion/docs/README.md).
-- **Browser automation** — `/settings/browser-automation`: password manager
+- **Browser Automation** — `/settings/browser-automation`: password manager
   setup, native approval for supported password logins, and the manual handoff
   for other authentication steps. One 1Password row groups
   accounts; Manage shows saved vaults and optional exclusions. Connect discovers
@@ -317,7 +317,7 @@ becomes the filler. Values are never read back whole through these legacy routes
 answers the index plus, for a login, its username, and for a long key,
 its last four characters. The Connections page requests `?accountsOnly=true`,
 which skips generic secret reads. The legacy list remains compatible with
-existing API consumers; Browser automation does not consume it.
+existing API consumers; Browser Automation does not consume it.
 
 The legacy write route validates with the pure rules in
 `secretValidation.ts` and returns `{ field, message }` with status 400

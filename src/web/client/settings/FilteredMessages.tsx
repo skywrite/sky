@@ -69,7 +69,7 @@ export function FilteredMessages({
       head={
         <>
           <FilteredIcon name="filter" />
-          Filtered messages <span className="sky-filtered-count">{messages.length}</span>
+          Filtered Messages <span className="sky-filtered-count">{messages.length}</span>
         </>
       }
       note="These messages stay in Beeper and haven’t been added to your notebook. Add a conversation to allow its future messages too."

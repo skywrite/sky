@@ -138,7 +138,7 @@ The model is conservative: it leaves "the team have", which British English acce
 
 ### Each check has a switch
 
-Settings › Me › Spelling & grammar holds two switches, saved as `proofread.spelling` and `proofread.grammar` in the
+Settings › Me › Spelling & Grammar holds two switches, saved as `proofread.spelling` and `proofread.grammar` in the
 config file.
 Both start on.
 

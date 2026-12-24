@@ -150,7 +150,7 @@ Never retry that draft against a newer revision automatically.
 
 A decision being made is written to the notebook as an open decision once the person moves past the first step.
 It is rewritten each time they move to another step or leave the page, and settled when they save.
-So it is a real record while it is worked on: listed under To decide, pinned in every chat like any open decision,
+So it is a real record while it is worked on: listed under To Decide, pinned in every chat like any open decision,
 and there for a chat's `rel:` to point to.
 The first version wrote nothing until the final save, and a chat opened on the decision had no record to pin.
 

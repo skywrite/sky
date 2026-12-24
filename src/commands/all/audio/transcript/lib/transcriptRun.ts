@@ -173,7 +173,7 @@ export async function sha256Of(filePath: string): Promise<string> {
 export function nextStep(done: RunStage[]): string | null {
   const has = (stage: RunStage) => done.includes(stage)
   if (has('journal')) return 'Organizing and filing journals'
-  if (has('filed')) return 'Action items'
+  if (has('filed')) return 'Action Items'
   if (has('questions')) return 'Filing'
   if (has('extract')) return 'Checking the write-up'
   if (has('writeup') || has('review')) return 'Writing it up'

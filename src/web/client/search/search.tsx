@@ -337,7 +337,7 @@ function Preview({
         </section>
         {current?.backlinks?.length || current?.linksError ? (
           <section className="sky-search-preview-section">
-            <h3>Linked from</h3>
+            <h3>Linked From</h3>
             {current.linksError ? (
               <p>Related records could not load.</p>
             ) : (
@@ -639,14 +639,14 @@ export function SearchWorkspace({
                       {dateMode
                         ? `Go to a day · ${data?.day?.date}`
                         : query.trim()
-                          ? 'Best matches'
-                          : 'Recent in your notebook'}
+                          ? 'Best Matches'
+                          : 'Recent in Your Notebook'}
                       <span>{!dateMode && data?.total ? resultCount(data.total) : ''}</span>
                     </div>
                     <div id="sky-search-options" role="listbox" aria-label="Matching notebook items">
                       {options.map((item, index) => (
                         <Fragment key={item.href}>
-                          {dateMode && index === 1 && <div className="sky-search-group">On this day</div>}
+                          {dateMode && index === 1 && <div className="sky-search-group">On This Day</div>}
                           <div
                             id={`sky-search-option-${index}`}
                             role="option"

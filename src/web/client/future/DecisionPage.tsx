@@ -218,7 +218,7 @@ export function DecisionPage({
 
       {rest.length > 0 && (
         <section className="sky-future-section" aria-labelledby="sky-decision-record">
-          <h2 id="sky-decision-record">The record</h2>
+          <h2 id="sky-decision-record">The Record</h2>
           <p className="sky-decision-note">As it is written in the decision’s file.</p>
           <div className="sky-decision-record">
             {rest.map((section) => (
@@ -234,7 +234,7 @@ export function DecisionPage({
       {decision.goals.length > 0 && (
         <section className="sky-future-section" aria-labelledby="sky-decision-goals">
           <h2 id="sky-decision-goals">
-            Goals it weighs on<small>{decision.goals.length}</small>
+            Goals It Weighs On<small>{decision.goals.length}</small>
           </h2>
           <div className="sky-future-rows">
             {decision.goals.map((goal) => (
@@ -248,7 +248,7 @@ export function DecisionPage({
       {decision.decisions.length > 0 && (
         <section className="sky-future-section" aria-labelledby="sky-decision-others">
           <h2 id="sky-decision-others">
-            Decisions it is tied to<small>{decision.decisions.length}</small>
+            Decisions It Is Tied To<small>{decision.decisions.length}</small>
           </h2>
           <div className="sky-future-rows">
             {decision.decisions.map((other) => (

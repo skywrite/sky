@@ -296,7 +296,7 @@ function NetworkBlock({
       </Row>
       <Row
         label="Filter cold outreach"
-        sub="Keep likely unsolicited pitches from first-time contacts out of your notebook. Review them under Filtered messages. Requires TypeSafe under Connections."
+        sub="Keep likely unsolicited pitches from first-time contacts out of your notebook. Review them under Filtered Messages. Requires TypeSafe under Connections."
         last
       >
         <OnOff
@@ -325,7 +325,7 @@ function LastCheck({
 }) {
   const [showSkipped, setShowSkipped] = useState(false)
   return (
-    <Block head="Last check">
+    <Block head="Last Check">
       {lastRun ? (
         <>
           <Row

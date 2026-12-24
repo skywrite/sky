@@ -5,7 +5,7 @@
  * The legacy list/write/delete routes remain compatible with existing
  * consumers; their responses contain presence, usernames and key tails,
  * never complete secret values. Password manager setup lives separately
- * under Browser automation and does not consume these legacy secret routes.
+ * under Browser Automation and does not consume these legacy secret routes.
  *
  * Slack's credentials are agent-slack's: checks stay silent, and explicit
  * recovery restores saved access before a Brave import. Beeper Desktop

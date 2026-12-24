@@ -14,7 +14,7 @@ import { suggestDocsEdit } from './browserSuggestions.ts'
 //   SKY_GOOGLE_E2E=1 bun test commands/all/google/agent/lib/browserSuggestions_e2e_test.ts
 //
 // Needs stored OAuth (sky google:auth) and a Google session in Sky's browser
-// (connected Brave in Settings → Browser automation, or sky google:browser).
+// (connected Brave in Settings → Browser Automation, or sky google:browser).
 // With several stored accounts, pick one via SKY_GOOGLE_E2E_ACCOUNT=<email>.
 
 const enabled = env.get('SKY_GOOGLE_E2E') === '1'

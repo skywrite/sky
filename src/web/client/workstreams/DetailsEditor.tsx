@@ -21,7 +21,7 @@ export function DetailsEditor({
     Object.fromEntries(item.reporting.map((report) => [report.id, report.artifacts.join(', ')])),
   )
   return (
-    <Modal opened onClose={onClose} title="Details that help the work" size="xl">
+    <Modal opened onClose={onClose} title="Details That Help the Work" size="xl">
       <div className="sky-workstream-edit">
         <p>Add what is useful now. These details can develop over time.</p>
         <section>
@@ -287,7 +287,7 @@ export function DetailsEditor({
                   />
                 ))}
                 <div className="sky-workstream-source-permissions">
-                  <strong>Sources this audience may see</strong>
+                  <strong>Sources This Audience May See</strong>
                   <Checkbox
                     label="Include this project · Sensitive"
                     description="Its outcome, progress, decisions, and working notes. The brief may contain mixed private context."

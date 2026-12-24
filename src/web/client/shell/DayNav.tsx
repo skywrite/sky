@@ -43,7 +43,7 @@ export function DayNav({
           </button>
         </div>
       )}
-      <div className="sky-side-label">Past days</div>
+      <div className="sky-side-label">Past Days</div>
       {days.map((d) => (
         <button
           key={d.ymd}
@@ -70,7 +70,7 @@ export function DayNav({
         onClick={() => navigate('/week')}
       >
         <span>
-          This week
+          This Week
           {thisWeek?.due && <span className="sky-wdot" />}
         </span>
         <span className="sky-meta">
@@ -85,7 +85,7 @@ export function DayNav({
           aria-current={isWeek && weekId === thisWeek.next.id ? 'page' : undefined}
           onClick={() => navigate(weekHref(thisWeek.next.id))}
         >
-          <span>Next week</span>
+          <span>Next Week</span>
           <span className="sky-meta">{thisWeek.next.planned ? 'planned' : 'no plan yet'}</span>
         </button>
       )}

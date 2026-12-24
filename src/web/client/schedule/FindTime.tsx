@@ -37,7 +37,7 @@ export function FindTime({
   const proposals = useProposedRanges(text, days, updatingFilters)
   useEffect(() => {
     if (!active) return
-    document.title = 'sky · Find a time'
+    document.title = 'sky · Find a Time'
     const controller = new AbortController()
     setSetupError('')
     void meetingRequest<CalendarSetup>('setup', undefined, controller.signal)
@@ -108,9 +108,9 @@ export function FindTime({
         </p>
       )}
       {connected && search && (days || calendars.length > 0) && (
-        <section aria-label="Your availability">
+        <section aria-label="Your Availability">
           <div className="sky-find-section-head">
-            <h2>Your availability</h2>
+            <h2>Your Availability</h2>
             <div className="sky-find-calendar-controls">
               {calendars.length > 0 && (
                 <CalendarPicker

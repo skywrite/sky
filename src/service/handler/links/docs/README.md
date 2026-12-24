@@ -50,7 +50,7 @@ Empty search suggests up to six people, groups, orgs and projects before recent
 records, taking the best of each type in turn: people and orgs by
 interaction score, groups and projects by link frequency. A score and a link count
 share no scale, so neither type crowds out the others. The owner named in
-About me is never suggested; a search still finds them. A selection
+About Me is never suggested; a search still finds them. A selection
 containing only those entity types suggests every scored or linked entity
 of those types. Link counts are
 distinct source records with a saved `rel`, deduplicated across aliases and
@@ -90,7 +90,7 @@ provides the same picker.
 The writer validates notebook boundaries, resolves filesystem aliases,
 preserves other YAML properties and the exact markdown body, and uses the
 editor's version check. The index is updated after saving so the earlier
-record's Linked from section reflects the new connection immediately.
+record's Linked From section reflects the new connection immediately.
 
 ## Verification
 

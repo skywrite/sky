@@ -198,7 +198,7 @@ export function PlacesDetail({
             </button>
             {geographic && (
               <button className={tab === 'places' ? 'active' : ''} onClick={() => setTab('places')}>
-                Places here <span>{place.children.length}</span>
+                Places Here <span>{place.children.length}</span>
               </button>
             )}
             <button className={tab === 'connections' ? 'active' : ''} onClick={() => setTab('connections')}>
@@ -233,7 +233,7 @@ export function PlacesDetail({
               {geographic && (
                 <section>
                   <h2>
-                    Places here <span className="sky-places-count">{place.children.length}</span>
+                    Places Here <span className="sky-places-count">{place.children.length}</span>
                   </h2>
                   {place.children.length ? (
                     <>
@@ -253,7 +253,7 @@ export function PlacesDetail({
               )}
               {place.people.length > 0 && (
                 <section>
-                  <h2>Connected people &amp; organizations</h2>
+                  <h2>Connected People &amp; Organizations</h2>
                   {place.people.map((person) => (
                     <PlaceLink href={person.href} navigate={navigate} key={person.id} className="sky-places-person">
                       <span>
@@ -270,7 +270,7 @@ export function PlacesDetail({
               )}
               {place.activity.length > 0 && (
                 <section>
-                  <h2>From your notebook</h2>
+                  <h2>From Your Notebook</h2>
                   {activity}
                 </section>
               )}
@@ -287,7 +287,7 @@ export function PlacesDetail({
           )}
           {tab === 'connections' && (
             <section>
-              <h2>Connected records</h2>
+              <h2>Connected Records</h2>
               <p>Where this place appears in your notebook.</p>
               {place.activity.length ? activity : <p>Link a note, meeting, or person to see it here.</p>}
             </section>

@@ -472,7 +472,7 @@ export function toolModel(
   const profiles = getAllProfiles(config)
   if (!Object.hasOwn(profiles, name))
     throw new Error(
-      `${tool.label} cannot use the missing preset “${name}”. Choose a model in Settings → AI → Models → By tool.`,
+      `${tool.label} cannot use the missing preset “${name}”. Choose a model in Settings → AI → Models → By Tool.`,
     )
   const profile = profiles[name]!
   const effort = choice.kind === 'preset' ? toolEffort(profile, choice.effort) : undefined

@@ -625,7 +625,7 @@ function NextPicker({
   const shared = {
     opened,
     onClose,
-    title: 'From next lists',
+    title: 'From Next Lists',
     padding: 0,
     closeOnClickOutside: !busy,
     closeOnEscape: !busy,

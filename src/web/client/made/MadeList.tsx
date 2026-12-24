@@ -47,8 +47,8 @@ export function MadeList({
   return (
     <>
       {stopped.length > 0 && (
-        <section className="sky-made-group" aria-label="Needs you">
-          <h2 className="sky-made-day">Needs you</h2>
+        <section className="sky-made-group" aria-label="Needs You">
+          <h2 className="sky-made-day">Needs You</h2>
           {stopped.map((attempt) => (
             <MadeAttemptRow
               key={attempt.id}
@@ -61,8 +61,8 @@ export function MadeList({
         </section>
       )}
       {making.length > 0 && (
-        <section className="sky-made-group" aria-label="Making now">
-          <h2 className="sky-made-day">Making now</h2>
+        <section className="sky-made-group" aria-label="Making Now">
+          <h2 className="sky-made-day">Making Now</h2>
           {making.map((attempt) => (
             <MadeAttemptRow key={attempt.id} attempt={attempt} state="working" navigate={navigate} />
           ))}

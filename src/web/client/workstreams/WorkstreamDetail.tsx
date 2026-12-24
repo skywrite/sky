@@ -672,7 +672,7 @@ function ArtifactReader({
   onClose: () => void
 }) {
   return (
-    <Modal opened={!!artifact} onClose={onClose} title={artifact?.artifact.title ?? 'Prepared work'} size="xl">
+    <Modal opened={!!artifact} onClose={onClose} title={artifact?.artifact.title ?? 'Prepared Work'} size="xl">
       {artifact && (
         <div className="sky-workstream-artifact-reader">
           <Prose text={artifact.content} />

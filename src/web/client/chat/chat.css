@@ -463,7 +463,7 @@
   opacity: 0.58;
 }
 
-/* Reply details and the work action share a row; branching lives in its menu. */
+/* Reply Details and the work action share a row; branching lives in its menu. */
 .sky-reply-foot {
   display: flex;
   align-items: flex-start;

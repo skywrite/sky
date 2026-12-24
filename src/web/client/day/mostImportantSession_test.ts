@@ -139,7 +139,7 @@ test('describeMostImportantStatus summarizes active requests, drafts, suggestion
       },
       failedSuggest: {
         tone: 'error',
-        title: 'Most important request',
+        title: 'Most Important request',
         detail: 'The model is unavailable.',
         actionLabel: 'Open',
         dismissible: true,

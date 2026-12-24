@@ -163,7 +163,7 @@
   --sky-amber: var(--mantine-color-orange-4);
 }
 
-/* Response score: one pink, lighter as a reply is worth less. Gray is a message nobody answered. */
+/* Response Score: one pink, lighter as a reply is worth less. Gray is a message nobody answered. */
 :root {
   --sky-score-5: #e3038a;
   --sky-score-4: #ff209e;

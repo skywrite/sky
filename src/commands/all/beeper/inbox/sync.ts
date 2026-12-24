@@ -97,7 +97,7 @@ export default class BeeperInboxSyncTask extends Command {
       'A sender whose number or address a people record carries (`phone:`, `email:`)',
       'is filed under that record’s name on every network, whatever the phone calls them.',
       'A voice note is transcribed with the provider chosen under Settings → AI →',
-      'Speech & audio → File transcription when Beeper offers no words, so the file carries them.',
+      'Speech & Audio → File Transcription when Beeper offers no words, so the file carries them.',
       'When Beeper Desktop is closed, Sky opens it in the background (at most every 10 minutes) and tries again.',
       'When it is open but stops answering, Sky restarts it and tries again: never while it is the app',
       'in front, at most once an hour, and after a restart that did not help, not for a day.',

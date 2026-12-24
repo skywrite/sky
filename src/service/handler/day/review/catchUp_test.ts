@@ -196,7 +196,7 @@ test('all recovery features stay disabled by default and leave existing locks in
 
     assert({
       given: 'default config with all recovery toggles off',
-      should: 'hide Catch-Up, refuse catch-up & refresh writes, keep old meetings, and keep summarized days read-only',
+      should: 'hide Catch-up, refuse catch-up & refresh writes, keep old meetings, and keep summarized days read-only',
       actual: [
         todayView.catchUp ?? null,
         todayView.allowSummarizedEdits ?? false,
@@ -214,7 +214,7 @@ test('all recovery features stay disabled by default and leave existing locks in
   }
 })
 
-test('meetingExpireDays drops expired unfiled meetings in Day Review and Catch-Up while keeping recent ones', async () => {
+test('meetingExpireDays drops expired unfiled meetings in Day Review and Catch-up while keeping recent ones', async () => {
   const f = await makeFixture({ meetingExpireDays: 7, multiDayCatchUp: true })
   try {
     const oldReview = (await (await f.reviewRoutes.request('/2030-06-08')).json()) as ReviewView
@@ -287,7 +287,7 @@ test('autoRefreshSummaries unlocks late edits, detects stale summary.md, and ref
   }
 })
 
-test('Multi-day Catch-Up surfaces open days, updates streaks/tracking/meetings, and closes all days in one shot', async () => {
+test('Multi-day Catch-up surfaces open days, updates streaks/tracking/meetings, and closes all days in one shot', async () => {
   const f = await makeFixture({ multiDayCatchUp: true, meetingExpireDays: 7 })
   try {
     const todayView = (await (await f.dayRoutes.request('/')).json()) as DayView
@@ -330,8 +330,8 @@ test('Multi-day Catch-Up surfaces open days, updates streaks/tracking/meetings, 
     }
 
     assert({
-      given: 'three open past days with Multi-day Catch-Up enabled',
-      should: 'surface Catch-Up on Today, persist streak/tracking/skip edits, and close every day cleanly',
+      given: 'three open past days with Multi-day Catch-up enabled',
+      should: 'surface Catch-up on Today, persist streak/tracking/skip edits, and close every day cleanly',
       actual: [
         todayView.catchUp?.days,
         initial.days.map((d) => d.ymd),
@@ -362,7 +362,7 @@ test('Multi-day Catch-Up surfaces open days, updates streaks/tracking/meetings, 
   }
 })
 
-test('already-summarized stale days stay out of Catch-Up and clear staleness on GET /:ymd/summary after refresh', async () => {
+test('already-summarized stale days stay out of Catch-up and clear staleness on GET /:ymd/summary after refresh', async () => {
   const f = await makeFixture({ multiDayCatchUp: true, meetingExpireDays: 7, autoRefreshSummaries: true })
   try {
     // Mark 2030-06-08 as already summarized + stale with a late meeting note.
@@ -390,9 +390,9 @@ test('already-summarized stale days stay out of Catch-Up and clear staleness on 
 
     assert({
       given:
-        'an already-summarized stale day alongside two open days with Catch-Up and Refreshable closed days enabled',
+        'an already-summarized stale day alongside two open days with Catch-up and Refreshable closed days enabled',
       should:
-        'exclude the summarized day from Catch-Up and flip GET /:ymd/summary staleness from true to false on refresh',
+        'exclude the summarized day from Catch-up and flip GET /:ymd/summary staleness from true to false on refresh',
       actual: {
         todayCatchUpDays: todayView.catchUp?.days,
         catchUpDays: catchUp.days.map((d) => d.ymd),

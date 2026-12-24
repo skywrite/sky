@@ -161,7 +161,7 @@ test(
       await reader.keyboard.press('3')
       await reader.keyboard.press('o')
       await reader.getByRole('button', { name: 'Feedback' }).click()
-      await page.getByText('Rich text', { exact: true }).click()
+      await page.getByText('Rich Text', { exact: true }).click()
       await page.locator('.sky-note-editor p').last().click()
       await page.keyboard.press('End')
       await page.keyboard.type(' 1jo')

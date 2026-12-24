@@ -58,7 +58,7 @@ export function NewAgent(props: Props) {
   const ready = route === opened.route
   useEffect(() => {
     if (ready) return
-    document.title = 'sky · Agent setup'
+    document.title = 'sky · Agent Setup'
     if (!route) {
       setOpened({ route: '', key: '' })
       return
@@ -293,7 +293,7 @@ function Page({
             : 'Clarify ' + turn.reply.brief.role
         : ''
   useEffect(() => {
-    document.title = 'sky · ' + (title ? title + ' · ' : '') + 'New agent'
+    document.title = 'sky · ' + (title ? title + ' · ' : '') + 'New Agent'
   }, [title])
   useEffect(() => {
     return () => controller.current?.abort()
@@ -500,7 +500,7 @@ function Page({
             <Button size="sm" className="sky-chat-back" disabled={locked} onClick={() => navigate(AGENTS_HREF)}>
               ‹ Agents
             </Button>
-            <div className="sky-title">New agent</div>
+            <div className="sky-title">New Agent</div>
           </>
         )}
         {!!outcome.trim() && (
@@ -596,7 +596,7 @@ function Page({
                   aria-expanded={progressOpen}
                   onClick={() => (compact ? toggleDrawer(true) : fold(false))}
                 >
-                  Setup progress ›
+                  Setup Progress ›
                 </button>
                 {reviewNow}
               </div>
@@ -644,7 +644,7 @@ function Page({
         </div>
       )}
       <Modal opened={discard} onClose={() => open(false)} centered title="Start over?">
-        <p>Sky will save this conversation in Agent setups and open a blank setup.</p>
+        <p>Sky will save this conversation in Agent Setups and open a blank setup.</p>
         <div className="sky-agent-buttons">
           <Button onClick={() => open(false)}>Keep editing</Button>
           <Button

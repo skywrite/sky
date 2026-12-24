@@ -250,7 +250,7 @@ function ProfilePage({
           )}
           {profile.type === 'person' && profile.cards.length > 0 && (
             <section className="sky-people-cards-section">
-              <h2>Business card</h2>
+              <h2>Business Card</h2>
               <p>Attached to this profile. Tap to inspect.</p>
               <div className="sky-people-card-gallery">
                 {profile.cards.map((card) => (
@@ -279,7 +279,7 @@ function ProfilePage({
           )}
           {profile.activity.length > 0 && (
             <section>
-              <h2>Recent activity</h2>
+              <h2>Recent Activity</h2>
               {activityError && (
                 <p className="sky-people-error" role="alert">
                   {activityError}
@@ -384,13 +384,13 @@ function ProfilePage({
           </dl>
           {profile.current.length > 0 && (
             <section>
-              <h3>Current organizations</h3>
+              <h3>Current Organizations</h3>
               <ul>{orgs(profile.current)}</ul>
             </section>
           )}
           {profile.past.length > 0 && (
             <section>
-              <h3>Past organizations</h3>
+              <h3>Past Organizations</h3>
               <ul>{orgs(profile.past)}</ul>
             </section>
           )}

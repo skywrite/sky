@@ -63,7 +63,7 @@ test('disabled and corrupted extensions fail before opening a browser connection
       given: 'extension failures',
       should: 'identify recovery without disclosing the connection token',
       actual: messages.every(
-        (message) => message.includes('Settings → Browser automation') && !message.includes('mock_Atlas'),
+        (message) => message.includes('Settings → Browser Automation') && !message.includes('mock_Atlas'),
       ),
       expected: true,
     })

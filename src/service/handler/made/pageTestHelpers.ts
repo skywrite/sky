@@ -23,7 +23,7 @@ export async function withMadePage(
     c.json({
       theme: 'system',
       textSize: 'default',
-      models: [{ role: 'chat', label: 'New chats', value: '', profile: 'sol' }],
+      models: [{ role: 'chat', label: 'New Chats', value: '', profile: 'sol' }],
       profiles: [{ name: 'sol', builtin: true, provider: 'openai', model: 'gpt-6.1-sol', roles: ['chat'] }],
       experimental: { contextPreflight: false },
     }),

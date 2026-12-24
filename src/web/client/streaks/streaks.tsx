@@ -619,7 +619,7 @@ function StreakDetail({
           )}
           {streak.bodyHtml && (streak.why || streak.rule) && (
             <details className="sky-streaks-definition">
-              <summary>Full streak definition</summary>
+              <summary>Full Streak Definition</summary>
               <RenderedHtml className="sky-doc sky-streaks-document" html={streak.bodyHtml} />
             </details>
           )}
@@ -676,10 +676,10 @@ export function StreaksMain({ path, search, onNavigate }: { path: string; search
       ? selected?.title || 'Streaks'
       : tab === 'history'
         ? status === 'archived'
-          ? 'Archived streaks · History'
+          ? 'Archived Streaks · History'
           : 'Streaks · History'
         : status === 'archived'
-          ? 'Archived streaks'
+          ? 'Archived Streaks'
           : 'Streaks'
   useEffect(() => {
     document.title = `sky · ${pageTitle}`
@@ -825,8 +825,8 @@ export function StreaksMain({ path, search, onNavigate }: { path: string; search
                   </button>
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Item onClick={() => update({ status: 'active', habit: '' })}>Active streaks</Menu.Item>
-                  <Menu.Item onClick={() => update({ status: 'archived', habit: '' })}>Archived streaks</Menu.Item>
+                  <Menu.Item onClick={() => update({ status: 'active', habit: '' })}>Active Streaks</Menu.Item>
+                  <Menu.Item onClick={() => update({ status: 'archived', habit: '' })}>Archived Streaks</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </div>
@@ -855,7 +855,7 @@ export function StreaksMain({ path, search, onNavigate }: { path: string; search
                 <div className="sky-streaks-overview-intro">
                   <div>
                     <h2>
-                      {status === 'archived' ? 'Previous chapters' : 'Today'}
+                      {status === 'archived' ? 'Previous Chapters' : 'Today'}
                       {status === 'active' && <span className="sky-streaks-today-date">{report.today}</span>}
                     </h2>
                     <p>

@@ -467,7 +467,7 @@ function ItemDetails({
   const shared = {
     opened: true,
     onClose: editor.cancel,
-    title: 'Item details',
+    title: 'Item Details',
     padding: 0,
     closeOnClickOutside: !dirty && !editor.busy,
     closeOnEscape: !editor.busy,

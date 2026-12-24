@@ -14,11 +14,11 @@ waiting to start, and what is waiting for the week after.
 ## Getting there
 
 The sidebar's Days list has a Week list under it with two entries, This
-week and Next week. This week's stamp is the week's number, or, when a day
+Week and Next Week. This week's stamp is the week's number, or, when a day
 is waiting to be started, that day's name and "not started" with a dot; on
 a phone the menu button carries the dot. The page is `/week`, or
-`/week/2026-W36` for any week by its id; the header steps back to Last week
-from this week, and back to This week from any other.
+`/week/2026-W36` for any week by its id; the header steps back to Last Week
+from this week, and back to This Week from any other.
 
 ## What time it is
 
@@ -33,8 +33,8 @@ one and Sunday's Day Review (and summary closure) is one step back.
 
 ## The blocks
 
-- **Weekly summary.** A completed week with a saved summary opens in its reader.
-  The Summary / Week record switch keeps the selected view in the URL.
+- **Weekly Summary.** A completed week with a saved summary opens in its reader.
+  The Summary / Week Record switch keeps the selected view in the URL.
   The reader shows accomplishments, progress against recorded goals, changes and highlights from each day.
   Goal meters compare measured progress with the original target when a revision is known.
   The saved input record identifies which days contributed, including after a missing daily is filled in.
@@ -68,7 +68,7 @@ one and Sunday's Day Review (and summary closure) is one step back.
   the lines and still offers to plan the week around them.
 - **Check-in.** The latest entry of `checkins.md`: the grade and its
   verdict line, the suggested edits, and the way into the file.
-- **For next week**, **Scheduled**, **Next** — on a week still ahead only.
+- **For Next Week**, **Scheduled**, **Next** — on a week still ahead only.
   See below.
 
 ## Next week
@@ -78,7 +78,7 @@ be waiting for it in the standing files at the top of `time/`:
 
 - `next-professional.md` and `next-personal.md` hold `## Week-Next`, the
   queue week:plan appends deferrals to and reads back when it drafts, then
-  `## Next`, the person's backlog, and `## Content`. **For next week** is
+  `## Next`, the person's backlog, and `## Content`. **For Next Week** is
   the queue; its add row appends through the same helper week:plan uses,
   stamped `(pushed 2026-W36)` with the week that pushed it. **Next** is the
   backlog, folded, each line one "Next week ›" from the queue.
@@ -111,7 +111,7 @@ Typing is only for adding a line of their own or giving Sky a direction.
 The file that comes out is the same week.md, in the same shape, so the check-in, the weekly summary and the terminal
 command read it unchanged.
 
-Three steps, in the Most important dialog's frame:
+Three steps, in the Most Important dialog's frame:
 
 1. **Priorities.** The standing order, started from the last plan that exists rather than only the week before, since
    weeks go by unplanned. Each line says whether it was kept or is new, with one reason. Lines Sky left out stay one

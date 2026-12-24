@@ -66,7 +66,7 @@ test(
           await page.locator('.sky-composer [role="textbox"]').fill('Collect the example documents.')
           await page.getByRole('button', { name: 'Send', exact: true }).click()
           await page.getByRole('complementary', { name: 'Plan', exact: true }).waitFor()
-          await page.locator('.sky-plan-attention').getByText('Needs you', { exact: true }).waitFor()
+          await page.locator('.sky-plan-attention').getByText('Needs You', { exact: true }).waitFor()
           const view = page.getByRole('button', { name: 'View plan' })
           const outcome = samplePlan().outcome
           const detail = samplePlan().steps[0]!.detail
@@ -146,7 +146,7 @@ test(
             actual: [
               (await page.title()).includes('Collect the example documents'),
               await page.locator('.sky-plan-queue-note').count(),
-              (await page.locator('.sky-plan-bar').innerText()).includes('Needs you'),
+              (await page.locator('.sky-plan-bar').innerText()).includes('Needs You'),
             ],
             expected: [true, 1, true],
           })
@@ -155,10 +155,10 @@ test(
           await view.waitFor()
           assert({
             given: 'a closed plan after reload',
-            should: 'respect the dismissal while showing Needs you',
+            should: 'respect the dismissal while showing Needs You',
             actual: [
               await page.locator('.sky-plan-panel').count(),
-              (await page.locator('.sky-plan-bar').innerText()).includes('Needs you'),
+              (await page.locator('.sky-plan-bar').innerText()).includes('Needs You'),
               await view.isVisible(),
             ],
             expected: [0, true, true],
@@ -717,7 +717,7 @@ test(
           await composer.fill('Keep this unsent main-chat message.')
           await card.getByRole('button', { name: 'Work on this…', exact: true }).click()
           const panel = page.getByRole('complementary', { name: 'Thread', exact: true })
-          await panel.getByRole('heading', { name: 'Draft discussion', exact: true }).waitFor()
+          await panel.getByRole('heading', { name: 'Draft Discussion', exact: true }).waitFor()
           const replyComposer = panel.getByRole('textbox', { name: 'What would you like to change?', exact: true })
           await replyComposer.fill('Make this warmer; I want the request to feel appreciative.')
           await replyComposer.press('Enter')

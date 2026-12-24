@@ -418,7 +418,7 @@ test('a shared document cannot create work without a cited responsibility', asyn
     await f.share(fact)
     const error = await f.scan('09:00').catch((e) => e.message)
     assert({
-      given: 'a real delivery and a fabricated passage from About me',
+      given: 'a real delivery and a fabricated passage from About Me',
       should: 'reject the proposed work before creating a project',
       actual: [error?.includes('did not match its source'), (await f.store.list()).length],
       expected: [true, 0],

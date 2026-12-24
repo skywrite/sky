@@ -96,7 +96,7 @@ export function recordingTypeMenu(observed: { name: string; count: number }[]) {
   ]
 }
 
-/** The owner's first name from About me, so entry summaries say who spoke. */
+/** The owner's first name from About Me, so entry summaries say who spoke. */
 async function ownerName(file: string): Promise<string> {
   const profile = await readOptional(file).catch(() => undefined)
   return AboutMeDocument.fromMarkdown(profile ?? '').firstName

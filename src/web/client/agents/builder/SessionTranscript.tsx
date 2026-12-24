@@ -29,9 +29,9 @@ export function SessionTranscript({
 }) {
   const { id, revision, data, created, failure } = session
   const [notice, show] = useState('')
-  const title = created?.name ?? data.edits.role ?? data.turns.at(-1)?.reply.brief.role ?? 'New agent'
+  const title = created?.name ?? data.edits.role ?? data.turns.at(-1)?.reply.brief.role ?? 'New Agent'
   useEffect(() => {
-    document.title = 'sky · ' + title + ' · Setup transcript'
+    document.title = 'sky · ' + title + ' · Setup Transcript'
   }, [title])
   const turns = data.turns.flatMap((turn, i) => {
     const { reply, trace } = turn
@@ -92,7 +92,7 @@ export function SessionTranscript({
       </header>
       <h1>{title}</h1>
       <p>
-        {created ? 'Agent created' : 'Setup transcript'} · {session.updated.slice(0, 16).replace('T', ' ')} UTC
+        {created ? 'Agent created' : 'Setup Transcript'} · {session.updated.slice(0, 16).replace('T', ' ')} UTC
       </p>
       <div className="builder-links">
         <button className="builder-link" onClick={() => void copy(true)}>
@@ -126,7 +126,7 @@ export function SessionTranscript({
       {failure && <p role="alert">{failure.message}</p>}
       {brief && (
         <details>
-          <summary>{created ? 'Final brief' : 'Draft brief'}</summary>
+          <summary>{created ? 'Final Brief' : 'Draft Brief'}</summary>
           <div>{brief}</div>
         </details>
       )}

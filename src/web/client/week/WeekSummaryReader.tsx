@@ -96,7 +96,7 @@ function Goals({ review, plan, navigate }: { review: WeekReview; plan: WeekData[
   return (
     <section id="weekly-goals" className="wr-goals wr-section" aria-labelledby="weekly-goals-title">
       <header>
-        <h2 id="weekly-goals-title">Your goals</h2>
+        <h2 id="weekly-goals-title">Your Goals</h2>
         {plan && (
           <a className="wr-quiet-link" href={fileHref(plan.path)}>
             Week plan ↗
@@ -148,8 +148,8 @@ export function WeekSummaryReader({
   const nav = [
     ['weekly-wins', custom ? 'Summary' : 'Accomplishments'],
     ...(hasGoals ? [['weekly-goals', 'Goals']] : []),
-    ...(hasChanges ? [['weekly-changes', 'What changed']] : []),
-    ['weekly-days', 'Daily highlights'],
+    ...(hasChanges ? [['weekly-changes', 'What Changed']] : []),
+    ['weekly-days', 'Daily Highlights'],
   ]
   useEffect(() => {
     const el = root.current
@@ -181,7 +181,7 @@ export function WeekSummaryReader({
 
   const covered = review.days.filter((day) => day.included).length
   return (
-    <section className="sky-week-reader" aria-label="Weekly summary" ref={root}>
+    <section className="sky-week-reader" aria-label="Weekly Summary" ref={root}>
       <nav className="wr-nav" aria-label="Summary sections">
         {nav.map(([id, label]) => (
           <a key={id} href={'#' + id} aria-current={active === id ? 'location' : undefined}>
@@ -194,7 +194,7 @@ export function WeekSummaryReader({
       </nav>
       <div className="wr-spread" data-with-goals={hasGoals}>
         <section id="weekly-wins" className="wr-wins wr-section">
-          <h2 className="wr-kicker">{custom ? 'Weekly summary' : 'Big accomplishments'}</h2>
+          <h2 className="wr-kicker">{custom ? 'Weekly Summary' : 'Big Accomplishments'}</h2>
           {custom &&
             (review.documentHtml ? (
               <RenderedHtml html={review.documentHtml} className="wr-prose" />
@@ -224,7 +224,7 @@ export function WeekSummaryReader({
       </div>
       {hasChanges && (
         <section id="weekly-changes" className="wr-section wr-block">
-          <h2>What changed</h2>
+          <h2>What Changed</h2>
           {review.changesHtml && <RenderedHtml className="wr-prose" html={review.changesHtml} />}
           {review.changes.map((change, i) => (
             <div className="wr-row wr-change" key={i}>
@@ -242,7 +242,7 @@ export function WeekSummaryReader({
       )}
       <section id="weekly-days" className="wr-section wr-block">
         <header>
-          <h2>Daily highlights</h2>
+          <h2>Daily Highlights</h2>
           <nav className="wr-day-index" aria-label="Jump to a weekday">
             {review.days.map((day) => (
               <a key={day.date} href={'#weekly-day-' + day.date}>
@@ -260,7 +260,7 @@ export function WeekSummaryReader({
             <div>
               <h3>
                 <DayLink date={day.date} included={day.included} navigate={navigate}>
-                  {day.title || (day.included ? 'Daily summary' : 'No summary included')}{' '}
+                  {day.title || (day.included ? 'Daily Summary' : 'No summary included')}{' '}
                   <span aria-hidden="true">↗</span>
                 </DayLink>
               </h3>

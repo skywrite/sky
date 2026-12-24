@@ -67,7 +67,7 @@ export async function initiativeStatus(
   if (!job) return missingHeartbeat
   if (job.status !== 'active') return job.status === 'paused' ? paused : expired
   const profile = await agentProfile(store).catch(() => undefined)
-  if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About me.'
+  if (!profile) return 'Add a role and responsibilities in the agent’s Settings → About Me.'
   if (profile.includes(waitForRequest) || job.brief.includes(waitForRequest)) return waiting
   const review = await checkpoint(store.stateDir)
   if (review?.scope !== scopeOf(agent, profile, job))
@@ -277,9 +277,9 @@ async function applyDecision(
   const brief = [
     task.objective,
     'Started automatically. ' + summary,
-    task.sourceId !== 'profile' && 'From About me\n“' + task.roleQuote + '”',
+    task.sourceId !== 'profile' && 'From About Me\n“' + task.roleQuote + '”',
     'Based on ' +
-      (source?.title.slice(0, 240) ?? (task.sourceId === 'heartbeat' ? 'Heartbeat' : 'About me')) +
+      (source?.title.slice(0, 240) ?? (task.sourceId === 'heartbeat' ? 'Heartbeat' : 'About Me')) +
       '\n“' +
       task.quote +
       '”',

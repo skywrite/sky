@@ -173,8 +173,8 @@ export function OutboxItemPage({
         </p>
       ))}
       {asksAbove && (
-        <section className="sky-outbox-decision" aria-label="Your decision">
-          <div className="sky-outbox-draft-label">Your decision</div>
+        <section className="sky-outbox-decision" aria-label="Your Decision">
+          <div className="sky-outbox-draft-label">Your Decision</div>
           <OutboxAsks editor={editor} />
         </section>
       )}
@@ -267,7 +267,7 @@ export function OutboxItemPage({
       <p className="sky-outbox-meta sky-outbox-hint">{hint}</p>
       {Boolean(item.followups?.length) && !editor.placing && (
         <section className="sky-outbox-followups" aria-label="Follow-up messages">
-          <h3>Following through</h3>
+          <h3>Following Through</h3>
           <p className="sky-outbox-meta">Messages prepared from your approved reply.</p>
           <div className="sky-outbox-actions">
             {item.followups!.map((followup) => (
@@ -285,7 +285,7 @@ export function OutboxItemPage({
       )}
       {!sharedDraft && item.originalDraft && item.originalDraft !== edit.text && (
         <details className="sky-outbox-original">
-          <summary>Sky’s original draft</summary>
+          <summary>Sky’s Original Draft</summary>
           <p className="sky-outbox-text">{item.originalDraft}</p>
         </details>
       )}

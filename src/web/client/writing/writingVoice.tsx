@@ -169,7 +169,7 @@ function EditCard({ edit: example, onChange }: { edit: VoiceEditRecord; onChange
       )}
       {busy && <p role="status">Saving your answer and learning from it…</p>}
       <details className="sky-writing-pair">
-        <summary>Draft, revision, and your answer</summary>
+        <summary>Draft, Revision, and Your Answer</summary>
         <div className="sky-writing-change">
           <div>
             <span>Original draft</span>
@@ -329,7 +329,7 @@ export function WritingVoicePane({
       {note && <p role="status">{note}</p>}
 
       <Block
-        head="Writing rules"
+        head="Writing Rules"
         note="Prose, words, punctuation, characters, and formatting. Add context when a preference applies only to certain messages."
       >
         <Textarea
@@ -435,7 +435,7 @@ export function WritingVoicePane({
         )}
       </Block>
       <Block
-        head="Learning from your revisions"
+        head="Learning From Your Revisions"
         note="Sky learns from your drafts: each edit keeps your wording, your reason, and the lesson. After eight lessons, Sky folds them into your rules. The drafts keep their history."
       >
         {status?.compactionError && (
@@ -473,9 +473,9 @@ export function WritingVoicePane({
         ))}
       </Block>
       <details className="sky-set-disclosure">
-        <summary>Writing model</summary>
+        <summary>Writing Model</summary>
         <Block
-          head="Writing model"
+          head="Writing Model"
           note="Used for writing outside chat, including Outbox drafts and background learning from your edits."
         >
           <Select
@@ -496,7 +496,7 @@ export function WritingVoicePane({
             nothingFoundMessage="No matching model configurations"
           />
           <p className="sky-set-note">
-            Choose the model for <a href={toolHref('me_voice')}>Ghostwriter in chat</a> under AI → Models → By tool.
+            Choose the model for <a href={toolHref('me_voice')}>Ghostwriter in chat</a> under AI → Models → By Tool.
           </p>
         </Block>
       </details>

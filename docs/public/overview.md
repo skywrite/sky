@@ -147,7 +147,7 @@ See [Notebook time](nbfs.md#notebook-time) for how Sky assigns timestamps to day
   ideas/                           # idea capture
   journal/                         # question banks
   library/                         # evergreen reference notes, filed by topic
-  me/                              # About me profile and writing style
+  me/                              # About Me profile and writing style
   orgs/                            # organizations
   people/                          # personal CRM
   places/                          # location hierarchy

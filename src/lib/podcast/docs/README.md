@@ -59,7 +59,7 @@ a script that fits one request can be recorded in one go, with its parts' starts
   `PODCAST_VOICES` in `speak.ts` (`Aoede` for Host A, `Zubenelgenubi` for Host B) are the shipped defaults,
   picked by ear from clips of several pairs side by side.
   The owner can change either host and audition female, male, and two-host samples under
-  Settings › AI › Speech & audio › Podcasts (`podcast.voices.A` and `podcast.voices.B`);
+  Settings › AI › Speech & Audio › Podcasts (`podcast.voices.A` and `podcast.voices.B`);
   each episode resolves the configured pair once before recording its parts, and samples cache under `<state>/podcast/samples/`.
 - **The pace is measured.**
   These two voices speak 135 to 140 words a minute in a quick exchange of short lines, and up to 180 when turns run long.

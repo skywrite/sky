@@ -127,7 +127,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
   const claim = q.mine ? q.belief : nameOptions(q.belief, optionTitle)
   const original = legacy && (
     <details>
-      <summary>Original analysis</summary>
+      <summary>Original Analysis</summary>
       <p>{claim}</p>
       <p>{nameOptions(q.impact, optionTitle)}</p>
       <p>{nameOptions(q.question, optionTitle)}</p>
@@ -173,7 +173,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
         <p className="sky-wizard-lede">
           {execution
             ? 'Sky will keep this as a follow-up for when you act. You can keep weighing the options now.'
-            : 'Sky will leave this out of the comparison. You can revisit it in Assumptions and evidence.'}
+            : 'Sky will leave this out of the comparison. You can revisit it in Assumptions and Evidence.'}
         </p>
         {execution && <FollowUp question={q} check={check} change={change} />}
         {original || (
@@ -230,7 +230,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
               {compare && q.basis && <p className="sky-wizard-note">{nameOptions(q.basis, optionTitle)}</p>}
             </>
           )}
-          {q.sources.length > 0 && <h3 className="sky-wizard-ask">From your notebook</h3>}
+          {q.sources.length > 0 && <h3 className="sky-wizard-ask">From Your Notebook</h3>}
           {!legacy && q.finding && <p className="sky-wizard-lede">{q.finding}</p>}
           <EvidenceLinks today={today} sources={q.sources} />
           {prediction && !legacy && <h3 className="sky-wizard-ask">{q.question}</h3>}

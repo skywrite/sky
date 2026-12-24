@@ -6,8 +6,8 @@ updated: 2026-11-22
 # Scheduling a meeting
 
 The **Schedule Meeting** button on `/clock` leads to `/schedule`.
-**Book a meeting** opens the existing composer with its scrollable review and action footer.
-**Find a time** (`/schedule?tab=find`) shares the typed request and can be opened directly.
+**Book a Meeting** opens the existing composer with its scrollable review and action footer.
+**Find a Time** (`/schedule?tab=find`) shares the typed request and can be opened directly.
 Booking keeps its reviewed fields when the tab changes.
 Repeat controls and native series behavior belong to the
 [shared scheduler](../../../../lib/calendarScheduler/docs/README.md#chat-and-voice).
@@ -25,7 +25,7 @@ Buffers apply only to the openings. Calendar events show their actual start and 
 When a start rule is requested, the first eligible minute on the display clock must leave room for the minimum
 meeting length inside the buffered opening. The end of the opening stays at its actual boundary.
 The email includes that start rule once alongside the selected days.
-Find a time remembers disabled calendars in the browser and skips reading their events.
+Find a Time remembers disabled calendars in the browser and skips reading their events.
 Turning every calendar off shows the requested hours. A failed read from an enabled calendar withholds openings for
 the affected dates and identifies the calendar to retry.
 The tab remembers ignored occurrences across searches and reloads. Ignoring a meeting also removes its buffer.
@@ -97,7 +97,7 @@ Calendar entries stay out of the wording request, and the saved template works w
    [shared scheduler defaults](../../../../lib/calendarScheduler/docs/README.md#the-command).
    The composer and chat draft check the selected organizer's Google browser session
    before enabling creation, honoring the connected Brave session when configured
-   in Settings → Browser automation and using Sky's persistent browser otherwise.
+   in Settings → Browser Automation and using Sky's persistent browser otherwise.
    **Sign in to Google** opens that shared browser on the service computer; the
    card polls its status and retains the draft across reloads. Authentication
    alone never creates or retries an invitation. Cancel, a closed window or a

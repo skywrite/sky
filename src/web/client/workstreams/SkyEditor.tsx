@@ -15,7 +15,7 @@ export function SkyEditor({
 }) {
   const [draft, setDraft] = useState(item.sky)
   return (
-    <Modal opened onClose={onClose} title="Sky’s responsibility" size="lg">
+    <Modal opened onClose={onClose} title="Sky’s Responsibility" size="lg">
       <div className="sky-workstream-edit">
         <p>Give Sky an ongoing responsibility to help develop the understanding and move this work forward.</p>
         <Select

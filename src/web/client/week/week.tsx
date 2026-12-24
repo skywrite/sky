@@ -321,7 +321,7 @@ function CheckinBlock({ checkins }: { checkins: NonNullable<WeekData['checkins']
         </div>
       )}
       <div className="sky-igroup" style={{ paddingTop: 4 }}>
-        Suggested edits
+        Suggested Edits
       </div>
       {latest.edits.length === 0 && <div className="sky-wempty">None. The plan holds.</div>}
       {latest.edits.map((edit, i) => (
@@ -383,7 +383,7 @@ function QueueBlock({
       </div>
     ))
   return (
-    <Block head="For next week" mini={total > 0 ? count(total, 'item') : undefined}>
+    <Block head="For Next Week" mini={total > 0 ? count(total, 'item') : undefined}>
       {queue.weekNext.professional.length > 0 && (
         <>
           <div className="sky-igroup" style={{ paddingTop: 2 }}>
@@ -489,7 +489,7 @@ function ScheduledBlock({
       {scheduled.past.length > 0 && (
         <>
           <div className="sky-igroup" data-tone="warn">
-            Past dates, never landed
+            Past Dates, Never Landed
           </div>
           {scheduled.past.map((group) => (
             <Fragment key={group.date}>{rows(group, true)}</Fragment>
@@ -585,10 +585,10 @@ export function WeekMain({
   const saved = summary.view?.review
   const selected = new URLSearchParams(search).get('view')
   const reading = Boolean(saved && selected !== 'record' && (selected === 'summary' || summary.view?.complete))
-  const mode = reading ? 'Summary' : saved || selected === 'record' ? 'Week record' : ''
+  const mode = reading ? 'Summary' : saved || selected === 'record' ? 'Week Record' : ''
   const namedWeek = view?.id || id
   useEffect(() => {
-    document.title = `sky · ${namedWeek ? `Week ${namedWeek}` : 'This week'}${mode ? ` · ${mode}` : ''}`
+    document.title = `sky · ${namedWeek ? `Week ${namedWeek}` : 'This Week'}${mode ? ` · ${mode}` : ''}`
   }, [namedWeek, mode])
   const viewHref = (value: string) => {
     const query = new URLSearchParams(search)
@@ -650,7 +650,7 @@ export function WeekMain({
       <header className="sky-head">
         {view && (
           <Button size="sm" onClick={() => onOpenWeek(view.current ? view.previous : '')} style={{ marginLeft: -10 }}>
-            ‹ {view.current ? 'Last week' : 'This week'}
+            ‹ {view.current ? 'Last Week' : 'This Week'}
           </Button>
         )}
         <span className="sky-title">{title}</span>
@@ -664,7 +664,7 @@ export function WeekMain({
               onChange={select}
               data={[
                 { value: 'summary', label: 'Summary' },
-                { value: 'record', label: 'Week record' },
+                { value: 'record', label: 'Week Record' },
               ]}
             />
           )}

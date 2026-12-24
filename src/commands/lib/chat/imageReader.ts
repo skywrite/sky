@@ -140,5 +140,5 @@ export class ImageReader {
 
 export function imageReadError(file: string, copy: string, error: unknown): string {
   const reason = apiErrorMessage(error).slice(0, 400)
-  return `Could not transcribe "${file}". ${reason} Use read_image with images=[{"path":${JSON.stringify(copy)}}] and originals=true to inspect the image directly, or choose an image-capable model in Settings → AI → Models → By tool → Read Image and retry.`
+  return `Could not transcribe "${file}". ${reason} Use read_image with images=[{"path":${JSON.stringify(copy)}}] and originals=true to inspect the image directly, or choose an image-capable model in Settings → AI → Models → By Tool → Read Image and retry.`
 }

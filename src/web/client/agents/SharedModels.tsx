@@ -63,9 +63,9 @@ export function SharedModels({ agent }: { agent: AgentSummary }) {
     value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)
   const invalid = !valid(requests, 10000, 1) || !valid(images, 100, 0)
   return (
-    <section className="sky-agent-info" aria-label="Shared models">
+    <section className="sky-agent-info" aria-label="Shared Models">
       <Group justify="space-between">
-        <h2>Shared models</h2>
+        <h2>Shared Models</h2>
         {status && (
           <Switch
             label="Use my connections"

@@ -125,7 +125,7 @@ test(
           expected: EDIT_CONTENT,
         })
         await page.locator('.sky-item-inline-actions').getByRole('button', { name: 'Details', exact: true }).click()
-        await page.getByRole('dialog', { name: 'Item details' }).waitFor()
+        await page.getByRole('dialog', { name: 'Item Details' }).waitFor()
         assert({
           given: 'an inline draft opened in Details',
           should: 'carry the text into the full editor',
@@ -172,7 +172,7 @@ test(
           ),
           expected: true,
         })
-        await row('Read Atlas brief').getByRole('button', { name: 'Item details', exact: true }).click()
+        await row('Read Atlas brief').getByRole('button', { name: 'Item Details', exact: true }).click()
         assert({
           given: 'a linked item opened through Details',
           should: 'retain the editable Markdown link',
@@ -209,7 +209,7 @@ test(
         await writeFile(file, current.replace('ended:\n', 'ended: 13.5h\n'))
         await writeFile(daySummaryPath(file), '# Summary\n')
         await input.press('Enter')
-        await page.getByRole('dialog', { name: 'Item details' }).waitFor()
+        await page.getByRole('dialog', { name: 'Item Details' }).waitFor()
         assert({
           given: 'a summary saved while an edit is open',
           should: 'preserve a copyable draft and disable saving',
@@ -258,7 +258,7 @@ test(
           page.on('pageerror', (error) => errors.push(error.message))
           await page.goto(`${origin}/${DAY.ymd}?view=record`)
           const row = page.locator('.sky-prow').filter({ hasText: 'Water the plants' })
-          const details = row.getByRole('button', { name: 'Item details', exact: true })
+          const details = row.getByRole('button', { name: 'Item Details', exact: true })
           assert({
             given: 'a touch device with no hover',
             should: 'show a finger-sized Details control',
@@ -285,7 +285,7 @@ test(
             return input && toolbar && input.top >= 60 && input.bottom <= toolbar.top && toolbar.bottom <= 480
           })
           await page.locator('.sky-item-mobile-actions').getByRole('button', { name: 'Details', exact: true }).tap()
-          await page.getByRole('dialog', { name: 'Item details' }).waitFor()
+          await page.getByRole('dialog', { name: 'Item Details' }).waitFor()
           assert({
             given: 'a mobile inline draft expanded into the sheet',
             should: 'retain the text',
@@ -335,7 +335,7 @@ test(
 
 test(
   {
-    name: 'Done today adds timed entries, prefills notebook clock, validates duration, classifies meetings, and supports Undo',
+    name: 'Done Today adds timed entries, prefills notebook clock, validates duration, classifies meetings, and supports Undo',
     timeout: 60000,
   },
   async (t) => {
@@ -357,7 +357,7 @@ test(
           })
         })
         await page.goto(`${origin}/${DAY.ymd}?view=record`)
-        const block = page.locator('.sky-block').filter({ has: page.locator('.sky-bhead', { hasText: 'Done today' }) })
+        const block = page.locator('.sky-block').filter({ has: page.locator('.sky-bhead', { hasText: 'Done Today' }) })
         const add = block.getByRole('button', { name: 'Add entry', exact: true })
         await add.click()
         const form = block.getByRole('form', { name: 'Add entry', exact: true })
@@ -385,7 +385,7 @@ test(
         }
         await page.setViewportSize({ width: 1500, height: 900 })
         assert({
-          given: 'Done today has no entries and the first entry is added through its form',
+          given: 'Done Today has no entries and the first entry is added through its form',
           should: 'start at the notebook clock and save directly to Personal Complete without checkbox or overflow',
           actual: {
             started,
@@ -476,8 +476,8 @@ test(
         const meeting = meetings.getByRole('link', { name: 'Jane Doe In Person', exact: true })
         await meeting.waitFor()
         assert({
-          given: 'a manual In Person meeting with a duration added from Done today',
-          should: 'show its notes and duration in Meetings without duplicating it in Done today',
+          given: 'a manual In Person meeting with a duration added from Done Today',
+          should: 'show its notes and duration in Meetings without duplicating it in Done Today',
           actual: {
             saved: (await readFile(file, 'utf8')).includes(
               '- 10:15(45m) > Jane Doe In Person -> Reviewed the launch plan',
@@ -541,7 +541,7 @@ test(
             errors,
           },
           expected: {
-            title: 'sky · Tuesday, January 27, 2026 · Day record',
+            title: 'sky · Tuesday, January 27, 2026 · Day Record',
             entries: true,
             visible: 1,
             add: 0,
@@ -604,7 +604,7 @@ test(
         await dialog.locator('.sky-next-undo').getByText('Deleted — “Review the outline”', { exact: true }).waitFor()
         const root = path.resolve(file, ...FILE.split('/').map(() => '..'))
         assert({
-          given: 'deleting an item with × inside From next lists',
+          given: 'deleting an item with × inside From Next Lists',
           should: 'remove it from the open picker and file, keep the dialog open, and offer inline Undo',
           actual: [
             (await readFile(path.join(root, 'time/next-professional.md'), 'utf8')).includes('Review the outline'),
@@ -615,7 +615,7 @@ test(
         await dialog.locator('.sky-next-undo').getByRole('button', { name: 'Undo', exact: true }).click()
         await outlineRow.waitFor()
         assert({
-          given: 'Undo inside From next lists',
+          given: 'Undo inside From Next Lists',
           should: 'restore the deleted item immediately in the picker and source file',
           actual: await readFile(path.join(root, 'time/next-professional.md'), 'utf8'),
           expected: NEXT,
@@ -941,7 +941,7 @@ test(
         const shownAsMarkdown = (await source.inputValue()).startsWith('---\nsummary: Owners\n')
         await source.fill(`${await source.inputValue()}\nWritten as markdown.`)
         const fromMarkdown = await settled(ownersNote, (text) => text.includes('Written as markdown.'))
-        await page.getByText('Rich text', { exact: true }).click()
+        await page.getByText('Rich Text', { exact: true }).click()
         await page.waitForSelector('.sky-note-editor')
 
         assert({
@@ -1037,7 +1037,7 @@ function makeMockNeedsResponseHost(
 
 test(
   {
-    name: 'Needs response orders above To-dos, scores replies, supports Undo, score page, and missed-reply recovery',
+    name: 'Needs Response orders above To-dos, scores replies, supports Undo, score page, and missed-reply recovery',
     timeout: 60000,
   },
   async (t) => {
@@ -1129,23 +1129,23 @@ test(
         ])
         await slackTab.waitForLoadState()
         assert({
-          given: 'a Slack reply in Needs response',
+          given: 'a Slack reply in Needs Response',
           should: 'open its exact permalink in a new tab',
           actual: slackTab.url(),
           expected: SLACK_REPLY,
         })
         await slackTab.close()
 
-        // Verify section ordering: Most important -> Needs response -> To-dos -> Reminders
+        // Verify section ordering: Most Important -> Needs Response -> To-dos -> Reminders
         const headings = await page
           .locator('.sky-col > .sky-block > .sky-block-head')
           .evaluateAll((els) => els.map((el) => el.childNodes[0]?.textContent?.trim()))
-        const nrIdx = headings.indexOf('Needs response')
-        const miIdx = headings.indexOf('Most important')
+        const nrIdx = headings.indexOf('Needs Response')
+        const miIdx = headings.indexOf('Most Important')
         const todoIdx = headings.indexOf('To-dos')
         assert({
           given: 'Today with pending responses',
-          should: 'render Needs response directly below Most important and above To-dos',
+          should: 'render Needs Response directly below Most Important and above To-dos',
           actual: [miIdx >= 0 && nrIdx === miIdx + 1, todoIdx === nrIdx + 1],
           expected: [true, true],
         })
@@ -1203,7 +1203,7 @@ test(
               preview: true,
               source: true,
               context: true,
-              titles: ['sky:chat - New chat', 'sky · Monday, March 17, 2031 · Day record', 'sky:chat - New chat'],
+              titles: ['sky:chat - New chat', 'sky · Monday, March 17, 2031 · Day Record', 'sky:chat - New chat'],
               sent: 0,
             },
           })
@@ -1259,7 +1259,7 @@ test(
           actual: await missedDialog.getByRole('link', { name: missedItem.summary }).getAttribute('href'),
           expected: '/2031-03-17/messages/14-30_WhatsApp_Jane',
         })
-        await missedDialog.getByRole('button', { name: 'Add Jane Doe on WhatsApp to Needs response' }).click()
+        await missedDialog.getByRole('button', { name: 'Add Jane Doe on WhatsApp to Needs Response' }).click()
         await card.getByText(missedItem.summary).waitFor()
         await page.reload()
         await card.getByText('Flexible').waitFor()
@@ -1267,7 +1267,7 @@ test(
           given: 'a manually flagged low-urgency conversation on a phone',
           should: 'show the request with its timing and keep the day title across reload',
           actual: [await card.locator('.sky-nr-summary').textContent(), await page.title()],
-          expected: [missedItem.summary, 'sky · Monday, March 17, 2031 · Day record'],
+          expected: [missedItem.summary, 'sky · Monday, March 17, 2031 · Day Record'],
         })
         // Dismissing the recovered missed reply with no missed items left hides the card completely.
         await page.setViewportSize(desktop)
@@ -1306,7 +1306,7 @@ test(
         await page.locator('.sky-needs-response').waitFor()
         const backOnToday = { path: new URL(page.url()).pathname, title: await page.title() }
 
-        // Past day never renders Needs response.
+        // Past day never renders Needs Response.
         await host.undismiss(items[0].id)
         await page.goto(`${origin}/${NR_YESTERDAY.ymd}?view=record`)
         await page.getByText('Wrap up slides').waitFor()
@@ -1343,8 +1343,8 @@ test(
               ['5', 'Worth 100 points'],
               ['2', 'Worth 40 points'],
             ],
-            scoreAtStart: 'Response score: 0 points today',
-            scoreAfterTick: 'Response score: 40 points today',
+            scoreAtStart: 'Response Score: 0 points today',
+            scoreAfterTick: 'Response Score: 40 points today',
           },
         })
         assert({
@@ -1354,14 +1354,14 @@ test(
           expected: {
             score: {
               path: '/responses',
-              title: 'sky · Response score',
+              title: 'sky · Response Score',
               today: '40',
-              sections: ['How long people waited', 'Last 30 days', 'How a message is graded', 'What counts'],
+              sections: ['How long people waited', 'Last 30 Days', 'How a message is graded', 'What counts'],
               waited: ['3', '1', '1', '1'],
               columns: 25,
               steps: ['100', '80', '60', '40', '20', '0'],
             },
-            backOnToday: { path: '/', title: 'sky · Monday, March 17, 2031 · Day record' },
+            backOnToday: { path: '/', title: 'sky · Monday, March 17, 2031 · Day Record' },
           },
         })
       },
@@ -1865,7 +1865,7 @@ test(
         const invitation = page.getByRole('button', { name: "What's most important?", exact: true })
         await invitation.waitFor()
         await invitation.click()
-        const dialog = page.getByRole('dialog', { name: 'Most important' })
+        const dialog = page.getByRole('dialog', { name: 'Most Important' })
         await dialog.getByText('18 notes and plans in context', { exact: true }).waitFor()
 
         // Closing while suggest is running leaves a live entry in the Most Important section.
@@ -1919,7 +1919,7 @@ test(
           const secondStatus = secondTab.locator('.sky-mi-in-progress')
           await secondStatus.getByText('Draft ready to review', { exact: true }).waitFor()
           await secondStatus.getByRole('button', { name: 'Continue draft', exact: true }).click()
-          const secondDialog = secondTab.getByRole('dialog', { name: 'Most important' })
+          const secondDialog = secondTab.getByRole('dialog', { name: 'Most Important' })
           await secondDialog.getByRole('textbox', { name: 'Most important', exact: true }).waitFor()
           await secondDialog.getByRole('button', { name: 'Add to day', exact: true }).click()
           await secondDialog.waitFor({ state: 'hidden' })

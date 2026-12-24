@@ -192,7 +192,7 @@ export function AboutMePane({ memoryNotes }: { memoryNotes: number }) {
       </Block>
       <Block
         head="Help Sky get to know you"
-        note="Add your website, bio, blog, or social profiles. Sky can read the accessible pages and suggest an About me profile."
+        note="Add your website, bio, blog, or social profiles. Sky can read the accessible pages and suggest an About Me profile."
       >
         <div className="sky-set-profile-links">
           {value.links.map((link, index) => (

@@ -174,7 +174,7 @@ export function DocumentRail({
         </Section>
       ) : null}
       {backlinks.total > 0 ? (
-        <Section title="Linked from" count={backlinks.total}>
+        <Section title="Linked From" count={backlinks.total}>
           <ul className="sky-backlinks">
             {shownBacklinks.map((item) => (
               <li key={item.path}>

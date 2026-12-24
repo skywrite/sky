@@ -1,4 +1,4 @@
-// Whiteboard end-to-end tests: footer icon access, Rich text & syntax-highlighted Raw tabs
+// Whiteboard end-to-end tests: footer icon access, Rich Text & syntax-highlighted Raw tabs
 // over time/whiteboard.md, plain-text clipboard guarantee, Clear + Undo, and mobile 390px layout.
 
 import { readFile } from 'node:fs/promises'
@@ -39,7 +39,7 @@ async function settled(file: string, wanted: (text: string) => boolean): Promise
 
 test(
   {
-    name: 'whiteboard — footer icon opens time/whiteboard.md with Rich text, highlighted Raw plain text, and Clear + Undo',
+    name: 'whiteboard — footer icon opens time/whiteboard.md with Rich Text, highlighted Raw plain text, and Clear + Undo',
     timeout: 60000,
   },
   async (t) => {
@@ -56,7 +56,7 @@ test(
 
         // Open Whiteboard from the sidebar utility footer.
         const footerLink = page
-          .getByRole('group', { name: 'Sidebar shortcuts' })
+          .getByRole('group', { name: 'Sidebar Shortcuts' })
           .getByRole('link', { name: 'Whiteboard' })
         await footerLink.click()
         await page.waitForSelector('.sky-wb-rich')
@@ -90,11 +90,11 @@ test(
           }
         })
 
-        // Edit in Raw and verify it saves and reflects in Rich text.
+        // Edit in Raw and verify it saves and reflects in Rich Text.
         await rawTextarea.fill(`${await rawTextarea.inputValue()}\nPlain line for email.`)
         const afterRawEdit = await settled(whiteboardFile, (text) => text.includes('Plain line for email.'))
 
-        // Browser Back returns to Rich text and keeps title + content synced.
+        // Browser Back returns to Rich Text and keeps title + content synced.
         await page.goBack()
         await page.waitForSelector('.sky-wb-rich')
         const titleAfterBack = await page.title()
@@ -112,7 +112,7 @@ test(
 
         assert({
           given:
-            'opening Whiteboard from the footer, editing in Rich text and Raw, navigating back/forward, and clearing + undoing',
+            'opening Whiteboard from the footer, editing in Rich Text and Raw, navigating back/forward, and clearing + undoing',
           should:
             'persist to time/whiteboard.md, highlight markdown cleanly aligned over the textarea, keep titles in sync, and undo clear',
           actual: [

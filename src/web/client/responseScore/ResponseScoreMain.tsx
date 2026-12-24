@@ -64,7 +64,7 @@ function Score({ score }: { score: ResponseScore }) {
       )}
 
       {anything && (
-        <Section head="Last 30 days" note="Points earned each day">
+        <Section head="Last 30 Days" note="Points earned each day">
           <DailyPoints days={score.days} />
         </Section>
       )}
@@ -109,7 +109,7 @@ export function ResponseScoreMain({ navigate }: { navigate: (path: string) => vo
 
   // The page is the same screen while it loads, fails or shows a score, so the title never changes.
   useEffect(() => {
-    document.title = 'sky · Response score'
+    document.title = 'sky · Response Score'
   }, [])
 
   const toToday = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -123,7 +123,7 @@ export function ResponseScoreMain({ navigate }: { navigate: (path: string) => vo
       <div className="sky-scroll">
         <div className="sky-rs-col">
           <header className="sky-rs-head">
-            <h1>Response score</h1>
+            <h1>Response Score</h1>
             <a href="/" onClick={toToday}>
               <svg
                 width="17"

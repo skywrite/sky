@@ -52,7 +52,7 @@ The day notes stay as they were; nothing here adds a note or a field to the note
 A new maker is one more branch there, and one more kind in `web/client/made/kinds.ts`.
 A kind the page does not know yet still shows, as a plain file.
 
-Only a tool whose whole job is to make one thing shows as "Making now" while it runs.
+Only a tool whose whole job is to make one thing shows as "Making Now" while it runs.
 A Google mission does not: only its result says whether it made a file or merely read one.
 What is being made, and what stopped, is kept in the service's memory (`lib/made/attempts.ts`).
 A stopped make stays listed until it is dismissed, or until the same chat makes a thing of that kind to the end.

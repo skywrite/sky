@@ -184,7 +184,7 @@ function relay(store: JobStore, record: JobRecord, event: RunEvent): void {
     case 'prompt': {
       const prompt: PromptOnWire = { id: event.id, ...event.request }
       record.reply = event.reply
-      job.line = `Needs you · ${promptTitle(prompt)}`
+      job.line = `Needs You · ${promptTitle(prompt)}`
       store.emit(record, { type: 'prompt', prompt })
       void store.setState(record, 'needs-you')
       return

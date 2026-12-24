@@ -53,7 +53,7 @@ export function planProgress(plan: ChatPlan): { done: number; total: number } {
 }
 
 export function planLabel(plan: ChatPlan, busy: boolean, needsApproval = false): string {
-  if (needsApproval || plan.attention) return 'Needs you'
+  if (needsApproval || plan.attention) return 'Needs You'
   if (plan.status === 'complete') return 'Complete'
   if (plan.status === 'draft') return 'Plan ready'
   if (plan.status === 'paused' || !busy) return 'Paused'

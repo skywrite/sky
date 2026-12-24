@@ -27,8 +27,8 @@ export function SetupHistory({ navigate }: { navigate: (path: string) => void })
   }, [retry])
   if (!legacy && !history?.sessions.length && !history?.unreadable && !error) return null
   return (
-    <section className="sky-setup-history" aria-label="Agent setups">
-      <h2>Agent setups</h2>
+    <section className="sky-setup-history" aria-label="Agent Setups">
+      <h2>Agent Setups</h2>
       {legacy && (
         <button className="builder-link" onClick={() => navigate(legacy)}>
           Resume draft saved in this browser

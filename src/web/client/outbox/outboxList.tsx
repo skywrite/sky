@@ -118,10 +118,10 @@ export function OutboxList({
       )}
       <div className="sky-outbox-tabs-row">
         <div className="sky-outbox-tabs" role="tablist" aria-label="Outbox stages">
-          {tabButton('review', 'Needs review', reviewCount)}
+          {tabButton('review', 'Needs Review', reviewCount)}
           {tabButton('ready', 'Ready', readyCount)}
           {tabButton('done', 'Done', done.length)}
-          {awaiting.length > 0 && tabButton('unchecked', 'Awaiting check', awaiting.length)}
+          {awaiting.length > 0 && tabButton('unchecked', 'Awaiting Check', awaiting.length)}
         </div>
         {tab !== 'done' && (
           <button type="button" className="sky-outbox-sort" title="Change the order" onClick={toggleSort}>
@@ -167,7 +167,7 @@ export function OutboxList({
           </h2>
           <p>
             {tab === 'unchecked'
-              ? 'Confirmed replies and decisions appear in Needs review.'
+              ? 'Confirmed replies and decisions appear in Needs Review.'
               : tab === 'review'
                 ? 'Change the range to find unanswered requests and decisions.'
                 : tab === 'ready'

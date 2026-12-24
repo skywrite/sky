@@ -874,7 +874,7 @@ test(
           await main.getByText(/Sky creates a profile photo/).count(),
           await main.evaluate((el) => el.scrollWidth <= el.clientWidth),
         ],
-        expected: [selected, 'sky · Meet Atlas · New agent', 0, 0, true],
+        expected: [selected, 'sky · Meet Atlas · New Agent', 0, 0, true],
       })
       await page.setViewportSize({ width: 1380, height: 920 })
       await maybeScreenshot(page, 'agent-photo-review.png')
@@ -1109,7 +1109,7 @@ test(
         given: 'a routine',
         should: 'offer an editable unsent draft without including it in the URL',
         actual: [await page.title(), await description.inputValue(), page.url(), automationPosts, rows.length],
-        expected: ['sky · New automation', routine, base + '/automations/new', [], 0],
+        expected: ['sky · New Automation', routine, base + '/automations/new', [], 0],
       })
       await page.goBack()
       await button('Continue with agent').waitFor()
@@ -1149,7 +1149,7 @@ test(
         expected: [single + '\n', beforeEnter],
       })
       await outcome.press('Meta+Enter')
-      const progress = main.getByRole('complementary', { name: 'Setup progress' })
+      const progress = main.getByRole('complementary', { name: 'Setup Progress' })
       await progress.getByText('1 of 3').waitFor()
       await progress.getByText('Choose stories and prepare announcements.').waitFor()
       const beforeChoice = sent.length
@@ -1306,7 +1306,7 @@ test(
           await other.title(),
           replays,
         ],
-        expected: [true, true, true, false, 'sky · Press relations · Setup transcript', 0],
+        expected: [true, true, true, false, 'sky · Press relations · Setup Transcript', 0],
       })
       await other.setViewportSize({ width: 390, height: 844 })
       assert({
@@ -1316,16 +1316,16 @@ test(
         expected: true,
       })
       await maybeScreenshot(other, 'agent-setup-transcript-phone.png')
-      await other.getByText('Draft brief').click()
-      await other.getByText('Draft brief').scrollIntoViewIfNeeded()
+      await other.getByText('Draft Brief').click()
+      await other.getByText('Draft Brief').scrollIntoViewIfNeeded()
       await maybeScreenshot(other, 'agent-setup-transcript-end.png')
       await other.close()
       await page.setViewportSize({ width: 390, height: 844 })
       await page.reload()
       await notes.waitFor()
       await maybeScreenshot(page, 'agent-builder-interview-mobile.png')
-      await main.getByRole('button', { name: /Setup progress/ }).click()
-      const panel = page.getByRole('dialog', { name: /Setup progress/ })
+      await main.getByRole('button', { name: /Setup Progress/ }).click()
+      const panel = page.getByRole('dialog', { name: /Setup Progress/ })
       await panel.getByText('Escalation', { exact: true }).waitFor()
       await page.keyboard.press('Escape')
       await panel.waitFor({ state: 'hidden' })
@@ -1333,7 +1333,7 @@ test(
         given: 'a saved interview on a phone',
         should: 'restore an open question without spending another request',
         actual: [await page.title(), sent.length, await main.evaluate((e) => e.scrollWidth <= e.clientWidth)],
-        expected: ['sky · Clarify Press relations · New agent', count, true],
+        expected: ['sky · Clarify Press relations · New Agent', count, true],
       })
       await notes.fill('Escalate missing sources.')
       await button('Review now').click()
@@ -1369,7 +1369,7 @@ test(
         expected: [0, true, beforeRegeneration, undefined],
       })
       await button('Edit name and role').click()
-      const identity = page.getByRole('dialog', { name: 'Name and role' })
+      const identity = page.getByRole('dialog', { name: 'Name and Role' })
       const name = identity.getByRole('textbox', { name: 'Name', exact: true })
       for (let i = 0; i < 4; i++) {
         names.add(await name.inputValue())
@@ -1387,7 +1387,7 @@ test(
         given: 'returning to the conversation after editing the agent name',
         should: 'keep the manual change on review without sending anything',
         actual: [sent.length, await page.title()],
-        expected: [beforeRevisit, 'sky · Meet Atlas · New agent'],
+        expected: [beforeRevisit, 'sky · Meet Atlas · New Agent'],
       })
       const create = button('Create Atlas')
       const inView = () =>
@@ -1406,7 +1406,7 @@ test(
         ],
         expected: [4, 0, true, true, true],
       })
-      await main.locator('summary').filter({ hasText: 'Settings & access' }).click()
+      await main.locator('summary').filter({ hasText: 'Settings & Access' }).click()
       const sharing = check('Use my AI connections')
       assert({
         given: 'an expanded settings panel',
@@ -1430,7 +1430,7 @@ test(
         given: 'a direct load of the review',
         should: 'keep the chosen name and review title',
         actual: [await page.title(), await photoDescription.innerText()],
-        expected: ['sky · Meet Atlas · New agent', 'Photo · ' + appearance],
+        expected: ['sky · Meet Atlas · New Agent', 'Photo · ' + appearance],
       })
       await maybeScreenshot(page, 'agent-builder-review.png')
       const exporting = page.waitForEvent('download')
@@ -1443,8 +1443,8 @@ test(
         actual: [text.includes('Escalate missing sources.'), text.includes('sample count')],
         expected: [true, false],
       })
-      await main.getByRole('button', { name: /^Full brief/ }).click()
-      const briefDialog = page.getByRole('dialog', { name: 'Full brief' })
+      await main.getByRole('button', { name: /^Full Brief/ }).click()
+      const briefDialog = page.getByRole('dialog', { name: 'Full Brief' })
       await briefDialog.getByRole('button', { name: 'Edit what success looks like' }).click()
       const success = briefDialog.getByRole('textbox', { name: 'What success looks like' })
       await success.click()
@@ -1508,7 +1508,7 @@ test(
       await main.getByRole('button', { name: 'Start agent' }).click()
       await notebook.waitFor()
       await page.goBack()
-      await main.getByText('Final brief').click()
+      await main.getByText('Final Brief').click()
       await main
         .getByText(/Confirm the date\./)
         .last()
@@ -1557,7 +1557,7 @@ test(
         given: 'back, forward and a narrow direct reload',
         should: 'retain the profile and the correct browser title',
         actual: [back, await page.title(), await main.evaluate((e) => e.scrollWidth <= e.clientWidth), errors],
-        expected: ['sky · Atlas · Setup transcript', 'sky · Chat · Atlas · Agents', true, []],
+        expected: ['sky · Atlas · Setup Transcript', 'sky · Chat · Atlas · Agents', true, []],
       })
       await main.getByRole('link', { name: /All agents/ }).click()
       await page.setViewportSize({ width: 1380, height: 920 })
@@ -1580,13 +1580,13 @@ test(
       const secondId = new URL(page.url()).pathname.match(/^\/agents\/new\/([^/]+)$/)?.[1] ?? null
       const beforeTranscript = sent.length
       await page.goto(copied.href)
-      await main.getByText('Draft brief').waitFor()
+      await main.getByText('Draft Brief').waitFor()
       assert({
         given: 'an earlier transcript link after finishing an agent and starting another',
         should: 'retain the original interview independently of both sessions',
         actual: [
           Boolean(secondId && secondId !== sessionId),
-          await main.getByText('Final brief').count(),
+          await main.getByText('Final Brief').count(),
           await main.getByText('When should a story be escalated?').isVisible(),
           sent.length,
         ],
@@ -1681,7 +1681,7 @@ test(
         expected: ['Atlas', role, 'AI', true, '/settings/about', 0, false],
       })
       await profile.click()
-      await page.waitForFunction(() => document.title === 'sky · About me')
+      await page.waitForFunction(() => document.title === 'sky · About Me')
       assert({
         given: 'an agent viewing its own profile',
         should: 'offer the local photo without accessing a host registration',
@@ -1691,7 +1691,7 @@ test(
       await side.locator('.sky-agent-clock').click()
       await page.waitForFunction(() => document.title === 'sky · Clock')
       await page.goBack()
-      await page.waitForFunction(() => document.title === 'sky · About me')
+      await page.waitForFunction(() => document.title === 'sky · About Me')
       await page.goForward()
       await page.waitForFunction(() => document.title === 'sky · Clock')
       await page.setViewportSize({ width: 390, height: 844 })
@@ -1699,7 +1699,7 @@ test(
       const menu = page.getByRole('dialog', { name: 'More' })
       await menu.locator('.sky-agent-identity').waitFor()
       assert({
-        given: 'the phone menu after navigating to About me and back to Clock',
+        given: 'the phone menu after navigating to About Me and back to Clock',
         should: 'show the same badged identity and a working clock destination',
         actual: [
           await menu.locator('.sky-agent-identity strong').textContent(),

@@ -358,7 +358,7 @@ function Canvas() {
       ? {
           path: returnTo,
           label: returnTo.includes('?review=')
-            ? 'Day review'
+            ? 'Day Review'
             : returnTo === '/'
               ? 'Today'
               : shortLabel(returnTo.slice(1)),
@@ -398,7 +398,7 @@ function Canvas() {
     journalRoute === null &&
     explorerFile === null
   const destinationTitle = isNewAutomation
-    ? 'New automation'
+    ? 'New Automation'
     : automationName
       ? automationTitle(automationName)
       : currentDestination?.label

@@ -3,7 +3,7 @@
  *
  * Preferences are written back to ~/.sky/config.jsonc (comments preserved)
  * and read fresh on every request. Connections owns account integrations;
- * Browser automation owns password manager setup. Credential values have no
+ * Browser Automation owns password manager setup. Credential values have no
  * read API and stay in their provider, outside configuration.
  *
  * Advanced keeps the earlier configuration view: every key with its
@@ -368,7 +368,7 @@ export interface DecisionSettings {
 export interface SettingsData {
   dayReview?: DayReviewConfig
   reminders?: RemindersConfig
-  /** The Spelling & grammar page's two switches */
+  /** The Spelling & Grammar page's two switches */
   proofread?: ProofreadConfig
   decisions?: DecisionSettings
   transcription: TranscriptionSettings
@@ -793,14 +793,14 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
           choice.kind !== 'preset' ||
           !Object.hasOwn(getAllDecisionProfiles(options.load().config.ai), choice.value)
         )
-          return c.json({ message: 'Choose an available decision preset or follow Background decisions.' }, 400)
+          return c.json({ message: 'Choose an available decision preset or follow Background Decisions.' }, 400)
         pin = { kind: 'preset', value: choice.value }
       }
       await options.writeTaskAssignment(AGENT_PRIORITY.id, pin)
       return c.json({ ok: true })
     }
     const task = MODEL_TASKS.find((entry) => entry.id === c.req.param('id'))
-    if (!task) return c.json({ message: 'Choose a task from Models → By task.' }, 404)
+    if (!task) return c.json({ message: 'Choose a task from Models → By Task.' }, 404)
     if (!isTaskAssignment(choice)) return c.json({ message: 'Choose a model role or a specific language preset.' }, 400)
     if (
       choice.kind === 'preset' &&
@@ -823,7 +823,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
 
   app.put('/tools/:id', async (c) => {
     const tool = MODEL_TOOLS.find((entry) => entry.id === c.req.param('id'))
-    if (!tool) return c.json({ message: 'Choose a tool from Models → By tool.' }, 404)
+    if (!tool) return c.json({ message: 'Choose a tool from Models → By Tool.' }, 404)
     const choice = parseToolAssignment(await c.req.json().catch(() => undefined))
     if (!choice)
       return c.json(
@@ -1050,7 +1050,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
       !options.builtinProfiles().some((profile) => profile.name === name)
     )
       return c.json(
-        { message: 'Choose another model in Settings > Me > Writing style before removing this configuration.' },
+        { message: 'Choose another model in Settings > Me > Writing Style before removing this configuration.' },
         409,
       )
     if (options.builtinProfiles().some((profile) => profile.name === name)) {

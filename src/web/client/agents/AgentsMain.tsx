@@ -264,7 +264,7 @@ export function AgentsMain({
   const creating = route.kind === 'new'
   const page = route.kind === 'agent' ? route.key : ''
   const agent = page ? report?.agents.find((a) => a.key === page) : undefined
-  const title = creating ? (report ? '' : 'New agent') : agent ? '' : 'Agents'
+  const title = creating ? (report ? '' : 'New Agent') : agent ? '' : 'Agents'
   useEffect(() => {
     setActionError('')
   }, [route.kind, page])

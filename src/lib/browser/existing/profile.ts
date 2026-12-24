@@ -27,7 +27,7 @@ async function readJson(file: string): Promise<Record<string, unknown> | undefin
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw new ExistingBrowserError(
-      'Sky could not read Brave’s extension settings. Open Brave, then reconnect in Settings → Browser automation. Your browser task has not started.',
+      'Sky could not read Brave’s extension settings. Open Brave, then reconnect in Settings → Browser Automation. Your browser task has not started.',
     )
   }
 }
@@ -84,16 +84,16 @@ export async function resolveExtensionProfile(
         : []
     if (reasons.some((reason) => (reason & DISABLE_CORRUPTED) !== 0))
       throw new ExistingBrowserError(
-        'Brave disabled Microsoft’s Playwright Extension because it detected corruption. Repair the extension in brave://extensions, then update its connection token in Settings → Browser automation. Your browser task has not started.',
+        'Brave disabled Microsoft’s Playwright Extension because it detected corruption. Repair the extension in brave://extensions, then update its connection token in Settings → Browser Automation. Your browser task has not started.',
       )
     if (!record || (record.state !== undefined && record.state !== 1) || reasons.some((reason) => reason !== 0))
       throw new ExistingBrowserError(
-        'Microsoft’s Playwright Extension is disabled in the selected Brave profile. Enable it in brave://extensions, then retry. You can manage the connection in Settings → Browser automation. Your browser task has not started.',
+        'Microsoft’s Playwright Extension is disabled in the selected Brave profile. Enable it in brave://extensions, then retry. You can manage the connection in Settings → Browser Automation. Your browser task has not started.',
       )
     // Do not skip a disabled profile and silently connect to another browser identity.
     return profile
   }
   throw new ExistingBrowserError(
-    'Microsoft’s Playwright Extension is missing from the selected Brave profile. Connect Brave in Settings → Browser automation, or choose Sky’s separate browser. Your browser task has not started.',
+    'Microsoft’s Playwright Extension is missing from the selected Brave profile. Connect Brave in Settings → Browser Automation, or choose Sky’s separate browser. Your browser task has not started.',
   )
 }

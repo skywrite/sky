@@ -28,7 +28,7 @@ export function LiveChatsDisclosure({
           aria-controls={listId}
           onClick={() => setExpanded(!expanded)}
         >
-          <span>Live chats</span>
+          <span>Live Chats</span>
           {count ? (
             <span className="sky-side-chats-count" aria-hidden="true">
               {count}

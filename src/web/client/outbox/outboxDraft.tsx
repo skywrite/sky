@@ -75,7 +75,7 @@ export function OutboxAsks({ editor }: { editor: OutboxEditor }) {
       )}
       {!awaiting && item.recommendation && (
         <div className="sky-outbox-recommendation">
-          <span className="sky-outbox-draft-label">Sky’s suggestion</span>
+          <span className="sky-outbox-draft-label">Sky’s Suggestion</span>
           <OutboxText className="sky-outbox-recommendation-text" text={item.recommendation} />
           <Button
             size="sm"
@@ -94,7 +94,7 @@ export function OutboxDecision({ editor }: { editor: OutboxEditor }) {
   const { item, edit, awaiting, blocked, busy, composing } = editor
   if (!item || !edit) return null
   const asks = outboxAsks(editor)
-  const label = !awaiting && item.questions.length > 0 ? 'Your decision' : 'Your reply'
+  const label = !awaiting && item.questions.length > 0 ? 'Your Decision' : 'Your Reply'
   return (
     <section className="sky-outbox-decision" aria-label={label}>
       <div className="sky-outbox-draft-label">{label}</div>
@@ -130,10 +130,10 @@ export function OutboxPreparedReply({ editor }: { editor: OutboxEditor }) {
   const { item, edit, editable, busy, placing, composing, blocked } = editor
   if (!item || !edit) return null
   const label = editable
-    ? 'Prepared reply'
+    ? 'Prepared Reply'
     : item.status === 'ready'
       ? `Ready in ${editor.nativeApp}`
-      : 'Approved reply'
+      : 'Approved Reply'
   const hasText = edit.text.trim() !== ''
   // Words nobody has worked on have no notebook record yet; the first action in the editor saves one.
   const draft = item.writingDraft ?? item.unsavedDraft

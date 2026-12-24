@@ -25,7 +25,7 @@ export interface EarnedEntry {
   /** Marks passed by then: 0 is inside the first mark. A week with no reply counts as every mark passed. */
   marks: number
   points: number
-  /** False for a quick reply to a message that never reached the Needs response list. */
+  /** False for a quick reply to a message that never reached the Needs Response list. */
   listed: boolean
   info?: { sender: string; source: string; summary: string }
   receipt?: ReplyReceipt

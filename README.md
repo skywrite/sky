@@ -10,7 +10,7 @@ updated: 2026-12-23
 Get your to-dos, ideas, and half-finished thoughts out of your head and into a Markdown notebook on your Mac.
 Sky draws on your notes, conversations, and the data you track to help you decide what to do next.
 
-[Get started](#getting-started) · [Needs response](#see-who-needs-a-reply) · [Scheduling](#schedule-across-time-zones) ·
+[Get started](#getting-started) · [Needs Response](#see-who-needs-a-reply) · [Scheduling](#schedule-across-time-zones) ·
 [Today](#plan-your-day) · [Personal CRM](#a-personal-crm-in-markdown) · [Places](#remember-where-you-met)<br>
 [Decisions](#think-through-a-hard-decision) · [Projects](#hand-off-part-of-a-project) ·
 [Sky Made](#find-what-sky-made-for-you) · [Podcasts](#turn-your-week-into-a-podcast) ·
@@ -30,7 +30,7 @@ Sky draws on your notes, conversations, and the data you track to help you decid
 ## See who needs a reply
 
 Sky looks for questions and requests addressed to you, even in busy group chats.
-The **Needs response** list in **Today** shows who’s waiting, what they asked, and how long it’s been.
+The **Needs Response** list in **Today** shows who’s waiting, what they asked, and how long it’s been.
 
 Connect **Gmail** and **Slack** directly.
 Add **iMessage**, **WhatsApp**, **Signal**, and more through **Beeper Desktop**.

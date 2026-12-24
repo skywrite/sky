@@ -44,10 +44,10 @@ test("ownerExclusionSet covers the owner's names and the company on their own pr
   )
 })
 
-test('ownerExclusionSet excludes nothing until About me names the owner', async () => {
+test('ownerExclusionSet excludes nothing until About Me names the owner', async () => {
   await withProfiles({ 'people/Jane-Doe.md': '---\nname: Jane Doe\norg: Atlas\n---\n' }, async (config) => {
     assert({
-      given: 'a notebook with no About me profile',
+      given: 'a notebook with no About Me profile',
       should: 'leave every link alone',
       actual: excludeParties(['Jane Doe', 'Atlas'], await ownerExclusionSet(config)),
       expected: ['Jane Doe', 'Atlas'],

@@ -218,8 +218,8 @@ export function CatchUpDialog({
         ) : !view.enabled ? (
           <div className="sky-review-empty">
             <div>
-              <h3>Multi-day Catch-Up is turned off</h3>
-              <p>Turn it on under Settings → Notebook → Day review &amp; catch-up.</p>
+              <h3>Multi-day Catch-up is turned off</h3>
+              <p>Turn it on under Settings → Notebook → Day Review &amp; Catch-up.</p>
               <Button
                 variant="secondary"
                 size="sm"
@@ -379,7 +379,7 @@ export function CatchUpDialog({
               <section className="sky-catchup-section" aria-labelledby="sky-catchup-meetings">
                 <div className="sky-catchup-section-head">
                   <h3 id="sky-catchup-meetings">
-                    Unfiled meetings{view.meetings.length > 0 ? ` (${view.meetings.length})` : ''}
+                    Unfiled Meetings{view.meetings.length > 0 ? ` (${view.meetings.length})` : ''}
                   </h3>
                   <Button
                     size="compact-sm"
@@ -470,7 +470,7 @@ export function CatchUpDialog({
             {view.closing && (
               <section className="sky-catchup-section sky-review-summary" aria-label="Closing progress">
                 <div className="sky-catchup-section-head">
-                  <h3>{view.closing.running ? 'Closing open days…' : 'Catch-up summary'}</h3>
+                  <h3>{view.closing.running ? 'Closing open days…' : 'Catch-up Summary'}</h3>
                   {view.closing.running && (
                     <Button
                       size="compact-sm"

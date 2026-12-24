@@ -861,7 +861,7 @@ export function AddPersonWizard({
                   <div className="sky-people-import-alert" role="alert">
                     <p>
                       {job.error}{' '}
-                      {job.error?.includes('Settings → Browser automation') && (
+                      {job.error?.includes('Settings → Browser Automation') && (
                         <>
                           <a href="/settings/browser-automation" target="_blank" rel="noreferrer">
                             Manage browser connection

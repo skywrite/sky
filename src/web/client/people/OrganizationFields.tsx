@@ -234,7 +234,7 @@ export function OrganizationFields({ editor, name }: { editor: OrganizationEdito
       <VisuallyHidden aria-live="polite">{editor.announcement}</VisuallyHidden>
       {(['current', 'past'] as const).map((status) => {
         const list = editor[status]
-        const label = status === 'current' ? 'Current organizations' : 'Past organizations'
+        const label = status === 'current' ? 'Current Organizations' : 'Past Organizations'
         const picker = editor.picker?.status === status ? editor.picker : null
         const open = () => editor.setPicker({ status })
         if (!list.length && !picker)

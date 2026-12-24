@@ -757,7 +757,7 @@ export function DecidingStep(props: DecidingStepProps) {
   if (screen === 'record')
     return (
       <Step
-        q="The record"
+        q="The Record"
         lede="This is what gets saved, in the decision’s own file. Every line is yours or one you chose."
       >
         <RecordView record={decidingRecord(plan, answers)} today={today} />

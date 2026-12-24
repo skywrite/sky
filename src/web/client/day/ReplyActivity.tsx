@@ -277,8 +277,8 @@ function ActivityDialog({
   const title = settings
     ? 'What Sky can handle'
     : (selected?.sender ??
-      (tab === 'sky' ? 'Handled by Sky' : tab === 'waiting' ? 'Waiting on others' : 'Today’s replies'))
-  useDialogTitle('sky · ' + title + (selected ? ' · Response activity' : ''))
+      (tab === 'sky' ? 'Handled by Sky' : tab === 'waiting' ? 'Waiting on Others' : 'Today’s Replies'))
+  useDialogTitle('sky · ' + title + (selected ? ' · Response Activity' : ''))
   const key = selected?.key
   useEffect(() => {
     if (settings) return
@@ -341,7 +341,7 @@ function ActivityDialog({
               )}
               {selected.waitingFor && (
                 <>
-                  <h3>Next step</h3>
+                  <h3>Next Step</h3>
                   <p>{selected.waitingFor}</p>
                 </>
               )}

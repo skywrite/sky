@@ -34,7 +34,7 @@ export function CoordinationPreview({ proposal }: { proposal: CoordinationPropos
       )}
       {!!proposal.reporting?.length && (
         <div>
-          <strong>Keeping people informed</strong>
+          <strong>Keeping People Informed</strong>
           {proposal.reporting.map((report, index) => (
             <p key={index}>
               {report.audience} · Every {report.cadenceDays} days · {report.medium}
@@ -57,7 +57,7 @@ export function CoordinationPreview({ proposal }: { proposal: CoordinationPropos
       )}
       {!!proposal.metrics?.length && (
         <div>
-          <strong>Measures you mentioned</strong>
+          <strong>Measures You Mentioned</strong>
           {proposal.metrics.map((metric, index) => (
             <p key={index}>
               {metric.name} · {metric.target}

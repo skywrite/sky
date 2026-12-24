@@ -78,7 +78,7 @@ export class RecoveringBrowserSession {
         content: [
           {
             type: 'text',
-            text: `Sky ${lost} and could not reconnect. Check Settings → Browser automation and verify any changes or downloads before retrying.`,
+            text: `Sky ${lost} and could not reconnect. Check Settings → Browser Automation and verify any changes or downloads before retrying.`,
           },
         ],
         structuredContent: { kind: 'browser_unavailable', interruption },

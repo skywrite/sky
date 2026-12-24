@@ -10,7 +10,7 @@ export function CardLightbox({ image, onClose }: { image: LightboxImage | null; 
     <Modal
       opened={Boolean(image)}
       onClose={onClose}
-      title={image?.label ?? 'Business card'}
+      title={image?.label ?? 'Business Card'}
       size="lg"
       centered
       className="sky-people-lightbox-modal"

@@ -37,7 +37,7 @@ export function OutboxConversation({ item, open }: { item: OutboxRecord; open: (
       {entries.map(({ source, date, messages }) => (
         <section className="sky-outbox-source" key={source.ref} id={`outbox-source-${source.ref}`}>
           <div className="sky-outbox-source-head">
-            <h3>{date ? dateLabel(date) : 'Saved capture'}</h3>
+            <h3>{date ? dateLabel(date) : 'Saved Capture'}</h3>
             {link && (
               <a href={link} target="_blank" rel="noreferrer">
                 Open in {app} ↗
@@ -71,7 +71,7 @@ export function OutboxConversation({ item, open }: { item: OutboxRecord; open: (
             )
           })}
           <details className="sky-outbox-capture">
-            <summary>Full saved capture</summary>
+            <summary>Full Saved Capture</summary>
             <p className="sky-outbox-text">{source.body}</p>
           </details>
         </section>

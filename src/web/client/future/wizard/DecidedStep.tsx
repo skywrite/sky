@@ -318,7 +318,7 @@ export function DecidedStep({
 
   if (screen === 'record')
     return (
-      <Step q="The record" lede="This is what gets saved, in the decision’s own file, dated the day you made it.">
+      <Step q="The Record" lede="This is what gets saved, in the decision’s own file, dated the day you made it.">
         <RecordView record={decidedRecord(plan, answers)} today={today} />
         <h3 className="sky-wizard-ask">Which part of life is it?</h3>
         <Chips

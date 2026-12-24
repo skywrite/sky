@@ -784,7 +784,7 @@ test(
           })
           await prompt.fill(request)
           await page.getByLabel('Meeting title', { exact: true }).fill('Reviewed title')
-          await page.getByRole('tab', { name: 'Find a time' }).click()
+          await page.getByRole('tab', { name: 'Find a Time' }).click()
           const query = page.getByLabel('Describe the availability you want to share')
           const preview = page.getByLabel('Message preview', { exact: true })
           const previewStarts = (prefix: string) =>
@@ -796,7 +796,7 @@ test(
               prefix,
             )
           await previewStarts('Here are my openings')
-          const agenda = page.getByRole('region', { name: 'Your availability' })
+          const agenda = page.getByRole('region', { name: 'Your Availability' })
           const columns = agenda.locator('.sky-find-day')
           const mondayColumn = columns.first()
           const afternoon = mondayColumn.getByRole('button', { name: '12:45–3 pm', exact: true })
@@ -925,7 +925,7 @@ test(
               fast.mock.calls.some(([role]) => role === 'fast'),
               await page.title(),
             ],
-            expected: [request, true, 3, true, true, true, true, 'sky · Find a time'],
+            expected: [request, true, 3, true, true, true, true, 'sky · Find a Time'],
           })
           await afternoon.press('Space')
           assert({
@@ -1031,7 +1031,7 @@ test(
           })
           await page.waitForFunction(() => document.body.dataset.setupBody === 'pending')
           await page.goForward()
-          await page.waitForFunction(() => document.title === 'sky · Find a time')
+          await page.waitForFunction(() => document.title === 'sky · Find a Time')
           if ((await afternoon.getAttribute('aria-pressed')) === 'false') await afternoon.click()
           await page.getByRole('button', { name: 'Edit template' }).click()
           const editor = page.getByRole('dialog', { name: 'Edit availability template' })
@@ -1174,7 +1174,7 @@ test(
             return pinned
           })
           assert({
-            given: 'a direct load of Find a time on a phone',
+            given: 'a direct load of Find a Time on a phone',
             should: 'keep days on one horizontal grid with pinned hours and restore the saved template',
             actual: [
               layout.length,
@@ -1183,7 +1183,7 @@ test(
               await page.evaluate(() => document.documentElement.scrollWidth),
               await page.title(),
             ],
-            expected: [3, 1, true, 390, 'sky · Find a time'],
+            expected: [3, 1, true, 390, 'sky · Find a Time'],
           })
           incomplete = true
           await page.evaluate(() => window.dispatchEvent(new Event('focus')))

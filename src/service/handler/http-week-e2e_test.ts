@@ -686,7 +686,7 @@ test(
         }),
       },
       async ({ page, origin, file, errors }) => {
-        const block = page.getByRole('region', { name: 'Weekly summary', exact: true })
+        const block = page.getByRole('region', { name: 'Weekly Summary', exact: true })
         const generate = block.getByRole('button', { name: 'Generate weekly summary', exact: true })
         try {
           await page.goto(`${origin}/week/${WEEK}`)
@@ -701,7 +701,7 @@ test(
           await page.reload()
           await block.getByRole('status').filter({ hasText: 'Generating the weekly summary' }).waitFor()
 
-          await page.getByRole('button', { name: '‹ This week', exact: true }).click()
+          await page.getByRole('button', { name: '‹ This Week', exact: true }).click()
           await page.waitForFunction(() => document.title === 'sky · Week 2031-W12')
           await page.getByText('Days', { exact: true }).first().waitFor()
           const currentHasNoTrigger = (await generate.count()) === 0
@@ -718,7 +718,7 @@ test(
           await saved.waitFor()
           await block.getByRole('heading', { name: 'The first team ran Atlas' }).waitFor()
           await block.getByRole('progressbar', { name: 'Pilot intake' }).waitFor()
-          await block.getByRole('heading', { name: 'What changed', exact: true }).waitFor()
+          await block.getByRole('heading', { name: 'What Changed', exact: true }).waitFor()
           await block.getByRole('heading', { name: 'Testing independent intake' }).waitFor()
           const visibleCommitmentLists = await block.getByText(/^Owed (by|to) Jane$/).count()
           await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Summary')
@@ -736,10 +736,10 @@ test(
           await block.getByText('The guide reached the team.', { exact: true }).waitFor()
           const selectionSurvived =
             selected.length > 0 && selected === (await page.evaluate(() => document.getSelection()?.toString()))
-          await page.getByText('Week record', { exact: true }).click()
+          await page.getByText('Week Record', { exact: true }).click()
           await page.waitForURL((url) => url.searchParams.get('view') === 'record')
           await page.reload()
-          await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Week record')
+          await page.waitForFunction(() => document.title === 'sky · Week 2031-W11 · Week Record')
           await block.getByRole('button', { name: 'Read weekly summary' }).waitFor()
           await page.goBack()
           await saved.waitFor()
@@ -821,7 +821,7 @@ test({ name: 'weekly summary failure stays visible and retries from the page', t
     },
     async ({ page, origin, errors }) => {
       await page.goto(`${origin}/week/${WEEK}`)
-      const block = page.getByRole('region', { name: 'Weekly summary', exact: true })
+      const block = page.getByRole('region', { name: 'Weekly Summary', exact: true })
       await block.getByRole('button', { name: 'Generate weekly summary', exact: true }).click()
       await block.getByRole('alert').waitFor()
       const message = await block.getByRole('alert').textContent()

@@ -81,16 +81,16 @@ export function SetupProgress({
         position="bottom"
         size="70dvh"
         onClose={close}
-        title={topics.length ? 'Setup progress · ' + total : 'Setup progress'}
+        title={topics.length ? 'Setup Progress · ' + total : 'Setup Progress'}
         classNames={{ content: 'sky-plan-drawer', body: 'sky-plan-drawer-body', header: 'sky-plan-drawer-head' }}
       >
         {body}
       </Drawer>
     )
   return (
-    <aside className="sky-plan-panel" aria-label="Setup progress">
+    <aside className="sky-plan-panel" aria-label="Setup Progress">
       <header>
-        <h2>Setup progress</h2>
+        <h2>Setup Progress</h2>
         {topics.length > 0 && <span>{total}</span>}
         <RailToggle open onClick={close} />
       </header>

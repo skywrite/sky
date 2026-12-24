@@ -21,8 +21,8 @@ export function GoalBlock({
   navigate: (to: string) => void
 }) {
   const ties: Array<[string, ReactNode[]]> = [
-    ['Smaller goals', goal.smaller.map((tie) => <TieLink key={tie.name} kind="goal" {...tie} navigate={navigate} />)],
-    ['To decide', goal.toDecide.map((tie) => <TieLink key={tie.file} kind="decision" {...tie} navigate={navigate} />)],
+    ['Smaller Goals', goal.smaller.map((tie) => <TieLink key={tie.name} kind="goal" {...tie} navigate={navigate} />)],
+    ['To Decide', goal.toDecide.map((tie) => <TieLink key={tie.file} kind="decision" {...tie} navigate={navigate} />)],
     ['Habits', goal.habits.map((tie) => <TieLink key={tie.name} kind="habit" {...tie} navigate={navigate} />)],
     ['Ideas', goal.ideas.map((tie) => <TieLink key={tie.file} kind="idea" {...tie} navigate={navigate} />)],
     [

@@ -829,7 +829,7 @@ export function TypeSafeMain({ navigate }: { navigate: (to: string) => void }) {
       gives="Connect Jev’s decision models to Sky. Your API key is saved in the OS credential store."
       navigate={navigate}
     >
-      <Block head="API key">
+      <Block head="API Key">
         <TypeSafeRow last />
       </Block>
     </ConnectionPage>
@@ -895,7 +895,7 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
       {note && <div className="sky-condensed">— {note} —</div>}
       {data && (data.accessError || restoring || restoreError || restoreNote) && (
         <Block
-          head="Account access"
+          head="Account Access"
           note="Restore access here if macOS needs your approval to read connected accounts."
         >
           {!restoring && (restoreError || data.accessError) && (

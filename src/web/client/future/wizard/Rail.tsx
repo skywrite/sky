@@ -13,7 +13,7 @@ const lines = (items: ReactNode[]): ReactNode =>
   ))
 
 /**
- * The record so far: what the person has chosen, written down as they go, where the day page keeps its rail.
+ * The Record So Far: what the person has chosen, written down as they go, where the day page keeps its rail.
  * It appears with the first thing chosen; an empty box beside the first question says nothing.
  */
 export function Rail({
@@ -94,8 +94,8 @@ export function Rail({
   }
   if (!rows.length) return null
   return (
-    <aside className="sky-wizard-rail" aria-label="The record so far">
-      <h3>The record so far</h3>
+    <aside className="sky-wizard-rail" aria-label="The Record So Far">
+      <h3>The Record So Far</h3>
       <dl>
         {rows.map(([label, value]) => (
           <div key={label}>

@@ -58,7 +58,7 @@ export function ActionCompletionEditor({
               minRows={4}
             />
             <div className="sky-workstream-source-permissions">
-              <strong>Required source evidence</strong>
+              <strong>Required Source Evidence</strong>
               {item.sources.map((source) => (
                 <Checkbox
                   key={source.id}

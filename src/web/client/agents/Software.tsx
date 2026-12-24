@@ -207,7 +207,7 @@ export function Software({ agent }: { agent: AgentSummary }) {
             </div>
           ))}
           <details>
-            <summary>Installed packages{inventory ? ' · ' + inventory.installed.length : ''}</summary>
+            <summary>Installed Packages{inventory ? ' · ' + inventory.installed.length : ''}</summary>
             {inventory ? (
               <>
                 <TextInput
@@ -234,7 +234,7 @@ export function Software({ agent }: { agent: AgentSummary }) {
             )}
           </details>
           <details>
-            <summary>Software history</summary>
+            <summary>Software History</summary>
             {!status.history.length && <p>Installations, reviews and update checks will appear here.</p>}
             {status.history.map((item) => (
               <div key={item.id} className="sky-software-event">

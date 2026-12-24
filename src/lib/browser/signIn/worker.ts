@@ -119,7 +119,7 @@ async function request(method: string, params: unknown, signal: AbortSignal) {
       const existing = process.env.SKY_USE_EXISTING_BROWSER === '1' ? await existingStore.read() : undefined
       if (process.env.SKY_USE_EXISTING_BROWSER === '1' && !existing)
         throw new ExistingBrowserError(
-          'The Brave connection was removed. Choose a browser in Settings → Browser automation before retrying.',
+          'The Brave connection was removed. Choose a browser in Settings → Browser Automation before retrying.',
         )
       if (saved.nativeBrowser && !existing && !(await nativeBrowserAvailable()))
         throw new Error('Native browser unavailable')

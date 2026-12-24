@@ -22,7 +22,7 @@ of them and stay out. The owner's own messages do not appear in the view, so
 they come from Slack search (`search messages "" --user <me>`), which names
 each message's conversation and permalink.
 
-The For you rules under Settings › Connections › Slack choose the kinds:
+The For You rules under Settings › Connections › Slack choose the kinds:
 `slack.forYou.dms`, `slack.forYou.mentions` (mentions and thread replies
 together) and `slack.forYou.own` in `config.jsonc`, all on by default, read
 fresh on every pass. Reactions and bot DMs are not landed.

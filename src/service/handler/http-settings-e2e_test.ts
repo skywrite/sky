@@ -24,7 +24,7 @@ import { createUpdateRoutes } from './settings/updates.ts'
 
 test(
   {
-    name: 'Settings shell, theme rollback, About Sky updates, About me conflicts, live sidebar toggle, and mobile layout',
+    name: 'Settings shell, theme rollback, About Sky updates, About Me conflicts, live sidebar toggle, and mobile layout',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,
   },
@@ -227,7 +227,7 @@ test(
       await page.getByRole('button', { name: 'Load saved profile', exact: true }).click()
       await page.getByRole('button', { name: 'Load saved profile', exact: true }).waitFor({ state: 'detached' })
       assert({
-        given: 'a saved About me profile followed by a concurrent external notebook edit',
+        given: 'a saved About Me profile followed by a concurrent external notebook edit',
         should: 'preserve both versions on conflict and load the saved notebook profile on demand',
         actual: [conflictState, (await page.getByLabel('About you', { exact: true }).innerText()).trim()],
         expected: [['My unsaved local edit.', 'An edit from the notebook.'], 'An edit from the notebook.'],

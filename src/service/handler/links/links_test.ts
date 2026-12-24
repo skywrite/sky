@@ -170,7 +170,7 @@ test('link writes retain other metadata and body, deduplicate references and upd
     })
     assert({
       given: 'a new reference to the earlier video',
-      should: 'show its readable title in Linked from immediately',
+      should: 'show its readable title in Linked From immediately',
       actual: backlinksOf(store, base, VIDEO).map((i) => [i.path, i.label]),
       expected: [[FILED, 'Atlas follow-up video']],
     })

@@ -449,7 +449,7 @@ export class ChatPlanController {
       }),
       wait_for_person: tool({
         description:
-          'Show a Needs you request in the live plan and wait. Use browser only for a live browser handoff. After a browser task stops or its approval expires, preserve the pause and ask the person to Resume; use question for readiness questions. Never ask for secrets or codes in chat. Acknowledgment means check again, not approval to send or submit.',
+          'Show a Needs You request in the live plan and wait. Use browser only for a live browser handoff. After a browser task stops or its approval expires, preserve the pause and ask the person to Resume; use question for readiness questions. Never ask for secrets or codes in chat. Acknowledgment means check again, not approval to send or submit.',
         inputSchema: z.object({ message: text, kind: z.enum(['browser', 'question']) }),
         execute: async (
           { message, kind }: { message: string; kind: 'browser' | 'question' },

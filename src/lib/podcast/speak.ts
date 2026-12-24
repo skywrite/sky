@@ -17,7 +17,7 @@ export { PODCAST_MODEL }
 
 /**
  * The default hosts' voices, by the names Google gives them. They were picked by ear, side by side
- * with other pairs, and can be overridden under Settings › AI › Speech & audio › Podcasts.
+ * with other pairs, and can be overridden under Settings › AI › Speech & Audio › Podcasts.
  */
 export const PODCAST_VOICES: Readonly<Record<PodcastHost, PodcastVoice>> = DEFAULT_PODCAST_VOICES
 

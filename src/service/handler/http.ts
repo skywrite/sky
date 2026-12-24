@@ -860,7 +860,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       profiles,
     }),
   )
-  app.get('/search', (c) => c.html(renderAppHtml('sky · search')))
+  app.get('/search', (c) => c.html(renderAppHtml('sky · Search')))
 
   app.get('/docs/_api/search', (c) => {
     if (!markdownStore) {
@@ -1006,7 +1006,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // The clock: notebook time against the world's. Its data lives under /clock/_api/….
   app.get('/clock', (c) => c.html(renderAppHtml('sky · Clock')))
   app.get('/schedule', (c) =>
-    c.html(renderAppHtml(c.req.query('tab') === 'find' ? 'sky · Find a time' : 'sky · Book a meeting')),
+    c.html(renderAppHtml(c.req.query('tab') === 'find' ? 'sky · Find a Time' : 'sky · Book a Meeting')),
   )
 
   // The week: this week at /week, another by its id — /week/2026-W36. Its data lives under /week/_api/….
@@ -1029,7 +1029,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     c.req.path.startsWith('/outbox/_api/') ? c.json({ message: 'Not found.' }, 404) : c.html(renderAppHtml('sky')),
   )
   app.get('/streaks', (c) => c.html(renderAppHtml('sky · Streaks')))
-  app.get('/responses', (c) => c.html(renderAppHtml('sky · Response score')))
+  app.get('/responses', (c) => c.html(renderAppHtml('sky · Response Score')))
   app.get('/streaks/*', (c) =>
     c.req.path === '/streaks/_api' || c.req.path.startsWith('/streaks/_api/')
       ? c.json({ message: 'Streaks is unavailable.' }, 404)
@@ -1049,11 +1049,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       ? c.json({ message: 'Future is unavailable.' }, 404)
       : c.html(renderAppHtml('sky · Future')),
   )
-  app.get('/tracking', (c) => c.html(renderAppHtml('sky · tracking')))
+  app.get('/tracking', (c) => c.html(renderAppHtml('sky · Tracking')))
   app.get('/tracking/*', (c) =>
     c.req.path.startsWith('/tracking/_api/')
       ? c.json({ message: 'Tracking is unavailable.' }, 404)
-      : c.html(renderAppHtml('sky · tracking')),
+      : c.html(renderAppHtml('sky · Tracking')),
   )
   // Links saved in day files before workstreams became projects still use this address.
   app.get('/workstreams', (c) => c.html(renderAppHtml('sky · Projects')))

@@ -36,7 +36,7 @@ function InForce({ report, navigate }: { report: FutureReport; navigate: (to: st
   if (!report.inForce.length) return null
   return (
     <section className="sky-future-panel" aria-labelledby="sky-future-in-force">
-      <h3 id="sky-future-in-force">In force across your goals</h3>
+      <h3 id="sky-future-in-force">In Force Across Your Goals</h3>
       <ul>
         {report.inForce.map((decision) => (
           <li key={decision.file}>
@@ -115,7 +115,7 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
   const title =
     goal?.title ??
     (ownTitle?.of === opened ? ownTitle?.title : null) ??
-    (route.adding ? 'New decision' : route.decision ? 'Decision' : route.tab === 'decisions' ? 'Decisions' : 'Future')
+    (route.adding ? 'New Decision' : route.decision ? 'Decision' : route.tab === 'decisions' ? 'Decisions' : 'Future')
   useEffect(() => {
     document.title = `sky · ${title}`
   }, [title])

@@ -69,7 +69,7 @@ export function DecisionAuthorityEditor({
           onChange={(event) => change({ instruction: event.currentTarget.value })}
         />
         <section>
-          <h3>Permitted choices</h3>
+          <h3>Permitted Choices</h3>
           {draft.options.map((option, index) => (
             <div className="sky-workstream-edit-card" key={option.id}>
               <div className="sky-workstream-row">
@@ -142,7 +142,7 @@ export function DecisionAuthorityEditor({
           </Button>
         </section>
         <section>
-          <h3>Assumptions behind the decision</h3>
+          <h3>Assumptions Behind the Decision</h3>
           {assumptions.map((assumption) => (
             <div className="sky-workstream-edit-card" key={assumption.id}>
               <div className="sky-workstream-row">
@@ -231,7 +231,7 @@ export function DecisionAuthorityEditor({
         </section>
         <div className="sky-workstream-form-grid">
           <section className="sky-workstream-source-permissions">
-            <h3>Required sources</h3>
+            <h3>Required Sources</h3>
             {item.sources.map((source) => (
               <Checkbox
                 key={source.id}
@@ -249,7 +249,7 @@ export function DecisionAuthorityEditor({
             {!item.sources.length && <p className="sky-workstream-hint">Add supporting sources in project details.</p>}
           </section>
           <section className="sky-workstream-source-permissions">
-            <h3>Required stakeholder input</h3>
+            <h3>Required Stakeholder Input</h3>
             {item.stakeholders.map((person) => (
               <Checkbox
                 key={person.id}

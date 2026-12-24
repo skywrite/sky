@@ -161,7 +161,7 @@ export function decisionRoleProfile(role: DecisionRole = 'default', config = rea
   return getDecisionRoles(config)[role]
 }
 
-/** Decision tasks follow Background decisions unless pinned to their own typed preset. */
+/** Decision tasks follow Background Decisions unless pinned to their own typed preset. */
 export function taskProfile(id: DecisionTaskId, config = readSkyConfigFile()?.parsed.ai): string {
   const choice = config?.taskAssignments?.[id]
   return choice?.kind === 'preset' ? choice.value : decisionRoleProfile(AGENT_PRIORITY.role, config)

@@ -151,7 +151,7 @@ test(
         await prompt('What would you try again?')
         await page.reload()
         await prompt('What would you try again?')
-        await button('Your reflections').click()
+        await button('Your Reflections').click()
         await page.locator('.sky-journal-dismissed summary').click()
         await button(`Restore question: ${FOLLOWUP}`).click()
         await prompt(FOLLOWUP)
@@ -216,7 +216,7 @@ test(
           expected: true,
         })
         await maybeScreenshot(page, 'sky-journal-desktop.png', { fullPage: true })
-        await page.getByRole('button', { name: /Your reflections/ }).click()
+        await page.getByRole('button', { name: /Your Reflections/ }).click()
         await page.getByRole('button', { name: /Perspective Ready/ }).click()
         await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
         await button('Why Sky asked').click()
@@ -388,8 +388,8 @@ test(
           await page.locator('.sky-journal .sky-wysiwyg[contenteditable]').fill('I felt playful at rehearsal.')
           await button('Go deeper').click()
           await button('Continue').click()
-          await button('Continue to Sky’s questions').click()
-          await page.getByRole('heading', { name: 'Sky’s questions', exact: true }).waitFor()
+          await button('Continue to Sky’s Questions').click()
+          await page.getByRole('heading', { name: 'Sky’s Questions', exact: true }).waitFor()
           await page.getByRole('status').filter({ hasText: 'Finishing your follow-up' }).waitFor()
           ready.resolve()
           await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
@@ -410,7 +410,7 @@ test(
               await page.locator('.sky-journal-steps [aria-current="step"]').textContent(),
               (await page.title()).includes(anotherQuestion),
             ],
-            expected: [1, 'Sky’s questions', true],
+            expected: [1, 'Sky’s Questions', true],
           })
         },
       )
@@ -470,12 +470,12 @@ test(
           await button('Continue').click()
           await page.waitForFunction(() => document.title.includes('Health · Journal'))
           const healthQuestion = await page.locator('.sky-journal h1').innerText()
-          const advance = button('Continue to Sky’s questions')
+          const advance = button('Continue to Sky’s Questions')
           await advance.waitFor()
           await writer.click()
           await page.keyboard.insertText('The longer stretch helped.')
           await advance.click()
-          const waiting = page.getByRole('heading', { name: 'Sky’s questions', exact: true })
+          const waiting = page.getByRole('heading', { name: 'Sky’s Questions', exact: true })
           await waiting.waitFor()
           await page.reload()
           await waiting.waitFor()
@@ -487,7 +487,7 @@ test(
             should: 'resume the pending questions without spawning another request or showing an empty editor',
             actual: [
               new URL(page.url()).searchParams.get('step'),
-              (await page.title()).includes('Sky’s questions · Journal'),
+              (await page.title()).includes('Sky’s Questions · Journal'),
               await writer.count(),
               attempts,
             ],

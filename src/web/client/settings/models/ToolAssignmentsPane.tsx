@@ -28,7 +28,7 @@ export function ToolAssignmentsPane({
   const roles = Object.fromEntries(data.models.map((r) => [r.role, r.profile]))
   return (
     <section className="sky-model-tasks sky-by-task">
-      <h2>Chat tools</h2>
+      <h2>Chat Tools</h2>
       <div className="sky-model-columns" aria-hidden="true">
         <span>Tool</span>
         <span>Assignment</span>

@@ -24,7 +24,7 @@ export function DeletedWorkDialog({
 }) {
   const phone = useMediaQuery('(max-width: 600px)')
   const confirming = view && view !== 'list' ? view : null
-  const title = confirming ? `Delete “${confirming.title}” permanently?` : 'Deleted work'
+  const title = confirming ? `Delete “${confirming.title}” permanently?` : 'Deleted Work'
   const close = () => {
     if (!busy) onView(null)
   }

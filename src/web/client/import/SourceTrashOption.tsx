@@ -26,7 +26,7 @@ export function SourceTrashOption({
 }: {
   files: LocatedImportFile[]
   copiesAttachment: boolean
-  /** True once the person has confirmed their default preference (then lives in Settings → Files & folders). */
+  /** True once the person has confirmed their default preference (then lives in Settings → Files & Folders). */
   configured: boolean
   checked: boolean
   /** True when the person explicitly chose to keep all duplicate copies for this import. */
@@ -114,7 +114,7 @@ export function SourceTrashOption({
           <span>
             Change anytime in{' '}
             <a href="/settings/notebook/files-folders" target="_blank" rel="noreferrer">
-              Settings → Files &amp; folders
+              Settings → Files &amp; Folders
             </a>
             .
           </span>

@@ -20,7 +20,7 @@ export default class GoogleBrowserTask extends Command {
     description: 'Sign in to Google in Sky’s browser for Calendar, Zoom and document automation.',
     descriptionLong: [
       'Opens Sky’s shared browser connection (your connected Brave profile when enabled in',
-      'Settings → Browser automation, otherwise Sky’s persistent browser profile).',
+      'Settings → Browser Automation, otherwise Sky’s persistent browser profile).',
       'Sign in to Google in the window. Sky verifies the session, saves it and closes the window.',
       'This browser session is shared with the meeting card, browser tasks, and anchored document comments.',
     ],

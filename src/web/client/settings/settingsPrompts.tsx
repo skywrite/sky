@@ -244,8 +244,8 @@ export function PromptsMain({
   const summaryIds = new Set<string>(SUMMARY_TASKS.map((t) => t.prompt))
   const groups = [
     { label: 'Summaries', rows: SUMMARY_TASKS.flatMap((task) => matches.filter((e) => e.id === task.prompt)) },
-    { label: 'Your prompts', rows: matches.filter((e) => e.custom) },
-    { label: 'More prompts', rows: matches.filter((e) => !e.custom && !summaryIds.has(e.id)) },
+    { label: 'Your Prompts', rows: matches.filter((e) => e.custom) },
+    { label: 'More Prompts', rows: matches.filter((e) => !e.custom && !summaryIds.has(e.id)) },
   ]
   async function create() {
     setCreateBusy(true)
@@ -327,8 +327,8 @@ export function PromptsMain({
                   value={filter}
                   onChange={setFilter}
                   data={[
-                    { value: 'all', label: 'All prompts' },
-                    { value: 'mine', label: 'My customizations' },
+                    { value: 'all', label: 'All Prompts' },
+                    { value: 'mine', label: 'My Customizations' },
                   ]}
                 />
               </div>
@@ -819,7 +819,7 @@ function PromptDetail({
           </div>
           <div className="sky-prompt-preview-head">
             <div>
-              <h3>Rendered preview</h3>
+              <h3>Rendered Preview</h3>
               <p>The text after templates and variables are filled in.</p>
             </div>
             <button

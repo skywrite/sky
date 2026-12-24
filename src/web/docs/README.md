@@ -180,8 +180,8 @@ check line. `outboxPresentation.ts` names the state token, who, and where.
 asked and waiting labels by calendar arithmetic, never the clock.
 
 The list starts with a quiet check line: how far Sky has read, Check again,
-and Change range for the From and Through fields. Tabs are Needs review,
-Ready, and Done, plus Awaiting check while there is one. Rows sit longest
+and Change range for the From and Through fields. Tabs are Needs Review,
+Ready, and Done, plus Awaiting Check while there is one. Rows sit longest
 waiting first. A row is a glyph, a facts line, one state token, a heading,
 and a two-line summary. Dismiss appears on hover or keyboard focus.
 
@@ -198,10 +198,10 @@ the ask, every request, linked work, and voice questions.
 ## Today and date navigation
 
 Today is a primary sidebar destination above Future, Chat, Outbox (when enabled), Projects, and Agents.
-It always opens the notebook's current day at `/`. Tomorrow, recent days, This week,
-and Next week appear beneath it only on day, week, streaks, and day-files pages.
+It always opens the notebook's current day at `/`. Tomorrow, recent days, This Week,
+and Next Week appear beneath it only on day, week, streaks, and day-files pages.
 Tomorrow shares the indented date group with Yesterday and the other dates.
-Subdued blue text and a divider separate it from **Past days**, with no extra
+Subdued blue text and a divider separate it from **Past Days**, with no extra
 heading or primary navigation icon. Its date is the day after the notebook's
 current day. Today appears once. The current
 day or week keeps its selected state, including direct date URLs and a
@@ -341,7 +341,7 @@ See the [host upgrade protocol](../../lib/upgrade/docs/README.md) for the checks
 - **A saved day says it itself.** The worker marks every saved answer it hands back (`x-sky-saved`).
   `client/day/dayState.ts` carries the mark as `saved`, and the day page shows "Can't reach your Mac · saved 14:40"
   (`OutOfReachLine.tsx`) in place of the shell's line, with everything that needs the Mac turned off: editing or
-  deleting a row, organizing, ranking, Most important, Needs response, the Next lists.
+  deleting a row, organizing, ranking, Most Important, Needs Response, the Next lists.
   The time is the Mac's: each day answer carries `asOf`, the notebook clock when it was built, so the page does no
   clock arithmetic of its own.
   A day the Mac itself gave the page stays on screen when it is at least as new as the copy, and takes the mark.
@@ -436,8 +436,8 @@ full `YYYY-MM-DD` available on hover and in its semantic `time` element.
 The compact display comes directly from the day key, without converting
 it through a timezone. Navigation still uses the full date.
 
-Below the day's heading, a muted task count uses the existing Done today
-record for completed work and adds open Most important, Commitments, and
+Below the day's heading, a muted task count uses the existing Done Today
+record for completed work and adds open Most Important, Commitments, and
 To-dos to the total. Reminders and streaks stay separate. The count follows
 the saved view after completion, deletion, or Undo, and is hidden when the
 day has no tasks. A summarized day keeps a neutral **Summarized** badge here,
@@ -451,7 +451,7 @@ The return prompt that appears on its own after time away is a separate, idle-dr
 The header lives inside the day column and shares its 1000px maximum width
 and side padding. The date and progress align with the content's left edge.
 At the right sit only Organize and, while the rail is folded, the rail's chevron after it.
-A day with a summary adds the Summary / Day record switch.
+A day with a summary adds the Summary / Day Record switch.
 Journal, New note and the import picker live with their results instead:
 the first line of Reflections, the first line of Notes, and the Meetings heading in Details.
 On phones the date and Organize share the row; only the summary's switch takes a row of its own above the date.
@@ -468,7 +468,7 @@ brings it back. A document's rail folds the same way. The note
 `2026-09-05-the-rail-folds-from-its-corner.md` tells why the Details
 button went.
 
-Most important is the day's one filled card, including its all-done state.
+Most Important is the day's one filled card, including its all-done state.
 The plan starts directly below the header, with 24px of top padding on
 desktop and 12px on narrow screens, without an extra introductory heading.
 The other plan sections and the day record sit directly on the page, with
@@ -479,7 +479,7 @@ Videos and Chats remain in the main column when Details is closed; both
 chat lists follow the [day's hierarchy rules](../../service/handler/day/docs/README.md#videos-and-chats-in-the-days-record).
 
 `day.css` scopes these rules to the day's own blocks. `sky-day-priority`
-marks Most important explicitly, so an absent priority list never makes
+marks Most Important explicitly, so an absent priority list never makes
 another section look like the priority. Shared cards elsewhere retain
 their existing appearance.
 

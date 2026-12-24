@@ -88,7 +88,7 @@ export function MessagePreview({
   return (
     <section className="sky-find-message" aria-label="Availability message">
       <div className="sky-find-section-head">
-        <h2>Message preview</h2>
+        <h2>Message Preview</h2>
         <Button variant="primary-quiet" size="compact-sm" disabled={format === null} onClick={() => setEditing(true)}>
           Edit template
         </Button>

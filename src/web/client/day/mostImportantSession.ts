@@ -257,7 +257,7 @@ export function describeMostImportantStatus(input: {
   if (error) {
     return {
       tone: 'error',
-      title: state.draft?.summary.trim() || state.statement.trim() || 'Most important request',
+      title: state.draft?.summary.trim() || state.statement.trim() || 'Most Important request',
       detail: error,
       actionLabel: state.step === 'choose' ? 'Open' : 'Continue draft',
       dismissible: state.step === 'choose' && state.suggestions.length === 0,
@@ -275,7 +275,7 @@ export function describeMostImportantStatus(input: {
   if (state.step === 'interview') {
     return {
       tone: 'ready',
-      title: state.statement.trim() || 'Most important draft',
+      title: state.statement.trim() || 'Most Important draft',
       detail: state.question || (readyToDraft ? 'Ready to draft' : 'Interview in progress'),
       actionLabel: 'Continue draft',
       dismissible: false,

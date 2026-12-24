@@ -46,9 +46,9 @@ export interface DayReviewConfig {
   autoCloseDays: boolean
   /** Days to wait before auto-closing an untouched past day when autoCloseDays is enabled (default: 2). */
   autoCloseAfterDays: number
-  /** Stop surfacing unfiled meetings older than this many days in Review and Catch-Up; 0 disables expiry (default: 0). */
+  /** Stop surfacing unfiled meetings older than this many days in Review and Catch-up; 0 disables expiry (default: 0). */
   meetingExpireDays: number
-  /** Collapse 2 or more open past days into one Multi-day Catch-Up view (default: false). */
+  /** Collapse 2 or more open past days into one Multi-day Catch-up view (default: false). */
   multiDayCatchUp: boolean
 }
 

@@ -183,7 +183,7 @@ export function PresetDialog({
           )}
         </div>
         <details className="sky-model-advanced" open={!current || undefined}>
-          <summary>Advanced options</summary>
+          <summary>Advanced Options</summary>
           {initial && <p className="sky-model-caption">Preset name · {initial.name}</p>}
           <div className="sky-model-fields">
             <Select

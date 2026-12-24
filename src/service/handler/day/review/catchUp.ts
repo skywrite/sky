@@ -216,7 +216,7 @@ export function createCatchUpRoutes(options: CatchUpRoutesOptions): Hono {
   const startCloseAll = async (requestedDays: string[] | undefined, runMissingRecaps: boolean) => {
     const settings = options.dayReviewSettings()
     if (!settings.multiDayCatchUp) {
-      throw new Error('Enable Multi-day Catch-Up in Settings first.')
+      throw new Error('Enable Multi-day Catch-up in Settings first.')
     }
     if (closeRun?.status.running) {
       throw new Error('Closing open days is already running.')
@@ -302,7 +302,7 @@ export function createCatchUpRoutes(options: CatchUpRoutesOptions): Hono {
 
   app.post('/streak', async (c) => {
     if (!options.dayReviewSettings().multiDayCatchUp) {
-      return c.json({ message: 'Enable Multi-day Catch-Up in Settings first.' }, 409)
+      return c.json({ message: 'Enable Multi-day Catch-up in Settings first.' }, 409)
     }
     if (!options.streaks) return c.json({ message: 'Streaks are unavailable.' }, 409)
     const body = z
@@ -319,7 +319,7 @@ export function createCatchUpRoutes(options: CatchUpRoutesOptions): Hono {
 
   app.post('/tracking', async (c) => {
     if (!options.dayReviewSettings().multiDayCatchUp) {
-      return c.json({ message: 'Enable Multi-day Catch-Up in Settings first.' }, 409)
+      return c.json({ message: 'Enable Multi-day Catch-up in Settings first.' }, 409)
     }
     if (!options.tracking) return c.json({ message: 'Tracking is unavailable.' }, 409)
     const body = z
@@ -341,7 +341,7 @@ export function createCatchUpRoutes(options: CatchUpRoutesOptions): Hono {
 
   app.post('/meeting/skip', async (c) => {
     if (!options.dayReviewSettings().multiDayCatchUp) {
-      return c.json({ message: 'Enable Multi-day Catch-Up in Settings first.' }, 409)
+      return c.json({ message: 'Enable Multi-day Catch-up in Settings first.' }, 409)
     }
     const body = z.object({ ymd: DayString, id: ItemId }).parse(await c.req.json())
     await options.store.answer(body.ymd, body.id, 'skip')

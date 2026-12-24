@@ -37,7 +37,7 @@ export function WorkTab({
       {decisions.length > 0 && (
         <section className="sky-workstream-section">
           <div className="sky-workstream-section-head">
-            <h3>Decisions that need you</h3>
+            <h3>Decisions That Need You</h3>
             <span className="sky-workstream-hint">{decisions.length}</span>
           </div>
           {decisions.map((activity) => (
@@ -48,7 +48,7 @@ export function WorkTab({
       {delegatedDecisions.length > 0 && (
         <section className="sky-workstream-section">
           <div className="sky-workstream-section-head">
-            <h3>Decisions Sky is handling</h3>
+            <h3>Decisions Sky Is Handling</h3>
             <span className="sky-workstream-hint">{delegatedDecisions.length}</span>
           </div>
           {delegatedDecisions.map((activity) => (
@@ -58,7 +58,7 @@ export function WorkTab({
       )}
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>Actions & follow-through</h3>
+          <h3>Actions & Follow-through</h3>
           <Button
             size="xs"
             onClick={() =>

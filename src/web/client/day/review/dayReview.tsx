@@ -494,7 +494,7 @@ export function DayReviewDialog({
               </section>
             ) : step === 'summary' ? (
               <>
-                <section className="sky-review-summary" aria-label="Daily summary">
+                <section className="sky-review-summary" aria-label="Daily Summary">
                   {view.summaryHref ? (
                     <>
                       <h3>Your summary is ready</h3>
@@ -574,9 +574,9 @@ export function DayReviewDialog({
                     />
                   )}
                 </section>
-                <section className="sky-review-recaps" aria-label="Activity recaps">
+                <section className="sky-review-recaps" aria-label="Activity Recaps">
                   <h3>
-                    Activity recaps{' '}
+                    Activity Recaps{' '}
                     <span>
                       {recapsDone} of {view.recaps.length} ready
                     </span>

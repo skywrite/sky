@@ -272,10 +272,10 @@ export function CollectionEditor({
     <section className="skc-editor">
       <button className="skc-link skc-back" onClick={back}>
         <FilterIcon name="back" />
-        {origin ?? collection?.name ?? 'All collections'}
+        {origin ?? collection?.name ?? 'All Collections'}
       </button>
       <div className="skc-pair skc-title">
-        <h1>{collection ? 'Edit ' + collection.name : 'New collection'}</h1>
+        <h1>{collection ? 'Edit ' + collection.name : 'New Collection'}</h1>
         <Button
           variant="primary"
           disabled={!data || !valid || query.pending || unresolved || !!problem}
@@ -621,10 +621,10 @@ export function CollectionEditor({
       ) : visible ? (
         <section className="skc-suggestions">
           <div className="skc-pair">
-            <strong>Suggested filters</strong>
+            <strong>Suggested Filters</strong>
             <small className="skc-keys">↑ ↓ to move　 ↵ to select</small>
           </div>
-          <div role="listbox" aria-label="Suggested filters" id="skc-options">
+          <div role="listbox" aria-label="Suggested Filters" id="skc-options">
             {options.map(({ rule, rules: next, count: n }, i) => (
               <button
                 type="button"
@@ -731,7 +731,7 @@ export function CollectionEditor({
           {!!data.related?.length && !query.pending && (
             <details className="skc-related" open={!!project && !valid}>
               <summary>
-                {project ? 'Suggested project material' : 'Other sources to consider'} · {data.related.length}
+                {project ? 'Suggested Project Material' : 'Other Sources to Consider'} · {data.related.length}
               </summary>
               <p>Only the ones you select will be added.</p>
               <DocumentRows

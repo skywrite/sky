@@ -74,10 +74,10 @@ test(
       page.on('pageerror', (error) => errors.push(error.message))
       await page.goto(origin)
       const dialog = page.getByRole('dialog', { name: `Review ${REVIEW_DAY}` })
-      await page.waitForFunction(() => document.title === 'sky · Monday, June 17, 2030 · Day record')
+      await page.waitForFunction(() => document.title === 'sky · Monday, June 17, 2030 · Day Record')
       await f.startWhileAway()
       await f.waitFor((view) => view.start?.status === 'done')
-      await page.waitForFunction(() => document.title === 'sky · Tuesday, June 18, 2030 · Day record', undefined, {
+      await page.waitForFunction(() => document.title === 'sky · Tuesday, June 18, 2030 · Day Record', undefined, {
         timeout: 25000,
       })
       assert({
@@ -90,7 +90,7 @@ test(
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await dialog.waitFor()
       await dialog.getByRole('heading', { name: 'How did your Most Importants go?' }).waitFor()
-      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most important`, REVIEW_DAY)
+      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most Important`, REVIEW_DAY)
       await maybeScreenshot(page, 'most-important.png', { envVar: 'SKY_REVIEW_SCREENSHOTS', fullPage: true })
       await dialog.getByRole('button', { name: 'Add outcome' }).click()
       await dialog.getByRole('textbox', { name: 'What happened?' }).fill('The first draft is ready.')
@@ -98,7 +98,7 @@ test(
         Object.values(view.drafts).some((draft) => draft.outcome === 'The first draft is ready.'),
       )
       await page.reload()
-      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most important`, REVIEW_DAY)
+      await page.waitForFunction((day) => document.title === `sky · Review ${day} · Most Important`, REVIEW_DAY)
       await dialog.getByRole('button', { name: 'Save outcome' }).click()
       await dialog.getByText('Outcome: The first draft is ready.').waitFor()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -396,7 +396,7 @@ test(
         })
         const summaryFile = path.join(path.dirname(file), 'summary.md')
         const summaryTitle = 'sky · Monday, April 7, 2025 · Summary'
-        const recordTitle = 'sky · Monday, April 7, 2025 · Day record'
+        const recordTitle = 'sky · Monday, April 7, 2025 · Day Record'
         const waitForTitle = (title: string) => page.waitForFunction((title) => document.title === title, title)
         await page.setViewportSize({ width: 1500, height: 1100 })
         await page.goto(`${origin}/${SUMMARY_DAY.ymd}`)
@@ -430,7 +430,7 @@ test(
         await page
           .getByRole('heading', { name: 'The Atlas pilot begins on Monday', exact: true })
           .waitFor({ timeout: 10000 })
-        await page.getByText('Day record', { exact: true }).click()
+        await page.getByText('Day Record', { exact: true }).click()
         await page.getByRole('button', { name: 'Completed · 1', exact: true }).click()
         await page.getByText('Prepare the Atlas checklist', { exact: true }).waitFor()
         await waitForTitle(recordTitle)
@@ -461,7 +461,7 @@ test(
         await page.getByText('Prepare the Atlas checklist', { exact: true }).waitFor()
         await waitForTitle(recordTitle)
         assert({
-          given: 'a reload after choosing Day record',
+          given: 'a reload after choosing Day Record',
           should: 'restore the record and its tab title',
           actual: { mode: await page.locator('.sky-day').getAttribute('data-view'), title: await page.title() },
           expected: { mode: 'record', title: recordTitle },
@@ -471,7 +471,7 @@ test(
         await page.goBack()
         await waitForTitle(recordTitle)
         assert({
-          given: 'browser Back after opening a document from Day record',
+          given: 'browser Back after opening a document from Day Record',
           should: 'return to the chosen view rather than the default summary',
           actual: { mode: await page.locator('.sky-day').getAttribute('data-view'), title: await page.title() },
           expected: { mode: 'record', title: recordTitle },
@@ -482,7 +482,7 @@ test(
         await waitForTitle(recordTitle)
         await page.getByRole('button', { name: 'Today', exact: true }).click()
         await page.getByText('Plan the next workshop', { exact: true }).waitFor()
-        await waitForTitle('sky · Tuesday, April 8, 2025 · Day record')
+        await waitForTitle('sky · Tuesday, April 8, 2025 · Day Record')
         await page.goBack()
         await waitForTitle(recordTitle)
         await page.getByText('Summary', { exact: true }).click()
@@ -504,7 +504,7 @@ test(
           expected: { mode: 'summary', title: summaryTitle, url: `${origin}/${SUMMARY_DAY.ymd}?view=summary` },
         })
         await page.setViewportSize({ width: 390, height: 844 })
-        await page.getByText('Day record', { exact: true }).click()
+        await page.getByText('Day Record', { exact: true }).click()
         assert({
           given: 'the day record on a phone with the summary switch present',
           should: 'keep every header control inside the viewport',
@@ -549,12 +549,12 @@ test(
 
         await page.goto(`${origin}/${SUMMARY_DAY.addDays(1).ymd}?view=summary`)
         await page.getByText('Plan the next workshop', { exact: true }).waitFor()
-        await waitForTitle('sky · Tuesday, April 8, 2025 · Day record')
+        await waitForTitle('sky · Tuesday, April 8, 2025 · Day Record')
         assert({
           given: 'a summary link for a day without a saved summary',
           should: 'open its normal record with a matching title and no empty summary tab',
           actual: { switches: await page.locator('.sky-day-view-switch').count(), title: await page.title() },
-          expected: { switches: 0, title: 'sky · Tuesday, April 8, 2025 · Day record' },
+          expected: { switches: 0, title: 'sky · Tuesday, April 8, 2025 · Day Record' },
         })
         await page.goto(`${origin}/${SUMMARY_DAY.addDays(-1).ymd}`)
         await page.getByText('An afternoon in the garden.', { exact: true }).waitFor()
@@ -580,7 +580,7 @@ test(
             await route.fulfill({ status: 503, json: { error: 'The test day is unavailable.' } })
           })
           await unavailable.goto(`${origin}/${SUMMARY_DAY.ymd}?view=record`)
-          await unavailable.waitForFunction(() => document.title === 'sky · 2025-04-07 · Day record')
+          await unavailable.waitForFunction(() => document.title === 'sky · 2025-04-07 · Day Record')
           const loadingTitle = await unavailable.title()
           const failedRead = unavailable.waitForResponse(
             (response) => response.url() === `${origin}/day/${SUMMARY_DAY.ymd}` && response.status() === 503,
@@ -592,7 +592,7 @@ test(
             given: 'a direct record link whose day is loading and then unavailable, while the shell refreshes',
             should: 'keep the requested day and view in the tab title',
             actual: { loading: loadingTitle, unavailable: await unavailable.title() },
-            expected: { loading: 'sky · 2025-04-07 · Day record', unavailable: 'sky · 2025-04-07 · Day record' },
+            expected: { loading: 'sky · 2025-04-07 · Day Record', unavailable: 'sky · 2025-04-07 · Day Record' },
           })
         } finally {
           pendingRead.resolve()

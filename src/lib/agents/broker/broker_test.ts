@@ -301,7 +301,7 @@ test('A blocked page names its site and where the owner can allow it', () => {
     should: 'name the site and the setting, ask for an exact address and open the allowed page',
     actual: [
       blocked.startsWith('parks.example.org isn’t on'),
-      blocked.includes('Profile, then Browser and sign-ins'),
+      blocked.includes('Profile, then Browser and Sign-ins'),
       reason('https://Example.com/list'),
       reason('https://example.com/list'),
     ],

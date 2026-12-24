@@ -1,6 +1,6 @@
 /**
  * Google Gemini TTS built-in studio voices available for podcast hosts.
- * Shared across podcast synthesis, config loading, and Speech & audio settings.
+ * Shared across podcast synthesis, config loading, and Speech & Audio settings.
  */
 
 /** The two hosts. `A` asks; `B` knows the material and answers. */
@@ -70,7 +70,7 @@ export const PODCAST_VOICE_GROUPS: Readonly<Record<PodcastVoiceGender, readonly 
 
 /**
  * Default host voices, originally chosen by ear side by side with other pairs.
- * Users can override either host in Settings › AI › Speech & audio › Podcasts.
+ * Users can override either host in Settings › AI › Speech & Audio › Podcasts.
  */
 export const DEFAULT_PODCAST_VOICES: Readonly<Record<PodcastHost, PodcastVoice>> = {
   A: 'Aoede',

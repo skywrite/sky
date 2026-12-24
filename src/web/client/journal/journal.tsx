@@ -78,7 +78,7 @@ export function JournalMain({
   useEffect(() => {
     document.title = [
       'sky',
-      ...(waitingForSky ? ['Sky’s questions'] : [question?.text, topic?.summary ?? topic?.title]),
+      ...(waitingForSky ? ['Sky’s Questions'] : [question?.text, topic?.summary ?? topic?.title]),
       'Journal',
       route.day,
     ]
@@ -179,8 +179,8 @@ export function JournalMain({
             {session ? (
               <Button
                 size="compact-md"
-                aria-label="Your reflections"
-                title="Your reflections"
+                aria-label="Your Reflections"
+                title="Your Reflections"
                 onClick={() => setPickerOpen(true)}
               >
                 Journal <span aria-hidden="true">⌄</span>
@@ -220,7 +220,7 @@ export function JournalMain({
                 aria-current={waitingForSky || isSkyReflection(topic) ? 'step' : undefined}
                 onClick={() => void go(skyDestination)}
               >
-                Sky’s questions
+                Sky’s Questions
               </button>
             </nav>
           )}
@@ -258,7 +258,7 @@ export function JournalMain({
           <section className="sky-journal-welcome">
             <h1>Choose a reflection</h1>
             <p>This reflection is no longer in the session.</p>
-            <Button onClick={() => setPickerOpen(true)}>Your reflections</Button>
+            <Button onClick={() => setPickerOpen(true)}>Your Reflections</Button>
           </section>
         )}
         {session && topic && waitingForSky && (
@@ -327,7 +327,7 @@ export function JournalMain({
                       {topic.summary ? 'Rename summary' : 'Name from my writing'}
                     </Menu.Item>
                   )}
-                  <Menu.Item onClick={() => setPickerOpen(true)}>Your reflections</Menu.Item>
+                  <Menu.Item onClick={() => setPickerOpen(true)}>Your Reflections</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </div>
@@ -415,7 +415,7 @@ export function JournalMain({
                 onClick={() => void go(upNext)}
               >
                 {skyIsNext
-                  ? 'Continue to Sky’s questions'
+                  ? 'Continue to Sky’s Questions'
                   : question && !written
                     ? 'Skip question'
                     : upNext
@@ -505,7 +505,7 @@ export function JournalMain({
           </section>
         ))}
       </Modal>
-      <Modal opened={pickerOpen} onClose={() => setPickerOpen(false)} title="Your reflections" size="lg">
+      <Modal opened={pickerOpen} onClose={() => setPickerOpen(false)} title="Your Reflections" size="lg">
         <div className="sky-journal-topics">
           {session?.topics.map((item) => (
             <button
@@ -539,7 +539,7 @@ export function JournalMain({
         {dismissedQuestions.length > 0 && (
           <details className="sky-journal-dismissed">
             <summary>
-              Dismissed questions in {topic?.title} ({dismissedQuestions.length})
+              Dismissed Questions in {topic?.title} ({dismissedQuestions.length})
             </summary>
             {dismissedQuestions.map((item) => (
               <div key={item.id}>

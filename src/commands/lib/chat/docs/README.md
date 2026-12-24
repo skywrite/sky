@@ -7,7 +7,7 @@ updated: 2026-12-23
 
 `src/commands/lib/chat/` holds what every chat host shares: the system
 prompt (`prompts/chat.prompt.md`, rendered once per session by
-`systemPrompt.ts` with the people and group lists, standing memory, and the About me
+`systemPrompt.ts` with the people and group lists, standing memory, and the About Me
 profile) and the notebook, file, and web tools. The engine, session, store,
 and context pipeline are documented in
 [the Chat model](../../../../_shared-ts/models/Chat/docs/README.md); the web

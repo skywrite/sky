@@ -80,7 +80,7 @@ export function DaySummaryView({
           <span>The day, remembered</span>
           {summary.location && <span className="sky-summary-location">{summary.location}</span>}
         </div>
-        <h1>{summary.headline || (document ? 'Daily summary' : `${weekday}, remembered`)}</h1>
+        <h1>{summary.headline || (document ? 'Daily Summary' : `${weekday}, remembered`)}</h1>
         {!document && <Passage passage={summary.opening} className="sky-summary-story" />}
       </header>
 
@@ -96,7 +96,7 @@ export function DaySummaryView({
 
         {summary.moments.length > 0 && (
           <section className="sky-summary-moments" aria-labelledby="sky-summary-moments-title">
-            <h2 id="sky-summary-moments-title">Meaningful moments</h2>
+            <h2 id="sky-summary-moments-title">Meaningful Moments</h2>
             <div className="sky-summary-moment-grid" data-count={summary.moments.length}>
               {summary.moments.map((moment, index) => (
                 <section className="sky-summary-moment" key={index}>

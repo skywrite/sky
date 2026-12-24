@@ -19,7 +19,7 @@ export function SidebarUtilities({
 }) {
   const moreCurrent = active !== null && !shortcuts.some((link) => link.href === active)
   return (
-    <div className="sky-side-utilities" role="group" aria-label="Sidebar shortcuts">
+    <div className="sky-side-utilities" role="group" aria-label="Sidebar Shortcuts">
       {shortcuts.map(({ href, label, icon }) => (
         <Tooltip
           key={href}

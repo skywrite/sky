@@ -25,7 +25,7 @@ export function LiveChats({
   return (
     <div className="sky-col sky-live-chats">
       {lead}
-      <section aria-label="Live chats" hidden={rows.length === 0}>
+      <section aria-label="Live Chats" hidden={rows.length === 0}>
         <LiveChatsDisclosure headingClassName="sky-list-heading">
           <div className="sky-list">
             {rows.map((row) => (

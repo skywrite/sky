@@ -301,7 +301,7 @@ test(
               first: await page.locator('[data-organize-list="Professional Todos"] .sky-ptext').first().innerText(),
               title: await page.title(),
             },
-            expected: { first, title: 'sky · Tuesday, January 27, 2026 · Day record' },
+            expected: { first, title: 'sky · Tuesday, January 27, 2026 · Day Record' },
           })
         }
         await page.getByRole('button', { name: 'Reorder Outline the next release', exact: true }).waitFor()
@@ -370,7 +370,7 @@ test(
 
         await page.goto(`${origin}/${DAY.ymd}`)
         const single = page.locator('.sky-prow').filter({ hasText: 'Outline the next release' })
-        await single.getByRole('button', { name: 'Item details', exact: true }).click()
+        await single.getByRole('button', { name: 'Item Details', exact: true }).click()
         const details = page.getByRole('dialog')
         await details.getByRole('button', { name: 'Tomorrow', exact: true }).click()
         await details.getByRole('button', { name: 'Save changes', exact: true }).click()
@@ -709,7 +709,7 @@ test(
         await page.getByRole('button', { name: 'Undo', exact: true }).click()
         await page.getByRole('button', { name: 'Mark not done', exact: true }).waitFor({ state: 'detached' })
 
-        await copies.nth(2).getByRole('button', { name: 'Item details', exact: true }).click()
+        await copies.nth(2).getByRole('button', { name: 'Item Details', exact: true }).click()
         const details = page.getByRole('dialog')
         await details.getByRole('textbox', { name: 'Item text', exact: true }).fill('Review the revised budget')
         const edit = page.waitForResponse((response) => response.url().endsWith('/item/edit'))
@@ -724,7 +724,7 @@ test(
         await page.locator('.sky-item-edit-undo').getByRole('button', { name: 'Undo', exact: true }).click()
         await copies.nth(2).waitFor()
 
-        await copies.nth(2).getByRole('button', { name: 'Item details', exact: true }).click()
+        await copies.nth(2).getByRole('button', { name: 'Item Details', exact: true }).click()
         const deletion = page.waitForResponse((response) => response.url().endsWith('/item/delete'))
         await details.getByRole('button', { name: 'Delete', exact: true }).click()
         assert({

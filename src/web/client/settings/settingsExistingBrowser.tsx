@@ -49,7 +49,7 @@ export function ExistingBrowserSettings({
       <Modal
         opened={opened}
         onClose={close}
-        title={connected ? 'Your Brave connection' : 'Connect your Brave browser'}
+        title={connected ? 'Your Brave Connection' : 'Connect your Brave browser'}
         centered
       >
         <p>

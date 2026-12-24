@@ -112,7 +112,7 @@ Invariants behind the ordering:
 Browser-hands calls (anchored comments, suggested edits) run through
 `withGoogleBrowser`, which shares Sky's core browser connection: an owned
 background tab in the connected Brave profile when configured in Settings →
-Browser automation, or Sky's persistent `~/.sky/browser/private-profile/`
+Browser Automation, or Sky's persistent `~/.sky/browser/private-profile/`
 under `acquireBrowserProfile` otherwise. One connection stays **warm between
 flows** across a mission (`retainGoogleBrowser` folds it when the mission ends,
 with a 60s idle bound as backup), avoiding per-comment connection churn.

@@ -85,7 +85,7 @@ test(
       })
 
       await writeFile(file, (await readFile(file, 'utf8')).replace('Draft the release note', 'Draft changed elsewhere'))
-      const dialog = second.getByRole('dialog', { name: 'Item details' })
+      const dialog = second.getByRole('dialog', { name: 'Item Details' })
       await dialog.waitFor()
       await dialog
         .getByText('This item changed elsewhere. Your draft is kept here; reload the day before trying again.', {
@@ -165,7 +165,7 @@ test({ name: 'a delayed day refresh cannot undo a newer save in the browser', ti
           await page.title(),
           errors,
         ],
-        expected: [1, 'sky · Monday, April 8, 2030 · Day record', []],
+        expected: [1, 'sky · Monday, April 8, 2030 · Day Record', []],
       })
     } finally {
       release.resolve()
@@ -207,9 +207,9 @@ test(
         expected: [
           2,
           2,
-          'sky · Tuesday, April 9, 2030 · Day record',
-          'sky · Monday, April 8, 2030 · Day record',
-          'sky · Tuesday, April 9, 2030 · Day record',
+          'sky · Tuesday, April 9, 2030 · Day Record',
+          'sky · Monday, April 8, 2030 · Day Record',
+          'sky · Tuesday, April 9, 2030 · Day Record',
           [],
         ],
       })

@@ -95,7 +95,7 @@ export function WorkstreamReports({
   return (
     <section className="sky-workstream-section">
       <div className="sky-workstream-section-head">
-        <h3>Keeping people informed</h3>
+        <h3>Keeping People Informed</h3>
         <Button size="xs" disabled={busy} onClick={onEdit}>
           Edit reporting
         </Button>
@@ -213,7 +213,7 @@ export function WorkstreamReports({
             )}
             {deliveries.length > 1 && (
               <details className="sky-workstream-disclosure">
-                <summary>Previous updates · {deliveries.length - 1}</summary>
+                <summary>Previous Updates · {deliveries.length - 1}</summary>
                 {deliveries.slice(1, 10).map((delivery) => (
                   <button
                     type="button"
@@ -410,7 +410,7 @@ function ReportDeliveryEditor({
         )}
         {policy.artifacts.length > 0 && (
           <div className="sky-workstream-delivery-scope">
-            <strong>Required files</strong>
+            <strong>Required Files</strong>
             <p>{policy.artifacts.join(' + ')}</p>
             <p className="sky-workstream-hint">
               {email
@@ -490,7 +490,7 @@ function ReportReview({
           <>
             <DeliveryTargetFields medium={medium} value={fields} onChange={setFields} />
             <section>
-              <h3>Files to include</h3>
+              <h3>Files to Include</h3>
               {attachments.map((attachment, index) => (
                 <div className="sky-workstream-edit-card" key={index}>
                   <div className="sky-workstream-row">

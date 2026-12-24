@@ -411,7 +411,7 @@ export function AutomationsMain({
         <div className="sky-col sky-automations">
           <section className="sky-block">
             <div className="sky-block-head">
-              Running for you
+              Running for You
               <span className="sky-spacer" />
               {rows.length > 0 && (
                 <span className="sky-count">
@@ -716,7 +716,7 @@ export function NewAutomation({
         <Button size="sm" className="sky-auto-back" onClick={back.onClick} disabled={busy}>
           ‹ {back.label}
         </Button>
-        <span className="sky-title">New automation</span>
+        <span className="sky-title">New Automation</span>
       </header>
       <div className="sky-scroll" ref={scrollRef}>
         <div className="sky-col sky-automations sky-auto-wizard">
@@ -889,8 +889,8 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
           value={mode}
           disabled={drafting || writing}
           data={[
-            { value: 'commands', label: 'Commands & conditions' },
-            { value: 'describe', label: 'Describe a change' },
+            { value: 'commands', label: 'Commands & Conditions' },
+            { value: 'describe', label: 'Describe a Change' },
           ]}
           onChange={(value) => {
             setMode(value)

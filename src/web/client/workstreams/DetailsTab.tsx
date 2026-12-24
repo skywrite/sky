@@ -11,12 +11,12 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
   return (
     <>
       <div className="sky-workstream-brief-view-intro">
-        <h3>The context behind the work</h3>
+        <h3>The Context Behind the Work</h3>
         <p>People, source material, reporting, and what has happened.</p>
       </div>
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>The wider picture</h3>
+          <h3>The Wider Picture</h3>
           <Button size="xs" onClick={() => onRelate(item.id)}>
             Relate to…
           </Button>
@@ -28,7 +28,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
       </section>
       {item.artifacts.length > 0 && (
         <section className="sky-workstream-section">
-          <h3>Prepared work</h3>
+          <h3>Prepared Work</h3>
           {[...item.artifacts].reverse().map((value) => (
             <button
               className="sky-workstream-artifact"
@@ -54,7 +54,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
       )}
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>People, timing & details</h3>
+          <h3>People, Timing & Details</h3>
           <Button size="xs" onClick={() => openEditor('details')}>
             Edit
           </Button>
@@ -93,7 +93,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
 
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>Sky’s responsibility</h3>
+          <h3>Sky’s Responsibility</h3>
           <Button size="xs" onClick={() => openEditor('sky')}>
             {item.sky.mode === 'off' ? 'Give responsibility' : 'Responsibility'}
           </Button>
@@ -110,7 +110,7 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
       </section>
       {item.unknowns.length > 0 && (
         <details className="sky-workstream-disclosure">
-          <summary>Still to understand · {item.unknowns.length}</summary>
+          <summary>Still to Understand · {item.unknowns.length}</summary>
           <ul>
             {item.unknowns.map((unknown, index) => (
               <li key={index}>{unknown}</li>
@@ -120,12 +120,12 @@ export function DetailsTab({ historyOpen }: { historyOpen?: boolean }) {
       )}
       {item.notes && (
         <details className="sky-workstream-disclosure">
-          <summary>Working notes</summary>
+          <summary>Working Notes</summary>
           <Prose text={item.notes} />
         </details>
       )}
       <details className="sky-workstream-disclosure sky-project-history" open={historyOpen || undefined}>
-        <summary>Activity & Sky reviews</summary>
+        <summary>Activity & Sky Reviews</summary>
         {[...runs].slice(0, 12).map((run) => (
           <div className="sky-workstream-history" key={run.id}>
             <small>

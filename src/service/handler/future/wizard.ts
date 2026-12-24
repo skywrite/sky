@@ -362,7 +362,7 @@ export class DecisionWizard {
    * Keep the notebook's copy in step with the wizard. A decision being made is
    * written as an open decision once the person moves past the first step, and
    * rewritten each time they move on, so it is a real record from the start:
-   * listed under To decide, pinned in every chat, and there to point to.
+   * listed under To Decide, pinned in every chat, and there to point to.
    *
    * If the person edits the file by hand, only Mark as decided can settle it without rebuilding their record.
    */

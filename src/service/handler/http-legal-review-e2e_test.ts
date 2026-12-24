@@ -35,7 +35,7 @@ test(
         const summary = main.locator('.sky-legal-review')
         await summary.getByText('5 of 5 agreements · 5 reviewed · 1 issue to discuss', { exact: true }).waitFor()
         await summary.locator(':scope > summary').click()
-        await summary.getByText('Document map', { exact: true }).waitFor()
+        await summary.getByText('Document Map', { exact: true }).waitFor()
         const finding = summary.locator('.sky-legal-finding')
         await finding.locator('summary').click()
         await finding.getByText('Cancellation requires 90 days notice.', { exact: true }).waitFor()

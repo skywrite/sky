@@ -665,7 +665,7 @@ export default async function run() {
         // Scan Slack/Beeper captures and Gmail on boot and every five minutes.
         // After a clean scan, the service checks for explicitly delegated replies in the background.
         if (heartbeatTick === 1 || heartbeatTick % NEEDS_RESPONSE_TICKS === 0) {
-          release.update('Needs response scan')
+          release.update('Needs Response scan')
           try {
             const scanned = await needsResponse.scan()
             tick.set({
@@ -674,14 +674,14 @@ export default async function run() {
               needsResponseScreened: scanned.screened,
             })
             if (scanned.errors.length > 0) {
-              logHeartbeat.error('Needs response scan: {count} error(s): {message}', {
+              logHeartbeat.error('Needs Response scan: {count} error(s): {message}', {
                 event: 'needs-response-errors',
                 count: scanned.errors.length,
                 message: scanned.errors[0],
               })
             }
           } catch (err) {
-            logHeartbeat.error('Needs response scan failed: {message}', {
+            logHeartbeat.error('Needs Response scan failed: {message}', {
               event: 'needs-response-failed',
               message: err instanceof Error ? err.message : String(err),
             })

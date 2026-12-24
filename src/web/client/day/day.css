@@ -310,7 +310,7 @@
   }
 }
 
-/* A chosen Most important is the day's one card; its empty invitation shares the page. */
+/* A chosen Most Important is the day's one card; its empty invitation shares the page. */
 .sky-day .sky-col > .sky-day-priority {
   background: color-mix(in srgb, var(--sky-accent-soft) 45%, var(--sky-bg));
 }
@@ -887,7 +887,7 @@ a.sky-item-link:focus-visible {
   }
 }
 
-/* Done today: a bare tick is the day's own record; a boxed tick can be put back */
+/* Done Today: a bare tick is the day's own record; a boxed tick can be put back */
 .sky-done-tick {
   width: 28px;
   flex: none;

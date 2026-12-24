@@ -7,7 +7,7 @@
  * theme and text size to this page, the voice to the next call. The
  * Advanced pane keeps the whole file readable — every key, its value,
  * and where it came from. Connections manages account integrations;
- * Browser automation manages password manager setup without exposing saved credentials.
+ * Browser Automation manages password manager setup without exposing saved credentials.
  * Experimental holds opt-in features still taking shape.
  */
 
@@ -121,7 +121,7 @@ export interface SettingsData {
     multiDayCatchUp?: boolean
   }
   reminders?: { autoRollover: boolean; expireDays: number }
-  /** The Spelling & grammar page's two switches */
+  /** The Spelling & Grammar page's two switches */
   proofread?: { spelling: boolean; grammar: boolean }
   decisions?: DecisionSettings
   transcription: TranscriptionSettings

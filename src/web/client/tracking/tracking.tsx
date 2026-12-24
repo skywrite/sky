@@ -156,7 +156,7 @@ export function TrackingMain({ path, navigate }: { path: string; navigate: (path
   const { report } = data
   const selected = report?.metrics.find((metric) => metric.tracker.name === name)
   const pageTitle = creating
-    ? 'New tracker'
+    ? 'New Tracker'
     : editing
       ? `Edit ${selected?.tracker.title || 'tracker'}`
       : selected?.tracker.title || 'Tracking'

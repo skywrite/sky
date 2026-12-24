@@ -255,7 +255,7 @@ export function SlackMain({ navigate }: { navigate: (to: string) => void }) {
       </Block>
       {view && (
         <Block
-          head="For you"
+          head="For You"
           note="Lands in the day as the conversation it came from, on its own, within five minutes. Nothing here needs saving first, and nothing is written into the day file itself."
         >
           {FOR_YOU.map((entry, index) => (

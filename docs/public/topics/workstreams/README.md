@@ -56,7 +56,7 @@ The [service](../../../../src/service/handler/workstreams/mod.ts) also rejects d
 It stops ongoing help and hides the work while keeping its files and history recoverable.
 Related projects and children survive. A prerequisite that depends on deleted work becomes unavailable.
 **Undo** restores the same identity with ongoing help off.
-**Hide** dismisses the notice for that deletion in this browser. **Deleted work** still lists recoverable items.
+**Hide** dismisses the notice for that deletion in this browser. **Deleted Work** still lists recoverable items.
 
 **Delete permanently…** requires confirmation and has no Undo.
 It removes the brief and files owned solely by that work, preserving shared files and Today and Outbox records.

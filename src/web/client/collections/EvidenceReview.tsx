@@ -177,7 +177,7 @@ export function EvidenceReview({ row, updated }: { row: Pick<Summary, 'id'>; upd
           {changes.added.map((s) => source(s, 'Added'))}
           {last && (
             <details>
-              <summary>Current coverage</summary>
+              <summary>Current Coverage</summary>
               {history.current.sources.map((s) => source(s, s.coverage))}
             </details>
           )}
@@ -245,7 +245,7 @@ export function EvidenceReview({ row, updated }: { row: Pick<Summary, 'id'>; upd
             ))}
         </>
       )}
-      <h2>Access history</h2>
+      <h2>Access History</h2>
       {!events.length && <p>No recorded sharing changes.</p>}
       {events.map((event, i) => (
         <details key={i}>

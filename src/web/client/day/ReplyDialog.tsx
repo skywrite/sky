@@ -247,7 +247,7 @@ export function ReplyDialog({
           </div>
           {context?.prior && (
             <div>
-              <strong>Earlier in the conversation</strong>
+              <strong>Earlier in the Conversation</strong>
               <p>{context.prior}</p>
             </div>
           )}
@@ -269,7 +269,7 @@ export function ReplyDialog({
             <p>{view.plan.reason}</p>
           </div>
           <div>
-            <strong>Source messages</strong>
+            <strong>Source Messages</strong>
             <p>{text}</p>
             <div className="sky-reply-line">
               <UnstyledButton className="sky-reply-link" onClick={() => setPane('thread')}>
@@ -308,7 +308,7 @@ export function ReplyDialog({
           <section className="sky-reply-take">
             <div className="sky-reply-line">
               <img src="/favicon.png" alt="" />
-              <strong>Sky’s take</strong>
+              <strong>Sky’s Take</strong>
               <UnstyledButton className="sky-reply-link" onClick={() => setPane('why')}>
                 What Sky checked <Arrow />
               </UnstyledButton>

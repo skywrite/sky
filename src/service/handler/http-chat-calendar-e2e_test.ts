@@ -108,7 +108,7 @@ test(
         try {
           await page.setViewportSize({ width: 1440, height: 1100 })
           await page.goto(`${origin}/thread/single`)
-          const card = page.getByRole('region', { name: 'Meeting draft', exact: true })
+          const card = page.getByRole('region', { name: 'Meeting Draft', exact: true })
           await card.getByRole('heading', { name: 'Atlas planning', exact: true }).waitFor()
           await maybeScreenshot(card, 'calendar-single-desktop.png', { envVar: 'SKY_CALENDAR_SCREENSHOTS' })
           assert({
@@ -184,7 +184,7 @@ test(
         try {
           await page.setViewportSize({ width: 1440, height: 1300 })
           await page.goto(`${origin}/thread/recovery`)
-          const card = page.getByRole('region', { name: 'Meeting draft', exact: true })
+          const card = page.getByRole('region', { name: 'Meeting Draft', exact: true })
           await card.getByText('Weekly on Friday · No end date', { exact: true }).waitFor()
           await card.getByRole('button', { name: 'Edit', exact: true }).click()
           await card.getByLabel('Meeting title', { exact: true }).fill('Atlas launch review')
@@ -325,7 +325,7 @@ test(
         const expiredTurn = expired.text()
         try {
           await page.goto(`${origin}/thread/expired`)
-          const card = page.getByRole('region', { name: 'Meeting draft', exact: true })
+          const card = page.getByRole('region', { name: 'Meeting Draft', exact: true })
           await card.getByRole('heading', { name: 'Atlas planning', exact: true }).waitFor()
           host.setNow('2031-05-01T12:00:00Z')
           await card.getByRole('button', { name: 'Create & send invites', exact: true }).click()
@@ -403,7 +403,7 @@ test(
         try {
           await page.setViewportSize({ width: 1440, height: 1200 })
           await page.goto(`${origin}/thread/batch`)
-          const card = page.getByRole('region', { name: 'Meeting drafts', exact: true })
+          const card = page.getByRole('region', { name: 'Meeting Drafts', exact: true })
           await card.getByRole('heading', { name: 'Atlas planning', exact: true }).waitFor()
           const dates = card.getByRole('group', { name: 'Events in this request' })
           const desktopFits = await card.evaluate(

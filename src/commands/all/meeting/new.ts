@@ -173,7 +173,7 @@ export default class MeetingNewTask extends Command {
           : []),
         { id: 'tags', label: 'Adding tags and links' },
         { id: 'file', label: 'Filing' },
-        ...(willRouteActions ? [{ id: 'actions', label: 'Action items' }] : []),
+        ...(willRouteActions ? [{ id: 'actions', label: 'Action Items' }] : []),
       ])
 
       // Delegate to audio:transcript:summary which handles:
@@ -409,7 +409,7 @@ export default class MeetingNewTask extends Command {
     // so the prompt isn't buried by the editor stealing focus. Professional
     // meetings only — the category default.
     if ((actionItems.length > 0 || run) && willRouteActions && context.prompt.interactive && !context.signal?.aborted) {
-      output.stage('actions', 'Action items', `${actionItems.length} to accept`)
+      output.stage('actions', 'Action Items', `${actionItems.length} to accept`)
       try {
         await this.acceptActionItems(path.join(ddfw.fullDir, file), actionItems, context, tasks)
       } catch (err) {
@@ -490,8 +490,8 @@ export default class MeetingNewTask extends Command {
     output.log(`Already filed at ${clockLabel(filed.at, runOptionsFor(context).now())}: ${path.basename(file)}`)
 
     if (routeActions && context.prompt.interactive && !context.signal?.aborted) {
-      output.plan([{ id: 'actions', label: 'Action items' }])
-      output.stage('actions', 'Action items', `${actionItems.length} to accept`)
+      output.plan([{ id: 'actions', label: 'Action Items' }])
+      output.stage('actions', 'Action Items', `${actionItems.length} to accept`)
       try {
         await this.acceptActionItems(file, actionItems, context, tasks)
       } catch (err) {

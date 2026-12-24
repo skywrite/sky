@@ -155,7 +155,7 @@ export function createServiceNeedsResponseHost(options: {
 function checkSameOrigin(req: Request): string | null {
   const origin = req.headers.get('Origin')
   if ((origin && origin !== new URL(req.url).origin) || req.headers.get('Sec-Fetch-Site') === 'cross-site') {
-    return 'Open Needs response from the Sky app.'
+    return 'Open Needs Response from the Sky app.'
   }
   return null
 }

@@ -146,7 +146,7 @@ export function MadeDetails({
 
       {item.from.length > 0 && (
         <section className="sky-made-sec">
-          <h3>Made from</h3>
+          <h3>Made From</h3>
           <ul className="sky-made-from">
             {item.from.map((source) => (
               <li key={`${source.label} ${source.href ?? ''}`}>
@@ -178,7 +178,7 @@ export function MadeDetails({
 
       {item.history.length > 0 && (
         <section className="sky-made-sec">
-          <h3>Before this</h3>
+          <h3>Before This</h3>
           <ul className="sky-made-from">
             {item.history.slice(0, HISTORY_SHOWN).map((touch, index) => (
               // Two changes can share a minute: their place in the list tells them apart.

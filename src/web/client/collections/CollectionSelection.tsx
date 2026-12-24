@@ -43,7 +43,7 @@ export function CollectionSelection({
   useEffect(() => {
     if (!creating) return
     const title = document.title
-    document.title = 'sky · New collection'
+    document.title = 'sky · New Collection'
     return () => {
       document.title = title
     }
@@ -53,7 +53,7 @@ export function CollectionSelection({
       <div className="skc-nested">
         <CollectionEditor
           back={() => create(false)}
-          origin={who ? 'Share with ' + who : 'Share collections'}
+          origin={who ? 'Share with ' + who : 'Share Collections'}
           done={(id) => {
             change({ ...value, ids: [...value.ids, id] })
             reload((n) => n + 1)

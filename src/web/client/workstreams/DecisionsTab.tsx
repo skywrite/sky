@@ -12,7 +12,7 @@ export function DecisionsTab() {
     <>
       <section className="sky-workstream-section">
         <div className="sky-workstream-section-head">
-          <h3>Open decisions</h3>
+          <h3>Open Decisions</h3>
           <Button
             disabled={busy}
             onClick={() =>
@@ -37,7 +37,7 @@ export function DecisionsTab() {
       </section>
       {!!past.length && (
         <section className="sky-workstream-section">
-          <h3>Decision history</h3>
+          <h3>Decision History</h3>
           {past.map((a) => (
             <ActivityRow key={a.id} activity={a} />
           ))}

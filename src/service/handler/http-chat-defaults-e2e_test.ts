@@ -319,7 +319,7 @@ async function checkBuilderAssignment(page: Page, origin: string) {
   await priorityRow.getByText('Specific preset').waitFor()
   await priorities.click()
   await page.getByRole('option', { name: /^Follow default/ }).click()
-  await priorityRow.getByText('Background decisions').waitFor()
+  await priorityRow.getByText('Background Decisions').waitFor()
   await builder.click()
   await dialog.waitFor()
   titles.push(await page.title())
@@ -344,7 +344,7 @@ async function checkBuilderAssignment(page: Page, origin: string) {
   await save.click()
   await builder.getByText('Follows Reasoning').waitFor()
   await builder.getByText('Claude Opus 5.6').waitFor()
-  const overview = 'sky · Models by task'
+  const overview = 'sky · Models by Task'
   const assignment = 'sky · Agent builder model'
   assert({
     given: 'an agent builder preset override, navigation and a direct visit to reset the assignment',
@@ -365,7 +365,7 @@ async function checkToolAssignments(page: Page, origin: string) {
     await dialog.waitFor({ state: 'hidden' })
   }
   await page.goto(models)
-  await link('By tool').click()
+  await link('By Tool').click()
   await ghost.getByText('Use chat model').waitFor()
   await image.getByText('Follows Vision').waitFor()
   await image.getByText('Gemini 4 Neon').waitFor()
@@ -450,14 +450,14 @@ async function checkToolAssignments(page: Page, origin: string) {
     actual: [titles, page.url(), await page.title()],
     expected: [
       [
-        'sky · Models by tool',
+        'sky · Models by Tool',
         'sky · Ghostwriter model',
-        'sky · Models by tool',
+        'sky · Models by Tool',
         'sky · Ghostwriter model',
         'sky · Read Image model',
       ],
       `${models}/tools`,
-      'sky · Models by tool',
+      'sky · Models by Tool',
     ],
   })
 }

@@ -67,7 +67,7 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
 
   return (
     <>
-      <Block head="Day review">
+      <Block head="Day Review">
         <Row
           label="Start the day after time away"
           sub="Once the calendar has moved past your notebook day and these idle hours have elapsed, Sky starts the new day. Day Review opens when you return. Set 0 to turn off both."
@@ -113,12 +113,12 @@ export function DayReviewSettings({ dayReview, change }: { dayReview?: DayReview
       </Block>
 
       <Block
-        head="Catch-up & closed days"
+        head="Catch-up & Closed Days"
         note="Optional recovery tools for travel and busy weeks. All off by default."
       >
         <Row
-          label="Multi-day Catch-Up"
-          sub="When two or more past days are unreviewed, offer a single Catch-Up screen with a multi-day Streaks & Tracking grid, combined unfiled meetings, and one Close all button."
+          label="Multi-day Catch-up"
+          sub="When two or more past days are unreviewed, offer a single Catch-up screen with a multi-day Streaks & Tracking grid, combined unfiled meetings, and one Close all button."
         >
           <OnOff
             label="Multi-day Catch-up"

@@ -267,7 +267,7 @@ export function ProviderKeyMain({ provider, navigate }: { provider: ProviderKeyP
   const { name, gives } = PROVIDER_KEY_PAGES[provider]
   return (
     <ConnectionPage name={name} gives={gives} navigate={navigate}>
-      <Block head="API key">
+      <Block head="API Key">
         <ProviderKeyRow provider={provider} />
       </Block>
     </ConnectionPage>

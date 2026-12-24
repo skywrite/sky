@@ -383,9 +383,9 @@ test(
             expected: [true, true, true, false, 0],
           })
           const beforeSave = { people: store.people.size, orgs: store.orgs.size }
-          const currentOrgs = page.getByRole('group', { name: 'Current organizations', exact: true })
+          const currentOrgs = page.getByRole('group', { name: 'Current Organizations', exact: true })
           await currentOrgs.getByText('Links to an existing organization', { exact: true }).waitFor()
-          const pastOrgsShown = await page.getByRole('group', { name: 'Past organizations', exact: true }).count()
+          const pastOrgsShown = await page.getByRole('group', { name: 'Past Organizations', exact: true }).count()
           const savePerson = page.getByRole('dialog').getByRole('button', { name: 'Add person', exact: true })
           assert({
             given: 'a single organization by name with a different LinkedIn URL in the draft',
@@ -1094,7 +1094,7 @@ test(
         const input = dialog.getByRole('combobox', { name: 'Search organizations' })
         const names = (status: string) =>
           dialog
-            .getByRole('group', { name: status + ' organizations', exact: true })
+            .getByRole('group', { name: status + ' Organizations', exact: true })
             .locator('strong')
             .allTextContents()
         const save = button('Save changes')

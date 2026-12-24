@@ -13,19 +13,19 @@ export const SETTINGS_PAGES = {
     description: 'What each automatic update brought to this installation, newest first.',
   },
   'about-me': {
-    label: 'About me',
+    label: 'About Me',
     href: '/settings/me',
     group: 'Me',
     description: 'Tell Sky about yourself. A little context helps it understand what matters to you.',
   },
   'writing-voice': {
-    label: 'Writing style',
+    label: 'Writing Style',
     href: '/settings/me/writing-style',
     group: 'Me',
     description: 'Help Sky write in your voice, with your preferences and examples it can learn from.',
   },
   'spelling-grammar': {
-    label: 'Spelling & grammar',
+    label: 'Spelling & Grammar',
     href: '/settings/me/spelling-grammar',
     group: 'Me',
     description: 'Catch misspelled words and grammar slips as you write, in every text input.',
@@ -37,7 +37,7 @@ export const SETTINGS_PAGES = {
     description: 'Choose which models Sky uses for conversations, tasks, tools, and background decisions.',
   },
   speech: {
-    label: 'Speech & audio',
+    label: 'Speech & Audio',
     href: '/settings/ai/speech',
     group: 'AI',
     description: '',
@@ -55,7 +55,7 @@ export const SETTINGS_PAGES = {
     description: 'Connect the accounts and services that help Sky work with you.',
   },
   'browser-automation': {
-    label: 'Browser automation',
+    label: 'Browser Automation',
     href: '/settings/browser-automation',
     group: null,
     description: 'How Sky works with websites and signs in with your help.',
@@ -67,13 +67,13 @@ export const SETTINGS_PAGES = {
     description: 'Add-ons that bring more services and tools into Sky.',
   },
   'files-folders': {
-    label: 'Files & folders',
+    label: 'Files & Folders',
     href: '/settings/notebook/files-folders',
     group: 'Notebook',
     description: 'Where your notes and attachments live, your editor, and where saved items open.',
   },
   'day-review': {
-    label: 'Day review & catch-up',
+    label: 'Day Review & Catch-up',
     href: '/settings/notebook/day-review',
     group: 'Notebook',
     description: 'When Sky offers yesterday’s review, and optional recovery tools for travel and busy weeks.',
@@ -110,12 +110,12 @@ export type SettingsGroup = 'Me' | 'AI' | 'Notebook'
 export const SPEECH_PAGES = [
   {
     id: 'file-transcription',
-    label: 'File transcription',
+    label: 'File Transcription',
     description: 'Turn speech in an imported audio or video file into a written transcript.',
   },
   {
     id: 'voice-chat',
-    label: 'Voice chat',
+    label: 'Voice Chat',
     description: 'Have a two-way conversation with Sky. Choose the voice you hear on your next call.',
   },
   {

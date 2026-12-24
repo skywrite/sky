@@ -3,7 +3,7 @@ created: 2026-11-25
 updated: 2026-12-17
 ---
 
-# Needs response, the response score and the moon
+# Needs Response, the response score and the moon
 
 `lib/needsResponse` finds requests waiting on the owner and scores how fast they get an answer.
 A day when everyone who wrote got one is a full moon.
@@ -58,7 +58,7 @@ Only the reply view needs the conversation text.
 Opening a reply reserves it for the owner, even if drafting fails or the dialog closes.
 For owner review, the reasoning model uses Chat's notebook retrieval, preferences and read-only chat tools.
 It can check the linked Slack or Gmail thread.
-Sky's take explains the recommendation and any decision left to the owner.
+Sky's Take explains the recommendation and any decision left to the owner.
 Ghostwriter receives the proposed answer, the captured exchange and directions for the medium through `me_voice`.
 The research results stay out of the writing draft.
 

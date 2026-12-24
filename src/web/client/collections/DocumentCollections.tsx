@@ -20,9 +20,9 @@ export function DocumentCollections({ id, rows, navigate }: { id: string; rows: 
   return (
     <>
       <button className="skc-link" onClick={() => navigate(library)}>
-        All collections
+        All Collections
       </button>
-      <h1>{title || 'Document collections'}</h1>
+      <h1>{title || 'Document Collections'}</h1>
       {error && <p role="alert">{error}</p>}
       {title && (
         <>

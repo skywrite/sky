@@ -189,7 +189,7 @@ test(
           if (width === 430) await page.getByRole('button', { name: 'Show details', exact: true }).click()
           await page.getByRole('button', { name: '+ Add link', exact: true }).click()
           await page.getByLabel('Search notebook links').fill('Cafe')
-          await page.getByRole('heading', { name: 'Search results', exact: true }).waitFor()
+          await page.getByRole('heading', { name: 'Search Results', exact: true }).waitFor()
           assert({
             given: `two cafes at ${width}px`,
             should: 'show both choices with different geographic context',

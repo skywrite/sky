@@ -238,7 +238,7 @@ test('Brave connection failures keep their reconnect instructions', async () => 
             runTask: async () => {
               throw new McpError(
                 code === -32010
-                  ? 'Reconnect Brave in Settings → Browser automation.'
+                  ? 'Reconnect Brave in Settings → Browser Automation.'
                   : 'Mock private worker diagnostics',
                 code,
               )

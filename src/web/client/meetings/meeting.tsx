@@ -60,7 +60,7 @@ export function MeetingDetails({
     onChange((current) => ({ ...current, assumptions: [], questions: [], fields: { ...current.fields, [key]: value } }))
   return (
     <section className="sky-meeting-details" aria-label="Meeting details">
-      <div className="sky-meeting-section-label sky-meeting-details-heading">Your event</div>
+      <div className="sky-meeting-section-label sky-meeting-details-heading">Your Event</div>
       <TextInput
         className="sky-meeting-title-field"
         label="Title"
@@ -227,7 +227,7 @@ export function MeetingDetails({
         comboboxProps={{ withinPortal: false }}
       />
       <details className="sky-meeting-description">
-        <summary>{fields.description ? 'Agenda or note' : 'Add an agenda or note'}</summary>
+        <summary>{fields.description ? 'Agenda or Note' : 'Add an agenda or note'}</summary>
         <Textarea
           aria-label="Agenda or note"
           minRows={3}
@@ -257,8 +257,8 @@ export function DaySchedule({
 }) {
   const conflicts = available?.events.filter((event) => event.conflict) ?? []
   return (
-    <aside className="sky-meeting-schedule" aria-label="Your day" aria-busy={busy}>
-      <div className="sky-meeting-section-label">Your day {busy && <Loader size="xs" />}</div>
+    <aside className="sky-meeting-schedule" aria-label="Your Day" aria-busy={busy}>
+      <div className="sky-meeting-section-label">Your Day {busy && <Loader size="xs" />}</div>
       {available ? (
         <>
           <h3>{dayLabel(available.date)}</h3>
@@ -286,7 +286,7 @@ export function DaySchedule({
           </div>
           {available.alternatives.length > 0 && (
             <div className="sky-meeting-alternatives">
-              <span>Nearby free times</span>
+              <span>Nearby Free Times</span>
               <div>
                 {available.alternatives.map((alternative) => (
                   <Button
@@ -390,7 +390,7 @@ export function MeetingComposer({
       })
     : ''
   const meetingTitle =
-    (job && (job.result?.title || job.fields?.title || sentFields?.title)) || fields?.title || 'Book a meeting'
+    (job && (job.result?.title || job.fields?.title || sentFields?.title)) || fields?.title || 'Book a Meeting'
   useEffect(() => {
     if (opened) document.title = `sky · ${meetingTitle}`
   }, [opened, meetingTitle])

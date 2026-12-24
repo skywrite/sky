@@ -303,7 +303,7 @@ test(
         expected: [
           '14 mi on Jun 17 12.2 mi to go 108 days left',
           '40% of the way there. 31% of the time is gone (the dark mark).',
-          'Smaller goals, To decide, Habits, Ideas, Decided',
+          'Smaller Goals, To Decide, Habits, Ideas, Decided',
           'No late nights before a long run In force since Mar 2. Serves Learn Spanish and Run a marathon.',
           'This goal follows "vocabulary", which is not in Tracking any more. Choose another number',
         ],
@@ -329,13 +329,13 @@ test(
           'Long run since May 1, 14 mi on Jun 17, toward 26.2 mi',
           [
             'Checkpoints',
-            'Smaller goals',
-            'In force',
-            'To decide',
-            'Habits that move it',
+            'Smaller Goals',
+            'In Force',
+            'To Decide',
+            'Habits That Move It',
             'Ideas',
             'Decided',
-            'In your words',
+            'In Your Words',
           ],
           'Reached, Missed, Still ahead',
         ],
@@ -491,7 +491,7 @@ test(
       await page.goto(`${origin}/future`)
       const marathon = page.getByRole('region', { name: 'Run a marathon' })
       const weekly = page.getByRole('region', { name: 'A long run every week' })
-      const past = page.getByRole('region', { name: 'Past goals' })
+      const past = page.getByRole('region', { name: 'Past Goals' })
       await past.waitFor()
       assert({
         given: 'a goal past its target, a goal past its date, and a goal reached last year',
@@ -610,7 +610,7 @@ test(
       await page.getByRole('link', { name: /^Decisions/ }).click()
       await waitForTitle('sky · Decisions')
       const rows = (name: string) => page.getByRole('region', { name }).locator('.sky-future-row')
-      await rows('To decide').first().waitFor()
+      await rows('To Decide').first().waitFor()
       await shot('11-decisions')
       const tab = (await page.getByRole('link', { name: /^Decisions/ }).innerText()).replace(/\s+/g, ' ')
       const hidden = await page.getByRole('region', { name: 'Decided' }).count()
@@ -622,8 +622,8 @@ test(
           'list the open one and the one in force with their goals and dates, count only those on the tab, and keep the made one out of the way until asked for',
         actual: [
           new URL(page.url()).pathname,
-          (await rows('To decide').allInnerTexts()).map(flat),
-          (await rows('In force').allInnerTexts()).map(flat),
+          (await rows('To Decide').allInnerTexts()).map(flat),
+          (await rows('In Force').allInnerTexts()).map(flat),
           tab,
           hidden,
           (await rows('Decided').allInnerTexts()).map(flat),
@@ -641,7 +641,7 @@ test(
       })
 
       await page.getByRole('button', { name: 'Add a decision' }).click()
-      await waitForTitle('sky · New decision')
+      await waitForTitle('sky · New Decision')
       await choice('No senior hires before the Series B closes').waitFor()
       await shot('12-wizard-start')
       const found = (await page.locator('.sky-wizard-opt').allInnerTexts()).map(flat)
@@ -872,11 +872,11 @@ test(
 
       await page.getByRole('button', { name: 'See your decisions' }).click()
       await waitForTitle('sky · Decisions')
-      const parked = rows('To decide').filter({ hasText: 'Who leads sales through the October launch' })
+      const parked = rows('To Decide').filter({ hasText: 'Who leads sales through the October launch' })
       await parked.waitFor()
       await shot('17-decisions-open')
       const parkedRow = flat(await parked.innerText())
-      const stillWorking = await page.getByRole('region', { name: 'Being worked through' }).count()
+      const stillWorking = await page.getByRole('region', { name: 'Being Worked Through' }).count()
       await parked.getByRole('link', { name: 'Who leads sales through the October launch' }).click()
       await waitForTitle('sky · Who leads sales through the October launch')
       const grid = page.locator('.sky-decision-grid')
@@ -896,13 +896,13 @@ test(
         record: await page.locator('.sky-decision-record h3').allInnerTexts(),
         goals: (
           await page
-            .getByRole('region', { name: /^Goals it weighs on/ })
+            .getByRole('region', { name: /^Goals It Weighs On/ })
             .locator('.sky-future-row')
             .allInnerTexts()
         ).map(flat),
         tied: (
           await page
-            .getByRole('region', { name: /^Decisions it is tied to/ })
+            .getByRole('region', { name: /^Decisions It Is Tied To/ })
             .locator('.sky-future-row')
             .allInnerTexts()
         ).map(flat),
@@ -940,7 +940,7 @@ test(
       const startsFrom = await page.locator('.sky-wizard-chip[aria-checked="true"]').allInnerTexts()
       await chip('60–80%').click()
       await chip('Both').click()
-      await on('The record')
+      await on('The Record')
       await chip('Yes. It stays in force').click()
       await shot('19-wizard-record')
       const preview = flat(await page.locator('.sky-wizard-doc').innerText())
@@ -1002,7 +1002,7 @@ test(
           'show the record as it is saved, put the made decision in force in place of the open one, add a to-do for each day to look back, and end the run',
         actual: [
           preview.includes(
-            'The call Promote Jane Doe to lead sales. Sky would have chosen “Bring in a part-time sales lead for six months”.',
+            'The Call Promote Jane Doe to lead sales. Sky would have chosen “Bring in a part-time sales lead for six months”.',
           ),
           flat(await page.locator('.sky-wizard-lede').innerText()),
           flat(await page.locator('.sky-wizard-read').innerText()),
@@ -1027,7 +1027,7 @@ test(
         ],
         expected: [
           true,
-          'It is on your Decisions list under In force, dated today.',
+          'It is on your Decisions list under In Force, dated today.',
           'What happens next Added to today’s to-dos: Tell the sales team the plan. Checking it off marks the decision as actioned. A to-do to look back appears on your day page on Sep 1 and Dec 31. It asks whether it went the way you expected.',
           true,
           [true, true, true, true, true, true, true, true],
@@ -1058,7 +1058,7 @@ test(
       // The made decision's page keeps how it was weighed, with the call marked, and says it is in force.
       await page.getByRole('button', { name: 'See your decisions' }).click()
       await waitForTitle('sky · Decisions')
-      await rows('In force').getByRole('link', { name: 'Who leads sales through the October launch' }).click()
+      await rows('In Force').getByRole('link', { name: 'Who leads sales through the October launch' }).click()
       await page.locator('.sky-decision-settled').waitFor()
       await shot('19b-decision-made')
       const madePage = [
@@ -1181,7 +1181,7 @@ test(
       await on('How sure are you that it turns out that way?')
       await chip('60–80%').click()
       await chip('Sep 1').click()
-      await on('The record')
+      await on('The Record')
       const preview = flat(await page.locator('.sky-wizard-doc').innerText())
       await page.getByRole('button', { name: 'Save decision' }).click()
       await step('Saved').waitFor()
@@ -1194,7 +1194,7 @@ test(
           boxes,
           call,
           preview.includes(
-            'The call Hold the hire until the October launch is out. Sky would have chosen “Bring in a part-time sales lead for six months”. Because: the launch needs my full attention until then.',
+            'The Call Hold the hire until the October launch is out. Sky would have chosen “Bring in a part-time sales lead for six months”. Because: the launch needs my full attention until then.',
           ),
           f.made.at(-1)?.decision,
           errors,
@@ -1340,7 +1340,7 @@ test(
       const unset = await page.locator('.sky-wizard-chip[aria-checked="true"]').count()
       await chip('40–60%').click()
       await chip('Sep 1').click()
-      await on('The record')
+      await on('The Record')
       await chip('Personal').click()
       await shot('21-wizard-fast-record')
       await page.getByRole('button', { name: 'Save decision' }).click()
@@ -1401,7 +1401,7 @@ test(
       await on('How sure were you?')
       await chip('60–80%').click()
       await chip('Sep 30').click()
-      await on('The record')
+      await on('The Record')
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
       await shot('22-wizard-made-phone')
       await page.getByRole('button', { name: 'Save decision' }).click()
@@ -1425,7 +1425,7 @@ test(
             'The lead investor wanted the round closed before any new senior salaries.',
           ],
           true,
-          'It is on your Decisions list under In force, dated Mar 12.',
+          'It is on your Decisions list under In Force, dated Mar 12.',
           {
             title: 'No senior hires before the Series B closes',
             context: 'Burn was over plan in March and the lead investor wanted the round closed first.',
@@ -1461,7 +1461,7 @@ test(
       const why = flat(await page.locator('.sky-wizard-lede').innerText())
       await page.getByRole('link', { name: 'Decisions', exact: true }).click()
       await waitForTitle('sky · Decisions')
-      const working = page.getByRole('region', { name: 'Being worked through' }).locator('.sky-future-row')
+      const working = page.getByRole('region', { name: 'Being Worked Through' }).locator('.sky-future-row')
       await working.getByText('Sky could not finish thinking').waitFor()
       await shot('23-decisions-being-worked-through')
       const row = flat(await working.innerText())
@@ -1725,7 +1725,7 @@ test(
       await choice('I might decide differently').click()
       await step('What can you confirm?').waitFor()
       odds.push(await hasOdds())
-      await page.getByText('Original analysis', { exact: true }).click()
+      await page.getByText('Original Analysis', { exact: true }).click()
       const prose = await page.locator('.sky-wizard-q').innerText()
       await click('Change answer')
       await choice('Only the timing or how I do it would change').click()

@@ -360,7 +360,7 @@ export function DayMostImportant({
     review: summary.text.trim() || 'Review draft',
   }[state.step]
   useDialogTitle(
-    opened ? `sky · ${ymd} · Most important · ${dictation.active ? `Dictating ${dictation.field}` : stepTitle}` : null,
+    opened ? `sky · ${ymd} · Most Important · ${dictation.active ? `Dictating ${dictation.field}` : stepTitle}` : null,
   )
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0
@@ -893,7 +893,7 @@ export function DayMostImportant({
             )}
             {state.answers.length > 0 && (
               <details className="sky-mi-answers">
-                <summary>Your answers</summary>
+                <summary>Your Answers</summary>
                 {state.answers.map((item, index) => (
                   <div key={index}>
                     <strong>{item.question}</strong>
@@ -1092,7 +1092,7 @@ export function DayMostImportant({
         <Drawer
           opened={opened}
           onClose={close}
-          title="Most important"
+          title="Most Important"
           closeButtonProps={{ 'aria-label': 'Close' }}
           position="bottom"
           size="92%"
@@ -1106,7 +1106,7 @@ export function DayMostImportant({
         <Modal
           opened={opened}
           onClose={close}
-          title="Most important"
+          title="Most Important"
           closeButtonProps={{ 'aria-label': 'Close' }}
           centered
           size={680}

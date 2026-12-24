@@ -143,14 +143,14 @@ export function ReviewStep({
       </div>
       <p className="builder-summary">{brief.outcome}</p>
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('approval')}>
-        Your approval
+        Your Approval
         <span>
           {draft.checkFirst ? 'Check the approach with me before drafting. ' : ''}
           {approval || 'Set review expectations'}
         </span>
       </button>
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('brief')}>
-        Full brief
+        Full Brief
         <span>Responsibilities, success criteria and personality</span>
       </button>
       <Modal
@@ -158,7 +158,7 @@ export function ReviewStep({
         onClose={() => setPanel(undefined)}
         centered
         size="lg"
-        title={panel === 'name' ? 'Name and role' : panel === 'approval' ? 'Your approval' : 'Full brief'}
+        title={panel === 'name' ? 'Name and Role' : panel === 'approval' ? 'Your Approval' : 'Full Brief'}
       >
         {panel === 'name' ? (
           <div className="builder-name">
@@ -214,7 +214,7 @@ export function ReviewStep({
       </Modal>
       <details className="builder-settings" open={settings} onToggle={(e) => expand(e.currentTarget.open)}>
         <summary>
-          Settings &amp; access
+          Settings &amp; Access
           <span>
             {draft.shared ? 'Your AI connections' : 'Separate AI connections'} ·{' '}
             {access

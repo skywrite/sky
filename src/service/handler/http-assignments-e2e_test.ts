@@ -502,7 +502,7 @@ test(
       await tabs.getByRole('link', { name: 'Work' }).click()
       await row.getByText('Approved', { exact: true }).waitFor()
       await row.click()
-      await work.getByText('Approved draft', { exact: true }).waitFor()
+      await work.getByText('Approved Draft', { exact: true }).waitFor()
       assert({
         given: 'a request and answer in chat, plus one review after a narrow direct reload',
         should: 'retain a single project, show the approval in Work, and keep titles and navigation current',
@@ -617,7 +617,7 @@ test(
         expected: [0, sample.name, false, 1, sample, 'ten days', 'ten business days', true, 'review'],
       })
       await approve.click()
-      await region.getByText('Approved draft', { exact: true }).waitFor()
+      await region.getByText('Approved Draft', { exact: true }).waitFor()
     } finally {
       select.mockRestore()
       await browser?.close()
@@ -966,7 +966,7 @@ test(
       const conversation = page.getByRole('region', { name: 'Chat with Atlas' })
       await conversation.getByText('Welcome to the library.', { exact: true }).waitFor()
       assert({
-        given: 'a recurring responsibility in About me and a scheduled pass with no chat, then browser history',
+        given: 'a recurring responsibility in About Me and a scheduled pass with no chat, then browser history',
         should: 'show the cited draft and the active page title without any extra control or owner turn',
         actual: [
           fits,

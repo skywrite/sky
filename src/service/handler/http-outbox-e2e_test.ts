@@ -859,7 +859,7 @@ test(
 
         await card.getByRole('button', { name: 'Work on this…', exact: true }).click()
         const panel = page.locator('.sky-reply-panel')
-        await panel.getByRole('heading', { name: 'Draft discussion', exact: true }).waitFor()
+        await panel.getByRole('heading', { name: 'Draft Discussion', exact: true }).waitFor()
         await panel
           .getByRole('textbox', { name: 'What would you like to change?', exact: true })
           .fill('Make it warmer while keeping the review date.')
@@ -1030,7 +1030,7 @@ test(
           null,
         )
         await page.goto(`${base}/outbox`)
-        const awaitingTab = page.getByRole('tab', { name: 'Awaiting check 1' })
+        const awaitingTab = page.getByRole('tab', { name: 'Awaiting Check 1' })
         await awaitingTab.waitFor()
         assert({
           given: 'an older scanner result whose ownership has not been checked',
@@ -1171,7 +1171,7 @@ test(
         })
 
         await page.getByRole('button', { name: 'Your voice', exact: true }).click()
-        await page.locator('summary').filter({ hasText: 'Writing model' }).click()
+        await page.locator('summary').filter({ hasText: 'Writing Model' }).click()
         await page.getByRole('combobox', { name: 'Model configuration', exact: true }).click()
         const savedModel = page.waitForResponse(
           (response) => response.url().endsWith('/settings/_api/set') && response.request().method() === 'POST',
@@ -1179,9 +1179,9 @@ test(
         await page.getByRole('option', { name: 'Sample writer', exact: true }).click()
         await savedModel
         await page.reload()
-        await page.locator('summary').filter({ hasText: 'Writing model' }).click()
+        await page.locator('summary').filter({ hasText: 'Writing Model' }).click()
         assert({
-          given: 'a model chosen in Writing style settings',
+          given: 'a model chosen in Writing Style settings',
           should: 'write the dedicated setting and retain the selection after reload',
           actual: [
             writingProfile,

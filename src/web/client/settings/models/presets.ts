@@ -57,7 +57,7 @@ const roles: Record<string, { icon: ModelIconName; example: string }> = {
 }
 
 export const roleInfo = (role: string) => roles[role] ?? { icon: 'layers' as const, example: '' }
-export const roleLabel = (label: string) => (label === 'Chat' ? 'New chats' : label)
+export const roleLabel = (label: string) => (label === 'Chat' ? 'New Chats' : label)
 
 export function presetUses(profile: ProfileRow, exceptRole?: string): string[] {
   return [

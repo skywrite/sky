@@ -27,7 +27,7 @@ export function ActivityEditor({
     <Modal
       opened
       onClose={onClose}
-      title={draft.kind === 'decision' ? 'A decision in the work' : 'An activity in the work'}
+      title={draft.kind === 'decision' ? 'A Decision in the Work' : 'An Activity in the Work'}
       size="lg"
     >
       <div className="sky-workstream-edit">
@@ -123,7 +123,7 @@ export function ActivityEditor({
           />
         </div>
         <details className="sky-workstream-disclosure">
-          <summary>Required results</summary>
+          <summary>Required Results</summary>
           <p className="sky-workstream-hint">
             Only add a prerequisite when this activity needs a particular result before it can proceed.
           </p>

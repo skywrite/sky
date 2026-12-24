@@ -30,8 +30,8 @@ function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; 
       <h2>{saved.open ? 'Saved as open' : 'Saved'}</h2>
       <p className="sky-wizard-lede">
         {saved.open
-          ? 'It is on your Decisions list under To decide, with everything you have worked through. Pick it up there when you are ready to make the call.'
-          : `It is on your Decisions list under ${saved.inForce ? 'In force' : 'Decided'}, dated ${saved.when ? niceDate(saved.when, today) : 'today'}.`}
+          ? 'It is on your Decisions list under To Decide, with everything you have worked through. Pick it up there when you are ready to make the call.'
+          : `It is on your Decisions list under ${saved.inForce ? 'In Force' : 'Decided'}, dated ${saved.when ? niceDate(saved.when, today) : 'today'}.`}
       </p>
       <div className="sky-wizard-read">
         <h3>What happens next</h3>

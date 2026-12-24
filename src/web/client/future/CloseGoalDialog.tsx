@@ -49,7 +49,7 @@ export function CloseGoalDialog({
         }}
       >
         <p className="sky-future-form-intro">
-          A closed goal leaves your chats and moves to Past goals on this page. You can reopen it later.
+          A closed goal leaves your chats and moves to Past Goals on this page. You can reopen it later.
         </p>
         <fieldset className="sky-future-endings">
           <legend>How did it end?</legend>

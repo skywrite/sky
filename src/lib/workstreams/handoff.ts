@@ -23,7 +23,7 @@ export async function agentProfile(store: WorkstreamStore) {
   )?.trim()
   if (!text || text.length > 16000)
     throw new WorkstreamError(
-      'Set a role and success criteria under About me in the agent’s notebook, within 16,000 characters.',
+      'Set a role and success criteria under About Me in the agent’s notebook, within 16,000 characters.',
     )
   return text
 }

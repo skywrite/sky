@@ -91,7 +91,7 @@ export function TranscriptionPane({
         {active.choice && <small>{limitOf(active.choice)}</small>}
       </SpeechHero>
       <section className="sky-speech-section">
-        <h2>Providers for files</h2>
+        <h2>Providers for Files</h2>
         {settings.choices.map((p) => (
           <SettingsListRow
             key={p.provider}

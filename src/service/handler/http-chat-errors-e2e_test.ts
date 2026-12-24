@@ -69,7 +69,7 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
       await maybeScreenshot(card, 'sky-chat-reply-error.png')
       await page.waitForFunction((title) => document.title === title, `sky:chat - ${prompt}`)
       const chatTitle = await page.title()
-      const details = card.getByText('Reply details', { exact: true })
+      const details = card.getByText('Reply Details', { exact: true })
       const raw = card.getByText(MISSING_OPENAI_KEY, { exact: true })
       assert({
         given: 'a reply blocked by a missing OpenAI key',
@@ -113,7 +113,7 @@ test({ name: 'reply errors guide setup and retry and keep partial text above the
       await page.reload()
       await failed.getByRole('heading', { name: 'The reply was interrupted' }).waitFor()
       await failed.locator('.sky-body strong').getByText('progress').waitFor()
-      await failed.getByText('Reply details', { exact: true }).click()
+      await failed.getByText('Reply Details', { exact: true }).click()
       await failed.getByText(dropped, { exact: true }).waitFor()
       assert({
         given: 'a timeout followed by a partial reply, reloaded at phone width',

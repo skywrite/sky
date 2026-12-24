@@ -49,7 +49,7 @@ export function CollectionPage({
     <>
       <button className="skc-link skc-back" onClick={() => navigate(library)}>
         <FilterIcon name="back" />
-        All collections
+        All Collections
       </button>
       <div className="skc-pair skc-title">
         <h1>{row.name}</h1>
@@ -81,7 +81,7 @@ export function CollectionPage({
       {!guest && (
         <>
           <div className="skc-pair skc-head">
-            <h2>Shared with</h2>
+            <h2>Shared With</h2>
             {row.access.some((g) => g.agent) && (
               <button className="skc-link" disabled={busy} onClick={() => run('sync')}>
                 {busy ? 'Syncing…' : 'Sync now'}
