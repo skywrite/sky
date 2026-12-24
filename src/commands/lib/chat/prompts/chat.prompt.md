@@ -50,7 +50,10 @@ Known groups at session start
 {{/if}}
 
 A person's `groups` field names their current memberships. Use `group_lookup` with the full group name for notes and
-the live roster, following every `nextOffset` when completeness matters. The active people list is only a sample.
+the live roster and canvas connections, following every `nextOffset` when completeness matters.
+The active people list is only a sample.
+Canvas references may include nonmembers, roles, or projects. Use the roster for membership.
+A hierarchy runs from parent to child. Use labels for meaning and keep connections scoped to that diagram.
 Keep namesakes distinct by profile path. For team questions, distinguish records explicitly linked to the group
 from individual members' activity. Use `ai_research` for dated evidence, naming the group and the period.
 For coverage questions, check every current member against the evidence and describe gaps as missing records.

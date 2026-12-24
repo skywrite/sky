@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-17
+updated: 2026-12-23
 ---
 
 # Markdown models
@@ -32,6 +32,30 @@ GraphQL exposes both views as `rel` and `relationships { ref reason }`.
 `relContains` matches references and `relReasonContains` searches explanations.
 Together they must match the same link, so a discussion of two projects cannot put one's rationale on the other.
 Chat can use the explanation to locate evidence and follow the reference back to its target.
+
+## Canvas
+
+The shared [canvas model](../../Canvas/mod.ts) describes a diagram in any document's frontmatter.
+
+```yaml
+canvas:
+  connections:
+    - { from: Jane Doe, to: Product, type: hierarchy, label: Leads }
+    - { from: Product, to: projects/Atlas }
+    - { from: Product, to: Launch, type: directional, label: Approves }
+  positions:
+    - { node: Open role, x: 120, y: 40 }
+```
+
+Connections and positions imply the cards on the diagram.
+The host can supply others, such as every member of a group.
+Use a position to retain a standalone card with no connections.
+A reference can be a notebook link or an unresolved name local to the diagram.
+Resolved links participate in backlinks independently of `rel`.
+The default `association` is an undirected line and `directional` draws an arrow.
+Only `hierarchy` constrains layout, from parent to child.
+A card can have multiple parents and appears below its deepest parent. Cycles are invalid.
+A label is optional text on any connection. It never changes layout or declares a relationship on a profile.
 
 ## Reference links: two maps, one key
 

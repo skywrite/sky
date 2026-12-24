@@ -4,6 +4,7 @@ import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
 import { nameToFileStem } from '#commands/all/org/lib/document.ts'
 import { generatePersonHierarchyPath, personFileStem } from '#commands/all/person/lib/create.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { canvasLinks } from '#shared/models/Canvas/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { normalizeName } from '#shared/models/Store/normalize.ts'
 import { backlinksOf, documentsOf } from '../vocabulary/mod.ts'
@@ -98,7 +99,16 @@ export function scanNames(raw: string, kind: ProfileType): { tokens: NameToken[]
   for (const pair of doc.contents.items) {
     const field = isScalar(pair.key) ? String(pair.key.value) : ''
     if (NAME_FIELDS.has(field)) read(pair.value, field, separatorOf(field))
-    else if (kind === 'org' && field === 'orgs' && isMap(pair.value)) {
+    else if (field === 'canvas' && isMap(pair.value)) {
+      for (const [key, fields] of [
+        ['connections', ['from', 'to']],
+        ['positions', ['node']],
+      ] as const) {
+        const list = pair.value.get(key, true)
+        if (isSeq(list))
+          for (const item of list.items) if (isMap(item)) for (const k of fields) read(item.get(k, true), field)
+      }
+    } else if (kind === 'org' && field === 'orgs' && isMap(pair.value)) {
       for (const list of pair.value.items) read(list.value, 'orgs')
     }
   }
@@ -186,6 +196,7 @@ function namesIn(yaml: Record<string, unknown>, kind: ProfileType): Array<{ text
           if (text.trim()) out.push({ text: text.trim() })
   }
   for (const field of NAME_FIELDS) add(yaml[field], separatorOf(field))
+  add(canvasLinks(yaml.canvas))
   if (kind === 'org') {
     const orgs = yaml['orgs']
     if (orgs && typeof orgs === 'object') for (const list of Object.values(orgs)) add(list)

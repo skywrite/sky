@@ -176,9 +176,21 @@ type Group {
   org: String
   memberCount: Int!
   members(offset: Int, limit: Int): [Person!]!
+  connections(offset: Int, limit: Int): [CanvasConnection!]!
+  canvasRefs(offset: Int, limit: Int): [String!]!
   path: String
   markdown: String
   conflict: Boolean!
+}
+
+"""
+A named link on this canvas. A hierarchy runs from parent to child. Endpoints need not be members.
+"""
+type CanvasConnection {
+  from: String!
+  to: String!
+  type: String!
+  label: String
 }
 
 """

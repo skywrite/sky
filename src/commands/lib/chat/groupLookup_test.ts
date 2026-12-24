@@ -16,7 +16,11 @@ async function fixture() {
   const store = await MarkdownStore.build({ peopleDirs: [people], orgDirs: [], groupsDir, timeDirs: [time] })
   const add = (file: string, yaml: string, notes = '') =>
     store.set(path.join(root, file), `---\n${yaml}\n---\n${notes}`)
-  add('groups/leads.md', 'name: Atlas Leads\norg: Atlas\nmembers: [Wrong Person]', 'Decide product strategy.')
+  add(
+    'groups/leads.md',
+    'name: Atlas Leads\norg: Atlas\nmembers: [Wrong Person]\ncanvas:\n  connections:\n    - {from: Jane Doe, type: hierarchy, to: Product, label: Leads}\n  positions:\n    - {node: projects/Atlas, x: 30, y: 40}',
+    'Decide product strategy.',
+  )
   add('groups/empty.md', 'name: Empty Group')
   add('people/Jane.md', 'name: [Jane Doe, JD]\ngroups: [Atlas Leads, ATLAS LEADS, Board]\norgs: { current: [Atlas] }')
   add('people/Jamie.md', 'name: Jamie Example\ngroups: atlas leads')
@@ -52,6 +56,15 @@ test('group_lookup reads current members through the real service, including unr
         ],
       ],
     })
+    assert({
+      given: 'a connection in this group',
+      should: 'show labels, endpoints and standalone links without implying membership',
+      actual: [result.connections, result.canvasRefs],
+      expected: [
+        [{ from: 'Jane Doe', type: 'hierarchy', to: 'Product', label: 'Leads' }],
+        ['Jane Doe', 'Product', 'projects/Atlas'],
+      ],
+    })
     const capped = await executeQuery('{ directory: groups(limit:1) {name} }', f.store)
     assert({
       given: 'a directory query with a limit',
@@ -75,8 +88,8 @@ test('group_lookup reads current members through the real service, including unr
     assert({
       given: 'a person changed after the first lookup, a group without notes, and an empty group',
       should: 'reflect changes immediately and distinguish a missing group',
-      actual: [live.memberCount, board.memberCount, board.path, empty.memberCount, unknown.success],
-      expected: [1, 1, undefined, 0, false],
+      actual: [live.memberCount, live.connections, board.memberCount, board.path, empty.memberCount, unknown.success],
+      expected: [1, result.connections, 1, undefined, 0, false],
     })
     for (let i = 0; i < 51; i++) f.add(`people/Member-${i}.md`, `name: Sample ${i}\ngroups: [Board]`)
     const first = await f.lookup('Board')

@@ -1,5 +1,8 @@
+import * as path from 'node:path'
+import { canvasLinks, canvasRefs, emptyCanvas } from '#shared/models/Canvas/mod.ts'
+import { groupCanvas, profileRefs } from '#shared/models/Group/canvas.ts'
 import { groupDirectory, type Group } from '#shared/models/Group/mod.ts'
-import { groupKey } from '#shared/models/Group/names.ts'
+import { groupKey, groupNames } from '#shared/models/Group/names.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { docToPerson } from './person.ts'
@@ -9,6 +12,29 @@ export interface GroupFilter {
   name?: string
   nameContains?: string
   org?: string
+}
+
+function readCanvas(group: Group, store: MarkdownStore) {
+  if (!group.file || !store.groupsDir) return emptyCanvas()
+  const root = path.dirname(store.groupsDir)
+  let paths: Map<string, string | undefined> | undefined
+  return (
+    groupCanvas(group.file.doc.yaml.canvas, (id) => {
+      if (!paths) {
+        const people = store.people
+          .getAll()
+          .toArray()
+          .map(({ path: file, doc }) => ({
+            id: path.relative(root, file).split(path.sep).join('/'),
+            name: doc.name,
+            aliases: [...doc.names.slice(1), ...groupNames(doc.alt?.split(';')), ...groupNames(doc.yaml.names)],
+          }))
+        const refs = profileRefs(people)
+        paths = new Map(people.map((p) => [p.id, refs.nameFor(p)]))
+      }
+      return paths.get(id)
+    }).canvas ?? emptyCanvas()
+  )
 }
 
 export function groupsResolver(store: MarkdownStore) {
@@ -28,6 +54,14 @@ export function groupsResolver(store: MarkdownStore) {
       path: group.file?.path,
       markdown: group.file?.doc.markdown,
       memberCount: group.members.length,
+      connections: ({ offset = 0, limit = 100 }: { offset?: number; limit?: number } = {}) => {
+        const start = Math.max(0, offset)
+        return readCanvas(group, store).connections.slice(start, start + Math.max(0, limit))
+      },
+      canvasRefs: ({ offset = 0, limit = 100 }: { offset?: number; limit?: number } = {}) => {
+        const start = Math.max(0, offset)
+        return canvasRefs(readCanvas(group, store)).slice(start, start + Math.max(0, limit))
+      },
       members: ({ offset, limit }: { offset?: number; limit?: number } = {}) => {
         const start = Math.max(0, offset ?? 0)
         const end = limit == null ? undefined : start + Math.max(0, limit)
@@ -49,7 +83,7 @@ function mentionsMember(doc: Document, group: Group): boolean {
       return true
   }
   for (const ref of doc.rel) if (matches(ref)) return true
-  return false
+  return canvasLinks(doc.yaml.canvas).some(matches)
 }
 
 /** Compile once per root. Explicit links and evidence about one member answer different questions. */
@@ -61,7 +95,7 @@ export function groupPredicate(store: MarkdownStore, involved?: string, about?: 
   return (doc: Document) => {
     if (members && !mentionsMember(doc, members)) return false
     if (!target) return true
-    for (const ref of doc.rel) {
+    for (const ref of [...doc.rel, ...canvasLinks(doc.yaml.canvas)]) {
       if (!ref.startsWith('groups/')) continue
       if (groupKey(ref.slice('groups/'.length)) === groupKey(target.name)) return true
       const resolved = store.resolve(ref)

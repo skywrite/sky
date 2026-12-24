@@ -7,6 +7,7 @@
 import * as path from 'node:path'
 import { describePlace } from '#lib/places/describe.ts'
 import { matchScore, normalizeMatchText as plain } from '#lib/string/matchScore.ts'
+import { canvasLinks } from '#shared/models/Canvas/mod.ts'
 import { groupDirectory } from '#shared/models/Group/mod.ts'
 import { groupNames } from '#shared/models/Group/names.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
@@ -629,6 +630,7 @@ function namesOf(doc: Document, dir: string): Array<{ via: string; name: string 
           .filter((s) => s.length > 0) ?? [])
     for (const name of values) out.push({ via: key, name })
   }
+  for (const name of canvasLinks(doc.yaml.canvas)) out.push({ via: 'canvas', name })
   return out
 }
 
@@ -661,7 +663,7 @@ function dateOf(path: string, doc: Document): string | undefined {
 
 const backlinkCache = new WeakMap<MarkdownStore, { version: number; index: Map<string, Backlink[]> }>()
 
-/** Every document's backlinks, built once per store version: a name in `rel`, `who`, `from`, `to`, `cc`, `org` or `where` resolved to its document. */
+/** Resolve frontmatter links once per store version, keeping a single backlink per source and target. */
 export function backlinkIndex(store: MarkdownStore, base: string): Map<string, Backlink[]> {
   const cached = backlinkCache.get(store)
   if (cached && cached.version === store.version) return cached.index
