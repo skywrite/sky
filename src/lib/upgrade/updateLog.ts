@@ -25,7 +25,7 @@ export interface FinishedUpdate {
   to: string
   files: number
   /** 'off' when it wasn't allowed to change the notebook. Null when its plan can no longer be read. */
-  migration: 'off' | { notes: number; changes: NotebookChange[] } | null
+  migration: 'off' | { notes: number; changes: NotebookChange[]; inspector?: 'pi' } | null
   /** Missing until the difference has been read, and for an update that only checked the notebook. */
   news?: string[]
   /** How often reading the difference has failed, and when to try again. */
@@ -68,7 +68,11 @@ async function finished(
   const files = await changedFiles(install.code, from, to).catch(() => null)
   if (files === null) return null
   const changes = plan?.assessment.changes.map(({ kind, from, to }) => ({ kind, from, to })) ?? []
-  const migration = !event.plan ? 'off' : plan ? { notes: plan.edits.length, changes } : null
+  const migration = !event.plan
+    ? 'off'
+    : plan
+      ? { notes: plan.edits.length, changes, ...(plan.inspector && { inspector: plan.inspector }) }
+      : null
   return { id: event.id, at: event.at, from, to, files, migration }
 }
 

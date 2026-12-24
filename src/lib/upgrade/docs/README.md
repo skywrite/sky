@@ -15,7 +15,7 @@ There is no dependency on the VM manager.
 | Stage | Responsibility |
 | --- | --- |
 | Discovery | `git.ts` and `discovery.ts` resolve the installed and target commits and load the notebook checkpoint. |
-| Migration review | `review.ts` examines the history and endpoint source using the configured reasoning model. |
+| Migration review | `review.ts` delegates source inspection to Pi in managed VMs and asks Sky to assess local impact. |
 | Rehearsal | `plan.ts`, `transform.ts` and `build.ts` reproduce a saved plan on a private copy and verify the candidate. |
 | Recovery | `snapshot.ts`, `switch.ts` and `transaction.ts` preserve the prior state and reconcile interrupted operations. |
 | Client compatibility | `clientProbe.ts` builds the web client and checks [offline compatibility](../../../web/docs/README.md#opening-without-the-mac). |
@@ -59,7 +59,16 @@ The updater restarts the service before it records `updated`, so the service loo
 
 ## What a model can do
 
-The model reads commit messages and a net diff and requests committed readers and writers.
+In a managed VM the updater delegates source inspection to Pi with the agent's **Agent coding** preset.
+Each page gets an in-memory Pi session with only `read_source` and `finish_inspection`.
+The updater already holds its lock, so Pi reads a frozen page and follows literal paths in the pinned Git trees
+without invoking another updater or starting a terminal job.
+A report requires a successful read and a separate structured finish.
+Incomplete work stops the plan. Sky never silently substitutes a different inspector.
+
+Sky uses **Migration review** for the final decision and for source inspection outside managed VMs.
+Both tasks follow **Reasoning** by default.
+The inspector reads commit messages and a net diff and requests committed readers and writers.
 Git supplies status and names for test fixtures and generated timing data, which can dwarf the production changes.
 Filtering the two groups before rename detection keeps the production side of a file moving between them.
 Each diff request includes the pinned package import mappings.
@@ -69,7 +78,8 @@ Large diffs keep file boundaries where possible and identify the source of each 
 When full readers span several requests, their changed lines accompany the final assessment if they fit.
 Preliminary findings can mistake internal fields or changes to future writes for changes to existing files.
 
-The private `inspection.json` retains completed source findings for one Git range, model profile and prompt.
+The private `inspection.json` retains completed source findings for one Git range, inspector, model selection and prompt.
+Changing reviewers also invalidates pending automatic plans and holds, including those saved before Pi was enabled.
 An interrupted review can reuse matching pages. A fresh plan always rebuilds the inventory and final decision.
 
 Only identifiers from the inspected production code qualify for aggregate counts in the notebook.

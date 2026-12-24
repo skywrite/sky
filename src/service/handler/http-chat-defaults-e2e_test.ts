@@ -225,6 +225,7 @@ test(
         })
         await checkDecisionAssignments(page, origin)
         await checkBuilderAssignment(page, origin)
+        await checkMigrationAssignment(page, origin)
         await checkToolAssignments(page, origin)
         assert({
           given: 'separate task and tool overrides in Models',
@@ -268,6 +269,35 @@ async function checkDecisionAssignments(page: Page, origin: string) {
       await research.locator('.sky-model-effort').innerText(),
     ],
     expected: ['sky · Decision research model', 'High effort', 'Medium effort'],
+  })
+}
+
+async function checkMigrationAssignment(page: Page, origin: string) {
+  const path = '/settings/ai/models/tasks/migration-review'
+  const review = page.getByRole('link', { name: 'Change model for Migration review' })
+  const coding = page.getByRole('link', { name: 'Change model for Agent coding' })
+  const dialog = page.getByRole('dialog', { name: 'Migration review' })
+  const save = dialog.getByRole('button', { name: 'Save assignment' })
+  await page.goto(origin + path)
+  await dialog.waitFor()
+  const title = await page.title()
+  await dialog.getByText('Specific preset', { exact: true }).click()
+  await dialog.getByPlaceholder('Choose a preset').click()
+  await page.getByRole('option', { name: /Gemini 4 Neon/i }).click()
+  await save.click()
+  await review.getByText('Specific preset').waitFor()
+  await page.reload()
+  await review.getByText('Gemini 4 Neon').waitFor()
+  await coding.getByText('Follows Reasoning').waitFor()
+  await review.click()
+  await dialog.getByRole('button', { name: 'Reset to default' }).click()
+  await save.click()
+  await review.getByText('Follows Reasoning').waitFor()
+  assert({
+    given: 'a direct link to the migration decision model, a preset change and a reset',
+    should: 'name the task and leave the independent Pi model unchanged',
+    actual: [title, await coding.getByText('Follows Reasoning').isVisible()],
+    expected: ['sky · Migration review model', true],
   })
 }
 

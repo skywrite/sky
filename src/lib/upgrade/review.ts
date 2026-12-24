@@ -1,6 +1,8 @@
 import * as path from 'node:path'
 import { z } from 'zod'
+import { managedGuest } from '#lib/agents/managedGuest.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import type { ModelProfile } from '#shared/ai/models.ts'
 import type { Range } from './discovery.ts'
 import { readerOptions, sourceDiff, sourceTree } from './evidence.ts'
 import { gitText } from './git.ts'
@@ -53,6 +55,15 @@ When correcting paths select one exact option per missing path in order, or set 
 Use concerns for risks and open questions. Set complete true when this portion was fully examined.
 Other portions, requested files and the notebook inventory are reviewed separately in a later step.`
 
+const investigation = `${system}
+${inspect}
+You are Pi, investigating the source for Sky. The notebook checkpoint (lastMigratedHead) can be older than
+the installed build. Trace the net effect through the pinned target, including skipped releases.
+Use read_source to check related readers and writers in both trees. Include the relevant paths in readers
+even if you already inspected them. Sky will independently retrieve their full contents and check local counts.
+You have up to eight follow-up reads. For large files, list the path in readers for Sky to review in parts.
+Do not claim a complete investigation if the assigned evidence is missing or inconclusive.`
+
 const decide = `Decide which existing notebook files must change for the new readers to work.
 Treat the preliminary findings as hypotheses. Check them against actual source edits and the local inventory.
 Changes to future writing, UI labels, temporary state, internal variables and API parameters do not by themselves
@@ -72,10 +83,13 @@ Set complete to true if you were able to finish the review, even if you found ch
 Report any incompatible queued edits, worker, API or deployment requirements. Give specific verification checks.`
 
 export const skyReview: Reviewer = async (stage, input, signal) => {
-  const [{ generateText, Output }, { aiModel }] = await Promise.all([import('ai'), import('#shared/ai/models.ts')])
+  const [{ generateText, Output }, { aiModelForTask }] = await Promise.all([
+    import('ai'),
+    import('#shared/ai/models.ts'),
+  ])
   const run = async <T>(schema: z.ZodType<T>) => {
     const result = await generateText({
-      ...aiModel('reasoning'),
+      ...aiModelForTask('migration-review'),
       system: `${system}\n${stage === 'inspect' ? inspect : decide}`,
       prompt: input,
       output: Output.object({ schema }),
@@ -87,22 +101,34 @@ export const skyReview: Reviewer = async (stage, input, signal) => {
     return await (stage === 'inspect' ? run(finding) : run(assessment))
   } catch {
     signal?.throwIfAborted()
-    throw new Error('Migration review did not finish. Check the reasoning model in Settings and try again.')
+    throw new Error('Migration review did not finish. Check Migration review in Settings → AI → Models and try again.')
   }
 }
 
 export class IncompleteReview extends Error {}
 export class MissingReviewKey extends Error {}
 
-async function reasoningProfile() {
-  const { getProfile, roleProfile } = await import('#shared/ai/models.ts')
-  return getProfile(roleProfile('reasoning'))
+async function reviewProfiles() {
+  const { getProfile, taskProfile } = await import('#shared/ai/models.ts')
+  return {
+    sky: getProfile(taskProfile('migration-review')),
+    pi: managedGuest() ? getProfile(taskProfile('agent-coding')) : undefined,
+  }
+}
+
+export async function reviewKey() {
+  const profiles = await reviewProfiles()
+  return digest(JSON.stringify([profiles, profiles.pi ? investigation : [system, inspect], decide]))
 }
 
 /** Check the same guest-local key index and environment that the provider
  * uses. Local providers need no cloud account. Never read a key for a poll. */
-export async function missingReviewKey(profile?: Awaited<ReturnType<typeof reasoningProfile>>) {
-  const { provider } = profile ?? (await reasoningProfile())
+export async function missingReviewKey(profiles?: Awaited<ReturnType<typeof reviewProfiles>>) {
+  const { sky, pi } = profiles ?? (await reviewProfiles())
+  return (await missingConnection(sky)) ?? (pi && pi.provider !== sky.provider ? missingConnection(pi) : null)
+}
+
+async function missingConnection({ provider }: ModelProfile) {
   const { PROVIDER_KEYS, PROVIDER_KEY_IDS } = await import('#shared/ai/llm/providerKeys.ts')
   const id = PROVIDER_KEY_IDS.find((id) => id === provider)
   if (!id) return null
@@ -119,8 +145,8 @@ type Finding = z.infer<typeof finding>
 
 /** One resumable source review per installation. Never persist the prompt,
  * local counts or a final decision here. Validate even cached reader names. */
-async function inspectionCache(file: string, range: Range, reviewer: unknown) {
-  const key = digest(JSON.stringify([range, reviewer, system, inspect]))
+async function inspectionCache(file: string, range: Range, reviewer?: Awaited<ReturnType<typeof reviewProfiles>>) {
+  const key = digest(JSON.stringify([range, reviewer, reviewer?.pi ? investigation : [system, inspect]]))
   type Entry = { value: Finding; hash: string }
   const saved = await readJson<{ key: string; entries: Record<string, Entry> }>(file).catch(() => null)
   const entries =
@@ -166,7 +192,7 @@ function chunks(text: string, limit: number) {
   return list
 }
 
-async function resolveReaders(result: Finding, paths: Set<string>, model: Reviewer, signal?: AbortSignal) {
+async function resolveReaders(result: Finding, paths: Set<string>, inspectSource: (input: string) => Promise<Finding>) {
   const missing = [...new Set(result.readers.filter((name) => !paths.has(name)))]
   if (!missing.length) return result
   const choices = missing.map((name) => ({ name, options: readerOptions(name, paths) }))
@@ -174,17 +200,12 @@ async function resolveReaders(result: Finding, paths: Set<string>, model: Review
     `Cannot verify the requested source file ${missing[0]} in either Git tree. Check the reader path and run sky upgrade:plan again.`,
   )
   if (choices.some(({ options }) => !options.length)) throw failure
-  signal?.throwIfAborted()
-  const correction = finding.parse(
-    await model(
-      'inspect',
-      [
-        'Correct the missing reader paths in this finding. Return only their replacements in readers, one per entry in order.',
-        'Options are real paths in the two pinned Git trees. If no option fits, set complete false.',
-        JSON.stringify({ result, choices }),
-      ].join('\n'),
-      signal,
-    ),
+  const correction = await inspectSource(
+    [
+      'Correct the missing reader paths in this finding. Return only their replacements in readers, one per entry in order.',
+      'Options are real paths in the two pinned Git trees. If no option fits, set complete false.',
+      JSON.stringify({ result, choices }),
+    ].join('\n'),
   )
   if (
     !correction.complete ||
@@ -241,6 +262,7 @@ function mentions(source: string, token: string) {
 
 export interface Review {
   assessment: Assessment
+  inspector?: 'pi'
   commits: number
   inspected: string[]
   inventory: Awaited<ReturnType<typeof profile>>
@@ -274,7 +296,7 @@ export async function review(
       },
     }
   }
-  const reviewer = model === skyReview ? await reasoningProfile() : undefined
+  const reviewer = model === skyReview ? await reviewProfiles() : undefined
   if (reviewer) {
     const problem = await missingReviewKey(reviewer)
     if (problem) throw new MissingReviewKey(problem)
@@ -291,11 +313,49 @@ export async function review(
   const paths = new Set([...old, ...next])
   const imports = [...new Set([before.imports, after.imports])].filter(Boolean).join('\n')
   const cache = state ? await inspectionCache(path.join(state, 'inspection.json'), range, reviewer) : undefined
-  const large = (reviewer?.contextWindow ?? 0) >= 500_000
+  const large =
+    (reviewer?.sky.contextWindow ?? 0) >= 500_000 && (!reviewer?.pi || (reviewer.pi.contextWindow ?? 0) >= 500_000)
   const chunkSize = large ? 200_000 : 56_000
   const structural = storageChanges(diff, old, next)
   const readers = new Set(structural.map(({ file }) => file))
   const findings: Finding[] = []
+  // Only match literal paths from ls-tree before constructing a Git object name.
+  // Neither the checkout nor the notebook copy is a working directory for Pi.
+  async function versions(file: string) {
+    return {
+      old: old.has(file) ? `\nOriginal ${file}\n${await gitText(code, 'show', `${base}:${file}`)}\n` : '',
+      next: next.has(file) ? `\nCandidate ${file}\n${await gitText(code, 'show', `${target}:${file}`)}\n` : '',
+    }
+  }
+  async function inspectSource(input: string, requestReaders = false): Promise<Finding> {
+    signal?.throwIfAborted()
+    if (!reviewer?.pi) return finding.parse(await model('inspect', input, signal))
+    const { inspectWithPi } = await import('#lib/agents/terminal/pi.ts')
+    const deadline = AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])])
+    let remaining = chunkSize
+    const requested = new Set<string>()
+    const readSource = async (file: string) => {
+      if (!paths.has(file))
+        throw new Error('Unknown source path. Options: ' + JSON.stringify(readerOptions(file, paths)))
+      requested.add(file)
+      const source = await versions(file)
+      const text = source.old + source.next
+      if (text.length > remaining) return 'Too large for this session. Include this path in readers for a full review.'
+      remaining -= text.length
+      return text
+    }
+    const result = await inspectWithPi(reviewer.pi, investigation, input, readSource, finding, deadline)
+    if (!result)
+      throw new IncompleteReview('Pi did not verify the assigned source. The notebook checkpoint has not changed.')
+    // Keep a diff investigation's actual reads in the cached finding, even when
+    // a file was too large for the tool result or Pi omitted it from its report.
+    if (requestReaders && result.complete && requested.size) {
+      const names = finding.shape.readers.safeParse([...new Set([...result.readers, ...requested])])
+      if (!names.success) throw new IncompleteReview('Pi requested too many readers. Review this upgrade manually.')
+      result.readers = names.data
+    }
+    return result
+  }
   async function inspectAll(evidence: string, requestReaders: boolean) {
     // Diffs include token-dense lockfile hashes. Limit unchanged context there,
     // then read the relevant production files in full from both Git trees.
@@ -309,13 +369,13 @@ export async function review(
         part,
       ].join('\n')
       const saved = cache?.get(input)
-      let result = saved ?? finding.parse(await model('inspect', input, signal))
+      let result = saved ?? (await inspectSource(input, requestReaders))
       if (!result.complete)
         throw new IncompleteReview(
           `Source review was incomplete in part ${index + 1} of ${parts.length}. ${result.concerns[0] ?? result.summary} The notebook checkpoint has not changed.`,
         )
       if (requestReaders) {
-        result = await resolveReaders(result, paths, model, signal)
+        result = await resolveReaders(result, paths, inspectSource)
         for (const name of result.readers) readers.add(name)
       }
       if (!saved) await cache?.save(input, result)
@@ -344,8 +404,9 @@ export async function review(
   const sources = { old: '', next: '' }
   for (const file of readers) {
     signal?.throwIfAborted()
-    if (old.has(file)) sources.old += `\nOriginal ${file}\n${await gitText(code, 'show', `${base}:${file}`)}\n`
-    if (next.has(file)) sources.next += `\nCandidate ${file}\n${await gitText(code, 'show', `${target}:${file}`)}\n`
+    const source = await versions(file)
+    sources.old += source.old
+    sources.next += source.next
   }
   const comparison = sources.old + sources.next
   if (comparison.length > chunkSize) await inspectAll(comparison, false)
@@ -443,5 +504,11 @@ export async function review(
       }
     }
   }
-  return { assessment: result, commits: Number(count), inspected: [...readers], inventory }
+  return {
+    assessment: result,
+    ...(reviewer?.pi ? { inspector: 'pi' as const } : {}),
+    commits: Number(count),
+    inspected: [...readers],
+    inventory,
+  }
 }

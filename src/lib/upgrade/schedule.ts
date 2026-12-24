@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { managedGuest } from '#lib/agents/managedGuest.ts'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { getDarwinIdleMs } from '#lib/sys/idle.ts'
 import fetchNow from '#shared/nbfs/fetchNow.ts'
@@ -12,7 +13,7 @@ import { Busy, participants, paused } from './gate.ts'
 import { remoteHead, RemoteHeadError, revision } from './git.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
 import { createPlan, readPlan, type UpgradePlan } from './plan.ts'
-import { IncompleteReview, MissingReviewKey, missingReviewKey } from './review.ts'
+import { IncompleteReview, MissingReviewKey, missingReviewKey, reviewKey } from './review.ts'
 import { checkpoint, nowMs, policy, type Installation, type UpdatePolicy } from './state.ts'
 import { exclusive, remoteCheckFailed, updateProblem, type Report } from './status.ts'
 
@@ -83,6 +84,7 @@ interface Pending {
   current?: boolean
   retryAt?: number
   reviewHold?: 'incomplete' | 'missing-key'
+  reviewKey?: string
   waitingForCI?: number
   scope: 'app' | 'notebook'
   gate?: CIGate
@@ -170,7 +172,11 @@ async function pendingAttempt(
   // carry their plan, retry timer or review hold into an app-only update.
   const scope = settings.migrate ? 'notebook' : 'app'
   const previous = await readJson<Pending>(file)
-  const saved = previous?.scope === scope ? previous : null
+  let saved = previous?.scope === scope ? previous : null
+  // A plan or hold from before Pi was enabled, or from a different model assignment,
+  // cannot stand in for an investigation with the current reviewers.
+  if (settings.migrate && !tools.model && (saved?.plan || saved?.reviewHold) && saved.reviewKey !== (await reviewKey()))
+    saved = null
   let pending = saved && saved.target === remote ? saved : null
   if (pending && pending.gate !== gate) {
     pending = {
@@ -243,6 +249,7 @@ async function pendingAttempt(
       scope,
       gate,
       plan: settings.migrate && sameRange(saved?.range, range) ? saved?.plan : undefined,
+      reviewKey: saved?.reviewKey,
     }
     if (range.buildHead === range.target && (!settings.migrate || !checked.needsReview)) {
       await writeJson(file, { ...pending, current: true })
@@ -276,7 +283,12 @@ async function pendingAttempt(
         })
         const ci = await green(install, target, tools, gate, signal)
         runUrl = ci.runUrl
-        await tell('planning', 'Inspecting changes since the last verified notebook build.', target, undefined, {
+        if (!tools.model) pending.reviewKey = await reviewKey()
+        const message =
+          !tools.model && managedGuest()
+            ? 'Pi is inspecting source changes for Sky’s notebook migration review.'
+            : 'Inspecting changes since the last verified notebook build.'
+        await tell('planning', message, target, undefined, {
           gate,
           runUrl: ci.runUrl,
         })
