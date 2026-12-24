@@ -662,7 +662,7 @@ test(
         const rowsAfter = await dialogRows()
         await page.click('.sky-attach-row:not([data-listed]) input[type="checkbox"]')
         await page.getByRole('button', { name: 'Add', exact: true }).click()
-        await page.waitForSelector(chip('chart.png'))
+        await page.waitForSelector('.sky-rail .sky-prop[data-key="attachments"] [data-file="chart.png"]')
         const pickNote = await page.textContent('.sky-rail-note span')
         await waitForAutosave(page)
         const afterPick = await readMarkdownFromDisk(file)
