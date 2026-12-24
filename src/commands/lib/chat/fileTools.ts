@@ -32,7 +32,7 @@ import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { imageReadError, type ImageReader, type ImageReading } from './imageReader.ts'
-import { PdfReader, type PdfReading, type PdfRequest } from './pdfReader.ts'
+import { PdfReader, type PdfReading, type PdfRequest, readOriginalPdfPage } from './pdfReader.ts'
 import { type FileLookupFailure, pathInside, resolveReadFile } from './resolveReadFile.ts'
 
 export { resolveFilePath } from './resolveReadFile.ts'
@@ -76,6 +76,7 @@ export interface FileToolsOptions {
 }
 
 export type ReadChatFileInput = PdfRequest & {
+  originals?: boolean
   path?: string
   document?: string
   slackFile?: string
@@ -195,18 +196,22 @@ function describe(output: ReadFileSuccess): string {
         ? `Type: text, cut to the first ${size} of ${output.totalChars.toLocaleString('en-US')}`
         : `Type: text, ${size}`,
     )
+  } else if (output.pdf?.originalPage) {
+    lines.push(`PDF page ${output.pdf.originalPage} of ${output.pdf.totalPages}. Only this page is shown below.`)
   } else {
     lines.push(`Type: ${output.kind === 'pdf' ? 'PDF' : 'image'}, ${formatBytes(output.bytes)} — attached below`)
   }
   return lines.join('\n')
 }
 
-/** Native content for the isolated browser and for images. Chat PDF readings bypass this path. */
+/** Native files for the isolated browser, images and explicitly rendered PDF pages. */
 export function toModelContent(output: ReadFileSuccess, document: LoadedDocument): ToolResultOutput {
   const header = describe(output)
   if (document.kind === 'text') {
     return { type: 'content', value: [{ type: 'text', text: `${header}\n\n${document.text}` }] }
   }
+  const page = output.pdf?.originalPage
+  const filename = output.attachment ?? path.basename(output.path)
   return {
     type: 'content',
     value: [
@@ -214,9 +219,15 @@ export function toModelContent(output: ReadFileSuccess, document: LoadedDocument
       {
         type: 'file',
         mediaType: document.mediaType,
-        filename: output.attachment ?? path.basename(output.path),
+        filename: page ? `${path.parse(filename).name}-page-${page}.jpg` : filename,
         data: { type: 'data', data: Buffer.from(document.data).toString('base64') },
-        providerOptions: { sky: { sourcePath: output.path, attachmentPath: output.attachmentPath ?? output.path } },
+        providerOptions: {
+          sky: {
+            sourcePath: output.path,
+            attachmentPath: output.attachmentPath ?? output.path,
+            ...(page && { pdfPage: page }),
+          },
+        },
       },
     ],
   }
@@ -444,6 +455,8 @@ async function documentFor(toolCallId: string, output: ReadFileSuccess): Promise
 export function createFileTools(options: FileToolsOptions, reader?: ImageReader): Record<string, unknown> {
   const notebookReads = options.notebook && !options.allowedRoot
   const pdf = options.allowedRoot ? undefined : (options.pdfReader ?? new PdfReader())
+  // Keep page bytes out of tool records. Repetition annotations copy the outer result.
+  const originals = new WeakMap<PdfReading, Uint8Array>()
   return {
     [READ_FILE_TOOL]: tool({
       description: [
@@ -486,6 +499,17 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
                   minimum: 1,
                   description: 'Read just this PDF page, counting from 1.',
                 },
+                originals: {
+                  type: 'boolean' as const,
+                  description:
+                    'Show one rendered PDF page directly in chat. Requires page. Omit question, search, model and cursor.',
+                },
+                model: {
+                  type: 'string' as const,
+                  maxLength: 200,
+                  description:
+                    'Only when requested, override the PDF reader for this question or scan with a Sky role (e.g. frontier) or saved preset name.',
+                },
                 search: {
                   type: 'string' as const,
                   maxLength: 200,
@@ -527,9 +551,27 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
         ...(options.allowedRoot ? { required: ['path'] } : {}),
       }),
       execute: async (input: ReadChatFileInput, execution): Promise<ReadFileOutput> => {
-        const { output, document } = await readFile(input, options, { reader, signal: execution.abortSignal })
+        if (input.originals != null && typeof input.originals !== 'boolean')
+          return { success: false, error: 'Use true or false for originals.' }
+        const pdfOnly = input.originals || input.model != null
+        if (pdfOnly && !pdf) return { success: false, error: 'PDF overrides are unavailable in this browser task.' }
+        const { output, document } = await readFile(input, options, {
+          reader: pdfOnly ? undefined : reader,
+          signal: execution.abortSignal,
+        })
+        if (pdfOnly && output.success && document?.kind !== 'pdf')
+          return {
+            success: false,
+            error: `"${output.path}" is not a PDF. Omit model and originals. Use read_image for image originals.`,
+          }
         if (pdf && document?.kind === 'pdf' && output.success) {
           try {
+            if (input.originals) {
+              const { page, totalPages, image } = await readOriginalPdfPage(document.data, input, execution.abortSignal)
+              output.pdf = { totalPages, from: page, through: page, originalPage: page, warnings: [] }
+              originals.set(output.pdf, image)
+              return output
+            }
             output.pdf = await pdf.read(document.data, input, execution.abortSignal)
             return output
           } catch (error) {
@@ -546,6 +588,15 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
         return output
       },
       toModelOutput: async ({ toolCallId, output }) => {
+        if (output.success && output.pdf?.originalPage) {
+          const data = originals.get(output.pdf)
+          if (!data)
+            return {
+              type: 'error-text',
+              value: `Reopen PDF page ${output.pdf.originalPage} of "${output.attachmentPath ?? output.path}" with originals=true.`,
+            }
+          return toModelContent(output, { kind: 'image', data, mediaType: 'image/jpeg' })
+        }
         if (!output.success || output.reading || (pdf && output.kind === 'pdf')) return { type: 'json', value: output }
         const document = await documentFor(toolCallId, output)
         if (!document) {

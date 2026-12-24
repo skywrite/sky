@@ -10,6 +10,69 @@ const file = (name: string, bytes = 3000): LanguageModelV4FilePart => ({
   providerOptions: { sky: { sourcePath: `/mock/Downloaded/${name}`, attachmentPath: `/mock/Archive/${name}` } },
 })
 
+test('rendered PDF pages share a two-page budget and retain the correct reread input after pressure', () => {
+  const page = (n: number): LanguageModelV4FilePart => ({
+    ...file(`Atlas-page-${n}.jpg`),
+    mediaType: 'image/jpeg',
+    providerOptions: { sky: { attachmentPath: '/mock/Archive/Atlas.pdf', pdfPage: n } },
+  })
+  const prompt: LanguageModelV4Prompt = [{ role: 'user', content: [page(1), page(2), page(3)] }]
+  const working = new AttachmentContext()
+  const batch = working.prepare(prompt)
+  const next: LanguageModelV4Prompt = [
+    ...prompt,
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolName: 'read_file', toolCallId: 'next', input: { page: 4, originals: true } }],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolName: 'read_file',
+          toolCallId: 'next',
+          output: { type: 'content', value: [page(4)] },
+        },
+      ],
+    },
+  ]
+  const comparison = working.prepare(next)
+  working.releaseEarlierImages(comparison.prompt)
+  const smaller = working.prepare(next)
+  working.reduce(smaller.prompt, 'all')
+  const deferred = working.prepare(next)
+  const text = JSON.stringify(deferred.prompt)
+  assert({
+    given: 'three page images at once, a follow-up comparison and a provider that rejects even a single image',
+    should: 'keep at most two, release earlier pages first and point back to the PDF with page numbers',
+    actual: [
+      working.remaining(batch.prompt),
+      batch.deferredFilenames,
+      working.remaining(comparison.prompt),
+      comparison.deferredFilenames,
+      working.remaining(smaller.prompt),
+      working.remaining(deferred.prompt),
+      text.includes('PDF page 4 image deferred'),
+      text.includes('read_file'),
+      text.includes('/mock/Archive/Atlas.pdf'),
+      text.includes('read_image'),
+    ],
+    expected: [
+      ['Atlas-page-1.jpg', 'Atlas-page-2.jpg'],
+      ['Atlas-page-3.jpg'],
+      ['Atlas-page-2.jpg', 'Atlas-page-4.jpg'],
+      ['Atlas-page-3.jpg'],
+      ['Atlas-page-4.jpg'],
+      [],
+      true,
+      true,
+      true,
+      false,
+    ],
+  })
+})
+
 test('current screenshots stay together until a new turn or request pressure, with no duplicate replays', () => {
   const image = (name: string, size: number) => ({ ...file(name, size), mediaType: 'image/png' })
   const original = image('Atlas.png', 3000)

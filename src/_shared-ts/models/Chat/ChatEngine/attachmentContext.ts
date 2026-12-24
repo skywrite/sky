@@ -20,6 +20,13 @@ interface Attachment extends Position {
 // Small uploads and explicitly requested originals can stay side by side
 // while the model uses tools. Always reserve room for fresh files first.
 const IMAGE_REPLAY_BYTES = 4 * 1024 * 1024
+// Allow a side-by-side comparison, even if the model asked for more pages in parallel.
+const PDF_PAGE_LIMIT = 2
+
+function pdfPage(file: LanguageModelV4FilePart) {
+  const page = file.providerOptions?.sky?.pdfPage
+  return typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : undefined
+}
 
 /** Visit only input files; generated files, reasoning and tool receipts stay intact. */
 function mapFiles(
@@ -124,10 +131,10 @@ function attachments(prompt: LanguageModelV4Prompt): Attachment[] {
 function contentKey({ file, source }: Attachment): string {
   if (file.data.type !== 'data') return source
   const bytes = typeof file.data.data === 'string' ? Buffer.from(file.data.data, 'base64') : file.data.data
-  return `${file.mediaType}:${createHash('sha256').update(bytes).digest('hex')}`
+  return `${file.mediaType}:${pdfPage(file) ?? ''}:${createHash('sha256').update(bytes).digest('hex')}`
 }
 
-function recentImages(files: Attachment[], pending: Set<string>) {
+function recentImages(files: Attachment[], pending: Set<string>, pages: number) {
   let room = IMAGE_REPLAY_BYTES
   const seen = new Set<string>()
   const keep = new Set<string>()
@@ -139,6 +146,10 @@ function recentImages(files: Attachment[], pending: Set<string>) {
     }
     const hash = contentKey(item)
     if (seen.has(hash)) continue
+    if (item.earlier && pdfPage(item.file)) {
+      if (!pages) continue
+      pages--
+    }
     seen.add(hash)
     room -= item.bytes
     if (item.earlier) keep.add(item.key)
@@ -162,7 +173,14 @@ export class AttachmentContext {
   prepare(prompt: LanguageModelV4Prompt) {
     const pending = new Set(this.state.deferredAttachments)
     const files = attachments(prompt)
-    for (const file of files) if (file.rejected) pending.add(file.key)
+    let pageSlots = PDF_PAGE_LIMIT
+    for (const { file, key, earlier, rejected } of files) {
+      if (rejected) pending.add(key)
+      else if (!earlier && !pending.has(key) && pdfPage(file)) {
+        if (pageSlots) pageSlots--
+        else pending.add(key)
+      }
+    }
     // Only a later read can satisfy a pending inspection. An older copy of the same file
     // must not undo the deferral and put the rejected bytes right back in the request.
     for (const [index, file] of files.entries()) {
@@ -178,12 +196,25 @@ export class AttachmentContext {
       if (reread) pending.delete(file.key)
     }
     if (pending.size || this.state.deferredAttachments) this.state.deferredAttachments = [...pending]
-    const keep = this.replayImages ? recentImages(files, pending) : new Set<string>()
+    const keep = this.replayImages ? recentImages(files, pending, pageSlots) : new Set<string>()
     let referenced = 0
     const deferredFilenames: string[] = []
     const prepared = mapFiles(prompt, (file, key, header, { earlier }) => {
       const source = sourcePath(file, header)
       if (!source || !inlineBytes(file) || keep.has(key) || (!earlier && !pending.has(key))) return file
+      const page = pdfPage(file)
+      if (page) {
+        const input = JSON.stringify({ path: source, page })
+        const deferred = pending.has(key)
+        if (deferred) deferredFilenames.push(basename(file.filename ?? source))
+        else referenced++
+        return {
+          type: 'text',
+          text: deferred
+            ? `[PDF page ${page} image deferred to fit the request. This is not evidence of inspection. Use read_file ${input} with a focused question. If needed, retry originals=true separately.]`
+            : `[Earlier PDF page ${page} image omitted. Keep recorded findings. To recheck, use read_file ${input} with a question or originals=true.]`,
+        }
+      }
       if (pending.has(key)) {
         deferredFilenames.push(basename(file.filename ?? source))
         if (file.mediaType === 'application/pdf')

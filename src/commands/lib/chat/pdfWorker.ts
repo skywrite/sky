@@ -11,6 +11,17 @@ export interface PdfWindowRequest {
   maxChars: number
 }
 
+export interface OriginalPageRequest {
+  data: Uint8Array
+  page: number
+}
+
+export interface OriginalPage {
+  page: number
+  totalPages: number
+  image: Uint8Array
+}
+
 interface Page {
   page: number
   text: string
@@ -53,16 +64,31 @@ async function pageText(page: PdfPage) {
   return lines.join('').trim()
 }
 
-async function render(pdf: Pdf, page: PdfPage) {
+async function render(pdf: Pdf, page: PdfPage, edge = 1800, quality = 0.9) {
   const { width, height } = page.getViewport({ scale: 1 })
   return renderPageAsImage(pdf, page.pageNumber, {
     canvasImport: () => import('@napi-rs/canvas'),
-    scale: 1800 / Math.max(width, height),
+    scale: edge / Math.max(width, height),
     // The budget includes source-resolution masks and intermediate canvases, even at a small output scale.
     maxCanvasPixels: 32_000_000,
     format: 'jpeg',
-    quality: 0.9,
+    quality,
   })
+}
+
+// One explicitly selected page, bounded by both pixels and 1 MiB of base64 in chat.
+// Render directly from the page so a broken text layer cannot prevent visual inspection.
+async function originalPage(pdf: Pdf, page: number) {
+  const source = await pdf.getPage(page)
+  for (const [edge, quality] of [
+    [1800, 0.9],
+    [1400, 0.78],
+    [1050, 0.72],
+  ] as const) {
+    const image = await render(pdf, source, edge, quality)
+    if (image.byteLength <= 768 * 1024) return { page, totalPages: pdf.numPages, image }
+  }
+  throw new Error('Page image exceeds the chat limit')
 }
 
 /** A search returns one passage per matching page. Exact pages can then be opened by number. */
@@ -75,12 +101,13 @@ function passage(text: string, search: string) {
   return (start ? '…' : '') + flat.slice(start, end) + (end < flat.length ? '…' : '')
 }
 
-async function read(request: PdfWindowRequest): Promise<PdfWindow> {
+async function read(request: PdfWindowRequest | OriginalPageRequest): Promise<PdfWindow | OriginalPage> {
   const pdf = await getDocumentProxy(request.data, { verbosity: 0, maxImageSize: 32_000_000 })
   try {
     const totalPages = pdf.numPages
-    if (!totalPages || request.start > totalPages)
+    if (!totalPages || ('page' in request ? request.page : request.start) > totalPages)
       throw new Error(`This PDF has ${totalPages} pages. Choose a page from 1 to ${totalPages}.`)
+    if ('page' in request) return await originalPage(pdf, request.page)
     const { start, single, search, focused } = request
     const result: PdfWindow = { totalPages, through: start - 1, pages: [], gaps: [] }
     let room = request.maxChars
@@ -169,6 +196,8 @@ try {
       ? 'This PDF is password protected. Provide an unlocked copy.'
       : message.startsWith('This PDF has ')
         ? message
-        : 'Could not parse this PDF. Try exporting a fresh PDF or supply the relevant pages as images.',
+        : 'page' in workerData
+          ? `Could not render PDF page ${workerData.page} within the chat limits. Retry without originals for text or provide a smaller image.`
+          : 'Could not parse this PDF. Try exporting a fresh PDF or supply the relevant pages as images.',
   })
 }

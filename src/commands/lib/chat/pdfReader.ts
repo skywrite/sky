@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto'
 import { generateText, Output, type UserContent } from 'ai'
 import { z } from 'zod'
-import { aiModelForTask, type ResolvedModel } from '#shared/ai/models.ts'
+import {
+  aiModel,
+  aiModelForTask,
+  getAllProfiles,
+  type ResolvedModel,
+  resolveProfile,
+  type Role,
+  ROLES,
+} from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { runWorker } from '#shared/sys/worker.ts'
-import type { PdfWindow, PdfWindowRequest } from './pdfWorker.ts'
+import type { OriginalPage, OriginalPageRequest, PdfWindow, PdfWindowRequest } from './pdfWorker.ts'
 
 // Chat gets short excerpts. A focused question can use a larger, separate context.
 const TEXT_CHARS = 8_000
@@ -16,6 +24,41 @@ export interface PdfRequest {
   page?: number
   search?: string
   cursor?: string
+  model?: string
+}
+
+function pdfModel(name?: string): ResolvedModel {
+  if (!name) return aiModelForTask('pdf-reading')
+  if (Object.hasOwn(ROLES, name)) return aiModel(name as Role)
+  const profiles = getAllProfiles()
+  if (!Object.hasOwn(profiles, name))
+    throw new Error(
+      `Unknown PDF reader "${name}". Use a role such as frontier, a saved preset name, or omit model for the PDF reading default.`,
+    )
+  return resolveProfile(profiles[name]!)
+}
+
+async function runPdfWorker<T extends PdfWindow | OriginalPage>(
+  data: PdfWindowRequest | OriginalPageRequest,
+  signal?: AbortSignal,
+) {
+  const result = await runWorker<T | { error: string }>(new URL('./pdfWorker.ts', import.meta.url), {
+    data,
+    timeoutMs: 30_000,
+    signal,
+  })
+  if ('error' in result) throw new Error(result.error)
+  return result
+}
+
+/** Bypass the reader entirely, including its model resolution and interpretation cache. */
+export function readOriginalPdfPage(data: Uint8Array, request: PdfRequest, signal?: AbortSignal) {
+  const { page } = request
+  if (!page || !Number.isSafeInteger(page) || page < 1)
+    throw new Error('For originals=true choose one PDF page by number, starting at 1.')
+  if (request.question || request.search || request.cursor || request.model)
+    throw new Error('For originals=true supply only the file and page. Omit question, search, cursor and model.')
+  return runPdfWorker<OriginalPage>({ data, page }, signal)
 }
 
 const schema = z.object({
@@ -28,9 +71,11 @@ export type PdfReading = {
   totalPages: number
   from: number
   through: number
+  originalPage?: number
   nextCursor?: string
   excerpts?: { page: number; text: string }[]
   visualPages?: number[]
+  model?: string
   reading?: Findings
   warnings: string[]
 }
@@ -98,7 +143,7 @@ async function interpret(model: ResolvedModel, pages: PdfWindow['pages'], questi
 export class PdfReader {
   private readonly cache = new Map<string, Promise<Findings>>()
 
-  constructor(private readonly resolveModel: () => ResolvedModel = () => aiModelForTask('pdf-reading')) {}
+  constructor(private readonly resolveModel: (name?: string) => ResolvedModel = pdfModel) {}
 
   async read(data: Uint8Array, request: PdfRequest, signal?: AbortSignal): Promise<PdfReading> {
     signal?.throwIfAborted()
@@ -113,13 +158,21 @@ export class PdfReader {
       throw new Error('Use text for a PDF question or search.')
     const question = request.question?.trim() || undefined
     const search = request.search?.trim() || undefined
+    if (
+      request.model != null &&
+      (typeof request.model !== 'string' || !request.model.trim() || request.model.length > 200)
+    )
+      throw new Error('Choose a model role or saved preset name, or omit model for the PDF reading default.')
+    const override = request.model?.trim()
+    if (search && override)
+      throw new Error('PDF search runs locally. Omit model or ask a question instead of searching.')
     if (search && question) throw new Error('Search for a phrase first, then ask a question about a matching page.')
     if ((question?.length ?? 0) > 2000 || (search?.length ?? 0) > 200)
       throw new Error('Limit the question to 2,000 characters or the search phrase to 200.')
     // A continuation is valid only for the same bytes and request, even if the source path changed.
     const digest = createHash('sha256')
       .update(data)
-      .update(JSON.stringify([page, search, question]))
+      .update(JSON.stringify(override ? [page, search, question, override] : [page, search, question]))
       .digest('hex')
     const cursorFor = (page: number, offset: number) => {
       const position = `${page}:${offset}`
@@ -141,12 +194,9 @@ export class PdfReader {
       focused: !!question,
       maxChars: question ? FOCUSED_CHARS : TEXT_CHARS,
     }
-    const window = await runWorker<PdfWindow | { error: string }>(new URL('./pdfWorker.ts', import.meta.url), {
-      data: input,
-      timeoutMs: 30_000,
-      signal,
-    })
-    if ('error' in window) throw new Error(window.error)
+    // Never silently swap an invalid override for the user's default or a cached answer.
+    const chosen = override ? this.resolveModel(override) : undefined
+    const window = await runPdfWorker<PdfWindow>(input, signal)
     const { totalPages, through, pages, gaps, more } = window
     const result: PdfReading = { totalPages, from: start, through, warnings: [] }
     if (more) {
@@ -173,8 +223,9 @@ export class PdfReader {
     const selected = question ? pages.filter((p) => p.text || p.image) : pictures
     try {
       signal?.throwIfAborted()
-      const model = this.resolveModel()
+      const model = chosen ?? this.resolveModel()
       const { model: language, ...options } = model
+      result.model = typeof language === 'string' ? language : language.modelId
       const identity = typeof language === 'string' ? language : [language.provider, language.modelId]
       const cacheKey = JSON.stringify([digest, start, offset, identity, options])
       let pending = this.cache.get(cacheKey)
@@ -188,7 +239,7 @@ export class PdfReader {
       if (pictures.length) result.visualPages = pictures.map((p) => p.page)
     } catch {
       signal?.throwIfAborted()
-      const note = `PDF interpretation failed for pages ${start}–${through}. Try a single page or choose an image-capable model in Settings → AI → Models → By Task → PDF reading.`
+      const note = `PDF interpretation failed for pages ${start}–${through}. Try originals=true with one page, or choose an image-capable model in Settings → AI → Models → By Task → PDF reading.`
       if (!excerpts.length) throw new Error(note)
       result.warnings.push(note, 'Only extracted text is available. Read without question for the original wording.')
       // A focused batch can be much larger than the chat excerpt. Resume at the first omitted character.

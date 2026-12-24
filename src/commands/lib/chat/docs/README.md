@@ -54,7 +54,7 @@ For XLSX attachments, `inspect_workbook` uses the same file lookup and the
 
 ### Reading PDFs
 
-The chat's `read_file` returns page-numbered JSON so older results can be compacted like other tool evidence.
+The chat's `read_file` normally returns page-numbered JSON so older results can be compacted like other tool evidence.
 Browser uploads and reference files put a saved path in the conversation. Only a read opens the PDF.
 The isolated browser worker keeps its own restricted file access and native inputs.
 
@@ -63,7 +63,14 @@ The PDF reading task defaults to Balanced. It receives only the question and a b
 file paths or chat history. A quote must match the extracted text of the cited page.
 Search covers the text layer only. Pair `page` with `question` to inspect layout and visual details.
 The next cursor belongs to the file contents and read options, so an edited copy cannot silently resume halfway through.
+An optional `model` selects a role or named preset for that call. It leaves the PDF reading assignment unchanged.
 Only successful interpretations are reused in the session, keyed by the request and resolved model.
+
+For direct inspection, `originals=true` requires one explicit `page` and bypasses the reader model.
+The worker renders that page as a JPEG capped at 1,800 pixels on the long edge and 1 MiB of encoded data.
+The [chat request budget](../../../../_shared-ts/models/Chat/docs/README.md#fitting-a-conversation-to-its-model)
+keeps at most two such images in a request, including replays.
+Each image carries the saved PDF path and page number so a deferred read reopens the PDF through `read_file`.
 
 ### Reading images
 

@@ -110,12 +110,12 @@ test('PDF page questions are isolated from the conversation and checked against 
     const calls: string[] = []
     const models: string[] = []
     const visuals: number[] = []
-    const reader = new PdfReader(() => ({
+    const reader = new PdfReader((name) => ({
       model: new MockLanguageModelV4({
-        modelId: current,
+        modelId: name ?? current,
         doGenerate: async ({ prompt, tools }) => {
           calls.push(JSON.stringify([prompt, tools]))
-          models.push(current)
+          models.push(name ?? current)
           const user = prompt.find((p) => p.role === 'user')
           for (const part of user?.content ?? []) {
             if (part.type !== 'file' || part.data.type !== 'data') continue
@@ -160,7 +160,7 @@ test('PDF page questions are isolated from the conversation and checked against 
       messages: [{ role: 'user' as const, content: 'Private conversation' }],
       context: {},
     }
-    const run = async () => (await tool.execute!(input, execution)) as ReadFileOutput
+    const run = async (model?: string) => (await tool.execute!({ ...input, model }, execution)) as ReadFileOutput
     const output = await run()
     if (!output.success || !output.pdf) throw new Error('Expected a reading')
     const result = await tool.toModelOutput!({ ...execution, input, output })
@@ -168,17 +168,21 @@ test('PDF page questions are isolated from the conversation and checked against 
       role: 'tool',
       content: [{ type: 'tool-result', toolName: 'read_file', toolCallId: 'read', output: result }],
     })
-    await run()
+    const override = await run('frontier')
+    await run('frontier')
+    const preset = await run('atlas-reader')
+    const back = await run()
     current = 'reader-b'
     await run()
     const response = JSON.stringify(result)
     assert({
-      given: 'one page with a question, a repeat and a reader reassignment',
+      given: 'one page with a question, one-off overrides, cached repeats and a reader reassignment',
       should:
         'send only this page to the assigned reader, preserve citations and the original, and keep binary data out of chat',
       actual: [
         Object.keys(tools),
         models,
+        [override, preset, back].map((result) => result.success && result.pdf?.model),
         visuals,
         calls.every(
           (call) =>
@@ -198,8 +202,9 @@ test('PDF page questions are isolated from the conversation and checked against 
       ],
       expected: [
         ['read_file'],
-        ['reader-a', 'reader-b'],
-        [1800, 1800],
+        ['reader-a', 'frontier', 'atlas-reader', 'reader-b'],
+        ['frontier', 'atlas-reader', 'reader-a'],
+        [1800, 1800, 1800, 1800],
         true,
         'json',
         true,
@@ -215,6 +220,122 @@ test('PDF page questions are isolated from the conversation and checked against 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('PDF originals send only one selected page to chat and never invoke the reader', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-pdf-original-'))
+  try {
+    const bytes = samplePdf(['First page', null, 'Unrelated appendix'])
+    const file = path.join(root, 'Atlas.pdf')
+    await writeFile(file, bytes)
+    let calls = 0
+    const options = {
+      today: new PlainDate('2026-01-27'),
+      cwd: root,
+      attachmentsRoot: path.join(root, 'files'),
+      pdfReader: new PdfReader(() => {
+        calls++
+        return noModel()
+      }),
+      onAttachments: () => {},
+    }
+    const tool = createFileTools(options).read_file as Tool
+    const execution = { toolCallId: 'visual', messages: [], context: {} }
+    const input = { path: file, page: 2, originals: true }
+    const output = (await tool.execute!(input, execution)) as ReadFileOutput
+    if (!output.success) throw new Error(output.error)
+    const result = await tool.toModelOutput!({ ...execution, input, output: { ...output, repeated: 'Repeat' } })
+    const image = result.type === 'content' && result.value[1]
+    if (!image || image.type !== 'file' || image.data.type !== 'data' || typeof image.data.data !== 'string')
+      throw new Error('Missing rendered page')
+    const decoded = sharp(Buffer.from(image.data.data, 'base64'))
+    const info = await decoded.metadata()
+    const stats = await decoded.stats()
+    const lost = await tool.toModelOutput!({ ...execution, input, output: structuredClone(output) })
+    const invalid = await Promise.all(
+      [
+        { page: undefined },
+        { page: 0 },
+        { page: 4 },
+        { page: 1.5 },
+        { question: 'Total?' },
+        { model: 'frontier' },
+        { search: 'total' },
+        { cursor: 'next' },
+      ].map(async (change) => (await tool.execute!({ ...input, ...change }, execution)) as ReadFileOutput),
+    )
+    const restricted = createFileTools({ ...options, allowedRoot: root }).read_file as Tool
+    const browser = (await restricted.execute!(input, execution)) as ReadFileOutput
+    assert({
+      given:
+        'a raster page between two text pages, a repeated result, missing pixels, invalid requests and a private browser',
+      should: 'send a bounded JPEG only to chat, keep its archived source and reject ambiguous or restricted overrides',
+      actual: [
+        calls,
+        output.pdf,
+        JSON.stringify(output).length < 2000,
+        result.type === 'content' && result.value.length,
+        JSON.stringify(result).includes('PDF page 2 of 3'),
+        JSON.stringify(result).includes(Buffer.from(bytes).toString('base64')),
+        image.mediaType,
+        info.format,
+        info.height,
+        stats.channels[0]!.mean < 100,
+        image.data.data.length <= 1024 * 1024,
+        image.providerOptions?.sky?.pdfPage,
+        image.providerOptions?.sky?.attachmentPath === output.attachmentPath,
+        toolModelMessageSchema.safeParse({
+          role: 'tool',
+          content: [{ type: 'tool-result', toolName: 'read_file', toolCallId: 'visual', output: result }],
+        }).success,
+        lost.type,
+        invalid.every((v) => !v.success && v.error.includes('PDF')),
+        browser.success,
+      ],
+      expected: [
+        0,
+        { totalPages: 3, from: 2, through: 2, originalPage: 2, warnings: [] },
+        true,
+        2,
+        true,
+        false,
+        'image/jpeg',
+        'jpeg',
+        1800,
+        true,
+        true,
+        2,
+        true,
+        true,
+        'error-text',
+        true,
+        false,
+      ],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('PDF model choices reject unknown presets and mismatched continuations', async () => {
+  const data = samplePdf(Array.from({ length: 34 }, (_, i) => 'Section ' + i))
+  const reader = new PdfReader(noModel)
+  const question = 'Which sections are included?'
+  const start = await reader.read(data, { question })
+  const changed = await reader.read(data, { question, model: 'frontier', cursor: start.nextCursor }).catch(failure)
+  const bad = await new PdfReader().read(data, { question, model: 'constructor' }).catch(failure)
+  const search = await reader.read(data, { search: 'Section', model: 'frontier' }).catch(failure)
+  assert({
+    given: 'a model change halfway through a question, an inherited property as a preset and a local search',
+    should: 'reject each before submitting any model request',
+    actual: [
+      !!start.nextCursor,
+      String(changed).includes('changed'),
+      String(bad).includes('Unknown PDF reader'),
+      String(search).includes('locally'),
+    ],
+    expected: [true, true, true, true],
+  })
 })
 
 test('scan readings stay bounded and failures preserve other pages without leaking bytes', async () => {
