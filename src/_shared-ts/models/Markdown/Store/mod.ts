@@ -434,6 +434,29 @@ export default class MarkdownStore {
       }
     }
 
+    if (/^(?:people|people-old)\//i.test(raw)) {
+      const normalized = raw.replace(/^\/+/, '')
+      for (const dir of this.dirs.peopleDirs) {
+        const dirName = path.basename(dir).toLowerCase()
+        if (!normalized.toLowerCase().startsWith(`${dirName}/`)) continue
+        const subpath = normalized.slice(dirName.length + 1)
+        for (const candidate of [path.join(dir, `${subpath}.md`), path.join(dir, subpath)]) {
+          const doc = this.people.findByPath(candidate)
+          if (doc) return { type: 'person', value: doc, path: candidate, raw }
+        }
+      }
+    }
+
+    if (/^orgs\//i.test(raw)) {
+      const subpath = raw.slice('orgs/'.length)
+      for (const dir of this.dirs.orgDirs) {
+        for (const candidate of [path.join(dir, `${subpath}.md`), path.join(dir, subpath)]) {
+          const doc = this.orgs.findByPath(candidate)
+          if (doc) return { type: 'org', value: doc, path: candidate, raw }
+        }
+      }
+    }
+
     const person = this.people.find(raw)
     if (person) {
       return { type: 'person', value: person.value, path: person.path, raw }

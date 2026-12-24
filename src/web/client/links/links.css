@@ -314,6 +314,14 @@
 .sky-linked-label a:hover {
   text-decoration: underline;
 }
+.sky-linked-date {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sky-dim);
+  white-space: nowrap;
+  padding-top: 2px;
+}
 .sky-import-links {
   margin: 12px 0;
 }

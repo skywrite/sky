@@ -344,3 +344,34 @@ test('a failed link save survives restart and retries without importing twice', 
     })
   })
 })
+
+test('link resolution resolves nested people and org file paths to their canonical profiles', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'notebook-link-nested-'))
+  const people = path.join(base, 'people')
+  const orgs = path.join(base, 'orgs')
+  try {
+    await mkdir(path.join(people, '2026', 'ja'), { recursive: true })
+    await mkdir(orgs, { recursive: true })
+    await writeFile(path.join(people, '2026', 'ja', 'Jane-Doe.md'), '---\nname: Jane Doe\n---\n')
+    await writeFile(path.join(orgs, 'Northwind-Labs.md'), '---\nname: Northwind Labs\n---\n')
+    const store = await MarkdownStore.build({ peopleDirs: [people], orgDirs: [orgs], timeDirs: [] })
+    const app = createTestHttpApp([people, orgs], { markdownStore: store })
+    const res = await app.request('/docs/_api/links/resolve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values: ['people/2026/ja/Jane-Doe', 'orgs/Northwind-Labs'] }),
+    })
+    const { items } = (await res.json()) as { items: Array<{ value: string; title: string; kind: string }> }
+    assert({
+      given: 'raw nested people/ and orgs/ paths stored in rel',
+      should: 'resolve both to their canonical person and org titles and kinds',
+      actual: items.map((item) => [item.value, item.title, item.kind]),
+      expected: [
+        ['people/2026/ja/Jane-Doe', 'Jane Doe', 'person'],
+        ['orgs/Northwind-Labs', 'Northwind Labs', 'org'],
+      ],
+    })
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})

@@ -39,6 +39,8 @@ export function createLinks(
   const lookup = (items: LinkItem[], value: string, source?: string) => {
     const exact = items.find((item) => item.value === value)
     if (exact) return exact
+    const byPath = items.find((item) => item.path === value || item.path === `${value}.md`)
+    if (byPath) return byPath
     const ref = store?.resolve(value, source ? { sourceFilePath: source } : undefined)
     return ref && 'path' in ref ? items.find((item) => path.resolve(base, item.path) === ref.path) : undefined
   }

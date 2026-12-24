@@ -12,6 +12,8 @@ import {
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { meetingHref } from '../meetings/route.ts'
+import { messageHref } from '../messages/messageRoute.ts'
 import { LinkTypeFilters, linkTypesHaveDates, linkTypesLabel } from './linkFilters.tsx'
 import { LinkIcon } from './linkIcon.tsx'
 import { currentLinkSearch, type LinkSearchOutcome, linkSearchQuery, webLinkOf } from './links.ts'
@@ -29,7 +31,16 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
 }
 
 function href(file: string): string {
-  return `/explorer/${file.split('/').map(encodeURIComponent).join('/')}`
+  return meetingHref(file) ?? messageHref(file) ?? `/explorer/${file.split('/').map(encodeURIComponent).join('/')}`
+}
+
+const DATED_LINK_KINDS = new Set<LinkKind>(['message', 'meeting', 'chat', 'video', 'note', 'journal'])
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function shortLinkDate(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd)
+  if (!m) return ymd
+  return `${SHORT_MONTHS[Number(m[2]) - 1] ?? m[2]} ${Number(m[3])}`
 }
 
 function titleText(title: string): string {
@@ -521,9 +532,17 @@ export function LinksInput({
               {item ? (
                 <>
                   <LinkIcon kind={item.kind} />
-                  <a href={href(item.path)} target="_blank" rel="noreferrer">
+                  <a
+                    href={href(item.path)}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={item.date ? `${titleText(item.title)} (${item.date})` : undefined}
+                  >
                     {titleText(item.title)}
                   </a>
+                  {item.date && DATED_LINK_KINDS.has(item.kind) && (
+                    <span className="sky-linked-date">{shortLinkDate(item.date)}</span>
+                  )}
                 </>
               ) : web ? (
                 <>
