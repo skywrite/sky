@@ -4,7 +4,7 @@ import { advance, fixture } from '#lib/upgrade/fixtures.ts'
 import { defaultPolicy, policy, recordCheckpoint } from '#lib/upgrade/state.ts'
 import { notice, report } from '#lib/upgrade/status.ts'
 import { assert, test } from '#test'
-import { createUpdateRoutes, type UpdateSettings } from './updates.ts'
+import { createUpdateRoutes, type UpdateLog, type UpdateSettings } from './updates.ts'
 
 test('About status follows the checkout independent of notebook verification and older notices', async () => {
   await fixture(async ({ install, base }) => {
@@ -16,11 +16,22 @@ test('About status follows the checkout independent of notebook verification and
     const next = await advance(install.code, { 'version.txt': '2' }, 'New version', base)
     await report(install, 'verifying', 'Verifying the new version.', next)
     const after = await read()
+    const logRes = await app.request('/log')
+    const log: UpdateLog = await logRes.json()
     assert({
       given: 'a local change of HEAD during verification with an undismissed notice',
-      should: 'return the installed revision, previous checkpoint, current event and original notice',
-      actual: [before.buildHead, after.buildHead, after.checkpoint, after.event?.phase, after.notice?.id],
-      expected: [base, next, base, 'verifying', before.notice?.id],
+      should: 'return the installed revision, previous checkpoint, current event, original notice and log status',
+      actual: [
+        before.buildHead,
+        after.buildHead,
+        after.checkpoint,
+        after.event?.phase,
+        after.notice?.id,
+        logRes.headers.get('Cache-Control'),
+        log.status?.buildHead,
+        log.status?.policy,
+      ],
+      expected: [base, next, base, 'verifying', before.notice?.id, 'no-store', next, defaultPolicy],
     })
   })
 })

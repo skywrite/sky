@@ -2,7 +2,7 @@
  * Every update this installation finished, each with what it brought. An agent shows the list in Settings → Updates.
  *
  * The updater only writes its history, so nothing here can fail or delay an update. This reads that history afterwards
- * and keeps its own longer list. A model names what is new once per update, while the service runs.
+ * and keeps its own longer list. A model describes what is new once per update, while the service runs.
  */
 
 import * as path from 'node:path'
@@ -13,7 +13,9 @@ import { readPlan } from './plan.ts'
 import type { Assessment } from './review.ts'
 import { nowMs, type Installation } from './state.ts'
 import { history, type UpdateEvent } from './status.ts'
-import { changedFiles, whatsNew } from './whatsNew.ts'
+import { changedFiles, type UpdateAbility, type UpdateSummary, whatsNew } from './whatsNew.ts'
+
+export type { UpdateAbility, UpdateSummary }
 
 type NotebookChange = Pick<Assessment['changes'][number], 'kind' | 'from' | 'to'>
 
@@ -26,7 +28,9 @@ export interface FinishedUpdate {
   files: number
   /** 'off' when it wasn't allowed to change the notebook. Null when its plan can no longer be read. */
   migration: 'off' | { notes: number; changes: NotebookChange[]; inspector?: 'pi' } | null
-  /** Missing until the difference has been read, and for an update that only checked the notebook. */
+  /** Structured summary (abilities + improvements). Present once described in the current format. */
+  summary?: UpdateSummary
+  /** Legacy flat headlines from earlier versions; kept visible until re-described into `summary`. */
   news?: string[]
   /** How often reading the difference has failed, and when to try again. */
   failures?: number
@@ -108,23 +112,30 @@ const change = (install: Installation, id: string, next: Partial<FinishedUpdate>
     )
   })
 
-/** An empty list is from a version that only named new abilities. Any update that changed files has something to say. */
-const undescribed = ({ files, news, undone }: FinishedUpdate) => files > 0 && !news?.length && !undone
+/** Whether a structured summary carries at least one ability or improvement note. */
+export const hasSummary = (summary?: UpdateSummary | null): summary is UpdateSummary =>
+  !!summary && (summary.abilities.length > 0 || !!summary.improved)
 
-export type ReadDifference = (code: string, from: string, to: string) => Promise<string[]>
+/**
+ * Needs a description in the current structured format. Legacy `news`-only entries re-describe in the background while
+ * keeping their existing headlines visible until replaced.
+ */
+const needsSummary = ({ files, summary, undone }: FinishedUpdate) => files > 0 && !hasSummary(summary) && !undone
 
-/** Read the newest update that has no description yet. False when there is none to read now. */
+export type ReadDifference = (code: string, from: string, to: string) => Promise<UpdateSummary | null>
+
+/** Read the newest update that has no structured summary yet. False when there is none to read now. */
 export async function describeNext(
   install: Installation,
   read: ReadDifference,
   onError: (error: unknown) => void,
 ): Promise<boolean> {
-  const next = (await updateLog(install)).find((update) => undescribed(update) && (update.retryAt ?? 0) <= nowMs())
+  const next = (await updateLog(install)).find((update) => needsSummary(update) && (update.retryAt ?? 0) <= nowMs())
   if (!next) return false
   try {
-    const news = await read(install.code, next.from, next.to)
-    if (!news.length) throw new Error('The update has no description.')
-    await change(install, next.id, { news, failures: undefined, retryAt: undefined })
+    const summary = await read(install.code, next.from, next.to)
+    if (!hasSummary(summary)) throw new Error('The update has no description.')
+    await change(install, next.id, { summary, news: undefined, failures: undefined, retryAt: undefined })
   } catch (error) {
     const failures = (next.failures ?? 0) + 1
     const wait = Math.min(10 * minute * 2 ** (failures - 1), 60 * minute)

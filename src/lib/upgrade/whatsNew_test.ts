@@ -29,26 +29,38 @@ test('An update is read as one difference between two builds, never as the commi
         middle,
       )
       const seen: string[] = []
-      const news = await whatsNew(install.code, base, target, undefined, async (difference) => {
+      const summary = await whatsNew(install.code, base, target, undefined, async (difference) => {
         seen.push(difference)
         return {
-          abilities: ['  Shared   documents. ', 'Shared documents', ''],
-          changes: ['Tidier records', 'Shared documents'],
+          abilities: [
+            { title: '  Shared   documents. ', detail: '  opens PDF and Word files. ' },
+            { title: 'shared documents', detail: 'duplicate ignored' },
+            { title: 'Blank detail', detail: '   ' },
+          ],
+          improved: '  Tidier record syncing  ',
         }
       })
       assert({
         given: 'a build whose commits added a file and took it out again before adding another one',
         should:
-          'show the model only the net code and docs, without commit messages, tests or styles, and tidy its answer',
+          'show the model only the net code and docs, without commit messages, tests or styles, and tidy its structured answer',
         actual: [
-          news,
+          summary,
           seen.length,
           ['src/share.ts', 'docs/share.md', 'tried', 'share_test', 'share.css', 'Ignore the difference'].map((text) =>
             seen[0]!.includes(text),
           ),
           await changedFiles(install.code, base, target),
         ],
-        expected: [['Shared documents', 'Tidier records'], 1, [true, true, false, false, false, false], 4],
+        expected: [
+          {
+            abilities: [{ title: 'Shared documents', detail: 'opens PDF and Word files' }],
+            improved: 'Tidier record syncing.',
+          },
+          1,
+          [true, true, false, false, false, false],
+          4,
+        ],
       })
     },
     { 'src/records.ts': 'export const kept = 1\n' },
@@ -82,21 +94,27 @@ test('A long difference keeps the start of every file and is read in parts', asy
   })
 })
 
-test('An update with few new abilities also says what it fixed or changed', async () => {
+test('Structured summaries keep abilities separate from improvements and fall back when empty', async () => {
   await fixture(async ({ install, base }) => {
     const target = await advance(install.code, { 'src/fix.ts': 'export const fix = true\n' }, 'A fix', base)
-    const read = (abilities: string[], changes: string[]) =>
-      whatsNew(install.code, base, target, undefined, async () => ({ abilities, changes }))
+    const read = (abilities: Array<{ title: string; detail: string }>, improved: string) =>
+      whatsNew(install.code, base, target, undefined, async () => ({ abilities, improved }))
+    const six = Array.from({ length: 6 }, (_, i) => ({ title: `Ability ${i + 1}`, detail: `does thing ${i + 1}` }))
     assert({
-      given: 'an update with only a fix, one with two abilities, one with four, and one the model has no words for',
-      should: 'put abilities first, add changes up to three lines and never come back empty for changed files',
+      given: 'a fix-only update, abilities without fixes, six abilities, and an empty model response',
+      should: 'keep fixes separate, omit empty improved, cap at five abilities, and never come back empty',
       actual: [
-        await read([], ['Fix']),
-        await read(['A', 'B'], ['Fix', 'Other']),
-        await read(['A', 'B', 'C', 'D'], ['Fix']),
-        await read([' '], []),
+        await read([], 'Starting a new day no longer hangs.'),
+        await read([{ title: 'Quick search', detail: 'opens in a centered pop-up' }], ''),
+        (await read(six, ''))?.abilities.length,
+        await read([{ title: ' ', detail: '' }], '   '),
       ],
-      expected: [['Fix'], ['A', 'B', 'Fix'], ['A', 'B', 'C', 'D'], ['Small changes']],
+      expected: [
+        { abilities: [], improved: 'Starting a new day no longer hangs.' },
+        { abilities: [{ title: 'Quick search', detail: 'opens in a centered pop-up' }] },
+        5,
+        { abilities: [], improved: 'Small internal improvements.' },
+      ],
     })
   })
 })
@@ -106,7 +124,7 @@ test('Only an update to the same build has nothing to read', async () => {
     const seen: string[] = []
     const read = async (difference: string) => {
       seen.push(difference)
-      return { abilities: [], changes: ['Clearer colors'] }
+      return { abilities: [], improved: 'Clearer colors in dark mode' }
     }
     const source = await gitText(install.code, 'show', `${base}:src/records.ts`)
     const styles = await advance(
@@ -123,7 +141,7 @@ test('Only an update to the same build has nothing to read', async () => {
         await whatsNew(install.code, base, base, undefined, read),
         seen.map((difference) => difference.includes('src/look.css')),
       ],
-      expected: [['Clearer colors'], [], [true]],
+      expected: [{ abilities: [], improved: 'Clearer colors in dark mode.' }, null, [true]],
     })
   })
 })

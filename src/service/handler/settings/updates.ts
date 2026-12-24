@@ -24,9 +24,16 @@ export interface PlanSummary {
   target: string
 }
 
+export interface UpdateLogStatus {
+  policy: UpdatePolicy
+  buildHead: string | null
+  lastSuccessfulCheckAt: number | null
+}
+
 /** The Updates page. Descriptions are written while the service runs (describeUpdates), so a visit calls no model. */
 export interface UpdateLog {
   updates: FinishedUpdate[]
+  status?: UpdateLogStatus
 }
 
 function sanitizeEvent(event: UpdateEvent): UpdateEvent {
@@ -68,7 +75,15 @@ export function createUpdateRoutes(install: Installation, headless: boolean) {
   })
   app.get('/log', async (c) => {
     c.header('Cache-Control', 'no-store')
-    return c.json({ updates: await updateLog(install) } satisfies UpdateLog)
+    const [updates, state] = await Promise.all([updateLog(install), status(install)])
+    return c.json({
+      updates,
+      status: {
+        policy: state.policy,
+        buildHead: state.buildHead,
+        lastSuccessfulCheckAt: state.connectivity?.lastSuccessAt ?? null,
+      },
+    } satisfies UpdateLog)
   })
   app.get('/plan/:id', async (c) => {
     c.header('Cache-Control', 'no-store')

@@ -1,6 +1,7 @@
 /**
- * What one update brought: the code an agent had against the code it downloaded, named by a model in a few headlines.
- * Every agent moves between its own two builds, so this reads the net difference between them, never the commits.
+ * What one update brought: the code an agent had against the code it downloaded, named by a model as structured
+ * abilities and a brief improvements sentence. Every agent moves between its own two builds, so this reads the net
+ * difference between them, never the commits.
  */
 
 import { z } from 'zod'
@@ -16,16 +17,30 @@ const PROMPT_FILE = new URL('./prompts/whats-new.prompt.md', import.meta.url).pa
 const FILE_LIMIT = 5000
 /** About 100,000 tokens, which every language preset can read at once. */
 const PART_LIMIT = 400_000
-const MAX_LINES = 5
-/** An update with fewer new abilities also says what it fixed or changed. */
-const FEW_LINES = 3
+const MAX_ABILITIES = 5
 const READ = ['src', 'packages', 'docs']
 const SKIPPED = ['**/*_test.*', 'src/test/**', '**/*Helpers.ts', '**/*.css', '**/bun.lock']
 
-const headlines = z.object({ abilities: z.array(z.string()), changes: z.array(z.string()) })
+export interface UpdateAbility {
+  title: string
+  detail: string
+}
+
+export interface UpdateSummary {
+  abilities: UpdateAbility[]
+  /** One concise sentence summarizing fixes and improvements, when any. */
+  improved?: string
+}
+
+const rawSummary = z.object({
+  abilities: z.array(z.object({ title: z.string(), detail: z.string() })),
+  improved: z.string(),
+})
+
+export type RawSummary = z.infer<typeof rawSummary>
 
 /** Names what one part of a difference brought. Tests hand in their own. */
-export type Namer = (difference: string, signal?: AbortSignal) => Promise<z.infer<typeof headlines>>
+export type Namer = (difference: string, signal?: AbortSignal) => Promise<RawSummary>
 
 const askModel: Namer = async (difference, signal) => {
   const { generateText, Output } = await import('ai')
@@ -35,7 +50,7 @@ const askModel: Namer = async (difference, signal) => {
       ...aiModelForTask('agent-updates'),
       instructions,
       prompt: difference,
-      output: Output.object({ schema: headlines }),
+      output: Output.object({ schema: rawSummary }),
       abortSignal: AbortSignal.any([AbortSignal.timeout(300_000), ...(signal ? [signal] : [])]),
     })
     return result.output
@@ -68,38 +83,65 @@ export async function changedFiles(code: string, from: string, to: string): Prom
   return Number(/^\s*(\d+) files? changed/.exec(summary)?.[1] ?? 0)
 }
 
-const tidy = (lines: string[]) =>
-  [...new Set(lines.map((line) => line.replace(/\s+/g, ' ').trim().replace(/\.$/, '')).filter(Boolean))].slice(
-    0,
-    MAX_LINES,
-  )
+const cleanPhrase = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/\.$/, '')
 
-/** New abilities first. A short list goes on with what else changed. */
-function listed({ abilities, changes }: Awaited<ReturnType<Namer>>) {
-  const first = tidy(abilities)
-  return tidy([...first, ...changes]).slice(0, Math.max(first.length, FEW_LINES))
+function cleanSentence(text: string): string | undefined {
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  if (!trimmed) return undefined
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
 }
 
-/** What the update brought, in a few lines. Empty only when both builds are the same. */
+function tidySummary({ abilities, improved }: RawSummary): UpdateSummary {
+  const seen = new Set<string>()
+  const cleanAbilities: UpdateAbility[] = []
+  for (const item of abilities) {
+    const title = cleanPhrase(item.title)
+    const detail = cleanPhrase(item.detail)
+    if (!title || !detail) continue
+    const key = title.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    cleanAbilities.push({ title, detail })
+    if (cleanAbilities.length === MAX_ABILITIES) break
+  }
+  const cleanImproved = cleanSentence(improved)
+  if (!cleanAbilities.length && !cleanImproved) return { abilities: [], improved: 'Small internal improvements.' }
+  return cleanImproved ? { abilities: cleanAbilities, improved: cleanImproved } : { abilities: cleanAbilities }
+}
+
+/** What the update brought, as abilities plus a brief improvements note. Null only when both builds are the same. */
 export async function whatsNew(
   code: string,
   from: string,
   to: string,
   signal?: AbortSignal,
   name: Namer = askModel,
-): Promise<string[]> {
+): Promise<UpdateSummary | null> {
   const parts = await changedCode(code, from, to)
-  if (parts.length === 0) return []
-  const read: Awaited<ReturnType<Namer>>[] = []
+  if (parts.length === 0) return null
+  const read: RawSummary[] = []
   for (const part of parts) read.push(await name(part, signal))
-  const all = { abilities: read.flatMap((part) => part.abilities), changes: read.flatMap((part) => part.changes) }
+  const all: RawSummary = {
+    abilities: read.flatMap((part) => part.abilities),
+    improved: read
+      .map((part) => part.improved.trim())
+      .filter(Boolean)
+      .join(' '),
+  }
   const merged =
     parts.length > 1
       ? await name(
-          `The difference was too long to read at once. These lines were found in its parts. Return the final lists.\n\nAbilities\n${all.abilities.join('\n')}\n\nChanges\n${all.changes.join('\n')}`,
+          [
+            'The difference was too long to read at once. These items were found in its parts. Return the final summary.',
+            '',
+            'Abilities',
+            ...all.abilities.map(({ title, detail }) => `${title} — ${detail}`),
+            '',
+            'Improved',
+            all.improved,
+          ].join('\n'),
           signal,
         )
       : all
-  const lines = listed(merged)
-  return lines.length ? lines : ['Small changes']
+  return tidySummary(merged)
 }

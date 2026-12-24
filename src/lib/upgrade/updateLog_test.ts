@@ -5,12 +5,16 @@ import { advance, fixture } from './fixtures.ts'
 import type { UpgradePlan } from './plan.ts'
 import { digest, type Installation } from './state.ts'
 import { history, report } from './status.ts'
-import { describeNext, describeUpdates, updateLog } from './updateLog.ts'
+import { describeNext, describeUpdates, updateLog, type UpdateSummary } from './updateLog.ts'
 
 const fail = async () => {
   throw new Error('The model is away')
 }
 const quiet = () => {}
+
+const sharedSummary: UpdateSummary = {
+  abilities: [{ title: 'Shared documents', detail: 'opens PDF and Word files' }],
+}
 
 /** Builds that each add one file to the one before. */
 async function builds(install: Installation, base: string, count: number) {
@@ -89,7 +93,7 @@ test('A model that does not answer leaves the update in the list and is asked ag
     const asked: string[] = []
     const read = async (_code: string, from: string, to: string) => {
       asked.push(`${from}..${to}`)
-      return ['Shared documents']
+      return sharedSummary
     }
     const second = await describeNext(install, read, quiet)
     const third = await describeNext(install, read, quiet)
@@ -103,10 +107,10 @@ test('A model that does not answer leaves the update in the list and is asked ag
         failed!.failures,
         failed!.retryAt! - failed!.at >= 10 * 60_000,
         asked,
-        log.map((update) => update.news),
+        log.map((update) => update.summary),
         (await history(install)).length,
       ],
-      expected: [[true, true, false], 1, 1, true, [`${base}..${one}`], [undefined, ['Shared documents']], 2],
+      expected: [[true, true, false], 1, 1, true, [`${base}..${one}`], [undefined, sharedSummary], 2],
     })
     await writeJson(
       path.join(install.state, 'updates.json'),
@@ -117,8 +121,8 @@ test('A model that does not answer leaves the update in the list and is asked ag
     assert({
       given: 'the wait is over and the model answers',
       should: 'describe the newest update and forget the failure',
-      actual: [recovered!.news, recovered!.failures, recovered!.retryAt],
-      expected: [['Shared documents'], undefined, undefined],
+      actual: [recovered!.summary, recovered!.failures, recovered!.retryAt],
+      expected: [sharedSummary, undefined, undefined],
     })
   })
 })
@@ -134,7 +138,7 @@ test('An update the owner went back from is marked and never described', async (
     const asked: string[] = []
     const read = async (_code: string, _from: string, to: string) => {
       asked.push(to)
-      return ['Shared documents']
+      return sharedSummary
     }
     while (await describeNext(install, read, quiet));
     assert({
@@ -152,7 +156,7 @@ test('An update the owner went back from is marked and never described', async (
   })
 })
 
-test('An update saved as nothing new is described again, and a check of the notebook alone never is', async () => {
+test('Legacy news entries migrate gracefully to structured summaries while keeping old headlines on failure', async () => {
   await fixture(async ({ install, base }) => {
     const [, one] = await builds(install, base, 1)
     await report(install, 'updated', 'Updated Sky.', one, undefined, { from: base })
@@ -160,26 +164,50 @@ test('An update saved as nothing new is described again, and a check of the note
     const file = path.join(install.state, 'updates.json')
     await writeJson(
       file,
-      (await updateLog(install)).map((update) => ({ ...update, news: [] })),
+      (await updateLog(install)).map((update) =>
+        update.files ? { ...update, news: ['Old flat headline'] } : { ...update, news: [] },
+      ),
     )
     const asked: string[] = []
-    const read = (news: string[]) => async (_code: string, from: string, to: string) => {
+    const read = (result: UpdateSummary | null) => async (_code: string, from: string, to: string) => {
       asked.push(`${from}..${to}`)
-      return news
+      return result
     }
     const errors: unknown[] = []
-    await describeNext(install, read([]), (error) => errors.push(error))
-    const waits = await describeNext(install, read(['Shared documents']), quiet)
+    // First attempt returns empty — legacy news stays intact and backoff engages.
+    await describeNext(install, read({ abilities: [] }), (error) => errors.push(error))
+    const duringFailure = await updateLog(install)
+    const waits = await describeNext(install, read(sharedSummary), quiet)
     await writeJson(
       file,
-      (await updateLog(install)).map((update) => ({ ...update, retryAt: undefined })),
+      duringFailure.map((update) => ({ ...update, retryAt: undefined })),
     )
-    while (await describeNext(install, read(['Shared documents']), quiet));
+    while (await describeNext(install, read(sharedSummary), quiet));
+    const migrated = await updateLog(install)
     assert({
-      given: 'two updates from a version that only named abilities, and a reader that first returns nothing',
-      should: 'ask about the one that changed files, wait after the empty answer and then keep its description',
-      actual: [asked, errors.length, waits, (await updateLog(install)).map((update) => update.news)],
-      expected: [[`${base}..${one}`, `${base}..${one}`], 1, false, [[], ['Shared documents']]],
+      given: 'a legacy news-only update and a zero-file notebook check',
+      should:
+        'keep legacy headlines visible if migration fails, skip zero-file checks, and replace news once summary arrives',
+      actual: [
+        asked,
+        errors.length,
+        waits,
+        duringFailure.map((u) => [u.news, u.summary]),
+        migrated.map((u) => [u.news, u.summary]),
+      ],
+      expected: [
+        [`${base}..${one}`, `${base}..${one}`],
+        1,
+        false,
+        [
+          [[], undefined],
+          [['Old flat headline'], undefined],
+        ],
+        [
+          [[], undefined],
+          [undefined, sharedSummary],
+        ],
+      ],
     })
   })
 })
@@ -205,7 +233,7 @@ test('Only an agent has its updates described, one at a time, while the service 
         onError: done.reject,
         read: async (_code, _from, to) => {
           reads.push([to, held])
-          return ['Shared documents']
+          return sharedSummary
         },
       })
       return { stop, done: done.promise }
