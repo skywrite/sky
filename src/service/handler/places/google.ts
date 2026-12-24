@@ -9,6 +9,7 @@ import { createSecret } from '#lib/secrets/marshal.ts'
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import {
   blankPlace,
+  type Coordinates,
   PlaceError,
   type GooglePlaceResult,
   type MapsHost,
@@ -127,6 +128,82 @@ function draft(place: GooglePlace): PlaceFields {
   }
 }
 
+interface LegacyGeocodeResult {
+  place_id?: string
+  types?: string[]
+  geometry?: { location?: { lat: number; lng: number } }
+  address_components?: GoogleAddressComponent[]
+}
+
+/** Extract a city-level (or region/country fallback) FoundGeography from Google Geocoding results. */
+export function cityFromGeocodeResults(results: readonly LegacyGeocodeResult[]): FoundGeography | null {
+  if (results.length === 0) return null
+  const byType = (type: string) => results.find((item) => item.types?.includes(type) && item.address_components?.length)
+  const cityResult = byType('locality') ?? byType('postal_town')
+  const areaResult = byType('administrative_area_level_2') ?? byType('colloquial_area') ?? byType('sublocality_level_1')
+  const regionResult = byType('administrative_area_level_1')
+  const countryResult = byType('country')
+
+  // Merge components from the most specific matching results so city/region/country are all populated.
+  const allComponents = [cityResult, areaResult, results[0], regionResult, countryResult]
+    .filter((item): item is LegacyGeocodeResult => Boolean(item))
+    .flatMap((item) => item.address_components ?? [])
+  const findPart = (type: string) => allComponents.find((c) => c.types.includes(type))
+
+  const countryPart = findPart('country')
+  const country = countryPart?.short_name ?? ''
+  if (!/^[A-Z]{2}$/.test(country)) return null
+
+  const regionPart = findPart('administrative_area_level_1')
+  const cityPart = findPart('locality') ?? findPart('postal_town')
+  const areaPart =
+    findPart('administrative_area_level_2') ?? findPart('colloquial_area') ?? findPart('sublocality_level_1')
+
+  const region = regionPart ? { code: regionPart.short_name, name: regionPart.long_name } : undefined
+  const coordsOf = (r?: LegacyGeocodeResult) =>
+    r?.geometry?.location && Number.isFinite(r.geometry.location.lat) && Number.isFinite(r.geometry.location.lng)
+      ? { latitude: r.geometry.location.lat, longitude: r.geometry.location.lng }
+      : null
+
+  if (cityPart?.long_name) {
+    return {
+      kind: 'city',
+      name: cityPart.long_name,
+      country,
+      ...(region ? { region } : {}),
+      coordinates: coordsOf(cityResult) ?? coordsOf(results[0]),
+      ...(cityResult?.place_id ? { googlePlaceId: cityResult.place_id } : {}),
+    }
+  }
+  if (areaPart?.long_name) {
+    return {
+      kind: 'area',
+      name: areaPart.long_name,
+      country,
+      ...(region ? { region } : {}),
+      coordinates: coordsOf(areaResult) ?? coordsOf(results[0]),
+      ...(areaResult?.place_id ? { googlePlaceId: areaResult.place_id } : {}),
+    }
+  }
+  if (region?.name) {
+    return {
+      kind: 'region',
+      name: region.name,
+      country,
+      region,
+      coordinates: coordsOf(regionResult) ?? coordsOf(results[0]),
+      ...(regionResult?.place_id ? { googlePlaceId: regionResult.place_id } : {}),
+    }
+  }
+  return {
+    kind: 'country',
+    name: countryPart?.long_name || country,
+    country,
+    coordinates: coordsOf(countryResult) ?? coordsOf(results[0]),
+    ...(countryResult?.place_id ? { googlePlaceId: countryResult.place_id } : {}),
+  }
+}
+
 /** Reuse Sky's shared Maps key; explicitly server-only keychain entries stay private. */
 export function createMapsHost(
   env: Record<string, string | undefined>,
@@ -135,6 +212,7 @@ export function createMapsHost(
 ): MapsHost {
   const category = 'google-maps'
   const envBrowserKey = env.GOOGLE_MAPS_BROWSER_KEY || env.GOOGLE_MAPS_KEY || ''
+  const reverseCache = new Map<string, FoundGeography | null>()
   async function settings() {
     const names = new Set((await secrets.list(category)).map((item) => item.name))
     const read = async (name: string) => {
@@ -259,6 +337,35 @@ export function createMapsHost(
       const place = (await lookup(id))[0]
       if (!place?.id) throw new PlaceError('That Google place could not be found. Search again.', 404)
       return found(place)
+    },
+    reverseGeocode: async (coordinates: Coordinates): Promise<FoundGeography | null> => {
+      const cacheKey = `${coordinates.latitude.toFixed(3)},${coordinates.longitude.toFixed(3)}`
+      if (reverseCache.has(cacheKey)) return reverseCache.get(cacheKey) ?? null
+      const value = await settings().catch(() => ({ serverKey: env.GOOGLE_MAPS_KEY || '' }))
+      if (!value.serverKey) return null
+      try {
+        const params = new URLSearchParams({
+          latlng: `${coordinates.latitude},${coordinates.longitude}`,
+          key: value.serverKey,
+        })
+        const response = await request(`https://maps.googleapis.com/maps/api/geocode/json?${params}`, {
+          signal: AbortSignal.timeout(10_000),
+        })
+        if (!response.ok) return null
+        const data = (await response.json()) as { status?: string; results?: LegacyGeocodeResult[] }
+        if (data.status === 'ZERO_RESULTS') {
+          reverseCache.set(cacheKey, null)
+          return null
+        }
+        if (data.status !== 'OK' || !Array.isArray(data.results)) return null
+        const city = cityFromGeocodeResults(data.results)
+        if (reverseCache.size > 500) reverseCache.clear()
+        reverseCache.set(cacheKey, city)
+        return city
+      } catch {
+        // Never leak the credential-bearing geocode URL on network errors.
+        return null
+      }
     },
   }
 }

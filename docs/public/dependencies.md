@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Dependencies
@@ -32,7 +32,7 @@ If you never run those commands, you never need the tool.
 
 | Tool | Needed by | Install |
 |---|---|---|
-| **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings | `brew install ffmpeg` |
+| **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings, and video poster frames / duration in the web app | `brew install ffmpeg` (`apt install ffmpeg` on Linux, `winget install Gyan.FFmpeg` on Windows) |
 | **pandoc** | `summary:doc` on `.pptx` and `.keynote` files | `brew install pandoc` |
 | **agent-slack** | [Slack](#slack) session recovery, drafts and CLI exports | [stablyai/agent-slack](https://github.com/stablyai/agent-slack) |
 | **device-location** | `util:location`, `day:location`, and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
@@ -92,10 +92,13 @@ Listed so a port has a checklist rather than a surprise.
 | Tool | Used for |
 |---|---|
 | `open` | opening attachment folders, OAuth and QR flows |
-| `sips` | converting HEIC/HEIF images to PNG for AI vision |
+| `sips` | converting HEIC/HEIF images to PNG/JPEG for AI vision and thumbnail fallback |
 | `textutil` | reading `.docx`, `.doc`, `.rtf`, `.odt`, `.pages` in `summary:doc` |
 | `launchctl` | the background service (`services`) |
 | `qlmanage` | last-resort SVG rasterizer |
 | `ioreg` | idle detection |
 | `ps` | recovering a wedged automation browser |
 | `trash` | the Trash button in `util:desktop:rename` (macOS 15 and later) |
+
+For cross-platform notes on local ONNX face recognition, file manager reveal, HEIC thumbnails, and Intel Mac support,
+see [Photos, videos, and local face recognition](../../src/lib/photos/docs/README.md).

@@ -240,3 +240,55 @@ test('mergeAttachments - prior entries first, additions once, keyed by file', ()
     expected: [],
   })
 })
+
+test('Document.attachments - reads comma, semicolon, and YAML list rel plus caption and unknown keys', () => {
+  const doc = new Document(
+    {
+      title: 'Kite Day',
+      attachments: [
+        { file: '2026-06-14_Kite-Sunset.jpg', rel: 'Jane Doe; Maya Lin', caption: 'Golden hour at the park.' },
+        { file: '2026-06-14_Kite-Launch.mov', rel: ['Jane Doe', 'Smith, Alex'], customTag: 'keep' },
+      ],
+    },
+    '# Kite Day',
+  )
+
+  assert({
+    given: 'attachments using semicolon rel, list rel with a comma-in-name, caption, and an unknown field',
+    should: 'parse rel arrays, caption, and extra losslessly',
+    actual: doc.attachments,
+    expected: [
+      {
+        file: '2026-06-14_Kite-Sunset.jpg',
+        rel: ['Jane Doe', 'Maya Lin'],
+        caption: 'Golden hour at the park.',
+      },
+      {
+        file: '2026-06-14_Kite-Launch.mov',
+        rel: ['Jane Doe', 'Smith, Alex'],
+        extra: { customTag: 'keep' },
+      },
+    ],
+  })
+
+  const roundTripped = doc.setAttachments(doc.attachments)
+  const raw = roundTripped.yaml['attachments'] as Record<string, unknown>[]
+  assert({
+    given: 'round-tripping parsed attachments back to YAML',
+    should:
+      'write comma-separated rel when safe, YAML array when a name contains a comma, and preserve caption & extra',
+    actual: raw,
+    expected: [
+      {
+        file: '2026-06-14_Kite-Sunset.jpg',
+        rel: 'Jane Doe, Maya Lin',
+        caption: 'Golden hour at the park.',
+      },
+      {
+        file: '2026-06-14_Kite-Launch.mov',
+        rel: ['Jane Doe', 'Smith, Alex'],
+        customTag: 'keep',
+      },
+    ],
+  })
+})

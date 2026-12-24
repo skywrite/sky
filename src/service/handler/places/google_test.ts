@@ -255,3 +255,56 @@ test('Maps search results that are a city carry the places containing it; a busi
     expected: [{ code: 'VT', name: 'Vermont' }, 'US', undefined],
   })
 })
+
+test('createMapsHost reverseGeocode translates coordinates to city-level geography and caches nearby lookups', async () => {
+  let calls = 0
+  const request = (async (url: string) => {
+    calls++
+    if (!url.includes('/geocode/json')) return Response.json({ status: 'ZERO_RESULTS', results: [] })
+    return Response.json({
+      status: 'OK',
+      results: [
+        {
+          place_id: 'ChIJParis',
+          types: ['locality', 'political'],
+          geometry: { location: { lat: 48.8566, lng: 2.3522 } },
+          address_components: [
+            { long_name: 'Paris', short_name: 'Paris', types: ['locality', 'political'] },
+            { long_name: 'France', short_name: 'FR', types: ['country', 'political'] },
+          ],
+        },
+      ],
+    })
+  }) as unknown as typeof fetch
+
+  const host = createMapsHost({ GOOGLE_MAPS_KEY: 'sample-key' }, new TestSecretsProvider(), request)
+  const first = await host.reverseGeocode?.({ latitude: 48.85837, longitude: 2.294481 })
+  const second = await host.reverseGeocode?.({ latitude: 48.85839, longitude: 2.29449 })
+
+  const noKeyHost = createMapsHost({}, new TestSecretsProvider(), request)
+  const missingKey = await noKeyHost.reverseGeocode?.({ latitude: 48.85837, longitude: 2.294481 })
+
+  assert({
+    given: 'two nearby Eiffel Tower coordinates and a host without a server key',
+    should: 'reverse-geocode to Paris, France once via grid cache and return null without a key',
+    actual: { first, second, calls, missingKey },
+    expected: {
+      first: {
+        kind: 'city',
+        name: 'Paris',
+        country: 'FR',
+        coordinates: { latitude: 48.8566, longitude: 2.3522 },
+        googlePlaceId: 'ChIJParis',
+      },
+      second: {
+        kind: 'city',
+        name: 'Paris',
+        country: 'FR',
+        coordinates: { latitude: 48.8566, longitude: 2.3522 },
+        googlePlaceId: 'ChIJParis',
+      },
+      calls: 1,
+      missingKey: null,
+    },
+  })
+})

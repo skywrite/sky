@@ -36,6 +36,21 @@ export interface ProofreadConfig {
   grammar: boolean
 }
 
+/** Local face recognition model pack ID. */
+export type FaceRecognitionModelId = 'buffalo_l' | 'auraface_v1'
+
+/** Document photo/video naming and host-local face recognition preferences. */
+export interface PhotosConfig {
+  /** Run local ONNX face detection & recognition on newly dropped photos (default: false until opted in). */
+  faceRecognition: boolean
+  /** Local model pack: 'buffalo_l' (Immich default, personal/non-commercial) or 'auraface_v1' (Apache 2.0). */
+  faceModel: FaceRecognitionModelId
+  /** Rename newly dropped device-default image filenames using the photo-description AI task (default: false). */
+  autoDescribe: boolean
+  /** Include confirmed first names in auto-generated filenames (default: false). */
+  firstNamesInFilenames: boolean
+}
+
 /** Day review, summary refresh, auto-close, meeting expiry, and multi-day catch-up settings. */
 export interface DayReviewConfig {
   /** Idle hours for automatic day start and the return prompt. Zero disables both. Defaults to 5. */
@@ -121,6 +136,8 @@ export interface SkyConfig {
   reminders?: RemindersConfig
   /** Spelling and grammar checks in every rich text input. */
   proofread?: ProofreadConfig
+  /** Document photos/videos naming and local face recognition settings. */
+  photos?: PhotosConfig
   voice: {
     /** The voice Sky uses in browser calls; unset means the built-in default. */
     voice?: string

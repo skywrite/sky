@@ -1,6 +1,6 @@
 ---
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Sky Documentation
@@ -24,6 +24,8 @@ Start with the [architecture guide](architecture.md) for the code layout and the
 Design notes for individual modules live in the `docs/` folders beside their code.
 
 - [Computer use](topics/computer-use/README.md) covers browser and desktop tasks.
+- [Photos, videos, and local face recognition](../../src/lib/photos/docs/README.md) covers document media previews,
+  frontmatter tagging, local ONNX face recognition, and platform support for macOS, Windows, Linux, and Intel Mac.
 - [Extensions](topics/extensions/README.md) explains how to add capabilities to Sky.
 - [Roles and agents](topics/roles-and-agents/README.md) explains how a role guides initiative and who grants authority.
 - [Workstreams](topics/workstreams/README.md) describes how projects move from an objective to a result.

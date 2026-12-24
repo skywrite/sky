@@ -113,6 +113,8 @@ export interface MapsHost {
   detail(id: string): Promise<PlaceFields>
   /** A city, region or country with the places containing it; a business or address is refused. */
   locate(id: string): Promise<FoundGeography>
+  /** Reverse-geocode coordinates into a city-level (or region/country fallback) geographic place. */
+  reverseGeocode?(coordinates: Coordinates): Promise<FoundGeography | null>
 }
 /** A Google Maps result for the location picker; one already saved carries its reference. */
 export interface LocationSearchResult {

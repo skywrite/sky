@@ -631,6 +631,9 @@ function namesOf(doc: Document, dir: string): Array<{ via: string; name: string 
     for (const name of values) out.push({ via: key, name })
   }
   for (const name of canvasLinks(doc.yaml.canvas)) out.push({ via: 'canvas', name })
+  for (const attachment of doc.attachments) {
+    for (const name of attachment.rel ?? []) out.push({ via: 'attachment', name })
+  }
   return out
 }
 

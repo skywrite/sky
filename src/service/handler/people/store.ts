@@ -208,6 +208,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         const id = relative(file)
         const activity = backlinksOf(store, base, id).filter((item) => item.type === 'day' || item.type === 'library')
         const lastInteraction = activity
+          .filter((item) => item.via !== 'attachment')
           .map((item) => item.date)
           .filter((date): date is string => Boolean(date))
           .sort()

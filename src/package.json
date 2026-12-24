@@ -75,6 +75,7 @@
     "node-html-parser": "9.0.21",
     "ollama": "0.6.3",
     "ollama-ai-provider-v2": "4.0.1",
+    "onnxruntime-node": "1.31.1",
     "open": "9.1.0",
     "open-editor": "6.0.0",
     "openai": "7.73.0",

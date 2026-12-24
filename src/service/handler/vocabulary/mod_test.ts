@@ -426,3 +426,51 @@ test({ name: 'vocabulary - a city, region or country reads as where it is; a ven
     await rm(base, { recursive: true, force: true })
   }
 })
+
+test({ name: 'vocabulary - attachment rel creates a single backlink per document and yields to who/rel' }, async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'sky-vocabulary-attachments-'))
+  try {
+    for (const dir of ['people', 'orgs', 'projects', 'time/2026/W24/06-14']) {
+      await mkdir(path.join(base, dir), { recursive: true })
+    }
+    await writeFile(path.join(base, 'people/Jane-Doe.md'), '---\nname: Jane Doe\n---\n')
+    await writeFile(path.join(base, 'people/Maya-Lin.md'), '---\nname: Maya Lin\n---\n')
+    await writeFile(
+      path.join(base, 'time/2026/W24/06-14/journal_Park-Day.md'),
+      `---
+when: 2026-06-14
+who: Jane Doe
+attachments:
+  - file: 2026-06-14_Kite-1.jpg
+    rel: Jane Doe, Maya Lin
+  - file: 2026-06-14_Kite-2.mov
+    rel: Maya Lin
+---
+
+# Park Day
+`,
+    )
+    const store = await MarkdownStore.build({
+      peopleDirs: [`${base}/people`],
+      orgDirs: [`${base}/orgs`],
+      projectsDir: `${base}/projects`,
+      timeDirs: [`${base}/time`],
+    })
+    const janeLinks = backlinksOf(store, base, 'people/Jane-Doe.md')
+    const mayaLinks = backlinksOf(store, base, 'people/Maya-Lin.md')
+    assert({
+      given: 'a journal with Jane in who + attachment rel and Maya in two attachment rel entries',
+      should: 'keep Jane via who and list Maya once via attachment',
+      actual: {
+        jane: janeLinks.map((b) => [b.path, b.via]),
+        maya: mayaLinks.map((b) => [b.path, b.via]),
+      },
+      expected: {
+        jane: [['time/2026/W24/06-14/journal_Park-Day.md', 'who']],
+        maya: [['time/2026/W24/06-14/journal_Park-Day.md', 'attachment']],
+      },
+    })
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})

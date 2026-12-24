@@ -109,6 +109,15 @@ export const TASK_GROUPS = [
           'Use a model that can see images. It receives selected pages and the question, without the chat history. Text extraction and search run locally.',
         role: 'balanced',
       },
+      {
+        id: 'photo-description',
+        label: 'Photo descriptions',
+        description: 'Describe newly dropped photos for device-default filenames and suggested captions',
+        instructions:
+          'Use an image-capable model. It receives only a resized, oriented photo stripped of metadata — never your journal text, filenames, People profiles, or face vectors.',
+        role: 'balanced',
+        effort: 'low',
+      },
     ],
   },
   { label: 'Decisions', tasks: DECISION_TASKS },

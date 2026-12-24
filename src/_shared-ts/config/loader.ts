@@ -18,6 +18,7 @@ import type {
   DayReviewConfig,
   GoogleAccountCategory,
   OpenSavedTarget,
+  PhotosConfig,
   ProofreadConfig,
   RemindersConfig,
   SkyConfig,
@@ -120,6 +121,7 @@ function defaults(): SkyConfig {
     dayReview: { ...DAY_REVIEW_DEFAULTS },
     reminders: { ...REMINDERS_DEFAULTS },
     proofread: { ...PROOFREAD_DEFAULTS },
+    photos: { ...PHOTOS_DEFAULTS },
     experimental: {},
     ai: {
       models: {
@@ -147,6 +149,14 @@ export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireD
 
 /** Both checks are on until switched off. Grammar still needs its model's key, and is skipped without one. */
 export const PROOFREAD_DEFAULTS: ProofreadConfig = { spelling: true, grammar: true }
+
+/** Photo naming and local face recognition start off until the owner enables them. */
+export const PHOTOS_DEFAULTS: PhotosConfig = {
+  faceRecognition: false,
+  faceModel: 'buffalo_l',
+  autoDescribe: true,
+  firstNamesInFilenames: true,
+}
 
 export const PODCAST_DEFAULTS: { voices: Record<PodcastHost, PodcastVoice> } = {
   voices: { ...DEFAULT_PODCAST_VOICES },
@@ -188,6 +198,11 @@ export function remindersConfig(config?: Pick<SkyConfig, 'reminders'>): Reminder
 /** The spelling and grammar switches, with defaults filled in. */
 export function proofreadConfig(config?: Pick<SkyConfig, 'proofread'>): ProofreadConfig {
   return { ...PROOFREAD_DEFAULTS, ...config?.proofread }
+}
+
+/** Document photo/video naming and local face recognition settings, with defaults filled in. */
+export function photosConfig(config?: Pick<SkyConfig, 'photos'>): PhotosConfig {
+  return { ...PHOTOS_DEFAULTS, ...config?.photos }
 }
 
 /** Podcast host voices, with built-in defaults filled in for unset or invalid entries. */
@@ -335,6 +350,16 @@ export function loadSkyConfig(configPath = SKY_CONFIG_PATH): SkyConfig {
     if (typeof parsed.proofread?.spelling === 'boolean') proofread.spelling = parsed.proofread.spelling
     if (typeof parsed.proofread?.grammar === 'boolean') proofread.grammar = parsed.proofread.grammar
     config.proofread = proofread
+    const photos = { ...PHOTOS_DEFAULTS }
+    if (typeof parsed.photos?.faceRecognition === 'boolean') photos.faceRecognition = parsed.photos.faceRecognition
+    if (parsed.photos?.faceModel === 'buffalo_l' || parsed.photos?.faceModel === 'auraface_v1') {
+      photos.faceModel = parsed.photos.faceModel
+    }
+    if (typeof parsed.photos?.autoDescribe === 'boolean') photos.autoDescribe = parsed.photos.autoDescribe
+    if (typeof parsed.photos?.firstNamesInFilenames === 'boolean') {
+      photos.firstNamesInFilenames = parsed.photos.firstNamesInFilenames
+    }
+    config.photos = photos
     if (parsed.voice?.voice) config.voice.voice = parsed.voice.voice
     config.podcast = { voices: resolvePodcastVoices(parsed.podcast?.voices) }
     if (typeof parsed.experimental?.contextPreflight === 'boolean') {
