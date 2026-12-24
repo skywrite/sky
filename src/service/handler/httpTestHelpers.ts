@@ -122,7 +122,12 @@ export function createTestHttpApp(
     referenceFiles: options.referenceFiles,
     future: options.future,
     outbox: options.outbox,
-    people: options.people,
+    people: options.people && {
+      groupDecisionModel: () => null,
+      groupTitleModel: async () => '{"name":null}',
+      groupConnectionsModel: async () => '{"layout":"shared"}',
+      ...options.people,
+    },
     places: options.places,
     imports: options.imports,
     week: options.week,

@@ -4,8 +4,13 @@ import type { LinkedInImportHost } from '#lib/linkedin/types.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import type { BusinessCardScanner, CardPhotoSide } from '#lib/people/businessCard.ts'
 import type { SocialImportHost, SocialNetwork } from '#lib/social/types.ts'
+import type { DecisionModel } from '#shared/ai/decisions.ts'
+import type { Canvas } from '#shared/models/Canvas/mod.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { Scores } from '../vocabulary/mod.ts'
+import type { InterpretGroup } from './groupAssistant.ts'
+import type { GroupConnectionsModel } from './groupConnections.ts'
+import type { GroupTitleModel } from './groupTitle.ts'
 
 export type ProfileType = 'person' | 'org'
 export type OrgKind = 'company' | 'nonprofit' | 'government' | 'unknown'
@@ -124,19 +129,30 @@ export interface GroupSummary {
 }
 
 export interface GroupDetail extends GroupSummary {
+  revision: string
+  canvas: Canvas
+  legacyCanvas?: boolean
+  canvasError?: string
   id?: string
   html: string
   conflict?: boolean
   members: ProfileSummary[]
 }
 
-export function groupHref(name: string): string {
+function groupSegment(name: string): string {
   // A literal dot segment in a URL would navigate out of the group.
   const slug = name === '.' || name === '..' || name.startsWith('~') ? '~' + name : name
-  return `/groups/${encodeURIComponent(slug)}`
+  return encodeURIComponent(slug)
 }
 
+export function groupHref(name: string): string {
+  return '/groups/' + groupSegment(name)
+}
+
+export const newGroupHref = '/groups/~new'
+
 export interface PeopleIndex {
+  ownerId?: string
   groups: GroupSummary[]
   people: ProfileSummary[]
   orgs: ProfileSummary[]
@@ -178,6 +194,11 @@ export interface SaveProfile extends ProfileFields {
 }
 
 export interface PeopleOptions {
+  owner?: () => Promise<string | undefined>
+  interpretGroup?: InterpretGroup
+  groupTitleModel?: GroupTitleModel
+  groupConnectionsModel?: GroupConnectionsModel
+  groupDecisionModel?: () => DecisionModel | null
   peopleDir: string
   orgsDir: string
   stateDir: string

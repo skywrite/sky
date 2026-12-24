@@ -205,9 +205,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   } = options
 
   const app = new Hono()
+  const owner = async () => (await loadOwnerNames(chat?.aboutMePath ?? path.join(markdownBaseDir, 'me', 'about.md')))[0]
   const links = createLinks(markdownStore, markdownBaseDir, markdownDirs, {
     scores: () => scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), []),
-    owner: async () => (await loadOwnerNames(chat?.aboutMePath))[0],
+    owner,
   })
   const importRoutes = imports
     ? createImportRoutes({
@@ -223,6 +224,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       : null
   const peopleOptions = options.people
     ? {
+        owner,
         ...options.people,
         filesRoot: options.people.filesRoot ?? path.join(userDataDir, 'files'),
       }
@@ -339,7 +341,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Chat over HTTP: a session per thread, each turn streamed as SSE — and
   // the day the threads live in
   const chatRoutes = chat ? createChatRoutes({ ...chat, referenceFiles: options.referenceFiles }) : undefined
-  // The day forms and the agent interview share notebook-aware transcription.
+  // Day forms, group canvases and the agent interview share notebook-aware transcription.
   const dictation =
     options.dictation ??
     createDictationNames({
@@ -478,7 +480,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     app.route('/settings/_api', createSettingsRoutes(settings))
   }
   if (peopleOptions) {
-    app.route('/people/_api', createPeopleRoutes(profiles, peopleOptions))
+    app.route('/people/_api', createPeopleRoutes(profiles, peopleOptions, dictation))
   }
   if (options.places) {
     app.route('/places/_api', createPlacesRoutes(placesStore, options.places))

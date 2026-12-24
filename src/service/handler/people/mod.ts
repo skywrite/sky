@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import type { DictationNames } from '#lib/dictation/names.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import { safeAttachmentName } from '#lib/notebook/attachments.ts'
 import {
@@ -21,7 +22,12 @@ import {
   type SocialImportHost,
 } from '#lib/social/types.ts'
 import { hold } from '../../activity.ts'
-import { CreateGroupSchema, MembershipSchema, SaveProfileSchema } from './schema.ts'
+import { createDictationRoutes } from '../day/dictation.ts'
+import { suggestGroupChanges } from './groupAssistant.ts'
+import { GroupConnectionsSchema } from './groupConnections.ts'
+import { GroupNamesSchema } from './groupNames.ts'
+import { GroupTitleSchema } from './groupTitle.ts'
+import { CreateGroupSchema, MembershipSchema, SaveCanvasSchema, SaveProfileSchema } from './schema.ts'
 import type { createPeopleStore } from './store.ts'
 import { ProfileError, type PeopleOptions } from './types.ts'
 
@@ -50,6 +56,7 @@ function resolveSocialHost(options: PeopleOptions): SocialImportHost | null {
 export function createPeopleRoutes(
   profiles: ReturnType<typeof createPeopleStore> | null,
   options: PeopleOptions,
+  dictation?: DictationNames,
 ): Hono {
   const app = new Hono()
   const cardStaging = createCardStaging(options.stateDir)
@@ -61,7 +68,7 @@ export function createPeopleRoutes(
   const cardUpload = bodyLimit({ maxSize: 24 * 1024 * 1024 })
   app.use('*', (c, next) => {
     if (c.req.path.endsWith('/card/scan')) return cardUpload(c, next)
-    if (c.req.path.endsWith('/references')) return large(c, next)
+    if (c.req.path.endsWith('/references') || c.req.path.endsWith('/group/canvas')) return large(c, next)
     return small(c, next)
   })
   app.use('*', async (c, next) => {
@@ -92,6 +99,20 @@ export function createPeopleRoutes(
   app.get('/', async (c) => c.json(await profiles!.index()))
   const type = z.enum(['person', 'org'])
   app.get('/group', async (c) => c.json(await profiles!.groupDetail(c.req.query('name') ?? '')))
+  app.route('/group', createDictationRoutes(null, undefined, dictation))
+  app.post('/group/resolve', async (c) =>
+    c.json(await profiles!.resolveNames(GroupNamesSchema.parse(await c.req.json()), c.req.raw.signal)),
+  )
+  app.post('/group/connections', async (c) =>
+    c.json(await profiles!.suggestConnections(GroupConnectionsSchema.parse(await c.req.json()), c.req.raw.signal)),
+  )
+  app.post('/group/title', async (c) =>
+    c.json(await profiles!.suggestTitle(GroupTitleSchema.parse(await c.req.json()), c.req.raw.signal)),
+  )
+  app.post('/group/interpret', async (c) =>
+    c.json(await suggestGroupChanges(await c.req.json(), c.req.raw.signal, options.interpretGroup)),
+  )
+  app.post('/group/canvas', async (c) => c.json(await profiles!.saveCanvas(SaveCanvasSchema.parse(await c.req.json()))))
   app.post('/group', async (c) => {
     const input = CreateGroupSchema.parse(await c.req.json())
     return c.json(await profiles!.createGroup(input))

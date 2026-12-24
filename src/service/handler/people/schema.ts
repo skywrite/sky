@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CanvasSchema } from '#shared/models/Canvas/mod.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { PlainDate, PlainYearMonth } from '#universal/dates/nbdt/mod.ts'
 
@@ -45,6 +46,17 @@ export const MembershipSchema = z.object({
   id: z.string().min(1).max(2048),
   member: z.boolean(),
 })
+
+export const SaveCanvasSchema = CreateGroupSchema.extend({
+  /** Absent only when creating a new group. */
+  revision: z.string().length(64).optional(),
+  members: z
+    .array(z.object({ id: z.string().min(1).max(2048), name: text.min(1), create: z.boolean().optional() }))
+    .max(2000),
+  canvas: CanvasSchema,
+})
+
+export type SaveCanvas = z.infer<typeof SaveCanvasSchema>
 
 export const SaveProfileSchema = z.object({
   type: z.enum(['person', 'org']),

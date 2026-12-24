@@ -13,6 +13,8 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'pdf-reading': 'notes',
   'decision-framing': 'decision',
   'decision-research': 'search',
+  'group-title': 'layers',
+  'group-connections': 'decision',
   'agent-builder': 'chat',
   'agent-coding': 'laptop',
   'migration-review': 'search',

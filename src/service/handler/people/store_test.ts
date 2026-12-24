@@ -5,11 +5,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { OrganizationRequest } from '#commands/all/org/lib/document.ts'
 import { writeJson } from '#lib/jobs/files.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { createSecret } from '#lib/secrets/marshal.ts'
+import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { decisionModel } from '#shared/ai/decisions.ts'
+import { mapCanvas } from '#shared/models/Canvas/mod.ts'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { linkCatalog } from '../links/catalog.ts'
+import type { GroupNamesRequest } from './groupNames.ts'
 import { createPeopleStore } from './store.ts'
 import { blankProfile, profileHref, type PeopleOptions, type ProfileDetail } from './types.ts'
 
@@ -73,6 +78,297 @@ async function fixture(beforeDraft?: (request: OrganizationRequest) => Promise<v
     close: () => rm(root, { recursive: true, force: true }),
   }
 }
+
+test('Group connections use only selected relatives and persist independent parent links on save', async () => {
+  const f = await fixture()
+  try {
+    const name = 'Sample Household'
+    const jane = 'people/Jane.md'
+    const pat = 'people/Pat.md'
+    const sam = 'people/Sam.md'
+    const alex = 'people/Alex.md'
+    const other = 'people/Other.md'
+    await f.seed(jane, '---\nname: Jane Doe\n---\n')
+    await f.seed(pat, '---\nname: Pat Sample\n---\nMy spouse.\nPrivate notes.\n')
+    await f.seed(sam, '---\nname: Sam Doe\ntags: social/family/son\n---\n')
+    await f.seed(alex, '---\nname: Alex Sample\ntags: family/daughter\n---\n')
+    await f.seed(other, '---\nname: Other Doe\ntags: family\n---\nA friend of my son.\n')
+    const prompts: string[] = []
+    let answer = '{"layout":"shared"}'
+    const profiles = createPeopleStore(f.store, f.root, [f.options.peopleDir, f.options.orgsDir], {
+      ...f.options,
+      owner: async () => 'Jane Doe',
+      groupConnectionsModel: async (prompt) => {
+        prompts.push(prompt)
+        return answer
+      },
+    })
+    const ids = [jane, pat, sam, alex]
+    const suggest = (members = ids, group = name) =>
+      profiles.suggestConnections({ group, members }, new AbortController().signal)
+    assert({
+      given: 'an absent owner, a stale selection or only a shared surname and a generic family tag',
+      should: 'skip guessing and skip the model',
+      actual: [
+        await suggest([pat, sam]),
+        await suggest([...ids, 'unknown']),
+        await suggest([jane, other]),
+        prompts.length,
+      ],
+      expected: [[], [], [], 0],
+    })
+    const links = await suggest()
+    const blended = await suggest(ids, 'Blended Family')
+    answer = '{"layout":"direct"}'
+    const direct = await suggest()
+    answer = '{"layout":"none"}'
+    const none = await suggest()
+    answer = 'unavailable'
+    const directory = await profiles.index()
+    assert({
+      given: 'an explicit spouse description and two children with different surnames',
+      should: 'send only role counts and title, respect decisions, and leave profile data untouched',
+      actual: [
+        JSON.parse(prompts[0]),
+        links.map((c) => [c.from, c.to].join(' ')).sort(),
+        direct.map((c) => c.from),
+        blended,
+        none,
+        await suggest(),
+        await suggest([...ids, other]),
+        directory.people.some((p) => p.groups?.includes(name)),
+      ],
+      expected: [
+        { group: name, owner: true, parents: 0, spouses: 1, children: 2, others: 0 },
+        [jane, pat].flatMap((from) => [sam, alex].map((to) => from + ' ' + to)).sort(),
+        [jane, jane],
+        direct,
+        [],
+        links,
+        [],
+        false,
+      ],
+    })
+    const members = directory.people.filter((p) => ids.includes(p.id)).map(({ id, name }) => ({ id, name }))
+    const names = new Map(members.map((p) => [p.id, p.name]))
+    const canvas = mapCanvas({ connections: links, positions: [] }, (id) => names.get(id)!)
+    await f.profiles.saveCanvas({ name, members, canvas })
+    const loaded = await f.profiles.groupDetail(name)
+    const raw = await readFile(path.join(f.root, loaded.id!), 'utf8')
+    const child = await readFile(path.join(f.root, sam), 'utf8')
+    assert({
+      given: 'a saved group with two parents for each child',
+      should: 'reopen all four links by name without adding a junction, a duplicate roster or profile relationships',
+      actual: [loaded.canvas, loaded.memberCount, /members:|nodes:|people\/|\.md/.test(raw), child.includes('rel:')],
+      expected: [canvas, 4, false, false],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Group titles use the whole selected roster and the unique About Me match', async () => {
+  const f = await fixture()
+  try {
+    await f.seed('me/about.md', '# About Me - Jane Doe\n')
+    await f.seed(
+      'people/Jane.md',
+      '---\nname: Jane Doe\nemail: jane@example.com\nrel: [Sam Doe, Another Person]\n---\nPrivate notes',
+    )
+    await f.seed('people/Sam.md', '---\nname: Sam Doe\ntags: family\ngroups: [Hikers]\n---\n')
+    await f.seed('people/Alex.md', '---\nname: Alex Example\norg: Atlas\ntitle: Director\n---\n')
+    await f.seed('people/Other.md', '---\nname: Another Person\n---\n')
+    const prompts: string[] = []
+    const app = createTestHttpApp([f.options.peopleDir, f.options.orgsDir], {
+      markdownStore: f.store,
+      people: {
+        ...f.options,
+        groupTitleModel: async (prompt) => {
+          prompts.push(prompt)
+          return ['{"name":"Trail Crew"}', '{"name":"Hikers"}', 'Invalid'][prompts.length - 1]
+        },
+      },
+    })
+    const owner = async () => (await (await app.request('/people/_api')).json()).ownerId
+    const suggest = async (id: string) => {
+      const result = await app.request('/people/_api/group/title', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          members: [{ id }, { id: 'people/Sam.md' }, { id: 'people/Alex.md' }, { name: 'Pat Sample' }],
+        }),
+      })
+      return (await result.json()).name
+    }
+    const first = await owner()
+    const title = await suggest(first)
+    const { members } = JSON.parse(prompts[0])
+    await f.seed('people/Namesake.md', '---\nname: Jane Doe\n---\n')
+    assert({
+      given: 'three members with profile files, a new person, unrelated data, and a later namesake',
+      should:
+        'use relevant fields only, reject stale IDs, collisions and invalid answers, and avoid guessing the owner',
+      actual: [
+        first,
+        title,
+        members[0].owner,
+        members[0].linkedMembers,
+        members[1].tags,
+        members[1].groups,
+        members[2].role,
+        members[2].organizations,
+        members[3],
+        members.length,
+        /people\/|example\.com|Private notes|Another Person/.test(prompts[0]),
+        await suggest('../me/about.md'),
+        await suggest(first),
+        await suggest(first),
+        prompts.length,
+        await owner(),
+        f.store.people.size,
+        f.store.groups.size,
+      ],
+      expected: [
+        'people/Jane.md',
+        'Trail Crew',
+        true,
+        ['Sam Doe'],
+        ['family'],
+        ['Hikers'],
+        'Director',
+        ['Atlas'],
+        { name: 'Pat Sample' },
+        4,
+        false,
+        null,
+        null,
+        null,
+        3,
+        undefined,
+        5,
+        0,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Group identity decisions compare only shortlisted profiles and keep ties for the user', async () => {
+  const f = await fixture()
+  try {
+    await f.seed(
+      'people/Cara.md',
+      '---\nname: Cara Example\ntags: family\nemail: cara@example.com\nrel: [Jane Doe]\n---\nPrivate notes',
+    )
+    await f.seed('people/Kara.md', '---\nname: Kara Sample\norg: Atlas Studio\n---\n')
+    await f.seed('people/Alex1.md', '---\nname: Alex Example\n---\n')
+    await f.seed('people/Alex2.md', '---\nname: Alex Sample\n---\n')
+    await f.seed('people/Jane.md', '---\nname: Jane Doe\ntags: family\n---\nPrivate notes')
+    await f.seed('groups/Board.md', '---\nname: Board\norg: Atlas Studio\n---\n')
+    const calls: string[] = []
+    const answer = (probability: number) => ({
+      type: 'choice',
+      choice: 'person0',
+      confidence: probability,
+      probabilities: { person0: probability, person1: 1 - probability, unsure: 0 },
+    })
+    const model = decisionModel('default', {
+      secrets: new TestSecretsProvider({ 'typesafe/main': createSecret('test-key') }),
+      fetch: (async (_url, init) => {
+        calls.push(String(init?.body))
+        return Response.json({
+          model: 'test',
+          answers: { name0: answer(0.96), name1: answer(0.55) },
+          usage: { input_tokens: 40, output_tokens: 0 },
+        })
+      }) as typeof fetch,
+    })
+    const app = createTestHttpApp([f.options.peopleDir, f.options.orgsDir, path.join(f.root, 'groups')], {
+      markdownStore: f.store,
+      people: {
+        ...f.options,
+        scores: () => ({
+          orgs: new Map(),
+          people: new Map([
+            ['kara sample', { name: 'Kara Sample', score: 80, lastInteraction: null, interactionCount: 1 }],
+          ]),
+        }),
+        groupDecisionModel: () => ({
+          ...model,
+          ask: (request, options) => model.ask(request, { ...options, sink: () => {} }),
+        }),
+      },
+    })
+    const resolve = async (group: string, both = false, fullName?: string) => {
+      const mentions: GroupNamesRequest['mentions'] = fullName
+        ? [{ name: fullName, ids: ['people/Cara.md'] }]
+        : [{ name: 'Cara', ids: ['people/Kara.md', 'people/Cara.md'] }]
+      if (both)
+        mentions.push({ name: 'Alex', ids: ['people/Alex1.md', 'people/Alex2.md'], likelyId: 'people/Alex1.md' })
+      const response = await app.request('/people/_api/group/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group, members: ['Jane Doe'], memberIds: ['people/Jane.md'], mentions, voice: true }),
+      })
+      return response.json()
+    }
+    const context = await resolve('Household', true)
+    const org = await resolve('Board')
+    const tag = await resolve('Family')
+    const state = JSON.parse(calls[0]).state
+    assert({
+      given: 'a low-ranked relative, a colleague at the group organization, and a low-confidence choice',
+      should:
+        'accept the contextual match, leave close alternatives open, and resolve direct matches without another call',
+      actual: [
+        context,
+        org,
+        tag,
+        calls.length,
+        state.group,
+        state.members,
+        state.name0.heardName,
+        state.name0.otherLikelyMembers,
+        state.memberProfiles[0].tags,
+        state.name0.otherLikelyProfiles[0].name,
+        state.name1.otherLikelyMembers,
+        state.name0.spokenAlternatives,
+        state.name0.person1.score,
+        state.name0.person0.linkedMembers,
+        state.name0.person0.tags,
+        /people\/|example\.com|Private notes/.test(calls[0]),
+      ],
+      expected: [
+        [{ key: 'cara', id: 'people/Cara.md' }],
+        [{ key: 'cara', id: 'people/Kara.md' }],
+        [{ key: 'cara', id: 'people/Cara.md' }],
+        1,
+        'Household',
+        ['Jane Doe'],
+        'cara',
+        ['Alex Example'],
+        ['family'],
+        'Alex Example',
+        [],
+        ['Cara', 'Kara'],
+        80,
+        ['Jane Doe'],
+        ['family'],
+        false,
+      ],
+    })
+    const correction = await resolve('Family', false, 'Cara Examples')
+    assert({
+      given: 'a spoken full name matching only the first name of a tagged profile',
+      should: 'ask about the possible transcription error even with a single candidate',
+      actual: [correction, JSON.parse(calls[1]).state.name0.heardFullName],
+      expected: [[{ key: 'cara examples', id: 'people/Cara.md' }], 'cara examples'],
+    })
+  } finally {
+    await f.close()
+  }
+})
 
 test('Groups keep the only membership list on each person and publish changes immediately', async () => {
   const f = await fixture()
@@ -1720,5 +2016,320 @@ test('People save and add notes before any notebook day has been started', async
     })
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Group canvas validates an entire revision and persists relationships separately from membership', async () => {
+  const f = await fixture()
+  try {
+    const jane = { id: 'people/Jane.md', name: 'Jane Doe' }
+    const pat = { id: 'people/Pat.md', name: 'Pat Example' }
+    const name = 'Atlas Team'
+    const group = 'groups/Atlas-Team.md'
+    const file = path.join(f.root, group)
+    const body = '\nKeep **all** of this.\n\n## Notes\n\nAn idea.\n'
+    await f.seed(jane.id, '---\nname: Jane Doe\ngroups: [Board, Atlas Team]\n---\n')
+    await f.seed(pat.id, '---\nname: Pat Example\ngroups: [Board]\ncustom: 5 # unrelated\n---\nProfile text.\n')
+    await f.seed(group, '---\nname: Atlas Team\norg: Atlas\ncustom: 7 # keep\n---\n' + body)
+    const first = await f.profiles.groupDetail(name)
+    const input = {
+      name,
+      revision: first.revision,
+      members: [jane, pat],
+      canvas: {
+        connections: [
+          { from: jane.name, type: 'hierarchy', to: pat.name, label: 'Leads' },
+          { from: pat.name, type: 'directional', to: 'Product', label: 'Designs' },
+        ],
+        positions: [
+          { node: jane.name, x: 60, y: -24 },
+          { node: 'projects/Atlas', x: 80, y: 70 },
+        ],
+      },
+    }
+    const post = (value: unknown) =>
+      f.app.request('/people/_api/group/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      })
+    const outside = await post({ ...input, canvas: { connections: [{ from: pat.id, to: 'Product' }] } })
+    const cycle = await post({
+      ...input,
+      canvas: { connections: [...input.canvas.connections, { from: pat.name, type: 'hierarchy', to: jane.name }] },
+    })
+    const before = await f.profiles.groupDetail(name)
+    assert({
+      given: 'a profile filename and a circular hierarchy',
+      should: 'refuse both before adding the new person',
+      actual: [outside.status, cycle.status, before.memberCount, before.revision === first.revision],
+      expected: [400, 400, 1, true],
+    })
+    const saved = await post(input)
+    const loaded = await f.profiles.groupDetail(name)
+    const raw = await readFile(file, 'utf8')
+    const profile = await readFile(path.join(f.root, pat.id), 'utf8')
+    const stale = await post({ ...input, members: [], canvas: {} })
+    assert({
+      given: 'a checked batch and a stale save',
+      should: 'retain notes, unrelated fields and other groups without a roster in the group file',
+      actual: [
+        saved.status,
+        loaded.canvas,
+        loaded.memberCount,
+        raw.includes('custom: 7 # keep'),
+        raw.endsWith(body),
+        /(?:members:|nodes:|rel:|people\/|\.md)/.test(raw),
+        profile.includes('custom: 5 # unrelated'),
+        profile.endsWith('Profile text.\n'),
+        loaded.members.find((p) => p.id === pat.id)?.groups,
+        stale.status,
+      ],
+      expected: [200, input.canvas, 2, true, true, false, true, true, ['Board', name], 409],
+    })
+    await f.profiles.setMembership(name, pat.id, false)
+    const left = await f.profiles.groupDetail(name)
+    const conflict = await post({ ...input, revision: loaded.revision })
+    assert({
+      given: 'a profile edited elsewhere',
+      should: 'retain independent canvas links and prevent an outdated draft adding the person back',
+      actual: [left.canvas.connections.length, left.memberCount, conflict.status],
+      expected: [2, 1, 409],
+    })
+    await writeFile(file, raw + '\nChanged outside Sky.\n')
+    assert({
+      given: 'an external note edited before the file watcher ran',
+      should: 'detect the changed file even with a cached index',
+      actual: (await post({ ...input, revision: left.revision })).status,
+      expected: 409,
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A membership-only group can gain a canvas with a newly confirmed profile', async () => {
+  const f = await fixture()
+  try {
+    const name = 'Atlas Friends'
+    const jane = { id: 'people/Jane.md', name: 'Jane Doe' }
+    const robin = { id: 'new:robin', name: 'Robin Sample', create: true }
+    await f.seed(jane.id, '---\nname: Jane Doe\ngroups: Atlas Friends\n---\n')
+    const before = await f.profiles.groupDetail(name)
+    await f.profiles.saveCanvas({
+      name,
+      revision: before.revision,
+      members: [jane, robin],
+      canvas: {
+        connections: [{ from: jane.name, type: 'directional', to: robin.name, label: 'Mentors' }],
+        positions: [{ node: robin.name, x: 12, y: 13 }],
+      },
+    })
+    const after = await f.profiles.groupDetail(name)
+    const actualId = after.members.find((m) => m.name === robin.name)!.id
+    assert({
+      given: 'one name on a person and a new draft card',
+      should: 'allocate a group file and resolve every provisional ID to the same profile',
+      actual: [
+        before.id,
+        after.id,
+        actualId.startsWith('people/'),
+        after.canvas.connections[0].to,
+        after.canvas.positions[0].node,
+        after.memberCount,
+      ],
+      expected: [undefined, 'groups/Atlas-Friends.md', true, robin.name, robin.name, 2],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An early group canvas converts profile paths on explicit save and preserves unrelated references', async () => {
+  const f = await fixture()
+  try {
+    await f.seed('people/Jane.md', '---\nname: Jane Doe\ngroups: Atlas\n---\n')
+    await f.seed('people/Robin.md', '---\nname: Robin Sample\ngroups: Atlas\n---\n')
+    const source =
+      '---\nname: Atlas\nrel: [projects/Atlas]\ncanvas:\n  connections:\n    - {from: people/Robin.md, kind: reports-to, to: people/Jane.md}\n  positions:\n    - {person: people/Robin.md, x: 7, y: 5}\n---\nKeep me.\n'
+    const file = 'groups/Atlas.md'
+    await f.seed(file, source)
+    const read = () => readFile(path.join(f.root, file), 'utf8')
+    const group = await f.profiles.groupDetail('Atlas')
+    assert({
+      given: 'an existing child-to-manager connection',
+      should: 'present a named parent-to-child hierarchy without rewriting the file',
+      actual: [group.canvas, group.legacyCanvas, await read()],
+      expected: [
+        {
+          connections: [{ from: 'Jane Doe', to: 'Robin Sample', type: 'hierarchy', label: 'Manages' }],
+          positions: [{ node: 'Robin Sample', x: 7, y: 5 }],
+        },
+        true,
+        source,
+      ],
+    })
+    await f.profiles.saveCanvas({
+      name: group.name,
+      members: group.members,
+      revision: group.revision,
+      canvas: group.canvas,
+    })
+    const raw = await read()
+    const saved = await f.profiles.groupDetail('Atlas')
+    assert({
+      given: 'an explicit save',
+      should: 'keep the exact diagram, links and notes using names',
+      actual: [
+        saved.canvas,
+        saved.legacyCanvas,
+        raw.includes('people/'),
+        raw.includes('rel: [ projects/Atlas ]') || raw.includes('rel: [projects/Atlas]'),
+        raw.endsWith('Keep me.\n'),
+      ],
+      expected: [group.canvas, false, false, true, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Canvas-only names are notebook links without changing membership or rel', async () => {
+  const f = await fixture()
+  try {
+    const id = 'people/Jane-Doe.md'
+    await f.seed(id, '---\nname: [Jane Doe, Jane Doh]\n---\n')
+    const file = 'groups/Atlas.md'
+    const note = 'time/2026/W07/02-12/actions/notes/11-00_Atlas.md'
+    await f.seed(
+      file,
+      '---\nname: Atlas\ncanvas:\n  connections:\n    - {from: Jane Doh, to: Product, label: Jane Doh}\n  positions:\n    - {node: Jane Doh, x: 7, y: 5}\n---\n',
+    )
+    await f.seed(note, '---\ncanvas:\n  connections:\n    - {from: Research, to: Jane Doh}\n---\n')
+    const before = await f.profiles.detail('person', id)
+    const preview = await f.profiles.previewReferences('person', id, ['Jane Doh'])
+    const updated = await f.profiles.updateReferences(
+      'person',
+      id,
+      ['Jane Doh'],
+      preview.files.map(({ id, revision }) => ({ id, revision })),
+    )
+    const group = await f.profiles.groupDetail('Atlas')
+    const raw = await readFile(path.join(f.root, file), 'utf8')
+    assert({
+      given: 'an alias on a group and a regular note, with the same text in a label',
+      should: 'count each file once and only rename the three link targets',
+      actual: [
+        before.spellings,
+        preview.files.flatMap((f) => f.changes.map((c) => c.field)),
+        updated.updated,
+        group.memberCount,
+        group.canvas,
+        raw.includes('rel:'),
+      ],
+      expected: [
+        [{ name: 'Jane Doh', files: 2 }],
+        ['canvas', 'canvas', 'canvas'],
+        2,
+        0,
+        {
+          connections: [{ from: 'Jane Doe', to: 'Product', type: 'association', label: 'Jane Doh' }],
+          positions: [{ node: 'Jane Doe', x: 7, y: 5 }],
+        },
+        false,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Namesakes require a unique spelling for canvas links', async () => {
+  const f = await fixture()
+  try {
+    await f.seed('people/Jane-Doe.md', '---\nname: [Jane Doe, Jane North]\n---\n')
+    await f.seed('people/Jane-Doe-2.md', '---\nname: [Jane Doe, Jane South]\n---\n')
+    const save = (from: string) =>
+      f.app.request('/people/_api/group/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Atlas', members: [], canvas: { connections: [{ from, to: 'Launch' }] } }),
+      })
+    const rejected = await save('Jane Doe')
+    const saved = await save('Jane South')
+    const group = await f.profiles.groupDetail('Atlas')
+    assert({
+      given: 'two profiles with the same primary name',
+      should: 'accept only the unique alias without adding anyone',
+      actual: [rejected.status, saved.status, group.canvas.connections, group.memberCount],
+      expected: [400, 200, [{ from: 'Jane South', to: 'Launch', type: 'association' }], 0],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('A strong spoken alias can win over a higher ranked homophone in a household', async () => {
+  const f = await fixture()
+  try {
+    const profiles: [string, number, string?][] = [
+      ['Caroline Jane Example', 40, 'Cara'],
+      ['Cara Doe', 8],
+      ['Kara Sample', 90],
+      ['Sam Example', 45],
+      ['Sam Sample', 2],
+      ['Robin Example', 30],
+      ['Robin Doe', 4],
+    ]
+    const scores = new Map(
+      profiles.map(([name, score]) => [
+        name.toLowerCase(),
+        { name, score, lastInteraction: null, interactionCount: 1 },
+      ]),
+    )
+    for (const [i, [name, , alias]] of profiles.entries()) {
+      await f.seed(
+        'people/p' + i + '.md',
+        '---\nname: ' +
+          name +
+          '\n' +
+          (alias ? 'alt: ' + alias + '\n' : '') +
+          (i === 3 || i === 5 ? 'tags: family\n' : '') +
+          '---\n',
+      )
+    }
+    const store = createPeopleStore(f.store, f.root, [f.options.peopleDir, f.options.orgsDir], {
+      ...f.options,
+      scores: () => ({ people: scores, orgs: new Map() }),
+      groupDecisionModel: () => null,
+    })
+    const mention = { name: 'cara', ids: ['people/p2.md', 'people/p0.md', 'people/p1.md'] }
+    const other = [
+      { name: 'sam', ids: ['people/p3.md', 'people/p4.md'], likelyId: 'people/p3.md' },
+      { name: 'robin', ids: ['people/p5.md', 'people/p6.md'], likelyId: 'people/p5.md' },
+    ]
+    const resolve = (group: string, roster = other) =>
+      store.resolveNames(
+        {
+          group,
+          voice: true,
+          members: [],
+          mentions: [mention, ...roster],
+        },
+        new AbortController().signal,
+      )
+    assert({
+      given: 'two strong but tentative matches on other cards, or only one, with no decision provider',
+      should: 'use the corroborated alias only for the household and never count a name twice',
+      actual: [
+        await resolve('My Household'),
+        await resolve(''),
+        await resolve('Atlas Team'),
+        await resolve('Household', [other[0], other[0]]),
+      ],
+      expected: [[{ key: 'cara', id: 'people/p0.md' }], [{ key: 'cara', id: 'people/p0.md' }], [], []],
+    })
+  } finally {
+    await f.close()
   }
 })

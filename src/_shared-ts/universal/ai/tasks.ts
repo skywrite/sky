@@ -80,6 +80,25 @@ export const TASK_GROUPS = [
   },
   { label: 'Decisions', tasks: DECISION_TASKS },
   {
+    label: 'Groups',
+    tasks: [
+      {
+        id: 'group-title',
+        label: 'Group name',
+        description: 'Suggest a name for a new group from its members',
+        instructions: 'Look for shared roles, organizations, tags and connections in the selected profiles.',
+        role: 'fast',
+      },
+      {
+        id: 'group-connections',
+        label: 'Group connections',
+        description: 'Suggest family connections on a group canvas',
+        instructions: 'Use the group name and family roles from selected profiles to choose a layout.',
+        role: 'fast',
+      },
+    ],
+  },
+  {
     label: 'Agents',
     tasks: [
       {

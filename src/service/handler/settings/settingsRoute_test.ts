@@ -278,6 +278,38 @@ test('PDF questions follow the Balanced role, an explicit preset and a reset', a
   })
 })
 
+for (const task of ['group-title', 'group-connections'] as const) {
+  test(task + ' picks up a preset change and a reset on the next suggestion', async () => {
+    const config = structuredClone(CONFIG)
+    config.ai.roles = { fast: 'default-sonnet-5.6' }
+    config.ai.profiles = { atlas: { provider: 'ollama', model: 'sample-titles' } }
+    const { host } = hostWith(config)
+    const app = await appWith(host)
+    const assign = async (kind: string, value: string) =>
+      (
+        await app.request('/settings/_api/tasks/' + task, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, value }),
+        })
+      ).status
+    const current = () => taskProfile(task, config.ai)
+    assert({
+      given: 'a new preset for group suggestions and then a reset to Fast',
+      should: 'use the new choice immediately and clear the override on reset',
+      actual: [
+        current(),
+        await assign('preset', 'atlas'),
+        current(),
+        await assign('role', 'fast'),
+        current(),
+        config.ai.taskAssignments,
+      ],
+      expected: ['default-sonnet-5.6', 200, 'atlas', 200, 'default-sonnet-5.6', {}],
+    })
+  })
+}
+
 test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {
   const config = structuredClone(CONFIG)
   config.ai.roles = { reasoning: 'default-opus-5.6' }

@@ -29,6 +29,8 @@ import { countryPlace, ensurePlaceRef } from '#lib/places/geography.ts'
 import { matchLocation } from '#lib/places/locations.ts'
 import { detectSocialNetwork, SOCIAL_NETWORK_LABEL, socialProfileUrl, type SocialNetwork } from '#lib/social/types.ts'
 import slugify from '#lib/string/slugify.ts'
+import { emptyCanvas, type Canvas } from '#shared/models/Canvas/mod.ts'
+import { profileRefs } from '#shared/models/Group/canvas.ts'
 import { groupDirectory } from '#shared/models/Group/mod.ts'
 import { groupKey, groupNames } from '#shared/models/Group/names.ts'
 import { parseAttachments, type Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -46,10 +48,15 @@ import { changeLinks } from '../links/content.ts'
 import { MarkdownSaveConflictError, readMarkdownContent, saveMarkdownContent } from '../markdown-preview/content.ts'
 import { isPathWithinRoot, isPathWithinRoots } from '../markdown-preview/request.ts'
 import { backlinksOf } from '../vocabulary/mod.ts'
+import { canvasState, patchCanvas, storedCanvas, validateCanvas } from './groupCanvas.ts'
+import { suggestGroupConnections, type GroupConnectionsRequest } from './groupConnections.ts'
+import { resolveGroupNames, type GroupNamesRequest } from './groupNames.ts'
+import { suggestGroupTitle, type GroupTitleRequest } from './groupTitle.ts'
 import { renderProfileNotes } from './notes.ts'
 import { createOrganizationLookups } from './organizationLookups.ts'
 import { applyRename, plannedFile, previewRename, spellingUses, type RenameProfile } from './references.ts'
 import { moveProfileRoute, profileRoutes } from './routes.ts'
+import type { SaveCanvas } from './schema.ts'
 import {
   blankProfile,
   companyLink,
@@ -312,7 +319,9 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         if (cached?.value === value) cached = undefined
       })
     }
-    const value = await cached!.value
+    const [value, owner] = await Promise.all([cached!.value, options.owner?.()])
+    // About Me can change separately from People. An ambiguous identity never falls back to rank.
+    const ownerId = owner ? (profileRefs(value.people).resolve(owner) ?? undefined) : undefined
     // Scoring updates independently of MarkdownStore; never cache a score with profile metadata.
     const scores = options.scores?.()
     const scored = (profile: ProfileSummary): ProfileSummary => {
@@ -323,7 +332,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       )
       return { ...profile, score }
     }
-    return { ...value, people: value.people.map(scored), orgs: value.orgs.map(scored) }
+    return { ...value, ownerId, people: value.people.map(scored), orgs: value.orgs.map(scored) }
   }
 
   async function resolveRoute(type: ProfileType, route: string): Promise<ProfileSummary | undefined> {
@@ -632,13 +641,16 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     return group
   }
 
-  async function groupDetail(name: string): Promise<GroupDetail> {
+  async function groupSnapshot(name: string) {
     const all = await index()
     const group = findGroup(name)
     const ids = new Set(group.members.map(({ path }) => relative(path)))
     const members = all.people.filter((person) => ids.has(person.id)).sort((a, b) => a.name.localeCompare(b.name))
     const file = group.file && allowed(group.file.path) ? group.file : undefined
-    return {
+    if (file) await safeFile(file.path)
+    const raw = file ? await readFile(file.path, 'utf8') : undefined
+    const detail: GroupDetail = {
+      ...canvasState(group.name, members, raw, all.people),
       name: group.name,
       org: group.org,
       conflict: group.conflict,
@@ -647,25 +659,41 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       memberCount: members.length,
       members,
     }
+    return { detail, raw, file: file?.path }
+  }
+
+  async function groupDetail(name: string): Promise<GroupDetail> {
+    return (await groupSnapshot(name)).detail
+  }
+
+  async function createGroupFile(name: string, canvas: Canvas, org?: string, notes?: string) {
+    const dir = store.groupsDir
+    if (!dir) throw new ProfileError('The groups folder is unavailable. Reload Sky and try again.', 503)
+    const date = today()
+    // Profiles and links identify groups by name. Keep the dates in frontmatter.
+    const stem = slugify(name, { preserveCase: true }).slice(0, 100) || 'Group'
+    const saved = storedCanvas(canvas)
+    const doc = new Document(
+      {
+        name,
+        ...(org ? { org } : {}),
+        created: date,
+        updated: date,
+        ...(Object.keys(saved).length ? { canvas: saved } : {}),
+      },
+      notes ?? '',
+    )
+    await createFile(dir, stem, doc.toMarkdown())
   }
 
   async function createGroup(input: { name: string; org?: string; notes?: string }) {
     return withProcessLock(lock, async () => {
       const [name] = groupNames(input.name)
       if (!name) throw new ProfileError('Enter a group name.')
-      const dir = store.groupsDir
-      if (!dir) throw new ProfileError('The groups folder is unavailable. Reload Sky and try again.', 503)
       const existing = groupDirectory(store).get(groupKey(name))
       if (existing)
         throw new ProfileError(`“${existing.name}” already exists. Open it from Groups or choose another name.`, 409)
-      const date = today()
-      // Profiles and links identify groups by name. Keep the dates in frontmatter.
-      const stem = slugify(name, { preserveCase: true }).slice(0, 100) || 'Group'
-      const doc = new Document(
-        { name, ...(input.org ? { org: input.org } : {}), created: date, updated: date },
-        input.notes ?? '',
-      )
-      await createFile(dir, stem, doc.toMarkdown())
+      await createGroupFile(name, emptyCanvas(), input.org, input.notes)
       return { name }
     })
   }
@@ -708,6 +736,120 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       throw new ProfileError('This profile changed while saving. Reload it before trying again.', 409)
     await atomicWrite(current.file, contents)
     store.set(current.file, contents)
+  }
+
+  /** Review the whole batch before changing a file. Only profiles joining or leaving are written. */
+  async function saveCanvas(input: SaveCanvas) {
+    return withProcessLock(lock, async () => {
+      const [requested] = groupNames(input.name)
+      if (!requested) throw new ProfileError('Enter a group name.')
+      const existing = groupDirectory(store).get(groupKey(requested))
+      if (existing && !input.revision)
+        throw new ProfileError(
+          'A group named “' + existing.name + '” already exists. Open its canvas or choose another name.',
+          409,
+        )
+      if (existing?.conflict || (existing?.file && !allowed(existing.file.path)))
+        throw new ProfileError('Check the group file. A unique, editable group is required to save this canvas.', 409)
+      const previous = input.revision ? await groupSnapshot(requested) : undefined
+      const name = previous?.detail.name ?? requested
+      if (previous?.detail.canvasError) throw new ProfileError(previous.detail.canvasError, 409)
+      const changed = () =>
+        new ProfileError(
+          '“' + name + '” changed since you opened its canvas. Review the latest group before saving.',
+          409,
+        )
+      if (previous?.detail.revision !== input.revision) throw changed()
+      if (!previous?.file) {
+        if (!store.groupsDir) throw new ProfileError('The groups folder is unavailable. Reload Sky and try again.', 503)
+        await safeFile(store.groupsDir)
+      }
+      const desired = new Map(input.members.map((person) => [person.id, person]))
+      if (desired.size !== input.members.length)
+        throw new ProfileError('A person appears twice. Remove the duplicate card.')
+      const directory = (await index()).people
+      validateCanvas(input.canvas, directory)
+      const people = new Map(directory.map((p) => [p.id, p]))
+      const names = new Set(directory.flatMap((person) => [person.name, ...person.aliases].map(groupKey)))
+      const before = new Map(previous?.detail.members.map((person) => [person.id, person]))
+      const additions = input.members.filter((person) => person.create)
+      for (const person of additions) {
+        if (!person.id.startsWith('new:') || people.has(person.id) || names.has(groupKey(person.name)))
+          throw new ProfileError(
+            'Check “' + person.name + '”. Choose an existing profile or use a different name.',
+            409,
+          )
+        names.add(groupKey(person.name))
+      }
+      const edits: { current: Snapshot; label: string }[] = []
+      const date = today()
+      for (const id of new Set([...before.keys(), ...desired.keys()])) {
+        const person = desired.get(id) ?? before.get(id)!
+        if (desired.get(id)?.create) continue
+        const known = people.get(id)
+        if (!known || known.name !== person.name)
+          throw new ProfileError(
+            'The profile for “' + person.name + '” changed or moved. Review the latest group.',
+            409,
+          )
+        if (desired.has(id) === before.has(id)) continue
+        const current = await snapshot('person', id)
+        const groups = groupNames(current.doc.yaml.groups)
+        const others = groups.filter((n) => groupKey(n) !== groupKey(name))
+        const isMember = others.length < groups.length
+        if (isMember !== before.has(id) || fields('person', current.doc).name !== person.name) throw changed()
+        try {
+          writeMemberships(current, desired.has(id) ? [...groups, name] : others)
+        } catch (error) {
+          if (error instanceof ProfileError) throw new ProfileError(person.name + ' — ' + error.message, error.status)
+          throw error
+        }
+        current.yaml.set('updated', date)
+        edits.push({ current, label: person.name })
+      }
+      const written: string[] = []
+      let writing = name
+      try {
+        for (const person of additions) {
+          writing = person.name
+          await createPerson(
+            { ...blankProfile('person'), name: person.name, groups: [name] },
+            { current: [], past: [] },
+            [],
+            date,
+          )
+          written.push(person.name)
+        }
+        for (const { current, label } of edits) {
+          writing = label
+          await publishProfile(current)
+          written.push(label)
+        }
+        writing = name
+        const canvas = input.canvas
+        if (previous?.file && previous.raw !== undefined) {
+          if (previous.detail.legacyCanvas || !same(canvas, previous.detail.canvas)) {
+            const contents = patchCanvas(previous.raw, canvas, date)
+            if ((await readFile(previous.file, 'utf8')) !== previous.raw) throw changed()
+            await atomicWrite(previous.file, contents)
+            store.set(previous.file, contents)
+          }
+        } else await createGroupFile(name, canvas, input.org, input.notes)
+      } catch (error) {
+        const reason = error instanceof ProfileError ? error.message : 'Check the notebook folder and file permissions.'
+        throw new ProfileError(
+          'Could not save “' +
+            writing +
+            '”. ' +
+            reason +
+            (written.length
+              ? ' Already saved changes to ' + written.join(', ') + '. Reopen the group to review them.'
+              : ' No changes were saved.'),
+          409,
+        )
+      }
+      return { name }
+    })
   }
 
   async function save(input: SaveProfile): Promise<ProfileDetail> {
@@ -939,8 +1081,33 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
   }
   return {
     index,
+    suggestConnections: async (request: GroupConnectionsRequest, signal: AbortSignal) =>
+      suggestGroupConnections(
+        request,
+        await index(),
+        (id) => store.people.findByPath(path.resolve(base, id)),
+        signal,
+        options.groupConnectionsModel,
+      ),
+    suggestTitle: async (request: GroupTitleRequest, signal: AbortSignal) =>
+      suggestGroupTitle(
+        request,
+        await index(),
+        (id) => store.people.findByPath(path.resolve(base, id)),
+        signal,
+        options.groupTitleModel,
+      ),
+    resolveNames: async (request: GroupNamesRequest, signal: AbortSignal) =>
+      resolveGroupNames(
+        request,
+        await index(),
+        (id) => store.people.findByPath(path.resolve(base, id)),
+        signal,
+        options.groupDecisionModel,
+      ),
     groupDetail,
     createGroup,
+    saveCanvas,
     setMembership,
     detail,
     resolveRoute,
