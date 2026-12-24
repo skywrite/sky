@@ -130,7 +130,7 @@ test(
 
         // Switch to Context tab and back to About tab.
         await contextTab.click()
-        await rail.getByText('— Not reading your notebook for this thread. —', { exact: true }).waitFor()
+        await rail.getByText('Not reading your notebook for this thread.', { exact: true }).waitFor()
         await aboutTab.click()
 
         // Save & close runs reasoning reconciliation: drops `ephemeral-pick`, keeps `my-manual-tag`, adds `release-management`.
@@ -260,6 +260,273 @@ test(
 
         assert({
           given: 'the complete live sidebar, enrichment, saved-chat, and continuation flow',
+          should: 'produce no browser errors',
+          actual: errors,
+          expected: [],
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'chat Context tab groups Pinned files in a dedicated card, supports fuzzy pinning, steering, Left Out, and Turn History',
+    timeout: 60000,
+  },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        tempPrefix: 'sky-chat-context-e2e-',
+        file: path.join('time', dayFile(REPLY_TEST_DAY)),
+        initialMarkdown: '---\nstarted: 08:00\ntz: UTC\n---\n',
+        day: true,
+        store: true,
+        now: new ZonedDateTime({ date: REPLY_TEST_DAY.ymd, time: '10:30', timezone: 'UTC' }),
+        files: {
+          'projects/open/Atlas/_project/overview.md': '---\nname: Atlas Q4 Renewal\n---\n\nOverview.\n',
+          'projects/open/Atlas/Guardrails.md': '---\ntitle: Board Approval Guardrails\n---\n\nGuardrails.\n',
+          'people/Jane-Doe.md': '---\nname: Jane Doe\norg: Northwind Labs\n---\n\nEngineering lead.\n',
+          'orgs/Northwind-Labs.md': '---\nname: Northwind Labs\n---\n\nPartner.\n',
+          'goals/2026.md': '---\ntitle: 2026 Goals\n---\n\nShip Atlas.\n',
+        },
+        chat: (base) => replyThreadTestHost(base),
+      },
+      async ({ page, origin, errors }) => {
+        await page.setViewportSize({ width: 1440, height: 960 })
+
+        // 1. Pre-turn empty state + pinning via fuzzy notebook search before Turn 1
+        await page.goto(`${origin}/thread/ctx-empty`)
+        await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+        const rail = page.locator('.sky-chat-rail')
+        await rail.getByRole('tab', { name: /^Context/ }).click()
+        await rail.getByText('No notebook files gathered yet', { exact: true }).waitFor()
+
+        await rail.getByRole('button', { name: 'Pin file before starting' }).click()
+        const prePicker = rail.getByRole('textbox', { name: 'Search notebook files to pin' })
+        await prePicker.fill('Jane')
+        await rail.getByRole('option', { name: /Jane Doe/ }).click()
+        const prePinnedCard = rail.locator('[data-section="pinned"]')
+        await prePinnedCard.getByText('Jane Doe', { exact: true }).waitFor()
+        assert({
+          given: 'a file pinned before the first message',
+          should: 'appear in the pronounced Pinned card and update the Context tab badge',
+          actual: [await prePinnedCard.isVisible(), await rail.getByRole('tab', { name: /^Context/ }).textContent()],
+          expected: [true, 'Context1'],
+        })
+
+        // 2. Active chat with pronounced Pinned card (user pin + core goal), Gathered by Sky, Left Out, and Turn History
+        interface MockContextDoc {
+          path: string
+          tokens: number
+          pinned?: true
+          userPinned?: true
+          cut?: string
+          title: string
+          kind: string
+          subtitle: string
+        }
+        const state: {
+          turn: number
+          documents: number
+          stats: { kept: number; pruned: number; excluded: number; docTokens: number; budget: number }
+          kept: MockContextDoc[]
+          cut: MockContextDoc[]
+          log: Array<Record<string, unknown>>
+        } = {
+          turn: 3,
+          documents: 4,
+          stats: { kept: 3, pruned: 1, excluded: 0, docTokens: 13600, budget: 120000 },
+          kept: [
+            {
+              path: 'projects/open/Atlas/_project/overview.md',
+              tokens: 6400,
+              pinned: true,
+              userPinned: true,
+              title: 'Atlas Q4 Renewal',
+              kind: 'project',
+              subtitle: 'Project',
+            },
+            {
+              path: 'goals/2026.md',
+              tokens: 1200,
+              pinned: true,
+              title: '2026 Goals',
+              kind: 'note',
+              subtitle: 'Goal',
+            },
+            {
+              path: 'people/Jane-Doe.md',
+              tokens: 6000,
+              title: 'Jane Doe',
+              kind: 'person',
+              subtitle: 'Person · Northwind Labs',
+            },
+          ],
+          cut: [
+            {
+              path: 'orgs/Northwind-Labs.md',
+              tokens: 9400,
+              cut: 'budget',
+              title: 'Northwind Labs',
+              kind: 'org',
+              subtitle: 'Organization',
+            },
+          ],
+          log: [
+            {
+              turn: 1,
+              when: '10:12',
+              kind: 'seed',
+              searches: 1,
+              queries: ['{ documents(where: { rel: "Atlas" }) { path } }'],
+              stats: { kept: 3, pruned: 1, excluded: 0, docTokens: 13600, budget: 120000 },
+              found: 4,
+              added: [],
+              pushedOut: [],
+              tools: [],
+              errors: [],
+            },
+            {
+              turn: 2,
+              when: '10:16',
+              kind: 'same',
+              searches: 0,
+              queries: [],
+              stats: { kept: 3, pruned: 1, excluded: 0, docTokens: 13600, budget: 120000, reused: true },
+              added: [],
+              pushedOut: [],
+              tools: [],
+              errors: [],
+            },
+            {
+              turn: 3,
+              when: '10:19',
+              kind: 'same',
+              searches: 0,
+              queries: [],
+              stats: { kept: 3, pruned: 1, excluded: 0, docTokens: 13600, budget: 120000, reused: true },
+              added: [],
+              pushedOut: [],
+              tools: [],
+              errors: [],
+            },
+          ],
+        }
+
+        await page.route('**/chat/ctx-active', (route) =>
+          route.fulfill({
+            json: {
+              busy: false,
+              documents: state.kept.length,
+              turns: [
+                { role: 'user', content: 'Summarize Atlas renewal.' },
+                { role: 'assistant', content: 'Atlas renewal is on track.' },
+              ],
+            },
+          }),
+        )
+        await page.route('**/chat/ctx-active/context', async (route) => {
+          if (route.request().method() === 'POST') {
+            const { action, path: target } = route.request().postDataJSON() as { action: string; path: string }
+            if (action === 'pin') {
+              const fromCut = state.cut.find((d) => d.path === target)
+              const fromKept = state.kept.find((d) => d.path === target)
+              if (fromCut) {
+                state.cut = state.cut.filter((d) => d.path !== target)
+                state.kept = [...state.kept, { ...fromCut, cut: undefined, pinned: true, userPinned: true }]
+              } else if (fromKept) {
+                state.kept = state.kept.map((d) => (d.path === target ? { ...d, pinned: true, userPinned: true } : d))
+              } else {
+                state.kept = [
+                  ...state.kept,
+                  {
+                    path: target,
+                    tokens: 3800,
+                    pinned: true,
+                    userPinned: true,
+                    title: 'Board Approval Guardrails',
+                    kind: 'note',
+                    subtitle: 'Project · Atlas',
+                  },
+                ]
+              }
+            } else if (action === 'exclude') {
+              const doc = state.kept.find((d) => d.path === target)
+              if (doc) {
+                state.kept = state.kept.filter((d) => d.path !== target)
+                state.cut = [{ ...doc, pinned: undefined, userPinned: undefined, cut: 'excluded by you' }, ...state.cut]
+              }
+            } else if (action === 'release') {
+              const fromCut = state.cut.find((d) => d.path === target)
+              if (fromCut) {
+                state.cut = state.cut.filter((d) => d.path !== target)
+                state.kept = [...state.kept, { ...fromCut, cut: undefined }]
+              } else {
+                state.kept = state.kept.map((d) =>
+                  d.path === target ? { ...d, pinned: undefined, userPinned: undefined } : d,
+                )
+              }
+            }
+            const docTokens = state.kept.reduce((sum, d) => sum + d.tokens, 0)
+            state.stats = { ...state.stats, kept: state.kept.length, docTokens }
+            return route.fulfill({ json: state })
+          }
+          return route.fulfill({ json: state })
+        })
+
+        await page.goto(`${origin}/thread/ctx-active`)
+        await page.getByRole('button', { name: 'Show sidebar', exact: true }).click()
+        await rail.getByRole('tab', { name: /^Context/ }).click()
+
+        const pinnedCard = rail.locator('[data-section="pinned"]')
+        const gatheredSec = rail.locator('[data-section="in-context"]')
+        await pinnedCard.waitFor()
+        await gatheredSec.waitFor()
+
+        assert({
+          given: 'an active chat with pinned and gathered context documents',
+          should: 'render the pronounced Pinned card with Core divider and Gathered by Sky open by default',
+          actual: {
+            pinnedHasAtlas: await pinnedCard.getByText('Atlas Q4 Renewal', { exact: true }).isVisible(),
+            pinnedHasCoreDivider: await pinnedCard.getByText('Core · always kept', { exact: true }).isVisible(),
+            pinnedHasGoal: await pinnedCard.getByText('2026 Goals', { exact: true }).isVisible(),
+            gatheredHasJane: await gatheredSec.getByText('Jane Doe', { exact: true }).isVisible(),
+            hasBudgetLegend: await rail.locator('.sky-ctx-budget-legend').isVisible(),
+          },
+          expected: {
+            pinnedHasAtlas: true,
+            pinnedHasCoreDivider: true,
+            pinnedHasGoal: true,
+            gatheredHasJane: true,
+            hasBudgetLegend: true,
+          },
+        })
+
+        // Drop Jane Doe from Gathered by Sky -> moves to Left Out and auto-expands Left Out with Dropped by you pill.
+        const janeRow = gatheredSec.locator('.sky-ctx-doc-row', { hasText: 'Jane Doe' })
+        await janeRow.hover()
+        await janeRow.getByRole('button', { name: 'Drop Jane Doe from context' }).click()
+        const leftOut = rail.locator('[data-section="left-out"]')
+        await leftOut.getByText('Dropped by you', { exact: true }).waitFor()
+        await leftOut.getByText('Jane Doe', { exact: true }).waitFor()
+
+        // Pin Guardrails via fuzzy picker inside the Pinned card.
+        await pinnedCard.getByRole('button', { name: 'Pin file', exact: true }).click()
+        const pickerInput = pinnedCard.getByRole('textbox', { name: 'Search notebook files to pin' })
+        await pickerInput.fill('Guardrails')
+        await pinnedCard.getByRole('option', { name: /Board Approval Guardrails/ }).click()
+        await pinnedCard.getByText('Board Approval Guardrails', { exact: true }).waitFor()
+
+        // Expand Turn History and verify grouped quiet turns + GraphQL queries inside turn 1.
+        await rail.locator('[data-section="turn-history"] .sky-ctx-disclosure-btn').click()
+        await rail.getByText('Turns 2–3 · No new files read', { exact: true }).waitFor()
+        await rail.locator('.sky-tl').getByRole('button', { name: 'GraphQL queries' }).click()
+        await rail.locator('.sky-tl .sky-gql-string').getByText('"Atlas"').waitFor()
+
+        assert({
+          given: 'Context sidebar pin, drop, picker, and turn history interactions',
           should: 'produce no browser errors',
           actual: errors,
           expected: [],

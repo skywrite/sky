@@ -180,7 +180,7 @@ export function ChatRail({
   const turns = metadata?.turns ?? 0
 
   const contextDocCount =
-    documents ?? (mode === 'saved' ? (savedContext?.kept.length ?? null) : (liveContext.context?.kept.length ?? null))
+    mode === 'saved' ? (savedContext?.kept.length ?? documents) : (liveContext.context?.kept.length ?? documents)
 
   const shownBacklinks = allBacklinks ? backlinks.items : backlinks.items.slice(0, BACKLINKS_SHOWN)
   const hasThreadsOrBranches = branches.length > 0 || replyThreads.length > 0
