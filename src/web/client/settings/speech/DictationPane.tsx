@@ -33,7 +33,7 @@ export function DictationPane({
       </SpeechHero>
       <section className="sky-speech-section">
         <h2>After you stop</h2>
-        <p>Sky checks the names it heard against your notebook. You can edit the draft before saving the entry.</p>
+        <p>Sky checks the names it heard against your notebook. You can edit the draft before saving.</p>
         <Textarea
           className="sky-dictation-example"
           label="Example to-do"
@@ -44,7 +44,7 @@ export function DictationPane({
         />
         <p className="sky-model-footnote">
           <ModelIcon name="info" />
-          Available in Done today, To-dos, Reminders, and Most important.
+          Available in Done Today, To-dos, Reminders, Most Important, and the Groups canvas.
         </p>
       </section>
     </>
