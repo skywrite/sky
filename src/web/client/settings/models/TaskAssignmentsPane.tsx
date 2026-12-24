@@ -10,6 +10,7 @@ import type { ProfileRow, SettingsData } from '../settings.tsx'
 import { AgentPriorityAssignment } from './AgentPriorityAssignment.tsx'
 import { ModelAssignmentRow } from './ModelAssignmentRow.tsx'
 import { ModelIcon } from './ModelIcon.tsx'
+import { PhotosSettingsCard } from './PhotosSettingsCard.tsx'
 import { taskIcon } from './presets.ts'
 import { taskHref } from './routes.ts'
 import { TaskAssignmentDialog } from './TaskAssignmentDialog.tsx'
@@ -58,6 +59,7 @@ export function TaskAssignmentsPane({
             )
           })}
           {label === 'Agents' && data.decisions && <AgentPriorityAssignment data={data} onSaved={onSaved} />}
+          {label === 'Documents' && <PhotosSettingsCard data={data} onSaved={onSaved} />}
         </section>
       ))}
       <p className="sky-model-footnote">

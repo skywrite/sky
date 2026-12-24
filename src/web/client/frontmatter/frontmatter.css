@@ -457,6 +457,12 @@
   display: none;
 }
 
+.sky-rail .sky-rail-sec[data-section='files'] .sky-prop[data-key='attachments'] {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 2px 0 4px;
+  border-bottom: 0;
+}
+
 .sky-rail .sky-prop.sub {
   padding-left: 14px;
 }

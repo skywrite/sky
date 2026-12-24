@@ -323,6 +323,26 @@
 .sky-people-activity li > a {
   min-width: 0;
   overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sky-people-activity-via {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sky-side);
+  color: var(--sky-dim);
+  border: 1px solid var(--sky-border-soft);
+  text-decoration: none;
+}
+.sky-people-recognition-note {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
 }
 .sky-people-activity time {
   grid-column: 2;

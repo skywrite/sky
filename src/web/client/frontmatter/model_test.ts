@@ -6,11 +6,13 @@ import {
   attachmentNames,
   isEmptyFrontmatter,
   joinFrontmatter,
+  readAttachmentEntries,
   readFrontmatter,
   removeAttachment,
   removeKey,
   splitFrontmatter,
   swapChip,
+  updateAttachmentMetadata,
   writeChildValue,
   writeValue,
 } from './model.ts'
@@ -266,4 +268,61 @@ test('frontmatter when preserves duration and range notation without relying on 
     if (previous) Object.defineProperty(globalThis, 'Temporal', previous)
     else delete (globalThis as { Temporal?: unknown }).Temporal
   }
+})
+
+test('frontmatter model - readAttachmentEntries and updateAttachmentMetadata preserve comments and minimal YAML', () => {
+  const initial = `when: 2026-06-14
+# keep this note
+attachments:
+  - { file: "2026-06-14_Kite.jpg" }
+  - file: 2026-06-14_Launch.mov
+    rel: Jane Doe; Maya Lin
+`
+  assert({
+    given: 'frontmatter with flow and block attachment entries including semicolon rel',
+    should: 'read file, rel array, and caption for each entry',
+    actual: readAttachmentEntries(initial),
+    expected: [
+      { file: '2026-06-14_Kite.jpg', rel: [], caption: '' },
+      { file: '2026-06-14_Launch.mov', rel: ['Jane Doe', 'Maya Lin'], caption: '' },
+    ],
+  })
+
+  const annotated = updateAttachmentMetadata(initial, '2026-06-14_Kite.jpg', {
+    rel: ['Jane Doe', 'Maya Lin'],
+    caption: 'Flying the red kite.',
+  })
+  const commaInName = updateAttachmentMetadata(annotated, '2026-06-14_Launch.mov', {
+    rel: ['Jane Doe', 'Smith, Alex'],
+  })
+  const cleared = updateAttachmentMetadata(annotated, '2026-06-14_Kite.jpg', {
+    rel: [],
+    caption: '   ',
+  })
+  const created = updateAttachmentMetadata('title: Park Day\n', '2026-06-14_Inline.jpg', {
+    caption: 'Added from inline view.',
+  })
+
+  assert({
+    given: 'caption and rel patches on existing, comma-in-name, cleared, and previously unlisted attachments',
+    should: 'preserve comments, format rel cleanly, remove cleared keys, and append new entries when absent',
+    actual: [
+      annotated.includes('# keep this note'),
+      readAttachmentEntries(annotated)[0],
+      readAttachmentEntries(commaInName)[1]?.rel,
+      commaInName.includes('- Smith, Alex'),
+      readAttachmentEntries(cleared)[0],
+      cleared.includes('caption:'),
+      readAttachmentEntries(created),
+    ],
+    expected: [
+      true,
+      { file: '2026-06-14_Kite.jpg', rel: ['Jane Doe', 'Maya Lin'], caption: 'Flying the red kite.' },
+      ['Jane Doe', 'Smith, Alex'],
+      true,
+      { file: '2026-06-14_Kite.jpg', rel: [], caption: '' },
+      false,
+      [{ file: '2026-06-14_Inline.jpg', rel: [], caption: 'Added from inline view.' }],
+    ],
+  })
 })

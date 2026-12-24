@@ -31,6 +31,8 @@ export interface NoteFile {
   currentPath(): string | null
   /** Saves now; true once the file holds what the page holds */
   flush(): Promise<boolean>
+  /** Reads the file from disk again after a server-side rewrite (such as renaming an attachment). */
+  reload(): Promise<void>
   /** After a conflict: the page's text over the file's */
   keepMine(): Promise<boolean>
   /** After a conflict: the file's text in place of the page's */
@@ -298,6 +300,18 @@ export function useNoteFile(
     current: () => text.current,
     currentPath: () => opened.current?.path ?? null,
     flush: () => save(),
+    reload: async () => {
+      const note = opened.current
+      if (!note?.path) return
+      const fresh = await call<{ content: string; version: number }>(contentApi(note.path)).catch(() => null)
+      if (!fresh || opened.current !== note) return
+      conflict.current = null
+      note.version = fresh.version
+      note.base = fresh.content
+      text.current = fresh.content
+      setProblem(null)
+      show(fresh.content)
+    },
     keepMine: () => {
       if (alive.current) setProblem(null)
       const kept = conflict.current

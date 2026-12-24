@@ -1,0 +1,50 @@
+.sky-photos-settings {
+  margin-top: 20px;
+}
+
+.sky-photos-model-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-end;
+  min-width: 220px;
+}
+
+.sky-photos-model-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.sky-photos-model-status {
+  font-size: 12.5px;
+  color: var(--sky-dim);
+}
+
+.sky-photos-model-status[data-state='ready'] {
+  color: var(--sky-green);
+}
+
+.sky-photos-model-status[data-state='unsupported'] {
+  color: var(--mantine-color-orange-7);
+}
+
+.sky-photos-error {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--mantine-color-orange-7);
+}
+
+@media (max-width: 650px) {
+  .sky-photos-model-meta {
+    align-items: flex-start;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .sky-photos-model-controls {
+    justify-content: flex-start;
+  }
+}

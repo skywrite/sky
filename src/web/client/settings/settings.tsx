@@ -15,6 +15,7 @@ import { Button, SegmentedControl, Select, useMantineColorScheme } from '@mantin
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { TranscriptionSettings } from '#commands/all/audio/transcript/lib/models.ts'
 import type { NotebookAgent } from '#lib/agents/types.ts'
+import type { PhotosConfig } from '#shared/config/types.ts'
 import type { Effort } from '#universal/ai/effort.ts'
 import type { PodcastSettings } from '#universal/ai/podcastVoices.ts'
 import type { TaskAssignments } from '#universal/ai/tasks.ts'
@@ -127,6 +128,7 @@ export interface SettingsData {
   transcription: TranscriptionSettings
   podcast?: PodcastSettings
   calendar: { classifyEvents: boolean }
+  photos?: PhotosConfig
   /** Each Google account's category, by lower-case email; an account not listed files as Professional */
   google?: { accountCategories: Record<string, 'Professional' | 'Personal'> }
   theme: Theme

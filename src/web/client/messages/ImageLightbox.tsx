@@ -2,6 +2,7 @@ import './ImageLightbox.css'
 import { Button, Modal } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { ConversationImage } from '../../../service/handler/explorer/conversation.ts'
+import { mediaRouteFromFileHref } from '../attachments/mediaTypes.ts'
 
 /** The full image inside the modal, keyed by `src` so switching images resets any load error. */
 function LightboxStage({ image }: { image: ConversationImage }) {
@@ -39,6 +40,40 @@ export function ImageLightbox({
   const multiple = images.length > 1
   const hasPrev = index !== null && index > 0
   const hasNext = index !== null && index < images.length - 1
+  const [revealInfo, setRevealInfo] = useState<{ canReveal: boolean; label: string } | null>(null)
+
+  useEffect(() => {
+    if (!image) {
+      setRevealInfo(null)
+      return
+    }
+    const metaUrl = mediaRouteFromFileHref('meta', image.href)
+    if (!metaUrl) {
+      setRevealInfo(null)
+      return
+    }
+    let alive = true
+    void fetch(metaUrl)
+      .then((r) => (r.ok ? (r.json() as Promise<{ canReveal?: boolean; revealLabel?: string }>) : null))
+      .then((data) => {
+        if (alive && data?.canReveal) {
+          setRevealInfo({ canReveal: true, label: data.revealLabel ?? 'Show in Finder' })
+        } else if (alive) {
+          setRevealInfo(null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [image?.href]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reveal = () => {
+    if (!image) return
+    const revealUrl = mediaRouteFromFileHref('reveal', image.href)
+    if (!revealUrl) return
+    void fetch(revealUrl, { method: 'POST' }).catch(() => {})
+  }
 
   useEffect(() => {
     if (index === null || !multiple) return
@@ -82,6 +117,11 @@ export function ImageLightbox({
               </div>
             )}
             <div className="sky-conv-lightbox-buttons">
+              {revealInfo?.canReveal ? (
+                <Button size="sm" onClick={reveal}>
+                  {revealInfo.label}
+                </Button>
+              ) : null}
               <Button
                 component="a"
                 variant="primary-quiet"

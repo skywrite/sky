@@ -609,7 +609,9 @@ export function useFileDrop(enabled: boolean, onFiles: (files: File[]) => void, 
     if (what === 'text')
       return !target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
     const owner =
-      target?.closest('[data-drop-pad], [data-meeting-drop], [data-meetings-drop], [data-conversation-drop]') ?? null
+      target?.closest(
+        '[data-drop-pad], [data-files-drop], [data-meeting-drop], [data-meetings-drop], [data-conversation-drop]',
+      ) ?? null
     return !owner || owner === event.currentTarget
   }
   const onDragEnter = (event: DragEvent) => {

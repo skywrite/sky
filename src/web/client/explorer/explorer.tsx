@@ -2,19 +2,24 @@ import { ActionIcon, Button, FileButton, Menu, Tooltip } from '@mantine/core'
 import {
   type CSSProperties,
   Fragment,
+  type MouseEvent,
   type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import { flushSync } from 'react-dom'
+import { type AttachmentOrigin, isMessageDocumentPath, isVisualMediaName } from '../attachments/mediaTypes.ts'
+import { type MediaRenameResult, MediaViewer } from '../attachments/MediaViewer.tsx'
 import { stageChatDraft } from '../chat/chatDraft.ts'
 import { highlightCodeBlocks } from '../editor/wysiwyg/highlight.ts'
 import { type EditorHandle, type EditorStatusKind, mountEditor } from '../editor/wysiwyg/mod.ts'
 import { ExtensionFileActions } from '../extensions/extensions.tsx'
 import { IdentityLine } from '../frontmatter/Identity.tsx'
+import { readAttachmentEntries, updateAttachmentMetadata } from '../frontmatter/model.ts'
 import { useOutline } from '../frontmatter/outline.ts'
 import { DocumentRail } from '../frontmatter/Rail.tsx'
 import { useFrontmatter } from '../frontmatter/useFrontmatter.ts'
@@ -253,7 +258,11 @@ const POLL_MS = 4000
  * and re-read whenever it changes on disk: a save or a new capture from the
  * terminal or another session shows up here within seconds, in place.
  */
-function useDoc(file: string, paused: boolean): { doc: ExplorerDoc | null; listing: Listing | null; missing: boolean } {
+function useDoc(
+  file: string,
+  paused: boolean,
+  refreshSeq = 0,
+): { doc: ExplorerDoc | null; listing: Listing | null; missing: boolean } {
   const [doc, setDoc] = useState<ExplorerDoc | null>(null)
   const [listing, setListing] = useState<Listing | null>(null)
   const [missing, setMissing] = useState(false)
@@ -331,7 +340,7 @@ function useDoc(file: string, paused: boolean): { doc: ExplorerDoc | null; listi
       alive = false
       window.clearInterval(timer)
     }
-  }, [file, paused])
+  }, [file, paused, refreshSeq])
   return { doc, listing, missing }
 }
 
@@ -483,12 +492,56 @@ function Editor({
   return <div className="sky-doc-body sky-wysiwyg" ref={rootRef} />
 }
 
+/** Maps a rendered local image `src` back to an attachment filename relative to `docPath`, if it is visual media. */
+function localInlineMediaName(docPath: string, src: string): string | null {
+  const clean = src.split(/[?#]/, 1)[0] ?? ''
+  if (!clean) return null
+  const prefix = '/docs/_api/file/'
+  let relPath = ''
+  if (clean.startsWith(prefix)) {
+    const raw = clean
+      .slice(prefix.length)
+      .split('/')
+      .map((seg) => decodeSegment(seg))
+      .join('/')
+    const dir = parentOf(docPath)
+    if (dir) {
+      if (raw.startsWith(`${dir}/`)) relPath = raw.slice(dir.length + 1)
+      else return null
+    } else {
+      relPath = raw
+    }
+  } else if (!/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(clean)) {
+    relPath = clean
+      .replace(/^\.\//, '')
+      .split('/')
+      .map((seg) => decodeSegment(seg))
+      .join('/')
+  } else {
+    return null
+  }
+  if (!relPath || relPath.startsWith('..') || !isVisualMediaName(relPath)) return null
+  return relPath
+}
+
+/** Collects local visual media filenames referenced via `<img src="...">` in rendered document HTML. */
+function inlineMediaFilesOf(docPath: string, html: string | undefined): Set<string> {
+  const out = new Set<string>()
+  if (!docPath || !html) return out
+  const imgRe = /<img\b[^>]*\bsrc="([^"]+)"/gi
+  for (const match of html.matchAll(imgRe)) {
+    const name = localInlineMediaName(docPath, match[1] ?? '')
+    if (name) out.add(name)
+  }
+  return out
+}
+
 /**
  * The rendered body of a file, its code blocks colored the way the editor colors them (FEN-1).
  * The HTML goes in by hand, once per change: React re-applies `dangerouslySetInnerHTML` on every
  * render of the page, which would strip the coloring again.
  */
-export function RenderedBody({ html }: { html: string }) {
+export function RenderedBody({ html, onImageClick }: { html: string; onImageClick?: (src: string) => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const root = ref.current
@@ -496,7 +549,17 @@ export function RenderedBody({ html }: { html: string }) {
     root.innerHTML = html
     highlightCodeBlocks(root)
   }, [html])
-  return <div className="sky-doc-body" ref={ref} />
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!onImageClick || event.defaultPrevented || event.button !== 0) return
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (window.getSelection()?.toString()) return
+    const target = event.target as Element | null
+    const img = target?.closest('img')
+    if (!img || img.closest('a[href]')) return
+    const src = img.getAttribute('src')
+    if (src) onImageClick(src)
+  }
+  return <div className="sky-doc-body" ref={ref} onClick={handleClick} />
 }
 
 /**
@@ -540,8 +603,9 @@ export function DocView({
 }) {
   // Editing is per file — turning the page ends it.
   const [editingFile, setEditingFile] = useState<string | null>(edit ? file : null)
+  const [docRefreshSeq, setDocRefreshSeq] = useState(0)
   const editing = file !== '' && editingFile === file
-  const { doc, listing, missing } = useDoc(file, editing)
+  const { doc, listing, missing } = useDoc(file, editing, docRefreshSeq)
   const canToggleEditing = !removal.removing && file !== '' && !missing && (editing || doc?.path === file)
   const viewRef = useRef<HTMLDivElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
@@ -636,6 +700,44 @@ export function DocView({
         }
       : undefined,
   )
+  const [viewerFile, setViewerFile] = useState<string | null>(null)
+  useEffect(() => {
+    setViewerFile(null)
+  }, [file])
+  const attachmentEntries = useMemo(() => readAttachmentEntries(frontmatter.body), [frontmatter.body])
+  const visualEntries = useMemo(
+    () => attachmentEntries.filter((entry) => isVisualMediaName(entry.file)),
+    [attachmentEntries],
+  )
+  const viewerItems = useMemo(() => {
+    if (!viewerFile || visualEntries.some((entry) => entry.file === viewerFile)) return visualEntries
+    return [...visualEntries, { file: viewerFile, rel: [], caption: '' }]
+  }, [visualEntries, viewerFile])
+  const viewerOrigin: AttachmentOrigin = isMessageDocumentPath(file)
+    ? 'message'
+    : viewerFile && !visualEntries.some((entry) => entry.file === viewerFile)
+      ? 'inline'
+      : 'attached'
+  const inlineFiles = useMemo(() => inlineMediaFilesOf(file, doc?.html), [file, doc?.html])
+  const openInlineImage = useCallback(
+    (src: string) => {
+      const name = localInlineMediaName(file, src)
+      if (name) setViewerFile(name)
+    },
+    [file],
+  )
+  const beforeRename = useCallback(async () => {
+    await editor.current?.savePending()
+  }, [])
+  const handleRenamed = useCallback(
+    (result: MediaRenameResult) => {
+      if (result.frontmatter !== undefined) frontmatter.adopt(result.frontmatter)
+      if (editing) editor.current?.reload()
+      else setDocRefreshSeq((n) => n + 1)
+      setViewerFile((cur) => (cur === result.oldFile ? result.newFile : cur))
+    },
+    [editing, frontmatter],
+  )
   const { open: railOpen, toggle: toggleRail } = useRail(file)
   const canAddAudio = Boolean(
     !editing &&
@@ -656,8 +758,8 @@ export function DocView({
       ? String(titleRow.value)
       : name?.replace(/\.md$/i, '').replaceAll('-', ' ') || 'Explorer'
   useEffect(() => {
-    document.title = `sky · ${title}`
-  }, [title])
+    if (!viewerFile) document.title = `sky · ${title}`
+  }, [title, viewerFile])
 
   const exportPdf = async () => {
     if (exporting) return
@@ -793,6 +895,11 @@ export function DocView({
                   </ActionIcon>
                 </Menu.Target>
                 <Menu.Dropdown>
+                  {!editing && (
+                    <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
+                      Manage collections
+                    </Menu.Item>
+                  )}
                   <Menu.Item
                     onClick={() => openFind(editing)}
                     rightSection={
@@ -885,13 +992,47 @@ export function DocView({
           ) : doc ? (
             <article className="sky-doc" style={{ '--sky-doc-scale': scale } as CSSProperties}>
               <IdentityLine state={frontmatter} file={doc.path} />
-              {doc.html ? <RenderedBody html={doc.html} /> : <p className="sky-doc-empty">This file is empty.</p>}
+              {doc.html ? (
+                <RenderedBody html={doc.html} onImageClick={openInlineImage} />
+              ) : (
+                <p className="sky-doc-empty">This file is empty.</p>
+              )}
             </article>
           ) : null}
         </div>
       </div>
       {file && !missing && railOpen && (editing || doc) ? (
-        <DocumentRail state={frontmatter} file={file} day={doc?.day ?? null} outline={outline} onToggle={toggleRail} />
+        <DocumentRail
+          state={frontmatter}
+          file={file}
+          day={doc?.day ?? null}
+          documentTitle={title}
+          inlineFiles={inlineFiles}
+          viewerFile={viewerFile}
+          onViewerFileChange={setViewerFile}
+          renderViewer={false}
+          beforeRename={beforeRename}
+          onRenamed={handleRenamed}
+          outline={outline}
+          onToggle={toggleRail}
+        />
+      ) : null}
+      {file && !missing && (editing || doc) ? (
+        <MediaViewer
+          docPath={file}
+          documentTitle={title}
+          items={viewerItems}
+          activeFile={viewerFile}
+          origin={viewerOrigin}
+          resolved={frontmatter.resolved}
+          onSelectFile={(next) => setViewerFile(next)}
+          onClose={() => setViewerFile(null)}
+          onUpdateMetadata={(target, patch) =>
+            frontmatter.amend((body) => updateAttachmentMetadata(body, target, patch))
+          }
+          beforeRename={beforeRename}
+          onRenamed={handleRenamed}
+        />
       ) : null}
       {replaced && (
         <Fragment key={replaced.key}>

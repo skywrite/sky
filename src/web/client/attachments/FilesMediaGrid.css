@@ -1,0 +1,333 @@
+/* Unified photo & video thumbnails under Files in the Details rail. */
+
+.sky-files-media-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.sky-files-media-grid[data-count='1'] {
+  grid-template-columns: 1fr;
+}
+
+.sky-files-media-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+
+.sky-files-media-card[data-span='full'] {
+  grid-column: 1 / -1;
+}
+
+.sky-files-thumb-btn {
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--sky-s2);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-files-media-card[data-span='full'] .sky-files-thumb-btn {
+  aspect-ratio: 16 / 9;
+}
+
+.sky-files-thumb-btn:hover {
+  border-color: var(--sky-accent);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+}
+
+.sky-files-thumb-btn:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+}
+
+.sky-files-thumb-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sky-files-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  color: var(--sky-dim);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.sky-files-play {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(20, 24, 29, 0.72);
+  backdrop-filter: blur(5px);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+.sky-files-media-card[data-span='full'] .sky-files-play {
+  width: 44px;
+  height: 44px;
+}
+
+.sky-files-badge {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(20, 24, 29, 0.74);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.sky-files-badge[data-pos='tl'] {
+  top: 6px;
+  left: 6px;
+}
+
+.sky-files-badge[data-pos='br'] {
+  bottom: 6px;
+  right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-files-tile-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(20, 24, 29, 0.62);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 2;
+  opacity: 0.78;
+  transition:
+    opacity 140ms ease,
+    background 140ms ease,
+    transform 120ms ease;
+}
+
+.sky-files-media-card:hover .sky-files-tile-remove,
+.sky-files-media-card:focus-within .sky-files-tile-remove,
+.sky-files-tile-remove:focus-visible {
+  opacity: 1;
+}
+
+.sky-files-tile-remove:hover {
+  background: var(--sky-action-danger);
+  border-color: transparent;
+  transform: scale(1.06);
+}
+
+.sky-files-media-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sky-files-media-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.32;
+  color: var(--sky-text);
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.sky-files-media-name:hover {
+  color: var(--sky-accent);
+  text-decoration: underline;
+}
+
+.sky-files-media-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sky-files-person-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  color: var(--sky-text-2);
+  font-size: 11px;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.sky-files-person-pill:hover {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-files-other-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.sky-files-media-grid + .sky-files-other-list {
+  margin-top: 6px;
+  border-top: 1px solid var(--sky-border-soft);
+  padding-top: 8px;
+}
+
+.sky-files-other-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sky-files-other-remove {
+  border: 0;
+  background: transparent;
+  color: var(--sky-dim);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sky-files-other-remove:hover {
+  color: var(--sky-text);
+  background: var(--sky-hover);
+}
+
+/* Pulled-in message attachments (actions/messages/*.md): compact archived rows distinct from dragged journal photos. */
+.sky-files-origin-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--sky-dim);
+}
+
+.sky-files-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sky-files-message-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-side);
+  min-width: 0;
+}
+
+.sky-files-message-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sky-files-message-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex: none;
+  background: var(--sky-s2);
+  border: 1px solid var(--sky-border-soft);
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--sky-dim);
+}
+
+.sky-files-message-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sky-files-message-name {
+  font-size: 12.5px;
+  font-weight: 540;
+  color: var(--sky-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-files-message-btn:hover .sky-files-message-name {
+  color: var(--sky-accent);
+  text-decoration: underline;
+}
+
+.sky-files-message-tag {
+  font-size: 11px;
+  color: var(--sky-dim);
+}

@@ -11,6 +11,8 @@ import { useMediaQuery } from '@mantine/hooks'
 import { type DragEvent, useEffect, useState } from 'react'
 import { type DayFile, readListing } from '../attachments/files.tsx'
 import { type ListedFile, type Locate, type Located, post, sizeLabel, uploadBytes } from '../attachments/keep.ts'
+import { attachmentRenameHref, isPhotoName } from '../attachments/mediaTypes.ts'
+import type { MediaRenameResult } from '../attachments/MediaViewer.tsx'
 
 /** What adding did — the note's words, and what Undo reverses. */
 export interface Attached {
@@ -20,6 +22,11 @@ export interface Attached {
   from: Located | null
   /** The file was beside the document already; only the list changed */
   already: boolean
+  namingStatus?: 'preserved' | 'described' | 'fallback'
+  namingError?: string
+  /** City-level Sky Place reference resolved from EXIF GPS on drop (e.g. `places/FR/Paris`). */
+  locationRef?: string
+  locationLabel?: string
 }
 
 function api(route: 'attach' | 'attach-locate' | 'attach-move', file: string): string {
@@ -50,16 +57,50 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
   if (locate.already) return listedOnly(file.name)
   const original = locate.match?.path ?? locate.ambiguous[0]?.path ?? null
   if (original) {
-    const moved = await post<{ file: string; moveId: string; from: Located }>(api('attach-move', doc), {
+    const moved = await post<{
+      file: string
+      moveId: string
+      from: Located
+      namingStatus?: 'preserved' | 'described' | 'fallback'
+      namingError?: string
+      locationRef?: string
+      locationLabel?: string
+    }>(api('attach-move', doc), {
       token: locate.token,
       path: original,
       name: file.name,
     })
-    return { name: moved.file, moved: true, moveId: moved.moveId, from: moved.from, already: false }
+    return {
+      name: moved.file,
+      moved: true,
+      moveId: moved.moveId,
+      from: moved.from,
+      already: false,
+      ...(moved.namingStatus ? { namingStatus: moved.namingStatus } : {}),
+      ...(moved.namingError ? { namingError: moved.namingError } : {}),
+      ...(moved.locationRef ? { locationRef: moved.locationRef } : {}),
+      ...(moved.locationLabel ? { locationLabel: moved.locationLabel } : {}),
+    }
   }
   const url = `${api('attach', doc)}?name=${encodeURIComponent(file.name)}`
-  const copied = await uploadBytes<{ file: string }>(url, file, onProgress)
-  return { name: copied.file, moved: false, moveId: null, from: null, already: false }
+  const copied = await uploadBytes<{
+    file: string
+    namingStatus?: 'preserved' | 'described' | 'fallback'
+    namingError?: string
+    locationRef?: string
+    locationLabel?: string
+  }>(url, file, onProgress)
+  return {
+    name: copied.file,
+    moved: false,
+    moveId: null,
+    from: null,
+    already: false,
+    ...(copied.namingStatus ? { namingStatus: copied.namingStatus } : {}),
+    ...(copied.namingError ? { namingError: copied.namingError } : {}),
+    ...(copied.locationRef ? { locationRef: copied.locationRef } : {}),
+    ...(copied.locationLabel ? { locationLabel: copied.locationLabel } : {}),
+  }
 }
 
 /** A file that was beside the document all along: nothing moved, the list gained its name. */
@@ -238,33 +279,36 @@ function AttachDialog({
 
 const NOTE_MS = 8000
 
-/**
- * The pad under the document's files: drop on it, or open the dialog. While a file is on its way
- * the pad says so; after, a note says what happened and holds Undo for a moment.
- */
-export function AttachFiles({
+export interface AttachFilesController {
+  busy: string | null
+  problem: string | null
+  attached: Attached[] | null
+  take: (files: File[]) => Promise<void>
+  pick: (names: string[]) => Promise<void>
+  undo: () => Promise<void>
+}
+
+export function useAttachFiles({
   file,
-  day,
-  listed,
   onAdd,
   onRemove,
+  onAttached,
+  beforeRename,
+  onRenamed,
 }: {
-  /** The document's notebook path */
   file: string
-  day?: string | null
-  /** The names the document lists already */
-  listed: string[]
-  /** A file is beside the document now: list it */
-  onAdd: (name: string) => void
-  /** A move was undone: unlist it */
-  onRemove: (name: string) => void
-}) {
-  const [over, setOver] = useState(0)
+  onAdd: (name: string, initialRel?: readonly string[]) => void | Promise<void>
+  onRemove: (name: string) => void | Promise<void>
+  /** Called once a drop or file-picker bring completes attaching files. */
+  onAttached?: (attached: Attached[]) => void
+  /** Flush pending edits before renaming an already-present photo on disk. */
+  beforeRename?: () => Promise<void>
+  /** Sync frontmatter and document view if an already-present photo was auto-renamed on drop. */
+  onRenamed?: (result: MediaRenameResult) => void
+}): AttachFilesController {
   const [busy, setBusy] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [attached, setAttached] = useState<Attached[] | null>(null)
-  const [dialog, setDialog] = useState(false)
-  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
 
   useEffect(() => {
     if (!attached) return
@@ -273,17 +317,46 @@ export function AttachFiles({
   }, [attached])
 
   const take = async (files: File[]) => {
-    if (files.length === 0 || busy) return
+    if (files.length === 0 || busy || !file) return
     setProblem(null)
     setAttached(null)
     const done: Attached[] = []
     try {
       for (const f of files) {
-        setBusy(`Adding ${f.name}…`)
-        const result = await attachFile(f, file, (fraction) =>
+        const photo = isPhotoName(f.name)
+        setBusy(photo ? `Adding & naming ${f.name}…` : `Adding ${f.name}…`)
+        let result = await attachFile(f, file, (fraction) =>
           setBusy(`Copying ${f.name} · ${Math.round(fraction * 100)}%`),
         )
-        onAdd(result.name)
+        await onAdd(result.name, result.locationRef ? [result.locationRef] : undefined)
+        // If the photo already sat in this day's attachments folder (for example after being
+        // previously unlisted), still run EXIF prefixing + automatic naming on drop.
+        if (result.already && photo) {
+          setBusy(`Naming ${result.name}…`)
+          try {
+            await beforeRename?.()
+            const res = await fetch(attachmentRenameHref(file, result.name), {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ autoDescribe: true, autoSuffix: true }),
+            })
+            if (res.ok) {
+              const data = (await res.json().catch(() => ({}))) as {
+                oldFile?: string
+                newFile?: string
+                unchanged?: boolean
+                frontmatter?: string | null
+              }
+              if (!data.unchanged && data.newFile && data.newFile !== result.name) {
+                const oldFile = data.oldFile ?? result.name
+                result = { ...result, name: data.newFile, namingStatus: 'described' }
+                onRenamed?.({ oldFile, newFile: data.newFile, frontmatter: data.frontmatter })
+              }
+            }
+          } catch {
+            // Keep the listed photo as-is if post-list naming could not run.
+          }
+        }
         done.push(result)
       }
     } catch (err) {
@@ -291,18 +364,22 @@ export function AttachFiles({
     } finally {
       setBusy(null)
     }
-    if (done.length > 0) setAttached(done)
+    if (done.length > 0) {
+      setAttached(done)
+      const fallbackError = done.find((a) => a.namingStatus === 'fallback' && a.namingError)?.namingError
+      if (fallbackError) setProblem(`Auto-naming unavailable: ${fallbackError}`)
+      onAttached?.(done)
+    }
   }
 
-  const pick = (names: string[]) => {
-    setDialog(false)
-    for (const name of names) onAdd(name)
-    setAttached(names.map(listedOnly))
-  }
-
-  const bring = (files: File[]) => {
-    setDialog(false)
-    void take(files)
+  const pick = async (names: string[]) => {
+    setProblem(null)
+    try {
+      for (const name of names) await onAdd(name)
+      setAttached(names.map(listedOnly))
+    } catch (err) {
+      setProblem((err as Error).message)
+    }
   }
 
   const undo = async () => {
@@ -314,42 +391,99 @@ export function AttachFiles({
       setProblem((err as Error).message)
       return
     }
-    for (const a of items) if (a.moved) onRemove(a.name)
+    for (const a of items) if (a.moved) await onRemove(a.name)
+  }
+
+  return { busy, problem, attached, take, pick, undo }
+}
+
+/**
+ * The pad under the document's files: drop anywhere on the Files section (or this pad), or open the dialog.
+ * While a file is on its way the pad says so; after, a note says what happened and holds Undo for a moment.
+ */
+export function AttachFiles({
+  file,
+  day,
+  listed,
+  onAdd,
+  onRemove,
+  controller,
+  dragging = false,
+}: {
+  /** The document's notebook path */
+  file: string
+  day?: string | null
+  /** The names the document lists already */
+  listed: string[]
+  /** A file is beside the document now: list it */
+  onAdd: (name: string) => void | Promise<void>
+  /** A move was undone: unlist it */
+  onRemove: (name: string) => void | Promise<void>
+  /** Optional shared controller owned by the parent Files section drop target */
+  controller?: AttachFilesController
+  /** Highlight state when files are being dragged over the enclosing Files section */
+  dragging?: boolean
+}) {
+  const internal = useAttachFiles({ file, onAdd, onRemove })
+  const active = controller ?? internal
+  const [over, setOver] = useState(0)
+  const [dialog, setDialog] = useState(false)
+  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+  const pick = (names: string[]) => {
+    setDialog(false)
+    void active.pick(names)
+  }
+
+  const bring = (files: File[]) => {
+    setDialog(false)
+    void active.take(files)
   }
 
   const drop = (event: DragEvent) => {
-    if (!hasFiles(event)) return
+    if (controller || !hasFiles(event)) return
     event.preventDefault()
     setOver(0)
-    void take(event.dataTransfer ? Array.from(event.dataTransfer.files) : [])
+    void active.take(event.dataTransfer ? Array.from(event.dataTransfer.files) : [])
   }
 
   return (
     <div className="sky-rail-attach">
       <div
         className="sky-rail-pad"
-        data-over={over > 0 ? '' : undefined}
-        data-busy={busy ? '' : undefined}
-        onDragEnter={(e) => hasFiles(e) && setOver((n) => n + 1)}
-        onDragOver={(e) => hasFiles(e) && e.preventDefault()}
-        onDragLeave={(e) => hasFiles(e) && setOver((n) => Math.max(0, n - 1))}
-        onDrop={drop}
+        data-over={dragging || over > 0 ? '' : undefined}
+        data-busy={active.busy ? '' : undefined}
+        onDragEnter={controller ? undefined : (e) => hasFiles(e) && setOver((n) => n + 1)}
+        onDragOver={
+          controller
+            ? undefined
+            : (e) => {
+                if (!hasFiles(e)) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'copy'
+              }
+        }
+        onDragLeave={controller ? undefined : (e) => hasFiles(e) && setOver((n) => Math.max(0, n - 1))}
+        onDrop={controller ? undefined : drop}
       >
-        {busy ?? (
-          <>
-            <span className="sky-rail-drop-words">Drop a file here, or </span>
-            <button type="button" className="sky-rail-choose" onClick={() => setDialog(true)}>
-              choose files…
-            </button>
-          </>
-        )}
+        {active.busy ??
+          (dragging ? (
+            <span>Drop to attach to this document</span>
+          ) : (
+            <>
+              <span className="sky-rail-drop-words">Drop a file here, or </span>
+              <button type="button" className="sky-rail-choose" onClick={() => setDialog(true)}>
+                choose files…
+              </button>
+            </>
+          ))}
       </div>
-      {problem ? <p className="sky-rail-problem">{problem}</p> : null}
-      {attached ? (
+      {active.problem ? <p className="sky-rail-problem">{active.problem}</p> : null}
+      {active.attached ? (
         <p className="sky-rail-note">
-          <span>{attachedLine(attached)}</span>
-          {attached.some((a) => a.moved) ? (
-            <button type="button" className="sky-rail-undo" onClick={() => void undo()}>
+          <span>{attachedLine(active.attached)}</span>
+          {active.attached.some((a) => a.moved) ? (
+            <button type="button" className="sky-rail-undo" onClick={() => void active.undo()}>
               Undo
             </button>
           ) : null}

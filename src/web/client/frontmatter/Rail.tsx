@@ -5,13 +5,26 @@
  * at the header's end.
  */
 
-import { Fragment, type ReactNode, useEffect, useState } from 'react'
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react'
+import { FilesMediaGrid } from '../attachments/FilesMediaGrid.tsx'
+import { isMessageDocumentPath, isVisualMediaName } from '../attachments/mediaTypes.ts'
+import { type MediaRenameResult, MediaViewer } from '../attachments/MediaViewer.tsx'
+import { useFileDrop } from '../import/import.tsx'
 import { LinksInput } from '../links/links.tsx'
 import { RailToggle } from '../shell/railToggle.tsx'
-import { AttachFiles } from './attach.tsx'
+import { AttachFiles, useAttachFiles } from './attach.tsx'
 import { type Backlink, fetchBacklinks } from './complete.ts'
 import { homeOf, kindOf, railSectionOf, TYPE_MARKS } from './kinds.ts'
-import { addAttachment, addKey, isEmptyRow, removeAttachment, type Row, writeValue } from './model.ts'
+import {
+  addAttachment,
+  addKey,
+  isEmptyRow,
+  readAttachmentEntries,
+  removeAttachment,
+  type Row,
+  updateAttachmentMetadata,
+  writeValue,
+} from './model.ts'
 import { AddProperty, hrefOf, PropRow, YamlFace } from './rows.tsx'
 import type { FrontmatterState } from './useFrontmatter.ts'
 
@@ -80,14 +93,22 @@ function Section({
   count,
   children,
   extra,
+  drop,
 }: {
   title: string
   count?: number
   children: ReactNode
   extra?: ReactNode
+  drop?: ReturnType<typeof useFileDrop>
 }) {
   return (
-    <section className="sky-rail-sec" data-section={title.toLowerCase().replace(/\s+/g, '-')}>
+    <section
+      className="sky-rail-sec"
+      data-section={title.toLowerCase().replace(/\s+/g, '-')}
+      data-files-drop={drop ? '' : undefined}
+      data-dragging={drop?.dragging ? '' : undefined}
+      {...(drop ? drop.handlers : undefined)}
+    >
       <h2 className="sky-rail-sec-h">
         <span>{title}</span>
         {count !== undefined ? <span className="sky-rail-count">{count}</span> : null}
@@ -102,6 +123,13 @@ export function DocumentRail({
   state,
   file,
   day,
+  documentTitle,
+  inlineFiles,
+  viewerFile,
+  onViewerFileChange,
+  renderViewer = true,
+  beforeRename,
+  onRenamed,
   outline,
   onToggle,
 }: {
@@ -109,6 +137,19 @@ export function DocumentRail({
   file: string
   /** The day a document under time/ belongs to, when it does */
   day?: string | null
+  /** Document title shown in the MediaViewer browser tab title */
+  documentTitle?: string
+  /** Attachment filenames currently referenced inline in the document body */
+  inlineFiles?: ReadonlySet<string>
+  /** Optional controlled active viewer filename (when parent owns MediaViewer across rail collapse) */
+  viewerFile?: string | null
+  onViewerFileChange?: (file: string | null) => void
+  /** Set false when the parent mounts MediaViewer outside the rail */
+  renderViewer?: boolean
+  /** Flush pending saves before renaming an attachment on disk */
+  beforeRename?: () => Promise<void>
+  /** Sync document/editor state after an attachment rename succeeds */
+  onRenamed?: (result: MediaRenameResult) => void
   outline: OutlineItem[]
   /** Folds the rail away — the chevron in its corner. Absent where the rail sits inline, under a heading of its own. */
   onToggle?: () => void
@@ -116,6 +157,13 @@ export function DocumentRail({
   const dir = file.split('/')[0] ?? ''
   const [face, setFace] = useState<Face>(rememberedFace)
   const [allBacklinks, setAllBacklinks] = useState(false)
+  const [internalViewerFile, setInternalViewerFile] = useState<string | null>(null)
+  const activeViewerFile = onViewerFileChange ? (viewerFile ?? null) : internalViewerFile
+  const setActiveViewerFile = onViewerFileChange ?? setInternalViewerFile
+  useEffect(() => {
+    if (!onViewerFileChange) setInternalViewerFile(null)
+  }, [file, onViewerFileChange])
+
   const backlinks = useBacklinks(file, state.body)
   const shownFace: Face = state.error && face === 'properties' ? 'yaml' : face
   const choose = (next: Face) => {
@@ -129,13 +177,50 @@ export function DocumentRail({
     railRows.filter((row) => railSectionOf(row.kind) === section)
   const links = rowsOf('links')
   const files = rowsOf('files')
+  const otherFileRows = files.filter((r) => r.key !== 'attachments')
+  const attachmentEntries = useMemo(() => readAttachmentEntries(state.body), [state.body])
+  const visualEntries = useMemo(
+    () => attachmentEntries.filter((entry) => isVisualMediaName(entry.file)),
+    [attachmentEntries],
+  )
   const document = rowsOf('document')
   const present = new Set<string>(state.rows.map((row) => row.key))
   const readOnly = state.readOnly
   const tags = !readOnly && !state.error && !present.has('tags') ? [MISSING_TAGS] : rowsOf('tags')
-  // A file can be added while editing, as long as the front matter reads as rows to list it in and
-  // there is a document to keep it beside — a note written on the day has none until its first save.
-  const canAttach = !readOnly && !state.error && file !== ''
+  // A file can be dropped or chosen in both reading and editing views on any saved non-message document
+  // whose front matter parses cleanly — a blank note on the day waits until its first save.
+  const isMessageDoc = isMessageDocumentPath(file)
+  const canAttach = !state.error && file !== '' && !isMessageDoc
+  const fileCount = attachmentEntries.length + chipCount(otherFileRows)
+  const handleAddAttachment = async (name: string, initialRel?: readonly string[]) => {
+    await state.amend((body) => {
+      const added = addAttachment(body, name)
+      if (!initialRel || initialRel.length === 0) return added
+      const existing = readAttachmentEntries(added).find((e) => e.file === name)?.rel ?? []
+      const merged = [...new Set([...existing, ...initialRel])]
+      return updateAttachmentMetadata(added, name, { rel: merged })
+    })
+  }
+  const handleRemoveAttachment = async (name: string) => {
+    await state.amend((body) => removeAttachment(body, name))
+  }
+  const attachController = useAttachFiles({
+    file,
+    onAdd: handleAddAttachment,
+    onRemove: handleRemoveAttachment,
+    beforeRename,
+    onRenamed: (result) => {
+      if (result.frontmatter !== undefined) state.adopt(result.frontmatter)
+      onRenamed?.(result)
+    },
+    onAttached: (done) => {
+      // Pop open the media viewer right after dropping a photo or video so face recognition,
+      // naming, and captions can be reviewed immediately (like dropping a recording on a meeting).
+      const firstVisual = done.find((a) => isVisualMediaName(a.name))
+      if (firstVisual) setActiveViewerFile(firstVisual.name)
+    },
+  })
+  const filesDrop = useFileDrop(canAttach, (dropped) => void attachController.take(dropped))
   const row = (r: (typeof state.rows)[number]) => (
     <Fragment key={r.key}>
       <PropRow
@@ -193,17 +278,43 @@ export function DocumentRail({
           ) : null}
         </Section>
       ) : null}
-      {files.length > 0 || canAttach || day ? (
-        <Section title="Files" count={chipCount(files) || undefined}>
-          {files.map(row)}
-          {files.length === 0 && !canAttach ? <p className="sky-rail-empty">No files yet.</p> : null}
+      {files.length > 0 || attachmentEntries.length > 0 || canAttach || day ? (
+        <Section
+          title="Files"
+          count={fileCount || undefined}
+          drop={canAttach ? filesDrop : undefined}
+          extra={filesDrop.dragging ? <span className="sky-rail-drop-hint">Drop to attach</span> : null}
+        >
+          {otherFileRows.map(row)}
+          {attachmentEntries.length > 0 ? (
+            <div className="sky-prop" data-key="attachments" data-kind="files">
+              <span className="sky-prop-key">attachments</span>
+              <div className="sky-prop-value">
+                <FilesMediaGrid
+                  docPath={file}
+                  entries={attachmentEntries}
+                  inlineFiles={inlineFiles}
+                  isMessageDoc={isMessageDoc}
+                  editable={canAttach}
+                  resolved={state.resolved}
+                  onOpenViewer={(name) => setActiveViewerFile(name)}
+                  onRemoveAttachment={(name) => void handleRemoveAttachment(name)}
+                />
+              </div>
+            </div>
+          ) : null}
+          {attachmentEntries.length === 0 && otherFileRows.length === 0 && !canAttach ? (
+            <p className="sky-rail-empty">No files yet.</p>
+          ) : null}
           {canAttach ? (
             <AttachFiles
               file={file}
               day={day}
-              listed={files.flatMap((r) => (Array.isArray(r.value) ? r.value : []))}
-              onAdd={(name) => state.update((body) => addAttachment(body, name))}
-              onRemove={(name) => state.update((body) => removeAttachment(body, name))}
+              listed={attachmentEntries.map((e) => e.file)}
+              onAdd={handleAddAttachment}
+              onRemove={handleRemoveAttachment}
+              controller={attachController}
+              dragging={Boolean(filesDrop.dragging)}
             />
           ) : null}
           {/* A note of a day: the day's files, all of them, as a page. */}
@@ -271,6 +382,24 @@ export function DocumentRail({
           </>
         )}
       </Section>
+      {renderViewer && file ? (
+        <MediaViewer
+          docPath={file}
+          documentTitle={documentTitle || file.split('/').pop()?.replace(/\.md$/i, '') || 'Document'}
+          items={visualEntries}
+          activeFile={activeViewerFile}
+          origin={isMessageDoc ? 'message' : 'attached'}
+          resolved={state.resolved}
+          onSelectFile={(next) => setActiveViewerFile(next)}
+          onClose={() => setActiveViewerFile(null)}
+          onUpdateMetadata={(target, patch) => state.amend((body) => updateAttachmentMetadata(body, target, patch))}
+          beforeRename={beforeRename}
+          onRenamed={(result) => {
+            if (result.frontmatter !== undefined) state.adopt(result.frontmatter)
+            onRenamed?.(result)
+          }}
+        />
+      ) : null}
     </aside>
   )
 }

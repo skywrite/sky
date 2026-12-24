@@ -15,12 +15,16 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { isVisualMediaName } from '../attachments/mediaTypes.ts'
+import { type MediaRenameResult, MediaViewer } from '../attachments/MediaViewer.tsx'
 import { type EditorHandle, mountEditor } from '../editor/wysiwyg/mod.ts'
 import { fileHref, resolveImageSrc, useDocScale } from '../explorer/explorer.tsx'
+import { readAttachmentEntries, updateAttachmentMetadata } from '../frontmatter/model.ts'
 import { useOutline } from '../frontmatter/outline.ts'
 import { DocumentRail } from '../frontmatter/Rail.tsx'
 import { useFrontmatter } from '../frontmatter/useFrontmatter.ts'
@@ -171,6 +175,14 @@ function NotePage({
         }
       : undefined,
   )
+  const [viewerFile, setViewerFile] = useState<string | null>(null)
+  useEffect(() => {
+    setViewerFile(null)
+  }, [file.path])
+  const visualEntries = useMemo(
+    () => readAttachmentEntries(frontmatter.body).filter((entry) => isVisualMediaName(entry.file)),
+    [frontmatter.body],
+  )
   const { open: railOpen, toggle: toggleRail } = useRail(`notes/${ymd}`)
   const [scale] = useDocScale()
   const outline = useOutline(scrollRef, [shown?.generation, view])
@@ -179,11 +191,12 @@ function NotePage({
   const ready = shown !== null && !missing
   const dayHref = `/${ymd}`
   const dayLabel = `${new PlainDate(ymd).dayLong}, ${shortDate(ymd)}`
+  const noteTitle = title || (file.kind === 'loading' ? 'Note' : file.path ? 'Untitled note' : 'New note')
   useEffect(() => {
-    document.title = missing
-      ? 'sky · Note not found'
-      : `sky · ${title || (file.kind === 'loading' ? 'Note' : file.path ? 'Untitled note' : 'New note')}`
-  }, [missing, title, file.kind, file.path])
+    if (!viewerFile) {
+      document.title = missing ? 'sky · Note not found' : `sky · ${noteTitle}`
+    }
+  }, [missing, noteTitle, viewerFile])
 
   const copyPath = async () => {
     if (!file.path) return
@@ -199,6 +212,18 @@ function NotePage({
     event.preventDefault()
     if (event.type === 'drop') void attach([...event.dataTransfer.files])
   }
+
+  const beforeRename = useCallback(async () => {
+    await fileRef.current.flush()
+  }, [])
+  const handleRenamed = useCallback(
+    (result: MediaRenameResult) => {
+      if (result.frontmatter !== undefined) frontmatter.adopt(result.frontmatter)
+      void fileRef.current.reload()
+      setViewerFile((cur) => (cur === result.oldFile ? result.newFile : cur))
+    },
+    [frontmatter],
+  )
 
   return (
     <div className="sky-main sky-main-rail sky-note-page" data-rail={railOpen ? 'open' : 'closed'}>
@@ -335,7 +360,35 @@ function NotePage({
         {ready && view === 'rich' && <InsertMenu editor={editor} root={editorRoot} onImage={onImage} />}
       </div>
       {ready && railOpen ? (
-        <DocumentRail state={frontmatter} file={file.path ?? ''} day={ymd} outline={outline} onToggle={toggleRail} />
+        <DocumentRail
+          state={frontmatter}
+          file={file.path ?? ''}
+          day={ymd}
+          documentTitle={noteTitle}
+          viewerFile={viewerFile}
+          onViewerFileChange={setViewerFile}
+          renderViewer={false}
+          beforeRename={beforeRename}
+          onRenamed={handleRenamed}
+          outline={outline}
+          onToggle={toggleRail}
+        />
+      ) : null}
+      {ready && file.path ? (
+        <MediaViewer
+          docPath={file.path}
+          documentTitle={noteTitle}
+          items={visualEntries}
+          activeFile={viewerFile}
+          resolved={frontmatter.resolved}
+          onSelectFile={(next) => setViewerFile(next)}
+          onClose={() => setViewerFile(null)}
+          onUpdateMetadata={(target, patch) =>
+            frontmatter.amend((body) => updateAttachmentMetadata(body, target, patch))
+          }
+          beforeRename={beforeRename}
+          onRenamed={handleRenamed}
+        />
       ) : null}
     </div>
   )

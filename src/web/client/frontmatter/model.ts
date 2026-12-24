@@ -257,3 +257,120 @@ export function removeAttachment(text: string, name: string): string {
     names.filter((n) => n !== name),
   )
 }
+
+export interface AttachmentEntry {
+  file: string
+  rel: string[]
+  caption: string
+}
+
+function parseAttachmentRelNode(node: unknown): string[] {
+  if (isSeq(node)) {
+    return node.items
+      .map((item) => (isMap(item) ? scalarText(item.get('ref', true)) : scalarText(item)).trim())
+      .filter((s) => s.length > 0)
+  }
+  const text = scalarText(node)
+  if (!text) return []
+  const separator = text.includes(';') ? ';' : ','
+  return text
+    .split(separator)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+}
+
+/** Read full attachment metadata (`file`, `rel`, `caption`) directly from YAML frontmatter. */
+export function readAttachmentEntries(text: string): AttachmentEntry[] {
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return []
+  const node = doc.contents.get(ATTACHMENTS, true)
+  if (!isSeq(node)) return []
+  const out: AttachmentEntry[] = []
+  for (const item of node.items) {
+    if (!isMap(item)) continue
+    const file = scalarText(item.get('file', true)).trim()
+    if (!file) continue
+    const rel = parseAttachmentRelNode(item.get('rel', true))
+    const caption = scalarText(item.get('caption', true)).trim()
+    out.push({ file, rel, caption })
+  }
+  return out
+}
+
+/**
+ * Patch `rel` and/or `caption` on one attachment entry in place, preserving YAML comments,
+ * key order, unrelated entries, and unknown fields. Creates the entry if absent (e.g. for an
+ * older inline-only image being annotated for the first time).
+ */
+export function updateAttachmentMetadata(
+  text: string,
+  file: string,
+  patch: { rel?: readonly string[]; caption?: string },
+): string {
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0) return text
+  const map = ensureMap(doc)
+  const existingSeq = map.get(ATTACHMENTS, true)
+  const seq = isSeq(existingSeq) ? existingSeq : new YAMLSeq()
+  if (!isSeq(existingSeq)) map.set(ATTACHMENTS, seq)
+  let entry: YAMLMap | undefined
+  for (const item of seq.items) {
+    if (isMap(item) && scalarText(item.get('file', true)).trim() === file) {
+      entry = item
+      break
+    }
+  }
+  if (!entry) {
+    entry = new YAMLMap()
+    entry.set('file', new Scalar(file))
+    seq.items.push(entry)
+  }
+
+  // Expand flow maps (`{ file: "a.jpg" }`) to block style when adding extra keys so YAML stays readable.
+  const willHaveExtra =
+    (patch.rel !== undefined && patch.rel.length > 0) ||
+    (patch.caption !== undefined && patch.caption.trim().length > 0)
+  if (willHaveExtra && entry.flow) entry.flow = false
+
+  if (patch.rel !== undefined) {
+    const clean = [...new Set(patch.rel.map((s) => s.trim()).filter(Boolean))]
+    if (clean.length === 0) {
+      entry.delete('rel')
+    } else {
+      const existingRel = entry.get('rel', true)
+      const useSeq = isSeq(existingRel) || clean.some((name) => name.includes(','))
+      entry.set('rel', useSeq ? seqOf(clean) : new Scalar(clean.join(', ')))
+    }
+  }
+
+  if (patch.caption !== undefined) {
+    const clean = patch.caption.trim()
+    if (clean.length === 0) entry.delete('caption')
+    else entry.set('caption', new Scalar(clean))
+  }
+
+  return doc.toString(STRINGIFY)
+}
+
+/**
+ * Rename `oldFile` to `newFile` inside `attachments:` frontmatter while preserving `rel`,
+ * `caption`, comments, key order, and unrelated entries.
+ */
+export function renameAttachment(text: string, oldFile: string, newFile: string): string {
+  if (!oldFile || !newFile || oldFile === newFile) return text
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return text
+  const seq = doc.contents.get(ATTACHMENTS, true)
+  if (!isSeq(seq)) return text
+  let changed = false
+  for (const item of seq.items) {
+    if (isMap(item) && scalarText(item.get('file', true)).trim() === oldFile) {
+      item.set('file', new Scalar(newFile))
+      changed = true
+    } else if (isScalar(item) && scalarText(item).trim() === oldFile) {
+      item.value = newFile
+      changed = true
+    }
+  }
+  return changed ? doc.toString(STRINGIFY) : text
+}

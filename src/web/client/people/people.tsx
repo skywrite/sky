@@ -23,6 +23,7 @@ import { GroupCanvas } from './groups/GroupCanvas.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
+import { PersonFaceRecognition } from './PersonFaceRecognition.tsx'
 
 interface PeopleRoute {
   type: ProfileType | 'group'
@@ -290,6 +291,7 @@ function ProfilePage({
                   <li key={item.path}>
                     <AppLink href={chatHref(item.path) ?? fileHref(item.path)} navigate={navigate}>
                       {item.label}
+                      {item.via === 'attachment' && <span className="sky-people-activity-via">Attachment</span>}
                     </AppLink>
                     {item.date && <time dateTime={item.date}>{item.date.slice(0, 10)}</time>}
                     {item.via === 'rel' && (
@@ -418,6 +420,7 @@ function ProfilePage({
               </div>
             </section>
           )}
+          <PersonFaceRecognition profile={profile} />
           <ExtensionProfileCards profile={{ id: profile.id, type: profile.type, name: profile.name }} />
           <AppLink href={fileHref(profile.id)} navigate={navigate} className="sky-people-source">
             Open notebook file ↗

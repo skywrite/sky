@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Resolved, resolveNames } from './complete.ts'
 import { ENTITY_KINDS } from './kinds.ts'
-import { isEmptyFrontmatter, readFrontmatter, type Row } from './model.ts'
+import { isEmptyFrontmatter, readAttachmentEntries, readFrontmatter, type Row } from './model.ts'
 import { saveFrontmatter } from './save.ts'
 import { isSlackChannel, readSlackRecipients, type SlackRecipients } from './slackRecipients.ts'
 
@@ -32,6 +32,8 @@ export interface FrontmatterState {
    * chip's suggestion is the one change offered — written to the file itself and shown at once
    */
   amend: (change: (body: string) => string) => Promise<void>
+  /** Adopts a front matter body already written on disk by a server-side document mutation (such as attachment rename). */
+  adopt: (text: string | null) => void
   readOnly: boolean
 }
 
@@ -58,8 +60,11 @@ export function useFrontmatter(
         out.add(chip)
       }
     }
+    for (const entry of readAttachmentEntries(body)) {
+      for (const name of entry.rel) out.add(name)
+    }
     return [...out].toSorted()
-  }, [rows, slackRecipients])
+  }, [rows, body, slackRecipients])
   const namesKey = names.join('\n')
   useEffect(() => {
     if (names.length === 0) return
@@ -87,6 +92,12 @@ export function useFrontmatter(
     const next = await saveFrontmatter(file, change)
     setWritten({ file, over: read, text: next })
   }
+  const adopt = (next: string | null) => {
+    const trimmed = (next ?? '').replace(/\n$/, '')
+    latest.current = trimmed
+    if (onChange) onChange(isEmptyFrontmatter(trimmed) ? null : trimmed)
+    else setWritten({ file, over: read, text: trimmed })
+  }
   const learn = (name: string, hit: Resolved) => setResolved((previous) => ({ ...previous, [name]: hit }))
   return {
     body,
@@ -100,6 +111,7 @@ export function useFrontmatter(
     commit,
     update,
     amend,
+    adopt,
     readOnly: !onChange,
   }
 }
