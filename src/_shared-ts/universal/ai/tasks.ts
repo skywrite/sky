@@ -65,6 +65,19 @@ export const TASK_GROUPS = [
       },
     ],
   },
+  {
+    label: 'Documents',
+    tasks: [
+      {
+        id: 'pdf-reading',
+        label: 'PDF reading',
+        description: 'Read scanned pages and answer questions about PDFs in chat',
+        instructions:
+          'Use a model that can see images. It receives selected pages and the question, without the chat history. Text extraction and search run locally.',
+        role: 'balanced',
+      },
+    ],
+  },
   { label: 'Decisions', tasks: DECISION_TASKS },
   {
     label: 'Agents',

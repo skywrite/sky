@@ -179,9 +179,9 @@ The dialog's page title names the photo and restores the current chat title on c
 
 The message route accepts multipart uploads with the same model and
 filing settings as text messages. It reads through the console's `read_file`
-implementation: PDFs and images become native model inputs, and supported
-documents and spreadsheets become text under the same conversion and length
-limits. These contents enter conversation history even with notebook reading
+implementation. [PDFs](../../../../commands/lib/chat/docs/README.md#reading-pdfs) enter the conversation as saved references,
+images become native model inputs, and supported documents and spreadsheets become text under the same conversion and length
+limits. These inputs enter conversation history even with notebook reading
 set to Nothing. Original bytes are copied to the thread's day attachments.
 
 The accepted user message carries ordinary markdown attachment links, rendered

@@ -19,17 +19,15 @@ const post = (app: App, url: string, body: unknown) =>
   })
 /** Where the test host's saved chats keep their logs: under its state folder, never in the notebook. */
 const logHome = (base: string) => ({ baseDir: base, chatLogDir: chatLogDirOf(path.join(base, 'state')) })
-function reviewContent(messages: ReplyTestCall['messages'] = []): string {
-  const pdfs = messages.flatMap((message) =>
-    message.role === 'user' && Array.isArray(message.content)
-      ? message.content.flatMap((part) =>
-          part.type === 'file' && part.mediaType === 'application/pdf' && typeof part.data === 'string'
-            ? [Buffer.from(part.data, 'base64').toString('utf8')]
-            : [],
-        )
-      : [],
+function hasPdfReference(messages: ReplyTestCall['messages'] = []): boolean {
+  return messages.some(
+    (message) =>
+      message.role === 'user' &&
+      Array.isArray(message.content) &&
+      message.content.some(
+        (part) => part.type === 'text' && part.text.includes('read_file') && part.text.includes('agreement-E.pdf'),
+      ),
   )
-  return [JSON.stringify(messages), ...pdfs].join('\n')
 }
 async function send(app: App, id: string, message: string) {
   const settings = await json(app, `/${id}/settings`)
@@ -102,12 +100,14 @@ test('reply threads inherit the review and tools, isolate refinements, and persi
     await send(app, child, 'Draft a response to the team from the five reviews.')
     await send(app, child, 'Make this draft warmer.')
     const childCall = calls.find((call) => call.id === child)!
-    const childContext = reviewContent(childCall.messages)
+    const childContext = JSON.stringify(childCall.messages)
     assert({
       given: 'a response thread after all five documents were reviewed in the main conversation',
       should: 'inherit file contents and review tool results through its source response only',
       actual: {
-        contracts: ['A', 'B', 'C', 'D', 'E'].every((letter) => childContext.includes(`Mock contract ${letter}`)),
+        contracts:
+          ['A', 'B', 'C', 'D'].every((letter) => childContext.includes(`Mock contract ${letter}`)) &&
+          hasPdfReference(childCall.messages),
         reviewTool: childContext.includes('legal_review'),
         laterMain: childContext.includes('later main-chat direction'),
         mainUnchanged: (await json(app, '/main')).turns.length === 4,
@@ -178,7 +178,7 @@ test('reply threads inherit the review and tools, isolate refinements, and persi
         inherited: restored.inherited,
         messages: restored.turns.length,
         tools: restored.runs.some((run: { tool: string }) => run.tool === 'me_voice'),
-        context: reviewContent(calls.at(-1)?.messages).includes('Mock contract E'),
+        context: hasPdfReference(calls.at(-1)?.messages),
         refinement: JSON.stringify(calls.at(-1)?.messages).includes('Make this draft warmer.'),
       },
       expected: { inherited: 2, messages: 6, tools: true, context: true, refinement: true },

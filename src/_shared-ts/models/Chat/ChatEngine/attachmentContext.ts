@@ -186,6 +186,11 @@ export class AttachmentContext {
       if (!source || !inlineBytes(file) || keep.has(key) || (!earlier && !pending.has(key))) return file
       if (pending.has(key)) {
         deferredFilenames.push(basename(file.filename ?? source))
+        if (file.mediaType === 'application/pdf')
+          return {
+            type: 'text',
+            text: `[Attachment ${JSON.stringify(file.filename ?? source)} (PDF), contents deferred because the request was too large. This file still needs inspection wherever later findings leave gaps. Use read_file with path ${JSON.stringify(source)} for numbered text, a focused question or a page. Follow nextCursor for complete coverage.]`,
+          }
         return {
           type: 'text',
           text: `[Attachment ${JSON.stringify(file.filename ?? source)} (${file.mediaType}): contents deferred because the request was too large. This file still needs inspection. The original is preserved at ${JSON.stringify(source)}. If sent in a batch, inspect it separately. If it already failed on its own, do not request the same whole file again. Use other evidence, state what remains unverified and ask for a smaller excerpt if needed.]`,

@@ -99,13 +99,12 @@ function pagedReadParameters(parameters: Record<string, unknown>): Record<string
       ...properties,
       find: {
         type: 'string',
-        description:
-          'A distinctive name, date or phrase to open the page at, ignoring case. Use it to read the passage you need instead of the whole file.',
+        description: 'Open a text document at a name, date or phrase, ignoring case. For PDFs use search.',
       },
       offset: {
         type: 'integer',
         minimum: 0,
-        description: 'Character offset to read from, such as a previous page’s next offset. Defaults to the start.',
+        description: 'Character offset in a text document. Defaults to the start. For PDFs use cursor.',
       },
     },
   }
@@ -126,7 +125,7 @@ function pagePosition(page: DocumentPage): string {
  * One page of a text read: the file's header, where the page sits in the text, and the page itself.
  * A file that fits in one page comes back whole, find or not, since its start holds the title, who and
  * when. `fullText` is the whole document when read_file cut it to its first part: voice pages the whole.
- * PDFs and images pass through whole, as the model reads them natively.
+ * PDFs already have numbered results and cursors. Native files and image readings also pass through unchanged.
  */
 export function pageReadOutput(
   output: VoiceToolOutput,

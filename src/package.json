@@ -45,6 +45,7 @@
     "@logtape/logtape": "2.3.0",
     "@mantine/core": "9.5.0",
     "@mantine/hooks": "9.5.0",
+    "@napi-rs/canvas": "1.2.1",
     "@ngrok/ngrok": "1.5.2",
     "@slack/web-api": "7.11.0",
     "@typesafe-ai/sdk": "0.7.0",

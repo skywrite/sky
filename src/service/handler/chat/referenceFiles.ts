@@ -67,6 +67,7 @@ export async function readReference(clip: ChatFileRef, reading: ReferenceReading
     bytes: 0,
   }
   if (source.kind === 'url') return read
+  let pdfBytes = 0
 
   const options = {
     today: reading.today,
@@ -88,8 +89,9 @@ export async function readReference(clip: ChatFileRef, reading: ReferenceReading
     )
     if (!output.success) throw new Error(`${title}: ${output.error}`)
     if (document) read.content.push(...toUserContent(output, document))
+    if (document?.kind === 'pdf') pdfBytes += output.bytes
     read.content.push(...(await drawn(material.pictures)))
-    read.bytes = sizeOf(read.content)
+    read.bytes = pdfBytes + sizeOf(read.content)
     return read
   }
 
@@ -99,6 +101,7 @@ export async function readReference(clip: ChatFileRef, reading: ReferenceReading
     const copy = { ...options, copyAs: name }
     const { output, document } = await readFile({ path: file }, copy)
     if (output.success && output.source === 'attachment' && document) {
+      if (document.kind === 'pdf') pdfBytes += output.bytes
       read.content.push(...toUserContent({ ...output, path: output.attachmentPath }, document))
       read.links.push({ name, url: dayClip(reading.today, output.attachment) })
       continue
@@ -118,7 +121,7 @@ export async function readReference(clip: ChatFileRef, reading: ReferenceReading
     )
     read.links.push({ name, url: dayClip(reading.today, kept.attachment.file) })
   }
-  read.bytes = sizeOf(read.content)
+  read.bytes = pdfBytes + sizeOf(read.content)
   return read
 }
 

@@ -1,9 +1,13 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import type { Tool } from 'ai'
 import { Hono } from 'hono'
+import { createFileTools } from '#commands/lib/chat/fileTools.ts'
+import { chatFileLinkPath } from '#lib/notebook/attachmentPaths.ts'
 import { loadResumeSession } from '#shared/models/Chat/ChatStore/mod.ts'
 import { assert, test } from '#test'
+import { samplePdf } from '#test/pdf.ts'
 import { MAX_CHAT_FILE_BYTES, splitChatFiles } from '#universal/ai/chatFiles.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { chatFileContext } from './files.ts'
@@ -23,12 +27,12 @@ test('chat uploads carry document contents, keep original bytes, and survive rec
     const fixture = fileChatHost(root)
     const app = new Hono().route('/chat', createChatRoutes(fixture.host))
     const proposal = '# Atlas proposal\nA two-week pilot with a demo on Friday.'
-    const pdf = '%PDF-1.4\nSynthetic PDF fixture\n%%EOF'
+    const pdf = samplePdf(['Atlas terms', 'Payment is due in 30 days.'])
     const response = await app.request(
       '/chat/demo/messages',
       upload([
         new File([proposal], 'Atlas [proposal].md'),
-        new File([pdf], 'Atlas.pdf', { type: 'application/pdf' }),
+        new File([Uint8Array.from(pdf)], 'Atlas.pdf', { type: 'application/pdf' }),
         new File([new Uint8Array([137, 80, 78, 71])], 'diagram.png', { type: 'image/png' }),
       ]),
     )
@@ -39,18 +43,15 @@ test('chat uploads carry document contents, keep original bytes, and survive rec
     const clipped = splitChatFiles(turn.content)
     assert({
       given: 'a text proposal, PDF and image sent while notebook context is closed',
-      should: 'attach the actual contents to the first model call and publish durable clips on the user message',
+      should: 'send text and images directly, give PDFs a durable read_file input and publish clips',
       actual: {
         status: response.status,
         sent: stream.includes('event: user-message'),
         text: parts.some((part) => part.type === 'text' && part.text.includes(proposal)),
         pdf: parts.some(
-          (part) =>
-            part.type === 'file' &&
-            part.mediaType === 'application/pdf' &&
-            typeof part.data === 'string' &&
-            Buffer.from(part.data, 'base64').toString() === pdf,
+          (part) => part.type === 'text' && part.text.includes('read_file') && part.text.includes('Atlas.pdf'),
         ),
+        embedded: parts.some((part) => part.type === 'file' && part.mediaType === 'application/pdf'),
         image: parts.some((part) => part.type === 'file' && part.mediaType === 'image/png'),
         textOnly: clipped.text,
         names: clipped.files.map((file) => file.name),
@@ -60,6 +61,7 @@ test('chat uploads carry document contents, keep original bytes, and survive rec
         sent: true,
         text: true,
         pdf: true,
+        embedded: false,
         image: true,
         textOnly: 'Read the proposal.',
         names: ['Atlas [proposal].md', 'Atlas.pdf', 'diagram.png'],
@@ -77,6 +79,29 @@ test('chat uploads carry document contents, keep original bytes, and survive rec
     })
 
     const saved = await loadResumeSession(fixture.snapshotPath('demo'), { baseDir: root, snapshot: true })
+    const attachmentsRoot = fixture.host.attachmentsRoot!
+    const tools = createFileTools({
+      today: new PlainDateTime('2026-01-27 09:30').plainDate,
+      cwd: root,
+      attachmentsRoot,
+      onAttachments: () => {},
+    }) as Record<string, Tool>
+    const savedPath = chatFileLinkPath(attachmentsRoot, clipped.files[1]!.url)
+    const reopened = await tools.read_file.execute!(
+      { path: savedPath, page: 2 },
+      { toolCallId: 'pdf', messages: [], context: {} },
+    )
+    assert({
+      given: 'a PDF after the temporary upload has gone away',
+      should: 'recover a working saved path, open a specific page and download the unchanged original',
+      actual: [
+        JSON.stringify(saved.state.modelMessages).includes(savedPath),
+        JSON.stringify(saved.state.modelMessages).includes(Buffer.from(pdf).toString('base64')),
+        JSON.stringify(reopened).includes('Payment is due in 30 days.'),
+        Buffer.from(await (await app.request(clipped.files[1]!.url)).arrayBuffer()).equals(pdf),
+      ],
+      expected: [true, false, true, true],
+    })
     const restored = fileChatHost(root, [
       {
         id: 'demo',

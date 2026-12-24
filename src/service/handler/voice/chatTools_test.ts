@@ -1,11 +1,49 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import { tool } from 'ai'
 import { z } from 'zod'
+import { createFileTools } from '#commands/lib/chat/fileTools.ts'
 import { assert, test } from '#test'
+import { samplePdf } from '#test/pdf.ts'
+import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { liveToolOutput, pageReadOutput, VOICE_READ_CHARS, voiceChatTools } from './chatTools.ts'
 
-test('voice preserves native PDF and image content instead of sending file metadata alone', () => {
+test('voice passes PDF searches to the chat reader and keeps the numbered results', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-voice-pdf-'))
+  try {
+    const shared = createFileTools({
+      cwd: root,
+      today: new PlainDate('2026-01-27'),
+      attachmentsRoot: path.join(root, 'attachments'),
+      onAttachments: () => {},
+    })
+    await writeFile(path.join(root, 'Atlas.pdf'), samplePdf(['Introduction', 'Delivery in September']))
+    const { tools } = await voiceChatTools(
+      {
+        build: async () => ({ tools: shared, toolApproval: {}, systemInstructions: '' }),
+        record: () => {},
+        persist: async () => {},
+        close: async () => {},
+      },
+      [],
+      new AbortController().signal,
+    )
+    const result = await tools.get('read_file')!.run({ path: 'Atlas.pdf', search: 'September' })
+    assert({
+      given: 'a spoken request to locate a phrase in a PDF',
+      should: 'return the matching passage as JSON through the same tool',
+      actual: typeof result === 'string' && JSON.parse(result).pdf.excerpts,
+      expected: [{ page: 2, text: 'Delivery in September' }],
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('voice preserves native content from tools that return file parts', () => {
   assert({
-    given: 'the shared read_file model output',
+    given: 'native PDF and image results',
     should: 'forward every text and native document part to the managed Responses backend',
     actual: liveToolOutput({
       type: 'content',

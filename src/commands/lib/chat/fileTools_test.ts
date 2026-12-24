@@ -1,7 +1,7 @@
 /**
  * read_file's contract at both ends: what it does on disk (load, copy into
- * the day's attachments, report the copy) and what the model receives — a
- * text document inline, a PDF as a file part — validated against the AI
+ * the day's attachments, report the copy) and what the model receives — text,
+ * PDF readings or native files in the private browser — validated against the AI
  * SDK's own tool-message schema, the validator production runs.
  */
 
@@ -20,6 +20,7 @@ import { type AttachmentRead, conversationAttachmentReads } from '#shared/models
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import notebookDayDir from '#shared/nbfs/dayDir.ts'
 import { assert, test } from '#test'
+import { samplePdf } from '#test/pdf.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import {
   attachmentFileName,
@@ -109,8 +110,8 @@ test('read_file opens exact Slack originals and retains separate copies of names
   })
   const files = [
     { id: 'F0ATLASDOC1', name: 'Agreement.docx', bytes: word },
-    { id: 'F0ATLASPDF1', name: 'Terms.pdf', bytes: strToU8('%PDF-1.7 Atlas old') },
-    { id: 'F0ATLASPDF2', name: 'Terms.pdf', bytes: strToU8('%PDF-1.7 Atlas new') },
+    { id: 'F0ATLASPDF1', name: 'Terms.pdf', bytes: samplePdf(['Atlas old']) },
+    { id: 'F0ATLASPDF2', name: 'Terms.pdf', bytes: samplePdf(['Atlas new']) },
     { id: 'F0ATLASTXT1', name: 'Notes.txt', bytes: strToU8('Read the current terms.') },
   ].map((file) => ({
     ...file,
@@ -174,19 +175,22 @@ test('read_file opens exact Slack originals and retains separate copies of names
     })
     const old = await readFile(inputs[1], options)
     const current = await readFile({ path: files[2].permalink }, options)
-    const repeat = await readFile(inputs[2], options)
+    const repeat = await chat.execute(inputs[2], { toolCallId: 'terms' })
+    const reading = await chat.toModelOutput({ toolCallId: 'terms', output: repeat })
     const notes = await readFile(inputs[3], options)
-    if (!old.output.success || !current.output.success || !repeat.output.success || !current.document)
+    if (!old.output.success || !current.output.success || !repeat.success || !current.document)
       throw new Error('Expected Slack PDF reads to succeed')
     assert({
       given: 'two different PDFs with one name, a repeat by ID and a text attachment',
       should: 'deduplicate by content, deliver the requested PDF and preserve original Slack links',
       actual: [
         old.output.path !== current.output.path,
-        current.output.path === repeat.output.path,
+        current.output.path === repeat.path,
         current.output.slack?.link,
         (await readBytes(current.output.path)).equals(files[2].bytes),
-        toolModelMessageSchema.safeParse(asToolMessage(toModelContent(current.output, current.document))).success,
+        toolModelMessageSchema.safeParse(asToolMessage(reading)).success,
+        repeat.pdf?.excerpts,
+        JSON.stringify(reading).includes(Buffer.from(files[2].bytes).toString('base64')),
         notes.document,
         (await names(dayDir)).length,
         creds.mock.calls.every(([selector]) => selector === workspace),
@@ -197,6 +201,8 @@ test('read_file opens exact Slack originals and retains separate copies of names
         files[2].permalink,
         true,
         true,
+        [{ page: 1, text: 'Atlas new' }],
+        false,
         { kind: 'text', text: 'Read the current terms.' },
         4,
         true,
@@ -261,14 +267,18 @@ test('readFile - a text file: content inline, copy in the day attachments, hook 
   })
 })
 
-test('readFile - a PDF: header text plus a base64 application/pdf file part the SDK schema accepts', async () => {
+test('the private browser can still inspect a native PDF from its download directory', async () => {
   const { cwd, options } = await setup()
   const bytes = new TextEncoder().encode('%PDF-1.4 atlas')
   const source = path.join(cwd, 'atlas-msa.pdf')
   await writeFile(source, bytes)
 
-  const { output, document } = await readFile({ path: source }, options)
-  if (!output.success || !document) throw new Error(output.success ? 'no document' : output.error)
+  const browser = createFileTools({ ...options, allowedRoot: cwd })[READ_FILE_TOOL] as {
+    execute(input: ReadChatFileInput, opts: { toolCallId: string }): Promise<ReadFileOutput>
+    toModelOutput(opts: { toolCallId: string; output: ReadFileOutput }): Promise<unknown>
+  }
+  const output = await browser.execute({ path: source }, { toolCallId: 'browser' })
+  if (!output.success) throw new Error(output.error)
 
   assert({
     given: 'a PDF',
@@ -282,7 +292,7 @@ test('readFile - a PDF: header text plus a base64 application/pdf file part the 
     },
   })
 
-  const modelOutput = toModelContent(output, document)
+  const modelOutput = await browser.toModelOutput({ toolCallId: 'browser', output })
   assert({
     given: 'that read as the model receives it',
     should: 'carry a header text part and the PDF as a base64 file part',
@@ -293,7 +303,7 @@ test('readFile - a PDF: header text plus a base64 application/pdf file part the 
         {
           type: 'text',
           text: [
-            `File: ${source}`,
+            `File: ${await realpath(source)}`,
             `Saved copy: ${output.attachmentPath}`,
             `Attachment: 2026-01-27_Chat_atlas-msa.pdf (copied into the day's notebook attachments and recorded on this chat)`,
             'Type: PDF, 14 B — attached below',

@@ -5,8 +5,8 @@
  * Apple, spreadsheet and text formats as text — see lib/documents), copies it
  * into the day's notebook attachments unless it is already a notebook
  * Markdown record, which the host records in `rel:` instead. It hands the
- * content to the model as the tool result. Full chat hosts transcribe images,
- * while the private browser reader and explicit original reads keep native file parts. From
+ * content to the model as the tool result. Full chat hosts read PDFs in bounded
+ * windows and transcribe images. The private browser reader retains native file parts. From
  * then on its recorded findings and source reference remain available;
  * native payloads are reopened when a later question needs more detail.
  *
@@ -32,6 +32,7 @@ import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { imageReadError, type ImageReader, type ImageReading } from './imageReader.ts'
+import { PdfReader, type PdfReading, type PdfRequest } from './pdfReader.ts'
 import { type FileLookupFailure, pathInside, resolveReadFile } from './resolveReadFile.ts'
 
 export { resolveFilePath } from './resolveReadFile.ts'
@@ -43,9 +44,8 @@ export type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutpu
 export const READ_FILE_TOOL = 'read_file'
 
 /**
- * PDFs and images travel base64-encoded inside the request, which also
- * carries the whole conversation and context — Anthropic caps a request at
- * 32 MB. The provider adapter separately checks the whole serialized request.
+ * Shared import limit for local files, uploads and the private browser.
+ * Native image and browser inputs also have to fit after base64 encoding.
  */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -53,6 +53,8 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024
 export const MAX_TEXT_CHARS = 200_000
 
 export interface FileToolsOptions {
+  /** Retain successful PDF readings across turns of this chat only. */
+  pdfReader?: PdfReader
   /** The chat's notebook day — the copy lands in this day's attachments */
   today: PlainDate
   /** The attachments root (DIR_DAY_ATTACHMENTS) */
@@ -73,7 +75,7 @@ export interface FileToolsOptions {
   }
 }
 
-export type ReadChatFileInput = {
+export type ReadChatFileInput = PdfRequest & {
   path?: string
   document?: string
   slackFile?: string
@@ -91,6 +93,7 @@ export type ReadFileOutput =
       mediaType?: string
       bytes: number
       reading?: ImageReading
+      pdf?: PdfReading
       /** Text documents: characters handed to the model, after any cut */
       chars?: number
       /** Text documents: characters in the whole document, when it was cut */
@@ -198,7 +201,7 @@ function describe(output: ReadFileSuccess): string {
   return lines.join('\n')
 }
 
-/** The document as the model receives it: text inline, PDFs and images as file parts. */
+/** Native content for the isolated browser and for images. Chat PDF readings bypass this path. */
 export function toModelContent(output: ReadFileSuccess, document: LoadedDocument): ToolResultOutput {
   const header = describe(output)
   if (document.kind === 'text') {
@@ -221,6 +224,15 @@ export function toModelContent(output: ReadFileSuccess, document: LoadedDocument
 
 /** A browser upload joins the user's message, with the same reading and text budget as read_file. */
 export function toUserContent(output: ReadFileSuccess, document: LoadedDocument): Exclude<UserContent, string> {
+  if (document.kind === 'pdf') {
+    const input = { path: output.attachmentPath ?? output.path }
+    return [
+      {
+        type: 'text',
+        text: `PDF saved (${formatBytes(output.bytes)}). Contents not yet read. Use read_file ${JSON.stringify(input)} before discussing this file. Add a focused question or search for a phrase. Follow nextCursor to inspect remaining pages.`,
+      },
+    ]
+  }
   const header = describe(output)
   if (document.kind === 'text') return [{ type: 'text', text: `${header}\n\n${document.text}` }]
   const data = Buffer.from(document.data).toString('base64')
@@ -360,7 +372,7 @@ export async function readFile(
   const ext = path.extname(source).toLowerCase()
   if ((PDF_EXTENSIONS.has(ext) || IMAGE_EXTENSIONS.has(ext)) && info.size > MAX_FILE_BYTES) {
     return fail(
-      `${path.basename(resolved)} is ${formatBytes(info.size)}; the largest PDF or image read_file can pass to the model is ${formatBytes(MAX_FILE_BYTES)}`,
+      `${path.basename(resolved)} is ${formatBytes(info.size)}. The PDF and image limit is ${formatBytes(MAX_FILE_BYTES)}. Supply a smaller copy or the relevant pages.`,
     )
   }
 
@@ -431,6 +443,7 @@ async function documentFor(toolCallId: string, output: ReadFileSuccess): Promise
 
 export function createFileTools(options: FileToolsOptions, reader?: ImageReader): Record<string, unknown> {
   const notebookReads = options.notebook && !options.allowedRoot
+  const pdf = options.allowedRoot ? undefined : (options.pdfReader ?? new PdfReader())
   return {
     [READ_FILE_TOOL]: tool({
       description: [
@@ -441,9 +454,12 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
               'For XLSX formulas, stored results and references use inspect_workbook on the saved copy.',
             ]
           : []),
+        ...(pdf
+          ? ['PDFs return numbered evidence. Follow nextCursor with the same options for complete coverage.']
+          : ['PDFs are attached.']),
         reader
-          ? 'Returns images as a transcription and description, PDFs attached, and other documents as text. For related screenshots, pass their inputs together to read_image.'
-          : 'Returns PDFs and images attached and the rest as text.',
+          ? 'Images return a transcription and description. For related screenshots, pass their inputs together to read_image.'
+          : 'Images are attached.',
         notebookReads
           ? "Existing notebook Markdown records are read from their original paths and linked in this chat's rel; other files are copied into today's notebook attachments and recorded on this chat."
           : "Files are copied into today's notebook attachments and recorded on this chat.",
@@ -457,6 +473,30 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
       inputSchema: jsonSchema<ReadChatFileInput>({
         type: 'object',
         properties: {
+          ...(pdf
+            ? {
+                question: {
+                  type: 'string' as const,
+                  maxLength: 2000,
+                  description:
+                    'Ask the PDF reader a self-contained question. Include page to inspect its layout, charts or scans.',
+                },
+                page: {
+                  type: 'integer' as const,
+                  minimum: 1,
+                  description: 'Read just this PDF page, counting from 1.',
+                },
+                search: {
+                  type: 'string' as const,
+                  maxLength: 200,
+                  description: 'Find a phrase in PDF text, ignoring case and whitespace. Omit question.',
+                },
+                cursor: {
+                  type: 'string' as const,
+                  description: 'PDF nextCursor from the previous result. Keep all other options.',
+                },
+              }
+            : {}),
           ...(!options.allowedRoot
             ? {
                 slackFile: {
@@ -488,11 +528,25 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
       }),
       execute: async (input: ReadChatFileInput, execution): Promise<ReadFileOutput> => {
         const { output, document } = await readFile(input, options, { reader, signal: execution.abortSignal })
+        if (pdf && document?.kind === 'pdf' && output.success) {
+          try {
+            output.pdf = await pdf.read(document.data, input, execution.abortSignal)
+            return output
+          } catch (error) {
+            execution.abortSignal?.throwIfAborted()
+            const reason = error instanceof Error ? error.message : 'Try a smaller excerpt.'
+            return {
+              ...output,
+              success: false,
+              error: `Could not read PDF "${output.attachmentPath ?? output.path}". ${reason}`,
+            }
+          }
+        }
         if (document && output.success && !output.reading) remember(execution.toolCallId, document)
         return output
       },
       toModelOutput: async ({ toolCallId, output }) => {
-        if (!output.success || output.reading) return { type: 'json', value: output }
+        if (!output.success || output.reading || (pdf && output.kind === 'pdf')) return { type: 'json', value: output }
         const document = await documentFor(toolCallId, output)
         if (!document) {
           return {

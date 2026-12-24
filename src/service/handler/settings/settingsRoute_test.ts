@@ -249,6 +249,35 @@ test('decision tasks follow Frontier at different efforts and respect model chan
   })
 })
 
+test('PDF questions follow the Balanced role, an explicit preset and a reset', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { balanced: 'default-sonnet-5.6' }
+  config.ai.profiles = { atlas: { provider: 'ollama', model: 'sample-vision' } }
+  const app = await appWith(hostWith(config).host)
+  const assign = async (kind: string, value: string) =>
+    (
+      await app.request('/settings/_api/tasks/pdf-reading', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, value }),
+      })
+    ).status
+  const current = () => taskProfile('pdf-reading', config.ai)
+  assert({
+    given: 'the PDF reading assignment is changed and reset',
+    should: 'resolve each new choice immediately',
+    actual: [
+      current(),
+      await assign('preset', 'atlas'),
+      current(),
+      await assign('role', 'balanced'),
+      current(),
+      config.ai.taskAssignments,
+    ],
+    expected: ['default-sonnet-5.6', 200, 'atlas', 200, 'default-sonnet-5.6', {}],
+  })
+})
+
 test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {
   const config = structuredClone(CONFIG)
   config.ai.roles = { reasoning: 'default-opus-5.6' }

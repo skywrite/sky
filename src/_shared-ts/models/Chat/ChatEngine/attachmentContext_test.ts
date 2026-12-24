@@ -144,6 +144,9 @@ test('oversized fresh batches defer files explicitly, retain the newest, and can
       changed,
       deferred: prepared.deferred,
       pending: JSON.stringify(prepared.prompt).includes('This file still needs inspection'),
+      recovery:
+        JSON.stringify(prepared.prompt).includes('Use read_file') &&
+        JSON.stringify(prepared.prompt).includes('nextCursor'),
       files: working.remaining(prepared.prompt),
       reread: working.remaining(next.prompt),
       nothingToReduce: working.reduce(next.prompt, 100000),
@@ -152,6 +155,7 @@ test('oversized fresh batches defer files explicitly, retain the newest, and can
       changed: true,
       deferred: 2,
       pending: true,
+      recovery: true,
       files: ['Third.pdf'],
       reread: ['First.pdf'],
       nothingToReduce: false,

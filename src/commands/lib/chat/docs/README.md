@@ -1,6 +1,6 @@
 ---
 created: 2026-09-10
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Chat prompt and tools
@@ -51,6 +51,19 @@ Follow-up tools use the saved path. A conversion failure reports where the origi
 
 For XLSX attachments, `inspect_workbook` uses the same file lookup and the
 [spreadsheet inspection contract](../../../all/google/agent/docs/README.md#spreadsheet-inspection).
+
+### Reading PDFs
+
+The chat's `read_file` returns page-numbered JSON so older results can be compacted like other tool evidence.
+Browser uploads and reference files put a saved path in the conversation. Only a read opens the PDF.
+The isolated browser worker keeps its own restricted file access and native inputs.
+
+A local worker extracts text and form values, searches for a phrase, and renders scans or a specific page for inspection.
+The PDF reading task defaults to Balanced. It receives only the question and a bounded set of pages, without tools,
+file paths or chat history. A quote must match the extracted text of the cited page.
+Search covers the text layer only. Pair `page` with `question` to inspect layout and visual details.
+The next cursor belongs to the file contents and read options, so an edited copy cannot silently resume halfway through.
+Only successful interpretations are reused in the session, keyed by the request and resolved model.
 
 ### Reading images
 

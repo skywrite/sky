@@ -1,4 +1,4 @@
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { jsonSchema, simulateReadableStream } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -16,6 +16,7 @@ import { loadMemories, renderPreferenceBlock } from '#shared/models/Memory/mod.t
 import { dayDir } from '#shared/nbfs/mod.ts'
 import { withTiming, withTimingEnvironment } from '#shared/timing/mod.ts'
 import { assert, test } from '#test'
+import { samplePdf } from '#test/pdf.ts'
 import { splitChatImages } from '#universal/ai/chatImages.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { ProducerResult } from '../ChatContext/mod.ts'
@@ -151,16 +152,18 @@ test('chat opens the advertised Slack attachment in one tool call when the reply
   const original = path.join(attachmentsRoot, '2026/01/27', file)
   const old = path.join(attachmentsRoot, '2026/01/20', file)
   for (const location of [original, old, message]) await mkdir(path.dirname(location), { recursive: true })
-  await writeTextFile(original, '%PDF-1.4 revised Atlas terms')
-  await writeTextFile(old, '%PDF-1.4 earlier Atlas terms')
+  await writeFile(original, samplePdf(['revised Atlas terms']))
+  await writeFile(old, samplePdf(['earlier Atlas terms']))
   const name = 'Order Form (2).pdf'
   const raw = `---\nattachments:\n  - file: ${file}\n---\n\n# Atlas reply\n\n## Attachments\n\n### ${name}\n\n[Original file](<${file.replaceAll(' ', '%20')}>)\n`
   await writeTextFile(message, raw)
   let received: unknown
+  let toolPrompt = ''
   let calls = 0
   const model = new MockLanguageModelV3({
     doStream: async ({ prompt }) => {
       const first = calls++ % 2 === 0
+      if (calls === 2) toolPrompt = JSON.stringify(prompt.filter((entry) => entry.role === 'tool'))
       if (calls === 1) {
         const context = prompt.find((entry) => entry.role === 'system' && entry.content.includes(source))
         if (context?.role !== 'system') throw new Error('Missing source note in the model prompt')
@@ -229,9 +232,18 @@ test('chat opens the advertised Slack attachment in one tool call when the reply
         input: received,
         tools: runs.map((run) => run.toolName),
         file: (runs[0]?.output as { path?: string })?.path,
+        numberedText: toolPrompt.includes('revised Atlas terms') && toolPrompt.includes('"page":1'),
+        native: toolPrompt.includes('"type":"file"'),
         source: await readTextFile(message),
       },
-      expected: { input: { document: source, path: file }, tools: ['read_file'], file: original, source: raw },
+      expected: {
+        input: { document: source, path: file },
+        tools: ['read_file'],
+        file: original,
+        numberedText: true,
+        native: false,
+        source: raw,
+      },
     })
     await session.send(`Reopen ${name}.`)
     const followup = events.filter((event) => event.type === 'tool-execution-end').slice(runs.length)
