@@ -33,10 +33,11 @@ import { prettyModel } from '#universal/ai/modelName.ts'
 import { readMarkdownContent, saveMarkdownContent } from '../markdown-preview/content.ts'
 import { toNotebookRelativePath } from '../markdown-preview/request.ts'
 import { type BranchPoint, branchPoints } from './branchPoint.ts'
+import { type EnrichedContextDoc, type EnrichedTimelineEntry, enrichContextPayload } from './contextMeta.ts'
 import { type ChatFileItem, chatFilesOf } from './enrichment.ts'
 import type { ChatSettingsHost, SavedBranch } from './mod.ts'
 import type { ReplyThreadSummary } from './replyThreads.ts'
-import { type TimelineEntry, timelineOf } from './timeline.ts'
+import { timelineOf } from './timeline.ts'
 
 const CHAT_PATH_RE = /^time\/(\d{4})\/(?:[^/]+\/){1,2}(\d{2})-(\d{2})\/actions\/ai-chats\/(.+)\.md$/
 
@@ -59,9 +60,9 @@ export interface SavedChatContextView {
   turn: number
   documents: number
   stats: TurnStats | null
-  kept: ContextDocRecord[]
-  cut: ContextDocRecord[]
-  log: TimelineEntry[]
+  kept: EnrichedContextDoc[]
+  cut: EnrichedContextDoc[]
+  log: EnrichedTimelineEntry[]
 }
 
 export interface SavedChatView {
@@ -99,6 +100,7 @@ export function savedContextOf(
   log: ContextTurnLog[],
   turns: ConversationMessage[],
   ratio = 1,
+  meta?: { baseDir: string; markdownStore?: MarkdownStore | null },
 ): SavedChatContextView | null {
   if (log.length === 0) return null
   const timeline = timelineOf(log, turns, ratio)
@@ -120,14 +122,17 @@ export function savedContextOf(
   const all = [...docs.values()]
   const kept = all.filter((doc) => !doc.cut)
   const cut = all.filter((doc) => Boolean(doc.cut))
-  return {
-    turn: lastTurn,
-    documents: all.length,
-    stats: lastStats,
-    kept,
-    cut,
-    log: timeline,
-  }
+  return enrichContextPayload(
+    {
+      turn: lastTurn,
+      documents: all.length,
+      stats: lastStats,
+      kept,
+      cut,
+      log: timeline,
+    },
+    { baseDir: meta?.baseDir ?? '', markdownStore: meta?.markdownStore },
+  )
 }
 
 function fileTitle(file: string): string {
@@ -142,6 +147,7 @@ export async function readSavedChatView(input: {
   baseDir: string
   chatLogDir?: string
   settings?: ChatSettingsHost
+  markdownStore?: MarkdownStore | null
 }): Promise<SavedChatView | null> {
   const absPath = path.resolve(input.baseDir, input.relPath)
   const rel = toNotebookRelativePath(input.baseDir, absPath)
@@ -228,7 +234,10 @@ export async function readSavedChatView(input: {
 
   const parsedTime = parseTimePath(rel)
   const day = (parsedTime?.kind === 'day' ? parsedTime.date.ymd : resume.created) ?? ''
-  const context = savedContextOf(log, turns, ratio)
+  const context = savedContextOf(log, turns, ratio, {
+    baseDir: input.baseDir,
+    markdownStore: input.markdownStore,
+  })
   const files = chatFilesOf({
     turns,
     attachments: resume.attachments,

@@ -76,11 +76,13 @@ import { epochMillisecondsNow, type PlainDateTime } from '#universal/dates/nbdt/
 import { hold } from '../../activity.ts'
 import { explorerHref } from '../explorer/mod.ts'
 import type { ReferenceHost } from '../made/reference/createReferenceHost.ts'
+import { toNotebookRelativePath } from '../markdown-preview/request.ts'
 import { profileLabel, PROVIDER_LABEL } from '../settings/mod.ts'
 import type { BackgroundResultFiler, VoiceChatAccess, VoiceChatOpener } from '../voice/chatTools.ts'
 import { branchPoints } from './branchPoint.ts'
 import { recoverCalendarApprovals, restoreAnsweredApprovals, type ReviseCalendarApproval } from './calendarApproval.ts'
 import { callSubject } from './callSubject.ts'
+import { enrichContextPayload } from './contextMeta.ts'
 import { registerWritingDraftRoutes } from './drafts.ts'
 import { type ChatFileItem, chatFilesOf, type ChatMetadataView, type LiveChatEnricher } from './enrichment.ts'
 import { createChatFileRoutes, readChatFiles, readUploadMarkups, wordsWithFiles } from './files.ts'
@@ -89,7 +91,7 @@ import { registerLegalReviewRoutes } from './legalReview.ts'
 import { restoredModelPrefs } from './modelSettings.ts'
 import { ChatPlanController } from './plan.ts'
 import { registerReplyThreads, type ReplyThreadHost } from './replyThreads.ts'
-import { chatHref, chatPathOf, readSavedChatView, updateSavedChatMetadata } from './savedChat.ts'
+import { chatHref, chatPathOf, readSavedChatView, savedContextOf, updateSavedChatMetadata } from './savedChat.ts'
 import { registerSelectionStarts, type SelectionStartOptions } from './selection.ts'
 import { sourceChatHref, type ChatSourceLinks } from './sourceLinks.ts'
 import { timelineOf } from './timeline.ts'
@@ -773,6 +775,8 @@ export function createChatRoutes(
   const pending = new Map<string, ThreadPrefs>()
   // Tags/links added in the Details rail before a thread's first message.
   const pendingEnrichment = new Map<string, ChatEnrichmentState>()
+  // Files pinned in the Context tab before a thread's first message.
+  const pendingPins = new Map<string, Array<{ path: string; tokens: number }>>()
   const app = new Hono()
   registerSelectionStarts(app, options.selectionStarts)
   if (options.attachmentsRoot) app.route('/files', createChatFileRoutes(options.attachmentsRoot))
@@ -1005,6 +1009,11 @@ export function createChatRoutes(
             if (staged.manualRel.length || staged.removedRel.length) session.setManualRel(staged.rel)
           }
           pendingEnrichment.delete(id)
+          const stagedPins = pendingPins.get(id)
+          if (stagedPins && !restore) {
+            for (const pin of stagedPins) session.stagePin(pin.path)
+          }
+          pendingPins.delete(id)
           return thread
         })
         .finally(() => opening.delete(id))
@@ -1637,8 +1646,9 @@ export function createChatRoutes(
             name(id, thread, message)
             const turn = await timing.run(async () => {
               if (!thread.started && !active.signal.aborted) {
-                await thread.session.start()
+                const started = await thread.session.start()
                 thread.started = true
+                if (started.restored) thread.context = started.restored.rebuild
                 frame('session-started', {
                   documents: thread.session.paths.length,
                   closed: thread.session.contextTokens === 0,
@@ -1854,6 +1864,7 @@ export function createChatRoutes(
         baseDir,
         chatLogDir: options.chatLogDir,
         settings: options.settings,
+        markdownStore: options.markdownStore,
       })
       if (!view) return c.json({ message: 'Chat not found.' }, 404)
       return c.json(view)
@@ -2150,18 +2161,58 @@ export function createChatRoutes(
 
   // What the model sees: the last rebuild's records, kept and cut, and the
   // story of how they got there, turn by turn. The stream carries counts
-  // only; the documents themselves are here.
+  // only; the documents themselves are here. Recovered or reopened threads
+  // whose session.start() has not run yet derive their view directly from
+  // the saved context log so Context is inspectable right after restart.
   const contextOf = (thread: Thread) => {
     const report = thread.context
-    if (!report) return null
-    return {
-      turn: report.turn,
-      documents: report.collectionSize,
-      stats: report.stats ?? null,
-      kept: report.kept,
-      cut: report.cut,
-      log: timelineOf(thread.session.contextLog, thread.session.turns, thread.session.contextTokenRatio),
+    if (report) {
+      return enrichContextPayload(
+        {
+          turn: report.turn,
+          documents: report.collectionSize,
+          stats: report.stats ?? null,
+          kept: report.kept,
+          cut: report.cut,
+          log: timelineOf(thread.session.contextLog, thread.session.turns, thread.session.contextTokenRatio),
+        },
+        {
+          baseDir,
+          markdownStore: options.markdownStore,
+          userPinned: new Set(thread.session.userPinnedPaths),
+        },
+      )
     }
+    const log = thread.session.contextLog
+    if (log.length === 0) return null
+    const hasRecordedDocs = log.some(
+      (entry) => (entry.universe?.length ?? 0) > 0 || (entry.diff?.length ?? 0) > 0 || (entry.added?.length ?? 0) > 0,
+    )
+    if (thread.session.contextTokens === 0 && !hasRecordedDocs) return null
+    return savedContextOf(log, thread.session.turns, thread.session.contextTokenRatio, {
+      baseDir,
+      markdownStore: options.markdownStore,
+    })
+  }
+
+  const pendingContextOf = (id: string) => {
+    const pins = pendingPins.get(id) ?? []
+    const pinnedPaths = new Set(pins.map((p) => p.path))
+    return enrichContextPayload(
+      {
+        turn: 0,
+        documents: pins.length,
+        stats: null,
+        kept: pins.map((p) => ({ path: p.path, tokens: p.tokens, pinned: true as const })),
+        cut: [],
+        log: [],
+      },
+      {
+        baseDir,
+        markdownStore: options.markdownStore,
+        userPinned: pinnedPaths,
+      },
+    )
   }
 
   // A saved chat opened to continue: a thread whose session writes back to
@@ -2381,9 +2432,14 @@ export function createChatRoutes(
     return c.json(settingsOf(id))
   })
 
-  app.get('/:id/context', (c) => {
-    const thread = threads.get(c.req.param('id'))
-    if (!thread) return c.json({ message: 'no such thread' }, 404)
+  app.get('/:id/context', async (c) => {
+    await restored
+    const id = c.req.param('id')
+    const thread = threads.get(id)
+    if (!thread) {
+      if ((pendingPins.get(id)?.length ?? 0) > 0) return c.json(pendingContextOf(id))
+      return c.json({ message: 'no such thread' }, 404)
+    }
     const context = contextOf(thread)
     if (!context) {
       const closed = thread.session.contextTokens === 0
@@ -2401,20 +2457,53 @@ export function createChatRoutes(
 
   // The context by hand: pin a document in, keep one out, or let one go.
   app.post('/:id/context', async (c) => {
-    const thread = threads.get(c.req.param('id'))
-    if (!thread) return c.json({ message: 'no such thread' }, 404)
-    if (thread.busy) return c.json({ message: 'a turn is still running on this thread' }, 409)
+    await restored
+    const id = c.req.param('id')
+    const thread = threads.get(id)
     const body = (await c.req.json().catch(() => null)) as { action?: unknown; path?: unknown } | null
     const action = body?.action
     if (typeof body?.path !== 'string' || (action !== 'pin' && action !== 'exclude' && action !== 'release')) {
       return c.json({ message: 'expected { action: pin | exclude | release, path }' }, 400)
     }
+    const targetPath = body.path.trim()
+    if (!thread) {
+      if (action === 'pin') {
+        const rel = toNotebookRelativePath(baseDir, path.resolve(baseDir, targetPath))
+        if (!rel) return c.json({ message: `couldn't pin ${body.path}: path is outside the notebook` }, 400)
+        try {
+          const text = await readFile(path.join(baseDir, rel), 'utf8')
+          const tokens = Math.max(1, Math.round(text.length / 4))
+          const current = pendingPins.get(id) ?? []
+          if (!current.some((item) => item.path === rel)) {
+            pendingPins.set(id, [...current, { path: rel, tokens }])
+          }
+          return c.json(pendingContextOf(id))
+        } catch (err) {
+          return c.json({ message: `couldn't pin ${body.path}: ${(err as Error).message}` }, 400)
+        }
+      }
+      const next = (pendingPins.get(id) ?? []).filter((item) => item.path !== targetPath)
+      if (next.length > 0) pendingPins.set(id, next)
+      else pendingPins.delete(id)
+      return c.json(pendingContextOf(id))
+    }
+    if (thread.busy) return c.json({ message: 'a turn is still running on this thread' }, 409)
+    thread.busy = true
     try {
+      // A restarted or reopened thread restores its recorded universe lazily; hydrate it now
+      // so pinning, dropping, or releasing works before the next message is sent.
+      if (!thread.started && thread.session.contextLog.length > 0) {
+        const started = await thread.session.start()
+        thread.started = true
+        if (started.restored) thread.context = started.restored.rebuild
+      }
       if (action === 'pin') await thread.session.pinDocument(body.path)
       else if (action === 'exclude') thread.session.excludeDocument(body.path)
       else thread.session.releaseDocument(body.path)
     } catch (err) {
       return c.json({ message: `couldn't ${action} ${body.path}: ${(err as Error).message}` }, 400)
+    } finally {
+      thread.busy = false
     }
     thread.updatedAt = ++tick
     return c.json(contextOf(thread))
@@ -2427,8 +2516,9 @@ export function createChatRoutes(
     const thread = threads.get(id)
     if (!thread) {
       if (opening.has(id)) return c.json({ message: 'a turn is still running on this thread' }, 409)
-      // Never started: the id holds only the tuning chosen for it. Ending lets that go.
-      if (!pending.delete(id)) return c.json({ message: 'no such thread' }, 404)
+      // Never started: the id holds only the tuning/pins chosen for it. Ending lets those go.
+      const hadAny = pending.delete(id) || pendingEnrichment.delete(id) || pendingPins.delete(id)
+      if (!hadAny) return c.json({ message: 'no such thread' }, 404)
       return c.json({ saved: null, ended: [id] })
     }
     if (thread.busy) return c.json({ message: 'a turn is still running on this thread' }, 409)

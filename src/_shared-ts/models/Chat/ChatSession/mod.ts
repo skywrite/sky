@@ -986,6 +986,16 @@ export default class ChatSession {
     return this.firstTurnPending || !this.seeded ? null : this.reassembled()
   }
 
+  /** Relative paths explicitly pinned by the person (distinct from system-pinned goals/decisions). */
+  get userPinnedPaths(): readonly string[] {
+    return this.context.userPinnedPaths
+  }
+
+  /** Stage a user pin before Turn 1 runs so seed() includes it immediately. */
+  stagePin(relPath: string): void {
+    this.context.stagePin(relPath)
+  }
+
   /**
    * The context by hand: pin a document in (adding it if absent), keep one
    * out, or let one go — reassembled at once, between turns, and reported

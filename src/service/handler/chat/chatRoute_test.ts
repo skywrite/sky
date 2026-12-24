@@ -1124,6 +1124,118 @@ test({ name: 'chat route - the context can be read, and shaped by hand' }, async
   })
 })
 
+test({ name: 'chat route - files can be pinned before turn 1 and carry into the first assembly' }, async () => {
+  const host = await testHost()
+  const app = createTestHttpApp([BASE_DIR], { chat: { ...host, timeDir: path.join(BASE_DIR, 'time') } })
+  const url = 'http://localhost/chat/pre-pin/context'
+
+  const pinned = (await (await post(app, url, { action: 'pin', path: 'projects/Atlas/Roadmap.md' })).json()) as {
+    kept: Array<{ path: string; pinned?: true; userPinned?: true; title?: string }>
+  }
+  assert({
+    given: 'a file pinned on a thread before its first message',
+    should: 'stage the pin, return it with userPinned metadata, and answer GET /context',
+    actual: [
+      pinned.kept.map((k) => [k.path, k.pinned, k.userPinned]),
+      ((await (await app.request(url)).json()) as ContextBody).kept.map((k) => k.path),
+    ],
+    expected: [[['projects/Atlas/Roadmap.md', true, true]], ['projects/Atlas/Roadmap.md']],
+  })
+
+  await (await send(app, 'http://localhost/chat/pre-pin/messages', { message: 'Review the roadmap.' })).text()
+  const after = (await (await app.request(url)).json()) as {
+    kept: Array<{ path: string; pinned?: true; userPinned?: true }>
+  }
+  const roadmap = after.kept.find((k) => k.path === 'projects/Atlas/Roadmap.md')
+  assert({
+    given: 'the first turn on a thread with a pre-pinned file',
+    should: 'carry the staged pin into Turn 1 marked pinned and userPinned',
+    actual: [roadmap?.pinned, roadmap?.userPinned],
+    expected: [true, true],
+  })
+})
+
+test(
+  { name: 'chat route - recovered threads serve GET /context and accept pin/exclude before the next turn' },
+  async () => {
+    const host = await testHost()
+    const app = createTestHttpApp([BASE_DIR], {
+      chat: {
+        ...host,
+        timeDir: path.join(BASE_DIR, 'time'),
+        snapshots: () =>
+          Promise.resolve([
+            {
+              id: 'recovered-ctx',
+              startTime: START,
+              state: {
+                conversation: [
+                  { role: 'user' as const, content: 'Review Atlas goals.', when: '2026-01-27 09:30' },
+                  { role: 'assistant' as const, content: 'Reviewed.', when: '2026-01-27 09:31' },
+                ],
+                contextLog: [
+                  {
+                    turn: 1,
+                    queries: [],
+                    stats: { kept: 2, pruned: 0, excluded: 0, docTokens: 700, budget: 300_000 },
+                    universe: [
+                      { path: 'goals/2026.md', tokens: 300, pinned: true as const },
+                      { path: 'time/2026/W05/01-27/day.md', tokens: 400, score: 8 },
+                    ],
+                  },
+                ],
+                universePaths: ['goals/2026.md', 'time/2026/W05/01-27/day.md'],
+                queries: [],
+                lastTurn: 1,
+              },
+            },
+          ]),
+      },
+    })
+
+    try {
+      const res = await app.request('http://localhost/chat/recovered-ctx/context')
+      const before = (await res.json()) as {
+        kept: Array<{ path: string; pinned?: true; pinnedBy?: 'user' | 'core' }>
+        log: Array<{ turn: number }>
+      }
+      assert({
+        given: 'a live thread restored from snapshot after a Sky restart',
+        should: 'serve its full context immediately before another message is sent, marking goals as core pins',
+        actual: {
+          status: res.status,
+          kept: before.kept.map((d) => [d.path, d.pinned ?? false, d.pinnedBy ?? null]),
+          turns: before.log.length,
+        },
+        expected: {
+          status: 200,
+          kept: [
+            ['goals/2026.md', true, 'core'],
+            ['time/2026/W05/01-27/day.md', false, null],
+          ],
+          turns: 1,
+        },
+      })
+
+      const pinned = (await (
+        await post(app, 'http://localhost/chat/recovered-ctx/context', {
+          action: 'pin',
+          path: 'projects/Atlas/Roadmap.md',
+        })
+      ).json()) as { kept: Array<{ path: string; pinned?: true; pinnedBy?: 'user' | 'core' }> }
+      const roadmap = pinned.kept.find((d) => d.path === 'projects/Atlas/Roadmap.md')
+      assert({
+        given: 'a file pinned on a recovered thread before sending the next message',
+        should: 'hydrate the session context and keep the newly pinned file as a user pin',
+        actual: [roadmap?.pinned, roadmap?.pinnedBy],
+        expected: [true, 'user'],
+      })
+    } finally {
+      await rm(host.tmp, { recursive: true, force: true })
+    }
+  },
+)
+
 test(
   { name: 'chat route - settings before the first message are the defaults; a choice waits for the thread' },
   async () => {

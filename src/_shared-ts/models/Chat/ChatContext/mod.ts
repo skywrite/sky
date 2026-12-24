@@ -527,6 +527,15 @@ export default class ChatContext {
 
     t0 = performance.now()
     this.collection = allDocs.length > 0 ? this.contextCollection(allDocs) : null
+    if (this.userPins.size > 0) {
+      for (const abs of Array.from(this.userPins)) {
+        try {
+          await this.pin(this.relPath(abs))
+        } catch {
+          // A missing pre-pinned file will not block seeding the rest of the notebook.
+        }
+      }
+    }
     const collectionMs = performance.now() - t0
     this.contextPaths = this.collection?.paths ?? []
 
@@ -944,6 +953,18 @@ export default class ChatContext {
       if (!merged?.paths.includes(abs)) throw new Error(`no such document: ${relPath}`)
       this.collection = merged
     }
+    this.userExcludes.delete(abs)
+    this.userPins.add(abs)
+  }
+
+  /** Relative paths the person explicitly pinned by hand. */
+  get userPinnedPaths(): readonly string[] {
+    return [...this.userPins].map((abs) => this.relPath(abs))
+  }
+
+  /** Record a pin before Turn 1 seeds the universe so it is guaranteed into the first assembly. */
+  stagePin(relPath: string): void {
+    const abs = path.join(this.baseDir, relPath)
     this.userExcludes.delete(abs)
     this.userPins.add(abs)
   }
