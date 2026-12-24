@@ -51,7 +51,12 @@ export function Row({
   if (settled) return <SettledRow settled={settled} navigate={navigate} />
   const page = need.type === 'page' ? need.href : null
   const answers = answersOf(need)
-  const verb = page || (need.type === 'assignment' && need.status === 'failed') ? 'Open' : VERB[need.kind]
+  const verb =
+    need.type === 'code-review' && need.reviewing
+      ? 'Continue'
+      : page || (need.type === 'assignment' && need.status === 'failed')
+        ? 'Open'
+        : VERB[need.kind]
   const go = () => (page ? navigate(page) : open(need))
   return (
     <article className="sky-ny-item">

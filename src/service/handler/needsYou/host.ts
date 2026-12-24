@@ -128,7 +128,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
         async () => (options.decisions ? decisionRows(options.decisions, names) : []),
         [],
       ),
-      from('Agents', 'Sky couldn’t reach your agents.', async () => agentWork?.(now), []),
+      from('Agents', 'Sky couldn’t reach your agents.', async () => agentWork?.(now, failed), []),
       from(
         'Outbox',
         'Sky couldn’t read the replies it prepared.',

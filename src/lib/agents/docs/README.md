@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Agent setup
@@ -484,6 +484,33 @@ The service marks a local boot in progress before loading its code.
 If startup fails before confirmation, the next launch uses the official service.
 Upgrade checks always boot the official code. A different revision leaves the old worktree intact for inspection
 and requires a new test and activation before using a local fix again.
+
+### Requesting an owner review
+
+A repair and a contribution have separate outcomes. A decision about the contribution leaves the running fix alone.
+After testing a reusable change, the guest’s terminal agent can call `propose_sky_improvement`.
+The CLI equivalent is `sky agent:maintenance --sky propose --proposal '<json>'`.
+Supply `title`, `problem`, `change`, `checks`, `risks` and `files`, an array of individual paths relative to the
+prepared Sky worktree. Leave out notebook details, credentials and raw logs.
+Use `sky agent:maintenance --sky proposals` to see earlier submissions and replies.
+
+The [request](../../involvement/protocol.ts) identifies a project and the evidence for one decision.
+Only the owner’s Sky resolves a project to a checkout. Sky itself is the first registered project.
+The owner polls after verifying the VM mapping, separately from the maintenance report.
+The guest and owner keep private snapshots keyed by the content digest. The owner also scopes them to the registration.
+Repeated polling cannot reopen a settled request or move a decision to a new agent with the same name.
+The owner sends decisions back on the next successful exchange. A revision gets a fresh review.
+
+**Needs You → From Agents** shows the request even while the agent is offline.
+Opening it reconstructs the text diff in a temporary bare repository and checks the current commit.
+The agent reports its own tests. Sky never runs the submitted code during this check.
+**Keep local** and **Mark incorporated** record the owner’s decision. Neither applies a patch or publishes anything.
+
+On the owner’s Mac, choose a local Herdr Desktop Space and coding harness in the review.
+Sky remembers the last successful destination on that computer.
+The [launcher](../../coding/herdr.ts) passes a fixed review prompt pointing to the saved evidence.
+The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
+**Continue in Herdr** selects the recorded terminal. Closing the tab ends it, so a new review requires another click.
 
 ### Supervising an assignment
 

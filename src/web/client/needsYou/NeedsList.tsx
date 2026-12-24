@@ -51,10 +51,13 @@ export function NeedsList({
   const { rows, marks, settle, reopen } = usePlaces(report)
   const live = rows.filter(({ id }) => !marks[id])
   const urgent = rows.filter((need) => need.urgent)
-  const sections = NEED_KINDS.map((kind) => ({
-    kind,
-    rows: rows.filter((need) => !need.urgent && need.kind === kind),
-  })).filter((section) => section.rows.length > 0)
+  const sections = [
+    ...NEED_KINDS.map((kind) => ({
+      title: KIND_TITLE[kind],
+      rows: rows.filter((need) => !need.urgent && need.via !== 'agents' && need.kind === kind),
+    })),
+    { title: 'From Agents', rows: rows.filter((need) => !need.urgent && need.via === 'agents') },
+  ].filter((section) => section.rows.length > 0)
   const rest = live.filter((need) => !need.urgent)
   const counts = { urgent: live.length - rest.length, rest: rest.length, until: restUntil(rest, report.today) }
   const failed = report.failed.length > 0
@@ -188,8 +191,8 @@ export function NeedsList({
       >
         {sections.map((section, index) => (
           <Section
-            key={section.kind}
-            title={KIND_TITLE[section.kind]}
+            key={section.title}
+            title={section.title}
             rows={section.rows}
             marks={marks}
             index={index}

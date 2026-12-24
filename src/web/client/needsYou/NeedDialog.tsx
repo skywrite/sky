@@ -1,6 +1,7 @@
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import type { Need } from '../../../service/handler/needsYou/types.ts'
 import { AssignmentDialog } from './AssignmentDialog.tsx'
+import { CodeReviewDialog } from './CodeReviewDialog.tsx'
 import { DecisionDialog } from './DecisionDialog.tsx'
 import type { DialogProps } from './dialog.ts'
 import { MessageDialog } from './MessageDialog.tsx'
@@ -35,6 +36,8 @@ export function NeedDialog({
       return <DecisionDialog need={need} {...rest} />
     case 'project':
       return <ProjectDialog need={need} {...rest} />
+    case 'code-review':
+      return <CodeReviewDialog key={need.id} need={need} {...rest} />
     case 'assignment':
       return <AssignmentDialog need={need} {...rest} />
     case 'send':

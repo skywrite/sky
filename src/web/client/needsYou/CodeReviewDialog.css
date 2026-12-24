@@ -1,0 +1,61 @@
+.sky-review-brief {
+  display: grid;
+  grid-template-columns: minmax(90px, 23%) 1fr;
+  gap: 12px 18px;
+  margin: 18px 0 0;
+  font-size: 17px;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+.sky-review-brief dt {
+  color: var(--sky-text-2);
+  font-weight: 500;
+}
+.sky-review-brief dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.sky-review-patch {
+  padding: 14px 18px;
+  background: var(--sky-side);
+  border-radius: var(--mantine-radius-lg);
+  font-size: 16px;
+}
+.sky-review-patch summary {
+  cursor: pointer;
+  margin-top: 6px;
+  color: var(--sky-accent);
+}
+.sky-review-patch pre {
+  overflow: auto;
+  margin: 14px 0 0;
+  max-height: 38vh;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sky-text);
+  user-select: text;
+}
+.sky-review-target {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 14px;
+}
+.sky-review-target > :last-child {
+  grid-column: 1 / -1;
+}
+.sky-review-hint {
+  color: var(--sky-text-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+@media (max-width: 580px) {
+  .sky-review-brief,
+  .sky-review-target {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .sky-review-brief dd,
+  .sky-review-target > * {
+    margin-bottom: 11px;
+  }
+}

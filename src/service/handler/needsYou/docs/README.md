@@ -9,6 +9,9 @@ updated: 2026-12-24
 This folder gathers the rows; `web/client/needsYou/` is the page.
 Its count sits under Today in the sidebar, and in the sheet behind the day's date on a phone.
 
+**From Agents** gathers agent requests, including [code reviews](../../../../lib/agents/docs/README.md#requesting-an-owner-review).
+Urgent requests appear once in the first group. Each keeps its usual action and the source owns its resolution.
+
 ## Nothing is kept twice
 
 Each source keeps its own records and its own way to settle them.

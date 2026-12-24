@@ -78,6 +78,14 @@ export type NeedWork =
       href: string
     }
   | {
+      type: 'code-review'
+      projectName: string
+      agent: string
+      name: string
+      registration: string
+      reviewing: boolean
+    }
+  | {
       type: 'assignment'
       agent: string
       name: string

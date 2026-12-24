@@ -2,10 +2,11 @@ import type { AssignmentReport } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
 import { dueFields, pressing, sentence } from './rows.ts'
-import type { Need } from './types.ts'
+import type { Need, NeedsYouReport } from './types.ts'
 
 interface AgentWork {
   assignments: AssignmentReport | null
@@ -36,16 +37,28 @@ export function createAgentWork(host: AgentsHost) {
     return job
   }
 
-  return async (now: ZonedDateTime): Promise<Need[]> => {
+  return async (now: ZonedDateTime, failed: NeedsYouReport['failed']): Promise<Need[]> => {
     const { agents } = await host.list()
     const rows = await Promise.all(
       agents.map(async (agent) => {
-        if (agent.status !== 'running' && agent.status !== 'degraded') return agentRows(agent, null, now)
+        // Proposals have already crossed to the owner's Sky. Reading them never wakes a VM.
+        let incomplete = host.involvement?.incomplete(agent)
+        const requests = await host.involvement?.pending(agent).catch(() => {
+          incomplete = true
+          return []
+        })
+        if (incomplete)
+          failed.push({
+            source: agent.name,
+            says: `Sky couldn’t check all requests from ${agent.name}. It will retry when connected.`,
+            href: `/agents/${agent.key}`,
+          })
+        if (agent.status !== 'running' && agent.status !== 'degraded') return agentRows(agent, null, now, requests)
         const work = await Promise.race([
           ask(agent),
           new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
         ])
-        return agentRows(agent, work ?? last.get(agent.key) ?? null, now)
+        return agentRows(agent, work ?? last.get(agent.key) ?? null, now, requests)
       }),
     )
     return rows.flat()
@@ -58,12 +71,34 @@ const STATUS = {
   failed: { kind: 'direction', says: (title: string) => `{agent} couldn’t finish “${title}”.` },
 } as const
 
-export function agentRows(agent: AgentSummary, work: AgentWork | null, now: ZonedDateTime): Need[] {
+export function agentRows(
+  agent: AgentSummary,
+  work: AgentWork | null,
+  now: ZonedDateTime,
+  requests: PendingRequest[] = [],
+): Need[] {
   const { key, name, registration } = agent
   const line = (template: string) =>
     sentence(template, { fill: { agent: name }, linkOf: (each) => (each === name ? `/agents/${key}` : null) })
   const own = { via: 'agents', agent: key, name }
   const rows: Need[] = []
+  for (const request of requests) {
+    rows.push({
+      ...own,
+      registration,
+      kind: 'review',
+      type: request.kind,
+      projectName: request.projectName,
+      urgent: false,
+      reviewing: request.reviewing,
+      id: `request:${key}:${registration}:${request.version}`,
+      version: request.version,
+      line: sentence('{agent} wants your review of “{title}” for {project}', {
+        fill: { agent: name, title: request.title, project: request.projectName },
+        linkOf: (each) => (each === name ? `/agents/${key}` : null),
+      }),
+    })
+  }
   for (const { id, request, sender } of work?.pending ?? []) {
     const shared = { ...own, id: `send:${key}:${id}`, version: id, kind: 'review' as const, urgent: false }
     rows.push(

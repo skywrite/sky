@@ -1,0 +1,272 @@
+import { join } from 'node:path'
+import { serve } from '@hono/node-server'
+import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
+import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
+import { herdrDesktop } from '#lib/coding/herdr.ts'
+import { guestRequests } from '#lib/involvement/guest.ts'
+import { createInvolvement } from '#lib/involvement/owner.ts'
+import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
+import { fixture, note } from '#lib/upgrade/fixtures.ts'
+import { env } from '#shared/sys/mod.ts'
+import { assert, test } from '#test'
+import { involvementPeer } from './agents/bridge.ts'
+import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
+
+const where = { terminal: 'herdr', harness: 'codex', space: 's2' }
+const source = 'src/start.ts'
+const brief = {
+  title: 'Resume the scheduler after an update',
+  problem: 'Scheduled work stopped after an update.',
+  change: 'Wait for the service to be ready before starting the scheduler.',
+  checks: 'Reproduced the issue. The regression test now passes.',
+  risks: 'Startup may take a little longer.',
+}
+
+function windowFixture(local: string, code: string) {
+  const commands: string[][] = []
+  const tabs: { name: string; terminals: { terminal: string }[] }[] = []
+  const desktop = herdrDesktop(local, code, {
+    installed: async (name) => '/bin/' + name,
+    run: async (program, args = []) => {
+      const done = (value: unknown) => ({ code: 0, success: true, stdout: JSON.stringify(value), stderr: '' })
+      if (args[0] === 'ls')
+        return done({
+          spaces: [
+            { id: 's1', name: 'Remote', machine: 'remote', tabs: [] },
+            { id: 's2', name: 'Reviews', machine: null, tabs },
+            { id: 's3', name: 'Development', machine: null, tabs: [] },
+          ],
+        })
+      if (program === '/usr/bin/open') return done({})
+      commands.push(args)
+      if (args[1] === 'tab.new') {
+        const terminal = { terminal: 't7' }
+        tabs.push({ name: JSON.parse(args[2]).name, terminals: [terminal] })
+        return done(terminal)
+      }
+      return done({})
+    },
+  })
+  return { desktop, commands, tabs }
+}
+
+async function setup(code: string, root: string, base: string) {
+  const local = join(root, 'parent')
+  const agentsAt = (dir: string): AgentsHost =>
+    createAgentsHost({
+      DIR_SKY_LOCAL: dir,
+      agentRoots: () => {
+        throw new Error('Unexpected lookup')
+      },
+    })
+  const guest = agentsAt(root)
+  await note(root, 'config.jsonc', JSON.stringify({ agent: { name: 'Atlas', role: 'Engineer' } }))
+  const queue = (guest.requests = guestRequests(root))
+  await note(code, source, 'export const ready = true\n')
+  const { version } = await queue.submit(await skyProposal(code, base, brief, [source]))
+  const vm = createTestHttpApp([join(root, 'time')], { agents: guest })
+  const guestServer = serve({ fetch: vm.fetch, hostname: '127.0.0.1', port: 0 })
+  const address = guestServer.address()
+  if (!address || typeof address === 'string') throw new Error('No guest port')
+  const agent: AgentSummary = {
+    ...pressRelations,
+    name: 'Atlas',
+    key: 'atlas',
+    registration: 'record',
+    port: address.port,
+    status: 'stopped',
+    message: 'Offline',
+    timezone: 'UTC',
+  }
+  const agents = agentsAt(local)
+  agents.withAgent = async (_key, run) => run(agent)
+  agents.list = async () => ({ available: true, agents: [agent], timezone: 'UTC' })
+  const { desktop, commands, tabs } = windowFixture(local, code)
+  const owner = (agents.involvement = createInvolvement({
+    local: () => local,
+    projects: { sky: skyProject(code) },
+    desktop,
+    peer: involvementPeer,
+  }))
+  const app = createTestHttpApp([join(local, 'time')], { agents })
+  const close = () => new Promise<void>((resolve) => guestServer.close(() => resolve()))
+  try {
+    await owner.sync(agent)
+    await owner.sync(agent)
+    return { owner, app, close, version, queue, agent, commands, tabs }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+test('A guest proposes a change, an offline review opens only on the owner’s action and one decision goes back', async () => {
+  await fixture(
+    async ({ install, base }) => {
+      const { owner, app, close, version, queue, agent, commands, tabs } = await setup(install.code, install.home, base)
+      try {
+        const url = 'http://localhost/agents/_api/atlas/requests/' + version
+        const header = {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost',
+          'Sec-Fetch-Site': 'same-origin',
+        }
+        const post = (input: unknown, registration = agent.registration, headers: Record<string, string> = header) =>
+          app.request(url, { method: 'POST', headers, body: JSON.stringify({ registration, input }) })
+        const open = { action: 'open', head: base, focus: false, destination: where }
+        const report = await (await app.request('http://localhost/needs-you/_api/report')).json()
+        const details = await (await app.request(url)).json()
+        assert({
+          given: 'a repeated pull of the same snapshot and an unavailable VM',
+          should: 'show one durable request, restrict it to its registration and launch nothing on read',
+          actual: [
+            report.items.map((i: { type: string }) => i.type),
+            JSON.stringify(report).includes('ready = true'),
+            details.assessment.check,
+            details.desktop.spaces.map((s: { id: string }) => s.id),
+            commands.length,
+            await owner.pending({ ...agent, registration: 'other' }),
+          ],
+          expected: [['code-review'], false, 'current', ['s2', 's3'], 0, []],
+        })
+        assert({
+          given: 'stale context, a forged command, a remote Space and missing browser intent',
+          should: 'reject every invalid launch',
+          actual: [
+            (await post(open, 'replacement')).status,
+            (await post({ ...open, head: 'a'.repeat(40) })).status,
+            (await post({ ...open, argv: ['other'] })).status,
+            (await post({ ...open, destination: { ...where, space: 's1' } })).status,
+            (await post(open, agent.registration, { 'Content-Type': 'application/json' })).status,
+            commands.length,
+          ],
+          expected: [409, 409, 400, 409, 403, 0],
+        })
+        const opened = await post(open)
+        const repeated = await post(open)
+        const action = JSON.parse(commands[0][2])
+        const saved = await owner.details(agent, version, true)
+        assert({
+          given: 'an explicit background review and a second click',
+          should: 'reuse the terminal, passing a trusted prompt and the owner’s directory only',
+          actual: [
+            opened.status,
+            repeated.status,
+            commands.map((c) => c[1]),
+            action.folder,
+            action.space,
+            action.focus,
+            action.argv,
+            action.task.includes(brief.change),
+            saved.desktop?.preferred,
+          ],
+          expected: [
+            200,
+            200,
+            ['tab.new'],
+            install.code,
+            's2',
+            false,
+            ['/bin/codex', '--sandbox', 'read-only'],
+            false,
+            where,
+          ],
+        })
+        await post({ action: 'continue' })
+        tabs.length = 0
+        const closed = await (await post({ action: 'continue' })).json()
+        const decision = { action: 'changes', feedback: 'Add a slow service test.' }
+        const answer = await post({ action: 'decide', decision })
+        const again = await post(open)
+        await owner.sync(agent)
+        await owner.sync(agent)
+        assert({
+          given: 'a closed terminal and feedback queued while offline',
+          should: 'avoid replaying work and return the answer on the next verified check',
+          actual: [
+            closed,
+            answer.status,
+            again.status,
+            commands.length,
+            (await queue.list())[0].decision,
+            await owner.pending(agent),
+            await queue.pending(),
+          ],
+          expected: [{ closed: true }, 200, 409, 2, decision, [], []],
+        })
+      } finally {
+        await close()
+      }
+    },
+    { [source]: 'export const ready = false\n' },
+  )
+})
+
+test(
+  {
+    name: 'Needs You opens an agent proposal in a chosen Herdr Space and can return to the same review',
+    timeout: 60000,
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+  },
+  async () => {
+    await fixture(
+      async ({ install, base }) => {
+        const { app, close, commands } = await setup(install.code, install.home, base)
+        const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+        let browser
+        try {
+          const address = server.address()
+          if (!address || typeof address === 'string') throw new Error('No HTTP address')
+          browser = await launchSharedBrowser()
+          const page = await browser.newPage({ viewport: { width: 1280, height: 960 } })
+          page.setDefaultTimeout(8000)
+          const button = (name: string) => page.getByRole('button', { name, exact: true })
+          await page.goto('http://127.0.0.1:' + address.port + '/needs-you')
+          await page.getByRole('heading', { name: 'From Agents' }).waitFor()
+          await button('Review').click()
+          await page.getByText(brief.problem).waitFor()
+          const title = await page.title()
+          await page.getByLabel('Herdr Space').selectOption('s2')
+          await page.getByLabel('Open in the background').check()
+          await maybeScreenshot(page, 'proposal.png', { animations: 'disabled' })
+          await page.locator('.sky-review-patch summary').click()
+          await page.getByLabel('Proposed changes').filter({ hasText: 'ready = true' }).waitFor()
+          await button('Review in Codex').click()
+          await button('Continue in Herdr').waitFor()
+          await page.goBack()
+          await page.waitForFunction(() => document.title === 'sky · Needs You')
+          await page.goForward()
+          await button('Continue in Herdr').waitFor()
+          await page.reload()
+          await button('Continue in Herdr').click()
+          await page.getByText('Selected the review in Herdr.').waitFor()
+          await page.setViewportSize({ width: 390, height: 844 })
+          await maybeScreenshot(page, 'proposal-phone.png', { animations: 'disabled' })
+          const fits = await page
+            .getByRole('dialog')
+            .evaluate(
+              (el) =>
+                el.scrollWidth <= el.clientWidth + 1 &&
+                [...el.querySelectorAll('button')].every(
+                  (button) => button.getBoundingClientRect().right <= window.innerWidth,
+                ),
+            )
+          assert({
+            given: 'the review, browser navigation and a reload',
+            should: 'keep the item title and one terminal',
+            actual: [title.includes(brief.title), title === (await page.title()), commands.map((c) => c[1]), fits],
+            expected: [true, true, ['tab.new', 'pane.focus'], true],
+          })
+          await button('Keep local').click()
+          await page.getByText('The fix stays with Atlas.').waitFor()
+        } finally {
+          await browser?.close()
+          await new Promise<void>((resolve) => server.close(() => resolve()))
+          await close()
+        }
+      },
+      { [source]: 'export const ready = false\n' },
+    )
+  },
+)
