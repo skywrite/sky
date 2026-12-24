@@ -15,6 +15,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { request as agentsRequest } from '../agents/request.ts'
 import { AGENTS_HREF, agentSettingsHref } from '../agents/routes.ts'
 import { ExtensionConnectionRows } from '../extensions/ExtensionConnectionRows.tsx'
+import { ConnectionIcon } from './ConnectionIcon.tsx'
+import { ModelIcon } from './models/ModelIcon.tsx'
 import { SendingPermission } from './SendingPermission.tsx'
 import { Block, mono, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
@@ -49,6 +51,7 @@ export interface ConnectionsData {
   accessError?: string
   google: { client: boolean; accounts: GoogleAccountRow[]; leftovers: string[]; setup: string[] }
   secrets: SecretRow[]
+  providerKeys?: Record<string, 'keychain' | 'env' | null>
 }
 
 export type SlackStatus =
@@ -302,6 +305,7 @@ export function SlackRow({ navigate, onPage }: { navigate?: (to: string) => void
   return (
     <>
       <Row
+        icon={onPage ? undefined : <ConnectionIcon kind="slack" />}
         label={onPage && connected ? (status?.installed && status.ok && status.team) || 'Workspace' : 'Slack'}
         last={onPage && !sender}
         sub={
@@ -338,8 +342,13 @@ export function SlackRow({ navigate, onPage }: { navigate?: (to: string) => void
           )
         ) : null}
         {navigate && !onPage && connected && (
-          <Button size="compact-sm" aria-label="Slack settings" onClick={() => navigate(connectionHref('slack'))}>
-            ›
+          <Button
+            size="compact-sm"
+            className="sky-set-chevron-btn"
+            aria-label="Slack settings"
+            onClick={() => navigate(connectionHref('slack'))}
+          >
+            <ModelIcon name="right" />
           </Button>
         )}
         {status?.installed !== false &&
@@ -513,6 +522,7 @@ function BeeperRow({ navigate }: { navigate: (to: string) => void }) {
   return (
     <>
       <Row
+        icon={<ConnectionIcon kind="beeper" />}
         label="Beeper"
         sub={
           <>
@@ -535,8 +545,13 @@ function BeeperRow({ navigate }: { navigate: (to: string) => void }) {
             <span className="sky-set-off">Not connected</span>
           ))}
         {status && live && (
-          <Button size="compact-sm" aria-label="Beeper settings" onClick={() => navigate(connectionHref('beeper'))}>
-            ›
+          <Button
+            size="compact-sm"
+            className="sky-set-chevron-btn"
+            aria-label="Beeper settings"
+            onClick={() => navigate(connectionHref('beeper'))}
+          >
+            <ModelIcon name="right" />
           </Button>
         )}
         {status && !live && status.running && (
@@ -598,7 +613,12 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
       <NotionRow navigate={navigate} />
       <ExtensionConnectionRows navigate={navigate} />
       {google.accounts.length === 0 && (
-        <Row label="Google" sub="Mail, Calendar, Drive, Docs and read-only Apps Script reviews." last>
+        <Row
+          icon={<ConnectionIcon kind="google" />}
+          label="Google"
+          sub="Mail, Calendar, Drive, Docs and read-only Apps Script reviews."
+          last
+        >
           <span className="sky-set-off">Not connected</span>
           <Button size="compact-sm" variant="primary" onClick={toGoogle}>
             Connect
@@ -608,6 +628,7 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
       {google.accounts.map((account, index) => (
         <Fragment key={account.email}>
           <Row
+            icon={<ConnectionIcon kind="google" />}
             label="Google"
             sub={
               <>
@@ -631,8 +652,8 @@ function AccountsBlock({ data, navigate }: { data: ConnectionsData; navigate: (t
             last={index === google.accounts.length - 1}
           >
             <span className="sky-set-status">Connected</span>
-            <Button size="compact-sm" aria-label="Google settings" onClick={toGoogle}>
-              ›
+            <Button size="compact-sm" className="sky-set-chevron-btn" aria-label="Google settings" onClick={toGoogle}>
+              <ModelIcon name="right" />
             </Button>
           </Row>
         </Fragment>
@@ -896,8 +917,14 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
           note="Manage permissions in each agent’s settings. Review pending actions in Work."
         >
           {orphanError && <p role="alert">{orphanError}</p>}
-          {managed.map((a) => (
-            <Row key={a.id} label={a.label} sub={a.provider + ' · ' + a.owner}>
+          {managed.map((a, index) => (
+            <Row
+              key={a.id}
+              icon={<ConnectionIcon kind="agent" />}
+              label={a.label}
+              sub={a.provider + ' · ' + a.owner}
+              last={index === managed.length - 1}
+            >
               {!a.key && a.owner !== 'You' ? (
                 <Button size="compact-sm" onClick={() => detach(a)}>
                   Disconnect
@@ -914,19 +941,49 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
           ))}
         </Block>
       )}
-      <Block head="Services">
-        {PROVIDER_KEY_ORDER.map((provider) => (
-          <Row key={provider} label={PROVIDER_KEY_PAGES[provider].name} sub={PROVIDER_KEY_PAGES[provider].row}>
-            <Button
-              size="compact-sm"
-              aria-label={`Manage ${PROVIDER_KEY_PAGES[provider].name} key`}
-              onClick={() => navigate(connectionHref(provider))}
+      <Block head="Services" note="API keys are validated with each provider and saved in your OS keychain.">
+        {PROVIDER_KEY_ORDER.map((provider) => {
+          const source = data?.providerKeys?.[provider]
+          return (
+            <Row
+              key={provider}
+              icon={<ConnectionIcon kind={provider} />}
+              label={PROVIDER_KEY_PAGES[provider].name}
+              sub={PROVIDER_KEY_PAGES[provider].row}
             >
-              Manage key
-            </Button>
-          </Row>
-        ))}
-        <Row label="TypeSafe" sub="Jev’s decision model. Configure its API key." last>
+              {source === 'keychain' && <span className="sky-set-status">Keychain</span>}
+              {source === 'env' && (
+                <span className="sky-set-status" data-tone="env">
+                  src/.env
+                </span>
+              )}
+              {source === null && (
+                <span className="sky-set-status" data-tone="off">
+                  Not set
+                </span>
+              )}
+              <Button
+                size="compact-sm"
+                aria-label={`Manage ${PROVIDER_KEY_PAGES[provider].name} key`}
+                onClick={() => navigate(connectionHref(provider))}
+              >
+                Manage key
+              </Button>
+            </Row>
+          )
+        })}
+        <Row
+          icon={<ConnectionIcon kind="typesafe" />}
+          label="TypeSafe"
+          sub="Jev’s decision model. Configure its API key."
+          last
+        >
+          {data?.providerKeys?.typesafe === 'keychain' && <span className="sky-set-status">Keychain</span>}
+          {data?.providerKeys?.typesafe === null && (
+            <span className="sky-set-status" data-tone="off">
+              Not set
+            </span>
+          )}
           <Button size="compact-sm" onClick={() => navigate(connectionHref('typesafe'))}>
             Manage key
           </Button>

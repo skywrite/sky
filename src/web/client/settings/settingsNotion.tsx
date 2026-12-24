@@ -7,6 +7,8 @@
 
 import { Button } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ConnectionIcon } from './ConnectionIcon.tsx'
+import { ModelIcon } from './models/ModelIcon.tsx'
 import { Block, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import { ConnectionPage } from './settingsConnectionPage.tsx'
 import { API, postJson, SIGN_IN_POLL_MS } from './settingsConnections.tsx'
@@ -175,6 +177,7 @@ export function NotionRow({ navigate }: { navigate: (to: string) => void }) {
   const trouble = status ? (warn ?? (live ? (status.error ?? null) : null)) : null
   return (
     <Row
+      icon={<ConnectionIcon kind="notion" />}
       label="Notion"
       sub={
         <>
@@ -186,8 +189,13 @@ export function NotionRow({ navigate }: { navigate: (to: string) => void }) {
       {status &&
         (live ? <span className="sky-set-status">Connected</span> : <span className="sky-set-off">Not connected</span>)}
       {status && live && (
-        <Button size="compact-sm" aria-label="Notion settings" onClick={() => navigate(connectionHref('notion'))}>
-          ›
+        <Button
+          size="compact-sm"
+          className="sky-set-chevron-btn"
+          aria-label="Notion settings"
+          onClick={() => navigate(connectionHref('notion'))}
+        >
+          <ModelIcon name="right" />
         </Button>
       )}
       {status && !live && <ConnectButton status={status} busy={busy} connect={connect} />}

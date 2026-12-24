@@ -7,6 +7,7 @@
 
 import { Button } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
+import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { mono, plural, refusalOf, Row } from './settingsBlocks.tsx'
 import { API, postJson } from './settingsConnections.tsx'
 
@@ -131,6 +132,7 @@ export function MacMessagesRow({ last }: { last?: boolean }) {
   }
   return (
     <Row
+      icon={<ConnectionIcon kind="mac-messages" />}
       label="Messages on this Mac"
       sub={
         <>

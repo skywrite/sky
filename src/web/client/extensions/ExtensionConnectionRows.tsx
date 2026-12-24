@@ -1,4 +1,5 @@
 import { Button } from '@mantine/core'
+import { ConnectionIcon } from '../settings/ConnectionIcon.tsx'
 import { Row } from '../settings/settingsBlocks.tsx'
 import { extensionSettingsHref } from './extensions.tsx'
 import { extensionModules } from './extensionsGenerated.ts'
@@ -6,7 +7,7 @@ import { extensionModules } from './extensionsGenerated.ts'
 export function ExtensionConnectionRows({ navigate }: { navigate: (to: string) => void }) {
   return extensionModules.map(({ id, name, ui }) =>
     ui.connection && ui.Settings ? (
-      <Row key={id} label={name} sub={ui.connection.summary}>
+      <Row key={id} icon={<ConnectionIcon kind="extension" />} label={name} sub={ui.connection.summary}>
         <Button
           size="compact-sm"
           aria-label={`Manage ${name} connection`}
