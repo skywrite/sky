@@ -1704,7 +1704,7 @@ test(
       await main.getByLabel('OpenRouter $ per 1M tokens').fill('1.25')
       await main.getByRole('link', { name: /Connect OpenRouter/ }).waitFor()
       await sharing.uncheck()
-      await check('Suggest new work').uncheck()
+      await check('Take initiative').uncheck()
       await page.setViewportSize({ width: 1380, height: 920 })
       await page.reload()
       await create.waitFor()

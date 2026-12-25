@@ -5,7 +5,6 @@ import { planSchema } from '#lib/agents/resources.ts'
 import {
   agentName,
   checkApproach,
-  waitForGoAhead,
   waitForRequest,
   type AgentBrief,
   type AgentSetup,
@@ -87,7 +86,11 @@ export function build(d: Draft, report: AgentsReport) {
   const fields = { ...proposal, name: d.identity?.name ?? proposal.name, ...d.edits }
   const name = fields.name.trim()
   const role = fields.role.trim()
-  const initiative = d.suggest ? 'Suggest new work within this role. ' + waitForGoAhead : waitForRequest
+  const initiative = !d.suggest
+    ? waitForRequest
+    : d.checkFirst
+      ? 'Identify useful work within this role and propose the approach for my review.'
+      : 'Start and continue useful work within this role and your existing permissions. Ask when blocked or when a specific action needs my approval.'
   const review = d.checkFirst ? checkApproach : 'Bring me the result for final review.'
   const responsibilities = [
     fields.responsibilities.trim(),

@@ -337,9 +337,13 @@ export function ReviewStep({
               </p>
             )}
             <Checkbox
-              label="Suggest new work"
+              label="Take initiative"
               checked={draft.suggest}
-              description="Heartbeat can propose work for your approval. Turn this off to wait for your requests. Set its schedule in the agent’s Automations."
+              description={
+                draft.checkFirst
+                  ? 'Heartbeat finds work within this role and asks you to review the approach first.'
+                  : 'Heartbeat can start work within this role using the access you grant. Turn this off to wait for your requests.'
+              }
               onChange={(e) => update({ suggest: e.currentTarget.checked })}
             />
             <Checkbox

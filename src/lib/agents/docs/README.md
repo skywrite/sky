@@ -205,7 +205,9 @@ The service installs it when it sees an agent identity. It preserves edits, paus
 The ordinary Automations scheduler runs `agent:heartbeat`. No open chat or prior assignment is needed.
 
 **Settings → About Me** defines the role and review expectations.
-New briefs default to suggesting work. **Wait for my request** skips planning and still follows up on accepted work.
+New briefs default to **Take initiative**. Heartbeat can start work within the role and existing permissions.
+**Check the approach before drafting** requires a proposal first. Final review and action approvals remain separate.
+Turning initiative off skips planning and still follows up on accepted work.
 In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
 Heartbeat uses the agent’s **Reasoning** model. Share any needed collections separately.

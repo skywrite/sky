@@ -121,6 +121,7 @@ test('review separates model suggestions and explicit controls', () => {
       a.setup,
       a.access,
       a.brief.responsibilities.includes(waitForGoAhead),
+      a.brief.responsibilities.includes(checkApproach),
       b.setup,
       b.access,
       b.brief.responsibilities.includes(waitForRequest),
@@ -133,7 +134,8 @@ test('review separates model suggestions and explicit controls', () => {
       'Atlas',
       { portrait: true, models: {} },
       undefined,
-      true,
+      false,
+      false,
       { models: { dailyRequests: 12, dailyImages: 0 } },
       { ids: ['atlas'], mode: 'review', recordings: false },
       true,
@@ -150,6 +152,27 @@ test('review separates model suggestions and explicit controls', () => {
     should: 'omit model access and ignore unused limits',
     actual: [separate.setup, separate.issue],
     expected: [{}, ''],
+  })
+})
+
+test('taking initiative keeps final review and any specific approval in the brief', () => {
+  const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
+  const automatic = build(d, report).brief.responsibilities
+  const proposalFirst = build({ ...d, checkFirst: true }, report).brief.responsibilities
+  const manual = build({ ...d, suggest: false }, report).brief.responsibilities
+  assert({
+    given: 'a new agent, a request to check the approach, or initiative turned off',
+    should: 'allow independent starts only by default, retaining the owner’s action-specific approvals',
+    actual: [
+      automatic.includes('Start and continue useful work'),
+      automatic.includes('Bring me the result for final review.'),
+      proposalFirst.includes(checkApproach),
+      proposalFirst.includes('Start and continue useful work'),
+      manual.includes(waitForRequest),
+      manual.includes('Start and continue useful work'),
+      [automatic, proposalFirst, manual].every((text) => text.includes(proposal.brief.approach)),
+    ],
+    expected: [true, true, true, false, true, false, true],
   })
 })
 

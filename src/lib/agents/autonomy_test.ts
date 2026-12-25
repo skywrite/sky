@@ -21,6 +21,7 @@ import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import { dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { blank, build } from '../../web/client/agents/builder/brief.ts'
 import { runHeartbeat } from './autonomy.ts'
 import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
@@ -151,6 +152,44 @@ test('the scheduler runs an agent’s first role check before any journal day or
   } finally {
     plan.mockRestore()
     await f.close()
+  }
+})
+
+test('Heartbeat respects the initiative and approach choices from agent setup', async () => {
+  for (const [options, state] of [
+    [{}, 'ready'],
+    [{ checkFirst: true }, 'waiting'],
+    [{ suggest: false }, undefined],
+  ] as const) {
+    const f = await fixture()
+    const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)
+    try {
+      const draft = {
+        ...blank(),
+        ...options,
+        outcome: task.objective,
+        edits: { name: 'Atlas', responsibilities: responsibility },
+      }
+      const { brief } = build(draft, { available: true, timezone: 'UTC', agents: [] })
+      await writeFile(f.profile, brief.responsibilities)
+      await f.share(fact)
+      await f.scan('09:00')
+      const work = await f.store.list()
+      assert({
+        given: 'a confirmed opening date and setup choices ' + JSON.stringify(options),
+        should: 'start by default, require an explicit approach check when selected, or stay idle on request',
+        actual: [
+          plan.mock.calls.length,
+          work.length,
+          work[0]?.activities[0].state,
+          !!work[0]?.assignment?.awaitingGoAhead,
+        ],
+        expected: [state ? 1 : 0, state ? 1 : 0, state, state === 'waiting'],
+      })
+    } finally {
+      plan.mockRestore()
+      await f.close()
+    }
   }
 })
 
