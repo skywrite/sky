@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WizardAnswers } from '#lib/decisionWizard/answers.ts'
 import type { WizardSaved, WizardView } from '#lib/decisionWizard/session.ts'
 import { FutureRequestError, futureRequest } from '../request.ts'
+import { type Draft, remember, resumeRun, trackWrite } from './draft.ts'
 
 type Conflict = 'changed' | 'gone'
 type Action = 'progress' | 'work' | 'dismiss' | 'retry' | 'add' | 'drop' | 'reword'
@@ -10,6 +11,7 @@ type Action = 'progress' | 'work' | 'dismiss' | 'retry' | 'add' | 'drop' | 'rewo
 export function useRun(id: string) {
   const url = `/decisions/wizard/${id}`
   const [run, setRun] = useState<WizardView | null>(null)
+  const [unsaved, setUnsaved] = useState(false)
   const [error, setError] = useState('')
   const [problem, setProblem] = useState('')
   const [conflict, setConflict] = useState<Conflict | null>(null)
@@ -18,30 +20,50 @@ export function useRun(id: string) {
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  const refresh = useCallback(async () => {
-    const at = ++sequence.current
-    try {
-      const next = await futureRequest<WizardView>(url)
-      if (at !== sequence.current) return
-      revision.current = next.revision
-      setRun(next)
-      setError('')
-      setProblem('')
-      setConflict(null)
-      return true
-    } catch (failure) {
-      if (at !== sequence.current) return
-      setError((failure as Error).message)
-      if (failure instanceof FutureRequestError && failure.status === 404) setConflict('gone')
-    }
-  }, [url])
+  const dirty = useRef<Draft | undefined>(undefined)
+  const writing = useRef<string | undefined>(undefined)
+  const leave = useRef<(() => void) | undefined>(undefined)
+
+  const refresh = useCallback(
+    async (discard = false) => {
+      const at = ++sequence.current
+      try {
+        const { run: next, draft, conflict, problem } = await resumeRun(url, discard)
+        if (at !== sequence.current) return
+        revision.current = conflict ? null : next.revision
+        dirty.current = draft
+        setUnsaved(!!draft)
+        setRun(draft ? { ...next, answers: draft.answers, step: draft.step } : next)
+        setError('')
+        setProblem(problem ?? '')
+        setConflict(conflict ? 'changed' : null)
+        return true
+      } catch (failure) {
+        if (at !== sequence.current) return
+        setError((failure as Error).message)
+        if (failure instanceof FutureRequestError && failure.status === 404) setConflict('gone')
+      }
+    },
+    [url],
+  )
   useEffect(() => {
     void refresh()
+    const savePending = () => {
+      if (dirty.current) remember(url, dirty.current)
+      leave.current?.()
+    }
+    const hidden = () => {
+      if (document.hidden) savePending()
+    }
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', savePending)
     return () => {
       sequence.current++
-      clearTimeout(pending.current)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', savePending)
+      savePending()
     }
-  }, [refresh])
+  }, [refresh, url])
   const waiting =
     !conflict &&
     (run?.status === 'thinking' || Boolean((run?.adding && !run.adding.error) || (run?.work && !run.work.error)))
@@ -73,25 +95,45 @@ export function useRun(id: string) {
   // already queued actions, including a save following a flush. Only an explicit reload can resume.
   function send<T extends WizardView | WizardSaved | { discarded: true }>(action: string, fields: object = {}) {
     clearTimeout(pending.current)
+    leave.current = undefined
+    const draft = action === 'progress' ? dirty.current : undefined
     const write = queue.current.then(async () => {
       sequence.current++
       if (revision.current === null) throw new Error('Review the latest decision before continuing.')
       try {
-        const next = await futureRequest<T>(`${url}/${action}`, { ...fields, revision: revision.current })
+        writing.current = draft?.editId
+        const next = await futureRequest<T>(
+          `${url}/${action}`,
+          { ...fields, editId: draft?.editId, revision: revision.current },
+          action === 'progress',
+        )
         if ('revision' in next) revision.current = next.revision
         else revision.current = null
+        if (draft && dirty.current === draft) {
+          dirty.current = undefined
+          setUnsaved(false)
+          remember(url)
+        } else if (dirty.current && revision.current !== null) {
+          dirty.current.revision = revision.current
+          remember(url, dirty.current)
+        }
         setProblem('')
         return next
       } catch (failure) {
         if (failure instanceof FutureRequestError && (failure.code === 'wizard_changed' || failure.status === 404)) {
           clearTimeout(pending.current)
+          leave.current = undefined
           revision.current = null
           setConflict(failure.status === 404 ? 'gone' : 'changed')
         }
+        if (dirty.current) remember(url, dirty.current)
         throw failure
+      } finally {
+        writing.current = undefined
       }
     })
     queue.current = write.catch(() => {})
+    trackWrite(url, queue.current)
     return write
   }
 
@@ -106,19 +148,31 @@ export function useRun(id: string) {
   }
   const edit = (answers: WizardAnswers, step: string) => {
     if (!run || revision.current === null) return
+    sequence.current++
+    setUnsaved(true)
     setRun({ ...run, answers })
     clearTimeout(pending.current)
-    pending.current = setTimeout(() => {
-      void keep(answers, step, false).catch((failure: Error) => setProblem(failure.message))
-    }, 400)
+    dirty.current = {
+      answers,
+      step,
+      editId: crypto.randomUUID(),
+      revision: revision.current,
+      previous: writing.current,
+    }
+    const autosave = (now: boolean) => {
+      void keep(answers, step, now).catch((failure: Error) => setProblem(failure.message))
+    }
+    leave.current = () => autosave(true)
+    pending.current = setTimeout(() => autosave(false), 400)
   }
   return {
     run,
+    unsaved,
     error,
     problem,
     setProblem,
     conflict,
-    refresh,
+    refresh: () => refresh(true),
     edit,
     act,
     flush: async (step: string) => {

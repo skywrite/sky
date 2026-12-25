@@ -46,6 +46,7 @@ const StartInput = z.object({
   decided: z.boolean(),
 })
 const ProgressInput = z.object({
+  editId: z.uuid().optional(),
   answers: z.record(z.string(), z.unknown()),
   step: z.string().max(40).nullable(),
   /** The person is leaving the step or the page: the notebook's copy is brought up to date now */
@@ -121,14 +122,21 @@ export class DecisionWizard {
   }
 
   /** Change a run under its queue, so a progress report and a saved answer never overwrite each other. */
-  private change(id: string, edit: (session: WizardSession) => WizardSession | void): Promise<WizardSession> {
+  private change(
+    id: string,
+    edit: (session: WizardSession) => WizardSession | void,
+    editId?: string,
+  ): Promise<WizardSession> {
     const next = (this.queues.get(id) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
         const session = await this.load(id)
         const before = structuredClone(editableState(session))
         const changed = edit(session) ?? session
-        if (!isDeepStrictEqual(before, editableState(changed))) changed.revision++
+        if (!isDeepStrictEqual(before, editableState(changed))) {
+          changed.revision++
+          changed.lastEdit = editId
+        }
         await mkdir(path.dirname(this.file(id)), { recursive: true })
         await atomicWrite(this.file(id), JSON.stringify(changed, null, 2))
         return changed
@@ -341,19 +349,23 @@ export class DecisionWizard {
 
   /** Keep the person's answers and the step they are on, so a reload or a later visit picks up there. */
   async progress(id: string, input: unknown): Promise<WizardSession> {
-    const { answers, step, now } = ProgressInput.parse(input)
+    const { answers, step, now, editId } = ProgressInput.parse(input)
     if (JSON.stringify(answers).length > MAX_ANSWERS) throw new FutureError('Those answers are too large to keep.')
-    await this.change(id, (session) => {
-      if (session.status !== 'ready') throw new FutureError('Sky is still thinking this through.', 409)
-      if (this.working(session) || (session.adding && !session.adding.error))
-        throw new FutureError('Sky is checking this decision. Wait for the result before editing it.', 409)
-      const mine =
-        session.plan?.kind === 'deciding' && session.plan.guide
-          ? guideProgress(session.plan, session.answers as DecidingAnswers, answers, step)
-          : answers
-      session.answers = mine
-      session.step = step && session.plan ? stepFor(session.plan, mine, step) : step
-    })
+    await this.change(
+      id,
+      (session) => {
+        if (session.status !== 'ready') throw new FutureError('Sky is still thinking this through.', 409)
+        if (this.working(session) || (session.adding && !session.adding.error))
+          throw new FutureError('Sky is checking this decision. Wait for the result before editing it.', 409)
+        const mine =
+          session.plan?.kind === 'deciding' && session.plan.guide
+            ? guideProgress(session.plan, session.answers as DecidingAnswers, answers, step)
+            : answers
+        session.answers = mine
+        session.step = step && session.plan ? stepFor(session.plan, mine, step) : step
+      },
+      editId,
+    )
     // The answers are kept either way; a notebook write that fails is retried at the next step.
     await this.keepFiled(id, now === true).catch(() => {})
     return this.load(id)

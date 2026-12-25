@@ -20,6 +20,8 @@ export type ThinkStage = 'reading' | 'thinking' | 'writing'
 export interface WizardSession {
   /** The last edit to this run. Polling and notebook bookkeeping leave it alone. */
   revision: number
+  /** Receipt for an autosave whose response might be lost on browser reload. Valid only at this revision. */
+  lastEdit?: string
   work?: { kind: 'investigate' | 'frontier'; inquiry?: Inquiry; error?: string; since?: number }
   id: string
   /** The decision as the person said it, or as Sky found it */

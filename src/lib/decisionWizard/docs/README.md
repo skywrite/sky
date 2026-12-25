@@ -155,7 +155,10 @@ Check it under the run lock before any mutation, including save and discard.
 Background results take the same lock when published. Model calls run outside it.
 The revision tracks the plan, answers, step and job state. Polling and notebook bookkeeping leave it unchanged.
 The browser queues writes and stops on a conflict so a stale draft remains available for comparison.
-Never retry that draft against a newer revision automatically.
+Leaving the page flushes the debounce queue. A tab keeps a recovery copy of unacknowledged edits across a reload,
+excluding first instincts. A receipt identifies the exact save that produced the current revision.
+Replay only at the original revision or after the specific preceding save from that tab.
+A receipt for the pending edit itself means it already landed. Any other change requires explicit conflict recovery.
 
 ## The decision is in the notebook from the second step
 

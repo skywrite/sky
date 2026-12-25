@@ -117,7 +117,7 @@ export function Wizard({
   /** The notebook or the list of runs changed: the lists behind this page should be read again */
   onChanged: () => Promise<void>
 }) {
-  const { run, error, act, edit, flush, save, discard, problem, setProblem, conflict, refresh } = useRun(id)
+  const { run, unsaved, error, act, edit, flush, save, discard, problem, setProblem, conflict, refresh } = useRun(id)
   const [saved, setSaved] = useState<WizardSaved | null>(null)
   const [busy, setBusy] = useState(false)
   const [inspect, setInspect] = useState<number>()
@@ -131,8 +131,8 @@ export function Wizard({
   const screen = flow?.screen
   const overview = screen?.id === 'overview' && !working
   useEffect(() => {
-    if (conflict) scrollToQuestion()
-  }, [conflict])
+    if (conflict || problem) scrollToQuestion()
+  }, [conflict, problem])
 
   // The decision keeps the person's own words until they choose a wording. Sky's suggestion is an offer, not a rename.
   const worded =
@@ -392,6 +392,17 @@ export function Wizard({
         )}
       </div>
       {recovery}
+      {!conflict && problem && (
+        <div className="sky-wizard-flag" role="alert">
+          {unsaved && <strong>Sky couldn’t save your last edit. Your draft is still here.</strong>}
+          <p>{problem}</p>
+          {unsaved && (
+            <Button disabled={busy} onClick={() => void guarded(() => flush(screen.id))}>
+              Retry save
+            </Button>
+          )}
+        </div>
+      )}
       {run.open && plan.kind === 'deciding' && !guide && (
         <p className="sky-wizard-filed">In your notebook as an open decision. Sky updates it at each step.</p>
       )}
@@ -524,11 +535,6 @@ export function Wizard({
                 </div>
               )}
             </>
-          )}
-          {!conflict && problem && (
-            <p className="sky-wizard-flag" role="alert">
-              {problem}
-            </p>
           )}
         </fieldset>
         {!wide && <Rail plan={plan} answers={answers} today={today} />}

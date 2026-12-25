@@ -1940,6 +1940,9 @@ test(
       const response = await rejected
       const warning = page.getByRole('alert').filter({ hasText: 'This decision changed' })
       await warning.waitFor()
+      await page.reload()
+      await warning.waitFor()
+      await edit(page)
       await page.setViewportSize({ width: 390, height: 844 })
       await shot('wizard-conflict')
       const fits = await page.locator('.sky-wizard').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
@@ -1974,6 +1977,88 @@ test(
       })
     } finally {
       release.resolve()
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Decision drafts survive immediate navigation and an interrupted reload',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const unexpected = async () => {
+      throw new Error('No model needed.')
+    }
+    const f = await futureFixture({ guidance: { investigate: unexpected, assess: unexpected } })
+    const { page, origin, errors, close } = await open(f)
+    try {
+      const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+      await f.settled(id)
+      await f.wizard.progress(id, {
+        step: 'overview',
+        answers: { frame: 1, options: [0, 1], wants: [0], instinct: 1, sealed: true, sacrifice: 'Delay hiring.' },
+      })
+      await f.wizard.work(id, {
+        kind: 'manual',
+        inquiry: { kind: 'verification', belief: 'The pilot has funding.', option: null, impact: '' },
+      })
+      const url = `${origin}/future/decisions/new/${id}`
+      const progress = `**/decisions/wizard/${id}/progress`
+      const edit = () => page.locator('[data-check="0"] > summary').click()
+      const evidence = page.getByLabel('What have you verified, and where?')
+      const drafts = () =>
+        page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('sky:pending')).length)
+      await page.goto(url)
+      await edit()
+      await evidence.fill('The budget is in review.')
+      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByText('Decisions').click()
+      await page.waitForURL('**/future/decisions')
+      await page.goBack()
+      await edit()
+      const quick = await evidence.inputValue()
+      await page.route(progress, (route) => route.abort(), { times: 1 })
+      await evidence.fill('The budget is now approved.')
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')))
+      await page.getByRole('button', { name: 'Retry save' }).waitFor()
+      await page.reload()
+      await edit()
+      const recovered = await evidence.inputValue()
+      // The service accepted the preceding save but this tab has yet to see its new revision.
+      const written = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      await page.route(
+        progress,
+        async (route) => {
+          const response = await route.fetch()
+          written.resolve()
+          await release.promise
+          await route.fulfill({ response }).catch(() => {})
+        },
+        { times: 1 },
+      )
+      await evidence.fill('Approved in writing.')
+      await written.promise
+      const final = 'Approved in writing for the full year.'
+      await evidence.fill(final)
+      try {
+        await page.reload()
+        await edit()
+      } finally {
+        release.resolve()
+      }
+      const queued = await evidence.inputValue()
+      const cleaned = await drafts()
+      const stored = (await f.wizard.get(id)).answers
+      assert({
+        given: 'the breadcrumb before debounce and a reload with a dropped save',
+        should: 'restore the newest evidence, save it and clear the tab recovery copy',
+        actual: [quick, recovered, queued, 'checks' in stored && stored.checks?.[0]?.evidence, cleaned, errors],
+        expected: ['The budget is in review.', 'The budget is now approved.', final, final, 0, []],
+      })
+    } finally {
       await close()
     }
   },

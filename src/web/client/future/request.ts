@@ -8,11 +8,14 @@ export class FutureRequestError extends Error {
   }
 }
 
-export async function futureRequest<T>(url: string, data?: unknown): Promise<T> {
+export async function futureRequest<T>(url: string, data?: unknown, keepalive = false): Promise<T> {
+  const bodyText = data === undefined ? undefined : JSON.stringify(data)
   const response = await fetch(`/future/_api${url}`, {
     method: data === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json' },
-    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    body: bodyText,
+    // Larger requests would be rejected even in the foreground by fetch's keepalive quota.
+    keepalive: keepalive && !!bodyText && new TextEncoder().encode(bodyText).length <= 64 * 1024,
   })
   const body = await response.json().catch(() => ({}))
   if (!response.ok)
