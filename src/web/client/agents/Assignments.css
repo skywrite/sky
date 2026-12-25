@@ -1,6 +1,22 @@
 .sky-assignments {
   margin: 24px 0 32px;
 }
+.sky-assignments .sky-agent-prose {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+.sky-assignments .sky-agent-prose > :first-child {
+  margin-top: 0;
+}
+.sky-assignments .sky-agent-prose > :last-child {
+  margin-bottom: 0;
+}
+.sky-assignments .sky-agent-prose :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
 .sky-assignment-heading,
 .sky-assignment-row {
   display: flex;

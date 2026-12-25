@@ -10,7 +10,9 @@ import type {
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { sharing } from '../collections/api.ts'
+import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
@@ -19,9 +21,11 @@ import { request } from './request.ts'
 import { agentHref, agentSettingsHref, agentWorkHref, type AgentTab } from './routes.ts'
 import './Assignments.css'
 
-// Only paired change markers are styled. The rest of the draft remains literal, untrusted text.
+// A redline needs the exact surrounding wording. Ordinary reports can use inert Markdown.
 export function DraftText({ text }: { text: string }) {
-  return text.split(/(\[-[^\]\n]+?-\]|\{\+[^}\n]+?\+\})/g).map((part, index) => {
+  const parts = text.split(/(\[-[^\]\n]+?-\]|\{\+[^}\n]+?\+\})/g)
+  if (parts.length === 1) return <AgentMarkdown text={text} />
+  return parts.map((part, index) => {
     if (index % 2 === 0) return part
     const words = part.slice(2, -2)
     return part.startsWith('[-') ? <del key={index}>{words}</del> : <ins key={index}>{words}</ins>
@@ -89,7 +93,9 @@ function Review({
         </h3>
         <Status item={item} />
       </div>
-      <p aria-live="polite">{item.summary}</p>
+      <div aria-live="polite">
+        <AgentMarkdown text={item.summary} />
+      </div>
       {!openWork && (
         <details>
           <summary>Brief{item.due && ' · Due ' + item.due}</summary>
@@ -420,7 +426,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
                 <span>
                   <strong>{item.title}</strong>
                   {item.due && <small>Due {item.due}</small>}
-                  <span>{item.summary}</span>
+                  <span>{plainText(lexInline(item.summary))}</span>
                 </span>
                 <Status item={item} />
               </a>

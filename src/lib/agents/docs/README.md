@@ -728,7 +728,8 @@ Approval applies to the displayed draft, including any proposed redlines.
 
 Use [Collections](../../../service/handler/collections/docs/README.md) to share selected documents with an agent.
 Chat and private drafts can use excerpts of those documents and their attached transcripts once they sync.
-Guest prose is inert text. Embedded links and image markup cannot trigger requests on the owner’s machine.
+Chat and Work render guest Markdown with raw HTML, links and image references kept inert.
+Only the separate, checked image endpoint can supply pictures.
 
 Ask the agent for a private illustration in Chat, then request edits to its last finished image.
 Each new render starts one [detached job](../../jobs/docs/README.md) in the guest.

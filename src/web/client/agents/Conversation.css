@@ -35,7 +35,6 @@
 .sky-agent-messages > button {
   align-self: center;
 }
-.sky-agent-messages .sky-body,
 .sky-agent-messages .sky-bubble-text {
   white-space: pre-wrap;
 }

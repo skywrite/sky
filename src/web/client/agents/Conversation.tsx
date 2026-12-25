@@ -8,7 +8,9 @@ import { useComposerRoom } from '../chat/useComposerRoom.ts'
 import { DictationInput } from '../day/DictationInput.tsx'
 import { EntryMicrophone } from '../day/EntryMicrophone.tsx'
 import { useEntryDictation } from '../day/useEntryDictation.ts'
+import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
+import { AgentMarkdown } from './AgentMarkdown.tsx'
 import { chatPicture } from './pictures.ts'
 import { useDocument } from './useDocument.ts'
 import './Conversation.css'
@@ -235,9 +237,9 @@ export function Conversation({
             const work = turn.workId && chat.items.find((item) => item.id === turn.workId)
             return (
               <Fragment key={turn.requestId}>
-                {turn.question && <div className="sky-turn sky-body">{turn.question}</div>}
+                {turn.question && <AgentMarkdown className="sky-turn sky-body" text={turn.question} />}
                 <Question text={turn.text} file={turn.documentName} />
-                <div className="sky-turn sky-body">{turn.reply}</div>
+                <AgentMarkdown className="sky-turn sky-body" text={turn.reply} />
                 {turns.length === 1 &&
                   contract &&
                   !selected &&
@@ -265,7 +267,7 @@ export function Conversation({
                         href={workHref(work.id)}
                         onClick={(event) => inPlace(event, () => open(work.id))}
                       >
-                        {work.title} · {work.summary}
+                        {work.title} · {plainText(lexInline(work.summary))}
                       </a>
                     )}
               </Fragment>

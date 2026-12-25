@@ -16,6 +16,8 @@ export interface DecorateContext {
   resolveImage?: (src: string) => string
   /** Raw HTML becomes visible text — for read-only views that inject the export into the live page. */
   rawAsText?: boolean
+  /** Guest-supplied Markdown must not supply destinations or cause requests in the owner's browser. */
+  inertLinks?: boolean
 }
 
 export function renderInline(nodes: InlineNode[], mode: DecorateMode, context: DecorateContext = {}): string {
@@ -113,16 +115,23 @@ function exported(node: InlineNode, context: DecorateContext): string {
       return `<${tag}>${renderInline(node.children, 'export', context)}</${tag}>`
     }
     case 'link': {
+      if (context.inertLinks) {
+        const label = renderInline(node.children, 'export', context)
+        const href = escapeHtml(node.href)
+        return label === href ? label : label + ' (' + href + ')'
+      }
       const href = context.resolveLink ? context.resolveLink(node.href) : node.href
       const title = node.title === null ? '' : ` title="${escapeAttr(node.title)}"`
       return `<a href="${escapeAttr(href)}"${title}>${renderInline(node.children, 'export', context)}</a>`
     }
     case 'image': {
+      if (context.inertLinks) return escapeHtml(node.alt)
       const src = context.resolveImage ? context.resolveImage(node.src) : node.src
       const title = node.title === null ? '' : ` title="${escapeAttr(node.title)}"`
       return `<img src="${escapeAttr(src)}" alt="${escapeAttr(node.alt)}"${title}>`
     }
     case 'autolink': {
+      if (context.inertLinks) return escapeHtml(node.text)
       const href = context.resolveLink ? context.resolveLink(node.href) : node.href
       return `<a href="${escapeAttr(href)}">${escapeHtml(node.text)}</a>`
     }
