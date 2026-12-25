@@ -79,6 +79,157 @@ async function fixture(beforeDraft?: (request: OrganizationRequest) => Promise<v
   }
 }
 
+test('Renaming a group updates memberships and explicit notebook links without moving the file', async () => {
+  const f = await fixture()
+  try {
+    const file = 'groups/Atlas.md'
+    const jane = 'people/Jane.md'
+    const pat = 'people/Pat.md'
+    const other = 'groups/Other.md'
+    const originalName = 'Atlas Team'
+    const name = 'Design: Leads'
+    await f.seed(
+      file,
+      '---\nname: Atlas Team\norg: Atlas\ncustom: keep # stay\ncanvas:\n  connections: [{from: Jane Doe, to: Pat Sample, type: hierarchy}]\n  positions: [{node: Jane Doe, x: 50, y: 12}] # keep layout\n---\n\nAtlas Team notes.\n',
+    )
+    await f.seed(
+      jane,
+      '---\nname: Jane Doe\ngroups: [Board, atlas   team, Club]\nrel: [{ref: groups/Atlas Team, reason: groups/Atlas Team}]\n---\nMy groups/Atlas Team note.\n',
+    )
+    await f.seed(pat, '---\nname: Pat Sample\ngroups: Atlas Team\n---\n')
+    await f.seed(
+      other,
+      '---\nname: Other\nrel: groups/ATLAS TEAM; Jane Doe # keep\ncanvas:\n  connections: [{from: groups/Atlas Team, to: groups/Product, label: groups/Atlas Team}]\n  positions: [{node: groups/Atlas Team, x: 18, y: 25}]\n---\n\nBody.\n',
+    )
+    const before = await f.profiles.groupDetail(originalName)
+    const input = { originalName, name, revision: before.revision, canvas: before.canvas, members: before.members }
+    const save = (body: unknown) =>
+      f.app.request('/people/_api/group/canvas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const duplicate = await save({ ...input, name: '  oTHER ' })
+    const stale = await save({ ...input, revision: '0'.repeat(64) })
+    const fileless = await save({ ...input, name: 'board' })
+    const selfLink = await save({ ...input, name: 'Product' })
+    const invalidLink = await save({ ...input, name: 'Atlas.md' })
+    assert({
+      given: 'an existing name, an outdated editor or a name that would invalidate another diagram',
+      should: 'reject each collision before the first write',
+      actual: [
+        duplicate.status,
+        stale.status,
+        fileless.status,
+        selfLink.status,
+        invalidLink.status,
+        (await f.profiles.groupDetail(originalName)).revision,
+      ],
+      expected: [409, 409, 409, 409, 409, before.revision],
+    })
+    const saved = await save(input)
+    const reopened = await f.profiles.groupDetail(name)
+    const raw = await readFile(path.join(f.root, file), 'utf8')
+    const profile = await readFile(path.join(f.root, jane), 'utf8')
+    const linked = await f.profiles.groupDetail('Other')
+    const linkedRaw = await readFile(path.join(f.root, other), 'utf8')
+    assert({
+      given: 'a rename with punctuation, a member who also links to the group, and an external diagram',
+      should: 'preserve the file, notes, order and unrelated text while retargeting only links',
+      actual: [
+        saved.status,
+        reopened.id,
+        reopened.org,
+        reopened.canvas,
+        reopened.members.map((p) => p.groups),
+        (await f.profiles.index()).groups.some((g) => g.name === originalName),
+        raw.includes('custom: keep # stay'),
+        raw.includes('# keep layout'),
+        raw.endsWith('\n\nAtlas Team notes.\n'),
+        profile.includes('ref: "groups/Design: Leads"'),
+        profile.includes('reason: groups/Atlas Team'),
+        profile.endsWith('My groups/Atlas Team note.\n'),
+        linked.canvas.connections[0],
+        linked.canvas.positions[0],
+        linkedRaw.includes('rel: "groups/Design: Leads; Jane Doe" # keep'),
+      ],
+      expected: [
+        200,
+        file,
+        'Atlas',
+        before.canvas,
+        [['Board', name, 'Club'], [name]],
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        { from: 'groups/Design: Leads', to: 'groups/Product', label: 'groups/Atlas Team', type: 'association' },
+        { node: 'groups/Design: Leads', x: 18, y: 25 },
+        true,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Rename a membership-only group while editing its roster, including a later case-only rename', async () => {
+  const f = await fixture()
+  try {
+    const jane = { id: 'people/Jane.md', name: 'Jane Doe' }
+    const pat = { id: 'people/Pat.md', name: 'Pat Sample' }
+    const sam = { id: 'people/Sam.md', name: 'Sam Doe' }
+    await f.seed(jane.id, '---\nname: Jane Doe\ngroups: [Studio]\n---\n')
+    await f.seed(pat.id, '---\nname: Pat Sample\ngroups: [Club, Studio]\n---\n')
+    await f.seed(sam.id, '---\nname: Sam Doe\n---\n')
+    const before = await f.profiles.groupDetail('Studio')
+    const canvas = { connections: [], positions: [{ node: 'groups/Studio', x: 1, y: 2 }] }
+    await f.profiles.saveCanvas({
+      originalName: before.name,
+      name: 'Atlas',
+      revision: before.revision,
+      members: [jane, sam],
+      canvas,
+    })
+    const first = await f.profiles.groupDetail('Atlas')
+    await f.profiles.saveCanvas({
+      originalName: first.name,
+      name: 'ATLAS',
+      revision: first.revision,
+      members: [jane, sam],
+      canvas: first.canvas,
+    })
+    const last = await f.profiles.groupDetail('ATLAS')
+    assert({
+      given: 'a roster with a removed and a new member and a link to itself',
+      should: 'keep one group and adjust only the appropriate memberships and links',
+      actual: [
+        first.id,
+        last.id,
+        last.name,
+        last.members.map((p) => p.id),
+        last.canvas.positions[0].node,
+        (await f.profiles.detail('person', pat.id)).groups,
+        (await f.profiles.index()).groups.map((g) => g.name),
+      ],
+      expected: [
+        'groups/Atlas.md',
+        'groups/Atlas.md',
+        'ATLAS',
+        [jane.id, sam.id],
+        'groups/ATLAS',
+        ['Club'],
+        ['ATLAS', 'Club'],
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('Group connections use only selected relatives and persist independent parent links on save', async () => {
   const f = await fixture()
   try {

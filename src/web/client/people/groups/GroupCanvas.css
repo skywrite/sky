@@ -84,9 +84,21 @@
   .title-line h1 button {
     font: inherit;
     letter-spacing: inherit;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .title-line h1 button span {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .title-line h1 button svg {
+    color: var(--mut);
+  }
+  .title-line h1 button:is(:hover, :focus-visible) svg {
+    color: var(--sky-accent);
   }
   .title-line > span {
     white-space: nowrap;
@@ -749,6 +761,10 @@
   }
   .dialog-content > small {
     margin: 15px 0;
+  }
+  .dialog-content .rename-note {
+    margin-top: 10px;
+    color: var(--sub);
   }
   .dialog-buttons,
   .rename-guest {

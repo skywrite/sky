@@ -46,12 +46,15 @@ export function storedCanvas(canvas: Canvas) {
   }
 }
 
-export function patchCanvas(raw: string, canvas: Canvas, date: string): string {
+export function patchCanvas(raw: string, canvas: Canvas | undefined, date: string, newName?: string): string {
   const split = splitYamlMarkdown(raw)
   const yaml = parseDocument(split.yaml)
-  const next = storedCanvas(canvas)
-  if (Object.keys(next).length) yaml.set('canvas', next)
-  else yaml.delete('canvas')
+  if (newName) yaml.set('name', newName)
+  if (canvas) {
+    const next = storedCanvas(canvas)
+    if (Object.keys(next).length) yaml.set('canvas', next)
+    else yaml.delete('canvas')
+  }
   yaml.set('updated', date)
   const gap = raw.slice(0, raw.length - split.markdown.length).match(/\n*$/)?.[0] || '\n'
   return '---\n' + yaml.toString() + '---' + gap + split.markdown

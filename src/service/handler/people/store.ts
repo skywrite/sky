@@ -52,6 +52,7 @@ import { backlinksOf } from '../vocabulary/mod.ts'
 import { canvasState, patchCanvas, storedCanvas, validateCanvas } from './groupCanvas.ts'
 import { suggestGroupConnections, type GroupConnectionsRequest } from './groupConnections.ts'
 import { resolveGroupNames, type GroupNamesRequest } from './groupNames.ts'
+import { includeGroupLinks, renameCanvasLinks, type GroupEdit } from './groupRename.ts'
 import { suggestGroupTitle, type GroupTitleRequest } from './groupTitle.ts'
 import { renderProfileNotes } from './notes.ts'
 import { createOrganizationLookups } from './organizationLookups.ts'
@@ -734,33 +735,48 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     })
   }
 
+  function profileContents(current: Snapshot) {
+    return `---\n${current.yaml.toString()}---${current.gap}${current.body}`
+  }
+
   async function publishProfile(current: Snapshot) {
-    const contents = `---\n${current.yaml.toString()}---${current.gap}${current.body}`
+    const contents = profileContents(current)
     if (hash(await readFile(current.file, 'utf8')) !== current.revision)
       throw new ProfileError('This profile changed while saving. Reload it before trying again.', 409)
     await atomicWrite(current.file, contents)
     store.set(current.file, contents)
   }
 
-  /** Review the whole batch before changing a file. Only profiles joining or leaving are written. */
+  /** Validate the roster, any rename and the canvas together before the first write. */
   async function saveCanvas(input: SaveCanvas) {
     return withProcessLock(lock, async () => {
       const [requested] = groupNames(input.name)
       if (!requested) throw new ProfileError('Enter a group name.')
-      const existing = groupDirectory(store).get(groupKey(requested))
-      if (existing && !input.revision)
+      const directoryByName = groupDirectory(store)
+      const original = input.originalName ?? requested
+      if (input.originalName && !input.revision) throw new ProfileError('Open the saved group before renaming it.', 409)
+      const existing = directoryByName.get(groupKey(original))
+      const target = directoryByName.get(groupKey(requested))
+      if (target && (!input.revision || target !== existing))
         throw new ProfileError(
-          'A group named “' + existing.name + '” already exists. Open its canvas or choose another name.',
+          'A group named “' + target.name + '” already exists. Open its canvas or choose another name.',
           409,
         )
       if (existing?.conflict || (existing?.file && !allowed(existing.file.path)))
         throw new ProfileError('Check the group file. A unique, editable group is required to save this canvas.', 409)
-      const previous = input.revision ? await groupSnapshot(requested) : undefined
-      const name = previous?.detail.name ?? requested
+      const previous = input.revision ? await groupSnapshot(original) : undefined
+      const oldName = previous?.detail.name ?? requested
+      const name = input.originalName ? requested : oldName
+      const renaming = name !== oldName
+      if (renaming && existing?.members.length !== previous?.detail.members.length)
+        throw new ProfileError(
+          'Some members of “' + oldName + '” are unavailable. Check their profiles before renaming.',
+          409,
+        )
       if (previous?.detail.canvasError) throw new ProfileError(previous.detail.canvasError, 409)
       const changed = () =>
         new ProfileError(
-          '“' + name + '” changed since you opened its canvas. Review the latest group before saving.',
+          '“' + oldName + '” changed since you opened its canvas. Review the latest group before saving.',
           409,
         )
       if (previous?.detail.revision !== input.revision) throw changed()
@@ -772,7 +788,8 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       if (desired.size !== input.members.length)
         throw new ProfileError('A person appears twice. Remove the duplicate card.')
       const directory = (await index()).people
-      validateCanvas(input.canvas, directory)
+      const canvas = renaming ? renameCanvasLinks(input.canvas, oldName, name) : input.canvas
+      validateCanvas(canvas, directory)
       const people = new Map(directory.map((p) => [p.id, p]))
       const names = new Set(directory.flatMap((person) => [person.name, ...person.aliases].map(groupKey)))
       const before = new Map(previous?.detail.members.map((person) => [person.id, person]))
@@ -785,7 +802,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
           )
         names.add(groupKey(person.name))
       }
-      const edits: { current: Snapshot; label: string }[] = []
+      const edits = new Map<string, GroupEdit>()
       const date = today()
       for (const id of new Set([...before.keys(), ...desired.keys()])) {
         const person = desired.get(id) ?? before.get(id)!
@@ -796,21 +813,36 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
             'The profile for “' + person.name + '” changed or moved. Review the latest group.',
             409,
           )
-        if (desired.has(id) === before.has(id)) continue
+        if (!renaming && desired.has(id) === before.has(id)) continue
         const current = await snapshot('person', id)
         const groups = groupNames(current.doc.yaml.groups)
-        const others = groups.filter((n) => groupKey(n) !== groupKey(name))
+        const belongs = (n: string) => groupKey(n) === groupKey(oldName)
+        const others = groups.filter((n) => !belongs(n))
         const isMember = others.length < groups.length
         if (isMember !== before.has(id) || fields('person', current.doc).name !== person.name) throw changed()
         try {
-          writeMemberships(current, desired.has(id) ? [...groups, name] : others)
+          writeMemberships(
+            current,
+            !desired.has(id) ? others : isMember ? groups.map((n) => (belongs(n) ? name : n)) : [...groups, name],
+          )
         } catch (error) {
           if (error instanceof ProfileError) throw new ProfileError(person.name + ' — ' + error.message, error.status)
           throw error
         }
         current.yaml.set('updated', date)
-        edits.push({ current, label: person.name })
+        edits.set(current.file, { raw: current.raw, contents: profileContents(current), label: person.name })
       }
+      if (previous?.file && previous.raw !== undefined) {
+        const redraw = previous.detail.legacyCanvas || !same(input.canvas, previous.detail.canvas)
+        if (renaming || redraw) {
+          edits.set(previous.file, {
+            raw: previous.raw,
+            contents: patchCanvas(previous.raw, redraw ? canvas : undefined, date, renaming ? name : undefined),
+            label: oldName,
+          })
+        }
+      }
+      if (renaming) await includeGroupLinks(store, base, oldName, name, edits, safeFile)
       const written: string[] = []
       let writing = name
       try {
@@ -824,21 +856,15 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
           )
           written.push(person.name)
         }
-        for (const { current, label } of edits) {
+        for (const [file, { raw, contents, label }] of edits) {
           writing = label
-          await publishProfile(current)
+          if ((await readFile(file, 'utf8')) !== raw) throw changed()
+          await atomicWrite(file, contents)
+          store.set(file, contents)
           written.push(label)
         }
         writing = name
-        const canvas = input.canvas
-        if (previous?.file && previous.raw !== undefined) {
-          if (previous.detail.legacyCanvas || !same(canvas, previous.detail.canvas)) {
-            const contents = patchCanvas(previous.raw, canvas, date)
-            if ((await readFile(previous.file, 'utf8')) !== previous.raw) throw changed()
-            await atomicWrite(previous.file, contents)
-            store.set(previous.file, contents)
-          }
-        } else await createGroupFile(name, canvas, input.org, input.notes)
+        if (!previous?.file) await createGroupFile(name, canvas, input.org, input.notes)
       } catch (error) {
         const reason = error instanceof ProfileError ? error.message : 'Check the notebook folder and file permissions.'
         throw new ProfileError(

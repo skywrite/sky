@@ -146,14 +146,15 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
   async function save(fields: SaveFields) {
     const body: SaveCanvas = {
       ...fields,
+      originalName: group && fields.name !== group.name ? group.name : undefined,
       revision,
       members: membersOf(current).map(({ name, id, create }) => ({ name, id, create })),
-      canvas: serializeCanvas(current, index.people),
+      canvas: group && !changed ? group.canvas : serializeCanvas(current, index.people),
     }
     const saved = await peopleApi<{ name: string }>('/group/canvas', body)
     drafts.delete(key)
     open(undefined)
-    if (!group) navigate(groupHref(saved.name), true)
+    if (!group || group.name !== saved.name) navigate(groupHref(saved.name), true)
     else await refresh()
   }
 
@@ -192,15 +193,16 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
             </button>
             <div className="title-line">
               <h1>
-                {group || live ? (
+                {live ? (
                   <span title={title}>{title}</span>
                 ) : (
                   <button
-                    title={suggested && !draft.name ? 'Edit suggested name' : 'Name group'}
+                    title={group ? 'Rename group' : suggested && !draft.name ? 'Edit suggested name' : 'Name group'}
                     onClick={() => open({ kind: 'name' })}
                     disabled={locked}
                   >
-                    {title}
+                    <span>{title}</span>
+                    {group && <CanvasIcon n="pencil" s={17} />}
                   </button>
                 )}
               </h1>
@@ -262,6 +264,11 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
                 </button>
               </Menu.Target>
               <Menu.Dropdown>
+                {group && (
+                  <Menu.Item leftSection={<CanvasIcon n="pencil" s={16} />} onClick={() => open({ kind: 'name' })}>
+                    Rename group
+                  </Menu.Item>
+                )}
                 <Menu.Item
                   onClick={() => {
                     modeTo('canvas')
@@ -406,6 +413,7 @@ export function GroupCanvas({ index, group, navigate, refresh }: Props) {
               key={dialog?.kind === 'card' ? dialog.person.id : (dialog?.kind ?? pending?.question.key)}
               dialog={dialog}
               assistant={assistant}
+              changed={changed}
               index={index}
               draft={current}
               suggested={suggested}

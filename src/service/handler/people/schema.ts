@@ -48,6 +48,8 @@ export const MembershipSchema = z.object({
 })
 
 export const SaveCanvasSchema = CreateGroupSchema.extend({
+  /** The name the editor opened, supplied when renaming a saved group. */
+  originalName: text.min(1).optional(),
   /** Absent only when creating a new group. */
   revision: z.string().length(64).optional(),
   members: z

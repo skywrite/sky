@@ -40,6 +40,7 @@ export interface SaveFields {
 
 interface Props {
   dialog?: Dialog
+  changed: boolean
   assistant: ReturnType<typeof useCanvasAssistant>
   index: PeopleIndex
   group: GroupDetail | null
@@ -80,7 +81,19 @@ function choices(people: Card[], choose: (person: Card) => void) {
   ))
 }
 
-export function GroupDialog({ dialog, assistant, index, group, draft, suggested, edit, open, save, discard }: Props) {
+export function GroupDialog({
+  dialog,
+  changed,
+  assistant,
+  index,
+  group,
+  draft,
+  suggested,
+  edit,
+  open,
+  save,
+  discard,
+}: Props) {
   const { pending } = assistant
   const compact = useMediaQuery('(max-width: 1040px)')
   const kind = dialog?.kind
@@ -106,7 +119,9 @@ export function GroupDialog({ dialog, assistant, index, group, draft, suggested,
           : kind === 'add'
             ? 'Add a person'
             : kind === 'name'
-              ? 'Name group'
+              ? group
+                ? 'Rename group'
+                : 'Name group'
               : kind === 'help'
                 ? 'Creating groups with Sky'
                 : link?.original
@@ -321,6 +336,11 @@ export function GroupDialog({ dialog, assistant, index, group, draft, suggested,
       </>
     )
   } else if (kind === 'save' || kind === 'name') {
+    const value = name.trim().replace(/\s+/g, ' ')
+    const renaming = group && value !== group.name
+    const duplicate = index.groups.find((g) => groupKey(g.name) === groupKey(value) && g.name !== group?.name)
+    const nameOnly = kind === 'name' && !changed && !!group
+    const disabled = !value || !!duplicate || (nameOnly && !renaming)
     const original = new Set(group?.members.map((m) => m.id))
     const current = new Set(roster.map((m) => m.id))
     const joined = roster.filter((m) => !original.has(m.id))
@@ -329,36 +349,45 @@ export function GroupDialog({ dialog, assistant, index, group, draft, suggested,
       <form
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!name.trim() || busy) return
-          if (kind === 'name') {
+          if (disabled || busy) return
+          if (kind === 'name' && !group) {
             change((next) => {
-              next.name = name.trim()
+              next.name = value
             })
             return
           }
           setBusy(true)
           fail('')
           try {
-            await save({ name: name.trim(), notes, org: org ?? undefined })
+            await save({ name: value, notes, org: org ?? undefined })
           } catch (cause) {
             fail(cause instanceof Error ? cause.message : 'The group could not be saved. Try again.')
             setBusy(false)
           }
         }}
       >
-        {group ? (
-          <h4>{group.name}</h4>
-        ) : (
-          <TextInput
-            data-autofocus
-            label="Group name"
-            required
-            maxLength={300}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
+        <TextInput
+          data-autofocus
+          label="Group name"
+          required
+          maxLength={300}
+          value={name}
+          error={duplicate && '“' + duplicate.name + '” already exists. Choose another name.'}
+          onFocus={(e) => {
+            if (group && kind === 'name') e.currentTarget.select()
+          }}
+          onChange={(e) => {
+            setName(e.target.value)
+            fail('')
+          }}
+        />
+        {group && (kind === 'name' || renaming) && (
+          <small className="rename-note">
+            Sky will update memberships and notebook links for “{group.name}”.{' '}
+            {group.id ? 'The filename stays the same.' : 'Saving creates a group file.'}
+          </small>
         )}
-        {kind === 'save' && (
+        {(kind === 'save' || (group && changed)) && (
           <>
             {!group && !!index.orgs.length && (
               <Select
@@ -414,7 +443,7 @@ export function GroupDialog({ dialog, assistant, index, group, draft, suggested,
             </Button>
           </>
         )}
-        {buttons(kind === 'name' ? 'Apply' : 'Save group', !name.trim())}
+        {buttons(nameOnly ? 'Rename group' : kind === 'name' && !group ? 'Apply' : 'Save group', disabled)}
       </form>
     )
   } else if (link) {

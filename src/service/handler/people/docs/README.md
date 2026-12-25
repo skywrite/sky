@@ -33,7 +33,9 @@ Group files in `groups/` carry a unique `name`, an optional `org` and Markdown n
 The list updates only the selected person when someone joins or leaves.
 A group file keeps a group discoverable even with no members. A name on a person also works without a group file.
 A name matches across case and spacing differences.
-Keep names unique across organizations and update the people and links together when renaming a group by hand.
+Names are unique across organizations.
+Renaming from the canvas preserves the group file's path and updates each member’s `groups` field
+and explicit `groups/…` references in `rel` and diagrams. Prose and labels stay unchanged.
 
 Each group has one canvas at `/groups/<encoded name>`.
 Canvas and List are two views of the same group. A new group starts as a draft at `/groups/~new`.
