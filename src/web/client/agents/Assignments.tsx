@@ -190,7 +190,7 @@ interface Props {
   ready: boolean
   navigate: (path: string) => void
   notebook?: string
-  view: 'Chat' | 'Work' | 'Activity' | 'Settings'
+  view: 'Chat' | 'Work' | 'Activity' | 'Money' | 'Settings'
   selected: string | null
 }
 
@@ -215,7 +215,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const workHref = (id: string) => agentWorkHref(agent.key, id)
   const open = (id: string) => navigate(workHref(id))
   useEffect(() => {
-    if (view === 'Settings') return
+    if (view === 'Settings' || view === 'Money') return
     document.title = ['sky', title, agent.name, 'Agents'].join(' · ')
   }, [title, agent.name, view])
   useEffect(() => {
@@ -223,7 +223,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     setError('')
   }, [view, selected])
   useEffect(() => {
-    if (!ready || busy || view === 'Settings' || view === 'Activity') return
+    if (!ready || busy || view === 'Settings' || view === 'Activity' || view === 'Money') return
     const controller = new AbortController()
     let timer: number
     async function load() {
@@ -318,7 +318,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
       className="sky-assignments"
       aria-label={view + ' with ' + agent.name}
       data-view={view}
-      hidden={view === 'Settings' || view === 'Activity' || !ready}
+      hidden={view === 'Settings' || view === 'Activity' || view === 'Money' || !ready}
     >
       {loadError && (
         <div role="alert">
@@ -438,6 +438,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             ['Chat', 'chat'],
             ['Work', 'work'],
             ['Activity', 'activity'],
+            ['Money', 'money'],
             ['Settings', 'settings'],
           ] as const satisfies readonly [Props['view'], AgentTab][]
         ).map(([tab, slug]) => {
