@@ -278,9 +278,6 @@
 .sky-writing-draft-reference {
   font-size: 14px;
 }
-.sky-writing-draft-fallback {
-  white-space: pre-wrap;
-}
 
 @media (max-width: 600px) {
   .sky-writing-draft-head {

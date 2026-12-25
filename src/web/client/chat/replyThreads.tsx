@@ -184,7 +184,7 @@ export function ReplyThreadPanel({
                   Opening thread…
                 </p>
               ) : (
-                <ThreadColumn chat={chat} replyMode />
+                <ThreadColumn key={state.id} chat={chat} replyMode />
               )}
               {state.loaded && state.turns.length === state.inherited && (
                 <p className="sky-reply-empty">

@@ -3,10 +3,12 @@ import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } fr
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { AutomationSetup } from '../../../service/handler/automations/configure.ts'
+import { ObjectHistory } from '../conversation/ObjectHistory.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { AutomationBuilder, automationRequest } from './automationBuilder.tsx'
+import { useProposals } from './useProposals.ts'
 import './automations.css'
 
 /**
@@ -492,6 +494,7 @@ function AskInput({ placeholder, busy, onAsk }: { placeholder: string; busy: boo
 }
 
 function ProposalCard({
+  earlier,
   draft,
   accept,
   busy,
@@ -501,6 +504,7 @@ function ProposalCard({
   onCustomize,
   onBack,
 }: {
+  earlier: DraftWire[]
   draft: DraftWire
   accept: string
   busy: boolean
@@ -513,85 +517,97 @@ function ProposalCard({
   const [fileOpen, setFileOpen] = useState(false)
   const briefHtml = useMemo(() => renderMarkdown(draft.brief), [draft.brief])
   return (
-    <section className="sky-block">
-      <div className="sky-block-head">
-        {titleOf(draft.name)}
-        <span className="sky-spacer" />
-        <span className="sky-mini">→ automations/{draft.name}.md</span>
-      </div>
-      <div className="sky-block-pad">
-        <div className="sky-auto-spec">
-          <span className="sky-auto-spec-key">When</span>
-          <span>{scheduleWords(draft.trigger, draft.frame)}</span>
+    <ObjectHistory
+      kind="automation"
+      id="proposal"
+      summary="Earlier previews"
+      snapshots={earlier.map((version) => (
+        <div>
+          <strong>{titleOf(version.name)}</strong> · {scheduleWords(version.trigger, version.frame)}
+          <pre className="sky-auto-file">{version.contents.trimEnd()}</pre>
         </div>
-        <div className="sky-auto-spec">
-          <span className="sky-auto-spec-key">Runs</span>
-          <ol className="sky-auto-command-list">
-            {(draft.commands ?? [{ run: draft.run, args: draft.args ?? {} }]).map((command, index) => (
-              <li key={`${index}-${command.run}`}>
-                <span>{command.run}</span>
-                {draft.commands && draft.commands.length > 1 && command.args.day !== undefined && (
-                  <small>{command.args.day === 'yesterday' ? 'Previous day' : String(command.args.day)}</small>
-                )}
-              </li>
-            ))}
-          </ol>
+      ))}
+    >
+      <section className="sky-block">
+        <div className="sky-block-head">
+          {titleOf(draft.name)}
+          <span className="sky-spacer" />
+          <span className="sky-mini">→ automations/{draft.name}.md</span>
         </div>
-        {draft.args?.day !== undefined && (
+        <div className="sky-block-pad">
           <div className="sky-auto-spec">
-            <span className="sky-auto-spec-key">Day</span>
-            <span>
-              {draft.args.day === 'yesterday' ? 'Previous day, worked out at each run' : String(draft.args.day)}
-            </span>
+            <span className="sky-auto-spec-key">When</span>
+            <span>{scheduleWords(draft.trigger, draft.frame)}</span>
           </div>
-        )}
-        {draft.until && (
           <div className="sky-auto-spec">
-            <span className="sky-auto-spec-key">Until</span>
-            <span>{draft.until}</span>
+            <span className="sky-auto-spec-key">Runs</span>
+            <ol className="sky-auto-command-list">
+              {(draft.commands ?? [{ run: draft.run, args: draft.args ?? {} }]).map((command, index) => (
+                <li key={`${index}-${command.run}`}>
+                  <span>{command.run}</span>
+                  {draft.commands && draft.commands.length > 1 && command.args.day !== undefined && (
+                    <small>{command.args.day === 'yesterday' ? 'Previous day' : String(command.args.day)}</small>
+                  )}
+                </li>
+              ))}
+            </ol>
           </div>
-        )}
-        <div className="sky-auto-spec" data-last="true">
-          <span className="sky-auto-spec-key">Why</span>
-          {briefHtml ? (
-            <RenderedHtml className="sky-body sky-rendered sky-auto-brief" html={briefHtml} />
-          ) : (
-            <span style={{ whiteSpace: 'pre-wrap' }}>{draft.brief}</span>
+          {draft.args?.day !== undefined && (
+            <div className="sky-auto-spec">
+              <span className="sky-auto-spec-key">Day</span>
+              <span>
+                {draft.args.day === 'yesterday' ? 'Previous day, worked out at each run' : String(draft.args.day)}
+              </span>
+            </div>
           )}
-        </div>
-
-        <button type="button" className="sky-showlink" onClick={() => setFileOpen((open) => !open)}>
-          {fileOpen ? '▾' : '▸'} The whole file
-        </button>
-        {fileOpen && <pre className="sky-auto-file">{draft.contents.trimEnd()}</pre>}
-
-        {error && (
-          <div className="sky-auto-problem" role="alert">
-            {error}
+          {draft.until && (
+            <div className="sky-auto-spec">
+              <span className="sky-auto-spec-key">Until</span>
+              <span>{draft.until}</span>
+            </div>
+          )}
+          <div className="sky-auto-spec" data-last="true">
+            <span className="sky-auto-spec-key">Why</span>
+            {briefHtml ? (
+              <RenderedHtml className="sky-body sky-rendered sky-auto-brief" html={briefHtml} />
+            ) : (
+              <span style={{ whiteSpace: 'pre-wrap' }}>{draft.brief}</span>
+            )}
           </div>
-        )}
-        <div className={`sky-auto-actions${onBack ? ' sky-auto-wizard-actions' : ''}`}>
-          {onBack && (
-            <Button onClick={onBack} disabled={busy}>
-              Back
-            </Button>
+
+          <button type="button" className="sky-showlink" onClick={() => setFileOpen((open) => !open)}>
+            {fileOpen ? '▾' : '▸'} The whole file
+          </button>
+          {fileOpen && <pre className="sky-auto-file">{draft.contents.trimEnd()}</pre>}
+
+          {error && (
+            <div className="sky-auto-problem" role="alert">
+              {error}
+            </div>
           )}
-          <Button variant="primary" onClick={onAccept} disabled={busy}>
-            {busy ? 'Writing…' : accept}
-          </Button>
-          {onCustomize && (
-            <Button onClick={onCustomize} disabled={busy}>
-              Customize
+          <div className={`sky-auto-actions${onBack ? ' sky-auto-wizard-actions' : ''}`}>
+            {onBack && (
+              <Button onClick={onBack} disabled={busy}>
+                Back
+              </Button>
+            )}
+            <Button variant="primary" onClick={onAccept} disabled={busy}>
+              {busy ? 'Writing…' : accept}
             </Button>
-          )}
-          {onDiscard && (
-            <Button onClick={onDiscard} disabled={busy}>
-              Discard
-            </Button>
-          )}
+            {onCustomize && (
+              <Button onClick={onCustomize} disabled={busy}>
+                Customize
+              </Button>
+            )}
+            {onDiscard && (
+              <Button onClick={onDiscard} disabled={busy}>
+                Discard
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </ObjectHistory>
   )
 }
 
@@ -636,7 +652,7 @@ export function NewAutomation({
   const [builderOpened, setBuilderOpened] = useState(false)
   const [initialSetup, setInitialSetup] = useState<AutomationSetup>()
   const [drafting, setDrafting] = useState(false)
-  const [draft, setDraft] = useState<DraftWire | null>(null)
+  const { draft, earlier, preview: setDraft, discard } = useProposals()
   const [problem, setProblem] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
   const [writeProblem, setWriteProblem] = useState<string | null>(null)
@@ -676,6 +692,7 @@ export function NewAutomation({
     void postDraft(request.trim()).then((answer) => {
       setDrafting(false)
       if (answer.ok) {
+        discard()
         setDraftedRequest(request.trim())
         setInitialSetup(answer.setup)
         setBuilderOpened(true)
@@ -810,6 +827,7 @@ export function NewAutomation({
           )}
           {step === 'review' && draft && (
             <ProposalCard
+              earlier={earlier}
               draft={draft}
               accept="Turn it on"
               busy={writing}
@@ -835,7 +853,7 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
   const [mode, setMode] = useState('commands')
   const [initialSetup, setInitialSetup] = useState<AutomationSetup>()
   const [drafting, setDrafting] = useState(false)
-  const [draft, setDraft] = useState<DraftWire | null>(null)
+  const { draft, earlier, preview: setDraft, discard } = useProposals()
   const [problem, setProblem] = useState<string | null>(null)
   const [writing, setWriting] = useState(false)
   const [writeProblem, setWriteProblem] = useState<string | null>(null)
@@ -872,7 +890,7 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
     void postSave(name, draft.contents).then((outcome) => {
       setWriting(false)
       if (outcome.ok) {
-        setDraft(null)
+        discard()
         onSaved('updated — file rewritten')
       } else setWriteProblem(outcome.message)
     })
@@ -935,12 +953,13 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
         {draft && (
           <div style={{ marginTop: 14 }}>
             <ProposalCard
+              earlier={earlier}
               draft={draft}
               accept="Apply"
               busy={writing}
               error={writeProblem}
               onAccept={apply}
-              onDiscard={() => setDraft(null)}
+              onDiscard={discard}
               onCustomize={mode === 'describe' ? () => setMode('commands') : undefined}
             />
           </div>

@@ -1,0 +1,21 @@
+.sky-object-history {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 14px 0;
+  color: var(--sky-text-2);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.sky-object-history > details {
+  min-width: 0;
+}
+.sky-object-history > details[open] {
+  flex-basis: 100%;
+}
+.sky-object-history > details > summary {
+  cursor: pointer;
+  font: inherit;
+  color: var(--sky-text-2);
+}

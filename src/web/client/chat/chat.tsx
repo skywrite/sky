@@ -14,7 +14,6 @@ import {
 } from 'react'
 import type { TrashReviewRow } from '#commands/lib/chat/gmailTrashBatch.ts'
 import type { CalendarPreparedDraft } from '#lib/calendarScheduler/types.ts'
-import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import type { WriterModel } from '#lib/writingVoice/types.ts'
 import type { ThreadSettings } from '#service/handler/chat/mod.ts'
 import type { ConversationMessage } from '#shared/models/Chat/type.d.ts'
@@ -39,6 +38,8 @@ import type { BranchPoint } from '../../../service/handler/chat/branchPoint.ts'
 import type { ChatMetadataView } from '../../../service/handler/chat/enrichment.ts'
 import type { ToolFilePath } from '../../../service/handler/chat/toolFilePath.ts'
 import type { UnwindBlocker } from '../../../service/handler/chat/unwind.ts'
+import { ObjectReply } from '../conversation/ObjectReply.tsx'
+import type { ReplyObjects } from '../conversation/objects.ts'
 import { threadsChanged } from '../day/day.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
@@ -72,13 +73,10 @@ import { ChatRail, type ChatRailBranch } from './ChatRail.tsx'
 import { ChatSelectionMenu } from './chatSelection.tsx'
 import { QuestionMenu, UnwindNote, type UnwindNoteState, useUnwind } from './chatUnwind.tsx'
 import { useChatVoice } from './chatVoice.ts'
-import { ChatWritingDraft, WritingDraftReply } from './chatWritingDraft.tsx'
-import { splitWritingDrafts, useWritingDrafts, writingDraftReplies, writingDraftRequest } from './chatWritingDrafts.ts'
 import { ComposerEditor, type ComposerEditorHandle } from './composerEditor.tsx'
 import { ChatControls, TemporaryControl } from './controls.tsx'
 import { CopyResponseButton } from './CopyResponseButton.tsx'
 import { recordChoice, type ChatDefault } from './defaultChoice.ts'
-import { initialEmail } from './emailRecipients.ts'
 import { GmailTrashReview } from './GmailTrashReview.tsx'
 import { ImageMarkupEditor } from './ImageMarkupEditor.tsx'
 import { LegalReviewSummary } from './legalReview.tsx'
@@ -99,8 +97,8 @@ import { FieldsView, RunLines } from './toolLinesView.tsx'
 import { awaitReturn, frames } from './turnStream.ts'
 import { useChatMetadata } from './useChatMetadata.ts'
 import { useComposerRoom } from './useComposerRoom.ts'
-import { useMessageDelivery } from './useMessageDelivery.ts'
 import { useTapToWrite } from './useTapToWrite.ts'
+import { useWritingObjects } from './useWritingObjects.tsx'
 import { VoicePresence } from './voicePresence.tsx'
 
 /**
@@ -2307,51 +2305,12 @@ export function ThreadColumn({
       'Continue the research from the existing findings. Focus on unresolved questions and give me the full answer.',
     )
   }
-  const writing = useWritingDrafts(state.id, `${state.turns.length}:${state.phase}`)
-  const draftPositions = useMemo(() => {
-    if (!replyMode) return writingDraftReplies(writing.drafts, state.turns, state.runs, busy)
-    const positions = new Map<string, number>(writing.drafts.map((draft) => [draft.id, draft.turn * 2 - 1]))
-    const firstVisible = state.inherited - 1
-    for (const draft of writing.drafts) {
-      const callId = draft.failedEdit?.callId
-      if (!callId) continue
-      const run = state.runs.find((entry) => entry.callId === callId)
-      if (run && run.at >= firstVisible) positions.set(draft.id, run.at)
-    }
-    const inheritedDrafts = writing.drafts.filter((draft) => draft.turn * 2 - 1 < firstVisible)
-    if (!inheritedDrafts.length) return positions
-    // Earlier drafts stay in context; only a visible quotation brings their frame into this thread.
-    for (let i = firstVisible; i < state.turns.length; i++) {
-      const turn = state.turns[i]
-      if (turn?.role !== 'assistant') continue
-      for (const part of splitWritingDrafts(turn.content, inheritedDrafts) ?? []) {
-        if ('draftId' in part && positions.get(part.draftId)! < firstVisible) positions.set(part.draftId, i)
-      }
-    }
-    return positions
-  }, [writing.drafts, replyMode, state.inherited, state.turns, state.runs, busy])
-  const draftAt = (draft: WritingDraftView) => draftPositions.get(draft.id) ?? draft.turn * 2 - 1
-  const delivery = useMessageDelivery(state.id, (draft) =>
-    initialEmail(draft, state.turns, draftPositions, writing.drafts),
-  )
-  const askAboutDraft = async (draft: WritingDraftView) => {
-    const point = state.turns[draftAt(draft)]?.branchPoint
-    if (!replyMode && point && onReplyThread) {
-      onReplyThread(point, draft.id)
-      return
-    }
-    try {
-      writing.update(await writingDraftRequest(state.id, draft.id, { action: 'focus' }))
-      window.dispatchEvent(new CustomEvent('sky-draft-focus', { detail: state.id }))
-    } catch (error) {
-      setRefusal((error as Error).message)
-    }
-  }
   const leftAt = (point?: BranchPoint) => (point ? branches.filter((b) => b.turn === point.turn) : [])
   const unwinding = useUnwind(chat, branches, replyThreads)
   // Why a branch did not open, said under the turns for a moment; and which
   // turn's branch is being made, so its button says so meanwhile.
   const [refusal, setRefusal] = useState<string | null>(null)
+  const objects = useWritingObjects(state, replyMode, onReplyThread, setRefusal)
   const [branching, setBranching] = useState<string | null>(null)
   useEffect(() => {
     if (!refusal) return
@@ -2413,20 +2372,7 @@ export function ThreadColumn({
   // A wrapper element would re-indent the whole transcript; the body stays put.
   const body = (
     <div ref={transcript} className="sky-chat-transcript">
-      {writing.drafts
-        .filter((draft) => draft.turn === 0)
-        .map((draft) => (
-          <ChatWritingDraft
-            key={draft.id}
-            chatId={state.id}
-            draft={draft}
-            snapshot={draftAt(draft) >= 0 ? draft.versions[0] : undefined}
-            disabled={busy}
-            onChange={writing.update}
-            delivery={delivery}
-            onAsk={(record) => void askAboutDraft(record)}
-          />
-        ))}
+      <ObjectReply reply={objects.replies.get(-1)} />
       {state.turns.map((turn, i) =>
         replyMode && i < state.inherited - 1 ? null : (
           <Fragment key={i}>
@@ -2434,17 +2380,7 @@ export function ThreadColumn({
             <TurnView
               turn={turn}
               messageId={chatMessageId(state.id, turn, i)}
-              writingDrafts={{
-                chatId: state.id,
-                drafts: writing.drafts,
-                placed: writing.drafts.filter((draft) => draftAt(draft) === i),
-                turnIndex: i,
-                replyMode,
-                disabled: busy,
-                onChange: writing.update,
-                delivery,
-                onAsk: (draft) => void askAboutDraft(draft),
-              }}
+              objects={objects.replies.get(i)}
               streaming={busy && i === state.turns.length - 1 && turn.role === 'assistant'}
               cards={turn.role === 'assistant' ? settled(i) : undefined}
               runs={turn.role === 'assistant' ? state.runs.filter((run) => run.at === i) : undefined}
@@ -2539,23 +2475,10 @@ export function ThreadColumn({
       {unwinding.deleted && (
         <div className="sky-condensed">— deleted from here · your question is back in the box —</div>
       )}
-      {writing.drafts
-        .filter((draft) => draftAt(draft) >= state.turns.length)
-        .map((draft) => (
-          <Fragment key={draft.id}>
-            <ChatWritingDraft
-              chatId={state.id}
-              draft={draft}
-              disabled={busy}
-              onChange={writing.update}
-              delivery={delivery}
-              onAsk={(item) => void askAboutDraft(item)}
-            />
-          </Fragment>
-        ))}
-      {writing.error && writing.drafts.length > 0 && (
+      <ObjectReply reply={objects.replies.get(state.turns.length)} />
+      {objects.error && (
         <p className="sky-chat-file-error" role="alert">
-          {writing.error}
+          {objects.error}
         </p>
       )}
       <ChatSelectionMenu
@@ -3182,6 +3105,7 @@ export function ChatMain({
                 ) : (
                   <div className="sky-col">
                     <ThreadColumn
+                      key={state.id}
                       chat={chat}
                       sendDisabled={sendDisabled}
                       title={title}
@@ -3352,7 +3276,7 @@ export function TurnView({
   onReplyThread,
   replyThread,
   activeReplyId,
-  writingDrafts,
+  objects,
   going = false,
   goingFrom = false,
   onDelete,
@@ -3380,7 +3304,7 @@ export function TurnView({
   onReplyThread?: () => void
   replyThread?: ReplyThreadSummary
   activeReplyId?: string
-  writingDrafts?: Omit<Parameters<typeof WritingDraftReply>[0], 'content' | 'html'>
+  objects?: ReplyObjects
   /** The turn is among those an open delete would remove — drawn faint */
   going?: boolean
   /** The first of them: what follows it on the page goes too */
@@ -3471,30 +3395,30 @@ export function TurnView({
         <span className="sky-who">
           <span>sky{turn.time ? ` · ${turn.time}` : ''}</span>
         </span>
-        {!streaming && writingDrafts && writingDrafts.drafts.length > 0 ? (
-          <WritingDraftReply {...writingDrafts} content={content} html={turn.html} />
-        ) : turn.html ? (
-          <RenderedHtml className="sky-body sky-rendered" html={turn.html} />
-        ) : streamed ? (
-          <RenderedBlocks className="sky-body sky-rendered" blocks={streamed} />
-        ) : (
-          (!turn.error || content !== '' || streaming) && (
-            <div className="sky-body">
-              {/* A reply that has only called tools so far has no paragraph yet — one caret, below. */}
-              {(content === '' ? [] : content.split(/\n{2,}/)).map((para, i, all) => (
-                <p key={i} className="sky-para">
-                  {para}
-                  {streaming && i === all.length - 1 && <span className="sky-caret" aria-hidden="true" />}
-                </p>
-              ))}
-              {streaming && content === '' && (
-                <p className="sky-para">
-                  <span className="sky-caret" aria-hidden="true" />
-                </p>
-              )}
-            </div>
-          )
-        )}
+        <ObjectReply reply={streaming ? undefined : objects}>
+          {turn.html ? (
+            <RenderedHtml className="sky-body sky-rendered" html={turn.html} />
+          ) : streamed ? (
+            <RenderedBlocks className="sky-body sky-rendered" blocks={streamed} />
+          ) : (
+            (!turn.error || content !== '' || streaming) && (
+              <div className="sky-body">
+                {/* A reply that has only called tools so far has no paragraph yet — one caret, below. */}
+                {(content === '' ? [] : content.split(/\n{2,}/)).map((para, i, all) => (
+                  <p key={i} className="sky-para">
+                    {para}
+                    {streaming && i === all.length - 1 && <span className="sky-caret" aria-hidden="true" />}
+                  </p>
+                ))}
+                {streaming && content === '' && (
+                  <p className="sky-para">
+                    <span className="sky-caret" aria-hidden="true" />
+                  </p>
+                )}
+              </div>
+            )
+          )}
+        </ObjectReply>
         <ChatImages images={images} />
         {!streaming && limit && !turn.error && (
           <div className="sky-turn-limit" role="status">

@@ -1,12 +1,12 @@
 import { Button } from '@mantine/core'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { DraftHeading } from '../writing/DraftHeading.tsx'
 import { WritingDraftEditor } from '../writing/writingDraft.tsx'
 import { chatLinkHref } from './chatLinks.ts'
-import { splitWritingDrafts, writingDraftRequest, type DraftSnapshot } from './chatWritingDrafts.ts'
+import { writingDraftRequest, type DraftSnapshot } from './chatWritingDrafts.ts'
 import { SendMessage } from './SendMessage.tsx'
 import type { MessageDelivery } from './useMessageDelivery.ts'
 
@@ -89,82 +89,5 @@ function WritingDraftSnapshot({ draft, snapshot }: { draft: WritingDraftView; sn
         </p>
       )}
     </section>
-  )
-}
-
-export function WritingDraftReply({
-  content,
-  html,
-  chatId,
-  drafts,
-  placed,
-  turnIndex,
-  replyMode,
-  disabled,
-  onChange,
-  onAsk,
-  delivery,
-}: {
-  content: string
-  html?: string
-  chatId: string
-  drafts: WritingDraftView[]
-  placed: WritingDraftView[]
-  turnIndex: number
-  replyMode: boolean
-  disabled?: boolean
-  onChange: (draft: WritingDraftView, shownId?: string) => void
-  onAsk?: (draft: WritingDraftView) => void
-  delivery: MessageDelivery
-}) {
-  const parts = useMemo(() => splitWritingDrafts(content, drafts), [content, drafts])
-  const placedIds = new Set(placed.map((draft) => draft.id))
-  const shown = new Set<string>()
-  const card = (draft: WritingDraftView, snapshot?: DraftSnapshot) => (
-    <ChatWritingDraft
-      chatId={chatId}
-      draft={draft}
-      snapshot={snapshot}
-      onChange={onChange}
-      onAsk={onAsk}
-      delivery={delivery}
-      disabled={disabled}
-    />
-  )
-  return (
-    <>
-      {parts ? (
-        parts.map((part, index) => {
-          if ('html' in part)
-            return (
-              <Fragment key={`text-${index}`}>
-                <RenderedHtml className="sky-body sky-rendered" html={part.html} />
-              </Fragment>
-            )
-          const draft = drafts.find((item) => item.id === part.draftId)!
-          const current = placedIds.has(part.draftId)
-          if (!replyMode || current) {
-            if (shown.has(draft.id)) return null
-            shown.add(draft.id)
-            return <Fragment key={draft.id}>{card(draft, current ? undefined : part)}</Fragment>
-          }
-          return (
-            <p key={`draft-${index}`} className="sky-writing-draft-reference">
-              <a href={`#${writingDraftAnchor(chatId, part.draftId)}`}>View current draft ↑</a>
-            </p>
-          )
-        })
-      ) : html ? (
-        <RenderedHtml className="sky-body sky-rendered" html={html} />
-      ) : (
-        <div className="sky-body sky-writing-draft-fallback">{content}</div>
-      )}
-      {drafts
-        .filter((draft) => placedIds.has(draft.id) || (!replyMode && draft.turn * 2 - 1 === turnIndex))
-        .filter((draft) => !shown.has(draft.id))
-        .map((draft) => (
-          <Fragment key={draft.id}>{card(draft, placedIds.has(draft.id) ? undefined : draft.versions[0])}</Fragment>
-        ))}
-    </>
   )
 }

@@ -286,6 +286,19 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         actual: await page.locator('.sky-auto-spec').first().textContent(),
         expected: 'WhenEvery day at 8:15',
       })
+      await page.getByText('Earlier previews', { exact: true }).click()
+      const earlier = page.locator('.sky-object-history')
+      assert({
+        given: 'the earlier preview opened beside the corrected schedule',
+        should: 'keep the old schedule readable and only offer to activate the current one',
+        actual: [
+          (await earlier.innerText()).includes('Every day at 7:00'),
+          await earlier.getByRole('button').count(),
+          await page.getByRole('button', { name: 'Turn it on', exact: true }).count(),
+          creates.length,
+        ],
+        expected: [true, 0, 1, 0],
+      })
 
       await page.goto(`${base}/automations/new`)
       await describe.fill('Run the previous day’s recaps every morning at 06:30.')

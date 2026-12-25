@@ -163,6 +163,20 @@ describe the layout need it serves.
 See [2026-09-07 — Shared actions and dialog styling](2026-09-07-shared-ui-toolkit.md)
 for the consolidation's rationale and verification.
 
+## Interactive objects in conversations
+
+`client/conversation/` places one live editor per object within a conversation.
+The host supplies the object kind, stable local ID, completed turns, editor and snapshots.
+An inline quote can take the place of a card only when the owning feature recognizes it.
+For example, Ghostwriter matches text against known draft versions.
+Unmatched text and partial replies remain ordinary messages.
+
+Each builder owns its conversation, model access, draft lifetime and approval steps.
+Project and Agent interviews share the question and answer controls while retaining their own submission behavior.
+A builder can fold previous versions with `ObjectHistory` or leave earlier exchanges in the transcript.
+Sharing these components and ChatEngine does not register builder tools in ordinary Chat.
+Keep editing, sending, approving and granting access with the feature that validates the operation.
+
 ## Outbox
 
 `/outbox` is the list and `/outbox/<id>` is an item's page. The id is the

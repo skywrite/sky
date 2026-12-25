@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DraftVersion, WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
+import { splitChatImages } from '#universal/ai/chatImages.ts'
 import type { Node } from '../editor/wysiwyg/model.ts'
 import { contextFor, renderExport, renderStatic } from '../editor/wysiwyg/render.ts'
 import { serializeChildren } from '../editor/wysiwyg/serializer.ts'
@@ -67,15 +68,30 @@ export function writingDraftReplies(
   turns: readonly Pick<Turn, 'role' | 'content'>[],
   runs: readonly Pick<Run, 'tool' | 'at' | 'status' | 'output' | 'callId'>[],
   writing: boolean,
-): Map<string, number> {
+  firstVisible?: number,
+) {
+  const quotes = new Map<number, DraftReplyPart[]>()
   const replies = new Map<string, number>(drafts.map((draft) => [draft.id, draft.turn * 2 - 1]))
   const finished = writing ? turns.length - 1 : Infinity
-  // Main replies keep their wording; the latest appearance owns the live editor.
-  for (let i = 0; i < Math.min(turns.length, finished); i++) {
+  if (!drafts.length) return { positions: replies, quotes }
+  for (let i = Math.max(firstVisible ?? 0, 0); i < Math.min(turns.length, finished); i++) {
     if (turns[i]!.role !== 'assistant') continue
-    for (const part of splitWritingDrafts(turns[i]!.content, drafts) ?? []) {
-      if ('draftId' in part) replies.set(part.draftId, i)
+    const parts = splitWritingDrafts(splitChatImages(turns[i]!.content).text, drafts)
+    if (!parts) continue
+    quotes.set(i, parts)
+    for (const part of parts) {
+      if (!('draftId' in part)) continue
+      // In a reply thread, inherit only quoted drafts and pin them to their first visible mention.
+      if (firstVisible === undefined || replies.get(part.draftId)! < firstVisible) replies.set(part.draftId, i)
     }
+  }
+  if (firstVisible !== undefined) {
+    for (const draft of drafts) {
+      const callId = draft.failedEdit?.callId
+      const run = callId && runs.find((entry) => entry.callId === callId)
+      if (run && run.at >= firstVisible && run.at < finished) replies.set(draft.id, run.at)
+    }
+    return { positions: replies, quotes }
   }
   for (const run of runs) {
     if (run.tool !== 'me_voice' || run.at >= finished) continue
@@ -87,7 +103,7 @@ export function writingDraftReplies(
     const at = replies.get(id)
     if (at !== undefined && run.at > at) replies.set(id, run.at)
   }
-  return replies
+  return { positions: replies, quotes }
 }
 
 export async function writingDraftRequest(

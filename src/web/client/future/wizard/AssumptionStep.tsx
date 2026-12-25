@@ -18,6 +18,7 @@ import {
   type Relevance,
 } from '#lib/decisionWizard/guidance.ts'
 import { BANDS } from '#lib/decisionWizard/plan.ts'
+import { ObjectHistory } from '../../conversation/ObjectHistory.tsx'
 import { EvidenceLinks } from '../EvidenceLinks.tsx'
 import { Chips } from './Chips.tsx'
 import { Choices } from './Choices.tsx'
@@ -212,7 +213,17 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
       ) : (
         <>
           {prediction && latest && (
-            <>
+            <ObjectHistory
+              kind="decision"
+              id="estimate"
+              summary="Earlier estimates"
+              snapshots={check.estimates.slice(0, -1).map((estimate, index) => (
+                <p className="sky-wizard-note">
+                  {index ? 'Revision ' + index : 'Initial estimate'} · {estimateLabel(estimate.probability)}
+                  {estimate.why && ' · ' + estimate.why}
+                </p>
+              ))}
+            >
               <div className="sky-guide-row sky-guide-estimates">
                 <span>
                   You <b>{estimateLabel(latest.probability)}</b>
@@ -228,7 +239,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
               </div>
               {latest.why && <p className="sky-wizard-note">“{latest.why}”</p>}
               {compare && q.basis && <p className="sky-wizard-note">{nameOptions(q.basis, optionTitle)}</p>}
-            </>
+            </ObjectHistory>
           )}
           {q.sources.length > 0 && <h3 className="sky-wizard-ask">From Your Notebook</h3>}
           {!legacy && q.finding && <p className="sky-wizard-lede">{q.finding}</p>}

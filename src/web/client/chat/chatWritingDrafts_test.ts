@@ -135,7 +135,7 @@ test('the editor sits on the latest reply that shows the draft or changed it', (
   assert({
     given: 'a revision whose reply does not quote the draft, then an unrelated reply',
     should: 'move the editor to the reply that revised it and keep it there',
-    actual: writingDraftReplies([record], turns, runs, false).get(record.id),
+    actual: writingDraftReplies([record], turns, runs, false).positions.get(record.id),
     expected: 3,
   })
   assert({
@@ -146,16 +146,16 @@ test('the editor sits on the latest reply that shows the draft or changed it', (
       [...turns.slice(0, 5), { role: 'assistant', content: quoted(warmer) }],
       runs,
       false,
-    ).get(record.id),
+    ).positions.get(record.id),
     expected: 5,
   })
   assert({
     given: 'a revision in the reply still being written, and a failed one',
     should: 'leave the editor where it was until the reply finishes',
     actual: [
-      writingDraftReplies([record], turns, [...runs, writer(5, record.id)], true).get(record.id),
-      writingDraftReplies([record], turns, [...runs, writer(5, record.id, 'error')], false).get(record.id),
-      writingDraftReplies([record], turns, [...runs, writer(5, record.id)], false).get(record.id),
+      writingDraftReplies([record], turns, [...runs, writer(5, record.id)], true).positions.get(record.id),
+      writingDraftReplies([record], turns, [...runs, writer(5, record.id, 'error')], false).positions.get(record.id),
+      writingDraftReplies([record], turns, [...runs, writer(5, record.id)], false).positions.get(record.id),
     ],
     expected: [3, 3, 5],
   })
@@ -237,4 +237,24 @@ test('draft comparisons retain exact text and safely display markup, spacing and
       expected: [escapeHtml(current!), escapeHtml(selected!)],
     })
   }
+})
+
+test('a reply thread pins an inherited draft only on a visible, completed quotation', () => {
+  const record = { ...draft, turn: 1 } as WritingDraftView
+  const quote = { role: 'assistant', content: '> Please review Atlas by Friday.' } as const
+  const user = { role: 'user', content: 'Can we discuss this?' } as const
+  const turns = [user, quote, user, quote, user, quote]
+  const first = writingDraftReplies([record], turns.slice(0, 4), [], true, 3)
+  const complete = writingDraftReplies([record], turns, [], false, 3)
+  assert({
+    given: 'an earlier inherited reply, a streaming reference and a later repeat',
+    should: 'leave streaming text alone and pin the editor to the first visible completed reference',
+    actual: [
+      first.positions.get(record.id),
+      first.quotes.size,
+      complete.positions.get(record.id),
+      [...complete.quotes.keys()],
+    ],
+    expected: [1, 0, 3, [3, 5]],
+  })
 })

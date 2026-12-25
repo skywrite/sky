@@ -1,10 +1,13 @@
 import { ActionIcon, Button } from '@mantine/core'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { DictationInput } from '../../day/DictationInput.tsx'
 import type { DayDictation } from '../../day/useEntryDictation.ts'
 
 export function InterviewComposer({
   first,
+  attachment,
+  label,
+  limit,
   text,
   hasSuggestions,
   change,
@@ -14,6 +17,9 @@ export function InterviewComposer({
   send,
 }: {
   first: boolean
+  attachment?: ReactNode
+  label?: string
+  limit?: number
   text: string
   hasSuggestions: boolean
   change: (text: string) => void
@@ -41,8 +47,8 @@ export function InterviewComposer({
     <DictationInput
       inputRef={input}
       dictation={dictation}
-      field={{ name: first ? 'description' : 'answer', text, setText: change, limit: first ? 4000 : 2000 }}
-      aria-label={first ? 'What would you like to hand off?' : 'Your answer'}
+      field={{ name: first ? 'description' : 'answer', text, setText: change, limit: limit ?? (first ? 4000 : 2000) }}
+      aria-label={label ?? (first ? 'What would you like to hand off?' : 'Your answer')}
       placeholder={first ? 'Tell me in your own words…' : hasSuggestions ? 'Add details…' : 'Reply to Sky…'}
       minRows={expanded ? 3 : 1}
       maxRows={9}
@@ -58,6 +64,7 @@ export function InterviewComposer({
   if (!first)
     return (
       <div ref={row} className="builder-answer-actions">
+        {attachment}
         {entry}
         <Button
           variant="primary"
@@ -76,10 +83,12 @@ export function InterviewComposer({
         <div
           className="sky-composer-shell"
           onClick={(e) => {
-            if (e.target instanceof Element && !e.target.closest('button, a')) input.current?.focus()
+            if (e.target instanceof Element && e.currentTarget.contains(e.target) && !e.target.closest('button, a'))
+              input.current?.focus()
           }}
         >
           <div className="sky-composer-row">
+            {attachment}
             {entry}
             <ActionIcon
               variant="primary"

@@ -1576,6 +1576,22 @@ test(
       await page.reload()
       await page.getByText('35%', { exact: true }).waitFor()
       await shot('guided-evidence')
+      await click('Revise estimate')
+      await click('Exact %')
+      await page.getByLabel('Exact percentage').fill('80')
+      await page.getByLabel('Reason for estimate').fill('The pilot schedule is clearer.')
+      await click('Save revision')
+      await page.getByText('Earlier estimates', { exact: true }).click()
+      assert({
+        given: 'a revision on the resumed decision',
+        should: 'keep the first estimate and only edit the latest one',
+        actual: [
+          (await page.locator('.sky-object-history').innerText()).includes('75%'),
+          (await page.locator('.sky-guide-estimates').innerText()).includes('80%'),
+          await page.getByRole('button', { name: 'Revise estimate', exact: true }).count(),
+        ],
+        expected: [true, true, 1],
+      })
       const fits = [await width()]
       await page.getByText('Add an assumption', { exact: true }).click()
       await page.getByLabel('What are you counting on?').fill('The handoff takes two weeks.')
