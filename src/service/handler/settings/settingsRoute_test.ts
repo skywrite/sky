@@ -278,7 +278,7 @@ test('PDF questions follow the Balanced role, an explicit preset and a reset', a
   })
 })
 
-for (const task of ['group-title', 'group-connections'] as const) {
+for (const task of ['group-title', 'group-connections', 'agent-identity'] as const) {
   test(task + ' picks up a preset change and a reset on the next suggestion', async () => {
     const config = structuredClone(CONFIG)
     config.ai.roles = { fast: 'default-sonnet-5.6' }
@@ -295,7 +295,7 @@ for (const task of ['group-title', 'group-connections'] as const) {
       ).status
     const current = () => taskProfile(task, config.ai)
     assert({
-      given: 'a new preset for group suggestions and then a reset to Fast',
+      given: 'a new preset for suggestions and then a reset to Fast',
       should: 'use the new choice immediately and clear the override on reset',
       actual: [
         current(),

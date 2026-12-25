@@ -1,6 +1,8 @@
 import { APICallError } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
+import { characterRequest } from '#lib/agents/character.ts'
 import { assert, test } from '#test'
+import { suggestCharacters } from './character.ts'
 import { interviewFailure, tailor } from './tailor.ts'
 
 const input = {
@@ -74,6 +76,32 @@ test('the interview model receives the full conversation, producing a complete d
       '',
       { ...next.progress, current: '', remaining: [] },
     ],
+  })
+})
+
+test('the agent identity prompt pairs a first name and portrait for the requested subject', async () => {
+  const { role, outcome, personality } = brief
+  const request = characterRequest.parse({ role, outcome, personality, subject: 'man', previous: ['atlas'] })
+  const choice = { name: 'Victor', subject: 'man', description: 'forties, a short beard and an attentive gaze' }
+  const choices = [
+    { ...choice, subject: 'woman', name: 'Eleanor' },
+    { ...choice, description: 'Androgynous adult, round glasses' },
+    choice,
+  ]
+  const model = new MockLanguageModelV4({ doGenerate: response(JSON.stringify({ choices })) })
+  const result = await suggestCharacters(request, new AbortController().signal, { model })
+  const call = model.doGenerateCalls[0]!
+  assert({
+    given: 'a brief, a portrait preference and previous suggestions',
+    should: 'generate text only from that context and keep only matching, usable pairs',
+    actual: [
+      call.prompt.filter((p) => p.role === 'user').map((p) => p.content),
+      call.tools?.length ?? 0,
+      result,
+      characterRequest.safeParse({ ...request, subject: 'androgynous' }).success,
+      characterRequest.safeParse({ ...request, photoRevision: 2 }).success,
+    ],
+    expected: [[[{ type: 'text', text: JSON.stringify(request) }]], 0, [choice], false, false],
   })
 })
 

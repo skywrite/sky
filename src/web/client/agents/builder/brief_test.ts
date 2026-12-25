@@ -1,3 +1,4 @@
+import { snapshot } from '#lib/agents/builderSession.ts'
 import { agentBrief, profile } from '#lib/agents/host.ts'
 import { interviewReply, interviewRequest, nextReply, type InterviewReply } from '#lib/agents/interview.ts'
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
@@ -5,7 +6,7 @@ import { checkApproach, waitForGoAhead, waitForRequest } from '#lib/agents/types
 import { assert, test } from '#test'
 import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
 import { migrate } from './draft.ts'
-import { withIdentity } from './identity.ts'
+import { identityInput, withIdentity } from './identity.ts'
 
 const report = { available: true, timezone: 'UTC', agents: [] }
 const description = 'Help manage our research library.'
@@ -162,28 +163,34 @@ test('the name can be changed repeatedly and cannot collide with an existing key
   }
   const owners = { ...report, agents: [taken] }
   const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
-  let selected = withIdentity(d, owners)
+  const candidate = { name: 'Marcus', subject: 'man' as const, description: 'round wire frames' }
+  let selected = withIdentity(d, owners, undefined, [{ ...candidate, name: 'ATLAS' }, candidate])
   const names = [build(selected, owners).brief.name]
   for (let i = 0; i < 10; i++) {
-    selected = withIdentity(selected, owners, names.at(-1)!)
+    selected = withIdentity(selected, owners, names.at(-1)!, [
+      candidate,
+      { ...candidate, name: 'Atlas ' + String.fromCharCode(65 + i) },
+    ])
     names.push(build(selected, owners).brief.name)
   }
   d.edits = { name: 'ATLAS' }
   assert({
     given: 'an unavailable generated name',
     should: 'suggest a variety of available names and reject manually typed duplicates',
-    actual: [names.includes('Atlas'), new Set(names).size, !!build(d, owners).issue],
-    expected: [false, 11, true],
+    actual: [names[0], new Set(names).size, !!build(d, owners).issue],
+    expected: ['Marcus', 11, true],
   })
 })
 
 test('an identity stays with the draft, separate from the agent brief and interview', () => {
   const reply = { ...proposal, brief: { ...proposal.brief, name: '' } }
   const d = { ...blank(), outcome: description, turns: [{ reply, selected: [], text: '' }] }
-  const initial = withIdentity(d, report)
+  const initial = withIdentity(d, report, undefined, [{ name: 'Jane', subject: 'woman', description: 'curly hair' }])
   const a = build(initial, report)
   const reopened = withIdentity(structuredClone(initial), report)
-  const replaced = withIdentity(reopened, report, a.brief.name)
+  const replaced = withIdentity(reopened, report, a.brief.name, [
+    { name: 'Victor', subject: 'man', description: 'round glasses' },
+  ])
   const b = build(replaced, report)
   assert({
     given: 'an unnamed agent, a reopened review and another suggestion',
@@ -193,12 +200,58 @@ test('an identity stays with the draft, separate from the agent brief and interv
       build(reopened, report),
       !!a.setup.appearance,
       b.brief.name !== a.brief.name,
-      b.setup.appearance?.split(',')[0] !== a.setup.appearance?.split(',')[0],
+      b.setup.appearance,
       { ...b.brief, name: a.brief.name },
       interviewInput(replaced, 0, true),
       build({ ...replaced, portrait: false }, report).setup.appearance,
     ],
-    expected: [a, true, true, true, a.brief, { description, exchanges: [], finish: true }, undefined],
+    expected: [a, true, true, 'Man, round glasses', a.brief, { description, exchanges: [], finish: true }, undefined],
+  })
+})
+
+test('the identity prompt uses the edited brief and leaves the interview and uploads behind', () => {
+  const d: Draft = {
+    ...blank(['atlas']),
+    turns: [{ reply: { ...proposal, portraitSubject: 'woman' }, selected: [], text: '' }],
+    outcome: description,
+    edits: { role: 'Archivist', personality: 'Be direct.' },
+    photoRevision: 7,
+  }
+  assert({
+    given: 'a request to regenerate from an edited review',
+    should: 'send the public-facing context and recent name only',
+    actual: identityInput(d, build(d, report), 'Atlas'),
+    expected: {
+      role: 'Archivist',
+      outcome: proposal.brief.outcome,
+      personality: 'Be direct.',
+      subject: 'woman',
+      previous: ['atlas'],
+    },
+  })
+})
+
+test('legacy generated appearances remain readable in old revisions and are retired on editable reviews', () => {
+  const old = snapshot.parse({
+    step: 'review',
+    data: {
+      ...blank(),
+      outcome: description,
+      turns: [{ reply: { ...proposal, portraitSubject: 'androgynous' }, selected: [], text: '' }],
+      identity: { name: 'Atlas', subject: 'androgynous', appearance: 'Androgynous adult', previous: [] },
+    },
+  })
+  const review = withIdentity(old.data, report)
+  assert({
+    given: 'a saved automatic suggestion from an earlier builder',
+    should: 'preserve the stored transcript, offer a new appearance and keep the name',
+    actual: [
+      old.data.identity?.appearance,
+      review.identity?.name,
+      review.identity?.subject,
+      review.identity?.placeholder,
+    ],
+    expected: ['Androgynous adult', 'Atlas', 'man', true],
   })
 })
 

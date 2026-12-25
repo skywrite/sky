@@ -6,13 +6,13 @@ import type { AgentSetup, AgentBrief, AgentsReport } from '#lib/agents/types.ts'
 import type { Selection } from '../../../../service/handler/collections/types.ts'
 import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
+import { taskHref } from '../../settings/models/routes.ts'
 import { AgentPortrait } from '../AgentPortrait.tsx'
 import { LinkedFolders } from '../LinkedFolders.tsx'
 import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
 import { downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
-import { withIdentity } from './identity.ts'
 
 export type Submit = (
   brief: AgentBrief,
@@ -34,6 +34,9 @@ export function ReviewStep({
   plan,
   report,
   save,
+  regenerate,
+  generating,
+  identityError,
   busy: saving,
   error,
 }: {
@@ -43,6 +46,9 @@ export function ReviewStep({
   plan: Plan
   report: AgentsReport
   save: Submit
+  regenerate: () => void
+  generating: boolean
+  identityError: string
   busy: boolean
   error: string
 }) {
@@ -51,7 +57,7 @@ export function ReviewStep({
   const [settings, expand] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const [photoError, setPhotoError] = useState('')
-  const busy = saving || photo.uploading
+  const busy = saving || photo.uploading || generating
   const choosePhoto = () => picker.current?.click()
   const changePhoto = async (file: File | null) => {
     setPhotoError('')
@@ -75,7 +81,6 @@ export function ReviewStep({
     change({ ...draft, ...values })
   }
   const setField = (key: keyof typeof fields, value: string) => update({ edits: { ...draft.edits, [key]: value } })
-  const regenerate = () => change(withIdentity(draft, report, brief.name))
   const identity = draft.identity
   const label = 'Create ' + name
   return (
@@ -127,7 +132,7 @@ export function ReviewStep({
               onClick={regenerate}
               title={setup.portrait ? 'Suggest a new name and photo description' : 'Suggest a new name'}
             >
-              {draft.photoRevision ? 'Regenerate name' : 'Regenerate'}
+              {generating ? 'Generating…' : draft.photoRevision ? 'Regenerate name' : 'Regenerate'}
             </button>
             <button className="builder-link" disabled={busy} onClick={choosePhoto}>
               {draft.photoRevision ? 'Change photo' : 'Upload photo'}
@@ -139,6 +144,16 @@ export function ReviewStep({
             )}
           </div>
           {photo.uploading && <p role="status">Updating photo…</p>}
+          {identity?.placeholder && !draft.photoRevision && !identityError && (
+            <p className="builder-hint">
+              Using a placeholder. Edit it or check the{' '}
+              <a className="builder-link" href={taskHref('agent-identity')} target="_blank" rel="noopener noreferrer">
+                identity model
+              </a>{' '}
+              and retry.
+            </p>
+          )}
+          {!panel && identityError && <p role="alert">{identityError}</p>}
           {photoError && <p role="alert">{photoError}</p>}
         </div>
       </div>
@@ -188,7 +203,14 @@ export function ReviewStep({
                 value={identity.appearance}
                 disabled={busy}
                 onChange={(e) =>
-                  update({ identity: { ...identity, subject: undefined, appearance: e.currentTarget.value } })
+                  update({
+                    identity: {
+                      ...identity,
+                      subject: undefined,
+                      placeholder: undefined,
+                      appearance: e.currentTarget.value,
+                    },
+                  })
                 }
               />
             )}
@@ -198,10 +220,15 @@ export function ReviewStep({
             <BriefPreview key={panel} approvalOnly={panel === 'approval'} plan={plan} change={setField} busy={busy} />
           )
         )}
+        {panel === 'name' && identityError && <p role="alert">{identityError}</p>}
         <div className="builder-pair builder-modal-actions">
           {panel === 'name' ? (
             <button className="builder-link" disabled={busy} onClick={regenerate}>
-              {setup.portrait ? 'Regenerate name and photo description' : 'Regenerate name'}
+              {generating
+                ? 'Generating…'
+                : setup.portrait
+                  ? 'Regenerate name and photo description'
+                  : 'Regenerate name'}
             </button>
           ) : (
             <button disabled={busy || !!issue} className="builder-link" onClick={() => downloadBrief(plan)}>

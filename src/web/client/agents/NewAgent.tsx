@@ -19,7 +19,7 @@ import {
   type Turn,
 } from './builder/brief.ts'
 import { clearDraft, currentStep, readDraft, sessionUrl, stepUrl, storeDraft } from './builder/draft.ts'
-import { withIdentity } from './builder/identity.ts'
+import { suggestIdentity, withIdentity } from './builder/identity.ts'
 import { InterviewComposer } from './builder/InterviewComposer.tsx'
 import { OutcomeStep } from './builder/OutcomeStep.tsx'
 import { ReviewStep, type ReviewPhoto, type Submit } from './builder/ReviewStep.tsx'
@@ -263,6 +263,7 @@ function Page({
   const compact = useMediaQuery('(max-width: 1179px)')
   const [drawer, toggleDrawer] = useState(false)
   const [storageError, warn] = useState('')
+  const [identityError, setIdentityError] = useState('')
   const [copyMessage, copied] = useState('')
   const [saving, savingNow] = useState(false)
   const [pending, wait] = useState(false)
@@ -347,20 +348,76 @@ function Page({
     controller.current = null
     wait(false)
   }
-  const replyStep = (reply: InterviewReply) => (reply.question || reply.destination !== 'agent' ? count : 'review')
-  const review = (input: Draft) => {
-    const data = withIdentity(input, report)
-    return checkpoint({ data, step: 'review' }, () => {
-      update(data)
-      move('review')
-    })
+  const replyStep = (input: Draft): Step => {
+    const reply = input.turns[count]!.reply
+    if (reply.destination !== 'agent') return count
+    return reply.question ? count : 'review'
   }
+  const run = async (work: (signal: AbortSignal) => Promise<void>) => {
+    if (locked || controller.current) return
+    const active = new AbortController()
+    controller.current = active
+    wait(true)
+    fail(undefined)
+    warn('')
+    try {
+      await work(active.signal)
+    } catch (error) {
+      if (!active.signal.aborted) warn(error instanceof Error ? error.message : 'Couldn’t save the setup. Try again.')
+    } finally {
+      if (controller.current === active) {
+        controller.current = null
+        wait(false)
+      }
+    }
+  }
+  const proceed = async (input: Draft, to: Step, signal: AbortSignal, manualOnly = false) => {
+    let data = input
+    if (to === 'review') {
+      if (manualOnly) data = withIdentity(input, report)
+      else {
+        try {
+          data = await suggestIdentity(input, build(input, report), report, signal)
+        } catch {
+          if (signal.aborted) return
+          data = withIdentity(input, report)
+        }
+      }
+    }
+    if (signal.aborted) return
+    // Keep a usable answer in this tab if the save fails. Retrying can reuse it.
+    update(data)
+    await persist({ data, step: to })
+    if (!signal.aborted) move(to)
+  }
+  const review = (input: Draft, manualOnly = false) => run((signal) => proceed(input, 'review', signal, manualOnly))
+  const regenerate = () =>
+    run(async (signal) => {
+      setIdentityError('')
+      try {
+        const data = await suggestIdentity(draft, plan, report, signal, plan.brief.name)
+        if (!signal.aborted) change(data)
+      } catch (cause) {
+        if (!signal.aborted)
+          setIdentityError(
+            cause instanceof Error && !(cause instanceof TypeError)
+              ? cause.message
+              : 'Couldn’t reach Sky. Your current suggestion is unchanged. Try Regenerate again.',
+          )
+      }
+    })
   // A changed answer invalidates later proposals. A quick reply submits the new value in the
   // same event, before React has re-rendered. Editing and browser navigation alone never send.
   const replaceTurn = (next: Turn): Draft => ({ ...draft, turns: [...turns.slice(0, count - 1), next] })
+  const replaceOutcome = (outcome: string): Draft => ({
+    ...draft,
+    outcome,
+    turns: [],
+    identity: draft.identity?.subject && !draft.photoRevision ? undefined : draft.identity,
+  })
   const changeText = (text: string) => {
     if (turn) change(replaceTurn({ ...turn, text, selected: turn.reply.multiple ? turn.selected : [] }))
-    else if (text !== outcome) change({ ...draft, outcome: text, turns: [] })
+    else if (text !== outcome) change(replaceOutcome(text))
   }
   const advance = async (finish = false, choice?: string) => {
     if (locked || controller.current || invalid) return
@@ -370,35 +427,30 @@ function Page({
     if (!value && !choice) return
     const current =
       !turn && choice
-        ? { ...draft, outcome: choice, turns: [] }
+        ? replaceOutcome(choice)
         : turn && choice && choice !== value
           ? replaceTurn({ ...turn, selected: [], text: choice })
           : draft
     if (choice) update(current)
     const cached = current.turns[count]
     if (cached && (!finish || (!cached.reply.question && cached.reply.destination === 'agent'))) {
-      const to = replyStep(cached.reply)
+      const to = replyStep(current)
       if (to === 'review' && !current.identity) return review(current)
       return move(to)
     }
-    const active = new AbortController()
-    controller.current = active
-    wait(true)
-    fail(undefined)
-    warn('')
-    try {
+    return run(async (signal) => {
       await persist({ data: current, step })
-      if (active.signal.aborted) return
+      if (signal.aborted) return
       let result: InterviewReply & Pick<Turn, 'trace'>
       try {
         result = await request<InterviewReply & Pick<Turn, 'trace'>>('/guidance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: active.signal,
+          signal,
           body: JSON.stringify(interviewInput(current, count, finish)),
         })
       } catch (error) {
-        if (active.signal.aborted) return
+        if (signal.aborted) return
         const issue = {
           finish,
           message:
@@ -410,24 +462,12 @@ function Page({
         await persist({ data: current, step, failure: issue })
         return
       }
-      if (active.signal.aborted) return
+      if (signal.aborted) return
       const { trace, ...reply } = result
       const next: Turn = { reply, trace, text: '', selected: [] }
-      const to = replyStep(reply)
       const answered = { ...current, turns: [...current.turns.slice(0, count), next] }
-      const data = to === 'review' ? withIdentity(answered, report) : answered
-      // Keep a usable answer in this tab if the save fails. Retrying can reuse it.
-      update(data)
-      await persist({ data, step: to })
-      if (!active.signal.aborted) move(to)
-    } catch (error) {
-      if (!active.signal.aborted) warn(error instanceof Error ? error.message : 'Couldn’t save the setup. Try again.')
-    } finally {
-      if (controller.current === active) {
-        controller.current = null
-        wait(false)
-      }
-    }
+      await proceed(answered, replyStep(answered), signal)
+    })
   }
   const handOver = (to: 'chat' | 'automation') => {
     const { description, exchanges } = interviewInput(draft, Math.max(0, count - 1), false)
@@ -436,10 +476,13 @@ function Page({
   const manual = () => {
     const current = { ...draft, turns: turns.slice(0, count) }
     const proposed = manualBrief(current)
-    void review({
-      ...current,
-      edits: { ...(turn ? { responsibilities: proposed.responsibilities } : {}), ...draft.edits },
-    })
+    void review(
+      {
+        ...current,
+        edits: { ...(turn ? { responsibilities: proposed.responsibilities } : {}), ...draft.edits },
+      },
+      true,
+    )
   }
   const reviewNow = (
     <button className="builder-link" disabled={locked || invalid} onClick={() => void advance(true)}>
@@ -543,6 +586,9 @@ function Page({
             plan={plan}
             report={report}
             save={submit}
+            generating={pending}
+            regenerate={regenerate}
+            identityError={identityError}
             error={error}
             busy={busy || saving}
           />
@@ -558,8 +604,8 @@ function Page({
                 <button className="builder-link" onClick={back}>
                   Back
                 </button>
-                <button className="builder-link" onClick={() => void review(draft)}>
-                  Continue with agent
+                <button className="builder-link" disabled={locked} onClick={() => void review(draft)}>
+                  {pending ? 'Preparing the brief…' : 'Continue with agent'}
                 </button>
               </div>
               <Button variant="primary" onClick={() => handOver(path)}>

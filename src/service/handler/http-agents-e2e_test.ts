@@ -91,6 +91,18 @@ test('the agent API accepts only local briefs, without host configuration or com
     headers: { origin: 'http://localhost', 'content-type': 'application/json' },
     body: JSON.stringify({ description: 'Research', exchanges: [], finish: false, attachments: ['unexpected'] }),
   })
+  const badIdentity = await app.request('http://localhost/agents/_api/identity', {
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      role: 'Writer',
+      outcome: 'Publish essays',
+      personality: 'Direct',
+      subject: 'man',
+      previous: [],
+      folders: [],
+    }),
+  })
   const ok = await post(pressRelations)
   const names = await app.request('http://localhost/agents/_api/dictation/names', {
     method: 'POST',
@@ -107,12 +119,13 @@ test('the agent API accepts only local briefs, without host configuration or com
       badSetup.status,
       longDescription.status,
       badPrompt.status,
+      badIdentity.status,
       sharing.status,
       await names.json(),
       ok.status,
       rows.length,
     ],
-    expected: [403, 400, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
+    expected: [403, 400, 400, 400, 400, 400, 400, 409, { text: 'Atlas' }, 202, 1],
   })
 })
 
@@ -413,6 +426,7 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
         await Promise.all([
           ...['profile', 'preview', 'repositories', 'restart', 'folders'].map((path) => post('/atlas/' + path)),
           post('/folders/pick'),
+          post('/identity'),
           app.request(base + '/_api/atlas/folders'),
         ])
       ).every((response) => response.status === 403),
@@ -1062,6 +1076,11 @@ test(
       await page.route('**/agents/_api/atlas/chat', (route) =>
         route.fulfill({ json: { agent: 'atlas', protocol: 1, items: [], turns: [] } }),
       )
+      let suggestion = 0
+      await page.route('**/agents/_api/identity', (route) => {
+        const name = 'Atlas' + String.fromCharCode(65 + suggestion++)
+        return route.fulfill({ json: [{ name, subject: 'woman', description: 'Editorial style ' + suggestion }] })
+      })
       await page.route('**/agents/_api/guidance', async (route) => {
         const input: InterviewRequest = route.request().postDataJSON()
         sent.push(input)
@@ -1421,9 +1440,10 @@ test(
       const photoDescription = main.locator('.builder-appearance')
       const firstLook = await photoDescription.innerText()
       await button('Regenerate').click()
+      await button('Regenerate').waitFor()
       assert({
         given: 'another identity on the review screen',
-        should: 'change the name and proposed photo locally, without another interview or creation request',
+        should: 'change the name and proposed photo without another interview or creation request',
         actual: [
           await main.getByRole('heading', { name: 'Meet Avery', exact: true }).count(),
           (await photoDescription.innerText()) !== firstLook,
@@ -1437,7 +1457,9 @@ test(
       const name = identity.getByRole('textbox', { name: 'Name', exact: true })
       for (let i = 0; i < 4; i++) {
         names.add(await name.inputValue())
-        await identity.getByRole('button', { name: 'Regenerate name and photo description' }).click()
+        const regenerate = identity.getByRole('button', { name: 'Regenerate name and photo description' })
+        await regenerate.click()
+        await regenerate.waitFor()
       }
       await name.fill('Atlas')
       const appearance = 'Man with short curls and blue glasses'

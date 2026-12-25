@@ -10,9 +10,12 @@ export const interviewRequest = z.strictObject({
 })
 export type InterviewRequest = z.infer<typeof interviewRequest>
 
-export const portraitSubject = z.enum(['man', 'woman', 'androgynous', 'unspecified'])
+export const portraitSubject = z.enum(['man', 'woman', 'unspecified'])
+// Previously generated setup revisions must remain readable, including immutable transcripts.
+export const savedSubject = portraitSubject.or(z.literal('androgynous'))
+
 export const proposal = z.strictObject({
-  // A blank name leaves the choice to the builder's local suggestions.
+  // A blank name leaves the choice to the identity prompt.
   name: z.string().trim().max(40),
   role: sentence.max(80),
   outcome: sentence.max(1000),
@@ -30,7 +33,7 @@ export const progress = z.strictObject({
 })
 export const interviewReply = z.strictObject({
   brief: proposal,
-  portraitSubject: portraitSubject.optional(),
+  portraitSubject: savedSubject.optional(),
   destination: z.enum(['agent', 'automation', 'chat']),
   reflection: sentence.max(500),
   question: z.string().trim().max(300),

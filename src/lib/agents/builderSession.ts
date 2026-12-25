@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { selections } from './folders/protocol.ts'
-import { interviewReply, maxExchanges, portraitSubject } from './interview.ts'
+import { interviewReply, maxExchanges, savedSubject } from './interview.ts'
 import { planSchema } from './resources.ts'
 import type { AgentBrief } from './types.ts'
 
@@ -52,7 +52,8 @@ const draft = z.strictObject({
       name: z.string().max(40),
       appearance: z.string().max(160),
       // Only generated descriptions have a subject. An owner's edit stands on its own.
-      subject: portraitSubject.optional(),
+      subject: savedSubject.optional(),
+      placeholder: z.boolean().optional(),
       previous: z.array(z.string().max(40)).max(64),
     })
     .optional(),

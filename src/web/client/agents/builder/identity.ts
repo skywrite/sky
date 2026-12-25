@@ -1,127 +1,97 @@
-import type { Draft } from '#lib/agents/builderSession.ts'
-import type { InterviewReply } from '#lib/agents/interview.ts'
+import type { Character, CharacterRequest } from '#lib/agents/character.ts'
 import { agentKey, agentName, type AgentsReport } from '#lib/agents/types.ts'
-
-type Identity = NonNullable<Draft['identity']>
-type Subject = Exclude<InterviewReply['portraitSubject'], undefined | 'unspecified'>
-
-// Names and features are sampled separately. Neither the role nor the owner's
-// notebook is used to choose a face.
-const names: Record<Subject, string[]> = {
-  man: [
-    'Felix',
-    'Malik',
-    'Hugo',
-    'Rafael',
-    'Ibrahim',
-    'Theo',
-    'Andres',
-    'Oscar',
-    'Kenji',
-    'Vikram',
-    'Leo',
-    'Dario',
-    'Noah',
-    'Luca',
-    'Emil',
-    'Idris',
-  ],
-  woman: [
-    'Nina',
-    'Ines',
-    'Amara',
-    'Naomi',
-    'Lucia',
-    'Zara',
-    'Fatima',
-    'Leila',
-    'Ada',
-    'Elena',
-    'Sonia',
-    'Priya',
-    'Tessa',
-    'Iris',
-    'Maya',
-    'Daphne',
-  ],
-  androgynous: ['Remy', 'River', 'Finley', 'Skyler', 'Marley', 'Ash', 'Dakota', 'Jamie'],
-}
-const subjects: Record<Subject, string> = { man: 'Man', woman: 'Woman', androgynous: 'Androgynous adult' }
-const ages = ['late 20s', 'mid 30s', 'early 40s', 'late 40s', 'mid 50s', 'early 60s']
-const hair = [
-  'short black curls',
-  'a dark wavy crop',
-  'a close buzz cut',
-  'soft brown waves',
-  'straight black hair',
-  'copper curls',
-  'a high curly bun',
-  'sandy blond hair',
-  'braids pulled back',
-  'chestnut hair',
-  'dark auburn hair',
-  'a short natural afro',
-]
-const accents = ['round glasses', 'a warm smile', 'thin metal frames', 'a relaxed smile', 'a thoughtful expression']
-
-function pick<T>(items: T[]): T {
-  return items[Math.floor(Math.random() * items.length)]!
-}
+import { request } from '../request.ts'
+import type { Draft, Plan } from './brief.ts'
 
 export function available(name: string, report: AgentsReport) {
   const key = agentKey(name)
   return key !== 'new' && !report.agents.some((a) => a.key === key || agentKey(a.name) === key)
 }
 
-function suggest(report: AgentsReport, previous: string[], preference?: InterviewReply['portraitSubject']) {
-  const candidates = (Object.keys(names) as Subject[]).flatMap((subject) =>
-    names[subject].filter((name) => available(name, report)).map((name) => ({ name, subject })),
-  )
-  const pool =
-    preference && preference !== 'unspecified'
-      ? candidates.filter((candidate) => candidate.subject === preference)
-      : candidates
-  const fresh = pool.filter(({ name }) => !previous.includes(agentKey(name)))
-  const choices = fresh.length ? fresh : pool.filter(({ name }) => agentKey(name) !== previous.at(-1))
-  if (choices.length) {
-    const last = pool.find(({ name }) => agentKey(name) === previous.at(-1))
-    const varied = choices.filter(({ subject }) => subject !== last?.subject)
-    return pick(varied.length ? varied : choices)
-  }
-  for (let i = 1; ; i++) {
-    const name = 'Assistant ' + i
-    if (available(name, report) && !previous.includes(agentKey(name))) return { name, subject: 'unspecified' as const }
+function preference(draft: Draft) {
+  const subject = draft.turns.at(-1)?.reply.portraitSubject
+  return subject === 'man' || subject === 'woman' ? subject : 'unspecified'
+}
+
+function previousNames(draft: Draft, replace?: string) {
+  const previous = draft.identity?.previous ?? []
+  return replace === undefined ? previous : [...previous, agentKey(replace)].slice(-64)
+}
+
+function reusable(draft: Draft) {
+  const saved = draft.identity
+  if (!saved) return false
+  if (!saved.subject) return true // The owner wrote their own description.
+  const preferred = preference(draft)
+  return saved.subject !== 'androgynous' && (preferred === 'unspecified' || saved.subject === preferred)
+}
+
+function placeholderName(free: (name: string) => boolean) {
+  let index = 1
+  while (!free('Assistant ' + index)) index++
+  return 'Assistant ' + index
+}
+
+// Generate text only on the way to a new review or on explicit regeneration.
+// Neither access choices nor the names of the owner's other agents leave the browser.
+export function identityInput(draft: Draft, { fields }: Plan, replace?: string): CharacterRequest {
+  const requested = draft.edits.name ?? draft.turns.at(-1)?.reply.brief.name
+  return {
+    ...(requested && replace === undefined && { name: requested }),
+    role: fields.role.trim(),
+    outcome: fields.outcome.trim(),
+    personality: fields.personality.trim(),
+    subject: preference(draft),
+    previous: previousNames(draft, replace).slice(-8),
   }
 }
 
-export function withIdentity(draft: Draft, report: AgentsReport, replace?: string): Draft {
-  const reply = draft.turns.at(-1)?.reply
-  const requested = draft.edits.name ?? reply?.brief.name
-  const preference = reply?.portraitSubject ?? 'unspecified'
+export async function suggestIdentity(
+  draft: Draft,
+  plan: Plan,
+  report: AgentsReport,
+  signal: AbortSignal,
+  replace?: string,
+) {
+  if (replace === undefined && reusable(draft)) return withIdentity(draft, report)
+  const choices = await request<Character[]>('/identity', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify(identityInput(draft, plan, replace)),
+  })
+  return withIdentity(draft, report, replace, choices)
+}
+
+export function withIdentity(draft: Draft, report: AgentsReport, replace?: string, choices?: Character[]): Draft {
+  const requested = draft.edits.name ?? draft.turns.at(-1)?.reply.brief.name
   const explicit = requested && agentName.test(requested) && available(requested, report) ? requested : undefined
   const saved = draft.identity
-  // Navigating back to review reuses the saved pair. The owner can still name
-  // the agent in a later answer or override that choice in the review editor.
-  if (saved && replace === undefined) {
+  const preferred = preference(draft)
+  // Preserve manual descriptions, photos and previous suggestions on Back and reload.
+  if (saved && replace === undefined && reusable(draft)) {
     const name = explicit ?? saved.name
-    const newSubject = saved.subject && preference !== 'unspecified' && preference !== saved.subject
-    if (!newSubject && (name === saved.name || draft.edits.name !== undefined)) return draft
-    if (!saved.subject) return { ...draft, identity: { ...saved, name } }
+    return name === saved.name ? draft : { ...draft, identity: { ...saved, name } }
   }
-  const previous = replace === undefined ? [] : [...(draft.identity?.previous ?? []), agentKey(replace)].slice(-64)
-  const choice =
-    replace === undefined && explicit ? { name: explicit, subject: preference } : suggest(report, previous, preference)
-  const subject = preference !== 'unspecified' ? preference : choice.subject
-  const look = subject !== 'unspecified' ? subjects[subject] : 'Adult'
-  const identity: Identity =
-    draft.photoRevision && saved && replace !== undefined
-      ? { ...saved, name: choice.name, previous }
-      : {
-          name: choice.name,
-          subject,
-          appearance: [look, pick(ages), pick(hair), pick(accents)].join(', '),
-          previous,
-        }
+
+  const previous = previousNames(draft, replace)
+  const free = (name: string) => available(name, report) && !previous.includes(agentKey(name))
+  const choice = choices?.find((c) => free(c.name) && (preferred === 'unspecified' || c.subject === preferred))
+  if (choices && !choice) throw new Error('Sky couldn’t suggest an available name. Edit it or try Regenerate again.')
+
+  // Keep the setup editable if the model is offline, with a clearly marked placeholder.
+  const name =
+    (replace === undefined && explicit) ||
+    choice?.name ||
+    (replace === undefined && saved?.name) ||
+    placeholderName(free)
+  const subject = preferred === 'unspecified' ? (choice?.subject ?? 'man') : preferred
+  const appearance =
+    (subject === 'man' ? 'Man, ' : 'Woman, ') + (choice?.description ?? 'natural expression, professional headshot')
+  const identity: NonNullable<Draft['identity']> =
+    draft.photoRevision && saved && saved.subject !== 'androgynous'
+      ? { ...saved, name, previous }
+      : { name, subject, appearance, previous, ...(!choice && { placeholder: true }) }
   if (replace === undefined) return { ...draft, identity }
-  return { ...draft, identity, edits: { ...draft.edits, name: identity.name } }
+  return { ...draft, identity, edits: { ...draft.edits, name } }
 }

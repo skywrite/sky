@@ -50,7 +50,7 @@ The link requires access to the owner’s Sky.
 For diagnosis, read `GET /agents/_api/builder/sessions/<id>?revision=<n>` on that Sky.
 Omit the revision for the latest state.
 Each successful turn includes the model, effort, prompt fingerprint, time and attempt count.
-Only the submitted conversation and finish flag go to inference.
+Only the submitted conversation and finish flag go to the interview model.
 Keep access choices, diagnostics and session history out of the agent’s notebook.
 
 ## Review and creation
@@ -91,7 +91,9 @@ Replace or remove a photo in **Settings → Identity & Brief**. Generating each 
 Agent mode uses these responsibilities to decide when to take initiative.
 Model sharing and collection access have separate controls. The brief grants no credentials or external access.
 The interview preserves an explicit name or portrait preference.
-Sky suggests a name and photo description locally during review and saves the pair with the setup.
+The **Agent identity** model suggests a matching name and portrait description when the owner reaches review.
+It gets the role, outcome, personality, requested name and portrait preference, and recent rejected names.
+Sky checks availability locally and saves the pair with the setup. Manual setup works offline with an editable placeholder.
 **Regenerate** changes that suggestion without requesting an image or repeating the interview.
 **Upload photo** saves a square PNG alongside the setup revision. Later revisions reference the same file.
 Creation copies the selected PNG into the host registration before first boot and skips image generation.

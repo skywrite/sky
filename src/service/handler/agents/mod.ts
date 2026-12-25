@@ -7,6 +7,7 @@ import { initiativeStatus } from '#lib/agents/autonomy.ts'
 import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
+import { characterRequest } from '#lib/agents/character.ts'
 import { documentBytes } from '#lib/agents/document.ts'
 import { folderCommand, selections } from '#lib/agents/folders/protocol.ts'
 import {
@@ -172,6 +173,18 @@ export function createAgentRoutes(
     return c.json({ ok: true }, 202)
   })
   app.get('/ideas', ownerOnly, (c) => c.json(ideas(), 200, { 'Cache-Control': 'private, no-store' }))
+  app.post('/identity', ownerOnly, async (c) => {
+    const input = characterRequest.safeParse(await c.req.json().catch(() => null))
+    if (!input.success) return c.json({ message: 'Check the role, responsibility and personality in the brief.' }, 400)
+    const { suggestCharacters } = await import('./character.ts')
+    try {
+      return c.json(await suggestCharacters(input.data, c.req.raw.signal), 200, {
+        'Cache-Control': 'private, no-store',
+      })
+    } catch {
+      return c.json({ message: 'Sky couldn’t suggest a name and photo. Edit them or retry with Regenerate.' }, 503)
+    }
+  })
   app.post('/guidance', ownerOnly, async (c) => {
     const input = interviewRequest.safeParse(await c.req.json().catch(() => null))
     if (!input.success)
