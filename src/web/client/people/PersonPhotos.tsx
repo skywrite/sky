@@ -1,0 +1,220 @@
+import './PersonPhotos.css'
+import { Button } from '@mantine/core'
+import { type MouseEvent, useEffect, useMemo, useState } from 'react'
+import type { ProfilePhoto } from '../../../service/handler/people/types.ts'
+import { placeHref } from '../../../service/handler/places/types.ts'
+import { attachmentThumbHref } from '../attachments/mediaTypes.ts'
+import { MediaViewer, type MediaRenameResult, type MediaViewerItem } from '../attachments/MediaViewer.tsx'
+import { chatHref } from '../chat/routes.ts'
+import { fileHref } from '../explorer/explorer.tsx'
+import { type Resolved, resolveNames } from '../frontmatter/complete.ts'
+import { updateAttachmentMetadata } from '../frontmatter/model.ts'
+import { saveFrontmatter } from '../frontmatter/save.ts'
+import { inPlace } from '../shell/inPlace.ts'
+import { formatPhotoShortDate, groupProfilePhotos } from './photoGroups.ts'
+
+const INITIAL_VISIBLE_COUNT = 9
+
+function photoDocHref(docPath: string): string {
+  return chatHref(docPath) ?? fileHref(docPath)
+}
+
+/**
+ * Sectioned Recent Photos timeline on a Person profile page (`/people/:id`).
+ * Renders nothing when the person has no linked photos, groups photos by `Month Year · City`
+ * hairline dividers, and opens Sky's full in-page `MediaViewer` with a `From` link back to the source entry.
+ */
+export function PersonPhotos({
+  personId,
+  personName,
+  photos,
+  navigate,
+  refresh,
+}: {
+  personId: string
+  personName: string
+  photos: readonly ProfilePhoto[]
+  navigate: (path: string) => void
+  refresh: () => Promise<void>
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({})
+  const [resolved, setResolved] = useState<Record<string, Resolved | null>>({})
+
+  useEffect(() => {
+    setExpanded(false)
+    setActiveId(null)
+    setFailedThumbs({})
+    setResolved({})
+  }, [personId])
+
+  const visiblePhotos = useMemo(
+    () => (expanded || photos.length <= INITIAL_VISIBLE_COUNT ? photos : photos.slice(0, INITIAL_VISIBLE_COUNT)),
+    [expanded, photos],
+  )
+  const groups = useMemo(() => groupProfilePhotos(visiblePhotos), [visiblePhotos])
+  const hiddenCount = photos.length - visiblePhotos.length
+
+  const viewerItems = useMemo<MediaViewerItem[]>(
+    () =>
+      photos.map((photo) => ({
+        id: photo.id,
+        file: photo.file,
+        caption: photo.caption,
+        rel: photo.rel,
+        docPath: photo.docPath,
+        docTitle: photo.docTitle,
+        docHref: photoDocHref(photo.docPath),
+        ...(photo.docDate ? { docDate: photo.docDate } : {}),
+      })),
+    [photos],
+  )
+
+  const activePhoto = useMemo(
+    () => (activeId ? (photos.find((photo) => photo.id === activeId) ?? null) : null),
+    [activeId, photos],
+  )
+  const activeRelKey = activePhoto ? `${activePhoto.docPath}\n${activePhoto.rel.join('\n')}` : ''
+
+  useEffect(() => {
+    if (!activePhoto || activePhoto.rel.length === 0) return
+    let alive = true
+    void resolveNames(activePhoto.rel, activePhoto.docPath).then((found) => {
+      if (alive) setResolved((prev) => ({ ...prev, ...found }))
+    })
+    return () => {
+      alive = false
+    }
+  }, [activeRelKey]) // eslint-disable-line react-hooks/exhaustive-deps -- activeRelKey captures docPath + rel
+
+  if (photos.length === 0) return null
+
+  const updateMetadata = async (file: string, patch: { rel?: string[]; caption?: string }) => {
+    const targetDocPath = activePhoto?.docPath
+    if (!targetDocPath) return
+    await saveFrontmatter(targetDocPath, (body) => updateAttachmentMetadata(body, file, patch))
+    await refresh()
+  }
+
+  const handleRenamed = (result: MediaRenameResult) => {
+    if (result.docPath) setActiveId(`${result.docPath}::${result.newFile}`)
+    void refresh()
+  }
+
+  return (
+    <section className="sky-people-photos" aria-labelledby="sky-people-photos-heading">
+      <div className="sky-people-photos-head">
+        <h2 id="sky-people-photos-heading">
+          Recent Photos <span className="sky-people-count">{photos.length}</span>
+        </h2>
+        {photos.length > INITIAL_VISIBLE_COUNT ? (
+          <Button size="compact-sm" variant="primary-quiet" onClick={() => setExpanded((v) => !v)}>
+            {expanded ? 'Show fewer' : `Show all ${photos.length}`}
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="sky-people-photos-groups">
+        {groups.map((group) => (
+          <div key={group.key} className="sky-people-photo-group">
+            <div className="sky-people-photo-divider">
+              <span className="sky-people-photo-divider-label">
+                {group.monthLabel ? <span className="sky-people-photo-divider-month">{group.monthLabel}</span> : null}
+                {group.monthLabel && group.placeLabel ? (
+                  <span className="sky-people-photo-divider-dot" aria-hidden="true">
+                    ·
+                  </span>
+                ) : null}
+                {group.placeLabel ? (
+                  group.placeRef ? (
+                    <a
+                      href={placeHref(group.placeRef)}
+                      className="sky-people-photo-divider-place"
+                      onClick={(event: MouseEvent<HTMLAnchorElement>) =>
+                        inPlace(event, () => navigate(placeHref(group.placeRef!)))
+                      }
+                    >
+                      {group.placeLabel}
+                    </a>
+                  ) : (
+                    <span className="sky-people-photo-divider-place">{group.placeLabel}</span>
+                  )
+                ) : null}
+              </span>
+              <span className="sky-people-photo-divider-rule" aria-hidden="true" />
+            </div>
+
+            <div className="sky-people-photos-grid">
+              {group.items.map((photo) => {
+                const failed = failedThumbs[photo.id]
+                const shortDate = formatPhotoShortDate(photo.date)
+                return (
+                  <figure key={photo.id} className="sky-people-photo-card">
+                    <button
+                      type="button"
+                      className="sky-people-photo-btn"
+                      aria-label={`Open ${photo.file}`}
+                      onClick={() => setActiveId(photo.id)}
+                    >
+                      {!failed ? (
+                        <img
+                          src={attachmentThumbHref(photo.docPath, photo.file, 480)}
+                          alt={photo.caption || photo.docTitle}
+                          loading="lazy"
+                          onError={() => setFailedThumbs((prev) => ({ ...prev, [photo.id]: true }))}
+                        />
+                      ) : (
+                        <span className="sky-people-photo-fallback">
+                          <span>{photo.kind === 'video' ? 'Video' : 'Photo'}</span>
+                          <span>{photo.file}</span>
+                        </span>
+                      )}
+
+                      {photo.kind === 'video' ? (
+                        <>
+                          <span className="sky-people-photo-play" aria-hidden="true">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11.12-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z" />
+                            </svg>
+                          </span>
+                          <span className="sky-people-photo-badge">Video</span>
+                        </>
+                      ) : null}
+
+                      <span className="sky-people-photo-scrim">
+                        <span className="sky-people-photo-scrim-title">{photo.docTitle}</span>
+                        {shortDate ? <span className="sky-people-photo-scrim-sub">{shortDate}</span> : null}
+                      </span>
+                    </button>
+                  </figure>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {hiddenCount > 0 ? (
+        <div className="sky-people-photos-more">
+          <Button size="sm" variant="secondary" onClick={() => setExpanded(true)}>
+            Show {hiddenCount} more {hiddenCount === 1 ? 'photo' : 'photos'}
+          </Button>
+        </div>
+      ) : null}
+
+      <MediaViewer
+        docPath={activePhoto?.docPath ?? ''}
+        documentTitle={personName || 'Person'}
+        items={viewerItems}
+        activeFile={activeId}
+        resolved={resolved}
+        onSelectFile={setActiveId}
+        onClose={() => setActiveId(null)}
+        onNavigate={navigate}
+        onUpdateMetadata={updateMetadata}
+        onRenamed={handleRenamed}
+      />
+    </section>
+  )
+}

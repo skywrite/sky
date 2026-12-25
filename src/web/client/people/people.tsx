@@ -24,6 +24,7 @@ import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
 import { PersonFaceRecognition } from './PersonFaceRecognition.tsx'
+import { PersonPhotos } from './PersonPhotos.tsx'
 
 interface PeopleRoute {
   type: ProfileType | 'group'
@@ -248,6 +249,15 @@ function ProfilePage({
               {!/^<h[1-6]\b/.test(profile.html) && <h2>{profile.type === 'person' ? 'About' : 'Overview'}</h2>}
               <RenderedHtml html={profile.html} className="sky-people-prose" />
             </section>
+          )}
+          {profile.type === 'person' && profile.photos.length > 0 && (
+            <PersonPhotos
+              personId={profile.id}
+              personName={profile.name}
+              photos={profile.photos}
+              navigate={navigate}
+              refresh={refresh}
+            />
           )}
           {profile.type === 'person' && profile.cards.length > 0 && (
             <section className="sky-people-cards-section">

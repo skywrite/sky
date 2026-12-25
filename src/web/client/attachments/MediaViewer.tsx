@@ -1,6 +1,6 @@
 import './MediaViewer.css'
 import { ActionIcon, Button, Modal, Textarea, TextInput } from '@mantine/core'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   blankPlace,
   type Coordinates,
@@ -13,6 +13,7 @@ import { type Completion, fetchCompletions, type Resolved } from '../frontmatter
 import type { AttachmentEntry } from '../frontmatter/model.ts'
 import { hrefOf } from '../frontmatter/rows.tsx'
 import { PlacesMap } from '../places/placesMap.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 import {
   attachmentDescribeHref,
   attachmentDisplayHref,
@@ -66,6 +67,20 @@ export interface MediaRenameResult {
   oldFile: string
   newFile: string
   frontmatter?: string | null
+  docPath?: string
+}
+
+export interface MediaViewerItem extends AttachmentEntry {
+  /** Optional unique key (defaults to `file`) when items span multiple documents. */
+  id?: string
+  /** Owning document notebook-relative path when items span multiple documents. */
+  docPath?: string
+  /** Owning document title shown in the `From` card in Details. */
+  docTitle?: string
+  /** Owning document link href for jumping straight to the entry. */
+  docHref?: string
+  /** Owning document date (`YYYY-MM-DD`). */
+  docDate?: string
 }
 
 interface FaceRegion {
@@ -101,27 +116,33 @@ export function MediaViewer({
   resolved,
   onSelectFile,
   onClose,
+  onNavigate,
   onUpdateMetadata,
   beforeRename,
   onRenamed,
 }: {
   docPath: string
   documentTitle: string
-  items: readonly AttachmentEntry[]
+  items: readonly MediaViewerItem[]
   activeFile: string | null
   /** Distinguishes dragged document attachments from inline-only images and pulled-in message media. */
   origin?: AttachmentOrigin
   resolved: Record<string, Resolved | null>
-  onSelectFile: (file: string) => void
+  onSelectFile: (fileOrId: string) => void
   onClose: () => void
+  /** Optional SPA navigator for links such as the cross-document `From` entry card. */
+  onNavigate?: (href: string) => void
   onUpdateMetadata: (file: string, patch: { rel?: string[]; caption?: string }) => Promise<void>
   /** Flush any pending editor saves before the server rewrites the document on disk. */
   beforeRename?: () => Promise<void>
   /** Sync frontmatter, editor/doc view, and active viewer selection after a rename succeeds. */
   onRenamed?: (result: MediaRenameResult) => void
 }) {
-  const index = activeFile ? items.findIndex((item) => item.file === activeFile) : -1
+  const keyOf = (entry: MediaViewerItem) => entry.id ?? entry.file
+  const index = activeFile ? items.findIndex((entry) => keyOf(entry) === activeFile) : -1
   const item = index >= 0 ? items[index]! : null
+  const activeKey = item ? keyOf(item) : null
+  const activeDocPath = item?.docPath ?? docPath
   const isPhoto = item ? isPhotoName(item.file) : false
   const isVideo = item ? isVideoName(item.file) : false
   const multiple = items.length > 1
@@ -131,7 +152,7 @@ export function MediaViewer({
   const [mediaFailed, setMediaFailed] = useState(false)
   const [meta, setMeta] = useState<MediaMetaPayload | null>(null)
   const effectiveOrigin: AttachmentOrigin =
-    meta?.origin ?? originProp ?? (isMessageDocumentPath(docPath) ? 'message' : 'attached')
+    meta?.origin ?? originProp ?? (isMessageDocumentPath(activeDocPath) ? 'message' : 'attached')
   const isMessageMedia = effectiveOrigin === 'message'
   const isInlineOnly = effectiveOrigin === 'inline'
   const canRename = !isMessageMedia && meta?.canRename !== false
@@ -204,7 +225,7 @@ export function MediaViewer({
 
   // Reset per-item UI state when switching files; stop any video playback.
   useEffect(() => {
-    if (item?.file && justRenamedToRef.current === item.file) {
+    if (activeKey && justRenamedToRef.current === activeKey) {
       justRenamedToRef.current = null
       return
     }
@@ -230,7 +251,7 @@ export function MediaViewer({
     setHoveredPersonName(null)
     setPickerRegionId(null)
     setFacePickerQuery('')
-  }, [item?.file]) // eslint-disable-line react-hooks/exhaustive-deps -- reset on file switch only
+  }, [activeKey]) // eslint-disable-line react-hooks/exhaustive-deps -- reset on file switch only
 
   // Keep caption draft synced if saved caption updates externally and user hasn't diverged.
   useEffect(() => {
@@ -245,10 +266,10 @@ export function MediaViewer({
       if (target?.closest('input, textarea, [contenteditable="true"]')) return
       if (event.key === 'ArrowLeft' && index > 0) {
         event.preventDefault()
-        onSelectFile(items[index - 1]!.file)
+        onSelectFile(keyOf(items[index - 1]!))
       } else if (event.key === 'ArrowRight' && index < items.length - 1) {
         event.preventDefault()
-        onSelectFile(items[index + 1]!.file)
+        onSelectFile(keyOf(items[index + 1]!))
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -258,10 +279,10 @@ export function MediaViewer({
   // Fetch file metadata (dimensions/duration + OS-specific Show in Finder/Explorer/Files + EXIF GPS).
   useEffect(() => {
     const fileName = item?.file
-    if (!fileName) return
+    if (!fileName || !activeDocPath) return
     let alive = true
     setMeta(null)
-    void fetch(attachmentMetaHref(docPath, fileName))
+    void fetch(attachmentMetaHref(activeDocPath, fileName))
       .then((r) => (r.ok ? (r.json() as Promise<MediaMetaPayload>) : null))
       .then((data) => {
         if (alive && data) setMeta(data)
@@ -270,19 +291,19 @@ export function MediaViewer({
     return () => {
       alive = false
     }
-  }, [docPath, item?.file])
+  }, [activeDocPath, item?.file])
 
   // When a photo carries EXIF GPS coordinates, translate lat/long into a city-level Sky Place suggestion.
   useEffect(() => {
     const fileName = item?.file
-    if (!fileName || !isPhoto || !meta?.exifLocation) {
+    if (!fileName || !activeDocPath || !isPhoto || !meta?.exifLocation) {
       setLocationData(null)
       setLocationLoading(false)
       return
     }
     let alive = true
     setLocationLoading(true)
-    void fetch(attachmentLocationHref(docPath, fileName), {
+    void fetch(attachmentLocationHref(activeDocPath, fileName), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ savePlace: false }),
@@ -298,7 +319,7 @@ export function MediaViewer({
     return () => {
       alive = false
     }
-  }, [docPath, item?.file, isPhoto, meta?.exifLocation?.latitude, meta?.exifLocation?.longitude])
+  }, [activeDocPath, item?.file, isPhoto, meta?.exifLocation?.latitude, meta?.exifLocation?.longitude])
 
   const performRename = useCallback(
     async (
@@ -315,7 +336,7 @@ export function MediaViewer({
       setProblem('')
       try {
         await beforeRename?.()
-        const res = await fetch(attachmentRenameHref(docPath, targetFile), {
+        const res = await fetch(attachmentRenameHref(activeDocPath, targetFile), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
@@ -344,9 +365,14 @@ export function MediaViewer({
           oldFile: data.oldFile ?? targetFile,
           newFile: data.newFile,
           frontmatter: data.frontmatter,
+          docPath: activeDocPath,
         }
-        justRenamedToRef.current = renamed.newFile
-        skipNextAnalyzeRef.current = renamed.newFile
+        const nextSelectionKey =
+          itemRef.current?.id && itemRef.current?.docPath
+            ? `${itemRef.current.docPath}::${renamed.newFile}`
+            : renamed.newFile
+        justRenamedToRef.current = nextSelectionKey
+        skipNextAnalyzeRef.current = nextSelectionKey
         setRenaming(false)
         setRenameDraft(renamed.newFile)
         setUndoRename(options.allowUndo === false ? null : { from: renamed.newFile, to: renamed.oldFile })
@@ -356,7 +382,7 @@ export function MediaViewer({
             : `Renamed to ${renamed.newFile}`,
         )
         onRenamed?.(renamed)
-        onSelectFile(renamed.newFile)
+        onSelectFile(nextSelectionKey)
         return renamed
       } catch {
         setProblem('Could not reach Sky to rename this file.')
@@ -365,7 +391,7 @@ export function MediaViewer({
         setRenameBusy(false)
       }
     },
-    [beforeRename, docPath, onRenamed, onSelectFile],
+    [activeDocPath, beforeRename, onRenamed, onSelectFile],
   )
 
   const analyzeFaces = useCallback(
@@ -373,7 +399,7 @@ export function MediaViewer({
       setFacesLoading(true)
       setFacesError('')
       try {
-        const res = await fetch(attachmentFaceAnalyzeHref(docPath, file), {
+        const res = await fetch(attachmentFaceAnalyzeHref(activeDocPath, file), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ recordAutoTags }),
@@ -419,13 +445,13 @@ export function MediaViewer({
         setFacesLoading(false)
       }
     },
-    [docPath, onUpdateMetadata, performRename],
+    [activeDocPath, onUpdateMetadata, performRename],
   )
 
   // Load local face recognition status when viewing a document-attached photo (never auto-runs on pulled-in message or inline-only images).
   useEffect(() => {
     if (!item || !isPhoto || isMessageMedia) return
-    if (skipNextAnalyzeRef.current === item.file) {
+    if (activeKey && skipNextAnalyzeRef.current === activeKey) {
       skipNextAnalyzeRef.current = null
       return
     }
@@ -443,7 +469,7 @@ export function MediaViewer({
     return () => {
       alive = false
     }
-  }, [item?.file, isPhoto, isMessageMedia, allowAutoFace]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeKey, isPhoto, isMessageMedia, allowAutoFace]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounced People completions for manual `rel` picker.
   useEffect(() => {
@@ -486,7 +512,7 @@ export function MediaViewer({
     setNotice('')
     setProblem('')
     try {
-      const res = await fetch(attachmentRevealHref(docPath, item.file), { method: 'POST' })
+      const res = await fetch(attachmentRevealHref(activeDocPath, item.file), { method: 'POST' })
       const data = (await res.json().catch(() => ({}))) as { label?: string; message?: string }
       if (!res.ok) setProblem(data.message ?? 'Could not reveal file.')
       else setNotice(`Revealed ${item.file} (${data.label ?? meta?.revealLabel ?? 'Show in Finder'})`)
@@ -514,7 +540,7 @@ export function MediaViewer({
     setSuggestingCaption(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentDescribeHref(docPath, item.file), {
+      const res = await fetch(attachmentDescribeHref(activeDocPath, item.file), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ people: item.rel, datePrefix: metaRef.current?.datePrefix }),
@@ -534,7 +560,7 @@ export function MediaViewer({
     setSuggestingName(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentDescribeHref(docPath, item.file), {
+      const res = await fetch(attachmentDescribeHref(activeDocPath, item.file), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ people: item.rel, datePrefix: metaRef.current?.datePrefix }),
@@ -595,7 +621,7 @@ export function MediaViewer({
     setTaggingLocation(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentLocationHref(docPath, item.file), {
+      const res = await fetch(attachmentLocationHref(activeDocPath, item.file), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ savePlace: true }),
@@ -797,9 +823,9 @@ export function MediaViewer({
   }
 
   const revealLabel = meta?.revealLabel ?? 'Show in Finder'
-  const fileHref = item ? attachmentFileHref(docPath, item.file) : ''
-  const displaySrc = item ? attachmentDisplayHref(docPath, item.file) : ''
-  const posterSrc = item && isVideo ? attachmentThumbHref(docPath, item.file, 960) : undefined
+  const fileHref = item ? attachmentFileHref(activeDocPath, item.file) : ''
+  const displaySrc = item ? attachmentDisplayHref(activeDocPath, item.file) : ''
+  const posterSrc = item && isVideo ? attachmentThumbHref(activeDocPath, item.file, 960) : undefined
   const visibleRegions = regions.filter((r) => !r.ignored)
   const ignoredRegions = regions.filter((r) => r.ignored)
   const overlayRegions = showIgnoredFaces ? [...visibleRegions, ...ignoredRegions] : visibleRegions
@@ -983,13 +1009,13 @@ export function MediaViewer({
                 <div className="sky-mv-foot-caption">{item.caption || ''}</div>
                 {multiple ? (
                   <div className="sky-mv-nav">
-                    <Button size="sm" disabled={index <= 0} onClick={() => onSelectFile(items[index - 1]!.file)}>
+                    <Button size="sm" disabled={index <= 0} onClick={() => onSelectFile(keyOf(items[index - 1]!))}>
                       Previous
                     </Button>
                     <Button
                       size="sm"
                       disabled={index >= items.length - 1}
-                      onClick={() => onSelectFile(items[index + 1]!.file)}
+                      onClick={() => onSelectFile(keyOf(items[index + 1]!))}
                     >
                       Next
                     </Button>
@@ -1025,6 +1051,44 @@ export function MediaViewer({
                   <p className="sky-mv-problem" role="alert">
                     {problem}
                   </p>
+                ) : null}
+
+                {item.docTitle && item.docHref ? (
+                  <section className="sky-mv-sec">
+                    <div className="sky-mv-sec-h">
+                      <span>From</span>
+                      <a
+                        className="sky-mv-sec-link"
+                        href={item.docHref}
+                        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                          if (!onNavigate) return
+                          inPlace(event, () => {
+                            onClose()
+                            onNavigate(item.docHref!)
+                          })
+                        }}
+                      >
+                        Open entry ↗
+                      </a>
+                    </div>
+                    <a
+                      className="sky-mv-source-card"
+                      href={item.docHref}
+                      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                        if (!onNavigate) return
+                        inPlace(event, () => {
+                          onClose()
+                          onNavigate(item.docHref!)
+                        })
+                      }}
+                    >
+                      <span className="sky-mv-source-title">
+                        <span>{item.docTitle}</span>
+                        <span aria-hidden="true">↗</span>
+                      </span>
+                      {item.docDate ? <span className="sky-mv-source-meta">{item.docDate}</span> : null}
+                    </a>
+                  </section>
                 ) : null}
 
                 <section className="sky-mv-sec">
@@ -1232,7 +1296,22 @@ export function MediaViewer({
                                 onMouseEnter={() => setHoveredPersonName(name)}
                                 onMouseLeave={() => setHoveredPersonName((cur) => (cur === name ? null : cur))}
                               >
-                                {chipHref ? <a href={chipHref}>{chipLabel}</a> : <span>{chipLabel}</span>}
+                                {chipHref ? (
+                                  <a
+                                    href={chipHref}
+                                    onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                                      if (!onNavigate) return
+                                      inPlace(event, () => {
+                                        onClose()
+                                        onNavigate(chipHref)
+                                      })
+                                    }}
+                                  >
+                                    {chipLabel}
+                                  </a>
+                                ) : (
+                                  <span>{chipLabel}</span>
+                                )}
                                 <button
                                   type="button"
                                   className="sky-mv-rel-remove"
@@ -1284,7 +1363,17 @@ export function MediaViewer({
                         <div className="sky-mv-sec-h">
                           <span>Location</span>
                           {locationData?.city?.placeHref ? (
-                            <a className="sky-mv-sec-link" href={locationData.city.placeHref}>
+                            <a
+                              className="sky-mv-sec-link"
+                              href={locationData.city.placeHref}
+                              onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                                if (!onNavigate || !locationData.city?.placeHref) return
+                                inPlace(event, () => {
+                                  onClose()
+                                  onNavigate(locationData.city!.placeHref!)
+                                })
+                              }}
+                            >
                               Open in Places
                             </a>
                           ) : null}

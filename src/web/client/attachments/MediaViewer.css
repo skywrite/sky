@@ -517,6 +517,42 @@
   text-decoration: underline;
 }
 
+.sky-mv-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  text-decoration: none;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.sky-mv-source-card:hover {
+  border-color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+  text-decoration: none;
+}
+
+.sky-mv-source-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sky-accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sky-mv-source-meta {
+  font-size: 12px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .sky-mv-map {
   position: relative;
   height: 164px;
