@@ -1,4 +1,5 @@
 import type { AgentIdentity } from '#shared/config/types.ts'
+import type { Selection as FolderSelection } from './folders/protocol.ts'
 import type { AgentPlan, Resources } from './resources.ts'
 
 /** Both the creation form and the guest's initial profile use this brief. */
@@ -11,6 +12,7 @@ export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
 
 /** Explicit host actions. Never infer a grant from a written answer. */
 export interface AgentSetup {
+  folders?: FolderSelection[]
   plan?: AgentPlan
   codingModel?: string
   useForReasoning?: boolean

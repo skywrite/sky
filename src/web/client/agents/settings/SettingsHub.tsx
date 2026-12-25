@@ -38,10 +38,10 @@ const ROWS: readonly HubRow[] = [
     tone: 'violet',
   },
   {
-    id: 'knowledge',
+    id: 'resources',
     group: 'Access & Data',
-    title: 'Knowledge & Code',
-    description: 'Shared notebook collections and GitHub repository copies',
+    title: 'Resources',
+    description: 'Linked folders, shared collections and GitHub repositories',
     icon: 'folder',
     tone: 'mint',
   },
@@ -175,16 +175,21 @@ export function SettingsHub({
                 : 'Broker offline',
         }
       }
-      case 'knowledge': {
+      case 'resources': {
         const colCount = collections?.length
         const repoCount = repositories?.entries.length
         if (colCount === undefined && repoCount === undefined) return { primary: 'Loading…' }
         const parts: string[] = []
+        if (broker?.folderCount) parts.push(broker.folderCount + (broker.folderCount === 1 ? ' folder' : ' folders'))
         if (colCount !== undefined) parts.push(colCount + (colCount === 1 ? ' collection' : ' collections'))
         if (repoCount !== undefined) parts.push(repoCount + (repoCount === 1 ? ' repo' : ' repos'))
         return {
           primary: parts.join(' · ') || 'None shared',
-          secondary: repoCount ? 'Copies in VM ~/code' : 'Read-only excerpts',
+          secondary: broker?.folderCount
+            ? 'Folder access on your Mac'
+            : repoCount
+              ? 'Copies in VM ~/code'
+              : 'Read-only excerpts',
         }
       }
       case 'models': {

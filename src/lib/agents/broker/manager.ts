@@ -281,11 +281,12 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
     const activity = await recent(local, 81, before)
     return host.withAgent(key, async (record) => {
       if (record.registration !== b.registration) throw new AgentError(changed)
-      const { version, settings, grants, pending } = await policy(local, b.registration)
+      const { version, settings, grants, pending, folders } = await policy(local, b.registration)
       const accounts = visible(await registry(owner), b)
       return {
         version,
         settings,
+        folderCount: folders?.length ?? 0,
         grants: grants.filter((g) => accounts.some((a) => a.id === g.account)),
         pending: pending.filter(
           ({ request }) => request.op !== 'send' || accounts.some((a) => a.id === request.account),

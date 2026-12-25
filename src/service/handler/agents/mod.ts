@@ -8,6 +8,7 @@ import { activityQuery } from '#lib/agents/broker/activity.ts'
 import { ownerCommand } from '#lib/agents/broker/protocol.ts'
 import { sessionRef } from '#lib/agents/builderSession.ts'
 import { documentBytes } from '#lib/agents/document.ts'
+import { folderCommand, selections } from '#lib/agents/folders/protocol.ts'
 import {
   AgentError,
   agentBrief,
@@ -43,6 +44,7 @@ const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
     .strictObject({
+      folders: selections.optional(),
       plan: planSchema.optional(),
       codingModel: z.string().min(1).max(160).optional(),
       useForReasoning: z.boolean().optional(),
@@ -105,6 +107,22 @@ export function createAgentRoutes(
   const standardLimit = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ message: 'This request exceeds 64 KB. Shorten the text and retry.' }, 413),
+  })
+  app.post('/folders/pick', ownerOnly, standardLimit, async (c) => {
+    if (!host.workspace) return c.notFound()
+    if (!c.req.header('content-type')?.startsWith('application/json'))
+      return c.json({ message: 'Choose a folder in Resources.' }, 400)
+    return c.json({ selection: await host.workspace.pickFolder() }, 200, { 'Cache-Control': 'private, no-store' })
+  })
+  app.on(['GET', 'POST'], '/:key/folders', ownerOnly, standardLimit, async (c) => {
+    if (!host.workspace) return c.notFound()
+    const key = c.req.param('key')
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.method === 'GET') return c.json(await host.workspace.folders(key))
+    const edit = folderCommand.safeParse(await c.req.json().catch(() => null))
+    if (!c.req.header('content-type')?.startsWith('application/json') || !edit.success)
+      return c.json({ message: 'Check the folder name and permissions. No access changed.' }, 400)
+    return c.json(await host.workspace.folders(key, edit.data))
   })
   const sessions = builderSessions(sessionDir)
   app.use('/builder/*', ownerOnly, async (c, next) => {
@@ -373,13 +391,15 @@ export function createAgentRoutes(
       const setupError = parsed.error.issues.some((issue) => issue.path[0] === 'setup')
       return c.json(
         {
-          message: parsed.error.issues.some((issue) => issue.path[1] === 'appearance')
-            ? 'Use up to 160 characters for the profile photo description.'
-            : parsed.error.issues.some((issue) => issue.path[1] === 'plan')
-              ? 'Check the virtual machine sizes and assignment limits in Settings & Access.'
-              : setupError
-                ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
-                : 'Check the agent name and complete the role, success criteria and personality.',
+          message: parsed.error.issues.some((issue) => issue.path[1] === 'folders')
+            ? 'Review the linked folders in Settings & Access and try again.'
+            : parsed.error.issues.some((issue) => issue.path[1] === 'appearance')
+              ? 'Use up to 160 characters for the profile photo description.'
+              : parsed.error.issues.some((issue) => issue.path[1] === 'plan')
+                ? 'Check the virtual machine sizes and assignment limits in Settings & Access.'
+                : setupError
+                  ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
+                  : 'Check the agent name and complete the role, success criteria and personality.',
         },
         400,
       )

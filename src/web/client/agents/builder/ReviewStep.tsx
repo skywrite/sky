@@ -7,6 +7,7 @@ import type { Selection } from '../../../../service/handler/collections/types.ts
 import { CollectionSelection } from '../../collections/CollectionSelection.tsx'
 import { GrantReview } from '../../collections/GrantReview.tsx'
 import { AgentPortrait } from '../AgentPortrait.tsx'
+import { LinkedFolders } from '../LinkedFolders.tsx'
 import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
 import { downloadBrief, type Draft, type Plan } from './brief.ts'
@@ -217,9 +218,9 @@ export function ReviewStep({
           Settings &amp; Access
           <span>
             {draft.shared ? 'Your AI connections' : 'Separate AI connections'} ·{' '}
-            {access
-              ? access.ids.length + (access.ids.length === 1 ? ' collection' : ' collections')
-              : 'No documents shared'}
+            {access ? access.ids.length + (access.ids.length === 1 ? ' collection' : ' collections') : 'No collections'}
+            {!!draft.folders?.length &&
+              ' · ' + draft.folders.length + (draft.folders.length === 1 ? ' folder' : ' folders')}
           </span>
         </summary>
         {settings && (
@@ -318,6 +319,12 @@ export function ReviewStep({
                 )}
               </div>
             )}
+            <LinkedFolders
+              name={name}
+              draft={draft.folders ?? []}
+              change={(folders) => update({ folders })}
+              disabled={busy}
+            />
             <CollectionSelection value={draft.selection} who={name} change={(selection) => update({ selection })} />
           </fieldset>
         )}

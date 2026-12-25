@@ -67,8 +67,8 @@ export function AgentSettings({
   const inference = useInferenceData(agent, onHub || section === 'models', showToast)
   const software = useSoftwareData(agent, onHub || section === 'software' || section === 'machine', showToast)
   const usage = useMachineUsage(agent, onHub || section === 'machine')
-  const repositories = useRepositoriesData(agent, onHub || section === 'knowledge')
-  const collections = useAgentCollectionsData(agent.key, onHub || section === 'knowledge')
+  const repositories = useRepositoriesData(agent, onHub || section === 'resources')
+  const collections = useAgentCollectionsData(agent.key, onHub || section === 'resources')
 
   const hubHref = agentSettingsHref(agent.key)
 
@@ -121,7 +121,7 @@ export function AgentSettings({
               navigate={navigate}
             />
           )}
-          {section === 'knowledge' && (
+          {section === 'resources' && (
             <KnowledgeSettings
               agent={agent}
               ready={ready}

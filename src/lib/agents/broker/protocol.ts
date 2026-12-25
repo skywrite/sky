@@ -149,6 +149,7 @@ export type Report = {
   accounts: Account[]
   grants: Grant[]
   pending: Review[]
+  folderCount?: number
   activity: Activity[]
   connected: boolean
   network: boolean

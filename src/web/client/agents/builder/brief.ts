@@ -107,6 +107,7 @@ export function build(d: Draft, report: AgentsReport) {
     personality: fields.personality.trim(),
   }
   const setup: AgentSetup = {
+    ...(d.folders?.length && { folders: d.folders }),
     ...(d.plan && { plan: d.plan }),
     ...(d.codingModel && { codingModel: d.codingModel }),
     ...(d.codingModel && d.useForReasoning && { useForReasoning: true }),

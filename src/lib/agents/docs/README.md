@@ -56,7 +56,7 @@ Keep access choices, diagnostics and session history out of the agent’s notebo
 ## Review and creation
 
 Review shows the outcome and approval rule. **Full Brief** opens the editable Markdown.
-**Settings & Access** controls initiative, approvals, shared models and collections.
+**Settings & Access** controls initiative, approvals, shared models, linked folders and collections.
 Keep this authority separate from the model output. A description of a duty grants no access.
 Collection sharing requires a review of the selected documents.
 

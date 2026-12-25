@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
+import { readOnly, type LinkedFolder } from '#lib/agents/folders/protocol.ts'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
 import { plans } from '#lib/agents/resources.ts'
@@ -408,7 +409,11 @@ test('agent mode blocks the management API and redirects bookmarked agent pages 
       (await post('/dictation')).status,
       (await post('/dictation/names')).status,
       (
-        await Promise.all(['profile', 'preview', 'repositories', 'restart'].map((path) => post('/atlas/' + path)))
+        await Promise.all([
+          ...['profile', 'preview', 'repositories', 'restart', 'folders'].map((path) => post('/atlas/' + path)),
+          post('/folders/pick'),
+          app.request(base + '/_api/atlas/folders'),
+        ])
       ).every((response) => response.status === 403),
       (await app.request(base + '/_api/atlas/usage')).status,
       (await post('/atlas/start')).status,
@@ -469,7 +474,33 @@ test(
     const digest = 'a'.repeat(64)
     const branch = 'sky/test'
     const actions: string[] = []
+    const example = { files: 150, bytes: 4500000, types: ['jpg'] }
+    let links: LinkedFolder[] = []
     agents.workspace = {
+      async pickFolder() {
+        return {
+          id: 'c87d2cb1-3292-42de-823c-db92920e6d7d',
+          name: 'Samples',
+          access: readOnly,
+          preview: { top: example, all: example },
+        }
+      },
+      async folders(key, input) {
+        if (input && (input.registration !== row.registration || key !== row.key))
+          throw new AgentError('Wrong registration')
+        if (input?.action === 'link')
+          links = [
+            {
+              ...input.selection,
+              version: 'f81b4e09-6ff5-43be-b25c-06dbe9a8c8d1',
+              location: '/example/Samples',
+              suspended: false,
+            },
+          ]
+        if (input?.action === 'suspend') links[0].suspended = input.suspended
+        if (input?.action === 'revoke') links = []
+        return links
+      },
       async repositories(key, input) {
         if (input && (input.registration !== row.registration || key !== row.key))
           throw new AgentError('Wrong registration')
@@ -582,7 +613,39 @@ test(
       await dialog.getByRole('button', { name: 'Cancel' }).click()
       await dialog.waitFor({ state: 'detached' })
       await maybeScreenshot(page, 'profile-phone.png')
-      await page.getByRole('link', { name: /Knowledge & Code/ }).click()
+      await page.getByRole('link', { name: /Resources/ }).click()
+      await button('Link folder').click()
+      await dialog.getByText(/150 files · JPG/).waitFor()
+      await dialog.getByLabel('Folder name').fill('Catalog')
+      await dialog.getByLabel('Include subfolders').check()
+      await maybeScreenshot(page, 'linked-folder.png')
+      await dialog.getByRole('button', { name: 'Link folder' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      const folders = page.getByRole('region', { name: 'Linked Folders' })
+      await folders.getByText('Catalog').waitFor()
+      await page.goto(new URL('/agents/atlas/settings/knowledge', url).href)
+      await page.waitForFunction(() => location.pathname === '/agents/atlas/settings/resources')
+      await page.reload()
+      await folders.getByText('Catalog').waitFor()
+      assert({
+        given: 'a bookmarked Knowledge page and a direct reload',
+        should: 'reopen Resources with the linked folder and current title',
+        actual: await page.title(),
+        expected: 'sky · Resources · Nova · Agents',
+      })
+      await folders.getByRole('button', { name: 'Manage' }).click()
+      await dialog.getByRole('button', { name: 'Suspend' }).click()
+      await folders.getByText('Suspended').waitFor()
+      assert({
+        given: 'a folder preview and a granted link',
+        should: 'save the name and scope with read-only defaults, then suspend without unlinking',
+        actual: links.map((link) => [link.name, link.access, link.suspended]),
+        expected: [['Catalog', { ...readOnly, subfolders: true }, true]],
+      })
+      await folders.getByRole('button', { name: 'Manage' }).click()
+      await dialog.getByRole('button', { name: 'Unlink' }).click()
+      await dialog.getByRole('button', { name: 'Unlink folder' }).click()
+      await dialog.waitFor({ state: 'detached' })
       await button('＋ Connect repository').click()
       await dialog.getByLabel('GitHub repository').fill('example/atlas')
       await button('Share a copy').click()
@@ -611,7 +674,7 @@ test(
         expected: [true, true, ['connect', 'review', 'review', 'publish']],
       })
       await page.goBack()
-      await page.waitForFunction(() => document.title.includes('Knowledge & Code · Nova'))
+      await page.waitForFunction(() => document.title.includes('Resources · Nova'))
       const after = await page.title()
       await page.goForward()
       await page.waitForFunction(() => document.title.includes('Work · Nova'))
@@ -630,7 +693,7 @@ test(
         ],
         expected: [
           'sky · Settings · Atlas · Agents',
-          'sky · Knowledge & Code · Nova · Agents',
+          'sky · Resources · Nova · Agents',
           'sky · Work · Nova · Agents',
           'atlas',
           true,
@@ -1414,6 +1477,32 @@ test(
         actual: [await sharing.isChecked(), await inView()],
         expected: [true, true],
       })
+      const preview = { files: 150, bytes: 900000, types: ['jpg'] }
+      const selected = {
+        id: 'b5cc5d22-54b2-49cd-a64b-8c0415aee38f',
+        name: 'Samples',
+        access: readOnly,
+        preview: { top: preview, all: preview },
+      }
+      await page.route('**/agents/_api/folders/pick', (route) => route.fulfill({ json: { selection: selected } }))
+      await button('Link folder').click()
+      const folder = page.getByRole('dialog', { name: 'Link Folder' })
+      await folder.getByLabel('Folder name').fill('Products')
+      await folder.getByLabel('Include subfolders').check()
+      await folder
+        .getByText('Create subfolders', { exact: true })
+        .locator('..')
+        .getByText('Allow', { exact: true })
+        .click()
+      await folder
+        .getByText('Move or rename', { exact: true })
+        .locator('..')
+        .getByText('Allow', { exact: true })
+        .click()
+      await folder.getByText('Move to Trash', { exact: true }).locator('..').getByText('Ask', { exact: true }).click()
+      await maybeScreenshot(page, 'folder-access.png')
+      await folder.getByRole('button', { name: 'Add folder' }).click()
+      await main.getByText('Products', { exact: true }).waitFor()
       await main.getByLabel('Machine preset').click()
       await page.getByRole('option', { name: 'Heavy Coding' }).click()
       await main.getByLabel('Coding model', { exact: true }).click()
@@ -1474,7 +1563,20 @@ test(
         given: 'confirmed creation',
         should: 'request one portrait without enabling model access',
         actual: created,
-        expected: { portrait: true, appearance, plan: plans['Heavy Coding'], codingModel, useForReasoning: true },
+        expected: {
+          portrait: true,
+          appearance,
+          plan: plans['Heavy Coding'],
+          codingModel,
+          useForReasoning: true,
+          folders: [
+            {
+              ...selected,
+              name: 'Products',
+              access: { ...readOnly, subfolders: true, mkdir: 'allow', move: 'allow', trash: 'review' },
+            },
+          ],
+        },
       })
       const notebook = main.getByRole('link', { name: /Open notebook/ })
       await notebook.waitFor()

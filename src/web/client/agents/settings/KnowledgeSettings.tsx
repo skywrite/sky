@@ -4,6 +4,7 @@ import type { RepositoryAction, RepositoryReport } from '#lib/agents/repositorie
 import type { AgentSummary } from '#lib/agents/types.ts'
 import type { Summary as CollectionSummary } from '../../../../service/handler/collections/types.ts'
 import { sharing, view as collectionHref } from '../../collections/api.ts'
+import { LinkedFolders } from '../LinkedFolders.tsx'
 import { SettingsSheet } from './SettingsSheet.tsx'
 import type { WithoutRegistration } from './useAgentSettingsData.ts'
 
@@ -65,14 +66,15 @@ export function KnowledgeSettings({
   }
 
   return (
-    <section className="sky-as-pane" aria-label="Knowledge & Code">
+    <section className="sky-as-pane" aria-label="Resources">
       <div className="sky-as-pane-head">
         <div>
-          <h2>Knowledge &amp; Code</h2>
-          <p>Choose which notebook collections and GitHub repositories {agent.name} can read or work from.</p>
+          <h2>Resources</h2>
+          <p>Choose the folders, collections and repositories {agent.name} can use.</p>
         </div>
       </div>
 
+      <LinkedFolders key={agent.registration} agent={agent} />
       <div className="sky-as-block" aria-label="Collections">
         <div className="sky-as-block-head">
           <span>Shared Collections</span>

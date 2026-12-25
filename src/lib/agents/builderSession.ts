@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { selections } from './folders/protocol.ts'
 import { interviewReply, maxExchanges, portraitSubject } from './interview.ts'
 import { planSchema } from './resources.ts'
 import type { AgentBrief } from './types.ts'
@@ -55,6 +56,7 @@ const draft = z.strictObject({
       previous: z.array(z.string().max(40)).max(64),
     })
     .optional(),
+  folders: selections.optional(),
   selection: z.strictObject({
     ids: z.array(z.string().max(512)).max(512),
     mode: z.enum(['snapshot', 'review', 'live']),

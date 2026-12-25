@@ -3,6 +3,7 @@ import { mkdir, open, readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { readJson, withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
+import type { Grant as FolderGrant } from '../folders/files.ts'
 import { AgentError } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
 import {
@@ -37,6 +38,7 @@ export type Policy = {
   settings: Preferences
   version: number
   grants: Grant[]
+  folders?: FolderGrant[]
   pending: Review[]
   requests: number[]
   limitedUntil?: number

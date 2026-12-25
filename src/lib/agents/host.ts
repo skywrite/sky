@@ -13,6 +13,7 @@ import { AGENTS_FOLDER } from '#shared/config/roots.ts'
 import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { browserMode, copyPortrait, finishBackground, taskStatus } from './background.ts'
 import type { BrokerManager } from './broker/manager.ts'
+import type { FolderCommand } from './folders/protocol.ts'
 import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
@@ -485,6 +486,17 @@ export function createAgentsHost(
     return { roots, vm, current }
   }
   const workspace = {
+    async pickFolder() {
+      requireOwner()
+      const { pickFolder } = await import('./folders/owner.ts')
+      return pickFolder(config.DIR_SKY_LOCAL, config.agentRoots(selfKey))
+    },
+    async folders(key: string, command?: FolderCommand) {
+      const { manageFolders } = await import('./folders/owner.ts')
+      return withAgent(key, async (record) =>
+        manageFolders(config.DIR_SKY_LOCAL, config.agentRoots(key), record.registration, command),
+      )
+    },
     async repositories(key: string, input?: RepositoryAction) {
       return withAgent(key, async (record) => {
         const local = config.agentRoots(key).DIR_SKY_LOCAL
@@ -644,6 +656,9 @@ export function createAgentsHost(
             if (occupied.some((name) => name.toLowerCase() === key))
               throw new AgentError('An agent or folder named ' + brief.name + ' already exists. Choose another name.')
           }
+          const folders = setup?.folders?.length
+            ? await (await import('./folders/owner.ts')).prepareLinks(config.DIR_SKY_LOCAL, roots, setup.folders)
+            : []
           // A missing image connection must never block creation or trigger retries at startup.
           const portrait = !photo && setup?.portrait && (await portraitAvailable().catch(() => false))
           const record = {
@@ -667,6 +682,14 @@ export function createAgentsHost(
             await ledger(roots.DIR_SKY_LOCAL).save({ ...setup.models, enabled: true })
           }
           await writeJson(file(roots), record, 2)
+          if (folders.length) {
+            const saved = await read(key)
+            if (!saved) throw new AgentError('Could not verify the agent before linking folders.')
+            const { linkFolders } = await import('./folders/owner.ts')
+            const { policy } = await import('./broker/state.ts')
+            const local = roots.DIR_SKY_LOCAL
+            await linkFolders(config.DIR_SKY_LOCAL, local, await policy(local, saved.registration), folders)
+          }
           const id = await start(record, 'start', portrait ? { portrait, appearance: setup?.appearance } : {})
           return { key, waitForSetup: () => waitForSetup(key, id) }
         }),
@@ -771,7 +794,8 @@ export function createAgentsHost(
             throw new AgentError('Sky couldn’t move ' + record.name + ' to Trash. ' + reason, { cause: error })
           }
         }
-        await move(roots)
+        const { removeWithLinksRevoked } = await import('./folders/owner.ts')
+        await removeWithLinksRevoked(roots.DIR_SKY_LOCAL, registration, () => move(roots))
         maintenance.remove(key)
       })
     },

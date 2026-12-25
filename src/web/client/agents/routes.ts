@@ -13,7 +13,7 @@ export type AgentTab = 'chat' | 'work' | 'activity' | 'settings'
 export type AgentSettingsSection =
   | 'identity'
   | 'accounts'
-  | 'knowledge'
+  | 'resources'
   | 'models'
   | 'machine'
   | 'security'
@@ -28,7 +28,7 @@ export type AgentRoute =
 export const SETTINGS_SECTION_TITLES: Record<AgentSettingsSection, string> = {
   identity: 'Identity & Brief',
   accounts: 'Accounts & Permissions',
-  knowledge: 'Knowledge & Code',
+  resources: 'Resources',
   models: 'AI & Shared Models',
   machine: 'Machine & Work Limits',
   security: 'Security & Controls',
@@ -47,7 +47,7 @@ const LEGACY_TABS: Record<string, AgentTab> = {
 const SETTINGS_SECTIONS = new Set<AgentSettingsSection>([
   'identity',
   'accounts',
-  'knowledge',
+  'resources',
   'models',
   'machine',
   'security',
@@ -84,7 +84,8 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
     return { kind: 'agent', key: first, tab: 'activity', assignment: null, section: null }
   }
   if (second === 'settings' || second === 'profile') {
-    const rawSection = decode(segments[2]) as AgentSettingsSection | null
+    const decoded = decode(segments[2])
+    const rawSection = (decoded === 'knowledge' ? 'resources' : decoded) as AgentSettingsSection | null
     const section = rawSection && SETTINGS_SECTIONS.has(rawSection) ? rawSection : null
     return { kind: 'agent', key: first, tab: 'settings', assignment: null, section }
   }
@@ -158,7 +159,7 @@ export function legacyAgentPath(pathname: string, search: string, hash = ''): st
     const base = agentHref(route.key, 'chat')
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
-  if (sub === 'profile') {
+  if (sub === 'profile' || (sub === 'settings' && rest.split('/')[2] === 'knowledge')) {
     const base = agentSettingsHref(route.key, route.section)
     return `${base}${params.size ? `?${params}` : ''}${hash}`
   }
