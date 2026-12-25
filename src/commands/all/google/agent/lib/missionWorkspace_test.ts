@@ -43,6 +43,7 @@ async function workspace(
     state: createMissionState(),
     missionModel: { model: 'test:workspace' },
     critiquePrompt: '',
+    creativePrompt: '',
     deckCritiquePrompt: '',
     docCritiquePrompt: '',
   })

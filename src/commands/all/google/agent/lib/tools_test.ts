@@ -96,6 +96,7 @@ async function agentToolsOver(
     state,
     missionModel: { model: 'test:google-agent' },
     critiquePrompt: '',
+    creativePrompt: '',
     deckCritiquePrompt: '',
     docCritiquePrompt: '',
     ...browser,

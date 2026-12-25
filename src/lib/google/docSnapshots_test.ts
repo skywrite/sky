@@ -151,6 +151,7 @@ async function fixture(email = 'jane@example.com', cacheRoot = path.join(root, S
       log: () => {},
       missionModel: { model: 'test:google-agent' },
       critiquePrompt: '',
+      creativePrompt: '',
       deckCritiquePrompt: '',
       docCritiquePrompt: '',
     })

@@ -7,13 +7,28 @@ import { assert, test } from '#test'
 import { createAgentTools, createMissionState } from './tools.ts'
 
 const THUMBNAIL_HOST = 'https://example.com/'
+const CREATIVE_PROMPT = 'Give a blind creative assessment.'
+const PASS = {
+  firstFocus: 'The large heading',
+  takeaway: 'One workspace for the team',
+  verdict: 'pass',
+  reason: 'The heading establishes the subject immediately.',
+  change: '',
+}
+const REDESIGN = {
+  firstFocus: 'Three equal panels',
+  takeaway: 'The slide lists capacity figures.',
+  verdict: 'redesign',
+  reason: 'Equal panels make the viewer calculate the shortfall.',
+  change: 'Replace the panels with two aligned bars and label the gap.',
+}
 
 /**
  * A deck whose write succeeds, whose slides render to their own id as image
  * bytes, and whose reviewer finds a defect on exactly one slide. `gone` is a
  * slide Google no longer has.
  */
-async function deckTools() {
+async function deckTools(creativeReplies: string[] = []) {
   const events: string[] = []
   const secrets = new TestSecretsProvider()
   await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: 'rt', accessToken: 'at', scopes: [] })
@@ -46,7 +61,13 @@ async function deckTools() {
   const provider = createOpenAI({
     apiKey: 'mock-api-key',
     fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const text = String(init?.body).includes(crowded) ? '- body at bottom: last bullet is clipped' : 'OK'
+      const body = String(init?.body)
+      const text = body.includes(CREATIVE_PROMPT)
+        ? (creativeReplies.shift() ??
+          JSON.stringify(body.includes(crowded) ? PASS : { ...REDESIGN, verdict: 'revise', change: 'Label the gap.' }))
+        : body.includes(crowded)
+          ? '- body at bottom: last bullet is clipped'
+          : 'OK'
       return Response.json({
         id: 'review-test',
         model: 'gpt-6.1-sol',
@@ -62,15 +83,17 @@ async function deckTools() {
     }) as typeof fetch,
   })
   const log: string[] = []
+  const state = createMissionState()
   const tools = createAgentTools({
     client,
     log: (line) => log.push(line),
-    state: createMissionState(),
+    state,
     missionModel: {
       ...resolveProfile(getProfile('default-gpt-6.1-sol-ultrafast'), { effort: 'medium' }),
       model: provider('gpt-6.1-sol'),
     },
     critiquePrompt: 'Review this slide.',
+    creativePrompt: CREATIVE_PROMPT,
     deckCritiquePrompt: 'Review this deck.',
     docCritiquePrompt: 'Review this document.',
   })
@@ -80,7 +103,7 @@ async function deckTools() {
     if (!url.startsWith(THUMBNAIL_HOST)) throw new Error('Unexpected external request')
     return new Response(Buffer.from(url.slice(THUMBNAIL_HOST.length, -'.png'.length)))
   }) as typeof fetch)
-  return { tools, log, events, restore: () => thumbnails.mockRestore() }
+  return { tools, log, events, state, restore: () => thumbnails.mockRestore() }
 }
 
 const REQUESTS = [
@@ -97,31 +120,36 @@ test('batch_update_slides reviews the named slides with the write', async () => 
       inspect: ['slide-1', 'slide-2', 'gone', 'slide-1'],
     })
     if (typeof result === 'string') throw new Error(result)
-    const reviews = (result as { reviews: Array<Record<string, string>> }).reviews
+    const reviews = result.reviews!
 
     assert({
       given: 'a write naming a clean slide, a crowded slide, a slide that no longer exists, and a repeat',
       should: 'apply once, then return one review per slide in the order they were named',
       actual: {
         applied: result.applied,
-        reviews: reviews.map((review) => [review.slideObjectId, review.critique ?? 'not reviewed']),
+        reviews: reviews.map((review) => [
+          review.slideObjectId,
+          'critique' in review ? review.critique : 'not reviewed',
+          review.creative.verdict,
+        ]),
       },
       expected: {
         applied: 2,
         reviews: [
-          ['slide-1', 'OK'],
-          ['slide-2', '- body at bottom: last bullet is clipped'],
-          ['gone', 'not reviewed'],
+          ['slide-1', 'OK', 'revise'],
+          ['slide-2', '- body at bottom: last bullet is clipped', 'pass'],
+          ['gone', 'not reviewed', 'unreviewed'],
         ],
       },
     })
 
+    const unavailable = reviews[2]!
     assert({
       given: 'the slide Google could not render',
       should: 'say the write landed and must not be sent again',
       actual: [
-        reviews[2]!.notReviewed!.includes('Slide not found'),
-        reviews[2]!.notReviewed!.includes('do not resend the batch'),
+        'notReviewed' in unavailable && unavailable.notReviewed.includes('Slide not found'),
+        'notReviewed' in unavailable && unavailable.notReviewed.includes('do not resend the batch'),
       ],
       expected: [true, true],
     })
@@ -136,8 +164,64 @@ test('batch_update_slides reviews the named slides with the write', async () => 
     assert({
       given: 'the progress feed',
       should: 'say how the reviewed slides came out',
-      actual: log.at(-1),
-      expected: 'Looked at 3 slide(s): 1 OK, 1 with issues, 1 not reviewed',
+      actual: log.slice(-2),
+      expected: [
+        'Slide layout — 1 OK, 1 with issues, 1 not reviewed',
+        'Creative review — 1 pass, 1 revise, 1 unreviewed',
+      ],
+    })
+  } finally {
+    restore()
+  }
+})
+
+test('an incomplete creative check can be recovered without another write', async () => {
+  const { tools, events, state, restore } = await deckTools([
+    'OK',
+    JSON.stringify({ ...REDESIGN, change: '' }),
+    JSON.stringify(REDESIGN),
+    JSON.stringify(PASS),
+  ])
+  try {
+    const target = { presentationId: 'deck1', slideObjectId: 'slide-3' }
+    const report = () => state.creativeReviews.finishReport('Updated.')
+    const write = await tools.batch_update_slides.execute({
+      presentationId: target.presentationId,
+      requests: REQUESTS,
+      inspect: [target.slideObjectId],
+    })
+    if (typeof write === 'string') throw new Error(write)
+    const missing = report()
+    const incomplete = await tools.inspect_slide_visually.execute(target)
+    const recovered = await tools.inspect_slide_visually.execute(target)
+    const rejected = report()
+    const question = await tools.inspect_slide_visually.execute({ ...target, purpose: 'Read the heading.' })
+    await tools.inspect_slide_visually.execute(target)
+    assert({
+      given: 'malformed output, a redesign with no change, then a valid rejection and two read-only inspections',
+      should: 'keep the applied write, recover the missing verdict and require a real fix to clear the rejection',
+      actual: [
+        write.applied,
+        write.reviews?.[0]?.creative.verdict,
+        missing.includes('unreviewed'),
+        typeof incomplete === 'object' && 'creative' in incomplete && incomplete.creative.verdict,
+        typeof recovered === 'object' && 'creative' in recovered && recovered.creative.verdict,
+        rejected.includes(REDESIGN.change),
+        question,
+        report() === rejected,
+        events.filter((event) => event === 'write').length,
+      ],
+      expected: [2, 'unreviewed', true, 'unreviewed', 'redesign', true, { critique: 'OK' }, true, 1],
+    })
+    await tools.batch_update_slides.execute({
+      presentationId: target.presentationId,
+      requests: [{ deleteObject: { objectId: target.slideObjectId } }],
+    })
+    assert({
+      given: 'the slide has since been removed',
+      should: 'leave its obsolete correction out of the report',
+      actual: report(),
+      expected: 'Updated.',
     })
   } finally {
     restore()
@@ -223,6 +307,7 @@ test('inspect_deck_visually keeps slides in deck order while rendering them toge
       model: provider('gpt-6.1-sol'),
     },
     critiquePrompt: 'Review this slide.',
+    creativePrompt: CREATIVE_PROMPT,
     deckCritiquePrompt: 'Review this deck.',
     docCritiquePrompt: 'Review this document.',
   })
@@ -269,8 +354,9 @@ test('inspect_deck_visually keeps slides in deck order while rendering them toge
  * slide renders to its own id, and the reviewer objects to slide two until
  * it is sent again.
  */
-async function composeTools() {
+async function composeTools(slideIds = ['s1', 's2']) {
   const writes: string[][] = []
+  const creativeCalls: string[] = []
   const secrets = new TestSecretsProvider()
   await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: 'rt', accessToken: 'at', scopes: [] })
   const client = new GoogleClient({
@@ -295,7 +381,7 @@ async function composeTools() {
         return Response.json({
           presentationId: 'deck9',
           title: 'Atlas pitch',
-          slides: ['s1', 's2'].map((id) => ({
+          slides: slideIds.map((id) => ({
             objectId: `slide-${id}`,
             slideProperties: { notesPage: { notesProperties: { speakerNotesObjectId: `notes-${id}` } } },
           })),
@@ -309,7 +395,16 @@ async function composeTools() {
   const provider = createOpenAI({
     apiKey: 'mock-api-key',
     fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const flawed = String(init?.body).includes(crowded) && ++looksAtSlideTwo === 1
+      const body = String(init?.body)
+      const creative = body.includes(CREATIVE_PROMPT)
+      if (creative) creativeCalls.push(body)
+      const flawed = !creative && body.includes(crowded) && ++looksAtSlideTwo === 1
+      const weak = body.includes(Buffer.from('slide-gap').toString('base64')) && writes.length === 1
+      const text = creative
+        ? JSON.stringify(weak ? REDESIGN : PASS)
+        : flawed
+          ? '- title at top: runs off the slide'
+          : 'OK'
       return Response.json({
         id: 'review-test',
         model: 'gpt-6.1-sol',
@@ -318,9 +413,7 @@ async function composeTools() {
             type: 'message',
             role: 'assistant',
             id: 'review-message',
-            content: [
-              { type: 'output_text', text: flawed ? '- title at top: runs off the slide' : 'OK', annotations: [] },
-            ],
+            content: [{ type: 'output_text', text, annotations: [] }],
           },
         ],
       })
@@ -337,6 +430,7 @@ async function composeTools() {
       model: provider('gpt-6.1-sol'),
     },
     critiquePrompt: 'Review this slide.',
+    creativePrompt: CREATIVE_PROMPT,
     deckCritiquePrompt: 'Review this deck.',
     docCritiquePrompt: 'Review this document.',
   })
@@ -345,10 +439,75 @@ async function composeTools() {
     if (!url.startsWith(THUMBNAIL_HOST)) throw new Error('Unexpected external request')
     return new Response(Buffer.from(url.slice(THUMBNAIL_HOST.length, -'.png'.length)))
   }) as typeof fetch)
-  return { tools, log, state, writes, restore: () => thumbnails.mockRestore() }
+  return { tools, log, state, writes, creativeCalls, restore: () => thumbnails.mockRestore() }
 }
 
 const TITLE = { font: 'Inter', size: 30, color: '#FFFFFF' }
+
+test('a blind creative rejection survives a clean layout until the replacement is reviewed', async () => {
+  const { tools, state, writes, creativeCalls, restore } = await composeTools(['gap', 'intro'])
+  try {
+    const built = await tools.compose_slides.execute({
+      title: 'Atlas capacity',
+      slides: [
+        { id: 'gap', els: [{ text: 'Original capacity figures', at: [48, 48, 520, 44] }] },
+        { id: 'intro', els: [{ text: 'One workspace', at: [48, 48, 520, 44] }] },
+      ],
+    })
+    const report = state.creativeReviews.finishReport('Created the deck.')
+    assert({
+      given: 'a render that passes layout while the creative editor misses the point',
+      should: 'return a redesign decision and retain its correction in the report even when the author omits it',
+      actual: [
+        typeof built === 'object' && built.slides,
+        report.includes(REDESIGN.change),
+        report.includes('#slide=id.slide-gap'),
+        report.includes('slide-intro'),
+        creativeCalls.length,
+        creativeCalls.some((call) => /Atlas capacity|Original capacity figures|Review this slide/.test(call)),
+      ],
+      expected: [
+        [
+          { id: 'gap', objectId: 'slide-gap', layout: 'OK', creative: REDESIGN },
+          { id: 'intro', objectId: 'slide-intro', layout: 'OK', creative: PASS },
+        ],
+        true,
+        true,
+        false,
+        2,
+        false,
+      ],
+    })
+    await tools.compose_slides.execute({
+      presentationId: 'deck9',
+      slides: [
+        {
+          id: 'gap',
+          notes: 'Private speaker guidance.',
+          els: [
+            { text: '25 units short', at: [48, 48, 520, 44] },
+            { box: '', at: [48, 120, 400, 28], fill: '#123456' },
+            { box: '', at: [48, 172, 300, 28], fill: '#123456' },
+          ],
+        },
+      ],
+    })
+    assert({
+      given: 'a new composition under the rejected slide ID',
+      should: 'review only that slide from scratch, omit the prior feedback and notes, and clear the finding on a pass',
+      actual: [
+        creativeCalls.length,
+        creativeCalls.at(-1)!.includes(REDESIGN.reason),
+        creativeCalls.at(-1)!.includes('Private speaker guidance'),
+        writes[1]?.slice(0, 2),
+        state.creativeReviews.finishReport('Created the deck.'),
+      ],
+      expected: [3, false, false, ['deleteObject slide-gap', 'createSlide slide-gap'], 'Created the deck.'],
+    })
+  } finally {
+    restore()
+  }
+})
 
 test('compose_slides builds a described deck in one call and returns each slide reviewed', async () => {
   const { tools, log, state, writes, restore } = await composeTools()
@@ -370,8 +529,8 @@ test('compose_slides builds a described deck in one call and returns each slide 
         presentationId: 'deck9',
         url: 'https://docs.google.com/presentation/d/deck9/edit',
         slides: [
-          { id: 's1', objectId: 'slide-s1', review: 'OK' },
-          { id: 's2', objectId: 'slide-s2', review: '- title at top: runs off the slide' },
+          { id: 's1', objectId: 'slide-s1', layout: 'OK', creative: PASS },
+          { id: 's2', objectId: 'slide-s2', layout: '- title at top: runs off the slide', creative: PASS },
         ],
       },
     })
@@ -398,7 +557,8 @@ test('compose_slides builds a described deck in one call and returns each slide 
         log: [
           'Created "Atlas pitch"',
           'Composed 2 slide(s) in "Atlas pitch"',
-          'Looked at 2 slide(s): 1 OK, 1 with issues',
+          'Slide layout — 1 OK, 1 with issues',
+          'Creative review — 2 pass',
         ],
       },
     })
@@ -416,7 +576,7 @@ test('compose_slides builds a described deck in one call and returns each slide 
         fixed: {
           presentationId: 'deck9',
           url: 'https://docs.google.com/presentation/d/deck9/edit',
-          slides: [{ id: 's2', objectId: 'slide-s2', review: 'OK' }],
+          slides: [{ id: 's2', objectId: 'slide-s2', layout: 'OK', creative: PASS }],
         },
         write: ['deleteObject slide-s2', 'createSlide slide-s2'],
         files: 1,
@@ -459,7 +619,7 @@ test('compose_slides reports a broken description without building it', async ()
         partial: {
           presentationId: 'deck9',
           url: 'https://docs.google.com/presentation/d/deck9/edit',
-          slides: [{ id: 's1', objectId: 'slide-s1', review: 'OK' }],
+          slides: [{ id: 's1', objectId: 'slide-s1', layout: 'OK', creative: PASS }],
           notBuilt: [
             {
               id: 's3',

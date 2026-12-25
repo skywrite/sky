@@ -379,6 +379,7 @@ export default class GoogleAgentTask extends Command {
     const promptDir = path.join(import.meta.dirname, 'prompts')
     const systemPrompt = await readPromptFile(path.join(promptDir, 'agent.prompt.md'))
     const critiquePrompt = await readPromptFile(path.join(promptDir, 'slide-critique.prompt.md'))
+    const creativePrompt = await readPromptFile(path.join(promptDir, 'slide-creative-review.prompt.md'))
     const deckCritiquePrompt = await readPromptFile(path.join(promptDir, 'deck-critique.prompt.md'))
     const docCritiquePrompt = await readPromptFile(path.join(promptDir, 'doc-critique.prompt.md'))
 
@@ -441,6 +442,7 @@ export default class GoogleAgentTask extends Command {
         state,
         missionModel,
         critiquePrompt,
+        creativePrompt,
         deckCritiquePrompt,
         docCritiquePrompt,
       })
@@ -566,6 +568,7 @@ export default class GoogleAgentTask extends Command {
         ].join('\n')
       }
 
+      report = state.creativeReviews.finishReport(report)
       const preservation = missionSpan.run(() => new TimingSpan({ kind: 'tool', name: 'preserve_doc_content' }))
       const { documents, issues: contentIssues } = await preservation.run(() =>
         preserveDocumentCopies(client, state.files, state.documentCopies, snapshots),

@@ -4,7 +4,7 @@ import { GoogleClient, saveAccountTokens } from '#lib/google/mod.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
 import { getProfile, resolveProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
-import { MAX_REVIEWED_SLIDES, inspectListProblem, mapConcurrent, reviewSlidesAfterWrite } from './slideReview.ts'
+import { MAX_REVIEWED_SLIDES, inspectListProblem, mapConcurrent, assessSlides } from './slideReview.ts'
 
 test('mapConcurrent keeps input order while running a few at a time', async () => {
   let running = 0
@@ -61,7 +61,7 @@ test('inspectListProblem', () => {
   })
 })
 
-test('reviewSlidesAfterWrite gives up on a look that outlasts its time, and keeps the rest', async () => {
+test('assessSlides gives up on a look that outlasts its time, and keeps the rest', async () => {
   const host = 'https://example.com/'
   const secrets = new TestSecretsProvider()
   await saveAccountTokens(secrets, 'jane@example.com', { refreshToken: 'rt', accessToken: 'at', scopes: [] })
@@ -80,11 +80,21 @@ test('reviewSlidesAfterWrite gives up on a look that outlasts its time, and keep
     apiKey: 'mock-api-key',
     fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
       // The reviewer never answers for one slide; it only lets go when told to stop.
-      if (String(init?.body).includes(stuck)) {
+      const creative = String(init?.body).includes('Independent review')
+      if (String(init?.body).includes(stuck) && !creative) {
         return new Promise<Response>((_, reject) => {
           init?.signal?.addEventListener('abort', () => reject(new Error('stopped')), { once: true })
         })
       }
+      const text = creative
+        ? JSON.stringify({
+            firstFocus: 'Opening line',
+            takeaway: 'A new project begins.',
+            verdict: 'pass',
+            reason: 'One clear headline.',
+            change: '',
+          })
+        : 'OK'
       return Response.json({
         id: 'review-test',
         model: 'gpt-6.1-sol',
@@ -93,7 +103,7 @@ test('reviewSlidesAfterWrite gives up on a look that outlasts its time, and keep
             type: 'message',
             role: 'assistant',
             id: 'review-message',
-            content: [{ type: 'output_text', text: 'OK', annotations: [] }],
+            content: [{ type: 'output_text', text, annotations: [] }],
           },
         ],
       })
@@ -104,7 +114,7 @@ test('reviewSlidesAfterWrite gives up on a look that outlasts its time, and keep
     return new Response(Buffer.from(url.slice(host.length, -'.png'.length)))
   }) as typeof fetch)
   try {
-    const reviews = await reviewSlidesAfterWrite({
+    const reviews = await assessSlides({
       client,
       model: {
         ...resolveProfile(getProfile('default-gpt-6.1-sol-ultrafast'), { effort: 'medium' }),
@@ -113,7 +123,16 @@ test('reviewSlidesAfterWrite gives up on a look that outlasts its time, and keep
       presentationId: 'deck1',
       slideObjectIds: ['slide-1', 'stuck', 'slide-3'],
       instruction: 'Review this slide.',
+      creativePrompt: 'Independent review',
+      afterWrite: true,
       budgetMs: 300,
+    })
+
+    assert({
+      given: 'one layout reviewer that never answers',
+      should: 'preserve all completed creative assessments within the same deadline',
+      actual: reviews.map((review) => review.creative.verdict),
+      expected: ['pass', 'pass', 'pass'],
     })
 
     assert({

@@ -468,6 +468,8 @@ The **google_agent** tool creates and edits Google Docs, Slides and Sheets from 
   Pass through any requested visual choices, brand colors, typography, spacing and target or template link.
   Distinguish a source for facts, an example of how to show a comparison and an explicit style reference.
   The agent can study curated slide examples for technique. Keep their branding and images out of the mission assets.
+  If the final report flags an unresolved or incomplete creative review, tell the user which slides still need
+  attention and why. Distinguish a successful write from design approval.
 - When the user pastes table or CSV data for a report, deck or sheet, include it **verbatim** in the mission.
   The agent can use it to build native charts in Sheets and link them into a deck when needed.
 - For edits, pass the specific file's URL or id in the tool's `file` parameter with a mission describing the change.

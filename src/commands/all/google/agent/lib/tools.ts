@@ -81,16 +81,17 @@ import {
 } from './browserComments.ts'
 import { suggestDocsEdit, suggestionAsListed, wrongSuggestion } from './browserSuggestions.ts'
 import { applyCreationStyle } from './createDocStyle.ts'
+import { CreativeReviewLog } from './creativeReview.ts'
 import { DocumentCopies } from './documentCopies.ts'
 import { createScriptTools } from './scriptTools.ts'
 import { slideExamplesTool, type SlideExampleRoots } from './slideExamples.ts'
 import {
   SLIDE_REVIEW_CONCURRENCY,
+  assessSlides,
   inspectListProblem,
   mapConcurrent,
   renderSlide,
   reviewSlide,
-  reviewSlidesAfterWrite,
 } from './slideReview.ts'
 import type { SlideReview } from './slideReview.ts'
 import { svgToPng, validateSvgSource } from './svgToPng.ts'
@@ -116,6 +117,7 @@ type ComposeInput = DeckSpec & { title?: string; presentationId?: string }
 export interface MissionState {
   files: MissionFile[]
   documentCopies: DocumentCopies
+  creativeReviews: CreativeReviewLog
   /** Images staged in Drive for placement; the command deletes them when the mission ends. */
   tempUploads: Array<{ id: string; name: string }>
   /** Fires once per newly-tracked file — the command uses it to open the file in the browser. */
@@ -123,7 +125,7 @@ export interface MissionState {
 }
 
 export function createMissionState(): MissionState {
-  return { files: [], tempUploads: [], documentCopies: new DocumentCopies() }
+  return { files: [], tempUploads: [], documentCopies: new DocumentCopies(), creativeReviews: new CreativeReviewLog() }
 }
 
 function track(
@@ -209,6 +211,8 @@ export function createAgentTools(deps: {
   missionModel: ResolvedModel
   /** Vision reviewer instructions for inspect_slide_visually. */
   critiquePrompt: string
+  /** Independent five-second read of a rendered slide. */
+  creativePrompt: string
   /** Vision reviewer instructions for inspect_deck_visually (cross-slide consistency). */
   deckCritiquePrompt: string
   /** Vision reviewer instructions for inspect_doc_visually (PDF page review). */
@@ -291,20 +295,37 @@ export function createAgentTools(deps: {
     }
   }
 
-  /** The slides a write just changed, looked at together; the feed says how they came out. */
-  const reviewSlides = async (presentationId: string, slideObjectIds: string[]): Promise<SlideReview[]> => {
-    const reviews = await reviewSlidesAfterWrite({
+  const reviewSlides = async (
+    presentationId: string,
+    slideObjectIds: string[],
+    afterWrite = true,
+  ): Promise<SlideReview[]> => {
+    const reviews = await assessSlides({
       client,
       model: missionModel,
       presentationId,
       slideObjectIds,
       instruction: critiquePrompt,
+      creativePrompt: deps.creativePrompt,
+      afterWrite,
     })
+    const counts = { pass: 0, revise: 0, redesign: 0, unreviewed: 0 }
+    for (const { slideObjectId, creative } of reviews) {
+      counts[creative.verdict]++
+      if (afterWrite) state.creativeReviews.record(presentationId, slideObjectId, creative)
+      else state.creativeReviews.recheck(presentationId, slideObjectId, creative)
+    }
     const clean = reviews.filter((review) => 'critique' in review && review.critique === 'OK').length
     const unseen = reviews.filter((review) => 'notReviewed' in review).length
     const flagged = reviews.length - clean - unseen
     log(
-      `Looked at ${reviews.length} slide(s): ${clean} OK${flagged ? `, ${flagged} with issues` : ''}${unseen ? `, ${unseen} not reviewed` : ''}`,
+      `Slide layout — ${clean} OK${flagged ? `, ${flagged} with issues` : ''}${unseen ? `, ${unseen} not reviewed` : ''}`,
+    )
+    log(
+      `Creative review — ${Object.entries(counts)
+        .filter(([, n]) => n)
+        .map(([verdict, n]) => `${n} ${verdict}`)
+        .join(', ')}`,
     )
     return reviews
   }
@@ -616,7 +637,7 @@ export function createAgentTools(deps: {
 
     compose_slides: {
       description:
-        'Build or rebuild slides from a short description of each one: where every element sits (points on a 720 x 405 page), its style, its words. Writes the Google requests for you, adds speaker notes, then looks at every slide it built and returns each review. Pass title to start a new deck or presentationId to work in an existing one. A slide whose id is already in the deck replaces that slide where it sits; a new id is added at the end, or right after the slide named in after. styles and images given once are remembered for later calls on the same deck. See "The slide description" in your instructions for the format.',
+        'Build or rebuild slides from descriptions in points on a 720 x 405 page. Writes the Google requests and notes. Each built slide returns a layout check and an independent creative verdict. Address revise and redesign even when layout is OK. Pass title to start a new deck or presentationId to work in an existing one. Reusing a slide id replaces it in place. New ids append or follow the slide named in after. Styles and images are remembered for later calls. See "The slide description" in your instructions.',
       inputSchema: jsonSchema<ComposeInput>({
         type: 'object',
         properties: {
@@ -713,7 +734,8 @@ export function createAgentTools(deps: {
               return {
                 id: slide.id,
                 objectId: slide.objectId,
-                review: 'critique' in review ? review.critique : `not reviewed: ${review.notReviewed}`,
+                layout: 'critique' in review ? review.critique : `not reviewed: ${review.notReviewed}`,
+                creative: review.creative,
               }
             }),
           }
@@ -752,7 +774,7 @@ export function createAgentTools(deps: {
 
     batch_update_slides: {
       description:
-        'Apply Google Slides API batchUpdate requests (createSlide, createShape, insertText, updateTextStyle, ...). Assign your own objectIds in createSlide/createShape so later requests can target them without re-inspection. Pass inspect with slide objectIds to have those slides rendered and reviewed for layout defects once the write has landed: they are all looked at at the same time and each review comes back in this result, so no inspect_slide_visually call follows a write.',
+        'Apply Google Slides API batchUpdate requests (createSlide, createShape, insertText, updateTextStyle, ...). Assign your own objectIds in createSlide/createShape. Pass inspect with the changed slide objectIds. Each returns a layout critique and an independent creative verdict after the write. Address findings within the requested scope.',
       inputSchema: jsonSchema<SlidesBatchInput>({
         type: 'object',
         properties: {
@@ -777,6 +799,10 @@ export function createAgentTools(deps: {
         let applied: number
         try {
           applied = await batchUpdateSlides(client, presentationId, requests)
+          for (const request of requests) {
+            const deleted = request.deleteObject as { objectId?: string } | undefined
+            if (deleted?.objectId) state.creativeReviews.remove(presentationId, deleted.objectId)
+          }
           const file = await getFile(client, presentationId)
           track(state, 'updated', file)
           log(`Applied ${applied} update(s) to "${file.name}"`)
@@ -791,7 +817,7 @@ export function createAgentTools(deps: {
 
     inspect_slide_visually: {
       description:
-        'Render one slide to an image and look at it. Without purpose: strict layout-defect QA (overflow, overlap, cramped spacing, misalignment) — after a write, pass inspect to batch_update_slides instead of calling this. With purpose: answers that instruction instead (describe an image, holistic feedback, any visual question from the mission).',
+        'Inspect one rendered slide without editing it. Omit purpose for layout and independent creative review, including recovery of an unavailable review. Set purpose for a specific visual question instead. Writes already review the slides they inspect.',
       inputSchema: jsonSchema<{ presentationId: string; slideObjectId: string; purpose?: string }>({
         type: 'object',
         properties: {
@@ -799,7 +825,7 @@ export function createAgentTools(deps: {
           slideObjectId: { type: 'string' },
           purpose: {
             type: 'string',
-            description: 'Optional instruction for the look — replaces the default layout QA entirely',
+            description: 'Optional visual question that replaces both default checks',
           },
         },
         required: ['presentationId', 'slideObjectId'],
@@ -814,21 +840,15 @@ export function createAgentTools(deps: {
         purpose?: string
       }) => {
         try {
-          const instruction = purpose?.trim()
-            ? `You are shown one rendered slide from a presentation.\n\n${purpose.trim()}`
-            : critiquePrompt
+          if (!purpose?.trim()) return (await reviewSlides(presentationId, [slideObjectId], false))[0]!
           const critique = await reviewSlide({
             client,
             model: missionModel,
             presentationId,
             slideObjectId,
-            instruction,
+            instruction: `You are shown one rendered slide from a presentation.\n\n${purpose.trim()}`,
           })
-          log(
-            purpose?.trim()
-              ? `Looked at slide ${slideObjectId}`
-              : `Looked at slide ${slideObjectId}: ${critique === 'OK' ? 'OK' : 'issues found'}`,
-          )
+          log(`Looked at slide ${slideObjectId}`)
           return { critique }
         } catch (err) {
           return toolError(err)

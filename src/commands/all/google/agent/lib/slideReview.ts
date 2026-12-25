@@ -2,6 +2,7 @@ import { generateText } from 'ai'
 import { fetchThumbnailPng, getSlideThumbnail } from '#lib/google/mod.ts'
 import type { GoogleClient } from '#lib/google/mod.ts'
 import type { ResolvedModel } from '#shared/ai/models.ts'
+import { type CreativeReview, reviewCreative } from './creativeReview.ts'
 
 /**
  * How many slides are rendered and reviewed at the same time. Measured on
@@ -22,8 +23,8 @@ export const MAX_REVIEWED_SLIDES = 40
  */
 export const SLIDE_REVIEW_BUDGET_MS = 120_000
 
-/** One slide's review after a write: what the reviewer saw, or why it could not look. */
-export type SlideReview = { slideObjectId: string; critique: string } | { slideObjectId: string; notReviewed: string }
+type LayoutReview = { critique: string } | { notReviewed: string }
+export type SlideReview = { slideObjectId: string; creative: CreativeReview } & LayoutReview
 
 /** Run `work` over `items` a few at a time, keeping the results in input order. */
 export async function mapConcurrent<T, R>(
@@ -76,6 +77,13 @@ export async function reviewSlide(options: {
   abortSignal?: AbortSignal
 }): Promise<string> {
   const png = await renderSlide(options.client, options.presentationId, options.slideObjectId)
+  return reviewImage(png, options)
+}
+
+async function reviewImage(
+  png: Uint8Array,
+  options: { model: ResolvedModel; instruction: string; abortSignal?: AbortSignal },
+): Promise<string> {
   const { text } = await generateText({
     ...options.model,
     abortSignal: options.abortSignal,
@@ -102,40 +110,66 @@ function whenAborted(signal: AbortSignal): Promise<never> {
 }
 
 /**
- * Look at the slides a write just changed, a few at a time, within one time
- * budget. A slide that cannot be looked at — Google no longer has it, the
- * reviewer failed, the budget ran out — says why and leaves the other
- * reviews standing. Nothing here may read as the write's failure: it has
- * already landed.
+ * One render serves two independent reviewers. Split the six slots between them so a slow
+ * creative review cannot hold up unrelated layout checks. Both queues share the write's deadline.
  */
-export async function reviewSlidesAfterWrite(options: {
+export async function assessSlides(options: {
   client: GoogleClient
   model: ResolvedModel
   presentationId: string
   slideObjectIds: readonly string[]
   instruction: string
+  creativePrompt: string
+  afterWrite: boolean
   budgetMs?: number
 }): Promise<SlideReview[]> {
-  const outOfTime = AbortSignal.timeout(options.budgetMs ?? SLIDE_REVIEW_BUDGET_MS)
-  const gaveWay = whenAborted(outOfTime)
-  // Reviews that finish first leave this promise unobserved; keep its rejection quiet.
-  gaveWay.catch(() => undefined)
-  return mapConcurrent(options.slideObjectIds, SLIDE_REVIEW_CONCURRENCY, async (slideObjectId) => {
-    try {
-      const look = reviewSlide({ ...options, slideObjectId, abortSignal: outOfTime })
-      // The slower of the two keeps running detached; keep its rejection quiet too.
-      look.catch(() => undefined)
-      return { slideObjectId, critique: await Promise.race([look, gaveWay]) }
-    } catch (err) {
-      const why = outOfTime.aborted
-        ? 'the reviews ran out of time before this slide was looked at'
-        : err instanceof Error
-          ? err.message
-          : String(err)
-      return {
-        slideObjectId,
-        notReviewed: `${why} — the write itself applied; look at this slide with inspect_slide_visually and do not resend the batch`,
-      }
+  const signal = AbortSignal.timeout(options.budgetMs ?? SLIDE_REVIEW_BUDGET_MS)
+  const deadline = whenAborted(signal)
+  deadline.catch(() => undefined)
+  const slides = options.slideObjectIds.map((id) => {
+    let png: Promise<Uint8Array> | undefined
+    return async <T>(inspect: (bytes: Uint8Array) => Promise<T>): Promise<T> => {
+      signal.throwIfAborted()
+      png ??= renderSlide(options.client, options.presentationId, id)
+      const bytes = await Promise.race([png, deadline])
+      signal.throwIfAborted()
+      return Promise.race([inspect(bytes), deadline])
     }
   })
+  const layoutSlots = Math.ceil(SLIDE_REVIEW_CONCURRENCY / 2)
+  const [layouts, designs] = await Promise.all([
+    mapConcurrent(slides, layoutSlots, async (look): Promise<LayoutReview> => {
+      try {
+        const critique = await look((png) => reviewImage(png, { ...options, abortSignal: signal }))
+        return { critique }
+      } catch (err) {
+        const why = signal.aborted
+          ? 'the reviews ran out of time before this slide was looked at'
+          : err instanceof Error
+            ? err.message
+            : String(err)
+        const recovery = options.afterWrite
+          ? ' — the write itself applied; look at this slide with inspect_slide_visually and do not resend the batch'
+          : ''
+        return { notReviewed: why + recovery }
+      }
+    }),
+    mapConcurrent(slides, SLIDE_REVIEW_CONCURRENCY - layoutSlots, async (look): Promise<CreativeReview> => {
+      try {
+        return await look((png) => reviewCreative(options.model, png, options.creativePrompt, signal))
+      } catch {
+        return {
+          verdict: 'unreviewed',
+          reason: signal.aborted
+            ? 'The creative review ran out of time. Inspect the slide again.'
+            : 'The slide image or creative assessment was unavailable. Inspect the slide again.',
+        }
+      }
+    }),
+  ])
+  return options.slideObjectIds.map((slideObjectId, index) => ({
+    slideObjectId,
+    ...layouts[index]!,
+    creative: designs[index]!,
+  }))
 }

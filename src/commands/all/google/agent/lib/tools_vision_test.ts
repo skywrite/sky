@@ -7,6 +7,13 @@ import { assert, test } from '#test'
 import { createAgentTools, createMissionState } from './tools.ts'
 
 const PDF = '%PDF-1.4\n%%EOF'
+const CREATIVE = {
+  firstFocus: 'The main title',
+  takeaway: 'Atlas starts today.',
+  verdict: 'pass',
+  reason: 'The prominent start date anchors the slide.',
+  change: '',
+}
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3foAAAAASUVORK5CYII='
 
 for (const selection of [
@@ -21,6 +28,7 @@ for (const selection of [
       apiKey: 'mock-api-key',
       fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
         requests.push(JSON.parse(String(init?.body)))
+        const text = String(init?.body).includes('Blind first impression') ? JSON.stringify(CREATIVE) : 'OK'
         return Response.json({
           id: 'review-test',
           model: selection.model,
@@ -29,7 +37,7 @@ for (const selection of [
               type: 'message',
               role: 'assistant',
               id: 'review-message',
-              content: [{ type: 'output_text', text: 'OK', annotations: [] }],
+              content: [{ type: 'output_text', text, annotations: [] }],
             },
           ],
         })
@@ -63,6 +71,7 @@ for (const selection of [
       state: createMissionState(),
       missionModel: { ...missionModel, model: provider(selection.model) },
       critiquePrompt: 'Review this slide.',
+      creativePrompt: 'Blind first impression',
       deckCritiquePrompt: 'Review this deck.',
       docCritiquePrompt: 'Review this document.',
     })
@@ -88,15 +97,19 @@ for (const selection of [
           ]),
         },
         expected: {
-          results: [{ critique: 'OK' }, { critique: 'OK' }, { critique: 'OK', slidesReviewed: ['slide1', 'slide2'] }],
-          settings: Array.from({ length: 3 }, () => [selection.model, selection.effort, selection.tier]),
+          results: [
+            { critique: 'OK' },
+            { slideObjectId: 'slide1', critique: 'OK', creative: CREATIVE },
+            { critique: 'OK', slidesReviewed: ['slide1', 'slide2'] },
+          ],
+          settings: Array.from({ length: 4 }, () => [selection.model, selection.effort, selection.tier]),
         },
       })
       const reviews = requests.map((request) => {
-        const input = request.input as Array<{ role: string; content: Array<Record<string, unknown>> }>
+        const input = request.input as Array<{ role: string; content: string | Array<Record<string, unknown>> }>
         return {
           roles: input.map((message) => message.role),
-          content: input.flatMap((message) => message.content),
+          content: input.flatMap((message) => (typeof message.content === 'string' ? [] : message.content)),
         }
       })
       assert({
@@ -116,6 +129,7 @@ for (const selection of [
             files: [`data:application/pdf;base64,${Buffer.from(PDF).toString('base64')}`],
           },
           { roles: ['user'], types: ['input_image', 'input_text'], files: [`data:image/png;base64,${PNG}`] },
+          { roles: ['developer', 'user'], types: ['input_image'], files: [`data:image/png;base64,${PNG}`] },
           {
             roles: ['user'],
             types: ['input_text', 'input_image', 'input_text', 'input_image', 'input_text'],

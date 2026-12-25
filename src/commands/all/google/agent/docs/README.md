@@ -240,10 +240,16 @@ and every review returns in the write's own result.
 A change to an existing deck names the slides its batch touched.
 `compose_slides` reviews every slide it builds the same way.
 
-The reviewer, its prompt and its fresh context per slide are unchanged; only when it runs changed.
-A slide that cannot be rendered, or is not reached within the review budget, says so beside the other reviews.
-The write has landed by then, so its result never reads as a failure and never invites a resend.
-`inspect_slide_visually` stays for looking without writing.
+Each slide is rendered once. Two fresh calls share that image and split the six review slots and the same deadline.
+The layout reviewer checks for defects. The creative editor gets just the image and its own instructions.
+Excluding the brief, notes, examples and other reviews lets the writer compare the editor's first impression with
+the intended takeaway. A creative verdict can require a focused revision or a new composition even on a clean layout.
+The writer handles both checks within its existing two fix rounds and the original scope of the mission.
+
+One unavailable check leaves the other result intact. The write has landed and must never be repeated to retry a look.
+`inspect_slide_visually` without a purpose runs both checks without writing. An explicit purpose replaces both.
+Outstanding creative findings follow the deck and slide IDs into the final report, even if the writer omits them.
+A read can recover an unavailable review. Clearing a rejection requires a reviewed edit or removal of that slide.
 
 A look that needs its own model turn costs a step and a replay of the conversation for nothing but the request
 ([2026-12-02](2026-12-02-slides-are-looked-at-with-the-write.md)).
