@@ -149,6 +149,21 @@ beside the registration. Disabling sharing closes the channel and cancels active
 Separate guest keys and any existing SmolVM credential bindings have independent permissions and billing.
 Remove those separately when the guest no longer needs them.
 
+### Independent provider access
+
+Don't add a SmolVM credential binding to give an agent its own provider account.
+Sky starts every VM through its network gateway, and SmolVM refuses to start one that also has a binding.
+On an agent that Sky started, a new binding has no effect until the next start, and that start fails.
+
+An older VM may still have a binding.
+Check that shared models are on in **Settings → AI & Shared Models**, then remove the binding.
+This works while the VM runs and doesn't restart it.
+Settings shows the exact command, for example:
+
+```sh
+smolvm --state-dir "$HOME/.sky/agents/atlas/vm" machine credentials remove --name sky-agent anthropic
+```
+
 ## Agent mode
 
 The optional `agent` object in the installation's `~/.sky/config.jsonc` identifies the notebook in the sidebar and
@@ -357,6 +372,8 @@ Heartbeat can notice a reminder. Projects owns the schedule once the agent accep
 Update Sky on the Mac and in the VM to get the guest tools.
 The Mac can start sampling processes on an already running VM once it verifies the agent's mounts and port.
 Check **Activity** for process sampling and network controls separately.
+Before stopping an older VM, check for direct SmolVM credential bindings.
+They prevent a restart with network controls. Verify replacement access for programs using them before removing them.
 Use **Restart agent** once to bind the network gateway for an existing agent.
 The disk and both notebook mounts stay in place.
 Until that restart, the profile reports that network controls are inactive.
@@ -430,7 +447,6 @@ SmolVM starts with private destinations blocked and a separate loopback decision
 The launch token travels through host pipes and the SmolVM environment.
 The gateway survives a Sky service reload. If it exits, new mediated TCP connections fail closed.
 Restart the agent to bind a replacement.
-Built-in SmolVM credential substitution conflicts with mediation. Review older bindings before restarting.
 
 By default Sky records new public TCP flows and allows them.
 Restrictions match exact destination IPv4 addresses and optional ports.
