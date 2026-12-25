@@ -245,3 +245,39 @@ test('scanFiles loads aliases before time files regardless of directory order', 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('moment document who: counts as real time together while photo-only attachment rel stays excluded', () => {
+  const store = new Store()
+  const scanners = createScanners(store, entityChecker, { referenceDate: new PlainDate('2026-02-01') })
+  scanners.readFileAndUpdatePeople('---\nname: Jane Doe\n---\n', '/nb/people/Jane-Doe.md')
+  scanners.readFileAndUpdatePeople('---\nname: Sam Park\n---\n', '/nb/people/Sam-Park.md')
+  scanners.trackPersonInteractions(
+    [
+      '---',
+      'summary: Park Picnic',
+      'when: 15:30',
+      'who: Jane Doe',
+      'attachments:',
+      '  - file: 2026-01-31_15-30_Park-Picnic.jpg',
+      '    rel: Sam Park',
+      '---',
+      '',
+      '# Park Picnic',
+      '',
+    ].join('\n'),
+    '/nb/time/2026/W05/01-31/actions/moments/Park-Picnic.md',
+  )
+
+  const scores = new Map(
+    store.getPeopleWithScores().map((p) => [p.name, [p.score, p.familiarityScore, p.lastContact, p.lastInteraction]]),
+  )
+  assert({
+    given: 'a moment with Jane Doe in who: and Sam Park only in attachments[].rel',
+    should: 'credit Jane Doe with direct contact and familiarity while leaving Sam Park untouched',
+    actual: [scores.get('Jane Doe'), scores.get('Sam Park')],
+    expected: [
+      [10, 10, '2026-01-31', '2026-01-31'],
+      [0, 0, null, null],
+    ],
+  })
+})

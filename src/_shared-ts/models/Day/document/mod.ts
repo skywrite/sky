@@ -147,6 +147,14 @@ export default class DayDocument extends ListDocument {
   }
 
   /**
+   * Extract moment references from Complete sections.
+   * Matches items like: `08:30 > Moment -> [Title](actions/moments/file.md)`
+   */
+  get momentRefs(): DocumentRef[] {
+    return this.extractDocumentRefs(`${actionKindRel('moment')}/`)
+  }
+
+  /**
    * Extract project references from Complete sections.
    * Matches items like: `09:52 > projects/Notebook-V1 -> description`
    * Note: Projects use inline text format, not markdown links.

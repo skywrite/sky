@@ -55,7 +55,8 @@ export async function storeAttachment(
     await writeFile(staging, input.data)
     const file = await copyFileDedup(staging, destination.dir, safeAttachmentName(input.name))
     if (!file) throw new Error('The file could not be staged')
-    return destination.day ? { file, day: destination.day } : { file }
+    const listed = destination.prefix ? `${destination.prefix}/${file}` : file
+    return destination.day ? { file: listed, day: destination.day } : { file: listed }
   } finally {
     await rm(staging, { force: true })
   }

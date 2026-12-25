@@ -215,8 +215,9 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const facts = factsOf(await c.req.json().catch(() => null))
     if (!facts) return c.json({ message: 'expected {name, size, lastModified}' }, 400)
-    const { dir } = destinationFor(document.value.relativePath)
-    return c.json(await keeper.locate(dir, facts))
+    const { dir, prefix } = destinationFor(document.value.relativePath)
+    const located = await keeper.locate(dir, facts)
+    return c.json(located.already && prefix ? { ...located, alreadyFile: `${prefix}/${facts.name}` } : located)
   })
 
   // The move: only a file the look found, still as the look saw it.
@@ -225,7 +226,7 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const request = moveRequestOf(await c.req.json().catch(() => null))
     if (!request) return c.json({ message: 'a file name is required' }, 400)
-    const { dir, day } = destinationFor(document.value.relativePath)
+    const { dir, day, prefix } = destinationFor(document.value.relativePath)
 
     let prepared: PreparedVisualDrop = { desiredName: request.name, namingStatus: 'preserved' }
 
@@ -244,8 +245,9 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
 
     const moved = await keeper.move(dir, { ...request, name: prepared.desiredName })
     if ('refused' in moved) return c.json({ message: moved.refused }, 409)
+    const listed = prefix ? `${prefix}/${moved.name}` : moved.name
     return c.json({
-      file: moved.name,
+      file: listed,
       ...(day ? { day } : {}),
       moveId: moved.moveId,
       from: moved.from,

@@ -4,7 +4,8 @@ import * as path from 'node:path'
 import sharp from 'sharp'
 import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import { assert, test } from '#test'
-import { describePhoto, resolvePhotoDescriptionModel } from './describe.ts'
+import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { describePhoto, resolvePhotoDescriptionModel, suggestMomentTitle } from './describe.ts'
 import { extractExifTakenFromBuffer } from './exif.ts'
 import { sampleVideoTimestamps } from './preview.ts'
 
@@ -203,4 +204,71 @@ test('describePhoto samples multiple keyframes from a short video and weaves peo
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('suggestMomentTitle synthesizes one cohesive title for multi-item batches and skips the model for single items', async () => {
+  let singleCalls = 0
+  const single = await suggestMomentTitle(
+    [{ sceneSummary: 'red kite over the park hill.', caption: 'Flying a kite.' }],
+    {
+      callModel: async () => {
+        singleCalls += 1
+        return JSON.stringify({ title: 'Should not be called' })
+      },
+    },
+  )
+
+  let seenPrompt = ''
+  const multi = await suggestMomentTitle(
+    [
+      { sceneSummary: 'Sparklers glowing along the wooden dock', caption: 'Two friends waving sparklers at dusk.' },
+      {
+        sceneSummary: 'Colorful bursts over calm lake water',
+        caption: 'Bright red and gold bursts reflected on the lake.',
+      },
+      { sceneSummary: 'Blankets spread across the grassy shore', caption: 'Watching the sky from lawn chairs.' },
+    ],
+    {
+      when: new PlainDateTime('2026-07-04 19:30'),
+      endWhen: new PlainDateTime('2026-07-04 20:45'),
+      callModel: async (prompt) => {
+        seenPrompt = prompt
+        return JSON.stringify({ title: ' "Fourth of July fireworks by the lake." ' })
+      },
+    },
+  )
+
+  const fallback = await suggestMomentTitle(
+    [{ sceneSummary: 'Picnic blanket by the lake' }, { sceneSummary: 'Sailboats gliding past sunset' }],
+    {
+      callModel: async () => {
+        throw new Error('offline')
+      },
+    },
+  )
+
+  assert({
+    given: 'single-item, date-contextualized multi-item, and failing-model Moment title synthesis inputs',
+    should:
+      'clean single summaries without a model call, pass calendar date and time-of-day context to multi-item synthesis, and fall back gracefully on error',
+    actual: {
+      single,
+      singleCalls,
+      multi,
+      promptIncludedDateContext: seenPrompt.includes('Date context: Saturday, July 4, 2026 (evening)'),
+      promptIncludedAllItems:
+        seenPrompt.includes('Sparklers glowing') &&
+        seenPrompt.includes('calm lake water') &&
+        seenPrompt.includes('Blankets spread'),
+      fallback,
+    },
+    expected: {
+      single: 'Red kite over the park hill',
+      singleCalls: 0,
+      multi: 'Fourth of July fireworks by the lake',
+      promptIncludedDateContext: true,
+      promptIncludedAllItems: true,
+      fallback: 'Picnic blanket by the lake',
+    },
+  })
 })

@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { isActionPath } from '#shared/nbfs/actionKinds.ts'
 import dayAttachmentsDir from '#shared/nbfs/dayAttachmentsDir.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -9,6 +10,21 @@ export interface AttachmentDestination {
   dir: string
   /** The day whose attachments hold it — set for day documents only */
   day?: string
+  /**
+   * Optional subdirectory prefix relative to the day's attachments root
+   * (e.g. `moments/Kite-Afternoon` for `actions/moments/Kite-Afternoon.md`).
+   * Stored in frontmatter `attachments[].file` so day-level browsing and orphan
+   * checks match disk paths directly.
+   */
+  prefix?: string
+}
+
+function momentSubfolderFor(relativePath: string): string | null {
+  const normalized = relativePath.replaceAll('\\', '/')
+  if (!isActionPath('moment', normalized) || !normalized.endsWith('.md')) return null
+  const slug = path.posix.basename(normalized, '.md').trim()
+  if (!slug || slug === '.' || slug === '..') return null
+  return `moments/${slug}`
 }
 
 /** The directory the files of a document (or of a file beside it) belong in. */
@@ -19,15 +35,21 @@ export function attachmentDestination(
 ): AttachmentDestination {
   const time = parseTimePath(relativePath)
   if (time?.kind === 'day') {
-    return { dir: path.join(attachmentsRoot, dayAttachmentsDir(time.date)), day: time.date.toString() }
+    const dayRoot = path.join(attachmentsRoot, dayAttachmentsDir(time.date))
+    const prefix = momentSubfolderFor(relativePath)
+    if (prefix) {
+      return { dir: path.join(dayRoot, prefix), day: time.date.toString(), prefix }
+    }
+    return { dir: dayRoot, day: time.date.toString() }
   }
   return { dir: path.join(userDataDir, 'files', path.dirname(relativePath)) }
 }
 
 /**
  * Where a file named beside a document may be, in lookup order: for a day
- * document, the mirror then the day's attachments; for any other document,
- * `files/` (`DIR_FILES`) first, then legacy `<userDataDir>/` as fallback.
+ * document, the mirror then the day's attachments (including `moments/<slug>/`);
+ * for any other document, `files/` (`DIR_FILES`) first, then legacy `<userDataDir>/`
+ * as fallback.
  */
 export function attachmentCandidates(
   fileRelativePath: string,
@@ -35,20 +57,25 @@ export function attachmentCandidates(
   documentRelativePath?: string,
   attachmentsRoot = path.join(userDataDir, 'attachments'),
 ): string[] {
-  const destination = attachmentDestination(fileRelativePath, userDataDir, attachmentsRoot)
-  if (!destination.day) {
+  const time = parseTimePath(fileRelativePath)
+  if (time?.kind !== 'day') {
     return [path.join(userDataDir, 'files', fileRelativePath), path.join(userDataDir, fileRelativePath)]
   }
+  const day = time.date.toString()
+  const dayRoot = path.join(attachmentsRoot, dayAttachmentsDir(time.date))
   const candidates = [path.join(userDataDir, fileRelativePath)]
   if (documentRelativePath) {
     const document = attachmentDestination(documentRelativePath, userDataDir, attachmentsRoot)
     const relative = path.relative(path.dirname(documentRelativePath), fileRelativePath)
-    if (document.day === destination.day && relative && !relative.startsWith('../') && !path.isAbsolute(relative)) {
-      candidates.push(path.join(destination.dir, relative))
+    if (document.day === day && relative && !relative.startsWith('../') && !path.isAbsolute(relative)) {
+      candidates.push(path.join(dayRoot, relative))
+      if (document.prefix && !relative.replaceAll('\\', '/').startsWith(`${document.prefix}/`)) {
+        candidates.push(path.join(document.dir, relative))
+      }
       return candidates
     }
   }
-  candidates.push(path.join(destination.dir, path.basename(fileRelativePath)))
+  candidates.push(path.join(dayRoot, path.basename(fileRelativePath)))
   return candidates
 }
 

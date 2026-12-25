@@ -14,6 +14,7 @@ const KIND_LABELS: Record<string, string> = {
   [ACTION_KIND_DIRS.message]: 'Message',
   [AI_CHATS_DIR]: 'AI chat',
   [ACTION_KIND_DIRS.note]: 'Note',
+  [ACTION_KIND_DIRS.moment]: 'Moment',
   [ACTION_KIND_DIRS.event]: 'Event',
   [ACTION_KIND_DIRS.googleDoc]: 'Google doc',
   decisions: 'Decision',

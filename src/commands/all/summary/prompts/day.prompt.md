@@ -41,6 +41,7 @@ The day's evidence stream, in time order:
 - `messages/` - Slack, iMessage, email; the HH-MM filename prefix is the send time
 - `ai-chats/` - AI working sessions (reading rules below)
 - `notes/`, `docs/`, `videos/` - notes taken, documents drafted, recordings made
+- `moments/` - personal life moments and photo/video memories (`summary:`/`when:`/`who:`/`where:`/`attachments:`): natural material for Meaningful Moments and Personal highlights; never count them toward Meetings hours
 - `events/` - calendar-sourced records (earnings calls, conferences, personal events): `what:`/`who:`/`when:` frontmatter. A session can appear both here and in `meetings/` - treat title/time twins as ONE session, preferring the meeting's actual `when:` range over the event's scheduled one
 - `recaps/` - generated daily digests of {{me.firstName}}'s activity in connected apps (GitHub, Claude Code, MyFitnessPal): itemized commits, PRs, reviews, coding sessions, logged meals and exercise. `app:` frontmatter names the app; `when:` spans first→last event and is never hours worked (rules below). The Slack recap (`app: slack`) is the exception: it digests every Slack channel he is a member of - the room he was in, not his activity - with a Channels block, What moved, Asked of you and Where things stand sections, every line tagged `[#channel HH:MM]`; lines starting `You:` are his own messages (rules below)
 

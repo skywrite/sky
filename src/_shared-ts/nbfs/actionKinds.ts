@@ -19,6 +19,7 @@ export const ACTION_KIND_DIRS = {
   image: 'images',
   meeting: 'meetings',
   message: 'messages',
+  moment: 'moments',
   note: 'notes',
   recap: 'recaps',
   video: 'videos',

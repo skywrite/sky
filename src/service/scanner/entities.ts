@@ -104,8 +104,9 @@ export function getInteractionWeight(filePath: string): number {
     return INTERACTION_WEIGHTS.day
   }
 
-  // Events folder counts as meetings regardless of filename
-  if (isActionPath('event', filePath)) {
+  // Events and moments count as real in-person time together via document who:
+  // (photo-only attachments[].rel is never read by trackPersonInteractions).
+  if (isActionPath('event', filePath) || isActionPath('moment', filePath)) {
     return INTERACTION_WEIGHTS.meeting
   }
 

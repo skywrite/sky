@@ -59,6 +59,12 @@ test('getInteractionWeight: day files and events folder', () => {
     expected: INTERACTION_WEIGHTS.meeting,
     actual: getInteractionWeight(day('actions/events/Team-Offsite.md')),
   })
+  assert({
+    given: 'a file under a moments folder with no medium segment',
+    should: 'weigh as real time together',
+    expected: INTERACTION_WEIGHTS.meeting,
+    actual: getInteractionWeight(day('actions/moments/Park-Picnic.md')),
+  })
 })
 
 test('getInteractionWeight: non-interaction files weigh 0', () => {

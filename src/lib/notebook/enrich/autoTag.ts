@@ -1,6 +1,14 @@
 import { type ModelChoice, OPUS } from '#shared/ai/models.ts'
 import { chooseTags } from './classify.ts'
-import { buildTagMenu, loadMessageCorpus, loadScoredTagMenu, type TagCount, tagHistoryFor } from './corpus.ts'
+import {
+  buildTagMenu,
+  loadMessageCorpus,
+  loadScoredTagMenu,
+  scoredTagMenu,
+  type TagCount,
+  tagHistoryFor,
+  type TagScoreRow,
+} from './corpus.ts'
 
 // Taxonomy floor: pre-2025 tags are the abandoned old style and never enter the
 // menus. Backtested via slack:tags:eval — the floor lifted any-overlap 47%→59%
@@ -78,24 +86,32 @@ export async function autoTagMessage(
   }
 }
 
+/** Filter and rank in-memory `TagScoreRow` entries into the closed topic tag menu. */
+export function scoredTopicMenu(rows: readonly TagScoreRow[]): TagCount[] {
+  return scoredTagMenu([...rows], TAXONOMY_SINCE).filter(isScoredTopic)
+}
+
 /**
  * Pick tags for a document no single archive files, such as a day's recap of
- * many Slack conversations: the classifier reads the whole document against
- * every tag in the notebook, most-scored first. Same closed menu and
- * never-throws contract as autoTagMessage; no conversation history applies.
+ * many Slack conversations or a personal moment: the classifier reads the
+ * document against every active tag in the notebook, most-scored first. Same
+ * closed menu and never-throws contract as autoTagMessage; no conversation
+ * history applies.
  */
 export async function autoTagFromScores(
   input: AutoTagInput,
-  opts: { kind?: string; comprehensive?: boolean; role: ModelChoice },
+  opts: { kind?: string; maxTags?: number; comprehensive?: boolean; role: ModelChoice; menu?: TagCount[] },
 ): Promise<string | undefined> {
   try {
-    const menu = (await loadScoredTagMenu(TAXONOMY_SINCE)).filter(isScoredTopic)
+    const rawMenu = opts.menu ?? (await loadScoredTagMenu(TAXONOMY_SINCE))
+    const menu = rawMenu.filter(isScoredTopic)
     if (menu.length === 0) return undefined
 
     const outcome = await chooseTags(
       {
         body: input.body,
         kind: opts.kind,
+        maxTags: opts.maxTags,
         comprehensive: opts.comprehensive,
         to: input.to,
         from: input.from,

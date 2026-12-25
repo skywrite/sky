@@ -2,6 +2,7 @@ import { generateText } from 'ai'
 import sharp from 'sharp'
 import { aiModelFor } from '#shared/ai/models.ts'
 import { runWithUsageSource } from '#shared/ai/usageLog.ts'
+import type { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { readMediaTakenPrefix } from './exif.ts'
 import { buildPersonAwarePhotoFilename, buildPhotoFilename, isVideoFile } from './mediaTypes.ts'
 import { type PhotoGroupInfo, resolvePeopleFilenameGrouping } from './peopleGrouping.ts'
@@ -30,6 +31,164 @@ export type DescribeModelCaller = (
   peopleFirstNames?: readonly string[],
   context?: DescribeModelContext,
 ) => Promise<string>
+
+export type MomentTitleCaller = (prompt: string, signal: AbortSignal) => Promise<string>
+
+export interface MomentTitleInputItem {
+  sceneSummary?: string
+  caption?: string
+}
+
+const MOMENT_TITLE_INSTRUCTIONS =
+  'You title a personal moment from short descriptions of its photos and video clips. ' +
+  'Return strict JSON with one string field: "title" (2 to 6 concise words capturing the shared occasion or scene across the set, ' +
+  'natural case, no numeric dates, no clock times, no file extensions, no quotes, no trailing punctuation). ' +
+  'When date and time-of-day context is provided, use it to recognize calendar occasions when supported by the visible scenes ' +
+  '(for example, gifts or a tree on December 24 is Christmas Eve rather than generic Christmas; gifts on December 25 is Christmas morning or Christmas Day; ' +
+  "fireworks on July 4 is Fourth of July; costumes on October 31 is Halloween; evening celebrations on December 31 is New Year's Eve). " +
+  'Do not include raw numeric dates or clock times in the title, and do not force a holiday or weekday name on an ordinary day. ' +
+  'Stay strictly grounded in the descriptions and date context provided; do not invent people names, places, or events not mentioned.'
+
+function timeOfDayLabel(time: string): string {
+  const hour = Number(time.split(':')[0])
+  if (!Number.isFinite(hour)) return ''
+  const normalized = hour % 24
+  if (normalized >= 5 && normalized < 12) return 'morning'
+  if (normalized >= 12 && normalized < 17) return 'afternoon'
+  if (normalized >= 17 && normalized < 21) return 'evening'
+  return 'night'
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const
+
+export function formatMomentDateContext(when: PlainDateTime, endWhen?: PlainDateTime): string {
+  const date = when.plainDate
+  const monthName = MONTH_NAMES[date.month - 1] ?? String(date.month)
+  const dateLabel = `${date.dayLong}, ${monthName} ${date.day}, ${date.year}`
+  const startPeriod = timeOfDayLabel(when.time)
+  const endPeriod = endWhen ? timeOfDayLabel(endWhen.time) : ''
+  const period =
+    startPeriod && endPeriod && startPeriod !== endPeriod ? `${startPeriod} to ${endPeriod}` : startPeriod || endPeriod
+  return period ? `${dateLabel} (${period})` : dateLabel
+}
+
+const GENERIC_MOMENT_TITLES = new Set([
+  'moment',
+  'personal moment',
+  'untitled',
+  'untitled moment',
+  'photo',
+  'photos',
+  'video',
+  'videos',
+  'image',
+  'images',
+])
+
+function cleanMomentTitle(raw: string): string | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, '')
+    .replace(/\.[^.\s]{2,5}$/, '')
+    .replace(/[.!?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned || cleaned.length > 80 || /[\r\n/\\]/.test(cleaned)) return null
+  if (GENERIC_MOMENT_TITLES.has(cleaned.toLowerCase())) return null
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+}
+
+function parseMomentTitleResponse(raw: string): string | null {
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+  const start = trimmed.indexOf('{')
+  const end = trimmed.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>
+      if (typeof parsed.title === 'string') {
+        const cleaned = cleanMomentTitle(parsed.title)
+        if (cleaned) return cleaned
+      }
+    } catch {
+      // Fall through to single-line plain text handling.
+    }
+  }
+  const firstLine = trimmed.split(/\r?\n/)[0] ?? ''
+  return cleanMomentTitle(firstLine)
+}
+
+/**
+ * Synthesize one cohesive Moment title across a batch of described photos/clips.
+ * Reuses the registered `photo-description` task model (`resolvePhotoDescriptionModel()`).
+ * - For 1 item with a `sceneSummary` and no date context, cleans and returns it directly without a model call.
+ * - For 2+ items (or when date/time context is supplied), asks the model for a single 2–6 word Moment title
+ *   grounded in the descriptions and calendar date, falling back to the first item's cleaned `sceneSummary` on error.
+ */
+export async function suggestMomentTitle(
+  items: readonly MomentTitleInputItem[],
+  options: {
+    when?: PlainDateTime
+    endWhen?: PlainDateTime
+    timeoutMs?: number
+    signal?: AbortSignal
+    callModel?: MomentTitleCaller
+  } = {},
+): Promise<string | null> {
+  const usable = items
+    .map((item) => ({
+      sceneSummary: item.sceneSummary?.trim() ?? '',
+      caption: item.caption?.trim() ?? '',
+    }))
+    .filter((item) => item.sceneSummary || item.caption)
+  if (usable.length === 0) return null
+
+  const fallback =
+    usable.map((item) => cleanMomentTitle(item.sceneSummary)).find((title): title is string => Boolean(title)) ?? null
+  if (usable.length === 1 && fallback && !options.when) return fallback
+
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  const lines = usable.slice(0, 20).map((item, idx) => {
+    const text =
+      item.sceneSummary && item.caption ? `${item.sceneSummary} — ${item.caption}` : item.sceneSummary || item.caption
+    return `${idx + 1}. ${text}`
+  })
+  const dateLine = options.when ? `Date context: ${formatMomentDateContext(options.when, options.endWhen)}\n\n` : ''
+  const prompt = `${dateLine}Photos and clips in this moment:\n${lines.join('\n')}\n\nReturn JSON: {"title": "..."}`
+
+  try {
+    const raw = options.callModel
+      ? await options.callModel(prompt, signal)
+      : await runWithUsageSource('photos:moment-title', async () => {
+          const result = await generateText({
+            ...resolvePhotoDescriptionModel(),
+            abortSignal: signal,
+            system: MOMENT_TITLE_INSTRUCTIONS,
+            prompt,
+          })
+          return result.text
+        })
+    return parseMomentTitleResponse(raw) ?? fallback
+  } catch {
+    return fallback
+  }
+}
 
 const DESCRIBE_PHOTO_INSTRUCTIONS =
   'You describe a single photograph from its visible pixels only. ' +

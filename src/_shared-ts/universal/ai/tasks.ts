@@ -128,6 +128,14 @@ export const TASK_GROUPS = [
         role: 'balanced',
         effort: 'low',
       },
+      {
+        id: 'moment-tags',
+        label: 'Moment tags',
+        description: 'Pick tags from your notebook vocabulary for personal moments',
+        instructions:
+          'Choose existing notebook tags from the moment’s title, date, place, people, note, and photo descriptions.',
+        role: 'balanced',
+      },
     ],
   },
   { label: 'Decisions', tasks: DECISION_TASKS },
