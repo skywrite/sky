@@ -119,6 +119,8 @@ export interface ServerOptions {
   workstreams?: WorkstreamsRoutesOptions
   dayReview?: ReviewRuntime
   needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
+  /** What others owe the owner; absent, /waiting-on/_api is not served */
+  waitingOn?: import('./handler/waitingOn/host.ts').WaitingSource
   tracking?: TrackingRoutesOptions
   streaks?: StreaksRoutesOptions
   made?: MadeRoutesOptions
@@ -335,6 +337,7 @@ export function createServer(options: ServerOptions): Server {
       dayReview: options.dayReview,
       tracking: options.tracking,
       needsResponse: options.needsResponse,
+      waitingOn: options.waitingOn,
       streaks: options.streaks,
       made: options.made,
       referenceFiles: options.referenceFiles,

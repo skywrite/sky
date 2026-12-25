@@ -8,7 +8,7 @@ import { agentRequest } from '../agents/bridge.ts'
 import { dueFields, pressing, sentence } from './rows.ts'
 import type { Need, NeedsYouReport } from './types.ts'
 
-interface AgentWork {
+export interface AgentWork {
   assignments: AssignmentReport | null
   pending: Report['pending']
 }
@@ -16,8 +16,8 @@ interface AgentWork {
 /** An agent runs in its own machine and can be slow to answer. The page never waits longer than this for one. */
 const PATIENCE_MS = 2500
 
-/** Asks every running agent what it is stopped on. One that does not answer keeps what it said last. */
-export function createAgentWork(host: AgentsHost) {
+/** What a running agent is working on and stopped on. One that does not answer in time keeps what it said last. */
+export function createAgentAsk(host: AgentsHost) {
   const last = new Map<string, AgentWork>()
   const asking = new Map<string, Promise<AgentWork>>()
 
@@ -37,6 +37,19 @@ export function createAgentWork(host: AgentsHost) {
     return job
   }
 
+  return async (agent: AgentSummary): Promise<AgentWork | null> => {
+    if (agent.status !== 'running' && agent.status !== 'degraded') return null
+    const work = await Promise.race([
+      ask(agent),
+      new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
+    ])
+    return work ?? last.get(agent.key) ?? null
+  }
+}
+export type AgentAsk = ReturnType<typeof createAgentAsk>
+
+/** What every agent needs the owner for. */
+export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk(host)) {
   return async (now: ZonedDateTime, failed: NeedsYouReport['failed']): Promise<Need[]> => {
     const { agents } = await host.list()
     const rows = await Promise.all(
@@ -53,12 +66,7 @@ export function createAgentWork(host: AgentsHost) {
             says: `Sky couldn’t check all requests from ${agent.name}. It will retry when connected.`,
             href: `/agents/${agent.key}`,
           })
-        if (agent.status !== 'running' && agent.status !== 'degraded') return agentRows(agent, null, now, requests)
-        const work = await Promise.race([
-          ask(agent),
-          new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
-        ])
-        return agentRows(agent, work ?? last.get(agent.key) ?? null, now, requests)
+        return agentRows(agent, await ask(agent), now, requests)
       }),
     )
     return rows.flat()

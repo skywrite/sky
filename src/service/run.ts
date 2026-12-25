@@ -64,6 +64,7 @@ import siteHtmlHandler from './handler/siteHtml.ts'
 import { createStreaksHost } from './handler/streaks/createStreaksHost.ts'
 import { createTrackingHost } from './handler/tracking/createTrackingHost.ts'
 import { createVoiceHost } from './handler/voice/createVoiceHost.ts'
+import { createServiceWaitingOn } from './handler/waitingOn/service.ts'
 import { createWeekHost } from './handler/week/createWeekHost.ts'
 import { createWorkstreamsHost } from './handler/workstreams/createWorkstreamsHost.ts'
 import { serviceStatusRoutes } from './health.ts'
@@ -279,6 +280,7 @@ const server = createServer({
   workstreams,
   dayReview,
   needsResponse,
+  waitingOn: createServiceWaitingOn(config, ownerAddresses),
   tracking,
   streaks: createStreaksHost(config),
   made,

@@ -7,7 +7,7 @@ import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
 import type { ServiceNeedsResponseHost } from '../day/needsResponse.ts'
 import type { FutureRoutesOptions } from '../future/mod.ts'
 import type { OutboxRoutesOptions } from '../outbox/mod.ts'
-import { createAgentWork } from './agents.ts'
+import { type AgentAsk, createAgentWork } from './agents.ts'
 import { createAside } from './aside.ts'
 import { decisionRows } from './decisions.ts'
 import { askedOnce, askOfMessage, messageId, messageRow } from './messages.ts'
@@ -34,6 +34,8 @@ export interface NeedsYouOptions {
   decisions?: FutureRoutesOptions
   projects?: () => Promise<WorkstreamRecord[]>
   agents?: AgentsHost
+  /** Shared with Waiting On, so an agent is asked once for both */
+  askAgent?: AgentAsk
   outbox?: Pick<OutboxRoutesOptions, 'report'>
   /** Test seams: production asks the model Settings assigns to Needs You */
   read?: ReadAsks
@@ -93,7 +95,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
     find: options.find,
   })
   const aside = createAside({ file: file('aside'), timeDir: options.timeDir, today })
-  const agentWork = options.agents && createAgentWork(options.agents)
+  const agentWork = options.agents && createAgentWork(options.agents, options.askAgent)
   /** The last trouble with each source, so a page that asks every minute does not fill the log with it */
   const trouble = new Map<string, string>()
 

@@ -76,6 +76,7 @@ import {
   isPathWithinRoots,
 } from './markdown-preview/mod.ts'
 import { createMeetingRoutes } from './meetings/mod.ts'
+import { createAgentAsk } from './needsYou/agents.ts'
 import { createNeedsYouHost, type NeedsYouOptions } from './needsYou/host.ts'
 import { createNeedsYouRoutes } from './needsYou/mod.ts'
 import { profileLinks } from './needsYou/rows.ts'
@@ -105,6 +106,8 @@ import {
   vocabularyOf,
 } from './vocabulary/mod.ts'
 import { createVoiceRoutes, type VoiceRoutesOptions } from './voice/mod.ts'
+import { createWaitingHost, type WaitingSource } from './waitingOn/host.ts'
+import { createWaitingRoutes } from './waitingOn/mod.ts'
 import { createWeekRoutes, type WeekCommands } from './week/mod.ts'
 import { createWhiteboardRoutes } from './whiteboard/mod.ts'
 import { createWorkstreamFileRoutes } from './workstreams/files.ts'
@@ -145,6 +148,8 @@ export interface HttpHandlerOptions {
   needsResponse?: import('./day/needsResponse.ts').ServiceNeedsResponseHost
   /** Test seam: production asks the model Settings assigns to Needs You what each request wants */
   needsYou?: Pick<NeedsYouOptions, 'read' | 'find'>
+  /** What others owe the owner; absent, /waiting-on/_api is not served */
+  waitingOn?: WaitingSource
   todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
   reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
   journal?: JournalOptions
@@ -571,6 +576,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.made) app.route('/made/_api', createMadeRoutes(options.made))
   if (options.referenceFiles) app.route('/made/reference-files/_api', createReferenceRoutes(options.referenceFiles))
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
+  // Needs You and Waiting On list different sides of the same agents' work.
+  const askAgent = options.agents && createAgentAsk(options.agents)
+  const nameLinks = profiles ? async () => profileLinks(await profiles.index()) : undefined
+  const hasOwner = () => !options.agents?.identity()
   app.route(
     '/needs-you/_api',
     createNeedsYouRoutes(
@@ -580,17 +589,33 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         timeDir: chat?.timeDir ?? path.join(markdownBaseDir, 'time'),
         now: options.now ?? fetchNowSync,
         owner,
-        links: profiles ? async () => profileLinks(await profiles.index()) : undefined,
+        links: nameLinks,
         messages: options.needsResponse,
         decisions: options.future,
         projects: options.workstreams && (() => options.workstreams!.store.list()),
         agents: options.agents,
+        askAgent,
         outbox: options.outbox,
         ...options.needsYou,
       }),
-      { available: () => !options.agents?.identity() },
+      { available: hasOwner },
     ),
   )
+  if (options.waitingOn)
+    app.route(
+      '/waiting-on/_api',
+      createWaitingRoutes(
+        createWaitingHost({
+          ...options.waitingOn,
+          now: options.now ?? fetchNowSync,
+          links: nameLinks,
+          requests: options.needsResponse?.requests,
+          agents: options.agents,
+          askAgent,
+        }),
+        { available: hasOwner },
+      ),
+    )
 
   // A file dropped on the day: the upload, its read-back, the run, its questions.
   // A navigation opens the page; a fetch of the same path reads the job.

@@ -37,6 +37,8 @@ export interface ReplyOptions extends MessageHost {
   rulesDirectory?: string
   research?: ReplyResearch
   plan?: typeof planReply
+  /** What the writer is asked for */
+  input?: typeof replyInput
   write?: typeof ghostwrite
   prepare?: typeof prepareReply
   verify?: typeof verifyRoutine
@@ -117,6 +119,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
     directory,
     store,
     plan = planReply,
+    input: inputFor = replyInput,
     write = ghostwrite,
     prepare = prepareReply,
     verify = verifyRoutine,
@@ -245,7 +248,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
         })
       } catch {
         throw new SendError(
-          'The reply was sent, but Today could not record it. Check the original conversation before continuing. Do not resend.',
+          'The reply was sent, but Sky could not record it. Check the original conversation before continuing. Do not resend.',
           true,
         )
       }
@@ -288,7 +291,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
       if (!existing) await save()
       if (command.action === 'write') {
         delete state.plan
-        const record = store.initial(replyInput(item, command.text), command.text, source, key)
+        const record = store.initial(inputFor(item, command.text), command.text, source, key)
         record.versions[0].author = 'you'
         record.versions[0].accepted = true
         state.provisional = record
@@ -301,7 +304,7 @@ export function createReplyService(queue: ReplyQueue, options: ReplyOptions) {
         state.planning = mode
         state.plan = proposal
         state.answer = answer
-        const input = replyInput(item, answer ?? proposal!.meaning)
+        const input = inputFor(item, answer ?? proposal!.meaning)
         signal?.throwIfAborted()
         let written = await write(store, input, signal)
         if (!automatic && hasReplyPlaceholder(written.draft)) {

@@ -1,5 +1,5 @@
 import * as path from 'node:path'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
@@ -84,6 +84,39 @@ const ReplyRequest = z.strictObject({
   version: z.string().min(1).max(512),
   command: ReplyCommand,
 })
+/** One step of writing, reviewing or sending a reply. Every refusal says whether anything was sent. */
+export async function answerReply(c: Context, run: ReplyService['run']): Promise<Response> {
+  const body: unknown = await c.req.json().catch(() => null)
+  try {
+    const result = ReplyRequest.safeParse(body)
+    if (!result.success) return c.json({ error: 'Check the reply and try again. No changes were made.' }, 400)
+    const { id, version, command } = result.data
+    const release = hold(command.action === 'send' ? 'message send' : 'response draft')
+    try {
+      return c.json(await run(id, version, command, c.req.raw.signal))
+    } finally {
+      release()
+    }
+  } catch (error) {
+    if (error instanceof SendError) return c.json({ error: error.message, uncertain: error.uncertain }, 409)
+    if (error instanceof WritingVoiceError) return c.json({ error: error.message }, error.status)
+    if (
+      body &&
+      typeof body === 'object' &&
+      'command' in body &&
+      (body.command as { action?: string } | null)?.action === 'send'
+    )
+      return c.json(
+        { error: 'Delivery is unconfirmed. Check the original conversation before trying again.', uncertain: true },
+        503,
+      )
+    return c.json(
+      { error: 'Sky couldn’t complete this step. Check the connection or try again. Nothing was sent.' },
+      503,
+    )
+  }
+}
+
 export function registerReplies(app: Hono, replies: ReplyService, checkSameOrigin: (req: Request) => string | null) {
   const route = '/needs-response'
   app.get(route + '/activity', async (c) => {
@@ -109,44 +142,14 @@ export function registerReplies(app: Hono, replies: ReplyService, checkSameOrigi
       if (blocked) return c.json({ error: blocked }, 403)
       if (!c.req.header('Content-Type')?.startsWith('application/json'))
         return c.json({ error: 'Expected a JSON request.' }, 400)
-      const body: unknown = await c.req.json().catch(() => null)
+      if (action === 'reply') return answerReply(c, replies.run)
       try {
-        if (action === 'delegation') {
-          const result = RuleChange.safeParse(body)
-          if (!result.success) return c.json({ error: 'Check your delegation settings and try again.' }, 400)
-          return c.json(await replies.settings(result.data))
-        }
-        const result = ReplyRequest.safeParse(body)
-        if (!result.success) return c.json({ error: 'Check the reply and try again. No changes were made.' }, 400)
-        const { id, version, command } = result.data
-        const release = hold(command.action === 'send' ? 'message send' : 'response draft')
-        try {
-          return c.json(await replies.run(id, version, command, c.req.raw.signal))
-        } finally {
-          release()
-        }
+        const result = RuleChange.safeParse(await c.req.json().catch(() => null))
+        if (!result.success) return c.json({ error: 'Check your delegation settings and try again.' }, 400)
+        return c.json(await replies.settings(result.data))
       } catch (error) {
-        if (error instanceof SendError) return c.json({ error: error.message, uncertain: error.uncertain }, 409)
         if (error instanceof WritingVoiceError) return c.json({ error: error.message }, error.status)
-        if (
-          body &&
-          typeof body === 'object' &&
-          'command' in body &&
-          (body.command as { action?: string } | null)?.action === 'send'
-        )
-          return c.json(
-            { error: 'Delivery is unconfirmed. Check the original conversation before trying again.', uncertain: true },
-            503,
-          )
-        return c.json(
-          {
-            error:
-              action === 'reply'
-                ? 'Sky couldn’t complete this step. Check the connection or try again. Nothing was sent.'
-                : 'Could not save your delegation settings. Reopen them and try again.',
-          },
-          503,
-        )
+        return c.json({ error: 'Could not save your delegation settings. Reopen them and try again.' }, 503)
       }
     })
   }
