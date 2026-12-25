@@ -438,7 +438,9 @@ With **Include future files** off, access follows the file identities captured a
 A new file at the same path does not inherit access. Changes made in place remain visible.
 A folder can contain up to 10,000 entries. Hidden names, symbolic links and multiply linked files are excluded.
 
-Assignments use `linked_folders` and guest chat uses `agent_broker`.
+In the owner's **Chat**, a managed agent can check active folder names and permissions with `list_linked_folders`.
+This lookup starts no project and reads no files.
+Assignments use `linked_folders` and chat inside the guest uses `agent_broker`.
 Start with `{"op":"folders"}`, then use `folder.list` with a folder ID and follow its `after` cursor.
 The guest sees relative names. The Mac checks the directory, grant and file version on each operation.
 `folder.read` returns document text or an oriented image preview for the model.

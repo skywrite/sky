@@ -10,8 +10,86 @@ import * as memory from '#shared/models/Memory/mod.ts'
 import * as prompts from '#shared/prompts/load.ts'
 import { assert, test } from '#test'
 import { withAgentAutonomy } from './autonomyPrompt.ts'
+import * as broker from './broker/client.ts'
+import { readOnly } from './folders/protocol.ts'
+import * as terminal from './terminal/mod.ts'
 
 const agent = { name: 'Atlas', role: 'Writer' }
+
+test('managed agent Chat can check folder access without reading a file or starting an assignment', async () => {
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 1, text: 1, reasoning: 0 },
+  }
+  const lookup = {
+    content: [{ type: 'tool-call' as const, toolName: 'list_linked_folders', toolCallId: 'lookup', input: '{}' }],
+    finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
+    usage,
+    warnings: [],
+  }
+  const reply = {
+    content: [
+      {
+        type: 'text' as const,
+        text: JSON.stringify({ intent: 'reply', reply: 'Checked.', title: '', due: '', sources: [] }),
+      },
+    ],
+    finishReason: { unified: 'stop' as const, raw: 'stop' },
+    usage,
+    warnings: [],
+  }
+  const model = new MockLanguageModelV4({ doGenerate: [lookup, reply, lookup, reply, lookup, reply, reply] })
+  const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const request = spyOn(broker, 'requestBroker')
+    .mockResolvedValueOnce({
+      ok: true,
+      message: '',
+      folders: [{ id: 'private-id', name: 'Samples', access: readOnly }],
+    })
+    .mockResolvedValueOnce({ ok: true, message: '', folders: [] })
+    .mockResolvedValue({ ok: false, message: 'Broker unavailable.' })
+  const check = () => replyToOwner({ message: 'Is my folder linked?' }, AbortSignal.timeout(5000))
+  const result = (step: number) =>
+    JSON.stringify(model.doGenerateCalls[step]?.prompt.find((part) => part.role === 'tool'))
+  try {
+    const linked = await check()
+    await check()
+    await check()
+    guest.mockReturnValue(false)
+    await check()
+    assert({
+      given: 'a link, an empty list, a failed check and a non-guest chat',
+      should: 'show only live names and access, distinguish failures and keep the lookup guest-only',
+      actual: [
+        linked.intent,
+        request.mock.calls.map(([input]) => input),
+        result(1).includes('Samples'),
+        result(1).includes('trash'),
+        result(1).includes('private-id'),
+        result(3).includes('folders'),
+        result(3).includes('Samples'),
+        result(5).includes('Could not verify'),
+        model.doGenerateCalls[6]?.tools?.some((tool) => tool.name === 'list_linked_folders') ?? false,
+      ],
+      expected: [
+        'reply',
+        [{ op: 'folders' }, { op: 'folders' }, { op: 'folders' }],
+        true,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+      ],
+    })
+  } finally {
+    request.mockRestore()
+    guest.mockRestore()
+    select.mockRestore()
+  }
+})
 
 test('Standing guidance follows the installation identity and the current prompt on each new chat', async () => {
   let text = await readFile(new URL('./prompts/autonomy.prompt.md', import.meta.url), 'utf8')
