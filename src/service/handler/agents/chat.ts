@@ -128,6 +128,12 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         message: text,
       },
       AbortSignal.timeout(60_000),
+      sharedDocuments.length && store.readShared
+        ? async (id, version, offset) =>
+            sharedDocuments.some((d) => d.id === id && d.version === version)
+              ? store.readShared?.(id, version, offset)
+              : undefined
+        : undefined,
     ).catch(() => {
       throw new AgentError(
         'The agent could not reply. Check shared model access and limits in Profile, or connect its Reasoning model in the agent’s notebook. Then resend.',

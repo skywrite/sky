@@ -1,7 +1,7 @@
 import * as path from 'node:path'
 import { slackAuthStatus } from '#commands/all/slack/lib/authStatus.ts'
 import type * as Config from '#config'
-import { collectionSources } from '#lib/agents/collectionSources.ts'
+import { collectionSources, readShared } from '#lib/agents/collectionSources.ts'
 import { operationStatus } from '#lib/agents/maintenance/health.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { SendPermissions } from '#lib/messaging/permissions.ts'
@@ -37,6 +37,7 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
     storage.contentRoot,
     storage.initialize,
   )
+  store.readShared = (id, version, offset) => readShared(config.DIR_BASE, config.DIR_STATE, id, version, offset)
   store.sharedSources = (query, preferred) => collectionSources(config.DIR_BASE, config.DIR_STATE, query, preferred)
   store.operationStatus = async (id) =>
     config.HEADLESS && terminalGuest()

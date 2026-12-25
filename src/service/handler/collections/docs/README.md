@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-21
+updated: 2026-12-23
 ---
 
 # Collections
@@ -129,7 +129,7 @@ The guest writes one searchable Markdown entry in `library/Shared/` per source, 
 Approved originals and transcript bytes go under the corresponding attachments directory.
 The owner rechecks the grants before sending and tracks which reviewed versions were acknowledged.
 A local delivery index tracks versions, incomplete extraction and file fingerprints.
-Agent chat and private drafts can cite bounded excerpts from unchanged deliveries.
+Agent chat and private drafts can page through unchanged deliveries beyond their initial search excerpts.
 Every range read verifies the managed source and revision.
 An independent draft check gets the same evidence and the runner checks it again before applying a result.
 Shared content confers no permission to send, publish or execute instructions.

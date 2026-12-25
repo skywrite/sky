@@ -1,4 +1,4 @@
-import type { SharedSource } from '#lib/agents/collectionSources.ts'
+import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
@@ -26,6 +26,7 @@ export function assignmentChecks(options: {
   linked?: SharedSource[]
   shared: SharedSource[]
   search: WorkstreamStore['sharedSources']
+  readShared?: WorkstreamStore['readShared']
   artifacts: { id: string; content: string; error?: string; truncated: boolean }[]
 }) {
   const { work, activity, grant, now, runId, assess, signal, terminal, shared, search, artifacts } = options
@@ -34,11 +35,23 @@ export function assignmentChecks(options: {
   const repairing = repairIncident(work)
   const linked = options.linked ?? []
   const queries = new Map<string, SharedSource[]>()
+  const opened = new Map<string, SharedPassage[]>()
   const cache = new Map<string, ActionVerification>()
   const sources = () => {
     const docs = new Map([...linked, ...shared].map((s) => [s.id, s]))
     for (const hits of queries.values()) {
       for (const hit of hits) if (!docs.has(hit.id)) docs.set(hit.id, hit)
+    }
+    for (const [id, parts] of opened) {
+      const first = parts[0]
+      const continuous = parts.every((p, i) => (i ? p.offset === parts[i - 1].next : p.offset === 0))
+      docs.set(id, {
+        id,
+        title: first.title,
+        version: first.version,
+        content: parts.map((p) => p.content).join(continuous ? '' : '\n…\n'),
+        truncated: !!first.partial || !continuous || parts.at(-1)?.next !== undefined,
+      })
     }
     return [...assignmentSources(work), ...docs.values(), ...(terminal?.evidence() ?? [])]
   }
@@ -51,6 +64,18 @@ export function assignmentChecks(options: {
     references: linked.map(({ id, title }) => ({ id, title })),
     read(id: string) {
       return artifacts.find((a) => a.id === id) ?? sources().find((s) => s.id === id)
+    },
+    async passage(id: string, offset: number) {
+      const hit = sources().find((s) => s.id === id)
+      if (!hit || !id.startsWith('shared-') || !options.readShared) return
+      const page = await options.readShared(id, hit.version, offset)
+      if (!page) return
+      const prior = opened.get(id) ?? []
+      opened.set(
+        id,
+        [...prior.filter((p) => p.offset !== offset), page].sort((a, b) => a.offset - b.offset),
+      )
+      return page
     },
     async research(query: string) {
       const words = query
@@ -68,6 +93,10 @@ export function assignmentChecks(options: {
       return [...local, ...hits]
     },
     async assertFresh() {
+      for (const [id, parts] of opened) {
+        if (!(await options.readShared?.(id, parts[0].version, 0)))
+          throw new WorkstreamError('A shared document changed or was revoked. Refresh the evidence.', 409)
+      }
       for (const [query, hits] of queries) {
         if (JSON.stringify(await search(query)) !== JSON.stringify(hits))
           throw new WorkstreamError('The research sources changed. Retry the assignment with the latest evidence.', 409)

@@ -280,7 +280,7 @@ export function collections(
   routes.post('/receive/:action', async (c) => {
     const identity = guest()
     if (!identity) return c.notFound()
-    const agent = agentKey(identity.name)
+    const agent = identity.folder ?? agentKey(identity.name)
     const { body } = z.object({ agent: z.literal(agent), body: z.unknown() }).parse(await c.req.json())
     const header = { agent, protocol: 1 }
     switch (c.req.param('action')) {

@@ -120,3 +120,76 @@ test('Research is scoped to assignment records and detects a source change befor
     })
   })
 })
+
+test('Shared reading distinguishes excerpts, gaps, partial extraction and revoked access at the decision boundary', async () => {
+  await withAssignment('Review the full schedule.', async (store, id) => {
+    const work = (await store.get(id))!
+    const shared = ['schedule', 'appendix'].map((name) => ({
+      id: 'shared-' + name,
+      title: name,
+      version: '1',
+      content: 'Excerpt',
+      truncated: true,
+    }))
+    let available = true
+    const checks = assignmentChecks({
+      work,
+      activity: work.activities[0],
+      grant: await store.getGrant(id),
+      now,
+      runId: 'test',
+      signal: new AbortController().signal,
+      shared,
+      search: async () => [],
+      artifacts: [],
+      readShared: async (source, version, offset) => {
+        const hit = shared.find((s) => s.id === source && s.version === version)
+        if (!available || !hit) return
+        const text = 'AAAABBBBCCCC'
+        return {
+          ...hit,
+          offset,
+          total: text.length,
+          content: text.slice(offset, offset + 4),
+          next: offset + 4 < text.length ? offset + 4 : undefined,
+          partial: source === 'shared-appendix',
+        }
+      },
+      assess: async () => {
+        throw new Error('No review requested.')
+      },
+    })
+    const status = (key: string) => {
+      const source = checks.read(key)
+      return source && 'truncated' in source && source.truncated
+    }
+    const schedule = shared[0].id
+    const appendix = shared[1].id
+    const unknown = await checks.passage('shared-private', 0)
+    await checks.passage(schedule, 0)
+    await checks.passage(schedule, 8)
+    const gap = status(schedule)
+    await checks.passage(schedule, 4)
+    for (const offset of [0, 4, 8]) await checks.passage(appendix, offset)
+    await checks.assertFresh()
+    available = false
+    const revoked = await checks.assertFresh().then(
+      () => false,
+      () => true,
+    )
+    assert({
+      given: 'a skipped range, two fully paged sources including a partial extraction, then revocation',
+      should: 'recognize only consecutive complete evidence and reject stale work',
+      actual: [
+        unknown,
+        gap,
+        status(schedule),
+        checks.read(schedule)?.content,
+        status(appendix),
+        await checks.passage(schedule, 4),
+        revoked,
+      ],
+      expected: [undefined, true, false, 'AAAABBBBCCCC', true, undefined, true],
+    })
+  })
+})

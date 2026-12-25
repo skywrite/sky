@@ -786,6 +786,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                     }))
                 : [],
               search: (query) => store.sharedSources(query),
+              readShared: store.readShared,
               artifacts: previousArtifacts,
             })
           : undefined

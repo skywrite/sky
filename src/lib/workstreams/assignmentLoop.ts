@@ -105,6 +105,13 @@ export async function superviseAssignment(
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(500) }),
       execute: ({ query }) => once(() => checks.research(query)),
     }),
+    read_shared_document: tool({
+      description:
+        'Open a shared source returned by research at offset 0. Follow next through the complete version. Cite the page, timestamp or sheet range. Disclose any gaps, unread portions and partial extraction.',
+      inputSchema: z.strictObject({ id: z.string().max(100), offset: z.number().int().nonnegative() }),
+      execute: ({ id, offset }) =>
+        once(async () => (await checks.passage(id, offset)) ?? { error: 'Shared source changed or unavailable.' }),
+    }),
     read_artifact: tool({
       description: 'Read an assignment artifact or source by its supplied ID, including terminal-1, terminal-2, etc.',
       inputSchema: z.strictObject({ id: z.string().min(1).max(250) }),

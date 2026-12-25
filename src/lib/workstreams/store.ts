@@ -53,6 +53,7 @@ export class WorkstreamStore {
       }
     | undefined
   >
+  readShared?: import('#lib/agents/collectionSources.ts').ReadShared
   sharedSources: (
     query: string,
     preferred?: string,
