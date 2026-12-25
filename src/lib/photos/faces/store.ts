@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { withLock } from '#lib/outbox/files.ts'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { FaceRecognitionModelId } from '#shared/config/types.ts'
 import { instantNow } from '#universal/dates/nbdt/mod.ts'
@@ -211,16 +212,34 @@ export interface CachedFaceRegion {
 }
 
 const REGION_TTL_MS = 30 * 60 * 1000
+const MAX_CACHED_REGIONS = 2000
+
+function samePersonForRemoval(
+  entryName: string,
+  entryPath: string | undefined,
+  targetName: string,
+  targetPath: string | undefined,
+): boolean {
+  const key = personIdentityKey(targetName, targetPath)
+  if (personIdentityKey(entryName, entryPath) === key) return true
+  // Only fall back to name-only matching when at least one side has no canonical personPath,
+  // so forgetting one namesake with a distinct personPath never deletes another person's examples.
+  if (targetPath && entryPath) return false
+  return entryName.trim().toLowerCase() === targetName.trim().toLowerCase()
+}
 
 export class LocalFaceStore {
   private readonly dir: string
   private readonly filePath: string
+  private readonly lockPath: string
   private readonly regions = new Map<string, CachedFaceRegion>()
+  private writeQueue: Promise<void> = Promise.resolve()
 
   constructor(notebookBaseDir: string, skyLocalDir = DIR_SKY_LOCAL) {
     const hash = createHash('sha256').update(path.resolve(notebookBaseDir)).digest('hex').slice(0, 16)
     this.dir = path.join(skyLocalDir, 'face-recognition', hash)
     this.filePath = path.join(this.dir, 'index.json')
+    this.lockPath = path.join(this.dir, 'index.lock')
   }
 
   private async read(): Promise<FaceStoreData> {
@@ -233,8 +252,12 @@ export class LocalFaceStore {
         rejections: Array.isArray(raw.rejections) ? raw.rejections : [],
         ignored: Array.isArray(raw.ignored) ? raw.ignored : [],
       }
-    } catch {
-      return { version: 1, examples: [], autoTags: [], rejections: [], ignored: [] }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        return { version: 1, examples: [], autoTags: [], rejections: [], ignored: [] }
+      }
+      // Never swallow transient I/O or JSON parse errors: returning an empty store here would wipe index.json on next write.
+      throw err
     }
   }
 
@@ -245,14 +268,39 @@ export class LocalFaceStore {
       await writeFile(partial, JSON.stringify(data, null, 2), { mode: 0o600 })
       await rename(partial, this.filePath)
     } finally {
-      await rm(partial, { force: true })
+      await rm(partial, { force: true }).catch(() => {})
     }
+  }
+
+  /** Serialize read-modify-write operations in-process and across processes so concurrent updates never clobber. */
+  private mutate<T>(
+    fn: (data: FaceStoreData) => Promise<{ value: T; dirty: boolean }> | { value: T; dirty: boolean },
+  ): Promise<T> {
+    const next = this.writeQueue.then(async () => {
+      await mkdir(this.dir, { recursive: true, mode: 0o700 })
+      return await withLock(this.lockPath, async () => {
+        const data = await this.read()
+        const { value, dirty } = await fn(data)
+        if (dirty) await this.write(data)
+        return value
+      })
+    })
+    this.writeQueue = next.then(
+      () => {},
+      () => {},
+    )
+    return next
   }
 
   private pruneRegions(): void {
     const now = performance.now()
     for (const [id, region] of this.regions) {
       if (region.expiresAtMs <= now) this.regions.delete(id)
+    }
+    while (this.regions.size > MAX_CACHED_REGIONS) {
+      const oldest = this.regions.keys().next().value
+      if (!oldest) break
+      this.regions.delete(oldest)
     }
   }
 
@@ -265,12 +313,45 @@ export class LocalFaceStore {
       expiresAtMs: performance.now() + REGION_TTL_MS,
     }
     this.regions.set(region.regionId, region)
+    if (this.regions.size > MAX_CACHED_REGIONS) this.pruneRegions()
     return region
   }
 
   getCachedRegion(regionId: string): CachedFaceRegion | null {
     this.pruneRegions()
     return this.regions.get(regionId) ?? null
+  }
+
+  /** Load a single read-only snapshot so batch face matching reads `index.json` once per photo. */
+  async snapshot(): Promise<FaceStoreData> {
+    return await this.read()
+  }
+
+  confirmedExampleFromSnapshot(
+    data: FaceStoreData,
+    fileDigest: string,
+    boxKey: string,
+    modelId: FaceRecognitionModelId,
+  ): { example: FaceExample; confirmedPhotos: number } | null {
+    const match = data.examples.find(
+      (ex) => ex.modelId === modelId && ex.fileDigest === fileDigest && faceBoxKey(ex.box) === boxKey,
+    )
+    if (!match) return null
+    const key = personIdentityKey(match.personName, match.personPath)
+    const digests = new Set(
+      data.examples
+        .filter((ex) => ex.modelId === modelId && personIdentityKey(ex.personName, ex.personPath) === key)
+        .map((ex) => ex.fileDigest),
+    )
+    return { example: match, confirmedPhotos: digests.size }
+  }
+
+  matchFromSnapshot(
+    data: FaceStoreData,
+    embedding: readonly number[],
+    options: { modelId: FaceRecognitionModelId; fileDigest: string; boxKey: string },
+  ): FaceMatchDecision {
+    return matchFaceEmbedding(embedding, data.examples, { ...options, rejections: data.rejections })
   }
 
   async summary(): Promise<{ totalExamples: number; peopleCount: number; byPerson: Record<string, number> }> {
@@ -288,12 +369,8 @@ export class LocalFaceStore {
 
   async examplesForPerson(personName: string, personPath?: string): Promise<number> {
     const data = await this.read()
-    const key = personIdentityKey(personName, personPath)
-    return data.examples.filter(
-      (ex) =>
-        personIdentityKey(ex.personName, ex.personPath) === key ||
-        ex.personName.toLowerCase() === personName.trim().toLowerCase(),
-    ).length
+    return data.examples.filter((ex) => samePersonForRemoval(ex.personName, ex.personPath, personName, personPath))
+      .length
   }
 
   async match(
@@ -301,19 +378,23 @@ export class LocalFaceStore {
     options: { modelId: FaceRecognitionModelId; fileDigest: string; boxKey: string },
   ): Promise<FaceMatchDecision> {
     const data = await this.read()
-    return matchFaceEmbedding(embedding, data.examples, { ...options, rejections: data.rejections })
+    return this.matchFromSnapshot(data, embedding, options)
   }
 
   async recordAutoTag(input: Omit<PendingAutoTag, 'id' | 'createdAt'>): Promise<PendingAutoTag> {
-    const data = await this.read()
-    const existing = data.autoTags.find(
-      (t) => t.docPath === input.docPath && t.file === input.file && t.boxKey === input.boxKey,
-    )
-    if (existing) return existing
-    const tag: PendingAutoTag = { ...input, id: randomUUID(), createdAt: instantNow().toString() }
-    data.autoTags.push(tag)
-    await this.write(data)
-    return tag
+    return await this.mutate((data) => {
+      const existing = data.autoTags.find(
+        (t) =>
+          t.docPath === input.docPath &&
+          t.file === input.file &&
+          t.boxKey === input.boxKey &&
+          t.modelId === input.modelId,
+      )
+      if (existing) return { value: existing, dirty: false }
+      const tag: PendingAutoTag = { ...input, id: randomUUID(), createdAt: instantNow().toString() }
+      data.autoTags.push(tag)
+      return { value: tag, dirty: true }
+    })
   }
 
   async pendingAutoTagsFor(docPath: string, file: string): Promise<PendingAutoTag[]> {
@@ -328,17 +409,7 @@ export class LocalFaceStore {
     modelId: FaceRecognitionModelId,
   ): Promise<{ example: FaceExample; confirmedPhotos: number } | null> {
     const data = await this.read()
-    const match = data.examples.find(
-      (ex) => ex.modelId === modelId && ex.fileDigest === fileDigest && faceBoxKey(ex.box) === boxKey,
-    )
-    if (!match) return null
-    const key = personIdentityKey(match.personName, match.personPath)
-    const digests = new Set(
-      data.examples
-        .filter((ex) => ex.modelId === modelId && personIdentityKey(ex.personName, ex.personPath) === key)
-        .map((ex) => ex.fileDigest),
-    )
-    return { example: match, confirmedPhotos: digests.size }
+    return this.confirmedExampleFromSnapshot(data, fileDigest, boxKey, modelId)
   }
 
   /** Record a confirmed example after a person is chosen/confirmed for a face region. */
@@ -347,76 +418,94 @@ export class LocalFaceStore {
     personName: string
     personPath?: string
   }): Promise<FaceExample> {
-    const data = await this.read()
-    const { region, personName, personPath } = input
-    const pKey = personIdentityKey(personName, personPath)
+    return await this.mutate((data) => {
+      const { region, personName, personPath } = input
+      const pKey = personIdentityKey(personName, personPath)
 
-    // Remove any previous example, pending auto-tag, or ignore mark for the exact same image + box.
-    data.examples = data.examples.filter(
-      (ex) => !(ex.fileDigest === region.fileDigest && faceBoxKey(ex.box) === region.boxKey),
-    )
-    data.autoTags = data.autoTags.filter((t) => !(t.fileDigest === region.fileDigest && t.boxKey === region.boxKey))
-    data.ignored = data.ignored.filter((i) => !(i.fileDigest === region.fileDigest && i.boxKey === region.boxKey))
-    data.rejections = data.rejections.filter(
-      (r) => !(r.fileDigest === region.fileDigest && r.boxKey === region.boxKey && r.personKey === pKey),
-    )
+      // Scope replacement to the active model pack so confirming under one pack preserves another pack's vectors.
+      data.examples = data.examples.filter(
+        (ex) =>
+          !(
+            ex.modelId === region.modelId &&
+            ex.fileDigest === region.fileDigest &&
+            faceBoxKey(ex.box) === region.boxKey
+          ),
+      )
+      data.autoTags = data.autoTags.filter(
+        (t) => !(t.modelId === region.modelId && t.fileDigest === region.fileDigest && t.boxKey === region.boxKey),
+      )
+      data.ignored = data.ignored.filter((i) => !(i.fileDigest === region.fileDigest && i.boxKey === region.boxKey))
+      data.rejections = data.rejections.filter(
+        (r) => !(r.fileDigest === region.fileDigest && r.boxKey === region.boxKey && r.personKey === pKey),
+      )
 
-    const example: FaceExample = {
-      id: randomUUID(),
-      modelId: region.modelId,
-      personName: personName.trim(),
-      ...(personPath ? { personPath } : {}),
-      embedding: [...region.embedding],
-      sourceDoc: region.docPath,
-      sourceFile: region.file,
-      fileDigest: region.fileDigest,
-      box: region.box,
-      createdAt: instantNow().toString(),
-    }
-    data.examples.push(example)
-    await this.write(data)
-    return example
+      const example: FaceExample = {
+        id: randomUUID(),
+        modelId: region.modelId,
+        personName: personName.trim(),
+        ...(personPath ? { personPath } : {}),
+        embedding: [...region.embedding],
+        sourceDoc: region.docPath,
+        sourceFile: region.file,
+        fileDigest: region.fileDigest,
+        box: region.box,
+        createdAt: instantNow().toString(),
+      }
+      data.examples.push(example)
+      return { value: example, dirty: true }
+    })
   }
 
   /** Reject or dismiss a match for a region, removing any old example/auto-tag and suppressing repeat guesses. */
   async rejectRegion(input: { region: CachedFaceRegion; personName?: string; personPath?: string }): Promise<void> {
-    const data = await this.read()
-    const { region, personName, personPath } = input
-    data.examples = data.examples.filter(
-      (ex) => !(ex.fileDigest === region.fileDigest && faceBoxKey(ex.box) === region.boxKey),
-    )
-    data.autoTags = data.autoTags.filter((t) => !(t.fileDigest === region.fileDigest && t.boxKey === region.boxKey))
-    if (personName || personPath) {
-      const key = personIdentityKey(personName ?? '', personPath)
-      const exists = data.rejections.some(
-        (r) => r.fileDigest === region.fileDigest && r.boxKey === region.boxKey && r.personKey === key,
+    await this.mutate((data) => {
+      const { region, personName, personPath } = input
+      data.examples = data.examples.filter(
+        (ex) =>
+          !(
+            ex.modelId === region.modelId &&
+            ex.fileDigest === region.fileDigest &&
+            faceBoxKey(ex.box) === region.boxKey
+          ),
       )
-      if (!exists) {
-        data.rejections.push({
-          fileDigest: region.fileDigest,
-          boxKey: region.boxKey,
-          personKey: key,
-          createdAt: instantNow().toString(),
-        })
+      data.autoTags = data.autoTags.filter(
+        (t) => !(t.modelId === region.modelId && t.fileDigest === region.fileDigest && t.boxKey === region.boxKey),
+      )
+      if (personName || personPath) {
+        const key = personIdentityKey(personName ?? '', personPath)
+        const exists = data.rejections.some(
+          (r) => r.fileDigest === region.fileDigest && r.boxKey === region.boxKey && r.personKey === key,
+        )
+        if (!exists) {
+          data.rejections.push({
+            fileDigest: region.fileDigest,
+            boxKey: region.boxKey,
+            personKey: key,
+            createdAt: instantNow().toString(),
+          })
+        }
       }
-    }
-    await this.write(data)
+      return { value: undefined, dirty: true }
+    })
   }
 
   /** Forget one person's local examples and auto-tag history without touching document YAML or originals. */
   async forgetPerson(personName: string, personPath?: string): Promise<number> {
-    const data = await this.read()
-    const key = personIdentityKey(personName, personPath)
-    const lowerName = personName.trim().toLowerCase()
-    const matches = (name: string, p?: string) =>
-      personIdentityKey(name, p) === key || name.trim().toLowerCase() === lowerName
-
-    const before = data.examples.length
-    data.examples = data.examples.filter((ex) => !matches(ex.personName, ex.personPath))
-    data.autoTags = data.autoTags.filter((t) => !matches(t.personName, t.personPath))
-    data.rejections = data.rejections.filter((r) => r.personKey !== key && r.personKey !== lowerName)
-    await this.write(data)
-    return before - data.examples.length
+    return await this.mutate((data) => {
+      const key = personIdentityKey(personName, personPath)
+      const lowerName = personName.trim().toLowerCase()
+      const before = data.examples.length
+      data.examples = data.examples.filter(
+        (ex) => !samePersonForRemoval(ex.personName, ex.personPath, personName, personPath),
+      )
+      data.autoTags = data.autoTags.filter(
+        (t) => !samePersonForRemoval(t.personName, t.personPath, personName, personPath),
+      )
+      data.rejections = data.rejections.filter(
+        (r) => r.personKey !== key && (Boolean(personPath) || r.personKey !== lowerName),
+      )
+      return { value: before - data.examples.length, dirty: true }
+    })
   }
 
   /** Return the set of ignored `boxKey`s for a specific photo digest. */
@@ -427,33 +516,49 @@ export class LocalFaceStore {
 
   /** Mark a background/stranger face region as ignored on this photo (host-local only). */
   async ignoreRegion(region: CachedFaceRegion): Promise<void> {
-    const data = await this.read()
-    data.examples = data.examples.filter(
-      (ex) => !(ex.fileDigest === region.fileDigest && faceBoxKey(ex.box) === region.boxKey),
-    )
-    data.autoTags = data.autoTags.filter((t) => !(t.fileDigest === region.fileDigest && t.boxKey === region.boxKey))
-    const exists = data.ignored.some((i) => i.fileDigest === region.fileDigest && i.boxKey === region.boxKey)
-    if (!exists) {
-      data.ignored.push({
-        fileDigest: region.fileDigest,
-        boxKey: region.boxKey,
-        createdAt: instantNow().toString(),
-      })
-    }
-    await this.write(data)
+    await this.mutate((data) => {
+      data.examples = data.examples.filter(
+        (ex) =>
+          !(
+            ex.modelId === region.modelId &&
+            ex.fileDigest === region.fileDigest &&
+            faceBoxKey(ex.box) === region.boxKey
+          ),
+      )
+      data.autoTags = data.autoTags.filter(
+        (t) => !(t.modelId === region.modelId && t.fileDigest === region.fileDigest && t.boxKey === region.boxKey),
+      )
+      const exists = data.ignored.some((i) => i.fileDigest === region.fileDigest && i.boxKey === region.boxKey)
+      if (!exists) {
+        data.ignored.push({
+          fileDigest: region.fileDigest,
+          boxKey: region.boxKey,
+          createdAt: instantNow().toString(),
+        })
+      }
+      return { value: undefined, dirty: true }
+    })
   }
 
   /** Restore a previously ignored face region on this photo. */
   async unignoreRegion(region: CachedFaceRegion): Promise<void> {
-    const data = await this.read()
-    data.ignored = data.ignored.filter((i) => !(i.fileDigest === region.fileDigest && i.boxKey === region.boxKey))
-    await this.write(data)
+    await this.mutate((data) => {
+      const before = data.ignored.length
+      data.ignored = data.ignored.filter((i) => !(i.fileDigest === region.fileDigest && i.boxKey === region.boxKey))
+      return { value: undefined, dirty: data.ignored.length !== before }
+    })
   }
 
   /** Clear all local recognition vectors, pending auto-tags, rejections, and ignored regions for this notebook. */
   async clearAll(): Promise<void> {
     this.regions.clear()
-    await this.write({ version: 1, examples: [], autoTags: [], rejections: [], ignored: [] })
+    await this.mutate((data) => {
+      data.examples = []
+      data.autoTags = []
+      data.rejections = []
+      data.ignored = []
+      return { value: undefined, dirty: true }
+    })
   }
 
   /** Update cached regions and persisted records after an attachment is renamed on disk. */
@@ -464,20 +569,21 @@ export class LocalFaceStore {
         region.file = newFile
       }
     }
-    const data = await this.read()
-    let changed = false
-    for (const ex of data.examples) {
-      if (ex.sourceFile === oldFile && (!docPath || ex.sourceDoc === docPath)) {
-        ex.sourceFile = newFile
-        changed = true
+    await this.mutate((data) => {
+      let changed = false
+      for (const ex of data.examples) {
+        if (ex.sourceFile === oldFile && (!docPath || ex.sourceDoc === docPath)) {
+          ex.sourceFile = newFile
+          changed = true
+        }
       }
-    }
-    for (const tag of data.autoTags) {
-      if (tag.file === oldFile && (!docPath || tag.docPath === docPath)) {
-        tag.file = newFile
-        changed = true
+      for (const tag of data.autoTags) {
+        if (tag.file === oldFile && (!docPath || tag.docPath === docPath)) {
+          tag.file = newFile
+          changed = true
+        }
       }
-    }
-    if (changed) await this.write(data)
+      return { value: undefined, dirty: changed }
+    })
   }
 }

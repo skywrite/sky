@@ -1,4 +1,6 @@
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { FaceRecognitionModelId } from '#shared/config/types.ts'
@@ -10,6 +12,10 @@ export interface FaceModelFileSpec {
   role: 'detector' | 'recognizer'
   /** Direct HTTPS download URL used only when the owner enables & downloads the pack. */
   url: string
+  /** Expected lowercase hex SHA-256 digest (Git LFS OID) verified before activating the downloaded weights. */
+  sha256: string
+  /** Hard upper bound in bytes to guard against unbounded download streams. */
+  maxBytes: number
   /** Approximate download size in megabytes for UI display. */
   approxMb: number
 }
@@ -44,12 +50,16 @@ export const FACE_MODEL_PACKS: Record<FaceRecognitionModelId, FaceModelPack> = {
         filename: 'det_10g.onnx',
         role: 'detector',
         url: 'https://huggingface.co/immich-app/buffalo_l/resolve/main/detection/model.onnx',
+        sha256: '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91',
+        maxBytes: 25 * 1024 * 1024,
         approxMb: 17,
       },
       {
         filename: 'w600k_r50.onnx',
         role: 'recognizer',
         url: 'https://huggingface.co/immich-app/buffalo_l/resolve/main/recognition/model.onnx',
+        sha256: '4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43',
+        maxBytes: 200 * 1024 * 1024,
         approxMb: 174,
       },
     ],
@@ -61,18 +71,23 @@ export const FACE_MODEL_PACKS: Record<FaceRecognitionModelId, FaceModelPack> = {
     licenseSummary: 'Apache 2.0 recognition weights (fal/AuraFace-v1)',
     nonCommercialOnly: false,
     embeddingDim: 512,
-    recognizerColorOrder: 'bgr',
+    // Both w600k_r50.onnx and fal/AuraFace-v1 glintr100.onnx follow InsightFace ArcFaceONNX (`swapRB=True` -> RGB).
+    recognizerColorOrder: 'rgb',
     files: [
       {
         filename: 'scrfd_10g_bnkps.onnx',
         role: 'detector',
         url: 'https://huggingface.co/fal/AuraFace-v1/resolve/main/scrfd_10g_bnkps.onnx',
+        sha256: '5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91',
+        maxBytes: 25 * 1024 * 1024,
         approxMb: 17,
       },
       {
         filename: 'glintr100.onnx',
         role: 'recognizer',
         url: 'https://huggingface.co/fal/AuraFace-v1/resolve/main/glintr100.onnx',
+        sha256: 'a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60',
+        maxBytes: 300 * 1024 * 1024,
         approxMb: 261,
       },
     ],
@@ -234,13 +249,82 @@ export async function getFaceModelStatus(
   }
 }
 
+const MODEL_DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000
+
+async function streamResponseToVerifiedFile(
+  res: Response,
+  partialPath: string,
+  file: FaceModelFileSpec,
+  verifySha256: boolean,
+): Promise<void> {
+  const contentType = res.headers.get('content-type')?.toLowerCase() ?? ''
+  if (contentType.includes('text/html')) {
+    throw new Error(`Unexpected HTML response while downloading ${file.filename}. Check your network connection.`)
+  }
+  const hasher = createHash('sha256')
+  const out = createWriteStream(partialPath, { mode: 0o600 })
+  let totalBytes = 0
+
+  const writeChunk = (chunk: Uint8Array): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const ok = out.write(chunk, (err) => {
+        if (err) reject(err)
+      })
+      if (ok) resolve()
+      else out.once('drain', resolve)
+    })
+
+  try {
+    if (res.body) {
+      const reader = res.body.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || value.byteLength === 0) continue
+        totalBytes += value.byteLength
+        if (totalBytes > file.maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new Error(`Download for ${file.filename} exceeded expected size limit.`)
+        }
+        hasher.update(value)
+        await writeChunk(value)
+      }
+    } else {
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      totalBytes = bytes.byteLength
+      if (totalBytes > file.maxBytes) {
+        throw new Error(`Download for ${file.filename} exceeded expected size limit.`)
+      }
+      hasher.update(bytes)
+      await writeChunk(bytes)
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.once('error', reject)
+      out.end(() => resolve())
+    })
+  } catch (err) {
+    out.destroy()
+    throw err
+  }
+
+  if (totalBytes < 1024) throw new Error(`Downloaded ${file.filename} appears truncated.`)
+  if (verifySha256) {
+    const digest = hasher.digest('hex')
+    if (digest !== file.sha256) {
+      throw new Error(
+        `Integrity check failed for ${file.filename} (expected SHA-256 ${file.sha256.slice(0, 12)}…, got ${digest.slice(0, 12)}…).`,
+      )
+    }
+  }
+}
+
 /**
  * Download the selected ONNX face model pack into `DIR_SKY_LOCAL/models/face/<pack>/`.
- * Writes atomically via `.partial` files so interrupted downloads never leave corrupt models.
+ * Streams to `.partial` files and verifies expected SHA-256 digests before atomic rename.
  */
 export async function downloadFaceModelPack(
   modelId: FaceRecognitionModelId,
-  options: { skyLocalDir?: string; fetchImpl?: typeof fetch } = {},
+  options: { skyLocalDir?: string; fetchImpl?: typeof fetch; verifySha256?: boolean; timeoutMs?: number } = {},
 ): Promise<FacePackPaths> {
   const skyLocalDir = options.skyLocalDir ?? DIR_SKY_LOCAL
   const platform = facePlatformSupport()
@@ -258,6 +342,8 @@ export async function downloadFaceModelPack(
   }
 
   const doFetch = options.fetchImpl ?? fetch
+  const verifySha256 = options.verifySha256 ?? true
+  const timeoutMs = options.timeoutMs ?? MODEL_DOWNLOAD_TIMEOUT_MS
   const work = (async () => {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     for (const file of pack.files) {
@@ -269,14 +355,12 @@ export async function downloadFaceModelPack(
       }
       const partial = `${target}.${process.pid}.partial`
       try {
-        const res = await doFetch(file.url)
+        const res = await doFetch(file.url, { signal: AbortSignal.timeout(timeoutMs) })
         if (!res.ok) throw new Error(`Download failed for ${file.filename} (HTTP ${res.status}).`)
-        const bytes = new Uint8Array(await res.arrayBuffer())
-        if (bytes.byteLength < 1024) throw new Error(`Downloaded ${file.filename} appears truncated.`)
-        await writeFile(partial, bytes, { mode: 0o600 })
+        await streamResponseToVerifiedFile(res, partial, file, verifySha256)
         await rename(partial, target)
       } finally {
-        await rm(partial, { force: true })
+        await rm(partial, { force: true }).catch(() => {})
       }
     }
   })()
@@ -285,7 +369,7 @@ export async function downloadFaceModelPack(
   try {
     await work
   } finally {
-    activeDownloads.delete(dir)
+    if (activeDownloads.get(dir) === work) activeDownloads.delete(dir)
   }
   return paths
 }

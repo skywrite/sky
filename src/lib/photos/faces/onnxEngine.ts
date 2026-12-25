@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { FaceRecognitionModelId } from '#shared/config/types.ts'
-import { getMediaPreviewJpeg } from '../preview.ts'
+import { convertPhotoToStrippedJpeg } from '../preview.ts'
 import { ALIGNED_FACE_SIZE, alignFaceToTensor } from './align.ts'
 import { FACE_MODEL_PACKS, facePackPaths, facePlatformSupport, getFaceModelStatus } from './models.ts'
 import { decodeScrfdOutputs, type NormalizedFaceBox, prepareScrfdInput, SCRFD_INPUT_SIZE } from './scrfd.ts'
@@ -41,8 +41,8 @@ async function decodeOrientedRgb(imagePath: string): Promise<{ rgb: Uint8Array; 
   try {
     return await loadFrom(imagePath)
   } catch {
-    // Fallback via preview helper for macOS HEIC/HEIF when sharp lacks libheif.
-    const jpeg = await getMediaPreviewJpeg(imagePath, { width: 1600 })
+    // Fallback via stripped JPEG conversion for macOS HEIC/HEIF when sharp lacks libheif.
+    const jpeg = await convertPhotoToStrippedJpeg(imagePath, { width: 1600, quality: 92 })
     return loadFrom(jpeg)
   }
 }
@@ -58,12 +58,36 @@ interface LoadedSessions {
 }
 
 const sessionCache = new Map<string, Promise<LoadedSessions>>()
+let inferenceQueue: Promise<void> = Promise.resolve()
+
+function serializeInference<T>(fn: () => Promise<T>): Promise<T> {
+  const next = inferenceQueue.then(fn)
+  inferenceQueue = next.then(
+    () => {},
+    () => {},
+  )
+  return next
+}
 
 async function createSessionWithFallback(ort: OrtModule, modelPath: string, providers: string[]): Promise<OrtSession> {
   try {
     return await ort.InferenceSession.create(modelPath, { executionProviders: providers })
-  } catch {
+  } catch (err) {
+    if (providers.length === 1 && providers[0] === 'cpu') throw err
     return await ort.InferenceSession.create(modelPath, { executionProviders: ['cpu'] })
+  }
+}
+
+/** Release cached ONNX sessions (e.g. after switching model packs or disabling face recognition). */
+export async function releaseOnnxSessions(modelId?: FaceRecognitionModelId): Promise<void> {
+  for (const [key, promise] of sessionCache.entries()) {
+    if (modelId && !key.endsWith(`:${modelId}`)) continue
+    sessionCache.delete(key)
+    const loaded = await promise.catch(() => null)
+    if (loaded) {
+      await loaded.detector.release?.().catch(() => {})
+      await loaded.recognizer.release?.().catch(() => {})
+    }
   }
 }
 
@@ -86,15 +110,20 @@ async function loadOnnxSessions(modelId: FaceRecognitionModelId, skyLocalDir: st
     const ort = await import('onnxruntime-node')
     const { detectorPath, recognizerPath } = facePackPaths(modelId, skyLocalDir)
     const detector = await createSessionWithFallback(ort, detectorPath, platform.detectionProviders)
-    const recognizer = await createSessionWithFallback(ort, recognizerPath, platform.recognitionProviders)
-    return { modelId, detector, recognizer, ort }
+    try {
+      const recognizer = await createSessionWithFallback(ort, recognizerPath, platform.recognitionProviders)
+      return { modelId, detector, recognizer, ort }
+    } catch (err) {
+      await detector.release?.().catch(() => {})
+      throw err
+    }
   })()
 
   sessionCache.set(cacheKey, loader)
   try {
     return await loader
   } catch (err) {
-    sessionCache.delete(cacheKey)
+    if (sessionCache.get(cacheKey) === loader) sessionCache.delete(cacheKey)
     throw err
   }
 }
@@ -113,38 +142,51 @@ export function createOnnxFaceEngine(
   return {
     modelId,
     async detectAndEmbed(imagePath: string): Promise<DetectedFaceEmbedding[]> {
-      const { detector, recognizer, ort } = await loadOnnxSessions(modelId, skyLocalDir)
-      const { rgb, width, height } = await decodeOrientedRgb(imagePath)
-      const { tensor: detData, scale } = prepareScrfdInput(rgb, width, height, SCRFD_INPUT_SIZE)
+      return await serializeInference(async () => {
+        const { detector, recognizer, ort } = await loadOnnxSessions(modelId, skyLocalDir)
+        const { rgb, width, height } = await decodeOrientedRgb(imagePath)
+        const { tensor: detData, scale } = prepareScrfdInput(rgb, width, height, SCRFD_INPUT_SIZE)
 
-      const detInputName = detector.inputNames[0]!
-      const detTensor = new ort.Tensor('float32', detData, [1, 3, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE])
-      const detResult = await detector.run({ [detInputName]: detTensor })
+        const detInputName = detector.inputNames[0]!
+        const detTensor = new ort.Tensor('float32', detData, [1, 3, SCRFD_INPUT_SIZE, SCRFD_INPUT_SIZE])
+        const detResult = await detector.run({ [detInputName]: detTensor })
 
-      const detOutputs = detector.outputNames.map((name) => {
-        const t = detResult[name]!
-        return { data: t.data as Float32Array, dims: t.dims as readonly number[] }
+        let detected: ReturnType<typeof decodeScrfdOutputs>
+        try {
+          const detOutputs = detector.outputNames.map((name) => {
+            const t = detResult[name]!
+            return { data: t.data as Float32Array, dims: t.dims as readonly number[] }
+          })
+          detected = decodeScrfdOutputs(detOutputs, width, height, scale)
+        } finally {
+          detTensor.dispose?.()
+          for (const tensor of Object.values(detResult)) tensor?.dispose?.()
+        }
+        if (detected.length === 0) return []
+
+        const recInputName = recognizer.inputNames[0]!
+        const recOutputName = recognizer.outputNames[0]!
+        const results: DetectedFaceEmbedding[] = []
+
+        for (const face of detected) {
+          const aligned = alignFaceToTensor(rgb, width, height, face.landmarks, pack.recognizerColorOrder)
+          const recTensor = new ort.Tensor('float32', aligned, [1, 3, ALIGNED_FACE_SIZE, ALIGNED_FACE_SIZE])
+          const recResult = await recognizer.run({ [recInputName]: recTensor })
+          try {
+            const rawVec = recResult[recOutputName]!.data as Float32Array
+            results.push({
+              box: face.box,
+              score: face.score,
+              embedding: l2Normalize(rawVec),
+            })
+          } finally {
+            recTensor.dispose?.()
+            for (const tensor of Object.values(recResult)) tensor?.dispose?.()
+          }
+        }
+
+        return results
       })
-      const detected = decodeScrfdOutputs(detOutputs, width, height, scale)
-      if (detected.length === 0) return []
-
-      const recInputName = recognizer.inputNames[0]!
-      const recOutputName = recognizer.outputNames[0]!
-      const results: DetectedFaceEmbedding[] = []
-
-      for (const face of detected) {
-        const aligned = alignFaceToTensor(rgb, width, height, face.landmarks, pack.recognizerColorOrder)
-        const recTensor = new ort.Tensor('float32', aligned, [1, 3, ALIGNED_FACE_SIZE, ALIGNED_FACE_SIZE])
-        const recResult = await recognizer.run({ [recInputName]: recTensor })
-        const rawVec = recResult[recOutputName]!.data as Float32Array
-        results.push({
-          box: face.box,
-          score: face.score,
-          embedding: l2Normalize(rawVec),
-        })
-      }
-
-      return results
     },
   }
 }

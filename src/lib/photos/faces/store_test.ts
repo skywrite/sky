@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { assert, test } from '#test'
@@ -153,6 +153,83 @@ test('LocalFaceStore persists confirmations, detects already-confirmed boxes, fo
         afterForget: { totalExamples: 0, peopleCount: 0, byPerson: {} },
         ignoredFlow: [true, false, false],
         afterClear: { totalExamples: 0, peopleCount: 0, byPerson: {} },
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('LocalFaceStore serializes concurrent writes, isolates model packs & namesakes, and refuses to wipe corrupt index.json', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-face-store-safety-test-'))
+  try {
+    const notebookDir = path.join(dir, 'notebook')
+    const localDir = path.join(dir, 'local')
+    const store = new LocalFaceStore(notebookDir, localDir)
+    const boxA = { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }
+    const boxB = { x: 0.6, y: 0.1, w: 0.2, h: 0.2 }
+
+    // Concurrent confirmations on two faces must both persist (no lost-update race).
+    const rA = store.cacheRegion({
+      modelId: 'buffalo_l',
+      docPath: 'notes/park.md',
+      file: 'group.jpg',
+      fileDigest: 'digest-group',
+      box: boxA,
+      embedding: unitVec([1, 0, 0, 0]),
+    })
+    const rB = store.cacheRegion({
+      modelId: 'buffalo_l',
+      docPath: 'notes/park.md',
+      file: 'group.jpg',
+      fileDigest: 'digest-group',
+      box: boxB,
+      embedding: unitVec([0, 1, 0, 0]),
+    })
+    // Same digest+box under auraface_v1 must not wipe buffalo_l example.
+    const rAura = store.cacheRegion({
+      modelId: 'auraface_v1',
+      docPath: 'notes/park.md',
+      file: 'group.jpg',
+      fileDigest: 'digest-group',
+      box: boxA,
+      embedding: unitVec([0, 0, 1, 0]),
+    })
+    await Promise.all([
+      store.confirmRegion({ region: rA, personName: 'Alex Smith', personPath: 'people/2024/al/Alex-Smith-1.md' }),
+      store.confirmRegion({ region: rB, personName: 'Alex Smith', personPath: 'people/2024/al/Alex-Smith-2.md' }),
+      store.confirmRegion({ region: rAura, personName: 'Alex Smith', personPath: 'people/2024/al/Alex-Smith-1.md' }),
+    ])
+
+    const afterConcurrent = await store.summary()
+    // Forgetting Alex Smith #1 by personPath must keep Alex Smith #2 intact.
+    const removedCount = await store.forgetPerson('Alex Smith', 'people/2024/al/Alex-Smith-1.md')
+    const remainingAlex2 = await store.examplesForPerson('Alex Smith', 'people/2024/al/Alex-Smith-2.md')
+
+    // Corrupt index.json must throw instead of silently returning empty and wiping stored vectors.
+    const indexPath = (store as unknown as { filePath: string }).filePath
+    await writeFile(indexPath, '{corrupt json', 'utf8')
+    let corruptThrew = false
+    try {
+      await store.summary()
+    } catch {
+      corruptThrew = true
+    }
+
+    assert({
+      given: 'concurrent confirmations across model packs, two namesakes with distinct personPaths, and corrupt JSON',
+      should: 'preserve all concurrent writes, isolate packs and namesakes, and throw on corrupt index.json',
+      actual: {
+        totalAfterConcurrent: afterConcurrent.totalExamples,
+        removedCount,
+        remainingAlex2,
+        corruptThrew,
+      },
+      expected: {
+        totalAfterConcurrent: 3,
+        removedCount: 2,
+        remainingAlex2: 1,
+        corruptThrew: true,
       },
     })
   } finally {
