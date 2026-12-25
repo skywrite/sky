@@ -13,6 +13,7 @@ import { photoAccept } from '../pictures.ts'
 import { ResourceFields } from '../ResourceFields.tsx'
 import { downloadBrief, type Draft, type Plan } from './brief.ts'
 import { BriefPreview } from './BriefPreview.tsx'
+import { resourceNeeds } from './resources.ts'
 
 export type Submit = (
   brief: AgentBrief,
@@ -83,6 +84,25 @@ export function ReviewStep({
   const setField = (key: keyof typeof fields, value: string) => update({ edits: { ...draft.edits, [key]: value } })
   const identity = draft.identity
   const label = 'Create ' + name
+  const needs = resourceNeeds(draft)
+  const showFolders = needs.has('folder') || !!draft.folders?.length
+  const folders = (
+    <LinkedFolders
+      name={name}
+      draft={draft.folders ?? []}
+      change={(folders) => update({ folders })}
+      needs={needs}
+      disabled={busy}
+    />
+  )
+  const collections = (
+    <CollectionSelection
+      context={[fields.responsibilities, fields.outcome].filter(Boolean).join('\n')}
+      value={draft.selection}
+      who={name}
+      change={(selection) => update({ selection })}
+    />
+  )
   return (
     <div className="builder-review">
       <div className="builder-person">
@@ -158,6 +178,28 @@ export function ReviewStep({
         </div>
       </div>
       <p className="builder-summary">{brief.outcome}</p>
+      {(needs.size > 0 || showFolders) && (
+        <fieldset className="builder-resources" disabled={busy}>
+          <legend>{needs.size ? 'Required Resources' : 'Resources'}</legend>
+          {showFolders && folders}
+          {needs.has('collections') && collections}
+          {needs.has('purchasing') && (
+            <p>
+              <strong>Purchasing</strong> · Set up payment and approvals after creation.
+            </p>
+          )}
+          {needs.has('accounts') && (
+            <p>
+              <strong>Accounts</strong> · Connect services in Accounts &amp; Permissions after creation.
+            </p>
+          )}
+          {needs.has('repository') && (
+            <p>
+              <strong>GitHub</strong> · Link a repository in the agent’s Resources settings after creation.
+            </p>
+          )}
+        </fieldset>
+      )}
       <button className="builder-review-row" disabled={busy} onClick={() => setPanel('approval')}>
         Your Approval
         <span>
@@ -348,18 +390,8 @@ export function ReviewStep({
                 )}
               </div>
             )}
-            <LinkedFolders
-              name={name}
-              draft={draft.folders ?? []}
-              change={(folders) => update({ folders })}
-              disabled={busy}
-            />
-            <CollectionSelection
-              context={[fields.responsibilities, fields.outcome].filter(Boolean).join('\n')}
-              value={draft.selection}
-              who={name}
-              change={(selection) => update({ selection })}
-            />
+            {!showFolders && folders}
+            {!needs.has('collections') && collections}
           </fieldset>
         )}
       </details>

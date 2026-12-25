@@ -9,7 +9,7 @@ import type { AgentBrief } from './types.ts'
 export const sessionId = z.string().regex(/^\d{4}-\d{2}-\d{2}_\d{6}_Agent-Setup(?:-\d{1,9})?$/)
 export const sessionRef = z.strictObject({ id: sessionId, revision: z.number().int().positive() })
 export type SessionRef = z.infer<typeof sessionRef>
-const step = z.union([z.enum(['outcome', 'interview', 'review']), z.number().int().min(0).max(maxExchanges)])
+const step = z.union([z.enum(['outcome', 'interview', 'folder', 'review']), z.number().int().min(0).max(maxExchanges)])
 export type Step = z.infer<typeof step>
 const turn = z.strictObject({
   reply: interviewReply,
@@ -58,6 +58,7 @@ const draft = z.strictObject({
     })
     .optional(),
   folders: selections.optional(),
+  folderDeferred: z.boolean().optional(),
   selection: z.strictObject({
     ids: z.array(z.string().max(512)).max(512),
     mode: z.enum(['snapshot', 'review', 'live']),

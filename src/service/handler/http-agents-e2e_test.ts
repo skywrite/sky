@@ -982,6 +982,176 @@ test(
 
 test(
   {
+    name: 'Local files prompt for a folder before the next question or review and never imply a grant',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-builder-files-'))
+    const { agents, rows } = fixture()
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw new Error('No test address')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1320, height: 850 } })
+      page.setDefaultTimeout(8000)
+      const base = 'http://127.0.0.1:' + addr.port + '/agents/new?fresh=1'
+      const main = page.locator('.sky-agents')
+      const button = (name: string) => main.getByRole('button', { name, exact: true })
+      const outcome = main.getByRole('textbox', { name: 'What would you like to hand off?' })
+      const brief = {
+        name: '',
+        role: 'Catalog researcher',
+        outcome: 'Identify samples and file each image by supplier.',
+        responsibilities: 'Compare catalog photos and request approval before ordering samples.',
+        success: 'Every sample has a source.',
+        approach: 'Ask before placing an order.',
+        personality: 'Be observant and direct.',
+      }
+      const question = 'What should happen to an uncertain match?'
+      const interview: InterviewRequest[] = []
+      const identities: unknown[] = []
+      const preview = { files: 6, bytes: 48000, types: ['jpg'] }
+      const selection = {
+        id: crypto.randomUUID(),
+        name: 'Atlas samples',
+        access: readOnly,
+        preview: { top: preview, all: preview },
+      }
+      let picks = 0
+      await page.route('**/agents/_api/folders/pick', (route) =>
+        route.fulfill({ json: { selection: ++picks === 1 ? null : selection } }),
+      )
+      await page.route('**/agents/_api/guidance', (route) => {
+        const input: InterviewRequest = route.request().postDataJSON()
+        interview.push(input)
+        const done = input.finish || input.exchanges.length > 0
+        return route.fulfill({
+          json: {
+            brief,
+            destination: 'agent',
+            portraitSubject: 'man',
+            resources: ['folder', 'mkdir', 'move', 'purchasing'],
+            question: done ? '' : question,
+            choices: done ? [] : ['Ask me', 'Skip it'],
+            multiple: false,
+            reflection: 'You need reliable matches.',
+          },
+        })
+      })
+      await page.route('**/agents/_api/identity', (route) => {
+        identities.push(route.request().postDataJSON())
+        return identities.length === 1
+          ? route.fulfill({
+              json: [
+                { name: 'Marcus', subject: 'man', description: 'early forties, curious eyes, neatly trimmed beard' },
+              ],
+            })
+          : route.fulfill({ status: 503, json: { message: 'Please retry.' } })
+      })
+      await page.goto(base)
+      await outcome.fill('Organize the images in a folder on my Mac.')
+      await button('Send').click()
+      await button('Set up later').waitFor()
+      await maybeScreenshot(page, 'agent-folder-step.png')
+      await page.goBack()
+      await outcome.waitFor()
+      await page.goForward()
+      await button('Set up later').waitFor()
+      await page.reload()
+      await button('Link folder').waitFor()
+      assert({
+        given: 'an interview waiting for a local folder, revisited through history and reload',
+        should: 'restore the step without opening a native picker, requesting a name or repeating the interview',
+        actual: [await page.title(), interview.length, identities.length, picks],
+        expected: ['sky · Link Folder · New Agent', 1, 0, 0],
+      })
+      await button('Link folder').click()
+      await button('Link folder').click()
+      const picker = page.getByRole('dialog', { name: 'Link Folder' })
+      await picker.getByText(/Still needed.*Include subfolders.*Create subfolders.*Move or rename/).waitFor()
+      await picker.getByLabel('Include subfolders').check()
+      await picker
+        .getByText('Create subfolders', { exact: true })
+        .locator('..')
+        .getByText('Ask', { exact: true })
+        .click()
+      await picker.getByRole('button', { name: 'Add folder' }).click()
+      await button('Continue').click()
+      await main.getByRole('heading', { name: question }).waitFor()
+      await button('Ask me').click()
+      await main.getByRole('heading', { name: 'Meet Marcus' }).waitFor()
+      await main.getByText('Required Resources').waitFor()
+      await main.getByText('Atlas samples').waitFor()
+      await main.getByText('Purchasing', { exact: true }).waitFor()
+      await maybeScreenshot(page, 'agent-required-resources.png')
+      const { role, personality } = brief
+      assert({
+        given: 'a linked folder, one permission set to Ask and an answer',
+        should: 'resume the question, show missing access and send only creative context to the identity model',
+        actual: [
+          await main.getByText(/Still needed/).innerText(),
+          interview.length,
+          interview.at(-1)?.exchanges,
+          identities,
+          rows.length,
+        ],
+        expected: [
+          'Still needed for this work · Move or rename',
+          2,
+          [{ question, answer: 'Ask me' }],
+          [{ role, outcome: brief.outcome, personality, subject: 'man', previous: [] }],
+          0,
+        ],
+      })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.reload()
+      await button('Create Marcus').waitFor()
+      await main.getByText('Atlas samples').waitFor()
+      await maybeScreenshot(page, 'agent-required-resources-phone.png')
+      assert({
+        given: 'a small screen and a reload',
+        should: 'keep the review and name without making another identity request',
+        actual: [await page.title(), identities.length, await main.evaluate((e) => e.scrollWidth <= e.clientWidth)],
+        expected: ['sky · Meet Marcus · New Agent', 1, true],
+      })
+      await button('Regenerate').click()
+      await main.getByRole('alert').filter({ hasText: 'Please retry.' }).waitFor()
+      assert({
+        given: 'a failed regeneration',
+        should: 'leave the approved suggestion and folder selection in place',
+        actual: [await button('Create Marcus').isEnabled(), await main.getByText('Atlas samples').isVisible()],
+        expected: [true, true],
+      })
+      await page.goto(base)
+      await outcome.fill('Review a different local folder.')
+      await button('Review now').click()
+      await button('Set up later').click()
+      await button('Edit name and role').waitFor()
+      assert({
+        given: 'a direct review, a deferred folder and an unavailable identity model',
+        should: 'show a working Link folder button and an editable placeholder without granting access',
+        actual: [
+          await button('Link folder').isVisible(),
+          await main.getByText(/Using a placeholder/).isVisible(),
+          picks,
+          rows.length,
+        ],
+        expected: [true, true, 2, 0],
+      })
+    } finally {
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
     name: 'The agent interview follows the answers, reviews one brief and opens the new agent in Chat',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 60000,

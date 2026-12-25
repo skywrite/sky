@@ -1,4 +1,5 @@
 import { snapshot } from '#lib/agents/builderSession.ts'
+import { readOnly } from '#lib/agents/folders/protocol.ts'
 import { agentBrief, profile } from '#lib/agents/host.ts'
 import { interviewReply, interviewRequest, nextReply, type InterviewReply } from '#lib/agents/interview.ts'
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
@@ -7,6 +8,7 @@ import { assert, test } from '#test'
 import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
 import { migrate } from './draft.ts'
 import { identityInput, withIdentity } from './identity.ts'
+import { missingAccess, resourceNeeds } from './resources.ts'
 
 const report = { available: true, timezone: 'UTC', agents: [] }
 const description = 'Help manage our research library.'
@@ -148,6 +150,46 @@ test('review separates model suggestions and explicit controls', () => {
     should: 'omit model access and ignore unused limits',
     actual: [separate.setup, separate.issue],
     expected: [{}, ''],
+  })
+})
+
+test('file suggestions describe gaps without changing actual folder grants', () => {
+  const reply: InterviewReply = { ...proposal, resources: ['mkdir', 'move', 'purchasing'] }
+  const d: Draft = { ...blank(), outcome: description, turns: [{ reply, selected: [], text: '' }] }
+  const needs = resourceNeeds(d)
+  assert({
+    given: 'a request to organize a catalog and order samples',
+    should: 'include the folder, its scope and only missing operations, with Ask sufficient for changes',
+    actual: [
+      needs.has('folder'),
+      missingAccess(needs, readOnly),
+      missingAccess(needs, { ...readOnly, subfolders: true, mkdir: 'review', move: 'allow' }),
+      build(d, report).setup.folders,
+      interviewInput(d, 0, false),
+    ],
+    expected: [
+      true,
+      ['Include subfolders', 'Create subfolders', 'Move or rename'],
+      [],
+      undefined,
+      { description, exchanges: [], finish: false },
+    ],
+  })
+})
+
+test('older drafts surface local folder requirements without another interview', () => {
+  const d = { ...blank(), outcome: 'Move catalog images into new subfolders.' }
+  const needs = resourceNeeds(d)
+  const correction = { ...proposal, resources: [] }
+  assert({
+    given: 'an old local request, an email folder, and a later correction dropping the folder',
+    should: 'identify file access only for the first draft',
+    actual: [
+      missingAccess(needs, readOnly),
+      resourceNeeds({ ...d, outcome: 'Summarize my email folders.' }).has('folder'),
+      resourceNeeds({ ...d, turns: [{ reply: correction, selected: [], text: '' }] }).has('folder'),
+    ],
+    expected: [['Include subfolders', 'Create subfolders', 'Move or rename'], false, false],
   })
 })
 

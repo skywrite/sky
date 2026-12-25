@@ -22,10 +22,12 @@ import { clearDraft, currentStep, readDraft, sessionUrl, stepUrl, storeDraft } f
 import { suggestIdentity, withIdentity } from './builder/identity.ts'
 import { InterviewComposer } from './builder/InterviewComposer.tsx'
 import { OutcomeStep } from './builder/OutcomeStep.tsx'
+import { resourceNeeds } from './builder/resources.ts'
 import { ReviewStep, type ReviewPhoto, type Submit } from './builder/ReviewStep.tsx'
 import { SessionTranscript } from './builder/SessionTranscript.tsx'
 import { SetupProgress } from './builder/SetupProgress.tsx'
 import { suggestedPath, type Handoff } from './builder/work.ts'
+import { LinkedFolders } from './LinkedFolders.tsx'
 import { cropPhoto } from './pictures.ts'
 import { request } from './request.ts'
 import { AGENTS_HREF, newAgentHref } from './routes.ts'
@@ -269,7 +271,7 @@ function Page({
   const [pending, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
   const transcript = useRef<HTMLDivElement>(null)
-  const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review')
+  const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, step !== 'review' && step !== 'folder')
   const locked = busy || pending || saving || photo.uploading || dictation.active
   const query = new URLSearchParams(search)
   const plan = build(draft, report)
@@ -284,15 +286,17 @@ function Page({
   const path = target && target !== 'agent' ? target : undefined
   const fallback = failure && !turn ? suggestedPath(outcome) : 'agent'
   const title =
-    step === 'review'
-      ? 'Meet ' + (plan.brief.name || 'your agent')
-      : turn
-        ? path === 'automation'
-          ? 'Automation'
-          : path === 'chat'
-            ? 'Single task'
-            : 'Clarify ' + turn.reply.brief.role
-        : ''
+    step === 'folder'
+      ? 'Link Folder'
+      : step === 'review'
+        ? 'Meet ' + (plan.brief.name || 'your agent')
+        : turn
+          ? path === 'automation'
+            ? 'Automation'
+            : path === 'chat'
+              ? 'Single task'
+              : 'Clarify ' + turn.reply.brief.role
+          : ''
   useEffect(() => {
     document.title = 'sky · ' + (title ? title + ' · ' : '') + 'New Agent'
   }, [title])
@@ -305,6 +309,7 @@ function Page({
   }, [pending, failure])
   const move = (to: Step) => navigate(stepUrl(to, currentSession(), search))
   const back = () => {
+    if (step === 'folder') return move(turns.length > 1 ? turns.length - 2 : 'outcome')
     if (reviewing) {
       const last = turns.at(-1)
       if (!last) return move('outcome')
@@ -348,9 +353,12 @@ function Page({
     controller.current = null
     wait(false)
   }
+  const offerFolder = (input: Draft) =>
+    !input.folderDeferred && !input.folders?.length && resourceNeeds(input).has('folder')
   const replyStep = (input: Draft): Step => {
     const reply = input.turns[count]!.reply
     if (reply.destination !== 'agent') return count
+    if (count === input.turns.length - 1 && offerFolder(input)) return 'folder'
     return reply.question ? count : 'review'
   }
   const run = async (work: (signal: AbortSignal) => Promise<void>) => {
@@ -390,7 +398,8 @@ function Page({
     await persist({ data, step: to })
     if (!signal.aborted) move(to)
   }
-  const review = (input: Draft, manualOnly = false) => run((signal) => proceed(input, 'review', signal, manualOnly))
+  const review = (input: Draft, manualOnly = false) =>
+    run((signal) => proceed(input, path && offerFolder(input) ? 'folder' : 'review', signal, manualOnly))
   const regenerate = () =>
     run(async (signal) => {
       setIdentityError('')
@@ -406,6 +415,14 @@ function Page({
           )
       }
     })
+  const continueAfterFolder = () =>
+    run((signal) =>
+      proceed(
+        { ...draft, folderDeferred: !draft.folders?.length },
+        turns.at(-1)?.reply.question ? turns.length - 1 : 'review',
+        signal,
+      ),
+    )
   // A changed answer invalidates later proposals. A quick reply submits the new value in the
   // same event, before React has re-rendered. Editing and browser navigation alone never send.
   const replaceTurn = (next: Turn): Draft => ({ ...draft, turns: [...turns.slice(0, count - 1), next] })
@@ -413,6 +430,7 @@ function Page({
     ...draft,
     outcome,
     turns: [],
+    folderDeferred: undefined,
     identity: draft.identity?.subject && !draft.photoRevision ? undefined : draft.identity,
   })
   const changeText = (text: string) => {
@@ -577,7 +595,38 @@ function Page({
           {copyMessage}
         </p>
       )}
-      {reviewing ? (
+      {step === 'folder' ? (
+        <div className="sky-scroll builder-page">
+          <div className="builder-question builder-folder">
+            <h1>Which folder should your agent use?</h1>
+            <LinkedFolders
+              name={plan.brief.name || 'your agent'}
+              draft={draft.folders ?? []}
+              needs={resourceNeeds(draft)}
+              change={(folders) => change({ ...draft, folders })}
+              disabled={locked}
+            />
+            <footer className="builder-pair">
+              <button className="builder-link" disabled={locked} onClick={back}>
+                Back
+              </button>
+              {pending ? (
+                <span role="status">
+                  <Loader size={16} /> Preparing setup…
+                </span>
+              ) : draft.folders?.length ? (
+                <Button variant="primary" disabled={locked} onClick={continueAfterFolder}>
+                  Continue
+                </Button>
+              ) : (
+                <button className="builder-link" disabled={locked} onClick={continueAfterFolder}>
+                  Set up later
+                </button>
+              )}
+            </footer>
+          </div>
+        </div>
+      ) : reviewing ? (
         <div className="sky-scroll builder-page builder-review-page">
           <ReviewStep
             draft={draft}

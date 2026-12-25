@@ -7,13 +7,21 @@ import {
   type LinkedFolder,
   type Selection,
 } from '#lib/agents/folders/protocol.ts'
+import type { ResourceNeed } from '#lib/agents/interview.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { missingAccess } from './builder/resources.ts'
 import { request } from './request.ts'
 import { SettingsSheet } from './settings/SettingsSheet.tsx'
 
 type Props =
   | { agent: AgentSummary }
-  | { name: string; draft: Selection[]; change: (items: Selection[]) => void; disabled: boolean }
+  | {
+      name: string
+      draft: Selection[]
+      change: (items: Selection[]) => void
+      disabled: boolean
+      needs?: Set<ResourceNeed>
+    }
 const permissions = ['read', 'create', 'mkdir', 'move', 'modify', 'trash'] as const
 const modes = [
   { label: 'Deny', value: 'off' },
@@ -34,9 +42,9 @@ function summary(folder: Selection) {
 
 function accessSummary(access: FolderAccess) {
   const changes = permissions.filter((key) => key !== 'read' && access[key] !== 'off')
-  if (!changes.length) return access.read ? 'Read only' : 'No file access'
   return [
-    access.read ? 'Read' : '',
+    access.read ? (changes.length ? 'Read' : 'Read only') : changes.length ? '' : 'No file access',
+    access.subfolders && 'Includes subfolders',
     ...changes.map((key) => folderLabels[key] + (access[key] === 'review' ? ' (ask)' : '')),
   ]
     .filter(Boolean)
@@ -63,6 +71,11 @@ export function LinkedFolders(props: Props) {
   const current = linked?.find((row) => row.id === edit?.id)
   const editing = rows?.some((row) => row.id === edit?.id)
   const disabled = busy || ('disabled' in props && props.disabled)
+  const needs = 'needs' in props ? props.needs : undefined
+  const hint = (access: FolderAccess) => {
+    const missing = needs && missingAccess(needs, access)
+    if (missing?.length) return <div className="sky-as-set-sub">Still needed for this work · {missing.join(' · ')}</div>
+  }
 
   useEffect(() => {
     if (!path) return
@@ -136,7 +149,12 @@ export function LinkedFolders(props: Props) {
     <section className="sky-as-block" aria-label="Linked Folders">
       <div className="sky-as-block-head">
         <span>Linked Folders</span>
-        <Button variant="primary-quiet" size="sm" disabled={disabled || !rows} onClick={choose}>
+        <Button
+          variant={needs?.has('folder') && !rows?.length ? 'primary' : 'primary-quiet'}
+          size="sm"
+          disabled={disabled || !rows}
+          onClick={choose}
+        >
           {busy && !edit ? 'Choose on your Mac…' : 'Link folder'}
         </Button>
       </div>
@@ -156,7 +174,14 @@ export function LinkedFolders(props: Props) {
             <Text>Loading folders…</Text>
           ))}
         {rows?.length === 0 && (
-          <Text c="dimmed">Choose a folder on your Mac for {name} to work with. Access starts read-only.</Text>
+          <Text c="dimmed">
+            {needs?.has('folder') ? (
+              'This work needs files on your Mac.'
+            ) : (
+              <>Choose a folder on your Mac for {name} to work with.</>
+            )}{' '}
+            Access starts read-only.
+          </Text>
         )}
         {rows?.map((row) => (
           <div key={row.id} className="sky-as-set-row">
@@ -165,6 +190,7 @@ export function LinkedFolders(props: Props) {
               <div className="sky-as-set-sub">
                 {'suspended' in row && row.suspended ? 'Suspended' : accessSummary(row.access)}
               </div>
+              {hint(row.access)}
             </div>
             <Button
               size="sm"
@@ -217,6 +243,7 @@ export function LinkedFolders(props: Props) {
                   {current ? 'At linking · ' : ''}
                   {summary(edit)}
                 </Text>
+                {hint(edit.access)}
               </div>
               <Checkbox
                 label="Include subfolders"

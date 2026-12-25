@@ -82,6 +82,31 @@
 .builder-question {
   margin-top: clamp(44px, 9vh, 105px);
 }
+.builder-folder {
+  display: grid;
+  gap: 24px;
+}
+.sky-builder .sky-as-set-txt {
+  min-width: 0;
+}
+.builder-resources {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0 0 22px;
+  min-width: 0;
+}
+.builder-resources legend {
+  padding: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.builder-resources > p {
+  color: var(--sky-text-2);
+  font-size: 16px;
+  line-height: 1.5;
+}
 .builder-intro {
   margin-top: clamp(20px, 8vh, 100px);
 }
@@ -645,7 +670,8 @@
 }
 .sky-builder:has(.skc-nested) > header,
 .builder-question:has(> .skc-nested) > :not(.skc-nested),
-.builder-review:has(.skc-nested) > :not(.builder-settings),
+.builder-review:has(.skc-nested) > :not(:has(.skc-nested)),
+.builder-resources:has(.skc-nested) > :not(.skc-nested),
 .builder-settings:has(.skc-nested) summary,
 .builder-settings fieldset:has(.skc-nested) > :not(.skc-nested) {
   display: none;

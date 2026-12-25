@@ -14,6 +14,23 @@ export const portraitSubject = z.enum(['man', 'woman', 'unspecified'])
 // Previously generated setup revisions must remain readable, including immutable transcripts.
 export const savedSubject = portraitSubject.or(z.literal('androgynous'))
 
+// These are hints for the owner's setup UI. The model never supplies a path, a grant or an access mode.
+export const resources = z.array(
+  z.enum([
+    'folder',
+    'subfolders',
+    'mkdir',
+    'move',
+    'create',
+    'modify',
+    'trash',
+    'collections',
+    'accounts',
+    'repository',
+    'purchasing',
+  ]),
+)
+export type ResourceNeed = z.infer<typeof resources>[number]
 export const proposal = z.strictObject({
   // A blank name leaves the choice to the identity prompt.
   name: z.string().trim().max(40),
@@ -34,6 +51,7 @@ export const progress = z.strictObject({
 export const interviewReply = z.strictObject({
   brief: proposal,
   portraitSubject: savedSubject.optional(),
+  resources: resources.max(11).optional(),
   destination: z.enum(['agent', 'automation', 'chat']),
   reflection: sentence.max(500),
   question: z.string().trim().max(300),

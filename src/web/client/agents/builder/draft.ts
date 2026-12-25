@@ -122,6 +122,7 @@ export function currentStep(d: Draft, saved: Step, search = location.search): St
   const step = requested ?? String(saved)
   if (!d.outcome.trim()) return 'outcome'
   if (step === 'review') return 'review'
+  if (step === 'folder' && d.turns.length) return 'folder'
   if (step === 'interview' && d.turns.length) return 'interview'
   if (/^\d+$/.test(step)) {
     const turn = d.turns[Number(step)]

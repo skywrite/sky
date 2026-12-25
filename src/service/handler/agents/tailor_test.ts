@@ -23,6 +23,7 @@ const brief = {
 const next = {
   brief,
   portraitSubject: 'unspecified',
+  resources: [],
   reflection: 'You need help tracking suppliers.',
   question: 'Which suppliers?',
   progress: {
@@ -76,6 +77,23 @@ test('the interview model receives the full conversation, producing a complete d
       '',
       { ...next.progress, current: '', remaining: [] },
     ],
+  })
+})
+
+test('the interview can suggest folder operations but cannot supply a path or permissions', async () => {
+  const resources = ['folder', 'subfolders', 'mkdir', 'move']
+  const model = new MockLanguageModelV4({
+    doGenerate: [
+      response(JSON.stringify({ ...next, resources: [{ path: 'Samples', move: 'allow' }] })),
+      response(JSON.stringify({ ...next, resources })),
+    ],
+  })
+  const result = await tailor(input, new AbortController().signal, { model })
+  assert({
+    given: 'a model trying to set permissions followed by a valid suggestion',
+    should: 'reject the grant and return only the needs on the final brief',
+    actual: [result.trace.attempts, result.resources],
+    expected: [2, resources],
   })
 })
 

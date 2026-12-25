@@ -56,7 +56,9 @@ Keep access choices, diagnostics and session history out of the agent’s notebo
 ## Review and creation
 
 Review shows the outcome and approval rule. **Full Brief** opens the editable Markdown.
-**Settings & Access** controls initiative, approvals, shared models, linked folders and collections.
+**Required Resources** shows what the work needs and which permissions are still missing.
+The owner can link a folder or select collections here. Accounts, repositories and purchasing come after creation.
+**Settings & Access** controls initiative, approvals, shared models and optional access.
 Keep this authority separate from the model output. A description of a duty grants no access.
 Collection sharing requires a review of the selected documents.
 
@@ -418,7 +420,10 @@ Private assignment approval continues to authorize only the draft.
 
 ### Linked Folders
 
-In **Settings → Resources** or **New Agent → Settings & Access**, choose **Link folder** on the owner's Mac.
+When the interview identifies a local folder, it pauses for **Link folder** and resumes at the next question or review.
+**Set up later** keeps the folder visible in **Required Resources** without asking again.
+The model can suggest file operations, but only the owner chooses a folder and sets permissions.
+For optional access use **New Agent → Settings & Access** or **Settings → Resources** on the owner's Mac.
 A native selection creates a 24-hour preview in machine-local storage.
 Saving a draft grants nothing. Linking or creating the agent binds the selected directory to that registration.
 The owner can change access, suspend a link or unlink it while the VM is stopped.
