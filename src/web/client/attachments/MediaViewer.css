@@ -163,12 +163,21 @@
   opacity: 1;
 }
 
+.sky-mv-face-box[data-confirmed='true']:not([data-revealed='true']) .sky-mv-face-pill {
+  pointer-events: none;
+}
+
+.sky-mv-face-box[data-revealed='true'] {
+  z-index: 2;
+}
+
 .sky-mv-face-box[data-kind='tentative'] {
   border-style: dashed;
 }
 
 .sky-mv-face-box[data-selected='true'],
 .sky-mv-face-box:hover {
+  z-index: 4;
   border-color: #74c0fc;
   box-shadow:
     0 0 0 2px rgba(25, 113, 194, 0.55),
@@ -180,16 +189,23 @@
   left: 50%;
   top: calc(100% + 5px);
   transform: translateX(-50%);
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(20, 24, 29, 0.85);
+  background: rgba(20, 24, 29, 0.88);
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 560;
   white-space: nowrap;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.sky-mv-face-box[data-pill-pos='above'] .sky-mv-face-pill {
+  top: auto;
+  bottom: calc(100% + 5px);
 }
 
 .sky-mv-face-num {
@@ -352,6 +368,17 @@
   border: 1px solid var(--sky-border-soft);
   font-size: 13px;
   color: var(--sky-text);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-mv-rel-chip[data-has-face='true']:hover,
+.sky-mv-rel-chip[data-active='true'] {
+  border-color: var(--sky-accent);
+  background: color-mix(in srgb, var(--sky-accent-soft) 55%, var(--sky-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sky-accent) 28%, transparent);
 }
 
 .sky-mv-rel-chip a {

@@ -14,6 +14,7 @@ import type { AttachmentEntry } from '../frontmatter/model.ts'
 import { hrefOf } from '../frontmatter/rows.tsx'
 import { PlacesMap } from '../places/placesMap.tsx'
 import { inPlace } from '../shell/inPlace.ts'
+import { findNearestFaceRegion, type PersonHoverTarget, regionMatchesPerson } from './faceHover.ts'
 import {
   attachmentDescribeHref,
   attachmentDisplayHref,
@@ -120,6 +121,7 @@ export function MediaViewer({
   onUpdateMetadata,
   beforeRename,
   onRenamed,
+  afterRename,
 }: {
   docPath: string
   documentTitle: string
@@ -137,6 +139,8 @@ export function MediaViewer({
   beforeRename?: () => Promise<void>
   /** Sync frontmatter, editor/doc view, and active viewer selection after a rename succeeds. */
   onRenamed?: (result: MediaRenameResult) => void
+  /** Called once a rename or caption-update request finishes (whether it changed the file or not). */
+  afterRename?: () => void
 }) {
   const keyOf = (entry: MediaViewerItem) => entry.id ?? entry.file
   const index = activeFile ? items.findIndex((entry) => keyOf(entry) === activeFile) : -1
@@ -159,7 +163,7 @@ export function MediaViewer({
   const allowAutoFace = effectiveOrigin === 'attached' && meta?.allowAutoFaceRecognition !== false
   const [notice, setNotice] = useState('')
   const [problem, setProblem] = useState('')
-  const [undoRename, setUndoRename] = useState<{ from: string; to: string } | null>(null)
+  const [undoRename, setUndoRename] = useState<{ from: string; to: string; restoreCaption?: string } | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [renameDraft, setRenameDraft] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
@@ -188,13 +192,17 @@ export function MediaViewer({
   const [showIgnoredFaces, setShowIgnoredFaces] = useState(false)
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null)
   const [hoveredRegionId, setHoveredRegionId] = useState<string | null>(null)
-  const [hoveredPersonName, setHoveredPersonName] = useState<string | null>(null)
+  const [nearRegionId, setNearRegionId] = useState<string | null>(null)
+  const [hoveredPerson, setHoveredPerson] = useState<PersonHoverTarget | null>(null)
   const [pickerRegionId, setPickerRegionId] = useState<string | null>(null)
   const [facePickerQuery, setFacePickerQuery] = useState('')
   const [facePickerOptions, setFacePickerOptions] = useState<Completion[]>([])
   const [downloadingModel, setDownloadingModel] = useState(false)
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const photoImgRef = useRef<HTMLImageElement | null>(null)
+  const regionsRef = useRef<FaceRegion[]>([])
+  regionsRef.current = regions
   const savedTitleRef = useRef<string | null>(null)
   const itemRef = useRef(item)
   itemRef.current = item
@@ -214,8 +222,9 @@ export function MediaViewer({
       }
       return
     }
+    const baseName = fileName.split('/').pop() ?? fileName
     if (savedTitleRef.current === null) savedTitleRef.current = document.title
-    document.title = `sky · ${fileName} · ${documentTitle || 'Document'}`
+    document.title = `sky · ${baseName} · ${documentTitle || 'Document'}`
     return () => {
       if (savedTitleRef.current !== null) {
         document.title = savedTitleRef.current
@@ -226,6 +235,7 @@ export function MediaViewer({
 
   // Reset per-item UI state when switching files; stop any video playback.
   useEffect(() => {
+    if (!activeKey && justRenamedToRef.current) return
     if (activeKey && justRenamedToRef.current === activeKey) {
       justRenamedToRef.current = null
       return
@@ -249,7 +259,8 @@ export function MediaViewer({
     setFacesError('')
     setSelectedRegionId(null)
     setHoveredRegionId(null)
-    setHoveredPersonName(null)
+    setNearRegionId(null)
+    setHoveredPerson(null)
     setPickerRegionId(null)
     setFacePickerQuery('')
   }, [activeKey]) // eslint-disable-line react-hooks/exhaustive-deps -- reset on file switch only
@@ -334,6 +345,9 @@ export function MediaViewer({
         people?: string[]
         previousPeople?: string[]
         autoSuffix?: boolean
+        updateCaption?: boolean
+        renameFile?: boolean
+        restoreCaption?: string
       },
       options: { noticePrefix?: string; allowUndo?: boolean } = {},
     ): Promise<MediaRenameResult | null> => {
@@ -353,17 +367,39 @@ export function MediaViewer({
           unchanged?: boolean
           frontmatter?: string | null
           suggestedCaption?: string
+          captionUpdated?: boolean
+          previousCaption?: string
           message?: string
         }
         if (!res.ok) {
           setProblem(data.message ?? 'Could not rename this file.')
           return null
         }
-        if (data.suggestedCaption && data.suggestedCaption.trim() !== (itemRef.current?.caption ?? '').trim()) {
+        if (data.captionUpdated) {
+          setSuggestedCaption(null)
+          if (payload.restoreCaption !== undefined) setCaptionDraft(payload.restoreCaption)
+          else if (data.suggestedCaption) setCaptionDraft(data.suggestedCaption)
+        } else if (data.suggestedCaption && data.suggestedCaption.trim() !== (itemRef.current?.caption ?? '').trim()) {
           setSuggestedCaption(data.suggestedCaption)
         }
         if (data.unchanged || !data.newFile || data.newFile === targetFile) {
           setRenaming(false)
+          if (data.captionUpdated) {
+            const updated: MediaRenameResult = {
+              oldFile: targetFile,
+              newFile: targetFile,
+              frontmatter: data.frontmatter,
+              docPath: activeDocPath,
+            }
+            setUndoRename(
+              options.allowUndo === false
+                ? null
+                : { from: targetFile, to: targetFile, restoreCaption: data.previousCaption ?? '' },
+            )
+            setNotice(options.noticePrefix ? `${options.noticePrefix} · updated caption` : 'Updated caption')
+            onRenamed?.(updated)
+            return updated
+          }
           return null
         }
         const renamed: MediaRenameResult = {
@@ -381,11 +417,23 @@ export function MediaViewer({
         skipNextAnalyzeRef.current = nextSelectionKey
         setRenaming(false)
         setRenameDraft(renamed.newFile)
-        setUndoRename(options.allowUndo === false ? null : { from: renamed.newFile, to: renamed.oldFile })
+        setUndoRename(
+          options.allowUndo === false
+            ? null
+            : {
+                from: renamed.newFile,
+                to: renamed.oldFile,
+                ...(data.captionUpdated ? { restoreCaption: data.previousCaption ?? '' } : {}),
+              },
+        )
+        const renamedBase = renamed.newFile.split('/').pop() ?? renamed.newFile
+        const changeSummary = data.captionUpdated
+          ? `renamed to ${renamedBase} & updated caption`
+          : `renamed to ${renamedBase}`
         setNotice(
           options.noticePrefix
-            ? `${options.noticePrefix} · renamed to ${renamed.newFile}`
-            : `Renamed to ${renamed.newFile}`,
+            ? `${options.noticePrefix} · ${changeSummary}`
+            : changeSummary.charAt(0).toUpperCase() + changeSummary.slice(1),
         )
         onRenamed?.(renamed)
         onSelectFile(nextSelectionKey)
@@ -395,9 +443,10 @@ export function MediaViewer({
         return null
       } finally {
         setRenameBusy(false)
+        afterRename?.()
       }
     },
-    [activeDocPath, beforeRename, onRenamed, onSelectFile],
+    [activeDocPath, afterRename, beforeRename, onRenamed, onSelectFile],
   )
 
   const analyzeFaces = useCallback(
@@ -440,8 +489,16 @@ export function MediaViewer({
           const merged = [...new Set([...prevRel, ...data.autoMatchedNames])]
           if (merged.length > prevRel.length) {
             await onUpdateMetadata(file, { rel: merged })
-            if (data.firstNamesInFilenames ?? metaRef.current?.firstNamesInFilenames) {
-              await performRename(file, { people: merged, previousPeople: prevRel, autoSuffix: true })
+            const shouldRename = Boolean(data.firstNamesInFilenames ?? metaRef.current?.firstNamesInFilenames)
+            const shouldCaption = Boolean(metaRef.current?.autoDescribe)
+            if (shouldRename || shouldCaption) {
+              await performRename(file, {
+                people: merged,
+                previousPeople: prevRel,
+                autoSuffix: true,
+                renameFile: shouldRename,
+                updateCaption: shouldCaption,
+              })
             }
           }
         }
@@ -459,7 +516,7 @@ export function MediaViewer({
     if (!item || !isPhoto || isMessageMedia) return
     if (activeKey && skipNextAnalyzeRef.current === activeKey) {
       skipNextAnalyzeRef.current = null
-      return
+      if (regionsRef.current.length > 0) return
     }
     let alive = true
     void fetch('/docs/_api/media/faces/status')
@@ -604,8 +661,17 @@ export function MediaViewer({
     setProblem('')
     try {
       await onUpdateMetadata(item.file, { rel: next })
-      if (metaRef.current?.firstNamesInFilenames && next.length > prevRel.length) {
-        await performRename(item.file, { people: next, previousPeople: prevRel, autoSuffix: true })
+      const isPersonTag = !clean.includes('/')
+      const shouldRename = Boolean(metaRef.current?.firstNamesInFilenames)
+      const shouldCaption = Boolean(metaRef.current?.autoDescribe)
+      if (isPersonTag && (shouldRename || shouldCaption) && next.length > prevRel.length) {
+        await performRename(item.file, {
+          people: next,
+          previousPeople: prevRel,
+          autoSuffix: true,
+          renameFile: shouldRename,
+          updateCaption: shouldCaption,
+        })
       }
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Could not update links.')
@@ -714,10 +780,18 @@ export function MediaViewer({
             : r,
         ),
       )
-      if (metaRef.current?.firstNamesInFilenames) {
+      const shouldRename = Boolean(metaRef.current?.firstNamesInFilenames)
+      const shouldCaption = Boolean(metaRef.current?.autoDescribe)
+      if (shouldRename || shouldCaption) {
         const renamed = await performRename(
           currentFile,
-          { people: nextRel, previousPeople: prevRel, autoSuffix: true },
+          {
+            people: nextRel,
+            previousPeople: prevRel,
+            autoSuffix: true,
+            renameFile: shouldRename,
+            updateCaption: shouldCaption,
+          },
           { noticePrefix: confirmedOk ? `Confirmed ${personName}` : undefined },
         )
         if (!renamed && confirmedOk) setNotice(`Confirmed ${personName}`)
@@ -835,6 +909,8 @@ export function MediaViewer({
   const visibleRegions = regions.filter((r) => !r.ignored)
   const ignoredRegions = regions.filter((r) => r.ignored)
   const overlayRegions = showIgnoredFaces ? [...visibleRegions, ...ignoredRegions] : visibleRegions
+  const activeRegionId = hoveredRegionId ?? nearRegionId
+  const activeRegion = activeRegionId ? (overlayRegions.find((r) => r.regionId === activeRegionId) ?? null) : null
   const suggestedPersonName =
     !isMessageMedia && !isInlineOnly && item && item.rel.length > 0
       ? suggestPersonFilename(item.file, item.rel, meta?.datePrefix)
@@ -854,7 +930,9 @@ export function MediaViewer({
         <>
           <header className="sky-mv-head">
             <div className="sky-mv-title-wrap">
-              <span className="sky-mv-title">{item.file}</span>
+              <span className="sky-mv-title" title={item.file}>
+                {item.file.split('/').pop() ?? item.file}
+              </span>
               {multiple ? (
                 <span className="sky-mv-pos">
                   {index + 1} of {items.length}
@@ -917,7 +995,24 @@ export function MediaViewer({
 
           <div className="sky-mv-body">
             <div className="sky-mv-stage-col">
-              <div className="sky-mv-stage">
+              <div
+                className="sky-mv-stage"
+                onMouseMove={(event) => {
+                  if (!isPhoto || overlayRegions.length === 0) return
+                  const img = photoImgRef.current
+                  if (!img) return
+                  const nearest = findNearestFaceRegion(
+                    { x: event.clientX, y: event.clientY },
+                    img.getBoundingClientRect(),
+                    overlayRegions,
+                  )
+                  setNearRegionId((cur) => (cur === nearest ? cur : nearest))
+                }}
+                onMouseLeave={() => {
+                  setNearRegionId(null)
+                  setHoveredRegionId(null)
+                }}
+              >
                 {mediaFailed ? (
                   <div className="sky-mv-error" role="status">
                     <p>{item.file} could not be displayed in this browser. Open the original file to inspect it.</p>
@@ -947,6 +1042,7 @@ export function MediaViewer({
                   <div className="sky-mv-media-wrap" style={{ transform: `scale(${zoom})` }}>
                     <img
                       key={displaySrc}
+                      ref={photoImgRef}
                       src={displaySrc}
                       alt={item.caption || item.file}
                       onError={() => setMediaFailed(true)}
@@ -962,15 +1058,10 @@ export function MediaViewer({
                       const isConfirmed = Boolean(
                         region.ignored || (region.decision.kind === 'auto' && !region.pendingAutoTag),
                       )
-                      const matchesHoveredPerson =
-                        hoveredPersonName !== null &&
-                        region.decision.kind !== 'unnamed' &&
-                        region.decision.personName.toLowerCase() === hoveredPersonName.toLowerCase()
+                      const matchesHoveredPerson = regionMatchesPerson(region.decision, hoveredPerson)
+                      const isNearOrHovered = hoveredRegionId === region.regionId || nearRegionId === region.regionId
                       const isRevealed =
-                        !isConfirmed ||
-                        hoveredRegionId === region.regionId ||
-                        pickerRegionId === region.regionId ||
-                        matchesHoveredPerson
+                        !isConfirmed || isNearOrHovered || pickerRegionId === region.regionId || matchesHoveredPerson
                       return (
                         <button
                           key={region.regionId}
@@ -979,8 +1070,9 @@ export function MediaViewer({
                           data-kind={region.decision.kind}
                           data-confirmed={isConfirmed ? 'true' : undefined}
                           data-revealed={isRevealed ? 'true' : undefined}
+                          data-pill-pos={region.box.y + region.box.h > 0.85 ? 'above' : undefined}
                           data-selected={
-                            hoveredRegionId === region.regionId ||
+                            isNearOrHovered ||
                             matchesHoveredPerson ||
                             (!isConfirmed && selectedRegionId === region.regionId)
                               ? 'true'
@@ -1043,7 +1135,13 @@ export function MediaViewer({
                         onClick={() =>
                           void performRename(
                             undoRename.from,
-                            { newName: undoRename.to, autoSuffix: false },
+                            {
+                              newName: undoRename.to,
+                              autoSuffix: false,
+                              ...(undoRename.restoreCaption !== undefined
+                                ? { restoreCaption: undoRename.restoreCaption }
+                                : {}),
+                            },
                             { allowUndo: false },
                           )
                         }
@@ -1304,12 +1402,31 @@ export function MediaViewer({
                               (locationData?.city?.ref?.toLowerCase() === name.toLowerCase()
                                 ? locationData.city.label
                                 : name)
+                            const personTarget: PersonHoverTarget = {
+                              raw: name,
+                              label: chipLabel,
+                              path: hit?.path ?? null,
+                            }
+                            const hasFace =
+                              !isPlaceRef && overlayRegions.some((r) => regionMatchesPerson(r.decision, personTarget))
+                            const isActiveChip =
+                              hasFace &&
+                              (hoveredPerson?.raw === name ||
+                                (activeRegion !== null && regionMatchesPerson(activeRegion.decision, personTarget)))
                             return (
                               <span
                                 key={name}
                                 className="sky-mv-rel-chip"
-                                onMouseEnter={() => setHoveredPersonName(name)}
-                                onMouseLeave={() => setHoveredPersonName((cur) => (cur === name ? null : cur))}
+                                data-has-face={hasFace ? 'true' : undefined}
+                                data-active={isActiveChip ? 'true' : undefined}
+                                onMouseEnter={() => {
+                                  if (!isPlaceRef) setHoveredPerson(personTarget)
+                                }}
+                                onMouseLeave={() => setHoveredPerson((cur) => (cur?.raw === name ? null : cur))}
+                                onFocus={() => {
+                                  if (!isPlaceRef) setHoveredPerson(personTarget)
+                                }}
+                                onBlur={() => setHoveredPerson((cur) => (cur?.raw === name ? null : cur))}
                               >
                                 {chipHref ? (
                                   <a
@@ -1586,9 +1703,8 @@ export function MediaViewer({
                                 data-selected={
                                   selectedRegionId === region.regionId ||
                                   hoveredRegionId === region.regionId ||
-                                  (hoveredPersonName !== null &&
-                                    region.decision.kind !== 'unnamed' &&
-                                    region.decision.personName.toLowerCase() === hoveredPersonName.toLowerCase())
+                                  nearRegionId === region.regionId ||
+                                  regionMatchesPerson(region.decision, hoveredPerson)
                                     ? 'true'
                                     : undefined
                                 }

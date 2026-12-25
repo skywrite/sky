@@ -40,7 +40,12 @@ import type { FaceRecognitionModelId, PhotosConfig } from '#shared/config/types.
 import { walk } from '#shared/fs/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { readAttachmentEntries, splitFrontmatter } from '../../../web/client/frontmatter/model.ts'
+import {
+  joinFrontmatter,
+  readAttachmentEntries,
+  splitFrontmatter,
+  updateAttachmentMetadata,
+} from '../../../web/client/frontmatter/model.ts'
 import { localRequestsOnly } from '../localRequest.ts'
 import {
   decodeRoutePath,
@@ -450,6 +455,9 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       autoSuffix?: unknown
       describeIfGeneric?: unknown
       autoDescribe?: unknown
+      updateCaption?: unknown
+      renameFile?: unknown
+      restoreCaption?: unknown
     } | null
 
     const docPath = resolved.value.documentPath
@@ -470,6 +478,32 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       ? await readMediaTakenPrefix(resolved.value.filePath)
       : null
     const datePrefix = exifPrefix ?? docDatePrefix
+
+    const shouldUpdateCaption = body?.updateCaption === true
+    const shouldRenameFile = body?.renameFile !== false
+    const hasRestoreCaption = body?.restoreCaption !== undefined
+    const restoreCaptionValue = typeof body?.restoreCaption === 'string' ? body.restoreCaption : ''
+
+    const applyCaptionToMarkdown = (
+      markdown: string,
+      targetFile: string,
+      nextCaption: string,
+    ): { markdown: string; frontmatter: string | null; changed: boolean; previousCaption: string } => {
+      const parts = splitFrontmatter(markdown)
+      if (!parts.frontmatter) return { markdown, frontmatter: null, changed: false, previousCaption: '' }
+      const existing = readAttachmentEntries(parts.frontmatter).find((entry) => entry.file === targetFile)
+      const previousCaption = existing?.caption ?? ''
+      if (!existing || previousCaption.trim() === nextCaption.trim()) {
+        return { markdown, frontmatter: parts.frontmatter, changed: false, previousCaption }
+      }
+      const nextFrontmatter = updateAttachmentMetadata(parts.frontmatter, targetFile, { caption: nextCaption })
+      return {
+        markdown: joinFrontmatter(nextFrontmatter, parts.body),
+        frontmatter: nextFrontmatter,
+        changed: true,
+        previousCaption,
+      }
+    }
 
     let desiredRelFile: string | null = null
     let autoSuffix = body?.autoSuffix === true
@@ -584,41 +618,64 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           // Fall back to deterministic EXIF/date + first names / group label if vision model is unavailable or times out.
         }
       }
-      desiredRelFile = buildPersonAwarePhotoFilename({
-        datePrefix,
-        definitiveDatePrefix: exifPrefix ?? undefined,
-        people,
-        previousPeople,
-        groups,
-        sceneSummary,
-        currentFilename: oldRelFile,
-      })
+      desiredRelFile = shouldRenameFile
+        ? buildPersonAwarePhotoFilename({
+            datePrefix,
+            definitiveDatePrefix: exifPrefix ?? undefined,
+            people,
+            previousPeople,
+            groups,
+            sceneSummary,
+            currentFilename: oldRelFile,
+          })
+        : oldRelFile
       autoSuffix = true
-      if (!desiredRelFile) {
-        return c.json({
-          ok: true,
-          oldFile: oldRelFile,
-          newFile: oldRelFile,
-          unchanged: true,
-          updatedDocs: [],
-          ...(suggestedCaption ? { suggestedCaption } : {}),
-        })
-      }
-      // Remember caption suggestion to return alongside rename result.
       c.set('suggestedCaption' as never, suggestedCaption as never)
+      if (!desiredRelFile) desiredRelFile = oldRelFile
     } else {
       return c.json({ message: 'Provide either newName, people, or autoDescribe to rename this file.' }, 400)
     }
 
+    const suggestedCaption = c.get('suggestedCaption' as never) as string | undefined
+    const captionToWrite = hasRestoreCaption
+      ? restoreCaptionValue
+      : shouldUpdateCaption && suggestedCaption?.trim()
+        ? suggestedCaption.trim()
+        : undefined
+
+    const base = path.resolve(options.markdownBaseDir)
+    const owningAbs = docPath ? path.resolve(base, docPath) : null
+
     if (desiredRelFile === oldRelFile) {
-      const suggestedCaption = c.get('suggestedCaption' as never) as string | undefined
+      let owningFrontmatter: string | null | undefined
+      let captionUpdated = false
+      let previousCaption: string | undefined
+      const updatedDocs: string[] = []
+      if (captionToWrite !== undefined && owningAbs && existsSync(owningAbs)) {
+        try {
+          const raw = await readFile(owningAbs, 'utf8')
+          const applied = applyCaptionToMarkdown(raw, oldRelFile, captionToWrite)
+          owningFrontmatter = applied.frontmatter
+          if (applied.changed) {
+            await atomicWriteMarkdown(owningAbs, applied.markdown)
+            options.markdownStore?.set(owningAbs, applied.markdown)
+            updatedDocs.push(path.relative(base, owningAbs).replaceAll('\\', '/'))
+            captionUpdated = true
+            previousCaption = applied.previousCaption
+          }
+        } catch {
+          // Non-fatal; return caption suggestion unchanged.
+        }
+      }
       return c.json({
         ok: true,
         oldFile: oldRelFile,
         newFile: oldRelFile,
         unchanged: true,
-        updatedDocs: [],
+        updatedDocs,
+        ...(owningFrontmatter !== undefined ? { frontmatter: owningFrontmatter } : {}),
         ...(suggestedCaption ? { suggestedCaption } : {}),
+        ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
       })
     }
 
@@ -632,30 +689,40 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     const candidateNotes = await collectCandidateNotesForRename(docPath, options)
     const updatedDocs: string[] = []
     let owningFrontmatter: string | null | undefined
-
-    const base = path.resolve(options.markdownBaseDir)
-    const owningAbs = docPath ? path.resolve(base, docPath) : null
+    let captionUpdated = false
+    let previousCaption: string | undefined
 
     for (const noteAbs of candidateNotes) {
       try {
         const raw = await readFile(noteAbs, 'utf8')
         const rewritten = rewriteAttachmentReferencesInMarkdown(raw, oldRelFile, finalRelFile)
-        if (rewritten.changed) {
-          await atomicWriteMarkdown(noteAbs, rewritten.markdown)
-          options.markdownStore?.set(noteAbs, rewritten.markdown)
-          updatedDocs.push(path.relative(base, noteAbs).replaceAll('\\', '/'))
-          if (owningAbs && path.resolve(noteAbs) === owningAbs) {
-            owningFrontmatter = splitFrontmatter(rewritten.markdown).frontmatter
+        const isOwner = Boolean(owningAbs && path.resolve(noteAbs) === owningAbs)
+        let nextMarkdown = rewritten.changed ? rewritten.markdown : raw
+        let changed = rewritten.changed
+
+        if (isOwner && captionToWrite !== undefined) {
+          const applied = applyCaptionToMarkdown(nextMarkdown, finalRelFile, captionToWrite)
+          if (applied.changed) {
+            nextMarkdown = applied.markdown
+            changed = true
+            captionUpdated = true
+            previousCaption = applied.previousCaption
           }
-        } else if (owningAbs && path.resolve(noteAbs) === owningAbs) {
-          owningFrontmatter = splitFrontmatter(raw).frontmatter
+        }
+
+        if (changed) {
+          await atomicWriteMarkdown(noteAbs, nextMarkdown)
+          options.markdownStore?.set(noteAbs, nextMarkdown)
+          updatedDocs.push(path.relative(base, noteAbs).replaceAll('\\', '/'))
+        }
+        if (isOwner) {
+          owningFrontmatter = splitFrontmatter(nextMarkdown).frontmatter
         }
       } catch {
         // Skip unreadable sibling notes without blocking the completed rename.
       }
     }
 
-    const suggestedCaption = c.get('suggestedCaption' as never) as string | undefined
     return c.json({
       ok: true,
       oldFile: oldRelFile,
@@ -664,6 +731,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       updatedDocs,
       ...(owningFrontmatter !== undefined ? { frontmatter: owningFrontmatter } : {}),
       ...(suggestedCaption ? { suggestedCaption } : {}),
+      ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
     })
   })
 

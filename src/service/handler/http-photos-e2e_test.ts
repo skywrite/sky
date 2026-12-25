@@ -251,12 +251,20 @@ test(
         await page.locator('.sky-mv-ignored-bar', { hasText: '1 ignored face' }).waitFor()
         const visibleBoxesAfterIgnore = await page.locator('.sky-mv-face-box').count()
 
-        // 3b. Once confirmed, the face box hides at rest and returns when hovering the right-side name/card or the face.
+        // 3b. Once confirmed, the face box hides at rest and returns when mousing near the face,
+        //     hovering the People & Links chip, or hovering the face card (and highlights the chip bi-directionally).
         await page.mouse.move(10, 10)
         const boxHiddenAfterConfirm = await page.evaluate(() => {
           const box = document.querySelector<HTMLElement>('.sky-mv-face-box')
           return Boolean(box?.getAttribute('data-confirmed') === 'true' && !box.hasAttribute('data-revealed'))
         })
+        const faceRect = await page.locator('.sky-mv-face-box').first().boundingBox()
+        await page.mouse.move((faceRect?.x ?? 0) - 24, (faceRect?.y ?? 0) + (faceRect?.height ?? 0) / 2)
+        const nearFaceReveal = await page.evaluate(() => ({
+          boxRevealed: document.querySelector('.sky-mv-face-box')?.getAttribute('data-revealed') === 'true',
+          chipHighlighted: document.querySelector('.sky-mv-rel-chip')?.getAttribute('data-active') === 'true',
+        }))
+        await page.mouse.move(10, 10)
         await page.locator('.sky-mv-rel-chip', { hasText: 'Jane Doe' }).hover()
         const boxRevealedOnChipHover = await page.evaluate(
           () => document.querySelector('.sky-mv-face-box')?.getAttribute('data-revealed') === 'true',
@@ -327,6 +335,7 @@ test(
             revealed,
             visibleBoxesAfterIgnore,
             boxHiddenAfterConfirm,
+            nearFaceReveal,
             boxRevealedOnChipHover,
             boxRevealedOnCardHover,
             selected,
@@ -355,6 +364,7 @@ test(
             revealed: ['notes/2026-06-14_Kite-Sunset.jpg'],
             visibleBoxesAfterIgnore: 1,
             boxHiddenAfterConfirm: true,
+            nearFaceReveal: { boxRevealed: true, chipHighlighted: true },
             boxRevealedOnChipHover: true,
             boxRevealedOnCardHover: true,
             selected: 'We carried',
@@ -1116,19 +1126,18 @@ Testing short video drops.
           .count()
         await page.locator('.sky-mv-meta-line', { hasText: 'Duration' }).waitFor()
 
-        // 2. Tag Jane Doe -> auto-renames the video to include Jane, and offers an upgraded caption suggestion.
+        // 2. Tag Jane Doe -> auto-renames the video to include Jane AND auto-updates the caption with Jane's name.
         await page.locator('.sky-mv-details input[placeholder="Tag a person…"]').fill('Jane')
         await page.locator('.sky-mv-details .sky-mv-picker-opt', { hasText: 'Jane Doe' }).click()
         const janeVideoName = '2026-06-14_15-20_Jane-launching-a-red-kite.mp4'
         await page.locator('.sky-mv-title', { hasText: janeVideoName }).waitFor()
         const titleAfterJane = await page.title()
+        await page.waitForFunction(
+          (expected) => document.querySelector<HTMLTextAreaElement>('.sky-mv-details textarea')?.value === expected,
+          'Jane launches a red kite over the hill.',
+        )
 
-        // Accept the person-aware upgraded caption suggestion.
-        await page.locator('.sky-mv-suggest', { hasText: 'Jane launches a red kite over the hill.' }).waitFor()
-        await page.locator('.sky-mv-suggest').getByRole('button', { name: 'Use caption' }).click()
-        await page.locator('.sky-mv-status', { hasText: 'Caption saved' }).waitFor()
-
-        // 3. Tag Maya Lin -> auto-renames to Jane-and-Maya, then Undo reverts to Jane.
+        // 3. Tag Maya Lin -> auto-renames to Jane-and-Maya & updates caption, then Undo reverts both to Jane.
         await page.locator('.sky-mv-details input[placeholder="Tag a person…"]').fill('Maya')
         await page.locator('.sky-mv-details .sky-mv-picker-opt', { hasText: 'Maya Lin' }).click()
         const janeMayaVideoName = '2026-06-14_15-20_Jane-and-Maya-launching-a-red-kite.mp4'
@@ -1136,6 +1145,10 @@ Testing short video drops.
 
         await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
         await page.locator('.sky-mv-title', { hasText: janeVideoName }).waitFor()
+        await page.waitForFunction(
+          (expected) => document.querySelector<HTMLTextAreaElement>('.sky-mv-details textarea')?.value === expected,
+          'Jane launches a red kite over the hill.',
+        )
         await page.keyboard.press('Escape')
         await page.locator('.sky-mv-head').waitFor({ state: 'detached' })
 
