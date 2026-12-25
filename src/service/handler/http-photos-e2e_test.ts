@@ -800,3 +800,187 @@ Walking along the river in the afternoon.
     )
   },
 )
+
+test(
+  {
+    name: 'photos — Person page shows sectioned Recent Photos above Recent Activity, hides when empty, and opens MediaViewer with From link',
+    timeout: 45000,
+  },
+  async (t) => {
+    const octJournal = [
+      '---',
+      'title: Lake Weekend',
+      'attachments:',
+      '  - file: 2026-10-18_16-42_Dock-Golden-Hour.jpg',
+      '    rel: [Jane Doe, places/US/VT/Burlington]',
+      '    caption: Evening light by the boats.',
+      '  - file: 2026-10-04_10-15_Church-Street-Coffee.jpg',
+      '    rel: [Jane Doe, places/US/VT/Burlington]',
+      '---',
+      '',
+      'Great fall weekend by the lake.',
+    ].join('\n')
+
+    const junJournal = [
+      '---',
+      'title: Afternoon Walk in Paris',
+      'attachments:',
+      '  - file: 2026-06-14_18-05_Bookshop-Stroll.jpg',
+      '    rel: [Jane Doe, places/FR/Paris]',
+      '---',
+      '',
+      'Golden hour walk past the bookshops.',
+    ].join('\n')
+
+    const slackMessage = [
+      '---',
+      'summary: Slack screenshot',
+      'attachments:',
+      '  - file: pulled-screenshot.jpg',
+      '    rel: Jane Doe',
+      '---',
+      '',
+      'Pulled in from a message.',
+    ].join('\n')
+
+    await runWysiwygE2e(
+      t,
+      {
+        tempPrefix: 'sky-person-photos-e2e-',
+        file: 'time/2026/W42/10-18/journal/Lake-Weekend.md',
+        initialMarkdown: octJournal,
+        store: true,
+        people: true,
+        places: {},
+        now: new ZonedDateTime('2026-10-20 10:00', 'America/Chicago'),
+        files: {
+          'people/Jane-Doe.md': '---\nname: Jane Doe\ntitle: Design Director\n---\n\nLeads design at Northstar.\n',
+          'people/Alex-Rivera.md': '---\nname: Alex Rivera\ntitle: Engineer\n---\n\nWorks on systems.\n',
+          'places/locations/US/VT.md': '---\nname: Vermont\nkind: region\n---\n',
+          'places/locations/US/VT/Burlington.md': '---\nname: Burlington\nkind: city\nparent: places/US/VT\n---\n',
+          'places/locations/FR/Paris.md': '---\nname: Paris\nkind: city\n---\n',
+          'time/2026/W24/06-14/journal/Afternoon-Walk-in-Paris.md': junJournal,
+          'time/2026/W42/10-19/actions/messages/10-00_slack_Jane-Note.md': slackMessage,
+        },
+        media: () => ({
+          readPhotosConfig: () => ({
+            faceRecognition: false,
+            faceModel: 'buffalo_l',
+            autoDescribe: false,
+            firstNamesInFilenames: false,
+          }),
+        }),
+      },
+      async ({ page, origin, file, errors }) => {
+        const notebookRoot = path.resolve(path.dirname(file), '../../../../..')
+        const octDir = path.dirname(file)
+        const junDir = path.join(notebookRoot, 'time/2026/W24/06-14/journal')
+        const msgDir = path.join(notebookRoot, 'time/2026/W42/10-19/actions/messages')
+        await writeFile(path.join(octDir, '2026-10-18_16-42_Dock-Golden-Hour.jpg'), await makeTestJpeg(165, 130, 110))
+        await writeFile(
+          path.join(octDir, '2026-10-04_10-15_Church-Street-Coffee.jpg'),
+          await makeTestJpeg(135, 155, 120),
+        )
+        await writeFile(path.join(junDir, '2026-06-14_18-05_Bookshop-Stroll.jpg'), await makeTestJpeg(150, 140, 175))
+        await writeFile(path.join(msgDir, 'pulled-screenshot.jpg'), await makeTestJpeg(90, 90, 90))
+
+        await page.setViewportSize({ width: 1400, height: 900 })
+
+        // 1. Person with zero linked photos must not show a Recent Photos section.
+        await page.goto(`${origin}/people/alex-rivera`)
+        await page.locator('h1', { hasText: 'Alex Rivera' }).waitFor()
+        const alexHasPhotosSection = await page.locator('.sky-people-photos').count()
+
+        // 2. Person with linked photos shows sectioned Recent Photos ABOVE Recent Activity.
+        await page.goto(`${origin}/people/jane-doe`)
+        await page.locator('h1', { hasText: 'Jane Doe' }).waitFor()
+        await page.locator('#sky-people-photos-heading').waitFor()
+
+        const layoutInfo = await page.evaluate(() => {
+          const photosSec = document.querySelector('.sky-people-photos')
+          const activityHeading = [...document.querySelectorAll('h2')].find((el) =>
+            el.textContent?.includes('Recent Activity'),
+          )
+          const dividers = [...document.querySelectorAll('.sky-people-photo-divider-label')].map((el) =>
+            [...el.children]
+              .map((child) => child.textContent?.trim())
+              .filter(Boolean)
+              .join(' '),
+          )
+          const tiles = document.querySelectorAll('.sky-people-photo-btn').length
+          const photosBeforeActivity = Boolean(
+            photosSec &&
+            activityHeading &&
+            (photosSec.compareDocumentPosition(activityHeading) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+          )
+          return {
+            countText: document.querySelector('#sky-people-photos-heading .sky-people-count')?.textContent?.trim(),
+            dividers,
+            tiles,
+            photosBeforeActivity,
+          }
+        })
+
+        // 3. Click first photo -> opens MediaViewer with synced title, From entry link, and editable caption.
+        const titleBefore = await page.title()
+        await page.locator('.sky-people-photo-btn').first().click()
+        await page.locator('.sky-mv-title', { hasText: '2026-10-18_16-42_Dock-Golden-Hour.jpg' }).waitFor()
+        const titleOpen = await page.title()
+        const fromTitle = (await page.locator('.sky-mv-source-title').textContent())?.replace('↗', '').trim()
+
+        // Edit caption from the Person page viewer and verify persistence to the source journal markdown.
+        const captionBox = page.locator('.sky-mv-details textarea')
+        await captionBox.fill('Updated from Jane profile viewer.')
+        await page.locator('.sky-mv-details').getByRole('button', { name: 'Save caption' }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Caption saved' }).waitFor()
+
+        // Close viewer -> browser tab title restores.
+        await page.keyboard.press('Escape')
+        await page.locator('.sky-mv-head').waitFor({ state: 'detached' })
+        const titleAfterClose = await page.title()
+
+        // Re-open third photo (Paris) and click Open entry -> navigates to source document.
+        await page.locator('.sky-people-photo-btn').nth(2).click()
+        await page.locator('.sky-mv-title', { hasText: '2026-06-14_18-05_Bookshop-Stroll.jpg' }).waitFor()
+        await page.locator('.sky-mv-details').getByRole('link', { name: 'Open entry ↗' }).click()
+        await page.waitForURL('**/explorer/time/2026/W24/06-14/journal/Afternoon-Walk-in-Paris.md')
+        const navigatedPath = new URL(page.url()).pathname
+
+        const updatedDisk = await readMarkdownFromDisk(file)
+
+        assert({
+          given: 'Person pages with and without linked photos across multiple months and cities',
+          should:
+            'hide Recent Photos when empty, lead with Month · City sections above Recent Activity when populated, open MediaViewer with From link and title sync, persist caption edits, and navigate to source entry',
+          actual: {
+            alexHasPhotosSection,
+            layoutInfo,
+            titleBefore,
+            titleOpen,
+            titleAfterClose,
+            fromTitle,
+            captionSavedToDisk: updatedDisk.includes('Updated from Jane profile viewer.'),
+            navigatedPath,
+            errors,
+          },
+          expected: {
+            alexHasPhotosSection: 0,
+            layoutInfo: {
+              countText: '3',
+              dividers: ['Oct 2026 · Burlington, VT', 'Jun 2026 · Paris, France'],
+              tiles: 3,
+              photosBeforeActivity: true,
+            },
+            titleBefore: 'sky · Jane Doe',
+            titleOpen: 'sky · 2026-10-18_16-42_Dock-Golden-Hour.jpg · Jane Doe',
+            titleAfterClose: 'sky · Jane Doe',
+            fromTitle: 'Lake Weekend',
+            captionSavedToDisk: true,
+            navigatedPath: '/explorer/time/2026/W24/06-14/journal/Afternoon-Walk-in-Paris.md',
+            errors: [],
+          },
+        })
+      },
+    )
+  },
+)
