@@ -26,7 +26,7 @@ import type { PhotosConfig } from '#shared/config/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { decodeRoutePath, resolveMarkdownPreviewRequest } from '../markdown-preview/mod.ts'
 import { createKeeper, factsOf, type KeepOptions, listFiles, moveRequestOf } from './keep.ts'
-import { attachmentDestination, type AttachmentDestination, storeAttachment } from './mod.ts'
+import { attachmentDestination, type AttachmentDestination, safeAttachmentName, storeAttachment } from './mod.ts'
 
 /** Where these routes live, mounted at the root; the document's path follows the route name. */
 export const ATTACHMENT_MOUNT = '/docs/_api'
@@ -95,7 +95,8 @@ async function prepareDroppedVisualMedia(input: {
       shouldDescribe = isGenericName
     } else {
       const meta = await readVisualMediaMetadata(input.sourcePath)
-      shouldDescribe = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+      shouldDescribe =
+        meta.hasVideo !== false && (meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS)
     }
   }
 
@@ -137,6 +138,8 @@ async function prepareDroppedVisualMedia(input: {
   }
 }
 
+const MAX_ATTACH_UPLOAD_BYTES = 500 * 1024 * 1024
+
 export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
   const { markdownBaseDir, markdownDirs, userDataDir } = options
   const destinationFor =
@@ -144,6 +147,10 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
   const readConfig = options.readPhotosConfig ?? (() => photosConfig(loadSkyConfig()))
   const keeper = createKeeper(options.keep)
   const app = new Hono()
+
+  app.onError((err, c) => {
+    return c.json({ message: err instanceof Error ? err.message : 'Attachment request failed.' }, 500)
+  })
 
   /** The document a route names, resolved and checked against the notebook's roots. */
   const documentOf = (url: string, route: string) =>
@@ -168,8 +175,15 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const name = c.req.query('name')?.trim()
     if (!name) return c.json({ message: 'Missing file name' }, 400)
+    const contentLength = Number(c.req.header('content-length') ?? '')
+    if (Number.isFinite(contentLength) && contentLength > MAX_ATTACH_UPLOAD_BYTES) {
+      return c.json({ message: 'This file is too large to upload here.' }, 413)
+    }
     const data = new Uint8Array(await c.req.arrayBuffer())
     if (data.byteLength === 0) return c.json({ message: 'Empty file' }, 400)
+    if (data.byteLength > MAX_ATTACH_UPLOAD_BYTES) {
+      return c.json({ message: 'This file is too large to upload here.' }, 413)
+    }
     try {
       const { relativePath } = document.value
       const destination = destinationFor(relativePath)
@@ -177,10 +191,11 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
 
       if (!isMessageDocumentPath(relativePath) && isVisualMediaFile(name)) {
         const stagingDir = path.join(userDataDir, 'tmp')
-        await mkdir(stagingDir, { recursive: true })
-        const staging = path.join(stagingDir, `describe-${randomUUID()}${path.extname(name)}`)
+        await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+        const safeExt = path.extname(safeAttachmentName(name))
+        const staging = path.join(stagingDir, `describe-${randomUUID()}${safeExt}`)
         try {
-          await writeFile(staging, data)
+          await writeFile(staging, data, { mode: 0o600 })
           prepared = await prepareDroppedVisualMedia({
             sourcePath: staging,
             name,
@@ -226,6 +241,9 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!document.ok) return c.json({ message: document.message }, document.status)
     const request = moveRequestOf(await c.req.json().catch(() => null))
     if (!request) return c.json({ message: 'a file name is required' }, 400)
+    // Validate the locate token and file facts BEFORE reading request.path or calling external APIs.
+    const verified = await keeper.verify(request)
+    if ('refused' in verified) return c.json({ message: verified.refused }, 409)
     const { dir, day, prefix } = destinationFor(document.value.relativePath)
 
     let prepared: PreparedVisualDrop = { desiredName: request.name, namingStatus: 'preserved' }

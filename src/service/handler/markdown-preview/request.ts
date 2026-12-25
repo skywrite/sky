@@ -69,9 +69,14 @@ export function isPathWithinRoot(filePath: string, rootDir: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
 }
 
-/** The notebook path after a route prefix, percent-decoded per segment; undefined when nothing follows. */
+/** The notebook path after a route prefix, percent-decoded per segment; undefined when nothing follows or encoding is malformed. */
 export function decodeRoutePath(url: string, prefix: string): string | undefined {
   const pathname = new URL(url).pathname
   const routePath = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : ''
-  return routePath.length > 0 ? routePath.split('/').map(decodeURIComponent).join('/') : undefined
+  if (routePath.length === 0) return undefined
+  try {
+    return routePath.split('/').map(decodeURIComponent).join('/')
+  } catch {
+    return undefined
+  }
 }

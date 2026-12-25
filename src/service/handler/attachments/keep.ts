@@ -61,6 +61,8 @@ export type UndoAnswer = 'ok' | 'nothing' | 'moved-on'
 export interface Keeper {
   /** Where the original is, from the three facts a drop carries; `already` when it sits in `dir` */
   locate(dir: string, facts: FileFacts): Promise<LocateAnswer>
+  /** Confirm a move request quotes a live look token and unchanged located file before inspecting it */
+  verify(request: Pick<MoveRequest, 'token' | 'path'>): Promise<{ ok: true; from: Located } | { refused: string }>
   /** The move into `dir`: only a file the look found, still as the look saw it */
   move(dir: string, request: MoveRequest): Promise<MoveAnswer>
   /** Back where it came from, while the move is fresh */
@@ -318,7 +320,13 @@ export async function trashFile(source: string, trashDir: string): Promise<strin
   const ext = (await stat(source)).isDirectory() ? '' : path.extname(name)
   const stem = name.slice(0, name.length - ext.length)
   let target = path.join(trashDir, name)
-  if (existsSync(target)) target = path.join(trashDir, `${stem}_${Date.now()}${ext}`)
+  if (existsSync(target)) {
+    const stamp = Date.now()
+    target = path.join(trashDir, `${stem}_${stamp}${ext}`)
+    for (let suffix = 2; existsSync(target); suffix++) {
+      target = path.join(trashDir, `${stem}_${stamp}_${suffix}${ext}`)
+    }
+  }
   await moveFile(source, target)
   return target
 }
@@ -376,6 +384,15 @@ export function createKeeper(options: KeepOptions = {}): Keeper {
       sweep(looks)
       looks.set(token, { facts, found: elsewhere, expires: Date.now() + TTL_MS })
       return { token, match: match ?? null, ambiguous: match ? [] : elsewhere, already }
+    },
+
+    async verify(request) {
+      sweep(looks)
+      const look = looks.get(request.token)
+      const located = look?.found.find((f) => f.path === request.path)
+      if (!look || !located) return { refused: 'that file was not located — drop it again' }
+      if (!(await matchesFacts(request.path, look.facts))) return { refused: 'the file changed since it was located' }
+      return { ok: true, from: located }
     },
 
     async move(dir, request) {

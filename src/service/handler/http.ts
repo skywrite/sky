@@ -43,14 +43,14 @@ import type { Store } from '../store.ts'
 import { notebookIdeas } from './agents/ideas.ts'
 import { createAgentRoutes } from './agents/mod.ts'
 import { defaultTrashDir, type KeepOptions } from './attachments/keep.ts'
-import { createMediaRoutes, type MediaRoutesOptions } from './attachments/mediaRoutes.ts'
-import { attachmentCandidates } from './attachments/mod.ts'
+import { createMediaRoutes, type MediaRoutesOptions, resolveSafeMediaFile } from './attachments/mediaRoutes.ts'
 import { createAttachmentRoutes } from './attachments/routes.ts'
 import { serveVideo } from './attachments/serveVideo.ts'
 import { type AutomationsRoutesOptions, createAutomationRoutes } from './automations/mod.ts'
 import { type ChatRoutesOptions, createChatRoutes } from './chat/mod.ts'
 import { type ClockRoutesOptions, createClockRoutes } from './clock/mod.ts'
 import { collections } from './collections/mod.ts'
+import isDay from './day/isDay.ts'
 import { createDayRoutes } from './day/mod.ts'
 import { createReviewRoutes } from './day/review/routes.ts'
 import type { ReviewRuntime } from './day/review/types.ts'
@@ -254,7 +254,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         ...imports,
         links: links.host,
         sourceFiles:
-          imports.sourceFiles ?? createImportSourceFilesHost({ markdownBaseDir, userDataDir, keep, trashDir }),
+          imports.sourceFiles ??
+          createImportSourceFilesHost({ markdownBaseDir, markdownDirs, userDataDir, keep, trashDir }),
         momentMedia: imports.momentMedia ?? {
           placesStore,
           reverseGeocode: photoReverseGeocode,
@@ -855,33 +856,32 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // or, for a day document, in the day's attachments (IMG-1, CLP-16).
   app.get('/docs/_api/file/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/file/')
-    if (!fileParam || path.isAbsolute(fileParam)) return c.json({ message: 'Missing file path' }, 400)
-    const base = path.resolve(markdownBaseDir)
-    const relativePath = path.normalize(fileParam)
-    const filePath = path.resolve(base, relativePath)
-    if (!isPathWithinRoot(filePath, base) || !isPathWithinRoots(filePath, markdownDirs)) {
-      return c.json({ message: 'Requested file is outside the notebook' }, 403)
-    }
-    const media = path.resolve(userDataDir)
-    const candidates = [
-      filePath,
-      ...attachmentCandidates(relativePath, media, c.req.query('document')).filter((candidate) =>
-        isPathWithinRoot(candidate, media),
-      ),
-    ]
-    for (const candidate of candidates) {
-      try {
-        const video = await serveVideo(c, candidate)
-        if (video) return video
-        const data = await readFile(candidate)
-        return c.body(data, 200, { 'content-type': contentTypeOf(candidate), 'cache-control': 'no-cache' })
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code
-        if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') continue
-        return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
+    if (!fileParam) return c.json({ message: 'Missing file path' }, 400)
+    const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), {
+      markdownBaseDir,
+      markdownDirs,
+      userDataDir,
+    })
+    if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
+    const candidate = resolved.value.filePath
+    try {
+      const video = await serveVideo(c, candidate)
+      if (video) return video
+      const data = await readFile(candidate)
+      const contentType = contentTypeOf(candidate)
+      return c.body(data, 200, {
+        'content-type': contentType,
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+        ...(contentType === 'image/svg+xml' ? { 'content-security-policy': 'sandbox' } : {}),
+      })
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+        return c.json({ message: 'File not found' }, 404)
       }
+      return c.json({ message: 'Could not read requested file' }, 500)
     }
-    return c.json({ message: 'File not found' }, 404)
   })
 
   // A file kept beside a document (CLP-16) — pasted into the editor, or added from the rail: the
@@ -1033,6 +1033,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       return c.json({ message }, 500)
     }
   })
+
+  // Guard unknown `/docs/_api` endpoints so they return JSON 404 instead of redirecting to the HTML app shell.
+  app.all('/docs/_api', (c) => c.json({ message: 'Not found.' }, 404))
+  app.all('/docs/_api/*', (c) => c.json({ message: 'Not found.' }, 404))
 
   // The file pages of old — /docs/<file>, and /markdown/view before it — live on in the explorer.
   app.get('/docs', (c) => {
@@ -1248,6 +1252,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       : c.html(renderAppHtml('sky · Whiteboard')),
   )
 
+  app.all('/explorer/_api', (c) => c.json({ message: 'Not found.' }, 404))
+  app.all('/explorer/_api/*', (c) => c.json({ message: 'Not found.' }, 404))
   app.get('/explorer', (c) => {
     return c.html(renderAppHtml('sky'))
   })
@@ -1290,9 +1296,20 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     return c.html(renderAppHtml(c.req.param('slug') === 'new' ? 'sky · New note' : 'sky · Note'))
   })
   // A moment captured on the day — /2026-08-27/moments/<name>, or /moments/new for a blank one.
-  app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/:slug', (c) => {
-    return c.html(renderAppHtml(c.req.param('slug') === 'new' ? 'sky · New moment' : 'sky · Moment'))
-  })
+  app.all('/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/_api', (c) => c.json({ message: 'Not found.' }, 404))
+  app.all('/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/_api/*', (c) => c.json({ message: 'Not found.' }, 404))
+  for (const momentRoute of [
+    '/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/:slug',
+    '/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/:slug/',
+  ]) {
+    app.get(momentRoute, (c) => {
+      const ymd = c.req.param('ymd')
+      const slug = c.req.param('slug')
+      if (!ymd || !isDay(ymd)) return c.json({ message: 'Not found.' }, 404)
+      if (slug === '_api') return c.json({ message: 'Not found.' }, 404)
+      return c.html(renderAppHtml(slug === 'new' ? 'sky · New moment' : 'sky · Moment'))
+    })
+  }
 
   // The app's icons, at the addresses the shell and the manifest give browsers and phones.
   app.get('/manifest.webmanifest', (c) =>

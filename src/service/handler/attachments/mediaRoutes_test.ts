@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
@@ -978,6 +978,144 @@ attachments:
         ],
         renameDeterministicDefault: [200, '2026-06-16_Jane.mov'],
         diskUpdated: [true, true, true, true],
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('mediaRoutes blocks invalid-token attach-move before describe, guards symlinks/_api/bad-URI, and supports Moment subfolder Undo', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-media-security-test-'))
+  try {
+    const momentDir = path.join(root, 'time/2026/W24/06-14/actions/moments')
+    const userDataDir = path.join(root, 'user-data')
+    const momentAttachDir = path.join(userDataDir, 'attachments/2026/06/14/moments/Kite-Afternoon')
+    const outsideDir = path.join(root, 'outside-secret')
+    await Promise.all([
+      mkdir(momentDir, { recursive: true }),
+      mkdir(momentAttachDir, { recursive: true }),
+      mkdir(outsideDir, { recursive: true }),
+    ])
+
+    const momentRel = 'time/2026/W24/06-14/actions/moments/Kite-Afternoon.md'
+    await writeFile(
+      path.join(root, momentRel),
+      `---
+summary: Kite Afternoon
+when: 2026-06-14 14:30
+type: Moment
+attachments:
+  - file: moments/Kite-Afternoon/IMG_4821.jpg
+---
+
+# Kite Afternoon
+`,
+    )
+    const imgBytes = await sampleJpeg(140, 120, 110, '2026:06:14 14:30:00')
+    await writeFile(path.join(momentAttachDir, 'IMG_4821.jpg'), imgBytes)
+    const outsidePhoto = path.join(outsideDir, 'private.jpg')
+    await writeFile(outsidePhoto, imgBytes)
+    // Symlink pointing outside allowed roots, plus symlink pointing to a file inside notebook.
+    await symlink(outsidePhoto, path.join(momentAttachDir, 'escape-link.jpg'))
+    await symlink(path.join(momentAttachDir, 'IMG_4821.jpg'), path.join(momentAttachDir, 'internal-link.jpg'))
+
+    let describeCalls = 0
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      userDataDir,
+      media: {
+        skyLocalDir: path.join(root, 'local'),
+        cacheDir: path.join(root, 'cache'),
+        readPhotosConfig: () => ({
+          faceRecognition: false,
+          faceModel: 'buffalo_l',
+          autoDescribe: true,
+          firstNamesInFilenames: true,
+        }),
+        describeCaller: async () => {
+          describeCalls += 1
+          return JSON.stringify({ sceneSummary: 'Red kite afternoon', caption: 'A red kite in the afternoon.' })
+        },
+      },
+    })
+
+    // 1. Forged attach-move token must fail with 409 BEFORE calling describePhoto.
+    const badMoveRes = await app.request(`http://localhost/docs/_api/attach-move/${momentRel}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'invalid-token', path: outsidePhoto, name: 'IMG_0001.jpg' }),
+    })
+
+    // 2. Symlink escaping outside roots must be blocked on /docs/_api/file/* (403); internal symlink blocked on rename (409).
+    const escapeFileRes = await app.request(
+      `http://localhost/docs/_api/file/time/2026/W24/06-14/actions/moments/moments/Kite-Afternoon/escape-link.jpg?document=${encodeURIComponent(momentRel)}`,
+    )
+    const symlinkRenameRes = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-14/actions/moments/moments/Kite-Afternoon/internal-link.jpg?document=${encodeURIComponent(momentRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ newName: 'renamed-link.jpg' }),
+      },
+    )
+
+    // 3. Moment subfolder rename + Undo (passing subfolder-prefixed newName) must succeed cleanly.
+    const renameRes = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-14/actions/moments/moments/Kite-Afternoon/IMG_4821.jpg?document=${encodeURIComponent(momentRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ newName: '2026-06-14_Jane.jpg' }),
+      },
+    )
+    const renamedBody = (await renameRes.json()) as { oldFile: string; newFile: string }
+    const undoRes = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-14/actions/moments/${renamedBody.newFile}?document=${encodeURIComponent(momentRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ newName: renamedBody.oldFile }),
+      },
+    )
+    const undoBody = (await undoRes.json()) as { newFile: string }
+
+    // 4. Malformed URI encoding returns JSON 400 (not 500), and unknown _api routes return JSON 404 (not HTML).
+    const badUriRes = await app.request('http://localhost/docs/_api/media/thumb/%E0%A4%A')
+    const unknownDocsApi = await app.request('http://localhost/docs/_api/media/does-not-exist')
+    const momentApi = await app.request('http://localhost/2026-06-14/moments/_api')
+    const momentInvalidDate = await app.request('http://localhost/2026-99-99/moments/Kite-Afternoon')
+    const momentTrailingSlash = await app.request('http://localhost/2026-06-14/moments/Kite-Afternoon/')
+
+    assert({
+      given: 'invalid attach-move token, symlinks, Moment subfolder rename+Undo, bad URI, and _api/moment SPA routes',
+      should:
+        'reject forged tokens before AI calls, block symlink escape/rename, undo subfolder renames, and guard _api/malformed URLs',
+      actual: {
+        badMove: [badMoveRes.status, describeCalls],
+        escapeFileStatus: escapeFileRes.status,
+        symlinkRenameStatus: symlinkRenameRes.status,
+        momentRenameAndUndo: [renameRes.status, renamedBody.newFile, undoRes.status, undoBody.newFile],
+        badUriStatus: badUriRes.status,
+        unknownDocsApi: [unknownDocsApi.status, unknownDocsApi.headers.get('content-type')?.includes('json')],
+        momentApi: [momentApi.status, momentApi.headers.get('content-type')?.includes('json')],
+        momentInvalidDateStatus: momentInvalidDate.status,
+        momentTrailingSlashStatus: momentTrailingSlash.status,
+      },
+      expected: {
+        badMove: [409, 0],
+        escapeFileStatus: 403,
+        symlinkRenameStatus: 409,
+        momentRenameAndUndo: [
+          200,
+          'moments/Kite-Afternoon/2026-06-14_Jane.jpg',
+          200,
+          'moments/Kite-Afternoon/IMG_4821.jpg',
+        ],
+        badUriStatus: 400,
+        unknownDocsApi: [404, true],
+        momentApi: [404, true],
+        momentInvalidDateStatus: 404,
+        momentTrailingSlashStatus: 200,
       },
     })
   } finally {

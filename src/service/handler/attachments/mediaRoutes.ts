@@ -7,15 +7,18 @@
  * - Local ONNX face recognition (`GET/POST /docs/_api/media/faces/*`)
  */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
+import { sha256File } from '#lib/notebook/attachments.ts'
+import { withLock } from '#lib/outbox/files.ts'
 import { type DescribeModelCaller, describePhoto } from '#lib/photos/describe.ts'
 import { readMediaCaptureMetadata, readMediaTakenPrefix } from '#lib/photos/exif.ts'
 import { downloadFaceModelPack, FACE_MODEL_PACKS, getFaceModelStatus } from '#lib/photos/faces/models.ts'
-import { createOnnxFaceEngine, type FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
+import { createOnnxFaceEngine, type FaceDetectionEngine, releaseOnnxSessions } from '#lib/photos/faces/onnxEngine.ts'
 import type { NormalizedFaceBox } from '#lib/photos/faces/scrfd.ts'
 import { type FaceMatchDecision, LocalFaceStore } from '#lib/photos/faces/store.ts'
 import { type PhotoPlacesAdapter, resolvePhotoCityLocation, type ReverseGeocodeFn } from '#lib/photos/location.ts'
@@ -39,6 +42,7 @@ import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import type { FaceRecognitionModelId, PhotosConfig } from '#shared/config/types.ts'
 import { walk } from '#shared/fs/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import { dayDir, parseTimePath } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import {
   joinFrontmatter,
@@ -89,13 +93,41 @@ export interface MediaRoutesOptions {
 export interface ResolvedMediaTarget {
   /** Absolute disk path of the attachment after symlink verification. */
   filePath: string
+  /** Pre-realpath candidate path so mutating routes can reject symlinks via `lstat`. */
+  logicalPath: string
   /** Relative path segment passed to the route. */
   relativeFilePath: string
   /** Owning document notebook-relative path when `?document=` was supplied. */
   documentPath?: string
 }
 
-async function resolveSafeMediaFile(
+const FORBIDDEN_USER_DATA_DIRS = new Set([
+  'money',
+  'state',
+  'tmp',
+  'trash',
+  'sessions',
+  'secrets',
+  'outbox',
+  'import',
+  'jobs',
+  'cache',
+  'logs',
+])
+
+export function isAllowedMediaRealPath(
+  realFile: string,
+  realMarkdownDirs: readonly string[],
+  realMediaRoot: string,
+): boolean {
+  if (realMarkdownDirs.some((root) => isPathWithinRoot(realFile, root))) return true
+  if (!isPathWithinRoot(realFile, realMediaRoot)) return false
+  const rel = path.relative(realMediaRoot, realFile).replaceAll('\\', '/')
+  const top = rel.split('/')[0]?.toLowerCase() ?? ''
+  return top.length > 0 && !FORBIDDEN_USER_DATA_DIRS.has(top)
+}
+
+export async function resolveSafeMediaFile(
   fileParam: string,
   documentParam: string | undefined,
   options: Pick<MediaRoutesOptions, 'markdownBaseDir' | 'markdownDirs' | 'userDataDir'>,
@@ -129,28 +161,31 @@ async function resolveSafeMediaFile(
     ...attachmentCandidates(normalized, media, validatedDoc).filter((candidate) => isPathWithinRoot(candidate, media)),
   ]
 
-  const allowedRealRoots = await Promise.all(
-    [base, media].map(async (root) => {
-      try {
-        return await realpath(root)
-      } catch {
-        return root
-      }
-    }),
-  )
+  const resolveReal = async (root: string): Promise<string> => {
+    try {
+      return await realpath(root)
+    } catch {
+      return path.resolve(root)
+    }
+  }
+  const [realMarkdownDirs, realMediaRoot] = await Promise.all([
+    Promise.all(options.markdownDirs.map(resolveReal)),
+    resolveReal(media),
+  ])
 
   for (const candidate of candidates) {
     try {
       const info = await stat(candidate)
       if (!info.isFile()) continue
       const real = await realpath(candidate)
-      if (!allowedRealRoots.some((root) => isPathWithinRoot(real, root))) {
+      if (!isAllowedMediaRealPath(real, realMarkdownDirs, realMediaRoot)) {
         return { ok: false, status: 403, message: 'Requested file resolves outside allowed roots' }
       }
       return {
         ok: true,
         value: {
           filePath: real,
+          logicalPath: candidate,
           relativeFilePath: normalized,
           documentPath: validatedDoc,
         },
@@ -163,11 +198,6 @@ async function resolveSafeMediaFile(
   }
 
   return { ok: false, status: 404, message: 'File not found' }
-}
-
-async function sha256OfFile(filePath: string): Promise<string> {
-  const bytes = await readFile(filePath)
-  return createHash('sha256').update(bytes).digest('hex')
 }
 
 export interface AnalyzedFaceRegionResponse {
@@ -237,25 +267,29 @@ async function renameFileSafely(
   const ext = path.extname(desiredBase)
   const stem = desiredBase.slice(0, desiredBase.length - ext.length)
   let candidateBase = desiredBase
-  let candidatePath = path.join(dir, candidateBase)
 
-  if (existsSync(candidatePath)) {
-    if (!autoSuffix) {
-      return {
-        ok: false,
-        status: 409,
-        message: `A file named “${desiredBase}” already exists in this folder. Choose another name.`,
+  // Use atomic linkOrRename (throws EEXIST instead of overwriting an existing file) so concurrent renames never destroy photos.
+  for (let counter = 1; ; counter++) {
+    candidateBase = counter === 1 ? desiredBase : `${stem}_${counter}${ext}`
+    const candidatePath = path.join(dir, candidateBase)
+    try {
+      const outcome = await linkOrRename(oldAbsPath, candidatePath)
+      if (outcome === 'linked') await unlink(oldAbsPath)
+      return { ok: true, newBase: candidateBase, newAbsPath: candidatePath }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        if (!autoSuffix) {
+          return {
+            ok: false,
+            status: 409,
+            message: `A file named “${desiredBase}” already exists in this folder. Choose another name.`,
+          }
+        }
+        continue
       }
-    }
-    for (let counter = 2; ; counter++) {
-      candidateBase = `${stem}_${counter}${ext}`
-      candidatePath = path.join(dir, candidateBase)
-      if (!existsSync(candidatePath)) break
+      throw err
     }
   }
-
-  await rename(oldAbsPath, candidatePath)
-  return { ok: true, newBase: candidateBase, newAbsPath: candidatePath }
 }
 
 async function atomicWriteMarkdown(absPath: string, content: string): Promise<void> {
@@ -264,7 +298,7 @@ async function atomicWriteMarkdown(absPath: string, content: string): Promise<vo
     await writeFile(partial, content, 'utf8')
     await rename(partial, absPath)
   } finally {
-    await rm(partial, { force: true })
+    await rm(partial, { force: true }).catch(() => {})
   }
 }
 
@@ -283,9 +317,14 @@ async function collectCandidateNotesForRename(
   ) {
     out.add(owningAbs)
   }
-  // For day attachments, sibling notes in the same day directory may also reference the renamed file.
+  // For day attachments, scan the entire day root (not just journal/ or actions/notes/) so day.md and sibling notes stay in sync.
   const dest = attachmentDestination(docPath, options.userDataDir)
-  const scanDir = dest.day ? path.dirname(owningAbs) : null
+  let scanDir: string | null = null
+  if (dest.day) {
+    const parsedTime = parseTimePath(docPath)
+    const dayRoot = parsedTime ? path.join(base, 'time', dayDir(parsedTime.start)) : null
+    scanDir = dayRoot && existsSync(dayRoot) ? dayRoot : path.dirname(owningAbs)
+  }
   if (scanDir && isPathWithinRoot(scanDir, base) && existsSync(scanDir)) {
     for await (const entry of walk(scanDir, { exts: ['.md'] })) {
       if (entry.isFile && isPathWithinRoots(entry.path, options.markdownDirs)) {
@@ -300,8 +339,9 @@ async function attachmentOriginFor(
   docPath: string | undefined,
   relFile: string,
   options: Pick<MediaRoutesOptions, 'markdownBaseDir' | 'markdownDirs'>,
+  fallbackRelPath?: string,
 ): Promise<AttachmentOrigin> {
-  if (isMessageDocumentPath(docPath)) return 'message'
+  if (isMessageDocumentPath(docPath) || (!docPath && isMessageDocumentPath(fallbackRelPath))) return 'message'
   if (!docPath) return 'attached'
   const base = path.resolve(options.markdownBaseDir)
   const owningAbs = path.resolve(base, docPath)
@@ -326,6 +366,10 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
   const getEngine =
     options.faceEngine ?? ((modelId: FaceRecognitionModelId) => createOnnxFaceEngine(modelId, { skyLocalDir }))
 
+  app.onError((err, c) => {
+    return c.json({ message: err instanceof Error ? err.message : 'Media request failed.' }, 500)
+  })
+
   // Thumbnail (photos, HEIC/TIFF converted) or poster frame (videos).
   app.get('/docs/_api/media/thumb/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/thumb/')
@@ -336,18 +380,25 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       return c.json({ message: 'Preview is only available for photos and videos.' }, 400)
     }
     const rawWidth = c.req.query('w')
-    const width = rawWidth !== undefined ? Number(rawWidth) : 640
+    const width = rawWidth !== undefined && Number.isFinite(Number(rawWidth)) ? Number(rawWidth) : 640
+    const fileInfo = await stat(resolved.value.filePath).catch(() => null)
+    const etag = fileInfo ? `W/"${fileInfo.size}-${Math.trunc(fileInfo.mtimeMs)}-${width}"` : null
+    if (etag && c.req.header('if-none-match') === etag) {
+      return c.body(null, 304, { etag, 'cache-control': 'private, no-cache' })
+    }
     try {
       const jpeg = await getMediaPreviewJpeg(resolved.value.filePath, {
         cacheDir: options.cacheDir,
-        width: Number.isFinite(width) ? width : 640,
+        width,
       })
       return c.body(jpeg as Uint8Array<ArrayBuffer>, 200, {
         'content-type': 'image/jpeg',
-        'cache-control': 'private, max-age=300',
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, no-cache',
+        ...(etag ? { etag } : {}),
       })
-    } catch (err) {
-      return c.json({ message: err instanceof Error ? err.message : 'Preview could not be generated.' }, 404)
+    } catch {
+      return c.json({ message: 'Preview could not be generated for this file.' }, 422)
     }
   })
 
@@ -462,7 +513,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
 
     const docPath = resolved.value.documentPath
     const oldRelFile = attachmentRelPath(resolved.value.relativeFilePath, docPath)
-    const origin = await attachmentOriginFor(docPath, oldRelFile, options)
+    const origin = await attachmentOriginFor(docPath, oldRelFile, options, resolved.value.relativeFilePath)
     if (origin === 'message') {
       return c.json(
         {
@@ -470,6 +521,10 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         },
         409,
       )
+    }
+    const logicalStat = await lstat(resolved.value.logicalPath).catch(() => null)
+    if (logicalStat?.isSymbolicLink()) {
+      return c.json({ message: 'Symlinked attachments cannot be renamed in place.' }, 409)
     }
     const oldDir = path.posix.dirname(oldRelFile)
     const oldBase = path.posix.basename(oldRelFile)
@@ -496,7 +551,10 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       if (!existing || previousCaption.trim() === nextCaption.trim()) {
         return { markdown, frontmatter: parts.frontmatter, changed: false, previousCaption }
       }
-      const nextFrontmatter = updateAttachmentMetadata(parts.frontmatter, targetFile, { caption: nextCaption })
+      const nextFrontmatter = updateAttachmentMetadata(parts.frontmatter, targetFile, { caption: nextCaption }).replace(
+        /\n$/,
+        '',
+      )
       return {
         markdown: joinFrontmatter(nextFrontmatter, parts.body),
         frontmatter: nextFrontmatter,
@@ -506,10 +564,16 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     }
 
     let desiredRelFile: string | null = null
+    let suggestedCaption: string | undefined
     let autoSuffix = body?.autoSuffix === true
 
     if (typeof body?.newName === 'string' && body.newName.trim().length > 0) {
-      desiredRelFile = sanitizeAttachmentRename(body.newName, oldRelFile)
+      let proposedName = body.newName.trim()
+      // Allow callers (such as Undo for Moment attachments) to pass the unchanged subfolder prefix (`moments/<slug>/<file>`).
+      if (oldDir && oldDir !== '.' && proposedName.startsWith(`${oldDir}/`)) {
+        proposedName = proposedName.slice(oldDir.length + 1)
+      }
+      desiredRelFile = sanitizeAttachmentRename(proposedName, oldRelFile)
       if (!desiredRelFile) {
         return c.json(
           {
@@ -524,7 +588,6 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         return c.json({ ok: true, oldFile: oldRelFile, newFile: oldRelFile, unchanged: true, updatedDocs: [] })
       }
       let nextRel = exifPrefix ? applyPhotoDatePrefix(oldRelFile, exifPrefix) : oldRelFile
-      let suggestedCaption: string | undefined
       const isVideo = isVideoFile(oldBase)
       const isGenericName = isDeviceDefaultFilename(oldBase)
       let shouldDescribe = false
@@ -533,7 +596,8 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           shouldDescribe = isGenericName
         } else {
           const meta = await readVisualMediaMetadata(resolved.value.filePath)
-          shouldDescribe = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+          shouldDescribe =
+            meta.hasVideo !== false && (meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS)
         }
       }
       if (shouldDescribe) {
@@ -557,7 +621,6 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       }
       desiredRelFile = nextRel
       autoSuffix = true
-      c.set('suggestedCaption' as never, suggestedCaption as never)
     } else if (Array.isArray(body?.people)) {
       if (origin !== 'attached') {
         return c.json({ ok: true, oldFile: oldRelFile, newFile: oldRelFile, unchanged: true, updatedDocs: [] })
@@ -582,6 +645,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       // When adding another member to an already-collapsed group/family (e.g. person #6, #7, #8
       // in the same two families), keep the stable filename without re-calling the vision model.
       if (
+        !hasRestoreCaption &&
         nextGrouping?.kind === 'group' &&
         prevGrouping?.kind === 'group' &&
         nextGrouping.segment.toLowerCase() === prevGrouping.segment.toLowerCase() &&
@@ -592,12 +656,12 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
       }
 
       let sceneSummary: string | undefined
-      let suggestedCaption: string | undefined
       let canDescribeWithPeople =
         body.describeIfGeneric !== false && isVisualMediaFile(oldBase) && readConfig().autoDescribe
       if (canDescribeWithPeople && isVideoFile(oldBase)) {
         const meta = await readVisualMediaMetadata(resolved.value.filePath)
-        canDescribeWithPeople = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+        canDescribeWithPeople =
+          meta.hasVideo !== false && (meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS)
       }
       if (canDescribeWithPeople) {
         try {
@@ -630,13 +694,11 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           })
         : oldRelFile
       autoSuffix = true
-      c.set('suggestedCaption' as never, suggestedCaption as never)
       if (!desiredRelFile) desiredRelFile = oldRelFile
     } else {
       return c.json({ message: 'Provide either newName, people, or autoDescribe to rename this file.' }, 400)
     }
 
-    const suggestedCaption = c.get('suggestedCaption' as never) as string | undefined
     const captionToWrite = hasRestoreCaption
       ? restoreCaptionValue
       : shouldUpdateCaption && suggestedCaption?.trim()
@@ -645,14 +707,15 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
 
     const base = path.resolve(options.markdownBaseDir)
     const owningAbs = docPath ? path.resolve(base, docPath) : null
+    const lockFile = path.join(path.dirname(resolved.value.filePath), '.sky-media-rename.lock')
 
-    if (desiredRelFile === oldRelFile) {
-      let owningFrontmatter: string | null | undefined
-      let captionUpdated = false
-      let previousCaption: string | undefined
-      const updatedDocs: string[] = []
-      if (captionToWrite !== undefined && owningAbs && existsSync(owningAbs)) {
-        try {
+    return await withLock(lockFile, async () => {
+      if (desiredRelFile === oldRelFile) {
+        let owningFrontmatter: string | null | undefined
+        let captionUpdated = false
+        let previousCaption: string | undefined
+        const updatedDocs: string[] = []
+        if (captionToWrite !== undefined && owningAbs && existsSync(owningAbs)) {
           const raw = await readFile(owningAbs, 'utf8')
           const applied = applyCaptionToMarkdown(raw, oldRelFile, captionToWrite)
           owningFrontmatter = applied.frontmatter
@@ -663,75 +726,87 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
             captionUpdated = true
             previousCaption = applied.previousCaption
           }
-        } catch {
-          // Non-fatal; return caption suggestion unchanged.
+        }
+        return c.json({
+          ok: true,
+          oldFile: oldRelFile,
+          newFile: oldRelFile,
+          unchanged: true,
+          updatedDocs,
+          ...(owningFrontmatter !== undefined ? { frontmatter: owningFrontmatter } : {}),
+          ...(suggestedCaption ? { suggestedCaption } : {}),
+          ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
+        })
+      }
+
+      const desiredBase = path.posix.basename(desiredRelFile)
+      const renamed = await renameFileSafely(resolved.value.filePath, desiredBase, autoSuffix)
+      if (!renamed.ok) return c.json({ message: renamed.message }, renamed.status)
+
+      const finalRelFile = oldDir && oldDir !== '.' ? `${oldDir}/${renamed.newBase}` : renamed.newBase
+      const candidateNotes = await collectCandidateNotesForRename(docPath, options)
+      const updatedDocs: string[] = []
+      let owningFrontmatter: string | null | undefined
+      let captionUpdated = false
+      let previousCaption: string | undefined
+
+      for (const noteAbs of candidateNotes) {
+        const isOwner = Boolean(owningAbs && path.resolve(noteAbs) === owningAbs)
+        try {
+          const raw = await readFile(noteAbs, 'utf8')
+          const rewritten = rewriteAttachmentReferencesInMarkdown(raw, oldRelFile, finalRelFile)
+          let nextMarkdown = rewritten.changed ? rewritten.markdown : raw
+          let changed = rewritten.changed
+
+          if (isOwner && captionToWrite !== undefined) {
+            const applied = applyCaptionToMarkdown(nextMarkdown, finalRelFile, captionToWrite)
+            if (applied.changed) {
+              nextMarkdown = applied.markdown
+              changed = true
+              captionUpdated = true
+              previousCaption = applied.previousCaption
+            }
+          }
+
+          if (changed) {
+            await atomicWriteMarkdown(noteAbs, nextMarkdown)
+            options.markdownStore?.set(noteAbs, nextMarkdown)
+            updatedDocs.push(path.relative(base, noteAbs).replaceAll('\\', '/'))
+          }
+          if (isOwner) {
+            owningFrontmatter = splitFrontmatter(nextMarkdown).frontmatter
+          }
+        } catch (err) {
+          if (isOwner) {
+            // Roll back disk rename if the owning document could not be updated so links never dangle.
+            await rename(renamed.newAbsPath, resolved.value.filePath).catch(() => {})
+            return c.json(
+              {
+                message: `Could not update ${docPath} after renaming ${oldBase}: ${err instanceof Error ? err.message : String(err)}`,
+              },
+              500,
+            )
+          }
+          // Skip unreadable sibling notes without blocking the completed rename.
         }
       }
+
+      if (docPath) {
+        await faceStore.renameAttachment(docPath, oldRelFile, finalRelFile).catch((err) => {
+          console.warn('[photos] faceStore rename sync warning:', err instanceof Error ? err.message : String(err))
+        })
+      }
+
       return c.json({
         ok: true,
         oldFile: oldRelFile,
-        newFile: oldRelFile,
-        unchanged: true,
+        newFile: finalRelFile,
+        unchanged: false,
         updatedDocs,
         ...(owningFrontmatter !== undefined ? { frontmatter: owningFrontmatter } : {}),
         ...(suggestedCaption ? { suggestedCaption } : {}),
         ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
       })
-    }
-
-    const desiredBase = path.posix.basename(desiredRelFile)
-    const renamed = await renameFileSafely(resolved.value.filePath, desiredBase, autoSuffix)
-    if (!renamed.ok) return c.json({ message: renamed.message }, renamed.status)
-
-    const finalRelFile = oldDir && oldDir !== '.' ? `${oldDir}/${renamed.newBase}` : renamed.newBase
-    await faceStore.renameAttachment(docPath ?? '', oldRelFile, finalRelFile)
-
-    const candidateNotes = await collectCandidateNotesForRename(docPath, options)
-    const updatedDocs: string[] = []
-    let owningFrontmatter: string | null | undefined
-    let captionUpdated = false
-    let previousCaption: string | undefined
-
-    for (const noteAbs of candidateNotes) {
-      try {
-        const raw = await readFile(noteAbs, 'utf8')
-        const rewritten = rewriteAttachmentReferencesInMarkdown(raw, oldRelFile, finalRelFile)
-        const isOwner = Boolean(owningAbs && path.resolve(noteAbs) === owningAbs)
-        let nextMarkdown = rewritten.changed ? rewritten.markdown : raw
-        let changed = rewritten.changed
-
-        if (isOwner && captionToWrite !== undefined) {
-          const applied = applyCaptionToMarkdown(nextMarkdown, finalRelFile, captionToWrite)
-          if (applied.changed) {
-            nextMarkdown = applied.markdown
-            changed = true
-            captionUpdated = true
-            previousCaption = applied.previousCaption
-          }
-        }
-
-        if (changed) {
-          await atomicWriteMarkdown(noteAbs, nextMarkdown)
-          options.markdownStore?.set(noteAbs, nextMarkdown)
-          updatedDocs.push(path.relative(base, noteAbs).replaceAll('\\', '/'))
-        }
-        if (isOwner) {
-          owningFrontmatter = splitFrontmatter(nextMarkdown).frontmatter
-        }
-      } catch {
-        // Skip unreadable sibling notes without blocking the completed rename.
-      }
-    }
-
-    return c.json({
-      ok: true,
-      oldFile: oldRelFile,
-      newFile: finalRelFile,
-      unchanged: false,
-      updatedDocs,
-      ...(owningFrontmatter !== undefined ? { frontmatter: owningFrontmatter } : {}),
-      ...(suggestedCaption ? { suggestedCaption } : {}),
-      ...(captionUpdated ? { captionUpdated: true, previousCaption } : {}),
     })
   })
 
@@ -871,11 +946,13 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     const engine = getEngine(modelId)
 
     try {
-      const fileDigest = await sha256OfFile(resolved.value.filePath)
+      const fileDigest = await sha256File(resolved.value.filePath)
       const detected = await engine.detectAndEmbed(resolved.value.filePath)
-      const pendingTags = await faceStore.pendingAutoTagsFor(docPath, fileName)
-      const ignoredBoxes = await faceStore.ignoredBoxKeysFor(fileDigest)
-      const pendingByBox = new Set(pendingTags.map((t) => t.boxKey))
+      const snapshot = await faceStore.snapshot()
+      const pendingByBox = new Set(
+        snapshot.autoTags.filter((t) => t.docPath === docPath && t.file === fileName).map((t) => t.boxKey),
+      )
+      const ignoredBoxes = new Set(snapshot.ignored.filter((i) => i.fileDigest === fileDigest).map((i) => i.boxKey))
       const allowAutoTags = origin === 'attached' && Boolean(body.recordAutoTags)
 
       const regions: AnalyzedFaceRegionResponse[] = []
@@ -901,7 +978,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           })
           continue
         }
-        const alreadyConfirmed = await faceStore.confirmedExampleFor(fileDigest, cached.boxKey, modelId)
+        const alreadyConfirmed = faceStore.confirmedExampleFromSnapshot(snapshot, fileDigest, cached.boxKey, modelId)
         if (alreadyConfirmed) {
           regions.push({
             regionId: cached.regionId,
@@ -918,7 +995,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
           })
           continue
         }
-        const decision = await faceStore.match(face.embedding, {
+        const decision = faceStore.matchFromSnapshot(snapshot, face.embedding, {
           modelId,
           fileDigest,
           boxKey: cached.boxKey,
@@ -1037,6 +1114,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
   // Clear all local recognition data for this notebook (preserves visible document rel tags, captions, and files).
   app.post('/docs/_api/media/faces/clear', async (c) => {
     await faceStore.clearAll()
+    await releaseOnnxSessions()
     const summary = await faceStore.summary()
     return c.json({ ok: true, summary })
   })
