@@ -140,6 +140,25 @@ export const TASK_GROUPS = [
   },
   { label: 'Decisions', tasks: DECISION_TASKS },
   {
+    label: 'Collections and Projects',
+    tasks: [
+      {
+        id: 'collection-discovery',
+        label: 'Collection discovery',
+        description: 'Check documents against a collection’s purpose',
+        instructions: 'Read candidate excerpts and explain each match with a quote from the current document.',
+        role: 'balanced',
+      },
+      {
+        id: 'project-builder',
+        label: 'Project builder',
+        description: 'Research the notebook and draft a project brief',
+        instructions: 'Use the project conversation and selected sources to investigate gaps and propose a brief.',
+        role: 'reasoning',
+      },
+    ],
+  },
+  {
     label: 'Groups',
     tasks: [
       {

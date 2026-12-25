@@ -310,6 +310,37 @@ for (const task of ['group-title', 'group-connections'] as const) {
   })
 }
 
+test('collection discovery and project interviews pick up model changes on the next run', async () => {
+  const config = structuredClone(CONFIG)
+  config.ai.roles = { balanced: 'default-sonnet-5.6', reasoning: 'default-opus-5.6' }
+  config.ai.profiles = { atlas: { provider: 'gemini', model: 'gemini-4-neon' } }
+  const { host } = hostWith(config)
+  host.providers = () => ['gemini', 'anthropic']
+  const app = await appWith(host)
+  for (const [task, role] of [
+    ['collection-discovery', 'balanced'],
+    ['project-builder', 'reasoning'],
+  ] as const) {
+    const assign = (kind: string, value: string) =>
+      app.request('/settings/_api/tasks/' + task, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, value }),
+      })
+    const preset = config.ai.roles[role]
+    const initial = taskProfile(task, config.ai)
+    const pin = await assign('preset', 'atlas')
+    const pinned = taskProfile(task, config.ai)
+    const reset = await assign('role', role)
+    assert({
+      given: 'an explicit preset followed by a reset for ' + task,
+      should: 'use the selected preset and then resume following ' + role,
+      actual: [initial, pin.status, pinned, reset.status, taskProfile(task, config.ai), config.ai.taskAssignments],
+      expected: [preset, 200, 'atlas', 200, preset, {}],
+    })
+  }
+})
+
 test('agent builder follows Reasoning unless the owner assigns a specific preset', async () => {
   const config = structuredClone(CONFIG)
   config.ai.roles = { reasoning: 'default-opus-5.6' }

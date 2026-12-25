@@ -17,6 +17,8 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'moment-tags': 'layers',
   'decision-framing': 'decision',
   'decision-research': 'search',
+  'collection-discovery': 'search',
+  'project-builder': 'chat',
   'group-title': 'layers',
   'group-connections': 'decision',
   'agent-builder': 'chat',
