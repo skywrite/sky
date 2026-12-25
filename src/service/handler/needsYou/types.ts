@@ -1,3 +1,4 @@
+import type { FolderChange } from '#lib/agents/folders/protocol.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 
 /** What Needs You lists: the situations only the owner can settle, gathered from every part of Sky. */
@@ -93,6 +94,16 @@ export type NeedWork =
       /** Its draft waits for approval, its question for an answer, or it stopped on a problem */
       status: 'review' | 'waiting' | 'failed'
       href: string
+    }
+  | {
+      type: 'folder'
+      agent: string
+      name: string
+      registration: string
+      request: string
+      folder: string
+      change: FolderChange
+      folderScope?: string
     }
   | {
       type: 'send'

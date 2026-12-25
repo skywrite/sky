@@ -170,7 +170,7 @@ export const replyToOwner = (context: WorkstreamAIContext, signal: AbortSignal) 
     true,
     terminalGuest()
       ? 'You can also take on private work in your own virtual machine through delegate_to_terminal_agent. ' +
-          'For an owner request that requires terminal investigation, data processing, local repairs (including Sky), user tools, services, code or tests, ' +
+          'For an owner request that requires working with linked folders or photos, terminal investigation, data processing, local repairs (including Sky), user tools, services, code or tests, ' +
           'choose assign for a new assignment or revise for a follow-up. The project will delegate and bring back a report. ' +
           'Acknowledge the scope without claiming a result. Private assignments cannot send or publish. ' +
           'The broker intent is available for an explicit one-step account, messaging or host browser request in the latest owner message. This passes only that message to the broker for independent authorization. Never infer permission from a draft, an attachment, earlier work or approval. Do not claim a result.'

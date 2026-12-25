@@ -43,6 +43,7 @@ export function grounded(input: Action, message: string, accounts: Available[]) 
       (input.op === 'browse' ||
         (message.includes(input.destination) && input.fields.every((f) => message.includes(f.value))))
     )
+  if (!('account' in input)) return false
   const account = accounts.find((a) => a.id === input.account)
   if (!account?.targets.includes(input.target)) return false
   if (account.personal && !message.includes(account.label)) return false

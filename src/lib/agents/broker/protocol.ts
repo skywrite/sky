@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { folderAction, type Resource, type Entry, type FolderChange } from '../folders/protocol.ts'
 
 const line = z
   .string()
@@ -61,6 +62,7 @@ const form = z.strictObject({
 })
 const send = z.strictObject({ op: z.literal('send'), ...compose })
 export const action = z.discriminatedUnion('op', [
+  ...folderAction.options,
   z.strictObject({ op: z.literal('accounts') }),
   z.strictObject({ op: z.literal('read'), ...address, query: line.optional(), thread: line.optional() }),
   z.strictObject({ op: z.literal('draft'), ...compose }),
@@ -70,7 +72,7 @@ export const action = z.discriminatedUnion('op', [
   form,
 ])
 export type Action = z.infer<typeof action>
-export type External = z.infer<typeof send> | z.infer<typeof form>
+export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChange
 const registration = z.string().min(1).max(128)
 const base = { registration }
 export const ownerCommand = z.discriminatedUnion('action', [
@@ -92,7 +94,15 @@ export const ownerCommand = z.discriminatedUnion('action', [
 export type OwnerCommand = z.infer<typeof ownerCommand>
 export type Account = { id: string; provider: Provider; identity: string; label: string; home: string }
 export type Grant = Permissions & { account: string; id: string }
-export type Review = { id: string; at: number; request: External; version: string; sender: string; turn?: string }
+export type Review = {
+  id: string
+  at: number
+  request: External
+  version: string
+  sender: string
+  turn?: string
+  folderScope?: string
+}
 // The Mac allocates traces. A guest may report a chat turn for cross-reference
 // only. It cannot select a trace, grant, actor, outcome, or approval.
 export const turnRequest = z.strictObject({ turn: z.uuid(), request: action })
@@ -138,6 +148,10 @@ export type Available = Pick<Account, 'id' | 'provider' | 'label'> & Permissions
 export type Result = {
   ok: boolean
   message: string
+  folders?: Resource[]
+  entries?: Entry[]
+  after?: string
+  image?: { mediaType: 'image/jpeg'; data: string }
   accounts?: Available[]
   messages?: Message[]
   content?: string

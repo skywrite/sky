@@ -1,6 +1,7 @@
 import { Button, Group } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { OwnerCommand, Report } from '#lib/agents/broker/protocol.ts'
+import { changeDetails, describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import { AgentActivity } from './AgentActivity.tsx'
 import { request } from './request.ts'
@@ -93,18 +94,29 @@ function BrokerApprovals({ agent }: { agent: AgentSummary }) {
       {(error || problem) && <p role="alert">{error || problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {!report && !problem && <p>Loading pending approvals…</p>}
-      {report?.pending.map(({ request: r, id, sender, at }) => (
+      {report?.pending.map(({ request: r, id, sender, at, folderScope }) => (
         <article key={id}>
-          <h3>{r.op === 'send' ? 'Send as ' + sender : r.purpose === 'signup' ? 'Create account' : 'Publish form'}</h3>
+          <h3>
+            {r.op === 'send'
+              ? 'Send as ' + sender
+              : 'folder' in r
+                ? describeChange(r)
+                : r.purpose === 'signup'
+                  ? 'Create account'
+                  : 'Publish form'}
+          </h3>
           <p>
-            {format(at)} · {r.op === 'send' ? r.target : r.destination}
+            {format(at)} · {r.op === 'send' ? r.target : r.op === 'submit' ? r.destination : sender}
           </p>
+          {folderScope && <p>{folderScope}</p>}
           {r.op === 'send' ? (
             <>
               {r.replyTo && <p>Reply to {r.replyTo}</p>}
               {r.subject && <strong>{r.subject}</strong>}
               <div className="sky-broker-text">{r.text}</div>
             </>
+          ) : 'folder' in r ? (
+            <div className="sky-broker-text">{changeDetails(r)}</div>
           ) : (
             <>
               <p>
@@ -119,7 +131,13 @@ function BrokerApprovals({ agent }: { agent: AgentSummary }) {
           )}
           <Group>
             <Button variant="primary" disabled={busy} onClick={() => send({ action: 'review', id, approve: true })}>
-              {r.op === 'send' ? 'Approve and send' : 'Approve and submit'}
+              {r.op === 'send'
+                ? 'Approve and send'
+                : r.op === 'submit'
+                  ? 'Approve and submit'
+                  : r.op === 'folder.request'
+                    ? 'Change access'
+                    : 'Approve once'}
             </Button>
             <Button disabled={busy} onClick={() => send({ action: 'review', id, approve: false })}>
               Decline

@@ -1,7 +1,8 @@
 import { tool, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { delegation } from '#lib/coding/harness.ts'
-import { brokerDescription, requestBroker } from '../broker/client.ts'
+import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
+import { brokerOutput } from '../broker/output.ts'
 import { action } from '../broker/protocol.ts'
 import { managedGuest } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
@@ -62,11 +63,14 @@ export async function installPackages(input: unknown, signal?: AbortSignal) {
 
 export function createTerminalTools(progress?: (text: string) => void): ToolSet {
   if (!terminalGuest()) return {}
+  const output = brokerOutput()
   return {
     agent_broker: tool({
-      description: brokerDescription,
+      description: folderDescription + ' ' + brokerDescription,
       inputSchema: z.strictObject({ request: action }),
-      execute: ({ request }, options) => requestBroker(request, options.abortSignal),
+      execute: async ({ request }, options) =>
+        output.remember(options.toolCallId, await requestBroker(request, options.abortSignal)),
+      toModelOutput: output.toModelOutput,
     }),
     install_packages: tool({
       description: installDescription,

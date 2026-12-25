@@ -342,7 +342,7 @@ Until that restart, the profile reports that network controls are inactive.
 
 The Mac chooses the VM and binds each relay to the current registration after verifying the mounts and port.
 The unprivileged guest can send bounded operation requests over HTTP on `~/.sky/broker.sock`.
-The Mac accepts no caller-selected identity, file path, credentials or approval flags.
+The Mac accepts no caller-selected identity, absolute host path, credentials or approval flags.
 The relay runs in a separate Bun process with a reduced environment.
 The OS user is still shared with Sky.
 The process boundary keeps guest frames out of the main service but gives no protection against arbitrary code
@@ -375,6 +375,34 @@ Revocation or replacement invalidates the request. Check the provider before ret
 Direct agent chat reserves the turn before requesting a broker action.
 Private assignment approval continues to authorize only the draft.
 
+### Linked Folders
+
+In **Settings → Resources** or **New Agent → Settings & Access**, choose **Link folder** on the owner's Mac.
+A native selection creates a 24-hour preview in machine-local storage.
+Saving a draft grants nothing. Linking or creating the agent binds the selected directory to that registration.
+The owner can change access, suspend a link or unlink it while the VM is stopped.
+Deleting the agent drops the links before its registration goes to Trash.
+The files stay in their current locations, including changes already made by the agent.
+
+For a batch of photos, enable **Include subfolders** and allow creating subfolders and moving files.
+This lets the agent move a finished photo into `processed/` while leaving edits and Trash disabled.
+With **Include future files** off, access follows the file identities captured at preview and entries the agent creates.
+A new file at the same path does not inherit access. Changes made in place remain visible.
+A folder can contain up to 10,000 entries. Hidden names, symbolic links and multiply linked files are excluded.
+
+Assignments use `linked_folders` and guest chat uses `agent_broker`.
+Start with `{"op":"folders"}`, then use `folder.list` with a folder ID and follow its `after` cursor.
+The guest sees relative names. The Mac checks the directory, grant and file version on each operation.
+`folder.read` returns document text or an oriented image preview for the model.
+Create and modify accept UTF-8 text. Moves stay inside one link and require an unused destination.
+Trash uses an exclusive move into the Mac's Trash and fails closed across volumes.
+Each operation counts toward the broker's hourly limit, including each read and move.
+
+**Ask** queues one exact change in **Needs You** and **Work**.
+A separate `folder.request` can ask the owner for read access or switch a disabled write permission to **Ask**.
+The registration lock covers validation and execution. Changing a grant cancels its pending actions.
+A missing or replaced directory requires the owner to restore the original or link the new folder explicitly.
+
 ### Network, browser and independent review
 
 SmolVM starts with private destinations blocked and a separate loopback decision process per VM.
@@ -386,7 +414,7 @@ Built-in SmolVM credential substitution conflicts with mediation. Review older b
 By default Sky records new public TCP flows and allows them.
 Restrictions match exact destination IPv4 addresses and optional ports.
 Reported hostnames are untrusted hints. DNS uses SmolVM's resolver and existing connections can stay open.
-**Pause broker** blocks messaging, browser actions and new mediated TCP connections.
+**Pause broker** blocks linked folder operations, messaging, browser actions and new mediated TCP connections.
 Use **Stop agent** to interrupt running work. Assignments continue after the next start. Cancel one to end it.
 General internet access still permits activity outside the broker.
 

@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { serve } from '@hono/node-server'
 import { readOnly, type LinkedFolder } from '#lib/agents/folders/protocol.ts'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
@@ -2307,6 +2308,89 @@ test(
           0,
         ],
       })
+    } finally {
+      await browser?.close()
+      server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+test(
+  {
+    name: 'Needs You applies exactly one reviewed linked folder change through the owner broker',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1' || process.platform !== 'darwin',
+    timeout: 40000,
+  },
+  async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-folder-review-')))
+    const owner = path.join(root, 'runtime')
+    const key = 'atlas'
+    const roots = {
+      DIR_SKY_LOCAL: path.join(owner, 'agents', key),
+      DIR_BASE: path.join(root, 'notes', 'agents', key),
+      DIR_USER_DATA: path.join(root, 'data', 'agents', key),
+    }
+    const dir = path.join(root, 'Samples')
+    const { agents, rows } = fixture()
+    await agents.create({ ...pressRelations, name: 'Atlas' })
+    await mkdir(dir)
+    await mkdir(roots.DIR_SKY_LOCAL, { recursive: true })
+    await writeFile(
+      path.join(roots.DIR_SKY_LOCAL, 'agent.json'),
+      JSON.stringify({ ...pressRelations, name: 'Atlas', key, port: 14000, timezone: 'UTC' }),
+    )
+    const config = { DIR_SKY_LOCAL: owner, agentRoots: () => roots }
+    const host = createAgentsHost(config)
+    const registration = await host.withAgent(key, async (record) => record.registration)
+    rows[0].registration = registration
+    const { createBrokerManager } = await import('#lib/agents/broker/manager.ts')
+    const { broker } = await import('#lib/agents/broker/dispatch.ts')
+    const { pickFolder } = await import('#lib/agents/folders/owner.ts')
+    agents.broker = createBrokerManager(host, config, () => () => {})
+    const app = createTestHttpApp([path.join(root, 'time')], { agents })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const selection = (await pickFolder(owner, roots, async () => dir))!
+      selection.access.create = 'review'
+      await host.workspace.folders(key, { registration, action: 'link', selection })
+      const api = broker(host, { owner, key, roots, registration, binary: '' })
+      const asked = await api.request({
+        op: 'folder.create',
+        folder: selection.id,
+        path: 'report.md',
+        content: 'Approved text',
+      })
+      if (!asked.reference) throw new Error(asked.message)
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1100, height: 820 } })
+      page.setDefaultTimeout(8000)
+      await page.goto('http://127.0.0.1:' + address.port + '/needs-you')
+      await page.locator('.sky-ny-row').filter({ hasText: 'report.md' }).getByRole('button', { name: 'Review' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByText('Approved text', { exact: true }).waitFor()
+      const before = await readdir(dir)
+      await maybeScreenshot(page, 'needs-you-folder.png')
+      await dialog.getByRole('button', { name: 'Approve once' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert({
+        given: 'a file creation awaiting review in Needs You',
+        should: 'create exactly the reviewed text only after approval and consume the pending request',
+        actual: [
+          before,
+          await readFile(path.join(dir, 'report.md'), 'utf8'),
+          (await agents.broker.profile(key)).pending.length,
+        ],
+        expected: [[], 'Approved text', 0],
+      })
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/activity')
+      await page.getByText('Created a file', { exact: true }).first().waitFor()
+      await page
+        .getByText(/Samples · Create “report.md”/)
+        .first()
+        .waitFor()
     } finally {
       await browser?.close()
       server.close()

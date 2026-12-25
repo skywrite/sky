@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { folderRequest } from '../folders/broker.ts'
+import type { FolderAction } from '../folders/protocol.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
 import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
 import {
   action,
+  type ActivityFacts,
   type Account,
   type Action,
   type Activity,
@@ -16,6 +19,7 @@ import {
 } from './protocol.ts'
 import { validTarget } from './providers.ts'
 import {
+  accountFacts,
   changed,
   directory,
   localOf,
@@ -28,7 +32,7 @@ import {
   type Policy,
 } from './state.ts'
 
-function authorize(state: Policy, accounts: Account[], input: Action) {
+function authorize(state: Policy, accounts: Account[], input: Exclude<Action, FolderAction>) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   if (input.op === 'accounts')
     return { mode: 'allow', version: '', sender: '', detail: 'List granted accounts', account: undefined }
@@ -68,7 +72,7 @@ export function available(state: Policy, accounts: Account[]): Available[] {
   })
 }
 
-export function broker(host: AgentsHost, b: Binding, open = openSession, web = browser) {
+export function broker(host: AgentsHost, b: Binding, open = openSession, web = browser, trashDir?: string) {
   const local = localOf(b)
   function locked<T>(operation: (state: Policy, accounts: Account[]) => Promise<T>) {
     return host.withAgent(b.key, async (current) => {
@@ -81,8 +85,16 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
       detail = 'Invalid broker request',
       reference: string | undefined
     let limit = false
+    const trace = review?.id ?? randomUUID()
+    const facts: ActivityFacts = {
+      trace,
+      actor: review ? 'owner' : 'agent',
+      operation: review ? 'review' : 'request',
+      approval: review?.id,
+    }
     try {
       const prepared = await locked(async (state, accounts) => {
+        facts.policyVersion = state.version
         let approved: Review | undefined
         if (review) {
           approved = state.pending.find((item) => item.id === review.id)
@@ -90,15 +102,35 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
           // Consume before execution. No restart or double click can replay an external action.
           state.pending = state.pending.filter((item) => item.id !== review.id)
           await savePolicy(local, state)
+          if (approved.request.op === 'send') {
+            const input = approved.request
+            const account = accounts.find((a) => a.id === input.account)
+            if (account) facts.account = accountFacts(account)
+            facts.grant = approved.version
+            facts.target = input.target
+          } else if (approved.request.op === 'submit') facts.target = new URL(approved.request.url).origin
+          else {
+            facts.target = approved.sender
+            facts.grant = approved.version
+          }
+          if (review.approve && now() - approved.at > 86400000) {
+            detail = 'Approval expired'
+            throw new AgentError('This approval expired. Request it again.')
+          }
           await logEvent(
             local,
             'policy',
             review.approve ? 'allowed' : 'denied',
             review.approve ? 'Approved once' : 'Declined by owner',
             review.id,
+            {
+              ...facts,
+              operation: review.approve ? 'approve' : 'decline',
+              permission: 'review',
+              evidence: 'confirmed',
+            },
           )
           if (!review.approve) return { result: { ok: true, message: 'Declined.' } }
-          if (now() - approved.at > 86400000) throw new AgentError('This approval expired. Request it again.')
         } else {
           state.requests = state.requests.filter((t) => now() - t < 3600000)
           if (state.requests.length >= state.settings.requestsPerHour) {
@@ -121,6 +153,11 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
         const parsed = action.safeParse(approved?.request ?? body)
         if (!parsed.success) throw new AgentError('Invalid broker request.')
         const input = parsed.data
+        if (input.op === 'folders' || 'folder' in input) {
+          source = 'work'
+          detail = input.op + ('path' in input ? ' · ' + input.path : '')
+          return { result: await folderRequest(local, state, input, facts, approved, trashDir) }
+        }
         source = input.op === 'browse' || input.op === 'submit' ? 'browser' : 'message'
         detail = input.op
         const auth = authorize(state, accounts, input)
@@ -219,7 +256,10 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
           : 'Delivery or operation unconfirmed. Check Activity and the provider before retrying.'
       if (!limit)
         await locked(async () =>
-          logEvent(local, source, reference ? 'failed' : 'denied', detail + ' · ' + message, reference),
+          logEvent(local, source, reference ? 'failed' : 'denied', detail + ' · ' + message, reference, {
+            ...facts,
+            evidence: reference ? 'unconfirmed' : 'confirmed',
+          }),
         ).catch(() => {})
       return { ok: false, message }
     }

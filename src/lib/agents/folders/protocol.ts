@@ -61,3 +61,67 @@ export type FolderCommand = z.infer<typeof folderCommand>
 export function validName(value: string) {
   return !!value && !value.startsWith('.') && !/[/\\:\p{C}\p{Zl}\p{Zp}]/u.test(value) && value.trim() === value
 }
+const relative = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((value) => value.split('/').every(validName))
+const folder = z.uuid()
+const file = { folder, path: relative, version: z.string().regex(/^[a-f0-9]{32}$/) }
+const content = z
+  .string()
+  .max(8000)
+  .refine((value) => !value.includes('\0'))
+export const folderChange = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('folder.create'), folder, path: relative, content }),
+  z.strictObject({ op: z.literal('folder.mkdir'), folder, path: relative }),
+  z.strictObject({ op: z.literal('folder.move'), ...file, destination: relative }),
+  z.strictObject({ op: z.literal('folder.modify'), ...file, content }),
+  z.strictObject({ op: z.literal('folder.trash'), ...file }),
+  z.strictObject({
+    op: z.literal('folder.request'),
+    folder,
+    permission: z.enum(['read', 'create', 'mkdir', 'move', 'modify', 'trash']),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(400)
+      .regex(/^[^\p{C}]+$/u),
+  }),
+])
+export const folderAction = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('folders') }),
+  z.strictObject({ op: z.literal('folder.list'), folder, query: label.optional(), after: relative.optional() }),
+  z.strictObject({ op: z.literal('folder.read'), ...file }),
+  ...folderChange.options,
+])
+export type FolderAction = z.infer<typeof folderAction>
+export type FolderChange = z.infer<typeof folderChange>
+
+export function describeChange(change: FolderChange) {
+  switch (change.op) {
+    case 'folder.create':
+      return 'Create “' + change.path + '”'
+    case 'folder.mkdir':
+      return 'Create folder “' + change.path + '”'
+    case 'folder.move':
+      return 'Move “' + change.path + '” to “' + change.destination + '”'
+    case 'folder.modify':
+      return 'Replace the contents of “' + change.path + '”'
+    case 'folder.trash':
+      return 'Move “' + change.path + '” to Trash'
+    case 'folder.request':
+      return change.permission === 'read'
+        ? 'Allow reading files until you change access'
+        : 'Allow requests to ' +
+            folderLabels[change.permission].replace(/^./, (letter) => letter.toLowerCase()) +
+            ' with approval each time'
+  }
+}
+
+export function changeDetails(change: FolderChange) {
+  if (change.op === 'folder.request') return change.reason
+  if ('content' in change) return change.content || '(empty file)'
+  return 'Only this action will be approved.'
+}

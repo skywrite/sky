@@ -4,6 +4,7 @@ import { AssignmentDialog } from './AssignmentDialog.tsx'
 import { CodeReviewDialog } from './CodeReviewDialog.tsx'
 import { DecisionDialog } from './DecisionDialog.tsx'
 import type { DialogProps } from './dialog.ts'
+import { FolderDialog } from './FolderDialog.tsx'
 import { MessageDialog } from './MessageDialog.tsx'
 import { ProjectDialog } from './ProjectDialog.tsx'
 import { PromiseDialog } from './PromiseDialog.tsx'
@@ -40,6 +41,8 @@ export function NeedDialog({
       return <CodeReviewDialog key={need.id} need={need} {...rest} />
     case 'assignment':
       return <AssignmentDialog need={need} {...rest} />
+    case 'folder':
+      return <FolderDialog need={need} {...rest} />
     case 'send':
       return <SendDialog need={need} {...rest} />
     case 'promise':

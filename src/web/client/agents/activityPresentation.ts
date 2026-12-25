@@ -117,6 +117,22 @@ const browser: Record<string, string> = {
   publish: 'Publishing form',
   'sign in': 'Sign-in window',
 }
+const folderActions: Record<string, string> = {
+  folders: 'Checked folder access',
+  'folder.list': 'Listed linked files',
+  'folder.read': 'Read a linked file',
+  'folder.mkdir': 'Created a subfolder',
+  'folder.create': 'Created a file',
+  'folder.move': 'Moved a file',
+  'folder.trash': 'Moved a file to Trash',
+  'folder.modify': 'Updated a file',
+  'folder.request': 'Folder access changed',
+  'folder.link': 'Folder linked',
+  'folder.suspend': 'Folder access suspended',
+  'folder.resume': 'Folder access resumed',
+  'folder.edit': 'Folder access changed',
+  'folder.revoke': 'Folder unlinked',
+}
 const work: Record<string, string> = {
   assign: 'New assignment',
   approve: 'Draft approval',
@@ -142,6 +158,17 @@ export function describe(e: Activity, missing = false, totals?: ActivityPage['co
     icon: IconName = e.source,
     tone: Presentation['tone'] = 'blue',
   ): Presentation => ({ title, context, icon, tone })
+  if (op === 'folders' || op.startsWith('folder.')) {
+    if (missing || e.status === 'failed') return simple('Folder action unconfirmed', e.detail, 'warning', 'warning')
+    if (e.status === 'denied') return simple('Folder action blocked', e.detail, 'blocked', 'warning')
+    if (e.status === 'review') return simple('Folder approval requested', e.detail, 'clock', 'warning')
+    if (e.status === 'complete')
+      return simple(
+        folderActions[op] ?? 'Folder action completed',
+        e.source === 'policy' ? (e.target ?? e.detail) : e.detail,
+      )
+    return simple('Folder action started', e.detail)
+  }
   if (e.source === 'work' && op === 'maintenance') {
     if (e.status === 'complete') return simple('Recovery verified', e.detail, 'work', 'positive')
     if (e.status === 'started') return simple('Checking a problem', e.detail, 'work', 'quiet')

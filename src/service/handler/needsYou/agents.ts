@@ -1,5 +1,6 @@
 import type { AssignmentReport } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
+import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
@@ -107,8 +108,30 @@ export function agentRows(
       }),
     })
   }
-  for (const { id, request, sender } of work?.pending ?? []) {
+  for (const { id, request, sender, folderScope } of work?.pending ?? []) {
     const shared = { ...own, id: `send:${key}:${id}`, version: id, kind: 'review' as const, urgent: false }
+    if ('folder' in request) {
+      const change = describeChange(request)
+      const words =
+        request.op === 'folder.request'
+          ? '{agent} is asking for more access to “{folder}”.'
+          : '{agent} wants to {change} in “{folder}”.'
+      rows.push({
+        ...shared,
+        id: 'folder:' + key + ':' + id,
+        type: 'folder',
+        registration,
+        request: id,
+        folder: sender,
+        change: request,
+        folderScope,
+        line: sentence(words, {
+          fill: { agent: name, change: change[0].toLowerCase() + change.slice(1), folder: sender },
+          linkOf: (each) => (each === name ? '/agents/' + key : null),
+        }),
+      })
+      continue
+    }
     rows.push(
       request.op === 'send'
         ? {
