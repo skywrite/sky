@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   chromium,
@@ -23,6 +24,7 @@ import { NativeDownloads } from '../existing/nativeDownloads.ts'
 import { browserBinary } from '../mcp/browserDriver.ts'
 import type { CallOptions, McpToolDefinition, McpToolResult } from '../mcp/client.ts'
 import type { BrowserUploads } from '../task/uploads.ts'
+import { ensureVirtualDisplay, resolveBrowserHeadless } from '../xvfb.ts'
 import { unpackAppleExtension } from './applePasswords.ts'
 import { SignInBroker, type SignInResult } from './broker.ts'
 import { editableSnapshot, fillEditable } from './editableText.ts'
@@ -222,14 +224,28 @@ export class PrivateBrowserSession {
         const extension = options.appleExtensionArchive
           ? await unpackAppleExtension(options.appleExtensionArchive, extensionDir)
           : undefined
+        const vdisplay = await ensureVirtualDisplay()
+        const prevRelease = releaseProfile
+        releaseProfile = async () => {
+          await prevRelease?.().catch(() => {})
+          await vdisplay.close().catch(() => {})
+        }
+        const env: Record<string, string> = {}
+        for (const [k, v] of Object.entries(process.env)) {
+          if (v !== undefined) env[k] = v
+        }
+        if (vdisplay.display) env.DISPLAY = vdisplay.display
+        const headless = resolveBrowserHeadless(options.headless, vdisplay.display)
         const launchOptions = {
           executablePath,
-          headless: options.headless ?? false,
+          headless,
           chromiumSandbox: true,
+          env,
           downloadsPath: temporary,
           ignoreDefaultArgs: ['--enable-automation', ...(extension ? ['--disable-extensions'] : [])],
           args: [
             '--disable-blink-features=AutomationControlled',
+            ...(vdisplay.display ? ['--window-size=1440,900'] : []),
             ...(extension ? [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`] : []),
           ],
         }

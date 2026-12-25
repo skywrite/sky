@@ -10,6 +10,7 @@ import { DIR_CODE_SRC, DIR_SKY_LOCAL, HEADLESS } from '#config'
 import { isProcessAlive, withProcessLock } from '#lib/jobs/files.ts'
 import { exists } from '#shared/fs/mod.ts'
 import { clearProfileLock, findChromiumBrowser, NoBrowserError, quietProfilePreferences } from '../persistentContext.ts'
+import { ensureVirtualDisplay, resolveBrowserHeadless } from '../xvfb.ts'
 import { McpClient } from './client.ts'
 
 // Sky's browser: one profile holding every sign-in, one long-lived driver
@@ -142,6 +143,8 @@ export async function ensureBrowserDriver(options: BrowserDriverOptions = {}): P
     const executablePath = options.executablePath ?? (await browserBinary())
     if (!executablePath) throw new NoBrowserError()
 
+    const vdisplay = await ensureVirtualDisplay()
+    const headless = resolveBrowserHeadless(options.headless ?? HEADLESS, vdisplay.display)
     const configFile = path.join(dir, 'driver-config.json')
     await writeFile(
       configFile,
@@ -151,10 +154,13 @@ export async function ensureBrowserDriver(options: BrowserDriverOptions = {}): P
             userDataDir: profileDir,
             launchOptions: {
               executablePath,
-              headless: options.headless ?? HEADLESS,
+              headless,
               chromiumSandbox: true,
               ignoreDefaultArgs: AUTOMATION_SWITCHES,
-              args: ['--disable-blink-features=AutomationControlled'],
+              args: [
+                '--disable-blink-features=AutomationControlled',
+                ...(vdisplay.display ? ['--window-size=1440,900'] : []),
+              ],
             },
             contextOptions: { viewport: null },
           },
@@ -166,6 +172,7 @@ export async function ensureBrowserDriver(options: BrowserDriverOptions = {}): P
     )
     const port = await freePort()
     const log = openSync(path.join(dir, 'driver.log'), 'a')
+    const spawnEnv = vdisplay.display ? { ...process.env, DISPLAY: vdisplay.display } : process.env
     const child = spawn(
       process.execPath,
       [
@@ -190,7 +197,7 @@ export async function ensureBrowserDriver(options: BrowserDriverOptions = {}): P
         'none',
       ],
       // Its own process group: a task killed at the terminal does not take it along.
-      { cwd: downloadsDir, detached: true, stdio: ['ignore', log, log] },
+      { cwd: downloadsDir, env: spawnEnv, detached: true, stdio: ['ignore', log, log] },
     )
     await new Promise<void>((resolve, reject) => {
       child.once('spawn', resolve)

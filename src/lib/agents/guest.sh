@@ -155,11 +155,20 @@ case "$1" in
 nodaemon=true
 logfile=/var/log/sky/supervisor.log
 pidfile=/run/sky-agent.pid
+[program:xvfb]
+command=/usr/bin/Xvfb :99 -screen 0 1440x900x24 -nolisten tcp -ac
+user=sky
+autorestart=true
+priority=100
+stdout_logfile=/var/log/sky/xvfb.log
+redirect_stderr=true
 [program:sky]
 command=/home/sky/sky-app/bin/sky-service
 directory=/home/sky/sky-app
 user=sky
+environment=DISPLAY=":99"
 autorestart=true
+priority=200
 stdout_logfile=/var/log/sky/service.log
 redirect_stderr=true
 [program:web]
@@ -171,7 +180,7 @@ redirect_stderr=true
 CONF
     cat >/usr/local/bin/sky-boot <<'BOOT'
 #!/bin/bash
-export HOME=/home/sky USER=sky LOGNAME=sky
+export HOME=/home/sky USER=sky LOGNAME=sky DISPLAY=:99
 export PATH="$HOME/.bun/bin:$HOME/sky-app/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 exec /usr/bin/supervisord -n -c /etc/sky-agent.conf
 BOOT
