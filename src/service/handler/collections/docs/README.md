@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Collections
@@ -13,7 +13,11 @@ Renaming keeps the original filename and moving the definition to Trash leaves e
 ## What matches
 
 While the owner types, Sky previews a local text search.
-After a short pause the fast model translates the request into a GraphQL query against the notebook schema.
+After a short pause Sky turns a plain topic such as “all Atlas” into a local GraphQL query across document types.
+Each word must occur in the filename, project, metadata values, body, transcript or enabled attachment text.
+A matching series alone cannot narrow this search. Each branch of a refinement must retain the original topic.
+
+For more specific requests and follow-ups the fast model proposes a GraphQL query against the notebook schema.
 It receives the request and its follow-ups, today's date, schema vocabulary and up to twelve ranked hints.
 The local catalog matches names and aliases, using people, organization and tag scores to break close ties.
 Hints contain opaque keys, kinds, counts and matching request terms.

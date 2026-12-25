@@ -1,5 +1,6 @@
 import { detectTypeFromPath } from '#shared/models/Markdown/Collection/entityTypes.ts'
 import type { Document } from '#shared/models/Markdown/mod.ts'
+import { topicFields, topicMatcher } from '../filters/topic.ts'
 import {
   type DatedFilter,
   type EntitySpec,
@@ -18,7 +19,15 @@ import {
 export interface DocumentFilter extends DatedFilter, TagFilter, TextFilter, InvolvesFilter {
   type?: string
   pathContains?: string
+  topic?: string
+  excludeTopic?: string
 }
+
+// A resolver reuses the same filter object for every record in this query.
+const matchers = new WeakMap<
+  DocumentFilter,
+  { include?: ReturnType<typeof topicMatcher>; exclude?: ReturnType<typeof topicMatcher> }
+>()
 
 export function matchesDocumentFilter(
   doc: Document,
@@ -33,6 +42,20 @@ export function matchesDocumentFilter(
   if (!matchesInvolvesFilter(doc, filter, resolveNames)) return false
   if (!matchesTagFilter(doc, filter)) return false
   if (!matchesTextFilter(doc, filter, transcripts)) return false
+  if (filter.topic != null || filter.excludeTopic != null) {
+    let match = matchers.get(filter)
+    if (!match) {
+      match = {
+        include: filter.topic != null ? topicMatcher(filter.topic) : undefined,
+        exclude: filter.excludeTopic != null ? topicMatcher(filter.excludeTopic) : undefined,
+      }
+      matchers.set(filter, match)
+    }
+    const fields = topicFields(doc, path)
+    if (transcripts) fields.push(...transcripts)
+    if (match.include && !match.include(...fields)) return false
+    if (match.exclude?.(...fields)) return false
+  }
   return true
 }
 

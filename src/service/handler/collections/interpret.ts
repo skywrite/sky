@@ -9,6 +9,7 @@ import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import type { candidates, Hint } from './discovery.ts'
 import { prepareQuery } from './query.ts'
+import { broadTopic } from './topic.ts'
 import { savedRequest, type QueryExchange, type QueryPlan } from './types.ts'
 
 export type QueryModel = (
@@ -54,7 +55,8 @@ async function instructions() {
     'Library files use documents with pathContains "/library/".',
     'For explicit mentions use bodyContains, even when the phrase names a series.',
     'For dates use date, dateGte and dateLte (inclusive YYYY-MM-DD). For rolling periods use recent, e.g. "30d".',
-    'For general text use documents(where:{bodyContains:"..."}) { path }. Return NONE if unsupported.',
+    'An unqualified subject spans all sources. Use documents(where:{topic:"Atlas"}) { path } for everything about Atlas. A matching hint is never a request to narrow to one series.',
+    'Keep the topic on every root during follow-ups. Add type:"meeting" for only meetings, excludeTopic:"legal" to omit legal discussions or dateGte for a start date. Return NONE if unsupported.',
     'Available roots and where fields (String unless marked):',
     ...filters,
     'Examples:',
@@ -135,6 +137,11 @@ export async function interpret(
   history: QueryExchange[] = [],
 ): Promise<QueryPlan | null> {
   signal.throwIfAborted()
+  const topic = !history.length && broadTopic(query)
+  if (topic) {
+    const { graphql, label } = await prepareQuery('{ documents(where:{topic:' + JSON.stringify(topic) + '}) { path } }')
+    return { rule: ['query', query, graphql], label }
+  }
   const abort = AbortSignal.any([signal, AbortSignal.timeout(3000)])
   abort.throwIfAborted()
   const keys = new Map(context?.keys)
@@ -161,6 +168,11 @@ export async function interpret(
         }),
       )
     : raw
-  const { graphql, label } = await prepareQuery(resolved)
+  const { graphql, label, topic: revised } = await prepareQuery(resolved)
+  const previous = history.at(-1)
+  if (previous) {
+    const original = (await prepareQuery(previous.graphql)).topic
+    if (original && original.toLowerCase() !== revised?.toLowerCase()) return null
+  }
   return { rule: ['query', savedRequest(query, history), graphql], label }
 }

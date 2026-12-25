@@ -317,7 +317,7 @@ async function ruleMatch(catalog: Catalog, filter: Filter) {
   let highlight: string | undefined
   const query =
     filter.searchFiles &&
-    filter.rules.some((r) => r[0] === 'text' || (r[0] === 'query' && r[2].includes('bodyContains')))
+    filter.rules.some((r) => r[0] === 'text' || (r[0] === 'query' && /\b(?:bodyContains|topic)\s*:/.test(r[2])))
       ? await catalog.withFiles()
       : catalog.query
   const labels: string[] = []

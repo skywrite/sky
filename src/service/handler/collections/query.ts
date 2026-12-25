@@ -22,6 +22,8 @@ const captions: Record<string, string> = {
   dateGte: 'since',
   dateLte: 'through',
   date: 'on',
+  topic: 'about',
+  excludeTopic: 'excluding',
   bodyContains: 'text',
   whoContains: 'with',
   summaryContains: 'summary',
@@ -38,7 +40,7 @@ function checkValue(key: string, value: string) {
   requireQuery(value.trim().length > 0 && value.length <= 500)
   if (['date', 'dateGte', 'dateLte'].includes(key)) requireQuery(new PlainDate(value).ymd === value)
   if (['recent', 'createdRecently', 'updatedRecently'].includes(key)) requireQuery(parseDuration(value) > 0)
-  if (key === 'series') requireQuery(/[\p{L}\p{N}]/u.test(value))
+  if (key === 'series' || key === 'topic' || key === 'excludeTopic') requireQuery(/[\p{L}\p{N}]/u.test(value))
 }
 
 // The very same check applies to generated, browser-supplied and hand-edited Markdown queries.
@@ -53,6 +55,7 @@ export async function prepareQuery(source: string) {
     const fields: FieldNode[] = []
     const labels: string[] = []
     let highlight: string | undefined
+    const topics: string[] = []
     for (const root of op.selectionSet.selections) {
       requireQuery(root.kind === Kind.FIELD && !root.directives?.length && !root.name.value.startsWith('__'))
       const selection = root.selectionSet?.selections
@@ -73,6 +76,8 @@ export async function prepareQuery(source: string) {
       const parts = [name.charAt(0).toUpperCase() + name.slice(1)]
       if (where) {
         requireQuery(where.kind === Kind.OBJECT && where.fields.length > 0)
+        if (where.fields.some((f) => f.name.value === 'excludeTopic'))
+          requireQuery(where.fields.some((f) => f.name.value === 'topic'))
         let start: string | undefined, end: string | undefined
         for (const field of where.fields) {
           const key = field.name.value
@@ -83,7 +88,8 @@ export async function prepareQuery(source: string) {
             checkValue(key, v.value)
             return v.value
           })
-          if (key === 'bodyContains') highlight ??= words[0]
+          if (key === 'topic') topics.push(words[0])
+          if (key === 'bodyContains' || key === 'topic') highlight ??= words[0]
           if (key === 'dateGte') start = words[0]
           if (key === 'dateLte') end = words[0]
           const caption = captions[key] ?? key.replace(/([A-Z])/g, ' $1').toLowerCase()
@@ -98,25 +104,26 @@ export async function prepareQuery(source: string) {
     const graphql = print(doc)
     requireQuery(graphql.length <= 4096)
     const operation = { ...op, selectionSet: { ...op.selectionSet, selections: fields } }
-    return { graphql, executable: print(operation), label: labels.join(' or '), highlight }
+    const topic = topics.length === fields.length && new Set(topics).size === 1 ? topics[0] : undefined
+    return { graphql, executable: print(operation), label: labels.join(' or '), highlight, topic }
   } catch {
     throw new QueryError('This notebook query is invalid. Edit the search and review its matches before saving.')
   }
 }
 
-type Result = { paths: Set<string>; highlight?: string; label: string }
+type Result = { paths: Set<string>; topic?: string; highlight?: string; label: string }
 
 export function queryRunner(store: MarkdownStore, options: DomainResolverOptions) {
   // Scope the cache to one catalog snapshot, including its attachment versions.
   const cache = new Map<string, Promise<Result>>()
   async function run(source: string): Promise<Result> {
-    const { executable, highlight, label } = await prepareQuery(source)
+    const { executable, highlight, label, topic } = await prepareQuery(source)
     const result = await executeQuery<Record<string, { path: string }[]>>(executable, store, options)
     if (!result.data || result.errors?.length || result.truncations?.length)
       throw new QueryError('Sky could not run the complete notebook query. Check the search and retry.')
     const paths = new Set<string>()
     for (const rows of Object.values(result.data)) for (const row of rows) paths.add(row.path)
-    return { paths, highlight, label }
+    return { paths, highlight, label, topic }
   }
   return (source: string) => {
     let result = cache.get(source)

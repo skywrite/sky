@@ -93,3 +93,48 @@ test('an invalid previous collection query cannot seed the conversation', async 
     expected: [false, false],
   })
 })
+
+test('broad topics skip the query model while constrained requests and follow-ups still use it', async () => {
+  const seen: string[] = []
+  const model = async ({ query }: { query: string }) => {
+    seen.push(query)
+    if (query === 'offline maps this summer') throw new Error('Unavailable')
+    if (query === 'only meetings') return '{ documents(where: { topic: "Atlas", type: "meeting" }) { path } }'
+    if (query === 'drop topic') return '{ meetings { path } }'
+    return '{ meetings { path } }'
+  }
+  const signal = new AbortController().signal
+  const plain = await interpret('Atlas', signal, model)
+  const phrased = await interpret('all documents about offline maps', signal, model)
+  const failed = await interpret('offline maps this summer', signal, model).then(
+    () => false,
+    () => true,
+  )
+  const history = plain ? [{ request: plain.rule[1], graphql: plain.rule[2] }] : []
+  const narrowed = await interpret('only meetings', signal, model, undefined, history)
+  const drifted = await interpret('drop topic', signal, model, undefined, history)
+  assert({
+    given: 'unqualified topics, a time-constrained request and topic follow-ups',
+    should: 'build topic queries locally, send constrained queries to the model and keep the topic across follow-ups',
+    actual: [
+      plain?.label,
+      plain?.rule[2].includes('topic: "Atlas"'),
+      phrased?.label,
+      phrased?.rule[2].includes('topic: "offline maps"'),
+      failed,
+      narrowed?.label,
+      drifted,
+      seen,
+    ],
+    expected: [
+      'Documents · about “Atlas”',
+      true,
+      'Documents · about “offline maps”',
+      true,
+      true,
+      'Documents · about “Atlas” · type “meeting”',
+      null,
+      ['offline maps this summer', 'only meetings', 'drop topic'],
+    ],
+  })
+})

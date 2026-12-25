@@ -805,6 +805,10 @@ input NoteFilter {
 Filter for querying across all document types
 """
 input DocumentFilter {
+  # Every word must occur in the filename, metadata values, body or supplied attachment text.
+  topic: String
+  # Exclude documents that match every word of this other topic.
+  excludeTopic: String
   date: String
   dateGte: String
   dateLte: String

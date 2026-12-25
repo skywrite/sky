@@ -506,6 +506,30 @@ test('A query uses the same GraphQL paths on preview, save, review and live deli
   }
 })
 
+test('a broad topic spans sources even when a matching meeting series exists', async () => {
+  const f = await fixture(async () => '{ meetings(where:{series:"Atlas Call"}) {path} }')
+  try {
+    const { read, overview } = client(f.app)
+    const message = 'time/2031/W03/01-16/messages/Launch.md'
+    await f.owner.put(message, '---\nmedium: Slack\nto: "#atlas"\n---\n\nLaunch confirmed.')
+    await f.owner.put('library/Maps.md', 'A shelf of atlases.')
+    const { plan } = await read<Interpretation>('interpret', { q: 'all Atlas' })
+    if (!plan) throw new Error('Missing topic query')
+    const filter = { ...blank, rules: [plan.rule] }
+    const preview = await read<Matches>('search', { ...filter, q: '', limit: 20 })
+    await read('save', { ...draft, ...filter, name: 'Atlas', exclude: [second] })
+    const saved = (await overview()).collections[0]
+    assert({
+      given: 'two meetings, a channel, a body mention and an unrelated longer word',
+      should: 'show all matching sources and keep a manual exclusion after saving',
+      actual: [preview.rows.map((row) => row.id).sort(), saved.count, saved.rules],
+      expected: [[first, second, handbook, message].sort(), 3, filter.rules],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('A Slack channel collection keeps similarly named channels out of previews and sharing', async () => {
   const f = await fixture(async () => '{ messages(where: { medium: "Slack", to: "#atlas" }) { path } }')
   try {
