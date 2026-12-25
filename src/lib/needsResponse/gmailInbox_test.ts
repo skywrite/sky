@@ -2,7 +2,7 @@ import type { GmailMessage } from '#lib/google/gmail.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { assert, test } from '#test'
 import { Instant } from '#universal/dates/nbdt/mod.ts'
-import { type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
+import { cleanBody, type GmailInboxClient, scanGmailInbox } from './gmailInbox.ts'
 
 function mockGmailMessage(
   overrides: Partial<GmailMessage> & { id: string; threadId: string; isoDate: string },
@@ -300,5 +300,18 @@ test('scanGmailInbox scans unlabeled inbox threads, filters noise, caches by his
     should: 're-check only t1 and auto-clear it from candidates',
     actual: [pass3.threadsChecked, pass3.candidates.map((c) => c.id)],
     expected: [1, ['Email:sam@example.com:t4']],
+  })
+})
+
+test('cleanBody() reads a mail that only comes as HTML', () => {
+  const mail = { id: 'one', threadId: 'atlas', isoDate: '2025-03-15T09:00:00Z' }
+  assert({
+    given: 'an HTML body, and a mail of which Gmail only gives the beginning',
+    should: 'give the words as they were written',
+    actual: [
+      cleanBody(mockGmailMessage({ ...mail, bodyHtml: '<p>I&#39;ll send it&nbsp;&amp; the &quot;plan&quot;.</p>' })),
+      cleanBody(mockGmailMessage({ ...mail, snippet: 'We&#39;ll be there' })),
+    ],
+    expected: [`I'll send it & the "plan".`, `We'll be there`],
   })
 })

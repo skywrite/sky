@@ -1,3 +1,4 @@
+import { decodeEntities } from '#lib/beeper/text.ts'
 import type { GmailMessage, GmailThreadRef } from '#lib/google/gmail.ts'
 import { gmailThreadUrl } from '#lib/google/gmailLinks.ts'
 import { hash } from '#lib/outbox/files.ts'
@@ -93,20 +94,16 @@ function answeredExchange(
 }
 
 function stripHtml(html: string): string {
-  return html
+  const text = html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return decodeEntities(text).replace(/\s+/g, ' ').trim()
 }
 
 export function cleanBody(msg: GmailMessage): string {
-  const raw = msg.bodyText?.trim() || (msg.bodyHtml ? stripHtml(msg.bodyHtml) : '') || msg.snippet?.trim() || ''
+  const raw =
+    msg.bodyText?.trim() || (msg.bodyHtml ? stripHtml(msg.bodyHtml) : '') || decodeEntities(msg.snippet ?? '').trim()
   // Trim quoted reply chains (lines starting with ">") so Jev focuses on the actual new content.
   const withoutQuotes = raw
     .split(/\r?\n/)
