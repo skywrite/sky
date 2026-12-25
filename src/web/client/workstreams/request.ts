@@ -3,11 +3,15 @@ export async function workstreamRequest<T>(
   method = 'GET',
   data?: unknown,
   signal?: AbortSignal,
+  keepalive = false,
 ): Promise<T> {
+  const bodyText = data === undefined ? undefined : JSON.stringify(data)
   const response = await fetch(`/workstreams/_api${path}`, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    body: bodyText,
+    // Browsers cap the outstanding body size for keepalive requests at 64 KiB.
+    keepalive: keepalive && !!bodyText && new Blob([bodyText]).size < 65536,
     ...(signal ? { signal } : {}),
   })
   const body = await response.json().catch(() => ({}))

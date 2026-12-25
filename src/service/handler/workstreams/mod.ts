@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
+import { atomicWrite, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import type { CaptureContext } from '#lib/workstreams/capture.ts'
 import {
@@ -38,8 +38,10 @@ import {
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { projectDocuments, type ProjectDocuments } from '../collections/store.ts'
 import type { Links } from '../collections/types.ts'
+import { projectDrafts } from './drafts.ts'
 
 export type WorkstreamsRoutesOptions = {
+  trashDir?: string
   projectEvidence?: (project: string) => Promise<Links>
   projectContext?: (request: CaptureRequest) => Promise<CaptureContext>
   ensureProject?: (project: string, title: string, documents?: ProjectDocuments, reference?: string) => Promise<void>
@@ -249,6 +251,8 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       error instanceof WorkstreamError || error instanceof OutboxError ? error.status : 400,
     ),
   )
+  const drafts = projectDrafts(host.store, host.trashDir)
+  app.route('/drafts', drafts.routes)
   app.get('/status', async (c) => {
     // A problem reading the notebook's project folders is shown beside the work; it must not hide the work.
     const problems = host.syncProjects
@@ -359,9 +363,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
       }
       return c.json({ ...work, position: placed.position, ...provisioned }, 201)
     }
-    return operationId
-      ? withLock(path.join(host.store.stateDir, `creation-${hash(operationId)}.lock`), create)
-      : create()
+    return requestId ? drafts.whileActive(requestId, create) : create()
   })
   app.get('/:id', async (c) =>
     c.json({

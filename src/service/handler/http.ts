@@ -582,6 +582,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       '/workstreams/_api',
       createWorkstreamRoutes({
         ...options.workstreams,
+        trashDir: trashDir ?? defaultTrashDir(userDataDir),
         ensureProject: collectionService.ensureProject,
         projectContext: collectionService.context,
         projectEvidence: collectionService.projectEvidence,
