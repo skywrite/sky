@@ -49,7 +49,7 @@ async function fixture() {
     const registration = await reopened.withAgent(key, async (r) => r.registration)
     const binding = { owner, roots, key, registration, binary: '' }
     return {
-      ...broker(reopened, binding, undefined, undefined, join(dir, 'Trash')),
+      ...broker(reopened, binding, undefined, undefined, undefined, join(dir, 'Trash')),
       registration,
       manager: createBrokerManager(reopened, config, () => () => {}),
     }
