@@ -4,13 +4,15 @@
 // recognition confirmation flow.
 
 import { existsSync } from 'node:fs'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import sharp from 'sharp'
+import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import type { FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
 import type { PhotosConfig } from '#shared/config/types.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { readAttachmentEntries, splitFrontmatter } from '../../web/client/frontmatter/model.ts'
 import { readMarkdownFromDisk, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 async function makeTestJpeg(
@@ -977,6 +979,221 @@ test(
             fromTitle: 'Lake Weekend',
             captionSavedToDisk: true,
             navigatedPath: '/explorer/time/2026/W24/06-14/journal/Afternoon-Walk-in-Paris.md',
+            errors: [],
+          },
+        })
+      },
+    )
+  },
+)
+
+test(
+  {
+    name: 'photos — dropping a short video auto-captions and auto-names it, and tagging people auto-renames the video with Undo',
+    timeout: 45000,
+  },
+  async (t) => {
+    const dayDoc = `---
+when: 2026-06-16
+summary: Kite Video Afternoon
+attachments: []
+---
+
+# Kite Video Afternoon
+
+Testing short video drops.
+`
+
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: dayDoc,
+        tempPrefix: 'sky-photos-video-e2e-',
+        file: 'time/2026/W24/06-16/journal_Kite-Video.md',
+        files: PEOPLE,
+        store: true,
+        media: (_notebookBaseDir, userDataDir) => ({
+          skyLocalDir: path.join(userDataDir, 'sky-local'),
+          cacheDir: path.join(userDataDir, 'preview-cache'),
+          platform: 'darwin',
+          readPhotosConfig: () => ({
+            faceRecognition: false,
+            faceModel: 'buffalo_l',
+            autoDescribe: true,
+            firstNamesInFilenames: true,
+          }),
+          describeCaller: async (_jpeg, _signal, peopleFirstNames) => {
+            if (peopleFirstNames?.length === 2) {
+              return JSON.stringify({
+                sceneSummary: `${peopleFirstNames[0]} and ${peopleFirstNames[1]} launching a red kite`,
+                caption: `${peopleFirstNames[0]} and ${peopleFirstNames[1]} launch a red kite over the hill.`,
+              })
+            }
+            if (peopleFirstNames?.length === 1) {
+              return JSON.stringify({
+                sceneSummary: `${peopleFirstNames[0]} launching a red kite`,
+                caption: `${peopleFirstNames[0]} launches a red kite over the hill.`,
+              })
+            }
+            return JSON.stringify({
+              sceneSummary: 'Red kite launch on hill',
+              caption: 'Launching a red kite across the grassy hill.',
+            })
+          },
+        }),
+      },
+      async ({ page, origin, file, relativePath, userDataDir, errors }) => {
+        const dayFilesDir = path.join(userDataDir, 'attachments/2026/06/16')
+        await mkdir(dayFilesDir, { recursive: true })
+
+        const datedMp4 = path.join(userDataDir, 'dated-clip.mp4')
+        await runFfmpeg(
+          'ffmpeg',
+          [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc=size=160x120:rate=10:duration=2',
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-movflags',
+            'use_metadata_tags',
+            '-metadata',
+            'com.apple.quicktime.creationdate=2026-06-14T15:20:00-0500',
+            datedMp4,
+          ],
+          { describe: 'generate dated mp4 test clip' },
+        )
+        const plainMp4 = path.join(userDataDir, 'plain-clip.mp4')
+        await runFfmpeg(
+          'ffmpeg',
+          [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=green:s=160x120:d=2',
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            plainMp4,
+          ],
+          { describe: 'generate plain mp4 test clip' },
+        )
+
+        const datedBytes = [...(await readFile(datedMp4))]
+        const plainBytes = [...(await readFile(plainMp4))]
+
+        await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(`${origin}/explorer/${relativePath}`)
+        await page.locator('.sky-rail .sky-rail-sec[data-section="files"][data-files-drop]').waitFor()
+
+        // 1. Drop camera-default short video -> auto-renames with QuickTime capture timestamp,
+        //    auto-saves caption in YAML, and opens MediaViewer with video + Suggest buttons.
+        await page.evaluate((bytes) => {
+          const sec = document.querySelector<HTMLElement>('.sky-rail .sky-rail-sec[data-section="files"]')!
+          const dt = new DataTransfer()
+          dt.items.add(new File([new Uint8Array(bytes)], 'IMG_4821.mp4', { type: 'video/mp4' }))
+          sec.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }))
+          sec.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+          sec.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+        }, datedBytes)
+
+        const initialDroppedName = '2026-06-14_15-20_Red-kite-launch-on-hill.mp4'
+        await page.locator('.sky-mv-title', { hasText: initialDroppedName }).waitFor()
+        const initialCaptionValue = await page.locator('.sky-mv-details textarea').inputValue()
+        const hasSuggestName = await page
+          .locator('.sky-mv-details')
+          .getByRole('button', { name: 'Suggest name' })
+          .count()
+        const hasSuggestCaption = await page
+          .locator('.sky-mv-details')
+          .getByRole('button', { name: 'Suggest caption' })
+          .count()
+        await page.locator('.sky-mv-meta-line', { hasText: 'Duration' }).waitFor()
+
+        // 2. Tag Jane Doe -> auto-renames the video to include Jane, and offers an upgraded caption suggestion.
+        await page.locator('.sky-mv-details input[placeholder="Tag a person…"]').fill('Jane')
+        await page.locator('.sky-mv-details .sky-mv-picker-opt', { hasText: 'Jane Doe' }).click()
+        const janeVideoName = '2026-06-14_15-20_Jane-launching-a-red-kite.mp4'
+        await page.locator('.sky-mv-title', { hasText: janeVideoName }).waitFor()
+        const titleAfterJane = await page.title()
+
+        // Accept the person-aware upgraded caption suggestion.
+        await page.locator('.sky-mv-suggest', { hasText: 'Jane launches a red kite over the hill.' }).waitFor()
+        await page.locator('.sky-mv-suggest').getByRole('button', { name: 'Use caption' }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Caption saved' }).waitFor()
+
+        // 3. Tag Maya Lin -> auto-renames to Jane-and-Maya, then Undo reverts to Jane.
+        await page.locator('.sky-mv-details input[placeholder="Tag a person…"]').fill('Maya')
+        await page.locator('.sky-mv-details .sky-mv-picker-opt', { hasText: 'Maya Lin' }).click()
+        const janeMayaVideoName = '2026-06-14_15-20_Jane-and-Maya-launching-a-red-kite.mp4'
+        await page.locator('.sky-mv-title', { hasText: janeMayaVideoName }).waitFor()
+
+        await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
+        await page.locator('.sky-mv-title', { hasText: janeVideoName }).waitFor()
+        await page.keyboard.press('Escape')
+        await page.locator('.sky-mv-head').waitFor({ state: 'detached' })
+
+        // 4. Drop custom-named short video -> preserves custom filename AND auto-captions it in YAML.
+        await page.evaluate((bytes) => {
+          const sec = document.querySelector<HTMLElement>('.sky-rail .sky-rail-sec[data-section="files"]')!
+          const dt = new DataTransfer()
+          dt.items.add(new File([new Uint8Array(bytes)], 'Park-Highlight.mp4', { type: 'video/mp4' }))
+          sec.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }))
+          sec.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+          sec.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+        }, plainBytes)
+
+        await page.locator('.sky-mv-title', { hasText: 'Park-Highlight.mp4' }).waitFor()
+        const customCaptionValue = await page.locator('.sky-mv-details textarea').inputValue()
+        await page.keyboard.press('Escape')
+        await page.locator('.sky-mv-head').waitFor({ state: 'detached' })
+
+        const savedDisk = await readMarkdownFromDisk(file)
+        const savedEntries = readAttachmentEntries(splitFrontmatter(savedDisk).frontmatter ?? '')
+        const janeEntry = savedEntries.find((e) => e.file === janeVideoName)
+        const customEntry = savedEntries.find((e) => e.file === 'Park-Highlight.mp4')
+
+        assert({
+          given:
+            'short camera-default and custom-named videos dropped onto Files and tagged with people in MediaViewer',
+          should:
+            'auto-caption on drop, rename camera-default videos with capture timestamp, auto-update filename on person tags with Undo, and preserve custom filenames',
+          actual: {
+            initialCaptionValue,
+            hasSuggestName,
+            hasSuggestCaption,
+            titleAfterJane,
+            customCaptionValue,
+            janeVideoOnDisk: existsSync(path.join(dayFilesDir, janeVideoName)),
+            customVideoOnDisk: existsSync(path.join(dayFilesDir, 'Park-Highlight.mp4')),
+            janeEntry,
+            customEntry,
+            errors,
+          },
+          expected: {
+            initialCaptionValue: 'Launching a red kite across the grassy hill.',
+            hasSuggestName: 1,
+            hasSuggestCaption: 1,
+            titleAfterJane: 'sky · 2026-06-14_15-20_Jane-launching-a-red-kite.mp4 · Kite Video Afternoon',
+            customCaptionValue: 'Launching a red kite across the grassy hill.',
+            janeVideoOnDisk: true,
+            customVideoOnDisk: true,
+            janeEntry: {
+              file: janeVideoName,
+              rel: ['Jane Doe', 'Maya Lin'],
+              caption: 'Jane launches a red kite over the hill.',
+            },
+            customEntry: {
+              file: 'Park-Highlight.mp4',
+              rel: [],
+              caption: 'Launching a red kite across the grassy hill.',
+            },
             errors: [],
           },
         })
