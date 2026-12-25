@@ -33,16 +33,30 @@ function fileHrefOf(file: string, name: string): string {
   return `/docs/_api/file/${[...dir, ...name.split('/')].map(encodeURIComponent).join('/')}${context}`
 }
 
+const BARE_TIME_RANGE_RE = /^(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?$/
+
 /** What a `when` value reads as: the weekday and the length, or that it does not parse. */
 function whenHint(value: string): { text: string; ok: boolean } | null {
-  if (value.trim().length === 0) return null
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return null
+  const bareTime = BARE_TIME_RANGE_RE.exec(trimmed)
+  if (bareTime) {
+    if (!bareTime[2]) return null
+    const [sh, sm] = bareTime[1]!.split(':').map(Number)
+    const [eh, em] = bareTime[2].split(':').map(Number)
+    const minutes = eh * 60 + em - (sh * 60 + sm)
+    if (minutes <= 0) return { text: 'end must be after start', ok: false }
+    const hours = Math.floor(minutes / 60)
+    const rest = minutes % 60
+    return { text: hours > 0 ? (rest > 0 ? `${hours} h ${rest} min` : `${hours} h`) : `${rest} min`, ok: true }
+  }
   let when: When
   try {
-    when = When.fromYaml(value.trim())
+    when = When.fromYaml(trimmed)
   } catch {
     return { text: 'not a date or a range', ok: false }
   }
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim())
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
   const parts: string[] = []
   if (match) {
     const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))

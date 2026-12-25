@@ -38,6 +38,7 @@ const LABELS: Record<SearchKind, string> = {
   chat: 'Chat',
   message: 'Message',
   journal: 'Journal',
+  moment: 'Moment',
   note: 'Note',
   library: 'Library',
   goal: 'Goal',
@@ -63,7 +64,7 @@ const OPEN_SEARCH = 'sky:open-search'
 export function openSearch(): void {
   window.dispatchEvent(new Event(OPEN_SEARCH))
 }
-const EXTRA_ICONS = new Set<SearchKind>(['goal', 'decision', 'idea', 'streak', 'tracking'])
+const EXTRA_ICONS = new Set<SearchKind>(['moment', 'goal', 'decision', 'idea', 'streak', 'tracking'])
 const resultCount = (count: number) => `${count} ${count === 1 ? 'result' : 'results'}`
 
 function Glyph({ name }: { name: 'search' | 'close' | 'arrow' | 'back' | 'enter' }) {

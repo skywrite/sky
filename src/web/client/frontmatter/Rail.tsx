@@ -128,6 +128,7 @@ export function DocumentRail({
   viewerFile,
   onViewerFileChange,
   renderViewer = true,
+  hideVisualFiles = false,
   beforeRename,
   onRenamed,
   outline,
@@ -146,6 +147,8 @@ export function DocumentRail({
   onViewerFileChange?: (file: string | null) => void
   /** Set false when the parent mounts MediaViewer outside the rail */
   renderViewer?: boolean
+  /** Set true when the main page already showcases photos & videos (e.g. Moment page) to avoid duplicating them in the rail. */
+  hideVisualFiles?: boolean
   /** Flush pending saves before renaming an attachment on disk */
   beforeRename?: () => Promise<void>
   /** Sync document/editor state after an attachment rename succeeds */
@@ -179,6 +182,10 @@ export function DocumentRail({
   const files = rowsOf('files')
   const otherFileRows = files.filter((r) => r.key !== 'attachments')
   const attachmentEntries = useMemo(() => readAttachmentEntries(state.body), [state.body])
+  const railAttachmentEntries = useMemo(
+    () => (hideVisualFiles ? attachmentEntries.filter((entry) => !isVisualMediaName(entry.file)) : attachmentEntries),
+    [attachmentEntries, hideVisualFiles],
+  )
   const visualEntries = useMemo(
     () => attachmentEntries.filter((entry) => isVisualMediaName(entry.file)),
     [attachmentEntries],
@@ -191,7 +198,10 @@ export function DocumentRail({
   // whose front matter parses cleanly — a blank note on the day waits until its first save.
   const isMessageDoc = isMessageDocumentPath(file)
   const canAttach = !state.error && file !== '' && !isMessageDoc
-  const fileCount = attachmentEntries.length + chipCount(otherFileRows)
+  const fileCount = railAttachmentEntries.length + chipCount(otherFileRows)
+  const showFilesSection = hideVisualFiles
+    ? railAttachmentEntries.length > 0 || otherFileRows.length > 0
+    : files.length > 0 || attachmentEntries.length > 0 || canAttach || Boolean(day)
   const handleAddAttachment = async (name: string, initial?: InitialAttachmentMetadata) => {
     await state.amend((body) => {
       const added = addAttachment(body, name)
@@ -286,7 +296,7 @@ export function DocumentRail({
           ) : null}
         </Section>
       ) : null}
-      {files.length > 0 || attachmentEntries.length > 0 || canAttach || day ? (
+      {showFilesSection ? (
         <Section
           title="Files"
           count={fileCount || undefined}
@@ -294,13 +304,13 @@ export function DocumentRail({
           extra={filesDrop.dragging ? <span className="sky-rail-drop-hint">Drop to attach</span> : null}
         >
           {otherFileRows.map(row)}
-          {attachmentEntries.length > 0 ? (
+          {railAttachmentEntries.length > 0 ? (
             <div className="sky-prop" data-key="attachments" data-kind="files">
               <span className="sky-prop-key">attachments</span>
               <div className="sky-prop-value">
                 <FilesMediaGrid
                   docPath={file}
-                  entries={attachmentEntries}
+                  entries={railAttachmentEntries}
                   inlineFiles={inlineFiles}
                   isMessageDoc={isMessageDoc}
                   editable={canAttach}
@@ -311,10 +321,10 @@ export function DocumentRail({
               </div>
             </div>
           ) : null}
-          {attachmentEntries.length === 0 && otherFileRows.length === 0 && !canAttach ? (
+          {railAttachmentEntries.length === 0 && otherFileRows.length === 0 && !canAttach ? (
             <p className="sky-rail-empty">No files yet.</p>
           ) : null}
-          {canAttach ? (
+          {canAttach && !hideVisualFiles ? (
             <AttachFiles
               file={file}
               day={day}
@@ -375,6 +385,11 @@ export function DocumentRail({
                 <span className="sky-prop-text auto">{file || 'Not saved yet'}</span>
               </div>
             </div>
+            {!showFilesSection && day ? (
+              <a className="sky-rail-more sky-rail-all-files" href={`/${day}/files`}>
+                All of the day’s files…
+              </a>
+            ) : null}
             {!readOnly ? (
               <div className="sky-props-add">
                 <AddProperty

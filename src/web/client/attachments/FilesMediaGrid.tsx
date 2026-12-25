@@ -105,7 +105,7 @@ function MediaThumbTile({
       )}
       <div className="sky-files-media-meta">
         <button type="button" className="sky-files-media-name" title={entry.file} onClick={onOpen}>
-          {entry.file}
+          {entry.file.split('/').pop() ?? entry.file}
         </button>
         {entry.rel.length > 0 ? (
           <div className="sky-files-media-people">

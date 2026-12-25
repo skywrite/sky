@@ -6,6 +6,7 @@ import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { acceptsImports, type ImportJob, importStateWord, type MeetingImport, useFileDrop } from '../import/import.tsx'
 import { meetingHref } from '../meetings/meetingPage.tsx'
+import { momentHref, NEW_MOMENT } from '../moments/routes.ts'
 import { refusalOf } from '../settings/settingsBlocks.tsx'
 import { RailToggle } from '../shell/railToggle.tsx'
 import type { DayData, ThreadSummary } from './day.tsx'
@@ -686,9 +687,14 @@ function AttachmentsPad({ ymd, onKept }: { ymd: string; onKept: (kept: Kept[]) =
         title="File Attachments"
         count={count}
         extra={
-          <a className="sky-rail-browse" href={filesHref(ymd)}>
-            Browse
-          </a>
+          <span className="sky-rail-extra-links">
+            <a className="sky-rail-browse" href={momentHref(ymd, NEW_MOMENT)}>
+              Add moment
+            </a>
+            <a className="sky-rail-browse" href={filesHref(ymd)}>
+              Browse
+            </a>
+          </span>
         }
       >
         <div

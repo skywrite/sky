@@ -61,7 +61,7 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
     size: file.size,
     lastModified: file.lastModified,
   }).catch(() => NOT_FOUND)
-  if (locate.already) return listedOnly(file.name)
+  if (locate.already) return listedOnly(locate.alreadyFile ?? file.name)
   const original = locate.match?.path ?? locate.ambiguous[0]?.path ?? null
   if (original) {
     const moved = await post<{

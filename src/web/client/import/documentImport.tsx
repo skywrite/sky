@@ -2,19 +2,27 @@ import '../day/dayChatClose.css'
 import { ActionIcon, Button } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
+import { isMediaMoment } from '../../../service/handler/import/readback.ts'
 import { useItemEditing } from '../day/dayItemEditing.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
+import { momentHrefOf } from '../moments/routes.ts'
 import type { ImportJob } from './import.tsx'
 import { SourceTrashNotice } from './SourceTrashNotice.tsx'
+
+function isBackgroundImport(job: ImportJob): boolean {
+  return isAttachmentNote(job.readback.source, job.fields?.kind) || isMediaMoment(job.readback.source, job.fields?.kind)
+}
 
 /** Notify once when a capture finishes; opening a day never replays old completions. */
 export function useDocumentNotices(imports: ImportJob[]) {
   const states = useRef(new Map<string, ImportJob['state']>())
+  const dismissedIds = useRef(new Set<string>())
   const [notices, setNotices] = useState<ImportJob[]>([])
   const observe = useCallback((job: ImportJob, started = false) => {
-    if (!isAttachmentNote(job.readback.source, job.fields?.kind)) return
+    if (!isBackgroundImport(job)) return
     const previous = states.current.get(job.id)
     states.current.set(job.id, job.state)
+    if (dismissedIds.current.has(job.id)) return
     if ((job.state === 'done' || job.state === 'failed') && (started || (previous && previous !== job.state)))
       setNotices((current) => [...current.filter((item) => item.id !== job.id), job])
     else if (started) setNotices((current) => current.filter((item) => item.id !== job.id))
@@ -22,7 +30,10 @@ export function useDocumentNotices(imports: ImportJob[]) {
   useEffect(() => {
     for (const job of imports) observe(job)
   }, [imports, observe])
-  const dismiss = useCallback((id: string) => setNotices((current) => current.filter((job) => job.id !== id)), [])
+  const dismiss = useCallback((id: string) => {
+    dismissedIds.current.add(id)
+    setNotices((current) => current.filter((job) => job.id !== id))
+  }, [])
   return { notice: notices[0], started: (job: ImportJob) => observe(job, true), dismiss }
 }
 
@@ -116,9 +127,15 @@ export function DocumentImportNotice({
   const dismiss = useRef(onDismiss)
   dismiss.current = onDismiss
   const failed = job.state === 'failed'
-  const images = job.readback.source === 'image'
+  const moment = isMediaMoment(job.readback.source, job.fields?.kind)
+  const images = job.readback.source === 'image' && !moment
   const covered = blocked || Boolean(editing?.feedbackActive)
   const paused = covered || hovered || focused || hidden
+  const resultHref = job.result?.file
+    ? moment
+      ? (momentHrefOf(job.result.file) ?? fileHref(job.result.file))
+      : fileHref(job.result.file)
+    : null
   useEffect(() => {
     const change = () => setHidden(document.hidden)
     document.addEventListener('visibilitychange', change)
@@ -148,23 +165,27 @@ export function DocumentImportNotice({
     >
       <span className="sky-undo-text" role={failed ? 'alert' : 'status'}>
         {failed
-          ? images
-            ? 'Image text needs attention'
-            : 'Summary needs attention'
-          : images
-            ? 'Notes ready'
-            : 'Summary ready'}{' '}
+          ? moment
+            ? 'Moment needs attention'
+            : images
+              ? 'Image text needs attention'
+              : 'Summary needs attention'
+          : moment
+            ? 'Moment ready'
+            : images
+              ? 'Notes ready'
+              : 'Summary ready'}{' '}
         — {job.fields?.summary ?? job.title}
       </span>
-      {!failed && job.result ? (
+      {!failed && resultHref ? (
         <Button
           variant="primary-quiet"
           size="compact-sm"
           component="a"
-          href={fileHref(job.result.file)}
+          href={resultHref}
           onClick={() => onDismiss(job.id)}
         >
-          Open note
+          {moment ? 'Open moment' : 'Open note'}
         </Button>
       ) : (
         <Button

@@ -58,6 +58,7 @@ import {
 import { CATEGORY_CONFIDENCE_THRESHOLD } from '../../../service/handler/import/categoryThreshold.ts'
 import { canTrashSourceFile, copiesToDayAttachments } from '../../../service/handler/import/copiesAttachment.ts'
 import type { CategoryGuess } from '../../../service/handler/import/jobs.ts'
+import { isMediaMoment, PHOTO_MOMENT_LIMIT_BYTES } from '../../../service/handler/import/readback.ts'
 import type { LocatedSourceFile, SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 import { dayFileHref, sizeLabel } from '../attachments/files.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
@@ -71,9 +72,11 @@ import { JournalTypesReview } from '../journal/journalTypes.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { LinksInput } from '../links/links.tsx'
+import { momentHrefOf } from '../moments/routes.ts'
 import { ActionItemEditor } from './ActionItemEditor.tsx'
 import { CategoryCard } from './CategoryCard.tsx'
 import { DocumentSummaryDialog } from './documentImport.tsx'
+import { MomentImportDialog } from './MomentImportDialog.tsx'
 import { SourceTrashNotice } from './SourceTrashNotice.tsx'
 import { SourceTrashOption } from './SourceTrashOption.tsx'
 import { subtitle } from './subtitle.ts'
@@ -94,7 +97,7 @@ import { isWhen, whenText } from './whenText.ts'
 // What the service says
 // -----------------------------------------------------------------------------
 
-export type ImportKind = 'meeting' | 'journal' | 'note' | 'message' | 'event' | 'video'
+export type ImportKind = 'meeting' | 'journal' | 'note' | 'message' | 'event' | 'moment' | 'video'
 export type ImportState = 'new' | 'running' | 'needs-you' | 'done' | 'failed' | 'cancelled'
 
 export interface ImportJob {
@@ -111,7 +114,17 @@ export interface ImportJob {
   files?: ImportJob['file'][]
   readback: {
     /** `selection` is text dragged onto the day */
-    source: 'transcript' | 'srt' | 'text' | 'audio' | 'video' | 'imessage-audio' | 'image' | 'selection' | 'document'
+    source:
+      | 'transcript'
+      | 'srt'
+      | 'text'
+      | 'audio'
+      | 'video'
+      | 'media'
+      | 'imessage-audio'
+      | 'image'
+      | 'selection'
+      | 'document'
     kinds: ImportKind[]
     summary: string
     detail: string | null
@@ -249,6 +262,7 @@ type ImportEvent = { seq: number } & (
   | {
       type: 'state'
       state: ImportState
+      title?: string
       line: string | null
       result: { file: string; files?: string[] } | null
       error: string | null
@@ -267,6 +281,7 @@ export const KIND_LABEL: Record<ImportKind, string> = {
   note: 'Note',
   message: 'Message',
   event: 'Event',
+  moment: 'Moment',
   video: 'Video',
 }
 
@@ -421,6 +436,7 @@ export function useImportFeed(id: string | null): ImportFeed {
             ? {
                 ...prev,
                 state: event.state,
+                ...(event.title ? { title: event.title } : {}),
                 line: event.line,
                 result: event.result,
                 error: event.error,
@@ -518,6 +534,38 @@ export function acceptsImports(): string {
   ].join(',')
 }
 
+function isLikelyCameraPhotoFile(file: File): boolean {
+  const dot = file.name.lastIndexOf('.')
+  const ext = dot > 0 ? file.name.slice(dot).toLowerCase() : ''
+  const image = IMAGE_EXTS.includes(ext) || file.type.startsWith('image/')
+  if (!image) return false
+  if (
+    /(?:^|[^a-z])(?:screen[-_ ]?shot|clean[-_ ]?shot|chat|slack|imessage|signal|whatsapp)(?:$|[^a-z])/i.test(file.name)
+  )
+    return false
+  return (
+    ['.jpg', '.jpeg', '.heic', '.heif', '.tif', '.tiff', '.avif'].includes(ext) ||
+    /^(?:img|dsc|dscf|dscn|pxl|mvimg|photo|dcim)[-_ ]?\d+/i.test(file.name)
+  )
+}
+
+/** True when a dropped batch of files will auto-start straight into Moment processing once uploaded. */
+function isLikelyAutoMomentUpload(files: readonly File[]): boolean {
+  if (files.length === 0) return false
+  const images = files.filter((file) => {
+    const dot = file.name.lastIndexOf('.')
+    const ext = dot > 0 ? file.name.slice(dot).toLowerCase() : ''
+    return IMAGE_EXTS.includes(ext) || file.type.startsWith('image/')
+  })
+  const videos = files.filter((file) => {
+    const dot = file.name.lastIndexOf('.')
+    const ext = dot > 0 ? file.name.slice(dot).toLowerCase() : ''
+    return VIDEO_EXTENSIONS.some((video) => video === ext) || file.type.startsWith('video/')
+  })
+  if (images.length > 0 && videos.length > 0 && images.length + videos.length === files.length) return true
+  return images.length === files.length && images.every(isLikelyCameraPhotoFile)
+}
+
 /** A recording or a screenshot over its cap is refused before its bytes go up, in the read-back's words. */
 async function refusedBeforeUpload(file: File, audioCap: number): Promise<string | null> {
   const dot = file.name.lastIndexOf('.')
@@ -532,8 +580,12 @@ async function refusedBeforeUpload(file: File, audioCap: number): Promise<string
     return `The recording is ${mb} MB, over the ${audioCap / 1024 / 1024} MB limit. Trim it, or record shorter parts.`
   }
   const image = !container && (IMAGE_EXTS.includes(ext) || file.type.startsWith('image/'))
-  if (image && file.size > IMAGE_CAP) {
+  const likelyPhoto = image && isLikelyCameraPhotoFile(file)
+  if (image && !likelyPhoto && file.size > IMAGE_CAP) {
     return `The image is ${mb} MB, over the 7.5 MB limit. Crop it, or save it as a JPEG.`
+  }
+  if (likelyPhoto && file.size > PHOTO_MOMENT_LIMIT_BYTES) {
+    return `The photo is ${mb} MB, over the 100 MB limit.`
   }
   return null
 }
@@ -685,8 +737,8 @@ export function DropOverlay({ what = 'files' }: { what?: Dragged }) {
             'Sky asks what it is — a conversation or a meeting — then files it.'
           ) : (
             <>
-              Capture and summarize a document, or import a video, transcript, voice memo, or conversation. To keep a
-              file with the day as it is, drop it on the File attachments pad.
+              Drop photos into a moment, capture a document, or import a video, transcript, voice memo, or conversation.
+              To keep a file with the day as it is, drop it on the File attachments pad.
             </>
           )}
         </div>
@@ -764,13 +816,27 @@ export function useImportQueue(
       const screenshots = files.filter(
         (file, index) => !containers[index] && IMAGE_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext)),
       )
+      const standaloneVideos = files.filter(
+        (file, index) =>
+          containers[index] !== 'caf' &&
+          !screenshots.includes(file) &&
+          VIDEO_EXTENSIONS.some((ext) => file.name.toLowerCase().endsWith(ext)),
+      )
+      const hasTranscriptSidecar = files.some((file) =>
+        ['.srt', '.vtt', '.txt'].some((ext) => file.name.toLowerCase().endsWith(ext)),
+      )
+      // Mixed photos + video clips (without a transcript sidecar) stay together as one Moment import.
+      const visualBatch =
+        screenshots.length > 0 && standaloneVideos.length > 0 && !hasTranscriptSidecar
+          ? files.filter((file) => screenshots.includes(file) || standaloneVideos.includes(file))
+          : screenshots
       const imports: QueuedImport[] = []
       const videoGroups = groupVideoFiles(
-        files.filter((file) => !screenshots.includes(file) && !audioTurns.includes(file)),
+        files.filter((file) => !visualBatch.includes(file) && !audioTurns.includes(file)),
       )
       for (const file of files) {
-        if (screenshots.includes(file)) {
-          if (file === screenshots[0]) imports.push({ files: screenshots, meeting: null, day: filingDay, existing })
+        if (visualBatch.includes(file)) {
+          if (file === visualBatch[0]) imports.push({ files: visualBatch, meeting: null, day: filingDay, existing })
           continue
         }
         if (audioTurns.includes(file)) {
@@ -870,7 +936,10 @@ export function useImportQueue(
     /** Bring a failed import back to the dialog */
     startAgain: (job: ImportJob) => setAgain(job),
     onStarted: (job: ImportJob) => {
-      if (isAttachmentNote(job.readback.source, job.fields?.kind)) {
+      if (
+        isAttachmentNote(job.readback.source, job.fields?.kind) ||
+        isMediaMoment(job.readback.source, job.fields?.kind)
+      ) {
         if (again) setAgain(job)
         else setPending((current) => (current ? { ...current, job } : current))
       } else close()
@@ -917,6 +986,10 @@ function whenNote(
       return proposed
         ? `from the first audio file's saved time · ${label} · edit if needed`
         : 'yours · used for this conversation'
+    case 'media':
+      return proposed
+        ? `when the first photo or clip was saved · ${label} · edit if needed`
+        : 'yours · used for this moment'
     case 'image':
       return proposed
         ? `when the ${count > 1 ? 'first screenshot' : 'screenshot'} was taken · ${label} · a time ${count > 1 ? 'they show' : 'it shows'} wins`
@@ -1089,10 +1162,12 @@ function AudioSpeaker({
 function ConfirmBody({
   pending,
   job,
+  again,
   options,
   todayYmd,
   onStart,
   onCancel,
+  onOpenMoment,
   phone,
   fileOrder,
   setFileOrder,
@@ -1107,10 +1182,12 @@ function ConfirmBody({
 }: {
   pending: Pending | null
   job: ImportJob | null
+  again: boolean
   options: ImportOptions | null
   todayYmd: string | null
   onStart: (job: ImportJob) => void
   onCancel: () => void
+  onOpenMoment?: (href: string, jobId?: string, sourceTrash?: SourceTrashState) => void
   phone: boolean
   fileOrder: string[] | null
   setFileOrder: (files: string[]) => void
@@ -1158,6 +1235,10 @@ function ConfirmBody({
   })
   const [starting, setStarting] = useState(false)
   const [started, setStarted] = useState(false)
+  const [momentRunning, setMomentRunning] = useState(false)
+  const [manualMomentForm, setManualMomentForm] = useState(false)
+  const autoStartedId = useRef<string | null>(null)
+  const autoNavigatedId = useRef<string | null>(null)
   const [linkBusy, setLinkBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [whenProblem, setWhenProblem] = useState<string | null>(null)
@@ -1166,9 +1247,12 @@ function ConfirmBody({
   // The link picker is a sheet of its own, and taller than what a keyboard leaves.
   useFieldInView(!linking)
   const documentInput = documentSource || isAttachmentNote(live?.readback.source ?? '', fields.kind)
+  const mediaMoment = isMediaMoment(live?.readback.source ?? '', fields.kind)
   const retryDocument = documentInput && Boolean(job?.fields)
   const [tagSearch, setTagSearch] = useState('')
-  const tagOptions = useCompletions(documentInput && !retryDocument ? 'tags' : null, tagSearch, { dir: 'time' })
+  const tagOptions = useCompletions((documentInput || mediaMoment) && !retryDocument ? 'tags' : null, tagSearch, {
+    dir: 'time',
+  })
   const whenStated = documentInput || Boolean(meeting?.when || job?.fields?.whenStated)
   const imageTimes = useRef<Partial<Record<ImportKind, string>>>({})
   const changeKind = (kind: ImportKind) => {
@@ -1184,9 +1268,16 @@ function ConfirmBody({
         ...f,
         kind,
         when,
-        summary: f.summary || documentTitle(live.file.name),
+        category: !categoryStated && kind === 'moment' ? 'Personal' : f.category,
+        summary: kind === 'note' ? f.summary || documentTitle(live.file.name) : f.summary,
       }))
-    } else setFields((f) => ({ ...f, kind }))
+    } else {
+      setFields((f) => ({
+        ...f,
+        kind,
+        category: !categoryStated && kind === 'moment' ? 'Personal' : f.category,
+      }))
+    }
   }
 
   // The read-back lands once the upload finishes; sky's guess a little later. Neither overrides a hand.
@@ -1279,13 +1370,118 @@ function ConfirmBody({
   const suggestion = live?.categorySuggestion
   const category = categoryStated
     ? fields.category
-    : (suggestion?.category ?? live?.listen?.category ?? fields.category)
+    : fields.kind === 'moment'
+      ? 'Personal'
+      : (suggestion?.category ?? live?.listen?.category ?? fields.category)
   const otherCategory = category === 'Professional' ? 'Personal' : 'Professional'
   const hasCategory = Boolean(live) && !refusal && !retryDocument && !adding && fields.kind !== 'journal'
   const unsure = hasCategory && suggestion && suggestion.confidence < CATEGORY_CONFIDENCE_THRESHOLD ? suggestion : null
   const chooseCategory = (next: Fields['category']) => {
     setCategoryStated(true)
     setFields((f) => ({ ...f, category: next }))
+  }
+
+  const autoMomentDrop =
+    !again &&
+    !pending?.meeting &&
+    !refusal &&
+    !manualMomentForm &&
+    (Boolean(uploading && isLikelyAutoMomentUpload(pending?.files ?? [])) ||
+      Boolean(
+        live &&
+        (live.readback.source === 'media' || (live.readback.source === 'image' && live.readback.kinds[0] === 'moment')),
+      ))
+
+  // Dropping camera photos or mixed photos + video clips starts processing into a Moment immediately.
+  useEffect(() => {
+    if (!autoMomentDrop || !live || live.state !== 'new' || live.fields) return
+    if (autoStartedId.current === live.id) return
+    autoStartedId.current = live.id
+    const startWhen = proposedWhen ?? live.suggestedWhen
+    const momentCanTrash =
+      canTrashSourceFile(live.readback.source, 'moment') && locatedFiles.length > 0 && ambiguousFiles.length === 0
+    const autoTrash = momentCanTrash && preference?.enabled !== false
+    setMomentRunning(true)
+    setError(null)
+    void post<{ job: ImportJob }>(`/import/${live.id}/start`, {
+      kind: 'moment',
+      when: startWhen,
+      whenStated: false,
+      dayStated: false,
+      category: 'Personal',
+      categoryStated: false,
+      fresh: false,
+      ...(momentCanTrash ? { trashSource: autoTrash } : {}),
+    })
+      .then(({ job: launched }) => {
+        feed.refresh()
+        onStart(launched)
+      })
+      .catch((err: Error) => {
+        setError(err.message)
+      })
+  }, [
+    autoMomentDrop,
+    live,
+    proposedWhen,
+    locatedFiles.length,
+    ambiguousFiles.length,
+    preference,
+    onStart,
+    feed.refresh,
+  ])
+
+  // Open the created Moment page automatically as soon as processing finishes.
+  useEffect(() => {
+    if (!momentRunning && !autoMomentDrop) return
+    if (!live || live.state !== 'done' || !live.result?.file) return
+    if (autoNavigatedId.current === live.id) return
+    autoNavigatedId.current = live.id
+    const href = momentHrefOf(live.result.file) ?? fileHref(live.result.file)
+    onOpenMoment?.(href, live.id, live.sourceTrash)
+  }, [momentRunning, autoMomentDrop, live, onOpenMoment])
+
+  const cancelRunningMoment = () => {
+    if (live && (live.state === 'running' || live.state === 'needs-you')) {
+      void post(`/import/${live.id}/cancel`, {}).catch(() => {})
+    }
+    onCancel()
+  }
+
+  const switchMomentToManual = () => {
+    setManualMomentForm(true)
+    setMomentRunning(false)
+    setError(null)
+    if (live && (live.state === 'running' || live.state === 'needs-you')) {
+      void post(`/import/${live.id}/cancel`, {})
+        .catch(() => {})
+        .finally(() => feed.refresh())
+    }
+    if (live?.readback.kinds.includes('message')) changeKind('message')
+  }
+
+  const retryMoment = () => {
+    if (!live) return
+    autoStartedId.current = null
+    setError(null)
+    setMomentRunning(true)
+    const startWhen = fields.when.trim() || proposedWhen || live.suggestedWhen
+    void post<{ job: ImportJob }>(`/import/${live.id}/start`, {
+      kind: 'moment',
+      when: startWhen,
+      whenStated: false,
+      dayStated: false,
+      category: 'Personal',
+      categoryStated: false,
+      fresh: false,
+    })
+      .then(({ job: launched }) => {
+        feed.refresh()
+        onStart(launched)
+      })
+      .catch((err: Error) => {
+        setError(err.message)
+      })
   }
 
   const offerTrash = offerTrashSource && !alreadyTrashedSource
@@ -1310,7 +1506,9 @@ function ConfirmBody({
           ? adding
             ? 'Add audio to conversation'
             : 'New iMessage Audio conversation'
-          : `Import ${KIND_LABEL[fields.kind].toLowerCase()}`
+          : mediaMoment
+            ? 'Save moment'
+            : `Import ${KIND_LABEL[fields.kind].toLowerCase()}`
   const action = starting
     ? 'Starting…'
     : uploading
@@ -1321,11 +1519,13 @@ function ConfirmBody({
             ? 'Retry reading'
             : 'Retry summary'
           : 'Add to day'
-        : audioConversation
-          ? adding
-            ? 'Add to conversation'
-            : 'Import conversation'
-          : title
+        : mediaMoment
+          ? 'Add moment'
+          : audioConversation
+            ? adding
+              ? 'Add to conversation'
+              : 'Import conversation'
+            : title
 
   const start = async () => {
     if (!live || starting || linkBusy) return
@@ -1386,7 +1586,7 @@ function ConfirmBody({
               ...(appendTo ? { appendTo } : count === 1 ? { to: to.trim() } : {}),
             }
           : {}),
-        ...(documentInput
+        ...(documentInput || mediaMoment
           ? {
               summary: fields.summary,
               body: fields.body,
@@ -1398,6 +1598,9 @@ function ConfirmBody({
       })
       if (documentInput) {
         setStarted(true)
+        feed.refresh()
+      } else if (mediaMoment) {
+        setMomentRunning(true)
         feed.refresh()
       }
       if (fields.kind === 'journal') expectJournalTabs(started.id)
@@ -1431,6 +1634,35 @@ function ConfirmBody({
         />
       </div>
     )
+
+  if ((autoMomentDrop || momentRunning) && !manualMomentForm && !refusal) {
+    const activeJob = live ?? job
+    const displayFiles = files.map((file) => ({ name: file.name, size: file.size }))
+    return (
+      <MomentImportDialog
+        job={activeJob}
+        files={displayFiles}
+        uploading={Boolean(uploading)}
+        uploadFraction={pending?.fraction ?? 0}
+        phone={phone}
+        error={error}
+        canSwitchToOtherKind={Boolean(
+          activeJob && activeJob.readback.source === 'image' && activeJob.readback.kinds.length > 1,
+        )}
+        onClose={onCancel}
+        onCancelImport={cancelRunningMoment}
+        onRetry={retryMoment}
+        onEditDetails={() => {
+          setManualMomentForm(true)
+          setMomentRunning(false)
+          setError(null)
+        }}
+        onSwitchToOtherKind={switchMomentToManual}
+        onOpenMoment={(href, jobId) => onOpenMoment?.(href, jobId, activeJob?.sourceTrash)}
+        onRefresh={feed.refresh}
+      />
+    )
+  }
 
   return (
     <div className={`sky-confirm${phone ? ' sky-sheet' : ''}`}>
@@ -1695,6 +1927,46 @@ function ConfirmBody({
                   }}
                 />
               )}
+              {mediaMoment && (
+                <div className="sky-document-capture">
+                  <TextInput
+                    label="Title"
+                    description="Optional — leave blank to let Sky name it from the photo or filename."
+                    placeholder="e.g. Kite afternoon at the park"
+                    value={fields.summary}
+                    disabled={starting}
+                    onChange={(event) => {
+                      const summary = event.currentTarget.value
+                      setFields((f) => ({ ...f, summary }))
+                    }}
+                  />
+                  <Textarea
+                    size="sm"
+                    label="Note"
+                    description="Optional"
+                    autosize
+                    minRows={2}
+                    value={fields.body}
+                    disabled={starting}
+                    onChange={(event) => {
+                      const body = event.currentTarget.value
+                      setFields((f) => ({ ...f, body }))
+                    }}
+                  />
+                  <TagsInput
+                    label="Tags"
+                    description="Optional · Choose existing tags or type new ones."
+                    placeholder="Add tags"
+                    value={fields.tags}
+                    searchValue={tagSearch}
+                    onSearchChange={setTagSearch}
+                    data={[...new Set(tagOptions.map((tag) => tag.value))]}
+                    splitChars={[',', ';']}
+                    disabled={starting}
+                    onChange={(tags) => setFields((f) => ({ ...f, tags }))}
+                  />
+                </div>
+              )}
               {documentInput ? (
                 <div className="sky-document-capture">
                   <TextInput
@@ -1906,12 +2178,14 @@ export function ImportDialog({
   todayYmd,
   onStarted,
   onDismiss,
+  onNavigate,
 }: {
   pending: Pending | null
   again: ImportJob | null
   todayYmd: string | null
   onStarted: (job: ImportJob) => void
   onDismiss: () => void
+  onNavigate?: (to: string, jobId?: string, sourceTrash?: SourceTrashState) => void
 }) {
   const phone = useMediaQuery('(max-width: 900px)') ?? false
   const job = again ?? pending?.job ?? null
@@ -1924,7 +2198,18 @@ export function ImportDialog({
   const [linkingKey, setLinkingKey] = useState<string | null>(null)
   const linking = linkingKey === importKey
   const opened = pending !== null || again !== null
-  useDialogTitle(opened ? `sky · Import ${job?.title ?? pending?.files[0]?.name ?? 'file'}` : null)
+  const processingMomentTitle = Boolean(
+    !again &&
+    (Boolean(pending && !pending.job && isLikelyAutoMomentUpload(pending.files)) ||
+      Boolean(job && isMediaMoment(job.readback.source, job.fields?.kind ?? job.readback.kinds[0]))),
+  )
+  useDialogTitle(
+    opened
+      ? processingMomentTitle
+        ? 'sky · Processing moment'
+        : `sky · Import ${job?.title ?? pending?.files[0]?.name ?? 'file'}`
+      : null,
+  )
 
   const cancel = () => {
     // A file that never started, or was refused, leaves with the dialog.
@@ -1937,10 +2222,12 @@ export function ImportDialog({
       <ConfirmBody
         pending={pending}
         job={job}
+        again={Boolean(again)}
         options={pending?.options ?? null}
         todayYmd={todayYmd}
         onStart={onStarted}
         onCancel={cancel}
+        onOpenMoment={onNavigate}
         phone={phone}
         fileOrder={turnOrder?.key === importKey ? turnOrder.files : null}
         setFileOrder={(files) => setTurnOrder({ key: importKey, files })}
@@ -3372,8 +3659,17 @@ export function ImportMain({
             </Button>
           ) : (
             job?.result && (
-              <Button size="sm" variant="primary" component="a" href={fileHref(job.result.file)}>
-                {isAttachmentNote(job.readback.source, job.fields?.kind) ? 'Open note' : 'Open it'}
+              <Button
+                size="sm"
+                variant="primary"
+                component="a"
+                href={momentHrefOf(job.result.file) ?? fileHref(job.result.file)}
+              >
+                {momentHrefOf(job.result.file)
+                  ? 'Open moment'
+                  : isAttachmentNote(job.readback.source, job.fields?.kind)
+                    ? 'Open note'
+                    : 'Open it'}
               </Button>
             )
           )}

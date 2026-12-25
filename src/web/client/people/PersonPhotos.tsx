@@ -10,13 +10,14 @@ import { fileHref } from '../explorer/explorer.tsx'
 import { type Resolved, resolveNames } from '../frontmatter/complete.ts'
 import { updateAttachmentMetadata } from '../frontmatter/model.ts'
 import { saveFrontmatter } from '../frontmatter/save.ts'
+import { momentHrefOf } from '../moments/routes.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { formatPhotoShortDate, groupProfilePhotos } from './photoGroups.ts'
 
 const INITIAL_VISIBLE_COUNT = 9
 
 function photoDocHref(docPath: string): string {
-  return chatHref(docPath) ?? fileHref(docPath)
+  return momentHrefOf(docPath) ?? chatHref(docPath) ?? fileHref(docPath)
 }
 
 /**

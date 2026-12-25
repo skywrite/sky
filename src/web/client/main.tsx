@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import type { NotebookAgent } from '#lib/agents/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { isMediaMoment } from '../../service/handler/import/readback.ts'
 import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
 import { agentRouteOf, legacyAgentPath } from './agents/routes.ts'
@@ -40,6 +41,7 @@ import { FutureMain } from './future/FutureMain.tsx'
 import { futureRouteOf } from './future/routes.ts'
 import { useDocumentNotices } from './import/documentImport.tsx'
 import { ImportDialog, ImportMain, ImportsWaiting, useFileDrop, useImportQueue, useImports } from './import/import.tsx'
+import { SourceTrashToast, type TrashedImportToast } from './import/SourceTrashToast.tsx'
 import { JournalMain } from './journal/journal.tsx'
 import { journalRouteOf } from './journal/journalRoutes.ts'
 import { useFileRemoval } from './lib/useFileRemoval.ts'
@@ -53,6 +55,8 @@ import { useMadeCount } from './made/useMadeCount.ts'
 import { MeetingMain, meetingRouteOf } from './meetings/meetingPage.tsx'
 import { ConversationMain } from './messages/ConversationMain.tsx'
 import { messageRouteOf } from './messages/messageRoute.ts'
+import { MomentMain } from './moments/MomentMain.tsx'
+import { momentRouteOf } from './moments/routes.ts'
 import { NeedsYouMain } from './needsYou/NeedsYouMain.tsx'
 import { needsYouRouteOf } from './needsYou/routes.ts'
 import { SidebarNeedsYou } from './needsYou/SidebarNeedsYou.tsx'
@@ -235,6 +239,8 @@ function Canvas() {
   const chatRoute = chatRouteOf(path)
   // /<ymd>/notes/<name> is a note written on the day, /<ymd>/notes/new a blank one.
   const noteRoute = noteRouteOf(path)
+  // /<ymd>/moments/<name> is a personal moment on the day, /<ymd>/moments/new a blank one.
+  const momentRoute = momentRouteOf(path)
   const isAudition = path === '/voice/audition'
   const settingsSection = settingsSectionOf(path)
   const speechPage = settingsSection === 'speech' ? speechPageOf(path) : undefined
@@ -318,7 +324,7 @@ function Canvas() {
     ...imports
       .map(
         (job) =>
-          `${job.id}:${job.state}:${isAttachmentNote(job.readback.source, job.fields?.kind) ? (job.stage?.id ?? '') : ''}`,
+          `${job.id}:${job.state}:${isAttachmentNote(job.readback.source, job.fields?.kind) || isMediaMoment(job.readback.source, job.fields?.kind) ? (job.stage?.id ?? '') : ''}`,
       )
       .sort(),
   ].join('\u0000')
@@ -415,6 +421,7 @@ function Canvas() {
     messageRoute === null &&
     chatRoute === null &&
     noteRoute === null &&
+    momentRoute === null &&
     journalRoute === null &&
     explorerFile === null
   const destinationTitle = isNewAutomation
@@ -433,6 +440,7 @@ function Canvas() {
       messageRoute ||
       chatRoute ||
       noteRoute ||
+      momentRoute ||
       onDayPage ||
       isWeek ||
       isSchedule ||
@@ -509,6 +517,8 @@ function Canvas() {
     chatRoute?.slug,
     noteRoute?.ymd,
     noteRoute?.slug,
+    momentRoute?.ymd,
+    momentRoute?.slug,
     isWeek,
     settingsSection,
     speechTitle,
@@ -527,12 +537,21 @@ function Canvas() {
     filesRoute !== null ||
     meetingRoute !== null ||
     messageRoute !== null ||
-    noteRoute !== null
+    noteRoute !== null ||
+    momentRoute !== null
   const activeDayYmd =
-    journalRoute?.day ?? filesRoute?.ymd ?? meetingRoute?.ymd ?? messageRoute?.ymd ?? noteRoute?.ymd ?? dayYmd
+    journalRoute?.day ??
+    filesRoute?.ymd ??
+    meetingRoute?.ymd ??
+    messageRoute?.ymd ??
+    noteRoute?.ymd ??
+    momentRoute?.ymd ??
+    dayYmd
   // Another day keeps its own meeting imports too, so each meeting's row can show its import.
   const dayImports = importRows.filter((job) =>
-    isAttachmentNote(job.readback.source, job.fields?.kind) || job.readback.source === 'imessage-audio'
+    isAttachmentNote(job.readback.source, job.fields?.kind) ||
+    isMediaMoment(job.readback.source, job.fields?.kind) ||
+    job.readback.source === 'imessage-audio'
       ? (job.fields?.when ?? job.suggestedWhen).slice(0, 10) === (activeDayYmd ?? day?.today.ymd)
       : isToday || (job.fields?.kind === 'meeting' && job.fields.when.slice(0, 10) === activeDayYmd),
   )
@@ -598,14 +617,18 @@ function Canvas() {
   const openImport = (id: string) => navigate(`/import/${id}`)
   // A file the rail's pad kept with the day: the toast holds Undo for a moment.
   const [kept, setKept] = useState<Kept[]>([])
+  const [trashedImport, setTrashedImport] = useState<TrashedImportToast | null>(null)
+  const trashedImportKey = useRef(0)
   const [importGeneration, setImportGeneration] = useState(0)
   const queue = useImportQueue(
     (job) => {
       importStarted(job)
       documentNotices.started(job)
       setImportGeneration((generation) => generation + 1)
-      if (!isAttachmentNote(job.readback.source, job.fields?.kind)) openImport(job.id)
-      else {
+      const note = isAttachmentNote(job.readback.source, job.fields?.kind)
+      const moment = isMediaMoment(job.readback.source, job.fields?.kind)
+      if (!note && !moment) openImport(job.id)
+      else if (note) {
         const targetDay = job.fields?.when.slice(0, 10)
         if ((onDayPage || filesRoute) && targetDay && targetDay !== (activeDayYmd ?? day?.today.ymd))
           navigate(`/${targetDay}`)
@@ -684,6 +707,7 @@ function Canvas() {
       messageRouteOf(url.pathname) === null &&
       chatRouteOf(url.pathname) === null &&
       noteRouteOf(url.pathname) === null &&
+      momentRouteOf(url.pathname) === null &&
       journalRouteOf(url.pathname) === null
     )
       return
@@ -886,6 +910,8 @@ function Canvas() {
           </Fragment>
         ) : noteRoute ? (
           <NoteMain ymd={noteRoute.ymd} slug={noteRoute.slug} go={navigate} />
+        ) : momentRoute ? (
+          <MomentMain ymd={momentRoute.ymd} slug={momentRoute.slug} go={navigate} removal={removal} />
         ) : meetingRoute ? (
           <MeetingMain ymd={meetingRoute.ymd} slug={meetingRoute.slug} go={navigate} removal={removal} />
         ) : messageRoute ? (
@@ -1090,6 +1116,11 @@ function Canvas() {
             <RemovedToast toast={removal.toast} onUndo={() => void removal.undo()} />
           </Fragment>
         )}
+        {trashedImport && (
+          <Fragment key={trashedImport.key}>
+            <SourceTrashToast toast={trashedImport} onDismiss={() => setTrashedImport(null)} />
+          </Fragment>
+        )}
         <PlayerBar />
       </SearchWorkspace>
       {/* Below 900px the sidebar gives way to these: the bar, More, and the days a day's date opens. */}
@@ -1147,6 +1178,14 @@ function Canvas() {
         todayYmd={day?.today.ymd ?? null}
         onStarted={queue.onStarted}
         onDismiss={queue.onDismiss}
+        onNavigate={(to, jobId, sourceTrash) => {
+          queue.onDismiss()
+          if (jobId) documentNotices.dismiss(jobId)
+          if (jobId && sourceTrash?.trashed.length) {
+            setTrashedImport({ key: ++trashedImportKey.current, jobId, sourceTrash })
+          }
+          navigate(to)
+        }}
       />
     </div>
   )

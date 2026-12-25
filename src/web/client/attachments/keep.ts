@@ -27,6 +27,8 @@ export interface Locate {
   match: Located | null
   ambiguous: Located[]
   already: boolean
+  /** Full attachment reference (including any subfolder prefix like `moments/<slug>/<file>`) when `already` is true */
+  alreadyFile?: string
 }
 
 /** "3.9 MB", "12 KB" */

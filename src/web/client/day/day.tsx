@@ -16,6 +16,7 @@ import type { DayPriorityStatus } from '../../../service/handler/day/record.ts'
 import type { DaySummary } from '../../../service/handler/day/summary.ts'
 import type { ViewVersion } from '../../../service/viewVersion.ts'
 import { type Kept, KeptToast } from '../attachments/files.tsx'
+import { attachmentThumbHref } from '../attachments/mediaTypes.ts'
 import { chatHref } from '../chat/routes.ts'
 import { fileHref, resolvePath } from '../explorer/explorer.tsx'
 import { DocumentImportNotice } from '../import/documentImport.tsx'
@@ -24,6 +25,7 @@ import { journalHref } from '../journal/journalRoutes.ts'
 import { useJournal } from '../journal/useJournal.ts'
 import { meetingHref } from '../meetings/meetingPage.tsx'
 import { messageHref } from '../messages/messageRoute.ts'
+import { momentHref, momentHrefOf, NEW_MOMENT } from '../moments/routes.ts'
 import { FormatIcon } from '../notes/FormatIcon.tsx'
 import { NEW_NOTE, noteHref, noteHrefOf } from '../notes/noteRoute.ts'
 import { canKeepChanges, waiting, type WaitingChange } from '../offline/waiting.ts'
@@ -183,6 +185,7 @@ export interface DayRecord {
   done: DayItem[]
   meetings: Array<DayDocRow & { who: string | null; inline?: boolean; minutes?: number }>
   events: Array<DayDocRow & { who: string | null; where: string | null }>
+  moments?: Array<DayDocRow & { who: string | null; where: string | null; photos: string[]; photoCount: number }>
   videos: Array<DayDocRow & { from: string | null; to: string | null; medium: string | null }>
   messages: {
     involved: Array<DayDocRow & { from: string | null; to: string | null; medium: string | null }>
@@ -1414,6 +1417,30 @@ function RecurringLink({ href, navigate }: { href: string; navigate: (path: stri
   )
 }
 
+/** Format a frontmatter `where:` value cleanly for Day rows (`places/US/CA/San-Francisco` → `San Francisco, CA`). */
+function formatPlaceRef(raw: string): string {
+  return raw
+    .split(/,\s*/)
+    .map((part) => {
+      const trimmed = part.trim()
+      if (!/^places\//i.test(trimmed)) return trimmed
+      const segments = trimmed
+        .slice('places/'.length)
+        .split('/')
+        .filter(Boolean)
+        .map((segment) => segment.replace(/-/g, ' '))
+      if (segments.length === 0) return trimmed
+      const [country, ...rest] = segments
+      if (rest.length === 0) return country!
+      if (rest.length === 1) return `${rest[0]}, ${country}`
+      if (/^[A-Z]{2,3}$/.test(rest[0]!) && (country === 'US' || country === 'CA' || country === 'AU')) {
+        return [...rest.slice(1).reverse(), rest[0]!].join(', ')
+      }
+      return [...rest.reverse(), country!].join(', ')
+    })
+    .join(', ')
+}
+
 /** A filed document with its time in the day's record. */
 function DocLine({ when, tag, children }: { when: string | null; tag?: string | null; children: ReactNode }) {
   return (
@@ -1900,6 +1927,7 @@ export function DayView({
   const record = view?.record ?? null
   const chats = view ? dayChatRows(view.day.ymd, view.chats, threads, view.day.ymd === view.today.ymd) : []
   const events = record?.events ?? []
+  const moments = record?.moments ?? []
   const videos = record?.videos ?? []
   const isToday = view ? view.day.ymd === view.today.ymd : false
   // The day file's directory: the items in it link to files from there.
@@ -2238,12 +2266,65 @@ export function DayView({
                               <a href={fileHref(event.path)}>{event.title}</a>
                               {(event.who || event.where) && (
                                 <span className="sky-rec-sub">
-                                  {[event.who, event.where].filter(Boolean).join(' · ')}
+                                  {[event.who, event.where ? formatPlaceRef(event.where) : null]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 </span>
                               )}
                             </DocLine>
                           </Fragment>
                         ))}
+                      </Block>
+                    )}
+
+                    {moments.length > 0 && (
+                      <Block
+                        head="Moments"
+                        mini={String(moments.length)}
+                        action={
+                          <a className="sky-day-block-action" href={momentHref(view!.day.ymd, NEW_MOMENT)}>
+                            Add moment
+                          </a>
+                        }
+                      >
+                        {moments.map((moment) => {
+                          const href = momentHrefOf(moment.path) ?? fileHref(moment.path)
+                          const extra = moment.photoCount - moment.photos.length
+                          const subtitle = [moment.who, moment.where ? formatPlaceRef(moment.where) : null]
+                            .filter(Boolean)
+                            .join(' · ')
+                          return (
+                            <div key={moment.path} className="sky-rec-line sky-day-moment-row">
+                              <span className="sky-dat">{moment.when ? clock(moment.when) : ''}</span>
+                              <div className="sky-day-moment-main">
+                                <a className="sky-day-moment-title" href={href}>
+                                  {moment.title}
+                                </a>
+                                {subtitle && <div className="sky-day-moment-meta">{subtitle}</div>}
+                              </div>
+                              {moment.photos.length > 0 && (
+                                <a
+                                  className="sky-day-moment-stack"
+                                  data-count={moment.photos.length}
+                                  href={href}
+                                  aria-label={`View ${moment.photoCount} ${moment.photoCount === 1 ? 'photo' : 'photos'} in ${moment.title}`}
+                                >
+                                  {moment.photos.map((photo) => (
+                                    <span key={photo} className="sky-day-moment-card">
+                                      <img
+                                        className="sky-day-moment-thumb"
+                                        src={attachmentThumbHref(moment.path, photo, 180)}
+                                        alt=""
+                                        loading="lazy"
+                                      />
+                                    </span>
+                                  ))}
+                                  {extra > 0 && <span className="sky-day-moment-more">+{extra}</span>}
+                                </a>
+                              )}
+                            </div>
+                          )
+                        })}
                       </Block>
                     )}
 
@@ -2352,6 +2433,14 @@ export function DayView({
                     </Block>
 
                     <FiledCard archive={record.messages.archive} onImport={onImportConversation} />
+
+                    {moments.length === 0 && (
+                      <div className="sky-day-moment-foot">
+                        <a className="sky-day-moment-link" href={momentHref(view!.day.ymd, NEW_MOMENT)}>
+                          + Add moment
+                        </a>
+                      </div>
+                    )}
                   </>
                 )}
               </div>

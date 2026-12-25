@@ -1085,3 +1085,214 @@ a.sky-item-link:focus-visible {
   font-size: 15px;
   line-height: 1.7;
 }
+
+/* Moments on the day: clean two-column text + fanned, tilted photo-print stack. */
+.sky-day-block-action {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+.sky-day-block-action:hover {
+  text-decoration: underline;
+}
+
+.sky-day-moment-row {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+
+.sky-day-moment-row .sky-dat {
+  padding-top: 2px;
+}
+
+.sky-day-moment-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sky-day-moment-title {
+  color: inherit;
+  text-decoration: none;
+  line-height: 1.35;
+}
+
+.sky-day-moment-title:hover {
+  text-decoration: underline;
+}
+
+.sky-day-moment-meta {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--sky-dim);
+}
+
+.sky-day-moment-stack {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  align-self: center;
+  padding: 6px 8px 6px 6px;
+  text-decoration: none;
+}
+
+.sky-day-moment-card {
+  position: relative;
+  width: 52px;
+  height: 44px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 2.5px solid var(--sky-bg);
+  background: var(--sky-s2);
+  box-shadow:
+    0 2px 7px rgba(15, 23, 42, 0.16),
+    0 0 0 1px color-mix(in srgb, var(--sky-text) 10%, transparent);
+  flex: none;
+  transform-origin: center 65%;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease;
+}
+
+.sky-day-moment-card + .sky-day-moment-card {
+  margin-left: -18px;
+}
+
+.sky-day-moment-card:nth-child(1) {
+  z-index: 1;
+  transform: rotate(-7deg) translateY(2px);
+}
+
+.sky-day-moment-card:nth-child(2) {
+  z-index: 2;
+  transform: rotate(3.5deg) translateY(-3px);
+}
+
+.sky-day-moment-card:nth-child(3) {
+  z-index: 3;
+  transform: rotate(-4.5deg) translateY(3px);
+}
+
+.sky-day-moment-card:nth-child(4) {
+  z-index: 4;
+  transform: rotate(6.5deg) translateY(-2px);
+}
+
+.sky-day-moment-stack[data-count='1'] .sky-day-moment-card {
+  transform: rotate(-3deg);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card,
+.sky-day-moment-stack:focus-visible .sky-day-moment-card {
+  box-shadow:
+    0 5px 14px rgba(15, 23, 42, 0.2),
+    0 0 0 1px color-mix(in srgb, var(--sky-text) 12%, transparent);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card + .sky-day-moment-card,
+.sky-day-moment-stack:focus-visible .sky-day-moment-card + .sky-day-moment-card {
+  margin-left: -11px;
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card:nth-child(1),
+.sky-day-moment-stack:focus-visible .sky-day-moment-card:nth-child(1) {
+  transform: rotate(-10deg) translateY(1px);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card:nth-child(2),
+.sky-day-moment-stack:focus-visible .sky-day-moment-card:nth-child(2) {
+  transform: rotate(4.5deg) translateY(-5px);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card:nth-child(3),
+.sky-day-moment-stack:focus-visible .sky-day-moment-card:nth-child(3) {
+  transform: rotate(-6deg) translateY(1px);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-card:nth-child(4),
+.sky-day-moment-stack:focus-visible .sky-day-moment-card:nth-child(4) {
+  transform: rotate(9deg) translateY(-4px);
+}
+
+.sky-day-moment-row:hover .sky-day-moment-stack[data-count='1'] .sky-day-moment-card,
+.sky-day-moment-stack[data-count='1']:focus-visible .sky-day-moment-card {
+  transform: rotate(-1deg) translateY(-2px) scale(1.04);
+}
+
+.sky-day-moment-stack:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+
+.sky-day-moment-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sky-day-moment-more {
+  position: relative;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  min-width: 24px;
+  height: 22px;
+  margin-left: -10px;
+  padding: 0 6px;
+  border: 2px solid var(--sky-bg);
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.14);
+  transform: translateY(3px);
+}
+
+@media (max-width: 720px) {
+  .sky-day-moment-row {
+    flex-wrap: wrap;
+  }
+
+  .sky-day-moment-stack {
+    flex-basis: 100%;
+    padding-left: 2px;
+    margin-top: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-day-moment-card {
+    transition: none;
+  }
+}
+
+.sky-day-moment-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.sky-day-moment-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sky-text-2);
+  text-decoration: none;
+}
+
+.sky-day-moment-link:hover {
+  color: var(--sky-accent);
+}

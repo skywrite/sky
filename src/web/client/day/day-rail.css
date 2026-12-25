@@ -330,6 +330,17 @@ a.sky-dr-filing:hover {
 }
 
 /* Heading actions use the page's type. */
+.sky-rail-sec-h .sky-rail-extra-links {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sky-rail-sec-h .sky-rail-extra-links .sky-rail-browse {
+  margin-left: 0;
+}
+
 .sky-rail-sec-h .sky-rail-browse {
   margin-left: auto;
   font-family: var(--mantine-font-family);

@@ -1,0 +1,322 @@
+/* Gallery-first photo & video showcase on a Moment page. */
+
+.sky-moment-gallery {
+  margin: 18px 0 24px;
+  border-radius: 14px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.sky-moment-gallery[data-over='true'] {
+  background: color-mix(in srgb, var(--sky-accent) 7%, transparent);
+  outline: 2px dashed color-mix(in srgb, var(--sky-accent) 55%, transparent);
+  outline-offset: 6px;
+}
+
+.sky-moment-drop-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 152px;
+  padding: 28px 20px;
+  border: 1.5px dashed var(--sky-border-soft);
+  border-radius: 14px;
+  background: var(--sky-s1);
+  color: var(--sky-text-2);
+  text-align: center;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.sky-moment-gallery[data-over='true'] .sky-moment-drop-empty {
+  border-color: var(--sky-accent);
+  background: color-mix(in srgb, var(--sky-accent) 8%, var(--sky-s1));
+}
+
+.sky-moment-drop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+}
+
+.sky-moment-drop-line {
+  font-size: 15px;
+  color: var(--sky-text);
+}
+
+.sky-moment-drop-hint {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+}
+
+.sky-moment-choose {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sky-accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sky-moment-choose:hover {
+  text-decoration: underline;
+}
+
+.sky-moment-gallery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sky-moment-gallery-count {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--sky-text-2);
+}
+
+.sky-moment-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+
+.sky-moment-grid[data-count='1'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sky-moment-grid[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sky-moment-card {
+  position: relative;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--sky-s1);
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease,
+    border-color 150ms ease;
+}
+
+.sky-moment-card:hover {
+  border-color: color-mix(in srgb, var(--sky-text) 18%, var(--sky-border-soft));
+  box-shadow: 0 6px 20px rgba(20, 26, 34, 0.08);
+}
+
+.sky-moment-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 0;
+  background: var(--sky-s2);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.sky-moment-grid[data-count='1'] .sky-moment-thumb {
+  aspect-ratio: 16 / 10;
+  max-height: 460px;
+}
+
+.sky-moment-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 220ms ease;
+}
+
+.sky-moment-card:hover .sky-moment-thumb img {
+  transform: scale(1.015);
+}
+
+.sky-moment-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  color: var(--sky-text-2);
+  font-size: 13.5px;
+}
+
+.sky-moment-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: rgba(18, 22, 28, 0.68);
+  color: #fff;
+  backdrop-filter: blur(4px);
+}
+
+.sky-moment-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(18, 22, 28, 0.72);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-moment-card-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(18, 22, 28, 0.64);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sky-moment-card:hover .sky-moment-card-remove,
+.sky-moment-card:focus-within .sky-moment-card-remove {
+  opacity: 1;
+}
+
+.sky-moment-card-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px 10px;
+}
+
+.sky-moment-card-caption {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--sky-text);
+}
+
+.sky-moment-card-name {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--sky-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sky-moment-card-name:hover {
+  color: var(--sky-text);
+}
+
+.sky-moment-card-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sky-moment-card-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+a.sky-moment-card-pill:hover {
+  background: var(--sky-hover);
+  color: var(--sky-text);
+}
+
+.sky-moment-busy {
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-moment-attached {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13.5px;
+  color: var(--sky-text-2);
+}
+
+.sky-moment-who-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--sky-s1);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 13px;
+  color: var(--sky-text-2);
+}
+
+.sky-moment-who-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: 999px;
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sky-moment-who-chip:hover {
+  border-color: var(--sky-accent);
+  color: var(--sky-accent);
+}
+
+@media (max-width: 640px) {
+  .sky-moment-grid[data-count='2'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -17,6 +17,7 @@ import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { ExtensionProfileCards } from '../extensions/extensions.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { momentHrefOf } from '../moments/routes.ts'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
 import { CanvasIcon } from './groups/CanvasIcon.tsx'
 import { GroupCanvas } from './groups/GroupCanvas.tsx'
@@ -297,29 +298,36 @@ function ProfilePage({
                 </p>
               )}
               <ul className="sky-people-activity">
-                {profile.activity.map((item) => (
-                  <li key={item.path}>
-                    <AppLink href={chatHref(item.path) ?? fileHref(item.path)} navigate={navigate}>
-                      {item.label}
-                      {item.via === 'attachment' && <span className="sky-people-activity-via">Attachment</span>}
-                    </AppLink>
-                    {item.date && <time dateTime={item.date}>{item.date.slice(0, 10)}</time>}
-                    {item.via === 'rel' && (
-                      <ActionIcon
-                        variant="danger-quiet"
-                        size="sm"
-                        className="sky-people-activity-remove"
-                        aria-label={`Unlink ${item.label} from ${profile.name}`}
-                        title={`Remove ${profile.name} from this file's rel field`}
-                        loading={unlinking === item.path}
-                        disabled={unlinking !== null}
-                        onClick={() => unlinkActivity(item.path)}
-                      >
-                        <span aria-hidden="true">×</span>
-                      </ActionIcon>
-                    )}
-                  </li>
-                ))}
+                {profile.activity.map((item) => {
+                  const momentLink = momentHrefOf(item.path)
+                  return (
+                    <li key={item.path}>
+                      <AppLink href={momentLink ?? chatHref(item.path) ?? fileHref(item.path)} navigate={navigate}>
+                        {item.label}
+                        {item.via === 'attachment' ? (
+                          <span className="sky-people-activity-via">Attachment</span>
+                        ) : momentLink ? (
+                          <span className="sky-people-activity-via">Moment</span>
+                        ) : null}
+                      </AppLink>
+                      {item.date && <time dateTime={item.date}>{item.date.slice(0, 10)}</time>}
+                      {item.via === 'rel' && (
+                        <ActionIcon
+                          variant="danger-quiet"
+                          size="sm"
+                          className="sky-people-activity-remove"
+                          aria-label={`Unlink ${item.label} from ${profile.name}`}
+                          title={`Remove ${profile.name} from this file's rel field`}
+                          loading={unlinking === item.path}
+                          disabled={unlinking !== null}
+                          onClick={() => unlinkActivity(item.path)}
+                        >
+                          <span aria-hidden="true">×</span>
+                        </ActionIcon>
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             </section>
           )}

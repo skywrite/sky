@@ -1,0 +1,38 @@
+/* Compact progress dialog for auto-processing dropped photo/video Moments. */
+
+.sky-moment-import-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--sky-side);
+  border: 1px solid var(--sky-border-soft);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--sky-text);
+  line-height: 1.45;
+}
+
+.sky-moment-import-status[data-state='failed'] {
+  background: color-mix(in srgb, var(--sky-danger) 8%, var(--sky-dialog-bg));
+  border-color: color-mix(in srgb, var(--sky-danger) 28%, var(--sky-border-soft));
+  color: var(--sky-danger);
+}
+
+.sky-moment-import-pulse {
+  flex: none;
+  background: var(--sky-accent);
+}
+
+.sky-moment-import-files {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.sky-moment-import-hint {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+}
