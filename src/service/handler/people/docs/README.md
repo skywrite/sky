@@ -1,6 +1,6 @@
 ---
 created: 2026-09-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # People, Organizations and Groups
@@ -172,6 +172,8 @@ of each file stays as it was.
 
 New files name the profile by its current name: auto-linking writes the first
 name a file lists, and the model's people list shows each person once.
+Person profiles follow the shared [name-order convention](../../../../_shared-ts/models/Person/docs/README.md#name-order)
+(`preferred`, optional `legal`, then other names) across the profile page, editor, and saves.
 
 ## LinkedIn draft lifecycle
 

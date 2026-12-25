@@ -429,6 +429,22 @@ test('applyPersonFacts - preferred name reorders the list per the index-0 conven
     },
     expected: { names: ['Taylor Quinn', 'TQ'], outcome: 'applied' },
   })
+
+  const withLegal = PROFILE.replace('name: Taylor Quinn', 'name:\n  - Matt Bell\n  - Matthew James Bell\n  - MB')
+  const newGoesBy = await applyOps([{ op: 'preferred-name', preferred: 'Matty' }], withLegal)
+  const promotedNick = await applyOps([{ op: 'preferred-name', preferred: 'MB' }], withLegal)
+  assert({
+    given: 'a profile with preferred, legal, and nickname names receiving a goes-by op',
+    should: 'keep the legal name in second place while moving the preferred name to the front',
+    actual: {
+      newGoesBy: PersonDocument.fromMarkdown(newGoesBy.after).names,
+      promotedNick: PersonDocument.fromMarkdown(promotedNick.after).names,
+    },
+    expected: {
+      newGoesBy: ['Matty', 'Matthew James Bell', 'Matt Bell', 'MB'],
+      promotedNick: ['MB', 'Matthew James Bell', 'Matt Bell'],
+    },
+  })
 })
 
 // -----------------------------------------------------------------------------

@@ -40,6 +40,7 @@ import addDatedNote from '#shared/models/Markdown/util/addDatedNote.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import OrganizationDocument from '#shared/models/Organization/mod.ts'
 import PersonDocument from '#shared/models/Person/mod.ts'
+import { isLegalName } from '#shared/models/Person/names.ts'
 import { normalizePlaceRef } from '#shared/models/Place/mod.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
@@ -959,10 +960,19 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
         await plan?.commit?.()
         return detail(input.type, id)
       }
-      const aliases = unique([
-        ...input.aliases,
-        ...(current && previous.name !== input.name ? [previous.name] : []),
-      ]).filter((name) => plain(name) !== plain(input.name))
+      let rawAliases = input.aliases
+      if (current && previous.name && plain(previous.name) !== plain(input.name)) {
+        const hasPrevious = rawAliases.some((name) => plain(name) === plain(previous.name))
+        if (!hasPrevious) {
+          const hasLegalSlot =
+            input.type === 'person' && rawAliases.length > 0 && isLegalName(rawAliases[0]!, input.name)
+          rawAliases =
+            input.type === 'person' && !hasLegalSlot && isLegalName(previous.name, input.name)
+              ? [previous.name, ...rawAliases]
+              : [...rawAliases, previous.name]
+        }
+      }
+      const aliases = unique(rawAliases).filter((name) => plain(name) !== plain(input.name))
 
       if (!current) {
         const id =

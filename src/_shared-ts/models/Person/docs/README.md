@@ -1,6 +1,6 @@
 ---
 created: 2026-08-29
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 # Person profiles — what the AI may write, and how it must read
@@ -14,6 +14,7 @@ to a profile from the AI side.
 Pieces:
 
 - `format.ts` — the format law: the knobs and the line mechanics.
+- `names.ts` — the `name:` list order (preferred, optional legal, others) and legal-name rule.
 - `write.ts` — the ops, the section surgery, the applier, the 👤 outcomes.
 - `subjects.ts` — which profiles ride the prompt (name matching, namesakes).
 - `lib/notebook/enrich/distillPersonFacts.ts` — the schema and the prompt.
@@ -64,7 +65,7 @@ Frontmatter, then `# Name`, then `##` sections.
 | `location`, `title`, `org` | hand + AI | Fill when empty. Never overwrite. A location is written only as a saved place's reference; one that names no saved place is skipped. |
 | `sites:` | hand + AI | Add a URL, deduped. |
 | `email:`, `phone:` | hand | Nothing. A value, a list, or `personal:` and `business:` lines holding either. Captures match a sender's address or number against them, so a message from that number is filed under this record's name on every network (`lib/beeper/senders.ts`). |
-| `name:` list | hand + AI | Move a name to index 0 on explicit "goes by" evidence. Drop nothing. |
+| `name:` list | hand + AI | Ordered `[preferred, legal, ...others]`; see [Name order](#name-order). Move a name to index 0 on explicit "goes by" evidence while keeping the legal name at index 1. Drop nothing. |
 | `updated:` | AI | Stamped with today when any op applies. |
 
 New person files include the priorities heading.
@@ -76,6 +77,26 @@ Both carry a short quotation checked against the user's chat turns or the correc
 Priorities use a separate model call and a separate allowance for edits.
 The ordinary fact extractor receives its usual profile sections with the priorities section omitted.
 It can still record a career change or a standing preference from the same passage and apply it before priorities finish.
+
+## Name order
+
+A profile's `name:` list follows a positional order (`names.ts`):
+
+1. **Preferred name** (index 0): what people call them, written as a full name (for example, `Matt Bell`).
+   Sky uses it as the profile title and writes it into tagged notes.
+2. **Legal name** (index 1, optional): their full legal name when different (for example, `Matthew James Bell`).
+3. **Everything else** (index 2+): nicknames and initials (`MB`), accent or punctuation variants (`Jose Ruiz`), and
+   titled forms (`Dr Ann Bell`).
+
+When a profile holds only one name, it serves as both preferred and legal.
+Because slot 1 is positional and many profiles have no separate legal name, `isLegalName` treats index 1 as a legal
+name only when it has two or more words, is not the preferred name spelled differently (ignoring accents, case, and
+punctuation), is at least as long as the preferred name, has no title (`Dr`, `Mr`, `Mrs`, `Ms`), and does not end in
+a single initial (`Ann B`).
+Entries that fail any check remain in the other names list.
+
+Reordering via the `preferred-name` op or the editor's "Make preferred" action moves the chosen name to index 0 while
+keeping an existing legal name at index 1 (or moving a qualifying outgoing preferred name into index 1).
 
 ## The format law
 

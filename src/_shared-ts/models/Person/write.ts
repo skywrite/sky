@@ -1,6 +1,7 @@
 /**
  * The write half of person profiles: applying save-time distiller ops to
- * people/ files — the notebook's CRM. Design and format law: docs/README.md.
+ * people/ files — the notebook's CRM. Design and format law:
+ * src/_shared-ts/models/Person/docs/README.md.
  *
  * The distiller (lib/notebook/enrich/distillPersonFacts.ts) reads a finished
  * conversation against the profiles of the people it discussed and returns
@@ -43,6 +44,7 @@ import {
   toFactLines,
 } from './format.ts'
 import PersonDocument from './mod.ts'
+import { reorderPreferredName } from './names.ts'
 
 // -----------------------------------------------------------------------------
 // Document transport — how profile bytes are read and written
@@ -637,11 +639,10 @@ function applyOp(
         return skipped(opGist(op), 'already preferred')
       }
       // An existing entry keeps its hand-written casing when it moves to
-      // the front; a new preferred name joins the list, dropping nothing.
-      const match = names.find((n) => normalizeName(n) === normalizeName(preferred))
-      const front = match ?? preferred
-      doc.yaml['name'] = [front, ...names.filter((n) => n !== front)]
-      return applied(`goes by ${front}`)
+      // the front; a legal name in slot 1 stays second, dropping nothing.
+      const reordered = reorderPreferredName(names, preferred)
+      doc.yaml['name'] = reordered
+      return applied(`goes by ${reordered[0]}`)
     }
   }
 }

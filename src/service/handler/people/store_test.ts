@@ -2333,3 +2333,42 @@ test('A strong spoken alias can win over a higher ranked homophone in a househol
     await f.close()
   }
 })
+
+test('Saving person profiles preserves preferred, legal, and other name order', async () => {
+  const f = await fixture()
+  try {
+    const created = await f.profiles.save({
+      ...blankProfile('person'),
+      name: 'Matt Bell',
+      aliases: ['Matthew James Bell', 'MB'],
+    })
+    const renamed = await f.profiles.save({
+      ...created,
+      name: 'Matty Bell',
+      aliases: ['Matthew James Bell', 'MB'],
+    })
+    await f.seed('people/Formal.md', '---\nname:\n  - Elizabeth Clark\n  - EC\n---\n')
+    const formal = await f.profiles.detail('person', 'people/Formal.md')
+    const shortened = await f.profiles.save({
+      ...formal,
+      name: 'Liz Clark',
+      aliases: ['EC'],
+    })
+    assert({
+      given: 'a person saved with [preferred, legal, ...others], then renamed, plus a formal name shortened',
+      should: 'keep the legal name in slot 1 in both cases',
+      actual: {
+        created: [created.name, ...created.aliases],
+        renamed: [renamed.name, ...renamed.aliases],
+        shortened: [shortened.name, ...shortened.aliases],
+      },
+      expected: {
+        created: ['Matt Bell', 'Matthew James Bell', 'MB'],
+        renamed: ['Matty Bell', 'Matthew James Bell', 'MB', 'Matt Bell'],
+        shortened: ['Liz Clark', 'Elizabeth Clark', 'EC'],
+      },
+    })
+  } finally {
+    await f.close()
+  }
+})

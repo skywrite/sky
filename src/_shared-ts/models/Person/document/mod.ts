@@ -3,6 +3,7 @@ import { groupNames } from '#shared/models/Group/names.ts'
 import ImmutableSet from '#shared/models/ImmutableSet/mod.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import { PRIORITIES_SECTION } from '#shared/models/Person/format.ts'
+import { splitPersonNames } from '#shared/models/Person/names.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
 import { stringify } from '#shared/yaml/mod.ts'
 import { REGEX_YM_EXACT, REGEX_YMD_EXACT } from '#universal/dates/mod.ts'
@@ -60,6 +61,14 @@ export default class PersonDocument extends Document {
   get name(): string {
     const names = this.names
     return names.length > 0 ? names[0] : ''
+  }
+
+  get legalName(): string | undefined {
+    return splitPersonNames(this.names).legal
+  }
+
+  get otherNames(): string[] {
+    return splitPersonNames(this.names).others
   }
 
   get slug(): string {

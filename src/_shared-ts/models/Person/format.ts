@@ -1,7 +1,8 @@
 /**
  * The format law for AI-written profile text: the knobs and the mechanics
  * behind "every line reads at a glance". Which ops exist and where lines
- * land is write.ts's business; the reasoning is docs/README.md. Change a
+ * land is write.ts's business; the reasoning is
+ * src/_shared-ts/models/Person/docs/README.md. Change a
  * constant here and the distiller's schema, its prompt, and the applier
  * all follow.
  */
