@@ -51,6 +51,8 @@ import {
 import type { CloudSetupRun } from '#lib/google/mod.ts'
 import { macMessagesStatus, openMacSenderLookup } from '#lib/macMessages/mod.ts'
 import { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
+import { createPrivacyConnectionHost } from '#lib/money/providers.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
 import {
   deleteNotionGrant,
   loadNotionGrant,
@@ -531,8 +533,8 @@ function typesafeConnection(secrets: SecretsProvider): ConnectionsHost['typesafe
   }
 }
 
-/** Connections over the real machine: the keychain, the model providers, agent-slack, Google's, Beeper's, Notion's and TypeSafe's keys. */
-export function createConnectionsHost(): ConnectionsHost {
+/** Connections over the real machine: the keychain, the model providers, agent-slack, Google's, Beeper's, Notion's, TypeSafe's and Privacy's keys. */
+export function createConnectionsHost(money?: MoneyStore): ConnectionsHost {
   const secrets = new KeychainSecretsProvider()
   const env = Object.fromEntries(
     Object.entries(process.env).filter((pair): pair is [string, string] => typeof pair[1] === 'string'),
@@ -568,6 +570,8 @@ export function createConnectionsHost(): ConnectionsHost {
     notion: notionConnection(secrets),
     macMessages: macMessagesConnection(),
     typesafe: typesafeConnection(secrets),
+    privacy: money?.privacy ?? createPrivacyConnectionHost(secrets),
+    money,
     keys: createProviderKeysHost(secrets),
   }
 }

@@ -1,0 +1,43 @@
+import { formatMinor } from '#lib/money/format.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
+import { sentence } from './rows.ts'
+import type { Need } from './types.ts'
+
+/** Decisions in Money that only the owner can settle — opens the exact record and clears once resolved. */
+export async function moneyRows(store: MoneyStore): Promise<Need[]> {
+  const rows: Need[] = []
+  const state = await store.read((s) => s)
+
+  for (const order of state.orders) {
+    const isAgentProposal = order.state === 'proposed' && order.source.kind === 'agent'
+    if (
+      order.state !== 'needs_review' &&
+      order.state !== 'unconfirmed' &&
+      order.state !== 'needs_input' &&
+      !isAgentProposal
+    ) {
+      continue
+    }
+    const total = formatMinor({ currency: order.pricing.currency, minor: order.pricing.totalMinor })
+    const isPriceChange = order.decision.kind === 'price_change'
+    const isUncertain = order.state === 'unconfirmed'
+    const text = isPriceChange
+      ? `Review a price change on {item} (${total} at ${order.item.seller}).`
+      : isUncertain
+        ? `Check whether {item} (${total}) went through at ${order.item.seller}.`
+        : `${order.source.label} wants your approval to buy {item} for ${total} from ${order.item.seller}.`
+    const href = `/money/purchases/${encodeURIComponent(order.id)}`
+    rows.push({
+      id: `money:order:${order.id}`,
+      version: `${order.revision}:${order.state}`,
+      kind: isUncertain ? 'direction' : isPriceChange ? 'decision' : 'review',
+      via: 'Money',
+      urgent: isUncertain || isPriceChange,
+      line: sentence(text, { fill: { item: order.item.product }, linkOf: () => href }),
+      type: 'page',
+      href,
+    })
+  }
+
+  return rows
+}

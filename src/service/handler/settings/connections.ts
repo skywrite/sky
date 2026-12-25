@@ -37,6 +37,8 @@ import {
 import { SCRIPT_READ_SCOPES } from '#lib/google/oauth.ts'
 import type { MacMessagesStatus } from '#lib/macMessages/mod.ts'
 import type { GmailTrashPermissions, SendPermissions } from '#lib/messaging/permissions.ts'
+import { PRIVACY_SECRET, type PrivacyConnectionHost } from '#lib/money/providers.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
 import { NOTION_GRANT_ENTRY, NOTION_SECRETS_CATEGORY } from '#lib/notion/secrets.ts'
 import { KeychainAccessError } from '#lib/secrets/keychainProtocol.ts'
 import { createLogin, createSecret, updateEntry } from '#lib/secrets/marshal.ts'
@@ -299,6 +301,10 @@ export interface ConnectionsHost {
     key: (key: string) => Promise<{ ok: true } | { ok: false; message: string }>
     disconnect: () => Promise<void>
   }
+  /** Privacy.com API key for single-use payment cards (optional). */
+  privacy?: PrivacyConnectionHost
+  /** Optional Money store synced when Privacy connects or disconnects. */
+  money?: MoneyStore
   /** The model providers' keys — Anthropic, OpenAI, Cerebras — under Services; absent in tests that leave them out */
   keys?: ProviderKeysHost
 }
@@ -403,6 +409,7 @@ export async function describeConnections(host: ConnectionsHost, includeSecrets 
     else providerKeys[id] = null
   }
   providerKeys.typesafe = listed(TYPESAFE_SECRET.category, TYPESAFE_SECRET.name) ? 'keychain' : null
+  providerKeys.privacy = listed(PRIVACY_SECRET.category, PRIVACY_SECRET.name) ? 'keychain' : null
 
   return {
     ...(accessError ? { accessError } : {}),
@@ -926,6 +933,40 @@ export function createConnectionsRoutes(host: ConnectionsHost): Hono {
     try {
       await host.typesafe.disconnect()
       return c.json({ ok: true })
+    } catch (err) {
+      return c.json(message(err), 500)
+    }
+  })
+
+  // Privacy.com: validated API key in Keychain for single-use USD cards.
+  app.get('/privacy', async (c) => {
+    if (!host.privacy) return c.json({ connected: false, fundingSources: [] })
+    try {
+      return c.json(await host.privacy.status(), 200, { 'Cache-Control': 'private, no-store' })
+    } catch (err) {
+      return c.json(message(err), 500)
+    }
+  })
+  app.post('/privacy/key', async (c) => {
+    if (!host.privacy) return c.json({ message: 'Privacy setup is unavailable.' }, 503)
+    const body = (await c.req.json().catch(() => null)) as { key?: unknown } | null
+    const key = typeof body?.key === 'string' ? body.key.trim() : ''
+    if (!key) return c.json({ message: 'Paste the API key from app.privacy.com/api.' }, 400)
+    try {
+      const saved = await host.privacy.saveKey(key)
+      if (!saved.ok) return c.json({ message: saved.message }, 400)
+      if (host.money) await host.money.syncPrivacySources(saved.sources)
+      return c.json({ ok: true, fundingSources: saved.sources })
+    } catch (err) {
+      return c.json(message(err), 500)
+    }
+  })
+  app.delete('/privacy', async (c) => {
+    if (!host.privacy) return c.json({ ok: true, affectedProfiles: [], openOrders: 0 })
+    try {
+      await host.privacy.removeKey()
+      const impact = host.money ? await host.money.disconnectPrivacyWallets() : { affectedProfiles: [], openOrders: 0 }
+      return c.json({ ok: true, ...impact })
     } catch (err) {
       return c.json(message(err), 500)
     }

@@ -26,6 +26,8 @@ import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement } from '#lib/involvement/owner.ts'
 import { skyProject } from '#lib/involvement/sky.ts'
 import { createLinkedInHost } from '#lib/linkedin/mod.ts'
+import { createPrivacyConnectionHost } from '#lib/money/providers.ts'
+import { createMoneyStore } from '#lib/money/store.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { createSocialHost } from '#lib/social/mod.ts'
@@ -236,6 +238,10 @@ const made: MadeHost = createMadeHost(config, () => server.markdownStore, {
   keptForReuse: () => referenceFiles.files(),
 })
 const referenceFiles = createReferenceHost(config, { made: (id) => made.thing(id) })
+const money = createMoneyStore({
+  dataDir: path.join(config.DIR_USER_DATA, 'money'),
+  privacy: createPrivacyConnectionHost(new KeychainSecretsProvider()),
+})
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -253,7 +259,7 @@ const server = createServer({
   tailnet: tailnetIdentity(),
   chat: createChatHost(config, env.toObject()),
   voice: createVoiceHost(config, env.toObject(), { needsResponse }),
-  settings: createSettingsHost(),
+  settings: createSettingsHost(money),
   places: {
     placesDir: config.DIR_PLACES,
     stateDir: config.DIR_STATE,
@@ -274,6 +280,7 @@ const server = createServer({
   clock: createClockHost(config, env.toObject()),
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   agents,
+  money,
   automations: createAutomationsHost(config, env.toObject()),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),

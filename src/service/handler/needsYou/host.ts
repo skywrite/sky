@@ -1,5 +1,6 @@
 import * as path from 'node:path'
 import type { AgentsHost } from '#lib/agents/host.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
 import type { NeedsResponseRequests } from '#lib/needsResponse/mod.ts'
 import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -11,6 +12,7 @@ import { type AgentAsk, createAgentWork } from './agents.ts'
 import { createAside } from './aside.ts'
 import { decisionRows } from './decisions.ts'
 import { askedOnce, askOfMessage, messageId, messageRow } from './messages.ts'
+import { moneyRows } from './money.ts'
 import { outboxRows } from './outbox.ts'
 import { promiseRows } from './owed.ts'
 import { holdsOnly, piecesOf } from './pieces.ts'
@@ -37,6 +39,7 @@ export interface NeedsYouOptions {
   /** Shared with Waiting On, so an agent is asked once for both */
   askAgent?: AgentAsk
   outbox?: Pick<OutboxRoutesOptions, 'report'>
+  money?: MoneyStore
   /** Test seams: production asks the model Settings assigns to Needs You */
   read?: ReadAsks
   find?: FindPromises
@@ -115,7 +118,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
     }
     const linkOf = (await options.links?.().catch(() => null)) ?? (() => null)
     const names = { now, linkOf }
-    const [messages, projects, wanted, decisions, agents, drafts, owed] = await Promise.all([
+    const [messages, projects, wanted, decisions, agents, drafts, owed, money] = await Promise.all([
       from(
         'Messages',
         'Sky couldn’t read who is waiting for a reply.',
@@ -141,6 +144,12 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
         promises: [],
         through: null,
       }),
+      from(
+        'Money',
+        'Sky couldn’t read pending Money decisions.',
+        async () => (options.money ? moneyRows(options.money) : []),
+        [],
+      ),
     ])
     const { requests, records, lastScanAt, scanning, errors } = messages ?? NONE
     failed.push(...unreadable(errors))
@@ -173,6 +182,7 @@ export function createNeedsYouHost(options: NeedsYouOptions) {
       ...asked,
       ...(decisions ?? []),
       ...(agents ?? []),
+      ...(money ?? []),
       ...outboxRows(drafts ?? [], targets),
       ...promiseRows(owed.promises, names),
     ]

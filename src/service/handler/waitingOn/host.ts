@@ -1,4 +1,5 @@
 import type { AgentsHost } from '#lib/agents/host.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
 import type { NeedsResponseRequests } from '#lib/needsResponse/mod.ts'
 import type { ReplyCommand, ReplyView } from '#lib/needsResponse/replies.ts'
 import type { WaitingAutomation } from '#lib/waitingOn/automation.ts'
@@ -14,6 +15,7 @@ import { type LinkOf, sentence } from '../needsYou/rows.ts'
 import type { NeedSentence } from '../needsYou/types.ts'
 import { daytime } from '../needsYou/when.ts'
 import { agentWork } from './agents.ts'
+import { moneyWaitingRows } from './money.ts'
 import { askOf, closedRow, isRecent, rowOf } from './rows.ts'
 import type { SettleWay, WaitingReport, WaitingRow } from './types.ts'
 
@@ -37,6 +39,7 @@ export interface WaitingOptions extends WaitingSource {
   requests?: () => Promise<NeedsResponseRequests>
   agents?: AgentsHost
   askAgent?: AgentAsk
+  money?: MoneyStore
 }
 
 export class WaitingError extends Error {
@@ -102,7 +105,7 @@ export function createWaitingHost(options: WaitingOptions) {
     const today = now.plainDateTime.plainDate.ymd
     const linkOf = (await options.links?.().catch(() => null)) ?? (() => null)
     const failed = [...list.failed]
-    const [requests, agents, kept] = await Promise.all([
+    const [requests, agents, kept, moneyRows] = await Promise.all([
       options.requests?.().catch(() => null) ?? null,
       options.agents && ask
         ? agentWork(options.agents, ask, now).catch((): WaitingRow[] => {
@@ -111,6 +114,12 @@ export function createWaitingHost(options: WaitingOptions) {
           })
         : [],
       automation?.read().catch(() => null) ?? null,
+      options.money
+        ? moneyWaitingRows(options.money, today).catch((): WaitingRow[] => {
+            failed.push({ source: 'Money', says: 'Sky couldn’t read expected deliveries or payouts.' })
+            return []
+          })
+        : [],
     ])
     const open = list.items.filter((item) => !isClosed(item))
     // A question of theirs counts once: on Needs You when it is there, and on this page when it isn't.
@@ -126,6 +135,7 @@ export function createWaitingHost(options: WaitingOptions) {
         .sort((a, b) => Number(a.row.nudged ?? false) - Number(b.row.nudged ?? false) || order(a.item, b.item))
         .map(({ row }) => row),
       ...agents.filter((row) => row.group === name),
+      ...moneyRows.filter((row) => row.group === name),
     ]
     const lately = list.items
       .filter((item) => isRecent(item, today, 7))

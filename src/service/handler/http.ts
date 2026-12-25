@@ -12,6 +12,7 @@ import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import { createDictationNames, type DictationNames } from '#lib/dictation/names.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
+import { createMoneyStore, type MoneyStore } from '#lib/money/store.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import { scoredTopicMenu } from '#lib/notebook/enrich/autoTag.ts'
@@ -77,6 +78,7 @@ import {
   isPathWithinRoots,
 } from './markdown-preview/mod.ts'
 import { createMeetingRoutes } from './meetings/mod.ts'
+import { createMoneyRoutes } from './money/mod.ts'
 import { createAgentAsk } from './needsYou/agents.ts'
 import { createNeedsYouHost, type NeedsYouOptions } from './needsYou/host.ts'
 import { createNeedsYouRoutes } from './needsYou/mod.ts'
@@ -157,6 +159,7 @@ export interface HttpHandlerOptions {
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
   agents?: AgentsHost
+  money?: MoneyStore
   collectionsService?: ReturnType<typeof collections>
   outbox?: OutboxRoutesOptions
   /** Installed extensions and their commands, for the extensions' screens; absent, /extensions/_api is not served */
@@ -593,6 +596,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   if (options.made) app.route('/made/_api', createMadeRoutes(options.made))
   if (options.referenceFiles) app.route('/made/reference-files/_api', createReferenceRoutes(options.referenceFiles))
   if (options.future) app.route('/future/_api', createFutureRoutes(options.future))
+  // Money: owner-only private financial workspace under userDataDir/money.
+  const moneyStore = options.money ?? createMoneyStore({ dataDir: path.join(userDataDir, 'money') })
+  app.route('/money/_api', createMoneyRoutes({ store: moneyStore, agents: options.agents }))
   // Needs You and Waiting On list different sides of the same agents' work.
   const askAgent = options.agents && createAgentAsk(options.agents)
   const nameLinks = profiles ? async () => profileLinks(await profiles.index()) : undefined
@@ -613,6 +619,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         agents: options.agents,
         askAgent,
         outbox: options.outbox,
+        money: moneyStore,
         ...options.needsYou,
       }),
       { available: hasOwner },
@@ -629,6 +636,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
           requests: options.needsResponse?.requests,
           agents: options.agents,
           askAgent,
+          money: moneyStore,
         }),
         { available: hasOwner },
       ),
@@ -1084,6 +1092,11 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     if (c.req.path === '/agents/_api' || c.req.path.startsWith('/agents/_api/'))
       return c.json({ message: 'Not found.' }, 404)
     return options.agents?.identity() ? c.redirect('/settings/me', 302) : c.html(renderAppHtml('sky · Agents'))
+  })
+  app.on('GET', ['/money', '/money/*'], (c) => {
+    if (c.req.path === '/money/_api' || c.req.path.startsWith('/money/_api/'))
+      return c.json({ message: 'Not found.' }, 404)
+    return options.agents?.identity() ? c.redirect('/', 302) : c.html(renderAppHtml('sky · Money'))
   })
   app.get('/places', (c) => c.html(renderAppHtml('sky · Places')))
   app.get('/recurring', (c) => c.html(renderAppHtml('sky · Recurring')))

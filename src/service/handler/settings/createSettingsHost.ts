@@ -8,6 +8,7 @@ import { getMacWhisperModels } from '#commands/all/audio/transcript/lib/macwhisp
 import { preferredVoice, VOICE_GROUPS } from '#commands/lib/voice/sessionConfig.ts'
 import { DIR_AI_MEMORY, DIR_CODE } from '#config'
 import * as notebookConfig from '#config'
+import type { MoneyStore } from '#lib/money/store.ts'
 import { ensureReminderExpungeAutomation } from '#lib/nbfs/reminderExpungeSetup.ts'
 import { podcastSampleWav } from '#lib/podcast/sample.ts'
 import { speakSample } from '#lib/podcast/speak.ts'
@@ -46,8 +47,8 @@ const run = promisify(execFile)
 const EDITOR_CANDIDATES = ['code', 'cursor', 'zed', 'subl', 'typora', 'marktext', 'obsidian']
 
 /** The settings page over the real machine: the file, the preferences, the keychain, git, Finder. */
-export function createSettingsHost(): SettingsRoutesOptions {
-  const connections = createConnectionsHost()
+export function createSettingsHost(money?: MoneyStore): SettingsRoutesOptions {
+  const connections = createConnectionsHost(money)
   return {
     macWhisperModels: getMacWhisperModels,
     podcastSample: (request, signal) =>

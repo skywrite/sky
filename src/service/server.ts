@@ -35,6 +35,7 @@ import { DIR_USER_DATA } from '#config'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { CalendarSchedulerHost } from '#lib/calendarScheduler/types.ts'
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
+import type { MoneyStore } from '#lib/money/store.ts'
 import type { Tailnet } from '#lib/tailscale/identity.ts'
 import { beginEvent, logger } from '#shared/log.ts'
 import { executeQuery } from '#shared/models/DomainCollection/query/execute.ts'
@@ -112,6 +113,7 @@ export interface ServerOptions {
   /** The automations page's host; absent, /automations/_api is not served */
   automations?: AutomationsRoutesOptions
   agents?: AgentsHost
+  money?: MoneyStore
   outbox?: OutboxRoutesOptions
   extensions?: ExtensionRoutesOptions
   people?: PeopleOptions
@@ -333,6 +335,7 @@ export function createServer(options: ServerOptions): Server {
       people: options.people,
       places: options.places,
       agents: options.agents,
+      money: options.money,
       workstreams: options.workstreams,
       dayReview: options.dayReview,
       tracking: options.tracking,
