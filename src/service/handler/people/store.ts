@@ -54,6 +54,7 @@ import { resolveGroupNames, type GroupNamesRequest } from './groupNames.ts'
 import { suggestGroupTitle, type GroupTitleRequest } from './groupTitle.ts'
 import { renderProfileNotes } from './notes.ts'
 import { createOrganizationLookups } from './organizationLookups.ts'
+import { linkedPhotosOf } from './photos.ts'
 import { applyRename, plannedFile, previewRename, spellingUses, type RenameProfile } from './references.ts'
 import { moveProfileRoute, profileRoutes } from './routes.ts'
 import type { SaveCanvas } from './schema.ts'
@@ -405,6 +406,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
       html: renderProfileNotes(current.body),
       tags: [...current.doc.tags],
       activity,
+      photos: type === 'person' ? linkedPhotosOf(store, base, id, allowed) : [],
       people: type === 'org' ? all.people.filter((person) => person.current.some((org) => org.id === id)) : [],
       cards: type === 'person' ? cardAttachments(current.doc) : [],
       spellings: spellingUses(store, base, { type, id, name: summary.name, aliases: summary.aliases }),

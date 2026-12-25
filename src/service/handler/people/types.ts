@@ -72,6 +72,28 @@ export interface ProfileCardAttachment {
   url: string
 }
 
+export interface ProfilePhoto {
+  /** Stable unique key across documents (`<docPath>::<file>`). */
+  id: string
+  /** Attachment filename as listed in `attachments[].file`. */
+  file: string
+  /** Notebook-relative path of the owning document. */
+  docPath: string
+  /** Human-readable title of the owning document. */
+  docTitle: string
+  /** Owning document date (`YYYY-MM-DD`), when available. */
+  docDate?: string
+  /** Capture date (`YYYY-MM-DD`) from filename prefix or owning document date. */
+  date?: string
+  kind: 'photo' | 'video'
+  caption: string
+  rel: string[]
+  /** Saved place reference (`places/...`) tagged on the attachment or document, if any. */
+  placeRef?: string
+  /** Human-readable place name (e.g. `Burlington, VT, USA`). */
+  placeLabel?: string
+}
+
 export interface ProfileDetail extends ProfileSummary {
   revision: string
   /** Unlinked affiliations whose organization files are being prepared or need a retry. */
@@ -79,6 +101,7 @@ export interface ProfileDetail extends ProfileSummary {
   html: string
   tags: string[]
   activity: ProfileActivity[]
+  photos: ProfilePhoto[]
   people: ProfileSummary[]
   cards: ProfileCardAttachment[]
   /** Other spellings of the name that other files still use */
