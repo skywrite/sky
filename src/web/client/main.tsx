@@ -879,18 +879,6 @@ function Canvas() {
                   <span>Agents</span>
                 </button>
               )}
-              {!agent && (
-                <button
-                  type="button"
-                  className="sky-thread sky-side-primary"
-                  data-active={isMoney}
-                  aria-current={isMoney ? 'page' : undefined}
-                  onClick={() => navigate('/money')}
-                >
-                  <SidebarIcon name="money" />
-                  <span>Money</span>
-                </button>
-              )}
             </>
           )}
         </div>

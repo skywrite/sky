@@ -294,9 +294,10 @@ test(
       async ({ page, origin, errors }) => {
         page.setDefaultTimeout(10000)
 
-        // 1. Open Money from primary sidebar — starts in clean First Visit empty state.
+        // 1. Open Money from More and check the first visit.
         await page.goto(origin + '/')
-        await page.locator('.sky-side').getByRole('button', { name: 'Money', exact: true }).click()
+        await page.locator('.sky-side').getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Money', exact: true }).click()
         await page.getByRole('heading', { name: 'Money', exact: true }).waitFor()
         await page.getByText('Get Started').waitFor()
         const activityTitle = await page.title()

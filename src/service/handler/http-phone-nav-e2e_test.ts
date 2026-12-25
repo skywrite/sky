@@ -163,11 +163,17 @@ test(
       const desktopRows = await panel.getByRole('link').allTextContents()
       assert({
         given: 'More at the foot of the desktop sidebar',
-        should: 'keep three defaults outside and put named notebook destinations first and Settings last inside',
-        actual: [await pins(), desktopRows.slice(0, 8), desktopRows.at(-1)],
+        should: 'keep Money in More, leave the primary sidebar and shortcuts clear of it and put Settings last',
+        actual: [
+          await side.locator('.sky-side-scroll').getByText('Money', { exact: true }).count(),
+          await pins(),
+          desktopRows.slice(0, 9),
+          desktopRows.at(-1),
+        ],
         expected: [
+          0,
           ['Whiteboard', 'Automations', 'Explorer'],
-          ['Projects', 'Agents', 'Collections', 'People', 'Organizations', 'Groups', 'Places', 'Recurring'],
+          ['Projects', 'Agents', 'Money', 'Collections', 'People', 'Organizations', 'Groups', 'Places', 'Recurring'],
           'Settings',
         ],
       })
@@ -288,12 +294,13 @@ test(
       assert({
         given: 'More tapped',
         should: 'open the panel with the tools and the records the drawer held',
-        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 11), rows.at(-1)],
+        actual: [await more.getAttribute('aria-expanded'), rows.slice(0, 12), rows.at(-1)],
         expected: [
           'true',
           [
             'Projects',
             'Agents',
+            'Money',
             'Collections',
             'People',
             'Organizations',
