@@ -6,6 +6,7 @@ import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import { hold } from '../../activity.ts'
 import { decisionRevision, type FutureStore, YmdSchema } from './store.ts'
 import { type DecisionSuggestion, type DecisionReviewView, FutureError } from './types.ts'
+import type { DecisionWizard } from './wizard.ts'
 
 // A damaged cache must not prevent the person from opening Future or saving a decision by hand.
 const SavedReview = z.object({
@@ -42,6 +43,7 @@ export class DecisionReview {
   constructor(
     private readonly store: FutureStore,
     private readonly assess = reviewCalls,
+    private readonly wizard?: Pick<DecisionWizard, 'trackedChecks' | 'foundEvidence'>,
   ) {
     this.file = path.join(store.dirs.stateDir, 'decision-review.json')
     this.state = readOptional(this.file)
@@ -93,10 +95,12 @@ export class DecisionReview {
     state.error = null
     this.running = (async () => {
       const { root, timeDir } = this.store.dirs
+      const tracked = await this.wizard?.trackedChecks()
+      for (const q of questions) q.checks = tracked?.get(q.name)
       const evidence = await recentEvidence(root, timeDir, today, questions)
-      const { calls } = evidence.length
+      const { calls, findings } = evidence.length
         ? ReviewAnswer.parse(await this.assess(today.ymd, questions, evidence))
-        : { calls: [] }
+        : { calls: [], findings: [] }
       const suggestions: DecisionSuggestion[] = []
       for (const call of calls) {
         const question = questions.find((q) => q.name === call.name)
@@ -119,6 +123,25 @@ export class DecisionReview {
           continue
         const suggestion = { ...call, sources, revision: question.revision }
         suggestions.push({ ...suggestion, id: hash(JSON.stringify(suggestion)) })
+      }
+      for (const { name, at, sources } of findings ?? []) {
+        // A proposal is tied to this exact record. Don't invalidate it with a concurrent research update.
+        if (suggestions.some((s) => s.name === name)) continue
+        const check = questions.find((q) => q.name === name)?.checks?.find((item) => item.at === at)
+        if (!check) continue
+        const verified = sources.flatMap(({ source, quote }) => {
+          const item = evidence[source]
+          if (
+            !item ||
+            item.day < check.since ||
+            item.day > today.ymd ||
+            !normalizeQuote(item.text).includes(normalizeQuote(quote))
+          )
+            return []
+          return [{ file: item.file, kind: item.kind, day: item.day, quote: normalizeQuote(quote) }]
+        })
+        if (verified.length === sources.length)
+          await this.wizard?.foundEvidence(name, at, check.belief, today.ymd, verified)
       }
       Object.assign(state, { suggestions, checked: today.ymd })
       await atomicWrite(this.file, JSON.stringify(state))

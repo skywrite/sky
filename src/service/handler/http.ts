@@ -430,6 +430,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         aboutMePath: chat.aboutMePath,
       }),
       workstreams: options.workstreams?.store,
+      verificationChanged: options.future?.wizard?.verificationChanged.bind(options.future.wizard),
       mostImportant: options.mostImportant,
       dictation,
       needsResponse: options.needsResponse,

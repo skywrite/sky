@@ -1,12 +1,12 @@
 import { Button } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import type { DecidedAnswers, DecidingAnswers, WizardAnswers } from '#lib/decisionWizard/answers.ts'
 import { enterStep, wizardFlow } from '#lib/decisionWizard/flow.ts'
 import { selected, type Inquiry } from '#lib/decisionWizard/guidance.ts'
 import { suggestedAssumptions } from '#lib/decisionWizard/overview.ts'
 import type { DecidingPlan } from '#lib/decisionWizard/plan.ts'
 import { pathOf, STAGES } from '#lib/decisionWizard/screens.ts'
-import type { WizardSaved } from '#lib/decisionWizard/session.ts'
+import type { WizardSaved, WizardSummary } from '#lib/decisionWizard/session.ts'
 import { niceDate } from '../dates.ts'
 import { FutureLink } from '../FutureLink.tsx'
 import { decisionHref, wizardHref } from '../routes.ts'
@@ -104,12 +104,16 @@ function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; 
  */
 export function Wizard({
   id,
+  assumption,
+  latest,
   today,
   navigate,
   onTitle,
   onChanged,
 }: {
   id: string
+  assumption?: number
+  latest?: WizardSummary
   today: string
   navigate: (to: string) => void
   /** The page's tab title follows the run: thinking, then the decision's wording */
@@ -117,19 +121,42 @@ export function Wizard({
   /** The notebook or the list of runs changed: the lists behind this page should be read again */
   onChanged: () => Promise<void>
 }) {
-  const { run, unsaved, error, act, edit, flush, save, discard, problem, setProblem, conflict, refresh } = useRun(id)
+  const {
+    run,
+    unsaved,
+    error,
+    act,
+    edit,
+    flush,
+    save,
+    discard,
+    problem,
+    setProblem,
+    conflict,
+    refresh,
+    refreshIfIdle,
+  } = useRun(id)
   const [saved, setSaved] = useState<WizardSaved | null>(null)
   const [busy, setBusy] = useState(false)
-  const [inspect, setInspect] = useState<number>()
+  const [inspect, setInspect] = useState<number | undefined>(assumption)
   const [reload, setReload] = useState(0)
   const plan = run?.status === 'ready' ? run.plan : null
   const adding = Boolean(run?.adding && !run.adding.error)
   const working = !!run?.work
   const guide = plan?.kind === 'deciding' ? plan.guide : undefined
   const answers = run?.answers ?? {}
-  const flow = plan && wizardFlow(plan, answers, run?.step ?? null)
+  const flow =
+    plan &&
+    wizardFlow(plan, answers, inspect !== undefined && inspect === assumption ? 'overview' : (run?.step ?? null))
   const screen = flow?.screen
   const overview = screen?.id === 'overview' && !working
+  const refreshEvidence = useEffectEvent(() => {
+    if (!busy && !working && !saved && run && latest?.reviewAt !== undefined && latest.revision > run.revision)
+      refreshIfIdle()
+  })
+  useEffect(() => {
+    refreshEvidence()
+  }, [latest?.reviewAt, latest?.revision])
   useEffect(() => {
     if (conflict || problem) scrollToQuestion()
   }, [conflict, problem])
@@ -190,11 +217,18 @@ export function Wizard({
       scrollToQuestion()
     })
   }
-  const work = (job: { kind: 'investigate' | 'frontier' | 'manual'; inquiry?: Inquiry }) =>
+  const followUp = (kind: 'todo' | 'reviewed', at: number) =>
+    void guarded(async () => {
+      if (!screen || adding || working) return
+      await flush(screen.id)
+      await act('follow-up', { kind, at })
+      await onChanged()
+    })
+  const work = (job: { kind: 'investigate' | 'frontier' | 'manual' | 'recheck'; inquiry?: Inquiry; at?: number }) =>
     void guarded(async () => {
       if (adding) return
       if (!working && screen) await flush(screen.id)
-      setInspect(job.kind === 'frontier' ? undefined : guide?.questions.length)
+      setInspect(job.kind === 'recheck' ? job.at : job.kind === 'frontier' ? undefined : guide?.questions.length)
       await act('work', job)
       scrollToQuestion()
     })
@@ -465,7 +499,7 @@ export function Wizard({
                     <Button
                       variant="primary"
                       disabled={busy}
-                      onClick={() => work({ kind: run.work!.kind, inquiry: run.work!.inquiry })}
+                      onClick={() => work({ kind: run.work!.kind, inquiry: run.work!.inquiry, at: run.work!.at })}
                     >
                       Try again
                     </Button>
@@ -487,7 +521,9 @@ export function Wizard({
                   <p className="sky-wizard-lede">
                     {run.work.kind === 'frontier'
                       ? 'Frontier has your goals, tradeoffs and evidence. Your first instinct and provisional pick stay private.'
-                      : 'Sky is checking project documents and recent activity for a question that could change your decision.'}
+                      : run.work.kind === 'recheck'
+                        ? 'Sky is looking for new evidence about this assumption in project documents and recent activity.'
+                        : 'Sky is checking project documents and recent activity for a question that could change your decision.'}
                   </p>
                   <Elapsed compact key={run.work.since} elapsedMs={run.elapsedMs} />
                   <p className="sky-wizard-note">You can leave this page. Pick up here later from Decisions.</p>
@@ -503,6 +539,8 @@ export function Wizard({
                     {...deciding}
                     plan={plan}
                     inspect={inspect}
+                    followUp={followUp}
+                    recheck={(at) => work({ kind: 'recheck', at })}
                     go={go}
                     ask={(inquiry, manual) => work({ kind: manual ? 'manual' : 'investigate', inquiry })}
                   />

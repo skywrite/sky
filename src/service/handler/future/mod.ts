@@ -122,6 +122,9 @@ export function createFutureRoutes({ store, wizard, review }: FutureRoutesOption
   app.post('/decisions/wizard/:id/progress', async (c) =>
     c.json(visibleRun(await runs().progress(c.req.param('id'), await c.req.json()))),
   )
+  app.post('/decisions/wizard/:id/follow-up', async (c) =>
+    c.json(visibleRun(await runs().followUp(c.req.param('id'), await c.req.json()))),
+  )
   app.post('/decisions/wizard/:id/work', async (c) =>
     c.json(visibleRun(await runs().work(c.req.param('id'), await c.req.json()))),
   )

@@ -109,7 +109,10 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
   // The tab names the goal that is open; while it loads, or when it is gone, it still says which area this is.
   // A wizard run and a decision's page name the tab themselves: the run while it thinks and then by the
   // decision's wording, the page by the decision's title.
-  const opened = route.run ?? route.decision
+  // A to-do opens the exact question while deciding and the permanent decision afterwards.
+  const linked = route.assumption === undefined ? undefined : report?.wizards.find((w) => w.open === route.decision)
+  const runId = route.run ?? linked?.id
+  const opened = runId ?? route.decision
   const [ownTitle, setOwnTitle] = useState<{ of: string; title: string } | null>(null)
   const named = useCallback((text: string) => setOwnTitle(opened ? { of: opened, title: text } : null), [opened])
   const title =
@@ -173,6 +176,17 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
                 </Button>
               </div>
             )
+          ) : runId ? (
+            <Wizard
+              key={runId + '/' + route.assumption}
+              id={runId}
+              assumption={route.assumption}
+              latest={report.wizards.find((w) => w.id === runId)}
+              today={report.today}
+              navigate={navigate}
+              onTitle={named}
+              onChanged={refresh}
+            />
           ) : route.decision !== null ? (
             <DecisionPage
               key={route.decision}
@@ -183,18 +197,7 @@ export function FutureMain({ route, navigate }: { route: FutureRoute; navigate: 
               latest={report.decisions.find((item) => item.name.toLowerCase() === route.decision?.toLowerCase())}
             />
           ) : route.adding ? (
-            route.run ? (
-              <Wizard
-                key={route.run}
-                id={route.run}
-                today={report.today}
-                navigate={navigate}
-                onTitle={named}
-                onChanged={refresh}
-              />
-            ) : (
-              <WizardStart navigate={navigate} onChanged={refresh} />
-            )
+            <WizardStart navigate={navigate} onChanged={refresh} />
           ) : (
             <>
               <header className="sky-future-head">

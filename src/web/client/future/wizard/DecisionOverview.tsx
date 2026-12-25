@@ -1,5 +1,6 @@
 import { Button } from '@mantine/core'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { verification } from '#lib/decisionWizard/followUp.ts'
 import {
   CHECK_KINDS,
   CHECK_LABEL,
@@ -33,6 +34,8 @@ type Props = DecidingStepProps & {
   ask: (inquiry?: Inquiry, manual?: boolean) => void
   go: (id: string) => void
   inspect?: number
+  followUp: (kind: 'todo' | 'reviewed', at: number) => void
+  recheck: (at: number) => void
 }
 
 function AddAssumption({ plan, answers, ask }: Pick<Props, 'plan' | 'answers' | 'ask'>) {
@@ -304,7 +307,17 @@ function Assumptions(props: Props & { done: () => void }) {
         const prediction = checkKind(q, check) === 'prediction'
         const next = !pending && followUp(q, check)
         const sources = q.sources.length
-        const status = ready ? checkStatus(check) : needsEstimate(q, check) ? 'Estimate odds' : 'Review'
+        const trackable = !!verification(plan, a, at)
+        const status =
+          trackable && q.research?.unread
+            ? 'New evidence'
+            : trackable && q.todo?.review
+              ? 'To-do completed'
+              : ready
+                ? checkStatus(check)
+                : needsEstimate(q, check)
+                  ? 'Estimate odds'
+                  : 'Review'
         return (
           <details className="sky-overview-item" data-check={at} key={at} name="assumption">
             <summary>
@@ -315,7 +328,13 @@ function Assumptions(props: Props & { done: () => void }) {
                   {q.option === null ? 'Whole decision' : plan.options[q.option]?.short}
                   {!pending && sources > 0 && ` · ${sources} ${sources === 1 ? 'source' : 'sources'}`}
                 </span>
-                {next && <span>To check · {next}</span>}
+                {q.todo && trackable ? (
+                  <span>
+                    {q.todo.completed ? 'Completed' : 'To-do'} · {q.todo.task}
+                  </span>
+                ) : (
+                  next && <span>To check · {next}</span>
+                )}
                 {!pending && !deferred(check) && check?.evidence && (
                   <span className="sky-overview-evidence">{check.evidence}</span>
                 )}
@@ -333,6 +352,9 @@ function Assumptions(props: Props & { done: () => void }) {
             <div className="sky-overview-body">
               <AssumptionStep
                 question={q}
+                trackable={trackable}
+                followUp={(kind) => props.followUp(kind, at)}
+                recheck={() => props.recheck(at)}
                 today={today}
                 optionTitle={title}
                 check={check ?? { estimates: [] }}

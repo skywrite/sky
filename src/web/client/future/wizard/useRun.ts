@@ -5,7 +5,7 @@ import { FutureRequestError, futureRequest } from '../request.ts'
 import { type Draft, remember, resumeRun, trackWrite } from './draft.ts'
 
 type Conflict = 'changed' | 'gone'
-type Action = 'progress' | 'work' | 'dismiss' | 'retry' | 'add' | 'drop' | 'reword'
+type Action = 'follow-up' | 'progress' | 'work' | 'dismiss' | 'retry' | 'add' | 'drop' | 'reword'
 
 /** Keep the current draft on screen until the service acknowledges a transition. */
 export function useRun(id: string) {
@@ -173,6 +173,10 @@ export function useRun(id: string) {
     setProblem,
     conflict,
     refresh: () => refresh(true),
+    // A background investigation can finish while this page is still open.
+    refreshIfIdle: () => {
+      if (!dirty.current && !waiting && !conflict) void refresh()
+    },
     edit,
     act,
     flush: async (step: string) => {

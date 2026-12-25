@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { DecidedAnswers, DecidingAnswers } from '#lib/decisionWizard/answers.ts'
 import { actionBlocker, nextQuestion, stepAfterWork, stepFor } from '#lib/decisionWizard/flow.ts'
-import { decisionFacts, eligible } from '#lib/decisionWizard/guidance.ts'
+import { addSources, markReviewed, verification, verificationTodo } from '#lib/decisionWizard/followUp.ts'
+import { decisionFacts, eligible, followUp, type ResearchSource } from '#lib/decisionWizard/guidance.ts'
 import { suggestedAssumptions } from '#lib/decisionWizard/overview.ts'
 import type { DecidedPlan, DecidingPlan, Find } from '#lib/decisionWizard/plan.ts'
 import { decidedRecord, decidingRecord, type DecisionRecord, recordMarkdown } from '#lib/decisionWizard/record.ts'
@@ -52,6 +53,7 @@ const ProgressInput = z.object({
   /** The person is leaving the step or the page: the notebook's copy is brought up to date now */
   now: z.boolean().optional(),
 })
+const FollowUpInput = z.object({ kind: z.enum(['todo', 'reviewed']), at: z.number().int().nonnegative() })
 const AddInput = z.object({
   kind: z.enum(['option', 'want']),
   text: z.string().trim().min(1, 'Say what to add.').max(600),
@@ -146,8 +148,12 @@ export class DecisionWizard {
   }
 
   /** Model calls run outside the lock. Publishing a result cannot race a tab's revision check and write. */
-  private publish(id: string, edit: (session: WizardSession) => void) {
-    return this.withRun(id, () => this.change(id, edit))
+  private publish(id: string, edit: (session: WizardSession) => void, syncOpen = false) {
+    return this.withRun(id, async () => {
+      const updated = await this.change(id, edit)
+      if (syncOpen) await this.keepFiled(id, true).catch(() => {})
+      return updated
+    })
   }
 
   private titleOf(session: WizardSession): string {
@@ -362,6 +368,12 @@ export class DecisionWizard {
             ? guideProgress(session.plan, session.answers as DecidingAnswers, answers, step)
             : answers
         session.answers = mine
+        if (session.plan?.kind === 'deciding') {
+          for (const [at, q] of (session.plan.guide?.questions ?? []).entries()) {
+            const result = (mine as DecidingAnswers).checks?.[at]?.result
+            if (result && result !== 'open') markReviewed(q)
+          }
+        }
         session.step = step && session.plan ? stepFor(session.plan, mine, step) : step
       },
       editId,
@@ -438,6 +450,96 @@ export class DecisionWizard {
     return next
   }
 
+  /** Like other wizard actions, the route holds the run lock across the revision check and the day write. */
+  async followUp(id: string, input: unknown) {
+    const { kind, at } = FollowUpInput.parse(input)
+    const session = await this.ready(id)
+    const { plan } = session
+    const answers = session.answers as DecidingAnswers
+    const q = plan.kind === 'deciding' && verification(plan, answers, at)
+    if (!q || plan.kind !== 'deciding' || session.work || actionBlocker(plan, answers, 'investigate'))
+      throw new FutureError('Select an open fact in Assumptions and Evidence to follow up.', 409)
+    if (kind === 'reviewed') {
+      markReviewed(q)
+    } else {
+      if (q.todo) return session
+      const task = followUp(q, answers.checks?.[at])
+      if (!task) throw new FutureError('Write what would settle this assumption before adding a to-do.')
+      if (!session.open) throw new FutureError('Sky could not file this decision. Save it before linking a to-do.', 409)
+      const day = (await this.options.today()).ymd
+      try {
+        await this.options.commands.addItem({
+          task: verificationTodo(session.open, at, task),
+          category: plan.category,
+          when: day,
+        })
+      } catch (error) {
+        throw new FutureError(`Could not add “${task}” to Today. Your answers are saved. ${said(error)}`, 503)
+      }
+      q.todo = { task, day }
+    }
+    return this.change(id, (current) => {
+      if (current.plan?.kind === 'deciding' && current.plan.guide) current.plan.guide.questions[at] = q
+    })
+  }
+
+  /** A completed verification is a reason to check the notebook, never a finding or a first step. */
+  async verificationChanged(name: string, at: number, day: string, done: boolean) {
+    const run = (await this.sessions()).find((s) => s.open === name)
+    if (!run) return
+    await this.withRun(run.id, async () => {
+      const session = await this.get(run.id)
+      const { plan } = session
+      if (session.open !== name || plan?.kind !== 'deciding') return
+      const q = plan.guide?.questions[at]
+      if (!q?.todo || !!q.todo.completed === done) return
+      const answers = session.answers as DecidingAnswers
+      const check = done && !!verification(plan, answers, at)
+      await this.change(run.id, (current) => {
+        const todo = current.plan?.kind === 'deciding' && current.plan.guide?.questions[at]?.todo
+        if (todo) {
+          todo.completed = done ? day : undefined
+          todo.review = check
+        }
+      })
+      if (check && !session.work && !session.adding && !actionBlocker(plan, answers, 'investigate'))
+        await this.work(run.id, { kind: 'recheck', at })
+    })
+  }
+
+  /** Day Review sees only the outstanding tasks, never the person's private answers or the plan. */
+  async trackedChecks() {
+    const tracked = new Map<string, { at: number; belief: string; task: string; since: string }[]>()
+    for (const { plan, answers, open } of await this.sessions()) {
+      if (!open || plan?.kind !== 'deciding' || !plan.guide) continue
+      const checks = plan.guide.questions.flatMap((q, at) =>
+        q.todo && verification(plan, answers as DecidingAnswers, at)
+          ? [{ at, belief: q.belief, task: q.todo.task, since: q.todo.day }]
+          : [],
+      )
+      if (checks.length) tracked.set(open, checks)
+    }
+    return tracked
+  }
+
+  async foundEvidence(name: string, at: number, belief: string, day: string, sources: ResearchSource[]) {
+    const run = (await this.sessions()).find((s) => s.open === name)
+    if (!run) return
+    await this.withRun(run.id, async () => {
+      const session = await this.get(run.id)
+      if (session.open !== name || session.work || session.adding || session.plan?.kind !== 'deciding') return
+      const q = verification(session.plan, session.answers as DecidingAnswers, at)
+      if (!q?.todo || q.belief !== belief || !addSources(q, sources, day)) return
+      await this.change(run.id, (current) => {
+        if (current.plan?.kind !== 'deciding' || !current.plan.guide) return
+        current.plan.guide.questions[at] = q
+        clearAssessment(current.plan, current.answers as DecidingAnswers)
+        current.step = 'overview'
+      })
+      await this.keepFiled(run.id, true).catch(() => {})
+    })
+  }
+
   /** A follow-up is one background job against a stable set of answers. Other tabs cannot change it in flight. */
   async work(id: string, input: unknown): Promise<WizardSession> {
     const job = WorkInput.parse(input)
@@ -454,13 +556,9 @@ export class DecisionWizard {
       const answers = current.answers as DecidingAnswers
       const blocked = actionBlocker(plan, answers, job.kind === 'frontier' ? 'frontier' : 'investigate')
       if (blocked) throw new FutureError(blocked, 409)
-      if (
-        job.kind !== 'frontier' &&
-        job.inquiry?.option != null &&
-        !eligible(plan, answers).includes(job.inquiry.option)
-      )
+      if ('inquiry' in job && job.inquiry?.option != null && !eligible(plan, answers).includes(job.inquiry.option))
         throw new FutureError('That option is no longer available. Choose another option.', 409)
-      if (job.kind !== 'frontier' && job.inquiry?.fromPlan) {
+      if ('inquiry' in job && job.inquiry?.fromPlan) {
         const inquiry = job.inquiry
         const suggested = suggestedAssumptions(plan, answers).some(
           (item) => item.hinge.belief.trim() === inquiry.belief && item.inquiry.option === inquiry.option,
@@ -472,7 +570,9 @@ export class DecisionWizard {
         current.step = stepAfterWork(plan, answers)
         return
       }
-      clearAssessment(plan, answers)
+      if (job.kind === 'recheck') {
+        if (!verification(plan, answers, job.at)) throw new FutureError('Select an open fact to check again.', 409)
+      } else clearAssessment(plan, answers)
       if (job.kind === 'manual') {
         plan.guide.questions.push(ownQuestion(job.inquiry))
         current.step = stepAfterWork(plan, answers)
@@ -486,25 +586,49 @@ export class DecisionWizard {
     void (async () => {
       try {
         const facts = decisionFacts(session.plan as DecidingPlan, session.answers as DecidingAnswers)
+        const target = job.kind === 'recheck' ? facts.assumptions[job.at] : undefined
+        const inquiry = target
+          ? {
+              recheck: true,
+              belief: target.belief,
+              kind: target.kind,
+              impact: target.impact ?? '',
+              option: target.option,
+            }
+          : job.kind === 'investigate'
+            ? job.inquiry
+            : undefined
         const result =
           job.kind === 'frontier'
             ? { assessment: await this.options.thinking.assess(facts) }
-            : { question: await this.options.thinking.investigate(facts, job.inquiry) }
-        await this.publish(id, (current) => {
-          const { plan } = current
-          if (plan?.kind !== 'deciding' || !plan.guide)
-            throw new Error('The decision has changed. Reload it and try again.')
-          const answers = current.answers as DecidingAnswers
-          if (result.assessment) {
-            if (!facts.options.some((o) => o.eligible && o.id === result.assessment.pick))
-              throw new Error('Frontier returned an option outside your shortlist. Try the assessment again.')
-            // Store the answer that preceded the first valid recommendation, even if a later assessment differs.
-            if (answers.beforeAssessment === undefined) answers.beforeAssessment = answers.call
-            plan.guide.assessment = result.assessment
-          } else plan.guide.questions.push(result.question)
-          current.step = stepAfterWork(plan, answers)
-          delete current.work
-        })
+            : { question: await this.options.thinking.investigate(facts, inquiry) }
+        const day = job.kind === 'recheck' ? (await this.options.today()).ymd : ''
+        await this.publish(
+          id,
+          (current) => {
+            const { plan } = current
+            if (plan?.kind !== 'deciding' || !plan.guide)
+              throw new Error('The decision has changed. Reload it and try again.')
+            const answers = current.answers as DecidingAnswers
+            if (result.assessment) {
+              if (!facts.options.some((o) => o.eligible && o.id === result.assessment.pick))
+                throw new Error('Frontier returned an option outside your shortlist. Try the assessment again.')
+              // Store the answer that preceded the first valid recommendation, even if a later assessment differs.
+              if (answers.beforeAssessment === undefined) answers.beforeAssessment = answers.call
+              plan.guide.assessment = result.assessment
+            } else if (job.kind === 'recheck') {
+              const q = plan.guide.questions[job.at]!
+              if (addSources(q, result.question.sources, day)) clearAssessment(plan, answers)
+              else q.research = { day, added: 0, unread: q.research?.unread ?? 0 }
+              current.step = 'overview'
+              delete current.work
+              return
+            } else plan.guide.questions.push(result.question)
+            current.step = stepAfterWork(plan, answers)
+            delete current.work
+          },
+          job.kind === 'recheck',
+        )
       } catch (error) {
         await this.publish(id, (current) => {
           if (current.work)

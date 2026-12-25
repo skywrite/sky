@@ -1,4 +1,5 @@
 import type { DecidingAnswers } from './answers.ts'
+import { reviewAt } from './followUp.ts'
 import {
   checkReady,
   deferred,
@@ -87,6 +88,22 @@ export function overviewBlocker(
 export function overviewFocus(plan: DecidingPlan, answers: DecidingAnswers): Focus {
   const status = decisionReadiness(plan, answers)
   const blocker = overviewBlocker(plan, answers, status)
+  const atReview = reviewAt(plan, answers)
+  const revisit = plan.guide?.questions[atReview]
+  if (revisit) {
+    const label = revisit.research?.unread ? 'New evidence' : 'To-do completed'
+    return {
+      target: 'assumption',
+      at: atReview,
+      label,
+      title: revisit.belief,
+      reason: revisit.research?.unread
+        ? 'Review the new sources and decide whether they change your assessment.'
+        : 'Record what you learned. The assumption stays open until you verify it.',
+      next: `${label} · ${revisit.belief}`,
+      canDecide: blocker === undefined,
+    }
+  }
   if (blocker === 'options')
     return {
       target: 'options',

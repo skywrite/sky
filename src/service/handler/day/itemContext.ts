@@ -22,6 +22,7 @@ export interface ItemRoutesOptions {
   /** The view to answer with once the file is written */
   view: (ymd: string) => Promise<DayView>
   workstreams?: WorkstreamStore
+  verificationChanged?: (name: string, at: number, day: string, done: boolean) => Promise<void>
   /** What the notebook knows about its own names, for live dictation; without it names go unchecked */
   dictation?: DictationNames
   markdownBaseDir: string

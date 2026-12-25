@@ -75,17 +75,20 @@ export interface DecisionThinking {
   addWant(input: { plan: DecidingPlan; title: string; text: string }): Promise<DecidingPlan>
 }
 
+const citations = z
+  .array(z.object({ source: z.number().int().nonnegative(), quote: z.string().trim().min(8).max(500) }))
+  .min(1)
+  .max(3)
+
 export const ReviewAnswer = z.object({
+  findings: z.array(z.object({ name: z.string(), at: z.number().int().nonnegative(), sources: citations })).optional(),
   calls: z.array(
     z.object({
       name: z.string(),
       decision: z.string().trim().min(1).max(1000),
       when: z.string(),
       why: z.string().trim().max(1000),
-      sources: z
-        .array(z.object({ source: z.number().int().nonnegative(), quote: z.string().trim().min(8).max(500) }))
-        .min(1)
-        .max(3),
+      sources: citations,
     }),
   ),
 })
@@ -94,7 +97,9 @@ export function reviewPrompt(today: string, questions: OpenQuestion[], evidence:
   return render('decisions-review', {
     context: { notebookDate: today },
     notebook: {
-      known: JSON.stringify(questions.map(({ name, title, context, since }) => ({ name, title, context, since }))),
+      known: JSON.stringify(
+        questions.map(({ name, title, context, since, checks }) => ({ name, title, context, since, checks })),
+      ),
       days: JSON.stringify(evidence.map(({ kind, day, text }, source) => ({ source, kind, day, text }))),
     },
   })
@@ -275,7 +280,11 @@ export function createDecisionThinking(
       const context = [facts.context, ...facts.options.map((o) => o.title)].join(' ')
       const last = facts.assumptions.at(-1)
       const focus =
-        inquiry?.belief ??
+        (inquiry?.recheck
+          ? [inquiry.belief, facts.assumptions.find((q) => q.belief === inquiry.belief)?.nextStep]
+              .filter(Boolean)
+              .join(' ')
+          : inquiry?.belief) ??
         (last && last.relevance !== 'execution' && last.relevance !== 'none' && last.result === 'open'
           ? [last.belief, last.nextStep, last.evidence].filter(Boolean).join(' ')
           : '')

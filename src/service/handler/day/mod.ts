@@ -80,6 +80,7 @@ export interface DayRoutesOptions {
   /** The day's calendar schedule for the rail; without it the schedule route stays off */
   schedule?: ScheduleHost
   workstreams?: WorkstreamStore
+  verificationChanged?: import('./itemContext.ts').ItemRoutesOptions['verificationChanged']
   /** Test seam for a failed planning write. */
   writePlanning?: ItemRoutesOptions['writePlanning']
   mostImportant?: MostImportantAI
@@ -539,6 +540,7 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
       today: () => planningToday(options),
       view: (ymd) => view(ymd),
       workstreams: options.workstreams,
+      verificationChanged: options.verificationChanged,
       dictation: options.dictation,
       allowSummarizedEdits: () => (options.dayReviewSettings?.() ?? DAY_REVIEW_DEFAULTS).autoRefreshSummaries,
     }),

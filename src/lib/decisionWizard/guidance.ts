@@ -18,6 +18,9 @@ export interface Question {
   basis: string
   finding: string
   sources: ResearchSource[]
+  /** Follow-ups are server-owned. Checking a to-do never confirms the belief. */
+  todo?: { day: string; task: string; completed?: string; review?: boolean }
+  research?: { day: string; added: number; unread: number }
   question: string
   suggestions: string[]
 }
@@ -53,6 +56,8 @@ export interface Guidance {
 }
 
 export interface Inquiry {
+  /** Set by the service only, for a check against an existing question. */
+  recheck?: boolean
   /** Existing suggestion from the framing plan, not a belief supplied by the person. */
   fromPlan?: boolean
   kind?: CheckKind

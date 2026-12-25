@@ -648,6 +648,8 @@ export function Block({
 /** Markdown URLs encode filenames and carry fragments separately from the Explorer file path. */
 function itemHref(item: DayItem, at: string): string {
   const link = item.link?.path ?? ''
+  // First steps and verification to-dos link to Sky pages, not files relative to the day.
+  if (/^\/future\/decisions\/[\w%-]+(?:\/assumptions\/\d+)?$/.test(link)) return link
   if (item.workstream || /^https?:\/\//i.test(link) || /^\/projects\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(link))
     return link
   const [, encoded, suffix] = /^([^?#]*)(.*)$/.exec(link)!

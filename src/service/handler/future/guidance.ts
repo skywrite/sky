@@ -30,6 +30,7 @@ const inquiry = z.object({
 })
 export const WorkInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('frontier') }),
+  z.object({ kind: z.literal('recheck'), at: index }),
   z.object({ kind: z.literal('investigate'), inquiry: inquiry.optional() }),
   z.object({ kind: z.literal('manual'), inquiry }),
 ])

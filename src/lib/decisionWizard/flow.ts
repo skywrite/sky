@@ -1,5 +1,6 @@
 import type { DecidedAnswers, DecidingAnswers, WizardAnswers } from './answers.ts'
 import { decidedDefaults, decidingDefaults } from './defaults.ts'
+import { reviewAt } from './followUp.ts'
 import { overviewFocus } from './overview.ts'
 import type { DecidingPlan, WizardPlan } from './plan.ts'
 import { decisionReadiness } from './readiness.ts'
@@ -123,13 +124,18 @@ export function wizardFlow(plan: WizardPlan, answers: WizardAnswers, step: strin
 }
 
 /** Use the same next step on the overview and the list as the one the wizard will resume. */
-export function nextQuestion({ plan, step: requested, work, answers }: WizardSession): { next?: string } {
+export function nextQuestion({ plan, step: requested, work, answers }: WizardSession): {
+  next?: string
+  reviewAt?: number
+} {
   if (plan?.kind !== 'deciding' || !plan.guide) return {}
   if (work?.error)
     return { next: work.kind === 'frontier' ? 'Retry the Frontier assessment' : 'Review the interrupted investigation' }
   if (work)
     return { next: work.kind === 'frontier' ? 'Frontier is weighing the alternatives' : 'Sky is checking the evidence' }
   const mine = answers as DecidingAnswers
+  const at = reviewAt(plan, mine)
+  if (at >= 0) return { next: overviewFocus(plan, mine).next, reviewAt: at }
   const step = stepFor(plan, mine, requested)
   if (step === 'overview') return { next: overviewFocus(plan, mine).next }
   const prompts: Record<string, string> = {

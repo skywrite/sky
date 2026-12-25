@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { updateOpenDecision, writeDecision } from '#commands/all/decisions/lib/write.ts'
 import { sampleDecidedPlan, sampleDecidingPlan } from '#lib/decisionWizard/testHelpers.ts'
 import type { DecisionThinking, reviewCalls } from '#lib/decisionWizard/think.ts'
+import { writeDayItems } from '#lib/nbfs/mod.ts'
 import slugify from '#lib/string/slugify.ts'
 import { sleepInput, TRACKING_TODAY, trackingFixture } from '#lib/tracking/testHelpers.ts'
 import DecisionDocument from '#shared/models/Decision/mod.ts'
@@ -184,6 +185,7 @@ export async function futureFixture({
     },
     async addItem(input) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(input.when)) throw new Error('That is not a day.')
+      await writeDayItems(input.when, input.category + ' Todos', input.task, { timeDir: dirs.timeDir })
       items.push(input)
     },
   }
@@ -275,7 +277,7 @@ export async function futureFixture({
     today,
     () => wizard.list(),
   )
-  const review = new DecisionReview(store, assess)
+  const review = new DecisionReview(store, assess, wizard)
   const app = createFutureRoutes({ store, wizard, review })
   const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
     app.request(url, {

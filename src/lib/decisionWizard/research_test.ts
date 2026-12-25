@@ -121,6 +121,13 @@ test('Sky checks the exact quote before presenting a finding and Frontier gets o
     call: 1,
     reason: 'Private answer',
   })
+  const recheck = { ...inquiry, recheck: true }
+  assert({
+    given: 'a targeted follow-up for an existing belief',
+    should: 'use the research assignment and accept a verified citation for that same question',
+    actual: [investigationTask(after, recheck), checkedQuestion(answer, evidence, after, recheck).sources],
+    expected: ['decision-research', q.sources],
+  })
   const followUp = (check: Partial<Check>) =>
     investigationTask(
       decisionFacts(plan, {

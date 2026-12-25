@@ -14,6 +14,7 @@ export interface OpenQuestion {
   since: string | null
   context: string
   revision: string
+  checks?: { at: number; belief: string; task: string; since: string }[]
 }
 
 export interface Evidence {
@@ -111,7 +112,7 @@ export async function recentEvidence(
   questions: OpenQuestion[],
 ): Promise<Evidence[]> {
   const topics = questions.map((q) => {
-    const terms = searchTerms(q.title, q.context)
+    const terms = searchTerms([q.title, ...(q.checks ?? []).map((c) => c.belief + ' ' + c.task)].join(' '), q.context)
     return { terms, since: q.since, best: [] as Array<{ score: number; source: Evidence }> }
   })
   for (let back = 0; back < 14; back++) {

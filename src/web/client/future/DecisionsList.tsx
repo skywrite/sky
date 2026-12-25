@@ -1,5 +1,6 @@
 import { Button } from '@mantine/core'
 import { useState } from 'react'
+import { assumptionHref } from '#lib/decisionWizard/followUp.ts'
 import type { WizardSummary } from '#lib/decisionWizard/session.ts'
 import type { DecisionReviewView, FutureDecision } from '../../../service/handler/future/types.ts'
 import { niceDate } from './dates.ts'
@@ -104,6 +105,10 @@ export function DecisionsList({
   const group = (state: FutureDecision['state']) => {
     const rows = decisions.filter((decision) => decision.state === state)
     if (!rows.length) return null
+    if (state === 'open') {
+      const updates = new Set(wizards.filter((w) => w.reviewAt !== undefined).map((w) => w.open))
+      rows.sort((a, b) => Number(updates.has(b.name)) - Number(updates.has(a.name)))
+    }
     return (
       <section className="sky-future-section" aria-labelledby={`sky-future-decisions-${state}`}>
         <h2 id={`sky-future-decisions-${state}`}>
@@ -151,8 +156,16 @@ export function DecisionsList({
                   <>
                     <div className="sky-record-actions">
                       {run && (
-                        <FutureLink to={wizardHref(run.id)} navigate={navigate} className="sky-future-text-link">
-                          Continue deciding
+                        <FutureLink
+                          to={
+                            run.reviewAt === undefined
+                              ? wizardHref(run.id)
+                              : assumptionHref(decision.name, run.reviewAt)
+                          }
+                          navigate={navigate}
+                          className="sky-future-text-link"
+                        >
+                          {run.reviewAt === undefined ? 'Continue deciding' : 'Review assumption'}
                         </FutureLink>
                       )}
                       <Button size="sm" variant="default" onClick={() => actions.mark(decision)}>

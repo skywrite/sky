@@ -9,6 +9,7 @@ import {
   checkKind,
   deferred,
   estimateLabel,
+  followUp as nextCheck,
   hasTimingConstraint,
   nameOptions,
   relevanceQuestion,
@@ -94,6 +95,9 @@ type Props = {
   check: Check
   change: (check: Check) => void
   today: string
+  trackable: boolean
+  followUp: (kind: 'todo' | 'reviewed') => void
+  recheck: () => void
   optionTitle: (at: number) => string | undefined
 }
 
@@ -112,10 +116,59 @@ function FollowUp({ question: q, check, change }: Pick<Props, 'question' | 'chec
   )
 }
 
-export function AssumptionStep({ question: q, check, change, today, optionTitle }: Props) {
+function Verification({
+  question: q,
+  check,
+  today,
+  followUp,
+  recheck,
+}: Pick<Props, 'question' | 'check' | 'today' | 'followUp' | 'recheck'>) {
+  const todo = q.todo
+  const day = todo?.completed ?? todo?.day
+  return (
+    <div className="sky-verification">
+      {todo && day ? (
+        <p role="status">
+          <a className="sky-wizard-link" href={'/' + day}>
+            {todo.completed ? 'Completed' : 'Added to'} {day === today ? (todo.completed ? 'today' : 'Today') : day}
+          </a>
+          {' · '}
+          {todo.task}
+        </p>
+      ) : null}
+      <div className="sky-guide-row">
+        {!todo && (
+          <Button disabled={!nextCheck(q, check)} onClick={() => followUp('todo')}>
+            Add to Today
+          </Button>
+        )}
+        <Button onClick={recheck}>{q.research ? 'Check again' : 'Check notebook'}</Button>
+      </div>
+      {!todo?.completed && (
+        <p className="sky-wizard-note">
+          {todo
+            ? 'Sky checks for new evidence during Day Review and when you complete this to-do.'
+            : 'Add a to-do to have Sky check for evidence during Day Review and when you complete it.'}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function AssumptionStep({
+  question: q,
+  check,
+  change,
+  today,
+  optionTitle,
+  trackable,
+  followUp,
+  recheck,
+}: Props) {
   const [editing, setEditing] = useState(false)
   const relevance = relevanceQuestion(q, check)
   const kind = checkKind(q, check)
+  const unread = trackable ? (q.research?.unread ?? 0) : 0
   const prediction = kind === 'prediction'
   const legacy = !q.kind && !q.mine
   const option = q.option === null ? undefined : optionTitle(q.option)
@@ -241,9 +294,30 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
               {compare && q.basis && <p className="sky-wizard-note">{nameOptions(q.basis, optionTitle)}</p>}
             </ObjectHistory>
           )}
-          {q.sources.length > 0 && <h3 className="sky-wizard-ask">From Your Notebook</h3>}
+          {unread > 0 && (
+            <>
+              <h3 className="sky-wizard-ask">New Evidence</h3>
+              <EvidenceLinks today={today} sources={q.sources.slice(0, unread)} />
+            </>
+          )}
+          {trackable && q.research?.added === 0 && (
+            <p className="sky-wizard-note" role="status">
+              Sky found no new sources {q.research.day === today ? 'today' : 'on ' + q.research.day}. You can still
+              record what you learned.
+            </p>
+          )}
+          {trackable && (unread > 0 || q.todo?.review) && (
+            <div className="sky-guide-row">
+              <button className="sky-wizard-link" onClick={() => followUp('reviewed')}>
+                Mark as reviewed and keep open
+              </button>
+            </div>
+          )}
+          {q.sources.length > unread && (
+            <h3 className="sky-wizard-ask">{unread ? 'Earlier Evidence' : 'From Your Notebook'}</h3>
+          )}
           {!legacy && q.finding && <p className="sky-wizard-lede">{q.finding}</p>}
-          <EvidenceLinks today={today} sources={q.sources} />
+          <EvidenceLinks today={today} sources={q.sources.slice(unread)} />
           {prediction && !legacy && <h3 className="sky-wizard-ask">{q.question}</h3>}
           {prediction && !legacy && q.suggestions.length > 0 && (
             <div className="sky-guide-suggestions">
@@ -254,8 +328,20 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
               ))}
             </div>
           )}
-          {kind === 'verification' && (!check.result || check.result === 'open') && (
-            <FollowUp question={q} check={check} change={change} />
+          {trackable && (
+            <>
+              {!q.todo && <FollowUp question={q} check={check} change={change} />}
+              <Verification question={q} check={check} today={today} followUp={followUp} recheck={recheck} />
+              {q.todo && (
+                <details>
+                  <summary>Update the follow-up note</summary>
+                  <FollowUp question={q} check={check} change={change} />
+                  <p className="sky-wizard-note">
+                    This updates the decision. The linked to-do keeps its original wording.
+                  </p>
+                </details>
+              )}
+            </>
           )}
           <label className="sky-guide-field">
             {prediction ? 'Your evidence or answer' : 'What have you verified, and where?'}
@@ -267,7 +353,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
               onChange={(e) => change({ ...check, evidence: e.currentTarget.value })}
             />
           </label>
-          {kind === 'fact' && q.sources.length === 1 && !check.evidence?.trim() && (
+          {!prediction && q.sources.length === 1 && !check.evidence?.trim() && (
             <button
               type="button"
               className="sky-wizard-link"
@@ -283,7 +369,7 @@ export function AssumptionStep({ question: q, check, change, today, optionTitle 
             picked={check.result ? [['confirmed', 'refuted', 'open'].indexOf(check.result)] : []}
             onPick={(n) => change({ ...check, result: (['confirmed', 'refuted', 'open'] as const)[n], exclude: false })}
           />
-          {kind === 'fact' && check.result === 'open' && <FollowUp question={q} check={check} change={change} />}
+
           {!prediction && check.result === 'open' && !relevance && (
             <>
               <p className="sky-wizard-group">{OPEN_RELEVANCE}</p>

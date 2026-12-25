@@ -22,7 +22,13 @@ export interface WizardSession {
   revision: number
   /** Receipt for an autosave whose response might be lost on browser reload. Valid only at this revision. */
   lastEdit?: string
-  work?: { kind: 'investigate' | 'frontier'; inquiry?: Inquiry; error?: string; since?: number }
+  work?: {
+    kind: 'investigate' | 'frontier' | 'recheck'
+    at?: number
+    inquiry?: Inquiry
+    error?: string
+    since?: number
+  }
   id: string
   /** The decision as the person said it, or as Sky found it */
   statement: string
@@ -72,6 +78,7 @@ export interface WizardSummary {
   revision: number
   /** Where to pick up a guided decision, without revealing a sealed answer. */
   next?: string
+  reviewAt?: number
   id: string
   title: string
   status: WizardSession['status']

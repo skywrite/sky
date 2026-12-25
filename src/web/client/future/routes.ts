@@ -11,6 +11,7 @@ export interface FutureRoute {
   goal: string | null
   /** The decision whose page is open, or null */
   decision: string | null
+  assumption?: number
   /** The decision wizard */
   adding: boolean
   /** The wizard run that is open, or null at its start */
@@ -32,11 +33,12 @@ export function futureRouteOf(path: string): FutureRoute | null {
   const decisions = /^\/future\/decisions(\/|$)/.test(path)
   const wizard = path.match(/^\/future\/decisions\/new(?:\/([^/]+))?\/?$/)
   // `new` is the wizard's own address, so no decision's page answers to it.
-  const decision = wizard ? undefined : path.match(/^\/future\/decisions\/([^/]+)\/?$/)?.[1]
+  const decision = wizard ? undefined : path.match(/^\/future\/decisions\/([^/]+)(?:\/assumptions\/(\d+))?\/?$/)
   return {
     tab: decisions ? 'decisions' : 'goals',
     goal: named(path.match(/^\/future\/goals\/([^/]+)\/?$/)?.[1]),
-    decision: named(decision),
+    decision: named(decision?.[1]),
+    ...(decision?.[2] ? { assumption: Number(decision[2]) } : {}),
     adding: Boolean(wizard),
     run: wizard?.[1] ?? null,
   }

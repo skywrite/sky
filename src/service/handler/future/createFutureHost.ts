@@ -74,5 +74,5 @@ export function createFutureHost(
     today,
     () => wizard.list(),
   )
-  return { store, wizard, review: new DecisionReview(store) }
+  return { store, wizard, review: new DecisionReview(store, undefined, wizard) }
 }

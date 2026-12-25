@@ -30,6 +30,7 @@ export const FrontierAnswer = z.object({
 
 /** Decide before requesting a question, without asking another model to score its difficulty. */
 export function investigationTask(facts: DecisionFacts, inquiry?: Inquiry): DecisionWizardTask {
+  if (inquiry?.recheck) return 'decision-research'
   if (inquiry) return 'decision-framing'
   const last = facts.assumptions.at(-1)
   if (!last || last.relevance === 'none' || last.relevance === 'execution') return 'decision-research'
@@ -66,6 +67,7 @@ export function checkedQuestion(
     nameOptions(normalizeQuote(text), (id) => facts.options.find((o) => o.id === id)?.title)
   const belief = inquiry?.belief ?? prose(answer.belief)
   if (
+    !inquiry?.recheck &&
     facts.assumptions.some((item) => normalizeQuote(item.belief).toLowerCase() === normalizeQuote(belief).toLowerCase())
   )
     throw new Error('That assumption is already recorded. Review it under Assumptions or ask about a different one.')

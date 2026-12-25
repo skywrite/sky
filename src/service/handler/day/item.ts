@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { decisionOfStep, markFirstStep } from '#commands/all/decisions/lib/firstStep.ts'
+import { linkedAssumption } from '#lib/decisionWizard/followUp.ts'
 import { setMostImportantComplete } from '#lib/mostImportant/store.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import { updateWorkstreamDay, workstreamDayReference, workstreamDayRemoval } from '#lib/workstreams/day.ts'
@@ -40,6 +41,17 @@ function isItemAddress(body: Record<string, unknown> | null): body is ItemAddres
 export function createItemRoutes(options: ItemRoutesOptions): Hono {
   const app = new Hono()
   const firstStep = async (raw: string, list: string, day: string, done: boolean) => {
+    const link = linkedAssumption(raw)
+    if (link) {
+      // The day write owns the day lock. Do not wait here on a wizard that can itself add a day item.
+      void options.verificationChanged?.(link.name, link.at, day, done).catch((error) =>
+        logFirstStep.warn('Could not update the verification to-do for {name}: {error}', {
+          name: link.name,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      return
+    }
     const name = decisionOfStep(raw)
     if (!name) return
     await markFirstStep({

@@ -42,6 +42,14 @@ Keep routine follow-ups and implementation details on research.
 The project index identifies candidates. Read the saved files again and match quotes to those passages before citing them.
 The person can also supply an assumption and evidence directly.
 
+Verification to-dos link to the decision name and the question’s append-only index.
+That extra path segment distinguishes a request for evidence from a first step after deciding.
+Completing the to-do asks the research model to check the same belief.
+Day Review can also flag recent passages for linked questions during its existing scan.
+A new verified quote goes on the original question, invalidates earlier advice and brings the decision back for review.
+The person alone changes the status, evidence they supplied and estimates.
+Neither checking off a task nor receiving a quote counts as deciding or starting the first action.
+
 If a constraint might only affect implementation, ask what would change without it first.
 Keep implementation follow-ups in the record without using them to eliminate or rank alternatives.
 A fact calls for evidence. An unresolved question can stay open with a note about what would settle it.

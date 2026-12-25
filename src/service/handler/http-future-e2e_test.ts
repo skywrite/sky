@@ -8,6 +8,7 @@ import { dayActionDir, dayFile, readDay } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { ownQuestion } from './future/guidance.ts'
 import { futureFixture } from './future/testHelpers.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 
@@ -2057,6 +2058,102 @@ test(
         should: 'restore the newest evidence, save it and clear the tab recovery copy',
         actual: [quick, recovered, queued, 'checks' in stored && stored.checks?.[0]?.evidence, cleaned, errors],
         expected: ['The budget is in review.', 'The budget is now approved.', final, final, 0, []],
+      })
+    } finally {
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Verification to-dos open the assumption and bring back fresh evidence from Today',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const belief = 'The pilot has funding.'
+    const task = 'Ask the team to verify the pilot budget.'
+    const quote = 'The pilot budget is approved for the full year.'
+    let searches = 0
+    const searched = Promise.withResolvers<void>()
+    const f = await futureFixture({
+      guidance: {
+        async investigate(_facts, inquiry) {
+          if (!inquiry?.recheck || inquiry.belief !== belief) throw new Error('Expected a targeted search.')
+          searches++
+          searched.resolve()
+          return {
+            ...ownQuestion(inquiry),
+            sources: [{ kind: 'Document', file: 'projects/Atlas.md', day: null, quote }],
+          }
+        },
+        async assess() {
+          throw new Error('The funding question stays open.')
+        },
+      },
+    })
+    const { page, origin, errors, close, waitForTitle, shot } = await open(f)
+    try {
+      const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+      await f.settled(id)
+      await f.wizard.progress(id, {
+        step: 'overview',
+        answers: { frame: 1, options: [0, 1], wants: [0], instinct: 0, sealed: true, sacrifice: 'Delay hiring.' },
+      })
+      await f.wizard.work(id, { kind: 'manual', inquiry: { kind: 'verification', belief, option: null, impact: '' } })
+      await page.goto(origin + '/future/decisions/new/' + id)
+      const panel = page.locator('[data-check="0"]')
+      await panel.locator(':scope > summary').click()
+      await panel.getByLabel('What would settle this?').fill(task)
+      const { chip } = wizardControls(page)
+      await chip('Still open').click()
+      await chip('I might decide differently').click()
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await button('Add to Today').click()
+      await panel.getByRole('link', { name: 'Added to Today' }).waitFor()
+      await shot('decision-linked')
+      await panel.getByRole('link', { name: 'Added to Today' }).click()
+      const todo = page.getByRole('link', { name: task, exact: true })
+      await todo.waitFor()
+      const href = await todo.getAttribute('href')
+      await todo.click()
+      await panel.getByRole('link', { name: 'Added to Today' }).waitFor()
+      await waitForTitle('sky · Who leads sales through the October launch')
+      await page.goBack()
+      await todo.waitFor()
+      const written = page.waitForResponse('**/day/*/item')
+      await button('Mark done').first().click()
+      const response = await written
+      if (!response.ok()) throw new Error(await response.text())
+      await searched.promise
+      await f.settled(id)
+      await page.goto(origin + '/future/decisions')
+      await page.getByText('New evidence · ' + belief).waitFor()
+      await page.getByRole('link', { name: 'Review assumption' }).click()
+      await panel.getByText('“' + quote + '”').waitFor()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await shot('decision-new-evidence')
+      const fits = await page.locator('.sky-wizard').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await button('Mark as reviewed and keep open').click()
+      await page.getByText('Waiting for critical information', { exact: true }).waitFor()
+      await button('Check again').click()
+      await panel.getByText(/Sky found no new sources/).waitFor()
+      const record = await f.wizard.get(id)
+      assert({
+        given: 'a pivotal open question, a completed verification to-do, a reviewed quote and an identical recheck',
+        should: 'return to the same assumption, keep one citation and wait for the person to verify it',
+        actual: [
+          href,
+          f.items.length,
+          searches,
+          fits,
+          'checks' in record.answers && record.answers.checks?.[0]?.result,
+          record.plan?.kind === 'deciding' && record.plan.guide?.questions.map((q) => q.sources.length),
+          await button('Make my assessment').count(),
+          errors,
+        ],
+        expected: ['/future/decisions/' + record.open + '/assumptions/0', 1, 2, true, 'open', [1], 0, []],
       })
     } finally {
       await close()

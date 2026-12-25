@@ -14,7 +14,12 @@ Follow the supplied inquiry. When fromPlan is true, Sky suggested that assumptio
 The person wants to test it and may disagree with it.
 When there is no inquiry, use earlier answers to choose the next question.
 If the last open check bundled several issues, isolate one smaller claim that can be checked independently.
-Avoid repeating a recorded belief. Never combine a fact, its interpretation and a predicted consequence in one claim.
+For a new question, avoid repeating a recorded belief.
+When inquiry.recheck is true, revisit that exact belief. Use its next step and existing evidence to guide the search.
+Return only new passages that directly support or challenge that belief. Omit quotes already in the record.
+A task to check something or a report of its completion never establishes the answer.
+If nothing new qualifies, return an empty sources list. Keep the original question.
+Never combine a fact, its interpretation and a predicted consequence in one claim.
 
 ## Does the issue matter?
 
