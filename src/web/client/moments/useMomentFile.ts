@@ -26,6 +26,7 @@ export interface MomentFile {
   /** Ensure the moment exists on disk (used when dropping photos onto a blank new moment). */
   ensureCreated(fallbackTitle?: string): Promise<string | null>
   flush(): Promise<boolean>
+  markDeleted(): void
   reload(): Promise<void>
   keepMine(): Promise<boolean>
   takeSaved(): void
@@ -262,6 +263,7 @@ export function useMomentFile(
         .then((file) => {
           if (opened.current !== moment || text.current !== moment.base || file.version === moment.version) return
           moment.version = file.version
+          if (!alive.current || opened.current !== moment) return
           moment.base = file.content
           text.current = file.content
           show(file.content)
@@ -272,10 +274,21 @@ export function useMomentFile(
     return () => window.clearInterval(poll)
   }, [report, show])
 
+  const deletedRef = useRef(false)
+  useEffect(() => {
+    deletedRef.current = false
+  }, [ymd, slug])
+
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       const moment = opened.current
-      if (!moment || text.current === moment.base || saveDelay(text.current, moment.path !== null) === null) return
+      if (
+        deletedRef.current ||
+        !moment ||
+        text.current === moment.base ||
+        saveDelay(text.current, moment.path !== null) === null
+      )
+        return
       event.preventDefault()
       void save()
     }
@@ -283,7 +296,7 @@ export function useMomentFile(
     return () => {
       window.removeEventListener('beforeunload', beforeUnload)
       const moment = opened.current
-      if (moment && text.current !== moment.base) void save()
+      if (!deletedRef.current && moment && text.current !== moment.base) void save()
     }
   }, [save])
 
@@ -304,13 +317,18 @@ export function useMomentFile(
       return ok ? (opened.current?.path ?? null) : null
     },
     flush: () => save(),
+    markDeleted: () => {
+      deletedRef.current = true
+      window.clearTimeout(timer.current)
+      timer.current = undefined
+    },
     reload: async () => {
       const moment = opened.current
       if (!moment?.path) return
       const run = async () => {
         if (saving.current) await saving.current
         const fresh = await call<{ content: string; version: number }>(contentApi(moment.path!)).catch(() => null)
-        if (!fresh || opened.current !== moment) return
+        if (!alive.current || !fresh || opened.current !== moment) return
         window.clearTimeout(timer.current)
         timer.current = undefined
         conflict.current = null
@@ -348,13 +366,18 @@ export function useMomentFile(
       show(kept.content)
     },
     setCategory: (next) => {
+      const previous = categoryRef.current
       categoryRef.current = next
       setCategoryState(next)
       const moment = opened.current
       if (!moment?.path) return
       void call(`/day/${ymd}/moments/${encodeURIComponent(moment.slug)}/category`, 'PUT', { category: next }).catch(
         (cause: Error) => {
-          if (alive.current) setProblem(`The moment stays in its list: ${cause.message}`)
+          categoryRef.current = previous
+          if (alive.current) {
+            setCategoryState(previous)
+            setProblem(`The moment stays in its list: ${cause.message}`)
+          }
         },
       )
     },

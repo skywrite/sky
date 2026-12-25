@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SourceTrashState } from '../../../service/handler/import/sourceFiles.ts'
 
 const TOAST_MS = 8000
@@ -28,12 +28,22 @@ export function SourceTrashToast({ toast, onDismiss }: { toast: TrashedImportToa
   const [restoring, setRestoring] = useState(false)
   const [restored, setRestored] = useState(Boolean(toast.sourceTrash.restored))
   const [error, setError] = useState<string | null>(null)
+  const dismissRef = useRef(onDismiss)
+  dismissRef.current = onDismiss
+  const aliveRef = useRef(true)
 
   useEffect(() => {
-    if (error) return
-    const timer = window.setTimeout(onDismiss, restored ? 3000 : TOAST_MS)
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (error || restoring) return
+    const timer = window.setTimeout(() => dismissRef.current(), restored ? 3000 : TOAST_MS)
     return () => window.clearTimeout(timer)
-  }, [error, restored, onDismiss])
+  }, [error, restoring, restored])
 
   const putBack = async () => {
     setRestoring(true)
@@ -45,12 +55,13 @@ export function SourceTrashToast({ toast, onDismiss }: { toast: TrashedImportToa
         body: '{}',
       })
       const body = (await response.json().catch(() => ({}))) as { message?: string }
+      if (!aliveRef.current) return
       if (!response.ok) throw new Error(body.message ?? `Could not put the file back (${response.status}).`)
       setRestored(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (aliveRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setRestoring(false)
+      if (aliveRef.current) setRestoring(false)
     }
   }
 

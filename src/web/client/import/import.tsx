@@ -341,6 +341,7 @@ export function uploadImport(
   text?: string,
   day?: string,
   existing?: boolean,
+  signal?: AbortSignal,
 ): Promise<{ job: ImportJob; options: ImportOptions } | { existing: ImportJob }> {
   return new Promise((resolve, reject) => {
     const form = new FormData()
@@ -352,11 +353,19 @@ export function uploadImport(
     if (day) form.append('day', day)
     if (existing) form.append('existing', '1')
     const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    if (signal?.aborted) {
+      reject(new Error('Upload cancelled'))
+      return
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    const cleanup = () => signal?.removeEventListener('abort', abort)
     xhr.open('POST', '/import')
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total)
     }
     xhr.onload = () => {
+      cleanup()
       try {
         const body = JSON.parse(xhr.responseText) as {
           job?: ImportJob
@@ -373,7 +382,14 @@ export function uploadImport(
         reject(new Error('Upload failed'))
       }
     }
-    xhr.onerror = () => reject(new Error('Upload failed'))
+    xhr.onerror = () => {
+      cleanup()
+      reject(new Error('Upload failed'))
+    }
+    xhr.onabort = () => {
+      cleanup()
+      reject(new Error('Upload cancelled'))
+    }
     xhr.send(form)
   })
 }
@@ -865,12 +881,16 @@ export function useImportQueue(
   /** Text dragged onto the day is an import too: the dialog asks what it is. */
   const takeText = (text: string) => setQueue((q) => [...q, { files: [], text, meeting: null }])
 
+  const uploadAbortRef = useRef<AbortController | null>(null)
+
   useEffect(() => {
     if (pending || again || queue.length === 0) return
     const [{ files, text, meeting, day, conversation, existing, reviewChoice }, ...rest] = queue
     setQueue(rest)
     const key = crypto.randomUUID()
     pendingKey.current = key
+    const uploadAbort = new AbortController()
+    uploadAbortRef.current = uploadAbort
     setPending({
       key,
       files,
@@ -888,7 +908,7 @@ export function useImportQueue(
     const patch = (change: (p: Pending) => Pending) => setPending((p) => (p && p.key === key ? change(p) : p))
     void audioUploadCap(files)
       .then(async (audioCap) => {
-        if (pendingKey.current !== key) return
+        if (pendingKey.current !== key || uploadAbort.signal.aborted) return
         for (const file of files) {
           const reason = await refusedBeforeUpload(file, audioCap)
           if (reason) {
@@ -902,6 +922,7 @@ export function useImportQueue(
           text,
           day,
           existing,
+          uploadAbort.signal,
         )
         if ('existing' in uploaded) {
           if (pendingKey.current !== key) return
@@ -912,10 +933,17 @@ export function useImportQueue(
         }
         patch((p) => ({ ...p, fraction: 1, job: uploaded.job, options: uploaded.options }))
       })
-      .catch((err: Error) => patch((p) => ({ ...p, error: err.message })))
+      .catch((err: Error) => {
+        if (!uploadAbort.signal.aborted) patch((p) => ({ ...p, error: err.message }))
+      })
+      .finally(() => {
+        if (uploadAbortRef.current === uploadAbort) uploadAbortRef.current = null
+      })
   }, [queue, pending, again])
 
   const close = () => {
+    uploadAbortRef.current?.abort()
+    uploadAbortRef.current = null
     pendingKey.current = null
     setPending(null)
     setAgain(null)
@@ -1392,15 +1420,22 @@ function ConfirmBody({
         (live.readback.source === 'media' || (live.readback.source === 'image' && live.readback.kinds[0] === 'moment')),
       ))
 
+  const momentStartingRef = useRef(false)
+  const cancelAfterStartRef = useRef(false)
+
   // Dropping camera photos or mixed photos + video clips starts processing into a Moment immediately.
   useEffect(() => {
     if (!autoMomentDrop || !live || live.state !== 'new' || live.fields) return
     if (autoStartedId.current === live.id) return
-    autoStartedId.current = live.id
-    const startWhen = proposedWhen ?? live.suggestedWhen
     const momentCanTrash =
       canTrashSourceFile(live.readback.source, 'moment') && locatedFiles.length > 0 && ambiguousFiles.length === 0
-    const autoTrash = momentCanTrash && preference?.enabled !== false
+    // Wait until the user's saved Trash Originals preference has loaded before deciding whether to auto-trash.
+    if (momentCanTrash && preference === undefined) return
+    autoStartedId.current = live.id
+    momentStartingRef.current = true
+    cancelAfterStartRef.current = false
+    const startWhen = proposedWhen ?? live.suggestedWhen
+    const autoTrash = momentCanTrash && Boolean(preference?.enabled)
     setMomentRunning(true)
     setError(null)
     void post<{ job: ImportJob }>(`/import/${live.id}/start`, {
@@ -1414,10 +1449,20 @@ function ConfirmBody({
       ...(momentCanTrash ? { trashSource: autoTrash } : {}),
     })
       .then(({ job: launched }) => {
+        momentStartingRef.current = false
+        if (cancelAfterStartRef.current) {
+          cancelAfterStartRef.current = false
+          void post(`/import/${launched.id}/cancel`, {})
+            .catch(() => {})
+            .finally(() => feed.refresh())
+          return
+        }
         feed.refresh()
         onStart(launched)
       })
       .catch((err: Error) => {
+        momentStartingRef.current = false
+        cancelAfterStartRef.current = false
         setError(err.message)
       })
   }, [
@@ -1442,7 +1487,9 @@ function ConfirmBody({
   }, [momentRunning, autoMomentDrop, live, onOpenMoment])
 
   const cancelRunningMoment = () => {
-    if (live && (live.state === 'running' || live.state === 'needs-you')) {
+    if (momentStartingRef.current) {
+      cancelAfterStartRef.current = true
+    } else if (live && (live.state === 'running' || live.state === 'needs-you')) {
       void post(`/import/${live.id}/cancel`, {}).catch(() => {})
     }
     onCancel()
@@ -1452,7 +1499,9 @@ function ConfirmBody({
     setManualMomentForm(true)
     setMomentRunning(false)
     setError(null)
-    if (live && (live.state === 'running' || live.state === 'needs-you')) {
+    if (momentStartingRef.current) {
+      cancelAfterStartRef.current = true
+    } else if (live && (live.state === 'running' || live.state === 'needs-you')) {
       void post(`/import/${live.id}/cancel`, {})
         .catch(() => {})
         .finally(() => feed.refresh())
@@ -1462,10 +1511,16 @@ function ConfirmBody({
 
   const retryMoment = () => {
     if (!live) return
-    autoStartedId.current = null
+    // Keep autoStartedId pinned to live.id so clearing error never re-triggers the auto-start effect concurrently.
+    autoStartedId.current = live.id
+    momentStartingRef.current = true
+    cancelAfterStartRef.current = false
     setError(null)
     setMomentRunning(true)
     const startWhen = fields.when.trim() || proposedWhen || live.suggestedWhen
+    const momentCanTrash =
+      canTrashSourceFile(live.readback.source, 'moment') && locatedFiles.length > 0 && ambiguousFiles.length === 0
+    const autoTrash = momentCanTrash && Boolean(preference?.enabled)
     void post<{ job: ImportJob }>(`/import/${live.id}/start`, {
       kind: 'moment',
       when: startWhen,
@@ -1474,12 +1529,23 @@ function ConfirmBody({
       category: 'Personal',
       categoryStated: false,
       fresh: false,
+      ...(momentCanTrash ? { trashSource: autoTrash } : {}),
     })
       .then(({ job: launched }) => {
+        momentStartingRef.current = false
+        if (cancelAfterStartRef.current) {
+          cancelAfterStartRef.current = false
+          void post(`/import/${launched.id}/cancel`, {})
+            .catch(() => {})
+            .finally(() => feed.refresh())
+          return
+        }
         feed.refresh()
         onStart(launched)
       })
       .catch((err: Error) => {
+        momentStartingRef.current = false
+        cancelAfterStartRef.current = false
         setError(err.message)
       })
   }
@@ -2198,8 +2264,12 @@ export function ImportDialog({
   const [linkingKey, setLinkingKey] = useState<string | null>(null)
   const linking = linkingKey === importKey
   const opened = pending !== null || again !== null
+  const jobIsActive = !job || job.state === 'new' || job.state === 'running' || job.state === 'needs-you'
   const processingMomentTitle = Boolean(
     !again &&
+    !pending?.meeting &&
+    !job?.readback.refusal &&
+    jobIsActive &&
     (Boolean(pending && !pending.job && isLikelyAutoMomentUpload(pending.files)) ||
       Boolean(job && isMediaMoment(job.readback.source, job.fields?.kind ?? job.readback.kinds[0]))),
   )

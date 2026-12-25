@@ -295,13 +295,21 @@ function MomentPage({
   const prevTagsRef = useRef<string[]>([])
   const suppressedTagsRef = useRef<Set<string>>(new Set())
   const enrichingTagsRef = useRef(false)
+  const tagEnrichAbortRef = useRef<AbortController | null>(null)
   const tagEnrichTimerRef = useRef<number | undefined>(undefined)
+  const mountedRef = useRef(true)
+  const attachingRef = useRef(false)
   const renamingRef = useRef(false)
   const pendingTagEnrichRef = useRef(false)
   const reloadPromiseRef = useRef<Promise<void> | null>(null)
 
   useEffect(() => {
-    return () => window.clearTimeout(tagEnrichTimerRef.current)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      window.clearTimeout(tagEnrichTimerRef.current)
+      tagEnrichAbortRef.current?.abort()
+    }
   }, [])
 
   // Remember tags the user explicitly removes so background enrichment never re-adds them.
@@ -320,27 +328,32 @@ function MomentPage({
       const targetSlug = explicitSlug ?? fileRef.current.slug
       if (!targetSlug || targetSlug === NEW_MOMENT || enrichingTagsRef.current) return
       enrichingTagsRef.current = true
+      const abort = new AbortController()
+      tagEnrichAbortRef.current = abort
       try {
         await fileRef.current.flush()
+        if (!mountedRef.current || abort.signal.aborted) return
         const res = await fetch(
           `/day/${encodeURIComponent(ymd)}/moments/${encodeURIComponent(targetSlug)}/enrich-tags`,
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: '{}',
+            signal: abort.signal,
           },
         )
-        if (!res.ok) return
+        if (!res.ok || !mountedRef.current || abort.signal.aborted) return
         const data = (await res.json().catch(() => null)) as { tags?: unknown } | null
         const suggested = Array.isArray(data?.tags)
           ? data.tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
           : []
-        if (suggested.length === 0) return
+        if (suggested.length === 0 || !mountedRef.current || viewRef.current !== 'rich') return
         await frontmatterRef.current?.amend((body) => mergeMomentTags(body, suggested, suppressedTagsRef.current))
-        await fileRef.current.flush()
+        if (mountedRef.current) await fileRef.current.flush()
       } catch {
         // Tag enrichment is optional and must never disrupt editing.
       } finally {
+        if (tagEnrichAbortRef.current === abort) tagEnrichAbortRef.current = null
         enrichingTagsRef.current = false
       }
     },
@@ -356,6 +369,7 @@ function MomentPage({
   const outline = useOutline(scrollRef, [shown?.generation, view])
 
   const missing = file.kind === 'missing'
+  const loadFailed = file.kind === 'error' && !shown
   const ready = shown !== null && !missing
   const dayHref = `/${ymd}`
   const dayLabel = `${new PlainDate(ymd).dayLong}, ${shortDate(ymd)}`
@@ -363,24 +377,29 @@ function MomentPage({
 
   useEffect(() => {
     if (!viewerFile) {
-      document.title = missing ? 'sky · Moment not found' : `sky · ${momentTitle}`
+      document.title = missing
+        ? 'sky · Moment not found'
+        : loadFailed
+          ? 'sky · Moment unavailable'
+          : `sky · ${momentTitle}`
     }
-  }, [missing, momentTitle, viewerFile])
+  }, [missing, loadFailed, momentTitle, viewerFile])
 
   const addMediaFiles = async (files: File[]) => {
-    if (files.length === 0 || attachBusy) return
+    if (files.length === 0 || attachingRef.current || attachBusy) return
+    attachingRef.current = true
     setNotice(null)
     setAttachedBatch(null)
     const fallbackTitle = title || titleFromMediaFiles(files)
-    const docPath = await fileRef.current.ensureCreated(fallbackTitle)
-    if (!docPath) {
-      setNotice('Could not create the moment file yet. Try again.')
-      return
-    }
     const done: Attached[] = []
     const droppedExifTimes: string[] = []
     const hadNoVisuals = visualEntries.length === 0
     try {
+      const docPath = await fileRef.current.ensureCreated(fallbackTitle)
+      if (!docPath) {
+        setNotice('Could not create the moment file yet. Try again.')
+        return
+      }
       for (const f of files) {
         const visual = isVisualMediaName(f.name)
         setAttachBusy(visual ? `Adding ${f.name}…` : `Attaching ${f.name}…`)
@@ -415,8 +434,10 @@ function MomentPage({
       await fileRef.current.flush()
       if (hadNoVisuals && done.length > 0) void requestTagEnrichment()
     } catch (err) {
+      if (done.length > 0) await fileRef.current.flush().catch(() => {})
       setNotice(err instanceof Error ? err.message : 'Could not attach one or more files.')
     } finally {
+      attachingRef.current = false
       setAttachBusy(null)
     }
     if (done.length > 0) {
@@ -432,7 +453,8 @@ function MomentPage({
     try {
       await undoAttach(items)
       for (const item of items) {
-        await frontmatter.amend((body) => removeAttachment(body, item.name))
+        if (!item.moveId) continue
+        await frontmatterRef.current?.amend((body) => removeAttachment(body, item.name))
       }
       await fileRef.current.flush()
     } catch (err) {
@@ -473,7 +495,9 @@ function MomentPage({
       after: dayHref,
       restore: momentHref(ymd, file.slug),
       before: async () => {
-        await fileRef.current.flush()
+        const ok = await fileRef.current.flush()
+        if (!ok) throw new Error('Could not save pending edits before deleting this moment.')
+        fileRef.current.markDeleted()
       },
     })
   }
@@ -622,9 +646,17 @@ function MomentPage({
                 .
               </p>
             </div>
-          ) : file.kind === 'error' && !shown ? (
+          ) : loadFailed ? (
             <div className="sky-blank">
-              <p>{file.problem}</p>
+              <p role="alert">{file.problem ?? 'Could not load this moment.'}</p>
+              <p>
+                <Button size="sm" variant="secondary" onClick={() => void file.reload()}>
+                  Retry
+                </Button>{' '}
+                <a href={dayHref} onClick={inPlace(() => go(dayHref))}>
+                  Back to the day
+                </a>
+              </p>
             </div>
           ) : ready ? (
             <article className="sky-doc sky-moment" style={{ '--sky-doc-scale': scale } as CSSProperties}>
@@ -711,6 +743,7 @@ function MomentPage({
                     onOpenFile={(target) => setViewerFile(target)}
                     onRemoveFile={(target) => void handleRemoveVisual(target)}
                     onUndoAttach={() => void handleUndoAttach()}
+                    onNavigate={go}
                   />
                 </>
               ) : (
@@ -747,6 +780,7 @@ function MomentPage({
           resolved={frontmatter.resolved}
           onSelectFile={(next) => setViewerFile(next)}
           onClose={() => setViewerFile(null)}
+          onNavigate={go}
           onUpdateMetadata={async (target, patch) => {
             const beforeWhoCount = whoListOf(frontmatterRef.current?.body ?? null).length
             await frontmatter.amend((body) => applyMomentAttachmentPatch(body, target, patch))

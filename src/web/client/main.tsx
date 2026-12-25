@@ -654,6 +654,7 @@ function Canvas() {
     if (held.length > 0) void undoKeep(held).catch(() => {})
   }
   const dismissKept = useCallback(() => setKept([]), [])
+  const dismissTrashedImport = useCallback(() => setTrashedImport(null), [])
   const newChat = () => openThread(crypto.randomUUID())
   // A page can open a chat with words ready in the message box; sending stays the person's.
   const askInNewChat = (ask: string) => {
@@ -1131,7 +1132,7 @@ function Canvas() {
         )}
         {trashedImport && (
           <Fragment key={trashedImport.key}>
-            <SourceTrashToast toast={trashedImport} onDismiss={() => setTrashedImport(null)} />
+            <SourceTrashToast toast={trashedImport} onDismiss={dismissTrashedImport} />
           </Fragment>
         )}
         <PlayerBar />

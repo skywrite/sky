@@ -1,11 +1,12 @@
 import './MomentGallery.css'
 import { Button } from '@mantine/core'
-import { type DragEvent, useEffect, useRef, useState } from 'react'
+import { type DragEvent, type MouseEvent, useEffect, useRef, useState } from 'react'
 import { placeHref } from '../../../service/handler/places/types.ts'
 import { attachmentMetaHref, attachmentThumbHref, formatDuration, isVideoName } from '../attachments/mediaTypes.ts'
 import type { Resolved } from '../frontmatter/complete.ts'
 import type { AttachmentEntry } from '../frontmatter/model.ts'
 import { hrefOf } from '../frontmatter/rows.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 
 const MEDIA_ACCEPT = 'image/*,video/*,.heic,.heif,.avif,.tif,.tiff,.mov,.mp4,.m4v,.webm,.mkv'
 
@@ -16,6 +17,7 @@ function GalleryCard({
   resolved,
   onOpen,
   onRemove,
+  onNavigate,
 }: {
   docPath: string
   entry: AttachmentEntry
@@ -23,6 +25,7 @@ function GalleryCard({
   resolved: Record<string, Resolved | null>
   onOpen: () => void
   onRemove: () => void
+  onNavigate?: (href: string) => void
 }) {
   const isVideo = isVideoName(entry.file)
   const [failed, setFailed] = useState(false)
@@ -94,7 +97,15 @@ function GalleryCard({
               const link = isPlace ? placeHref(name) : hit ? hrefOf(hit.path) : null
               const label = hit?.label ?? name
               return link ? (
-                <a key={name} className="sky-moment-card-pill" href={link}>
+                <a
+                  key={name}
+                  className="sky-moment-card-pill"
+                  href={link}
+                  onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                    if (!onNavigate) return
+                    inPlace(event, () => onNavigate(link))
+                  }}
+                >
                   {label}
                 </a>
               ) : (
@@ -121,6 +132,7 @@ export function MomentGallery({
   onOpenFile,
   onRemoveFile,
   onUndoAttach,
+  onNavigate,
 }: {
   docPath: string | null
   items: readonly AttachmentEntry[]
@@ -132,6 +144,7 @@ export function MomentGallery({
   onOpenFile: (file: string) => void
   onRemoveFile: (file: string) => void
   onUndoAttach: () => void
+  onNavigate?: (href: string) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(0)
@@ -228,6 +241,7 @@ export function MomentGallery({
                 resolved={resolved}
                 onOpen={() => onOpenFile(entry.file)}
                 onRemove={() => onRemoveFile(entry.file)}
+                onNavigate={onNavigate}
               />
             ))}
           </div>

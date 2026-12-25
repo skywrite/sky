@@ -3,6 +3,7 @@ import { ActionIcon, Button, Drawer, Modal } from '@mantine/core'
 import { sizeLabel } from '../attachments/files.tsx'
 import { fileHref } from '../explorer/explorer.tsx'
 import { momentHrefOf } from '../moments/routes.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import type { ImportJob } from './import.tsx'
 import { SourceTrashNotice } from './SourceTrashNotice.tsx'
 import { subtitle } from './subtitle.ts'
@@ -148,7 +149,7 @@ export function MomentImportDialog({
             {busy ? (
               <>
                 <Button onClick={onCancelImport}>Cancel</Button>
-                <Button variant="secondary" onClick={onClose}>
+                <Button variant="secondary" disabled={uploading || state !== 'running'} onClick={onClose}>
                   Run in background
                 </Button>
               </>
@@ -170,8 +171,7 @@ export function MomentImportDialog({
                   component="a"
                   href={resultHref}
                   onClick={(event) => {
-                    event.preventDefault()
-                    onOpenMoment(resultHref, job?.id)
+                    inPlace(event, () => onOpenMoment(resultHref, job?.id))
                   }}
                 >
                   Open moment
