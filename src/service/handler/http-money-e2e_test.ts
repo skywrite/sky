@@ -239,6 +239,15 @@ test(
       const res3 = await store.submitPurchase({ orderId: p3.id, requestId: 'e2e-captcha', actor: { kind: 'owner' } })
 
       const savedStateJson = await store.read((s) => JSON.stringify(s))
+      // Strip ephemeral ports, UUIDs, and timestamps so random hex/ms substrings never false-positive on the 3-digit CVV.
+      const scrubbedStateJson = savedStateJson
+        .replace(/127\.0\.0\.1:\d+/g, '127.0.0.1:PORT')
+        .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, 'TIMESTAMP')
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'UUID')
+      const leakedCardSecret =
+        savedStateJson.includes('4111222233334242') ||
+        /"(?:pan|cvv|cvc|secret)"\s*:/i.test(savedStateJson) ||
+        /(?:^|[^0-9a-f])831(?:[^0-9a-f]|$)/i.test(scrubbedStateJson)
 
       assert({
         given:
@@ -255,7 +264,7 @@ test(
           res2.pricing.totalMinor,
           res3.state,
           closedCards.length,
-          savedStateJson.includes('4111222233334242') || savedStateJson.includes('831'),
+          leakedCardSecret,
         ],
         expected: [
           'confirmed',
