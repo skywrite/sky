@@ -1,6 +1,6 @@
 import { Modal } from '@mantine/core'
 import type { ReactNode } from 'react'
-import type { Need, NeedSentence } from '../../../service/handler/needsYou/types.ts'
+import type { NeedDue, NeedSentence } from '../../../service/handler/needsYou/types.ts'
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { Due } from './Due.tsx'
@@ -15,7 +15,7 @@ export function Sheet({
   navigate,
   children,
 }: {
-  need: Need
+  need: { line: NeedSentence; due?: NeedDue }
   /** The row's sentence, or the same thing at more length */
   line?: NeedSentence
   /** Where it belongs, such as its project, beside when it is needed by */

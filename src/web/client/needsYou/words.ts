@@ -64,7 +64,11 @@ export function glance(
 }
 
 /** Rows in the report's order, with what was settled on this visit still standing where it was. */
-export function keepPlaces(previous: Need[], items: Need[], settled: (id: string) => boolean): Need[] {
+export function keepPlaces<Row extends { id: string }>(
+  previous: Row[],
+  items: Row[],
+  settled: (id: string) => boolean,
+): Row[] {
   const next = [...items]
   previous.forEach((need, at) => {
     if (!settled(need.id) || next.some(({ id }) => id === need.id)) return

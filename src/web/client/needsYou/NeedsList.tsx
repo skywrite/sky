@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import {
   type AsideReason,
   type Need,
@@ -17,6 +17,7 @@ import { needHref, NEEDS_YOU_HREF } from './routes.ts'
 import { Row } from './Row.tsx'
 import { Section } from './Section.tsx'
 import type { NeedsYou } from './useNeedsYou.ts'
+import { useOpenRow } from './useOpenRow.ts'
 import { usePlaces } from './usePlaces.ts'
 import { glance, KIND_TITLE, outdated, restUntil, urgentTitle } from './words.ts'
 
@@ -72,52 +73,39 @@ export function NeedsList({
           : 'ok'
   const clear = rows.length === 0 && state === 'ok'
 
-  // The open thing stays as it was when it was opened, whatever the list learns meanwhile. Saving an
-  // older version is refused, so nobody settles something they haven't seen.
-  const [held, setHeld] = useState<Need | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
-  const found = live.find(({ id }) => id === open)
-  if (open === null ? held : found && held?.id !== open) setHeld(open === null ? null : found!)
-  const shown = held?.id === open && held && (saving || !marks[held.id]) ? held : null
-  const pushed = useRef(false)
-  // What is open right now, for work that finishes after the person has closed it or left the page.
-  const opened = useRef<string | null>(null)
-  useEffect(() => {
-    opened.current = open
-    if (open === null) pushed.current = false
-    return () => {
-      opened.current = null
-    }
-  }, [open])
-
+  const { held, shown, isOpen, openRow, closeRow, swap } = useOpenRow({
+    open,
+    live,
+    list: NEEDS_YOU_HREF,
+    hrefOf: needHref,
+    keep: (need) => saving || !marks[need.id],
+    navigate,
+  })
   const openNeed = useCallback(
     (need: Need, at?: number) => {
-      pushed.current = true
       setPicked(at ?? null)
-      navigate(needHref(need.id))
+      openRow(need.id)
     },
-    [navigate],
+    [openRow],
   )
   const close = useCallback(() => {
     setPicked(null)
-    // Back leads to the list when the thing was opened from it.
-    if (pushed.current) history.back()
-    else navigate(NEEDS_YOU_HREF, true)
-    pushed.current = false
-  }, [navigate])
+    closeRow()
+  }, [closeRow])
 
   const { reload, setAside, bringBack } = needsYou
   const settled = useCallback(
     (says: string, href?: string) => {
       if (!held) return
       settle(held, { says: { text: says, names: held.line.names }, href })
-      if (opened.current === held.id) close()
+      if (isOpen(held.id)) close()
       // A reply went to the newest message. It answers the ones that asked the same before it.
       if (held.type === 'message' && held.repeats) void setAside(held, 'done').catch(reload)
       else void reload()
     },
-    [held, settle, close, setAside, reload],
+    [held, settle, isOpen, close, setAside, reload],
   )
   const putAside = async (how: AsideReason, says: string, undo?: () => Promise<unknown>) => {
     if (!held) return
@@ -145,7 +133,7 @@ export function NeedsList({
     } finally {
       setSaving(false)
     }
-    if (opened.current === id) close()
+    if (isOpen(id)) close()
   }
 
   const first = urgent.find(({ id }) => !marks[id])
@@ -226,8 +214,7 @@ export function NeedsList({
             const next = live.find((need) => need.type === 'message' && need.message.id === message.id)
             if (!next) return
             setPicked(null)
-            setHeld(next)
-            if (next.id !== open) navigate(needHref(next.id), true)
+            swap(next)
           }}
         />
       )}

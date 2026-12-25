@@ -3,10 +3,18 @@ import type { ReplyCommand, ReplyView } from '#lib/needsResponse/replies.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 import type { DraftMutation } from '#lib/writingVoice/draftActions.ts'
 import type { WritingDraftView } from '#lib/writingVoice/draftTypes.ts'
-import { readReply, ReplyError } from './replyApi.ts'
+import { askReply, replyApi, ReplyError } from './replyApi.ts'
 
-/** `answer` is what the owner already picked. The reply says that, and changes when they pick another. */
-export function useReply(item: NeedsResponseItem, onSent: () => void, answer?: string) {
+/**
+ * `answer` is what the owner already picked. The reply says that, and changes when they pick another.
+ * `url` is where the page's replies are written, reviewed and sent.
+ */
+export function useReply(
+  item: Pick<NeedsResponseItem, 'id' | 'version'>,
+  onSent: () => void,
+  answer?: string,
+  url = `${replyApi}/reply`,
+) {
   const { id, version } = item
   const [view, setView] = useState<ReplyView>()
   const [busy, setBusy] = useState<ReplyCommand['action']>()
@@ -17,11 +25,11 @@ export function useReply(item: NeedsResponseItem, onSent: () => void, answer?: s
   const [reload, setReload] = useState(0)
   const active = useRef<AbortController | null>(null)
   const request = useCallback(
-    (command: ReplyCommand, signal?: AbortSignal) => readReply<ReplyView>('/reply', { id, version, command }, signal),
-    [id, version],
+    (command: ReplyCommand, signal?: AbortSignal) => askReply<ReplyView>(url, { id, version, command }, signal),
+    [url, id, version],
   )
   const process = useCallback(
-    async (command: ReplyCommand) => {
+    async (command: ReplyCommand, thenReview = false) => {
       if (active.current) return
       const controller = new AbortController()
       active.current = controller
@@ -46,6 +54,12 @@ export function useReply(item: NeedsResponseItem, onSent: () => void, answer?: s
           setBusy('compose')
           const draft = await request({ action: 'compose', answer }, controller.signal)
           if (!controller.signal.aborted) setView(draft)
+        }
+        if (thenReview && response.draft) {
+          setBusy('review')
+          const { id: draftId, revision } = response.draft
+          const reviewed = await request({ action: 'review', draftId, revision }, controller.signal)
+          if (!controller.signal.aborted) setApproval(reviewed.approval)
         }
       } catch (error) {
         if (controller.signal.aborted) return
@@ -120,6 +134,13 @@ export function useReply(item: NeedsResponseItem, onSent: () => void, answer?: s
     },
     review: () => {
       if (ref) void process({ action: 'review', ...ref })
+    },
+    /** Keeps these words as the draft, then shows who gets them and exactly how they read there. */
+    reviewText: (text: string) => {
+      if (!draft || !ref) return void process({ action: 'write', text }, true)
+      if (text === draft.versions.at(-1)!.text) return void process({ action: 'review', ...ref })
+      const edit = { action: 'edit' as const, revision: draft.revision, text, explanation: '' }
+      void process({ action: 'change', ...ref, change: edit }, true)
     },
     dismiss: () => setApproval(undefined),
     choose: (index: number, personId: string) => {

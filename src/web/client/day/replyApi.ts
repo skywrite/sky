@@ -8,8 +8,12 @@ export class ReplyError extends Error {
   }
 }
 
-export async function readReply<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(replyApi + path, {
+export const readReply = <T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> =>
+  askReply(replyApi + path, body, signal)
+
+/** The same questions, for a page with a reply route of its own */
+export async function askReply<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
     signal,
     cache: 'no-store',
     ...(body !== undefined && {
