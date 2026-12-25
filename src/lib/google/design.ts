@@ -1,7 +1,5 @@
 /**
- * Sky's slide design tokens. Decks are styled explicitly per element from
- * these values — never via theme masters — so output is consistent by
- * construction regardless of the account's default theme.
+ * Fallbacks for slide design choices left open by the mission and the target deck.
  */
 
 export interface RgbColor {
@@ -66,11 +64,7 @@ export const SLIDE_DESIGN = {
 } as const
 
 /**
- * The tokens rendered as a prompt section: fixed typography and geometry,
- * three ready-made palettes as vocabulary, and the rule for deriving any
- * other palette from mission language. Slides-API-ready values (rgbColor
- * floats, EMU geometry) are precomputed so the agent pastes numbers instead
- * of deriving them.
+ * Include API-ready rgbColor floats and EMU geometry for the default page.
  */
 export function slideDesignPromptSection(): string {
   const d = SLIDE_DESIGN
@@ -82,17 +76,16 @@ export function slideDesignPromptSection(): string {
       ([role, hex]) => `- ${role} ${hex} → \`${JSON.stringify(hexToRgb01(hex))}\``,
     )
   return [
-    '# Design Tokens (mandatory)',
+    '# Slide design defaults',
     '',
-    'Style every element explicitly with exact values. Never rely on the theme, master, or placeholder styling.',
+    'Use these fallbacks only for choices left open by the mission, target deck, template and brand. Preserve existing placeholder styling when filling a template.',
     '',
     '## Palette',
     '',
-    'Commit to five role colors BEFORE composing slide one, and use only those, consistently:',
+    'Choose consistent roles for text, muted text, accent, background and surface before composing. Derive additional series colors from the target identity when needed.',
     '',
-    '- The mission names a mood matching a ready-made palette below (light, dark, warm) → use it as-is.',
-    '- The mission implies anything else (brand colors, "like the reference deck", any described look) → derive your own five role values as concrete hex, convert to rgbColor floats in the same shape.',
-    '- The mission says nothing about looks → light.',
+    '- Use exact brand values where supplied. Convert hex channels to rgbColor floats by dividing by 255.',
+    '- Without an established identity, use the requested look or a suitable palette below. Default to light.',
     '',
     '### light (default)',
     ...paletteLines('light'),
@@ -103,18 +96,18 @@ export function slideDesignPromptSection(): string {
     '### warm',
     ...paletteLines('warm'),
     '',
-    'Set pageBackgroundFill (solidFill background, or rendered background art) on EVERY slide — including the first — via updatePageProperties; surface is the alternate for section dividers and panels.',
+    'Give every newly composed slide a background. Check foreground contrast against the actual background.',
     '',
-    '## Typography',
+    '## Fallback typography',
     `- Headings: ${d.fonts.heading} — deck title ${d.sizesPt.deckTitle}pt, section title ${d.sizesPt.sectionTitle}pt, slide title ${d.sizesPt.slideTitle}pt, all color text`,
     `- Body: ${d.fonts.body} ${d.sizesPt.body}pt color text; captions ${d.sizesPt.caption}pt color mutedText; big numbers ${d.fonts.heading} ${d.sizesPt.bigNumber}pt color accent`,
     '',
-    '## Geometry (EMU; 1pt = 12700 EMU)',
+    '## Default page geometry (EMU, 1pt = 12700 EMU)',
     `- Page: ${d.page.widthEmu} x ${d.page.heightEmu}`,
     `- Margin: ${d.marginPt}pt = ${marginEmu} EMU on every side`,
     `- Content box: translate {${marginEmu}, ${marginEmu}}, size ${contentWidthEmu} x ${contentHeightEmu}`,
     `- Slide title box: translate {${marginEmu}, ${marginEmu}}, size ${contentWidthEmu} x ${Math.round(d.sizesPt.slideTitle * 1.6 * EMU_PER_PT)}`,
     '',
-    'Spacing law: generous whitespace beats density. Max ~5 bullets or ~80 words per content slide; overflow means a new slide.',
+    'If content overflows, edit it down, use notes or split the slide within the brief. Keep text readable.',
   ].join('\n')
 }

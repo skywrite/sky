@@ -83,6 +83,7 @@ import { suggestDocsEdit, suggestionAsListed, wrongSuggestion } from './browserS
 import { applyCreationStyle } from './createDocStyle.ts'
 import { DocumentCopies } from './documentCopies.ts'
 import { createScriptTools } from './scriptTools.ts'
+import { slideExamplesTool, type SlideExampleRoots } from './slideExamples.ts'
 import {
   SLIDE_REVIEW_CONCURRENCY,
   inspectListProblem,
@@ -212,6 +213,7 @@ export function createAgentTools(deps: {
   deckCritiquePrompt: string
   /** Vision reviewer instructions for inspect_doc_visually (PDF page review). */
   docCritiquePrompt: string
+  slideExampleRoots?: SlideExampleRoots
   snapshots?: DocSnapshotStore
   /** The editor flow behind suggest_doc_edit; tests stand in for the browser. */
   suggestEdit?: typeof suggestDocsEdit
@@ -584,6 +586,8 @@ export function createAgentTools(deps: {
       },
     },
 
+    view_slide_examples: slideExamplesTool(deps.slideExampleRoots, log),
+
     create_presentation: {
       description:
         'Create a new EMPTY Google Slides presentation, for a deck built request by request with batch_update_slides. A deck built with compose_slides needs no separate creation: pass title there.',
@@ -927,7 +931,7 @@ export function createAgentTools(deps: {
 
     render_svg: {
       description:
-        'Render self-contained SVG markup you author into a staged PNG — the way to create designed background art (gradients, glows, geometric patterns) that the Slides API cannot draw natively. Returns a public URL for stretchedPictureFill backgrounds or createImage. Same lifecycle as upload_image: the staged copy is deleted when the mission ends, so place it before finishing.',
+        'Render self-contained SVG markup into a staged PNG for artwork that native elements cannot express. Returns a public URL for stretchedPictureFill backgrounds or createImage. The staged copy is deleted when the mission ends, so place it before finishing.',
       inputSchema: jsonSchema<{ svg: string; name: string; width?: number; height?: number }>({
         type: 'object',
         properties: {

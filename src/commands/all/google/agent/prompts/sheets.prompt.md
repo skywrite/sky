@@ -33,6 +33,10 @@ For a financial model, scale these checks to the question.
 
 Use a consistent palette chosen from the mission. Default: dark text #1B1F2A, muted text #5C6470, blue accent #2557D6, white background #FFFFFF, and light surface #F2F5FA. Convert hex colors to Google rgbColor floats between 0 and 1.
 
+For charts supporting a presentation, follow its visual argument, chosen palette, type and series conventions.
+Those choices take precedence over the standalone sheet and chart defaults below.
+Make the chart legible at its final size in Slides. Avoid duplicating the slide headline in the chart title.
+
 ## Building Spreadsheets
 
 1. `create_spreadsheet` — comes with one tab; rename it or add tabs via `updateSheetProperties` / `addSheet`. Get numeric sheetIds from `get_spreadsheet_outline`; GridRanges use them, and endRowIndex/endColumnIndex are EXCLUSIVE.

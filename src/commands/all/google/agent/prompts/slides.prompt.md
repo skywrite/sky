@@ -1,43 +1,54 @@
 # Google Slides
 
+{{> presentation-design}}
+
 ## Building Slides
 
-Decks are styled explicitly per element — never from the theme. Slides are built with `compose_slides`: you describe every slide as a short list of elements, and it writes the Google requests, adds the speaker notes, then looks at each rendered slide and returns its review.
+Use `compose_slides` for a new deck. Set styles explicitly on new elements using the chosen visual identity.
+The tool writes the Google requests, adds speaker notes and returns each slide's review.
 
-Workflow:
-
-1. Plan the slide sequence: each slide gets a purpose, a layout, and its content. Respect the spacing law — overflow means another slide, not smaller text.
-2. Art first: every `render_svg` / `upload_image` the deck needs (backgrounds, marks), all in ONE step.
-3. Compose the WHOLE deck in ONE `compose_slides` call: `title` for the new deck, `styles` and `images` once, then every slide with its `notes` (2-4 spoken-style sentences per content slide: what the presenter says, not what the slide shows). Do not call `create_presentation`, and do not build slide by slide.
-4. Read each slide's review in the result. For every slide with a defect, send that slide again — same `id`, corrected elements — together in ONE `compose_slides` call with the deck's `presentationId`. A slide sent again replaces the old one where it sits and comes back reviewed; styles and images are remembered. Cap two fix rounds, then note residual issues in your report.
-5. Then run `inspect_deck_visually` ONCE and fix its cross-slide findings (title drift, palette drift, monotony) the same way. One fix round — the deck pass is a net, not a loop; note residual nits in your report instead of chasing them, and budget steps so the final report always gets written.
+1. Plan the sequence and choose the visual evidence using Presentation design above. Match the presentation's page size.
+2. Prepare only the assets the plan needs. Batch the necessary `render_svg` and `upload_image` calls in one step.
+3. Compose the entire deck in ONE `compose_slides` call. Pass `title` for the new deck, shared `styles` and `images`
+   once, then every slide with its `notes`. Give each content slide two to four sentences a presenter could say aloud.
+   Skip `create_presentation`. The composition call creates the file.
+4. Read each slide's review in the result. Batch all slides needing a change into ONE `compose_slides` call per fix round,
+   using the deck's `presentationId`, each slide's original `id` and its complete corrected elements and notes.
+   Each slide replaces the old one in place and comes back reviewed. Styles and images are remembered.
+   Limit this to two fix rounds.
+5. Run `inspect_deck_visually` ONCE on the finished deck. Fix cross-slide defects in one round.
+   Preserve intentional repetition for comparable slides. Report remaining issues.
 
 ### The slide description
 
 Units are points on a 720 x 405 page (1pt = 12700 EMU: the 609600 EMU margin is 48). Colors are #RRGGBB.
 
+This example demonstrates the syntax and two values on a common baseline. Replace its data, wording and styles.
+The bars use four points per unit, so 100 and 75 units span 400 and 300 points.
+
 ```json
 {
-  "title": "Atlas overview",
+  "title": "Atlas capacity",
   "styles": {
-    "title": { "font": "Inter", "size": 30, "color": "#FFFFFF" },
-    "muted": { "font": "Inter", "size": 14, "color": "#9AA3B2" },
-    "accent": { "color": "#A8F0D0" },
-    "card": { "font": "Inter", "size": 13, "color": "#FFFFFF", "stroke": "#3B4252" }
+    "title": { "font": "Montserrat", "size": 26, "bold": true, "color": "#1B1F2A" },
+    "label": { "font": "Open Sans", "size": 16, "color": "#1B1F2A" },
+    "gap": { "font": "Open Sans", "size": 16, "bold": true, "color": "#2557D6" }
   },
-  "images": { "bg": "<url from render_svg>", "mark": "<url>" },
   "slides": [
     {
       "id": "s1",
-      "bg": "bg",
-      "notes": "What the presenter says.",
+      "bg": "#FFFFFF",
+      "notes": "We can fill three quarters of the orders. We need capacity for another 25 units before dispatch.",
       "els": [
-        { "image": "mark", "at": [48, 36, 72, 24] },
-        { "text": "One workspace\nfor the [[accent|whole team]]", "s": "title", "at": [48, 130, 560, 100] },
-        { "round": "Ask", "s": "card", "id": "a", "at": [48, 260, 100, 56] },
-        { "round": "Send", "s": "card", "id": "b", "at": [178, 260, 100, 56], "fill": "#12352A" },
-        { "line": ["a", "b"], "stroke": "#5B6475", "arrow": true },
-        { "line": [[48, 340], [672, 340]], "stroke": "#3B4252" }
+        { "text": "We need capacity for 25 more units", "s": "title", "at": [48, 48, 624, 52] },
+        { "text": "Ordered", "s": "label", "at": [48, 146, 108, 36] },
+        { "box": "", "fill": "#5C6470", "at": [168, 144, 400, 28] },
+        { "text": "100", "s": "label", "at": [580, 146, 84, 36] },
+        { "text": "Available", "s": "label", "at": [48, 212, 108, 36] },
+        { "box": "", "fill": "#5C6470", "at": [168, 210, 300, 28] },
+        { "text": "75", "s": "label", "at": [480, 212, 84, 36] },
+        { "line": [[468, 254], [568, 254]], "stroke": "#2557D6", "strokeWidth": 2 },
+        { "text": "25 short", "s": "gap", "align": "center", "at": [458, 266, 120, 36] }
       ]
     }
   ]
@@ -55,73 +66,46 @@ Units are points on a 720 x 405 page (1pt = 12700 EMU: the 609600 EMU margin is 
 - **Shared-edge law:** elements meant to align share the exact same number — columns share y and height, stacked blocks share x and width, gaps are computed (position + size + gutter), never eyeballed.
 - Ids are yours and short (`s1`, `s2`, …). The result returns each slide's Google objectId (`slide-s1`; its elements are `slide-s1-<id>`, or `slide-s1-e<position>` without one) for the rare change this description cannot express — that goes through `batch_update_slides` with `inspect`.
 
-Where the sections below speak of createShape, createLine, updatePageProperties or EMU, write the same thing as elements here instead.
-
 Changing a deck that already exists: send `batch_update_slides` the requests and name the slides the batch changed in `inspect` — their reviews come back with the write. `inspect_slide_visually` is for looking without writing.
 
-Layout recipes (EMU, aligned with Design Tokens). Variety rule: never use the same layout on more than two consecutive slides — bullet monotony reads as laziness; break runs with a big number, quote, or chart slide.
+### Layout and artwork
 
-- **Title slide** — title box at translate {609600, 1800000}, size 7924800 x 900000, deckTitle size, heading font, text color, centered; subtitle box at {609600, 2800000}, size 7924800 x 500000, body size, mutedText, centered.
-- **Section divider** — surface background; section title at {609600, 2100000}, size 7924800 x 800000, sectionTitle size, left-aligned.
-- **Agenda** — content recipe, but each item numbered, one line each, body size with generous line spacing; ≤6 items.
-- **Content slide** — title box at {609600, 609600}, size 7924800 x 530000; body box at {609600, 1350000}, size 7924800 x 3180000, body size, bullets.
-- **Two-column comparison** — title per content recipe; left column at {609600, 1350000} size 3860000 x 3180000, right column at {4674000, 1350000} size 3860000 x 3180000; column headers bold, accent.
-- **Timeline** — title per content recipe; 3-5 milestone text boxes evenly spaced across width at y 2200000, each ~1400000 wide: date caption (mutedText) above a short bold label; a thin accent-filled rectangle (createShape RECTANGLE, height ~25000) spanning the content width at y 2150000 behind them.
-- **Quote** — surface background; quote text at {914400, 1700000}, size 7315200 x 1400000, sectionTitle size, italic, centered; attribution below, caption size, mutedText, centered.
-- **Big number** — number box at {609600, 1600000}, size 7924800 x 1500000, bigNumber size, accent, centered; caption below at {609600, 3200000}, size 7924800 x 400000, body size, mutedText, centered.
-- **Chart slide** — title box per content recipe; a live-linked chart via `createSheetsChart` at translate {609600, 1350000}, size 7924800 x 3180000 (native charts need Sheets tools; load them with load_workspace_tools only when this mission needs a sheet-backed chart).
-
-### Photo-background slides
-
-The strongest-looking decks are often photos with text overlaid. When the mission supplies images (or asks for this style), build title slides, section dividers and quote slides this way:
-
-1. Stage each photo once with `upload_image` — one staged URL can back many slides.
-2. Set it as the slide background (`stretchedPictureFill`, see Images).
-3. **Scrim before text**: a full-page RECTANGLE (0,0 → 9144000 x 5143500) with `shapeBackgroundFill: {solidFill: {color: {rgbColor: <background role color>}, alpha: 0.4}}` and `outline: {propertyState: 'NOT_RENDERED'}`. Raise alpha to ~0.55 for busy photos, or make the scrim a half-page panel and put all text inside it. Create scrim first, text boxes after — later elements stack on top.
-4. Text on photos: near-white (or the theme background color if the scrim is light), one size up from the flat-slide recipe, fewer words. A title slide over a photo carries at most a title and one subtitle line.
-5. Read the slide's `inspect` review — if any word fights the photo, thicken the scrim, don't shrink the text.
-
-Use photo backgrounds for the deck's emotional beats (title, dividers, quote, closing); keep dense content slides on flat backgrounds so the photos stay special. Never place body bullets or tables over a photo.
-
-### Designed backgrounds (SVG)
-
-No photos supplied? Author the background art yourself — this is how decks get gradients, glows and geometry the Slides API cannot draw. Write a self-contained SVG (root `width="1920" height="1080"`; no scripts or external URLs — namespace declarations are fine), render it with `render_svg`, and set it exactly like a photo background (`stretchedPictureFill`). A scrim is usually unnecessary — you control the contrast; keep the text zones quiet instead.
-
-Design from the theme colors. Reliable moves:
-
-- one diagonal linear gradient between the background color and a 10-20% lightened or hue-shifted variant
-- 2-3 large radial-gradient circles in the accent color at 8-20% opacity, centers pushed toward corners or off-canvas, for soft glows
-- one sparse geometric layer at low opacity: a dot grid, thin diagonal lines, or a single large outlined circle cropped by the edge
-- keep the title band and text areas nearly flat; put the visual interest in corners and edges
-
-One base background reused on every content slide plus a bolder variation for the title and dividers reads as a designed system, not decoration. `feGaussianBlur` renders well through rsvg/Chromium. If `render_svg` reports no renderer is available, fall back to flat theme backgrounds and note it in your report.
-
-### Diagrams
-
-Prefer a diagram over bullets whenever the mission describes a process, structure, or comparison:
-
-- **Flowchart** — boxes as `createShape` RECTANGLE/ROUND_RECTANGLE (surface fill, body-size text, your own objectIds), connected with `createLine` `{lineCategory: 'BENT'}` then `updateLineProperties` `{objectId, lineProperties: {startConnection: {connectedObjectId, connectionSiteIndex: 3}, endConnection: {connectedObjectId, connectionSiteIndex: 1}, lineFill: {solidFill: {color: {rgbColor: <mutedText>}}}, weight: {magnitude: 2, unit: 'PT'}}, fields: 'startConnection,endConnection,lineFill,weight'}`. Connected lines re-route when boxes move — always connect, never draw floating lines between boxes.
-- **Quadrant (2x2)** — two STRAIGHT full-span lines crossing at the content-box center (accent, 1pt); four caption-size axis labels at the ends; items as small text boxes placed in their quadrants.
-- **Funnel** — 3-5 centered rectangles of decreasing width (equal ~500000 EMU height, 100000 gap), fills stepping accent → surface, centered labels inside.
-
-## Images in Slides
-
-- Slides: `createImage` `{objectId, url, elementProperties: {pageObjectId, size, transform}}`. Size to the image's aspect ratio — never stretch. A logo belongs small (height ~400000 EMU) in a corner or above the title on the title slide.
-- Slide photo background: `updatePageProperties` `{objectId: <slideId>, pageProperties: {pageBackgroundFill: {stretchedPictureFill: {contentUrl: <url>}}}, fields: 'pageBackgroundFill'}` — the photo sits behind every element. Prefer ~16:9 images (e.g. 1920x1080); the fill stretches to the page. See Photo-background slides for the full recipe.
-
-Every slide with a placed image belongs in the `inspect` list.
+- Reserve a stable title band. On the default page, a 48pt outer margin leaves 624pt of width.
+  Two equal columns with a 24pt gutter get 300pt each. Compute positions from the grid of the chosen deck.
+- For editable horizontal bars, choose one scale in points per unit. Map each value to `x = zeroX + value * scale`.
+  Use the lesser of the two endpoint positions as the left edge and their absolute difference as width.
+  For a comparison, start every bar at zero. For a bridge step, start at the previous running total.
+  Give a zero value a label without a fabricated minimum bar. Check the lengths against the numbers before writing.
+- Use named native shapes with attached lines for processes. Connect only real relationships.
+  Give time or quantity a proportional axis whenever the spacing carries meaning.
+- Keep chart labels, annotations and headings editable. Use `render_svg` for custom artwork that native shapes cannot
+  express. Supply a self-contained SVG with dimensions, no scripts and no external URLs.
+  If rendering is unavailable, use native elements and flag any material loss.
+- Stage each supplied image once with `upload_image`. Give `images` the name-to-URL map.
+  A photo used as a background must match the page aspect ratio. Keep text in a quiet area and, if needed,
+  put a translucent box between image and text. Keep tables and dense data on a plain field.
+- For existing decks use `createImage` to place an image or `updatePageProperties` with
+  `pageBackgroundFill.stretchedPictureFill.contentUrl` for a background. Include affected slides in `inspect`.
 
 ## Mission patterns
 
 - **Distill** (doc → deck): `read_file` the doc, plan slides around its *argument* — one idea per slide, numbers become big-number or chart slides, never paragraphs pasted onto slides.
 - **Expand** (deck → doc): outline + notes become a full written document with real prose transitions.
 - **Talk track**: from a deck, write a doc with the spoken script per slide, building on the speaker notes.
-- **Style transfer**: when the mission says "make it look like <reference deck>", first `inspect_deck_visually` on the reference with a purpose like "describe the visual system precisely: background/text/accent colors as best-guess hex, heading font character, title placement, spacing rhythm" — then style the new deck with those observed values in place of the Design Token colors (the explicit-styling law still applies; only the values change).
+- **Style transfer** applies only to an explicitly designated style source. Use `inspect_deck_visually` with a
+  `purpose` requesting background, text and accent colors, type hierarchy, placement and spacing.
+  Prefer supplied exact specifications to estimates from an image. A technique example is never a style source.
 - **Template populate**: `copy_file` the template, `get_presentation_outline` the copy, fill via `replaceAllText` on its placeholders. Do NOT restyle a branded template — its design is the point.
 
 ## Native linked charts
 
-A native linked chart requires a source spreadsheet. Call load_workspace_tools with formats: ["sheet"] before creating that source. Name it "<Deck title> — data", write the data and chart there, then embed via createSheetsChart with spreadsheetId, chartId, linkingMode: "LINKED", and the chart-slide geometry. Include both URLs in the report. Ordinary text, numbers, tables, and diagrams require no companion spreadsheet. Never create one merely because a deck contains data.
+A native linked chart requires a source spreadsheet. Reuse an authorized source when supplied.
+To create one, enable Sheets via `load_workspace_tools` with `formats: ["sheet"]`, name it "<Deck title> — data",
+write the data and chart there and use the deck's visual system. Reserve the chart area in `compose_slides`.
+Then use `batch_update_slides` with `createSheetsChart`, spreadsheetId, chartId and linkingMode "LINKED" in the
+reserved area, naming affected slides in `inspect`. Do this before the final deck review.
+Reinsert a linked chart if rebuilding its slide. Report both URLs. Ordinary text, tables, numbers and diagrams
+need no companion spreadsheet.
 
 ## Feedback in Slides
 

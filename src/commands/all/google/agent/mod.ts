@@ -436,6 +436,7 @@ export default class GoogleAgentTask extends Command {
         target: target ?? undefined,
         scriptTarget,
         snapshots,
+        slideExampleRoots: context.config,
         log,
         state,
         missionModel,

@@ -38,7 +38,8 @@ test('slideDesignPromptSection', () => {
 
   assert({
     given: 'the design-token prompt section',
-    should: 'carry fonts, computed EMU geometry, paste-ready floats, all three palettes, and the derive rule',
+    should:
+      'carry fonts, computed EMU geometry, paste-ready floats and three palettes subordinate to the target identity',
     expected: [true, true, true, true, true, true, true],
     actual: [
       section.includes('Montserrat'),
@@ -47,7 +48,7 @@ test('slideDesignPromptSection', () => {
       section.includes('"red":0.145'),
       section.includes('### dark'),
       section.includes('#C25E2E'),
-      section.includes('derive your own five role values'),
+      section.includes('Use exact brand values') && !section.includes('mandatory'),
     ],
   })
 })

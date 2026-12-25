@@ -1,6 +1,6 @@
 ---
 created: 2026-08-09
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # google:agent — the mission loop and its reliability ladder
@@ -70,6 +70,21 @@ common `agent.prompt.md` is joined only with selected `docs.prompt.md`,
 `slides.prompt.md`, `sheets.prompt.md` and `script.prompt.md`. Slide design tokens accompany Slides
 only. These files use the normal prompt library and its notebook overrides.
 Format-specific instructions belong in their format's prompt.
+
+### Presentation design
+
+The Slides prompt includes `presentation-design.prompt.md` through the prompt library.
+It teaches how to choose evidence and composition. The target deck and brief supply the visual identity.
+The palettes, typography and page grid in `lib/google/design.ts` fill gaps.
+
+The written guide works by itself.
+To opt in to visual examples, map short lowercase technique IDs to paths relative to the media files directory
+in the notebook's `ai/slide-examples.json`, for example `{"value-gap": "library/Atlas/comparison.png"}`.
+Only include images suitable to send to the mission's model.
+Slides loads the index on activation. The model sees IDs and can request up to three previews per mission
+with `view_slide_examples`. The tool reads only indexed PNGs under `library/` (no symlinks, up to 8 MiB and
+16 million pixels each). It removes metadata and sends previews directly to the model.
+These examples never go through Drive staging. Keep them separate from images intended for placement.
 
 ## The timeout ladder
 

@@ -17,6 +17,7 @@ const TOOL_WORKSPACES = {
   batch_update_doc: 'doc',
   inspect_doc_visually: 'doc',
   create_presentation: 'slides',
+  view_slide_examples: 'slides',
   compose_slides: 'slides',
   get_presentation_outline: 'slides',
   batch_update_slides: 'slides',
@@ -57,6 +58,7 @@ const TOOL_ONLY_READS = {
   batch_update_doc: false,
   inspect_doc_visually: true,
   create_presentation: false,
+  view_slide_examples: true,
   compose_slides: false,
   get_presentation_outline: true,
   batch_update_slides: false,
@@ -139,13 +141,21 @@ export async function createMissionWorkspace(deps: {
   // A read-only mission is never offered a tool that changes a file, and one it names anyway refuses.
   const readOnly = deps.readOnly || deps.initial.includes('script')
   const offered = (name: keyof AgentTools) => !readOnly || TOOL_ONLY_READS[name]
+  let exampleIds: string[] = []
   const loaded = new Map<MissionFormat, string>()
   const enable = async (formats: MissionFormat[]) => {
     const added = [...new Set(formats)].filter((kind) => !loaded.has(kind))
     // Load all requested prompts before changing the toolset; a failed read leaves it intact.
     const prompts = await Promise.all(added.map((kind) => deps.loadPrompt(kind)))
+    if (added.includes('slides')) exampleIds = await deps.tools.view_slide_examples.loadIndex()
     for (const [index, kind] of added.entries()) {
-      loaded.set(kind, kind === 'slides' ? `${prompts[index]}\n\n${slideDesignPromptSection()}` : prompts[index]!)
+      let prompt = prompts[index]!
+      if (kind === 'slides') {
+        prompt += `\n\n${slideDesignPromptSection()}`
+        if (exampleIds.length)
+          prompt += `\n\nAvailable view_slide_examples IDs for technique only — ${exampleIds.join(', ')}.`
+      }
+      loaded.set(kind, prompt)
     }
     return added
   }
@@ -198,7 +208,7 @@ export async function createMissionWorkspace(deps: {
   }
   const activeTools = (): Array<keyof typeof tools> => [
     ...(Object.keys(deps.tools) as Array<keyof AgentTools>).filter((name) => {
-      if (!offered(name)) return false
+      if (!offered(name) || (name === 'view_slide_examples' && !exampleIds.length)) return false
       const kind = TOOL_WORKSPACES[name]
       return kind === 'shared' || loaded.has(kind)
     }),

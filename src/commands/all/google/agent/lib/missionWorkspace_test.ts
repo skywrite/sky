@@ -1,21 +1,32 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { isStepCount, streamText } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
+import sharp from 'sharp'
 import { GoogleClient } from '#lib/google/client.ts'
+import { EMU_PER_PT } from '#lib/google/design.ts'
+import { compileDeck } from '#lib/google/slidesCompose.ts'
 import { TestSecretsProvider } from '#lib/secrets/TestSecretsProvider.ts'
+import { PromptCatalog } from '#shared/prompts/catalog.ts'
 import { assert, test } from '#test'
 import type { MissionFormat } from './missionWorkspace.ts'
 import { createMissionWorkspace, missionWorkspaces } from './missionWorkspace.ts'
 import { createAgentTools, createMissionState } from './tools.ts'
 
 const PROMPT_FILES = { doc: 'docs', slides: 'slides', sheet: 'sheets', script: 'script' }
-const prompt = (name: string) => readFile(new URL(`../prompts/${name}.prompt.md`, import.meta.url), 'utf8')
+const catalog = new PromptCatalog({
+  sourceDir: path.resolve(import.meta.dirname, '../prompts'),
+  overrideDir: path.resolve(import.meta.dirname, 'unused-test-overrides'),
+})
+const prompt = (name: string) => catalog.expand(`${name}.prompt.md`)
 
 async function workspace(
   initial: MissionFormat[],
   loadPrompt = (kind: MissionFormat) => prompt(PROMPT_FILES[kind]),
   readOnly = false,
+  exampleDir?: string,
 ) {
   const client = new GoogleClient({
     secrets: new TestSecretsProvider(),
@@ -27,6 +38,7 @@ async function workspace(
   })
   const tools = createAgentTools({
     client,
+    slideExampleRoots: exampleDir ? { DIR_AI: exampleDir, DIR_FILES: exampleDir } : undefined,
     log: () => {},
     state: createMissionState(),
     missionModel: { model: 'test:workspace' },
@@ -149,7 +161,10 @@ for (const kind of ['doc', 'slides', 'sheet', 'script'] as const) {
         sheetInstructions: instructions.includes('## Building Spreadsheets'),
         audit:
           instructions.includes('inspect_cells') && instructions.includes('Independently recompute material totals'),
-        slideTokens: instructions.includes('# Design Tokens (mandatory)'),
+        slideTokens: instructions.includes('# Slide design defaults'),
+        slideDesign:
+          instructions.includes('## Presentation design') && instructions.includes('Never copy their colors'),
+        exampleTool: names.has('view_slide_examples'),
       },
       expected: {
         doc: kind === 'doc',
@@ -165,10 +180,88 @@ for (const kind of ['doc', 'slides', 'sheet', 'script'] as const) {
         sheetInstructions: kind === 'sheet',
         audit: kind === 'sheet',
         slideTokens: kind === 'slides',
+        slideDesign: kind === 'slides',
+        exampleTool: false,
       },
     })
   })
 }
+
+test('the slide design example compiles to editable, proportional bars', async () => {
+  const instructions = await prompt('slides')
+  const example = JSON.parse(instructions.split('```json')[1]!.split('```')[0]!)
+  const deck = compileDeck(example, [])
+  const bars = deck.slides[0]?.requests.flatMap((request) => {
+    const shape = request.createShape as
+      | { shapeType: string; elementProperties: { size: { width: { magnitude: number } } } }
+      | undefined
+    return shape?.shapeType === 'RECTANGLE' ? [shape.elementProperties.size.width.magnitude] : []
+  })
+  assert({
+    given: 'the worked comparison in the expanded design instructions',
+    should: 'build the two bars with the same scale as the stated values and no image dependency',
+    actual: [deck.deckProblems, deck.problems, deck.slides.length, bars],
+    expected: [[], [], 1, [400 * EMU_PER_PT, 300 * EMU_PER_PT]],
+  })
+})
+
+test('a mission can study a curated example only after loading Slides', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'sky-slide-gallery-'))
+  try {
+    await mkdir(path.join(dir, 'library'))
+    await writeFile(path.join(dir, 'slide-examples.json'), JSON.stringify({ 'value-gap': 'library/atlas-private.png' }))
+    await sharp({ create: { width: 8, height: 4, channels: 3, background: '#123456' } })
+      .png()
+      .toFile(path.join(dir, 'library/atlas-private.png'))
+    const selected = await workspace(['doc'], undefined, true, dir)
+    const refused = await selected.tools.view_slide_examples.execute({ ids: ['value-gap'] })
+    const fake = model([
+      [{ type: 'tool-call', toolCallId: 'load', toolName: 'load_workspace_tools', input: '{"formats":["slides"]}' }],
+      [{ type: 'tool-call', toolCallId: 'look', toolName: 'view_slide_examples', input: '{"ids":["value-gap"]}' }],
+    ])
+    const stream = streamText({
+      model: fake,
+      instructions: selected.instructions(),
+      messages: [{ role: 'user', content: 'Review how the Atlas deck could show the gap.' }],
+      tools: selected.tools,
+      activeTools: selected.activeTools(),
+      prepareStep: selected.prepareStep,
+      stopWhen: isStepCount(4),
+    })
+    await stream.text
+    const calls = fake.doStreamCalls
+    const result = calls[2]?.prompt
+      .flatMap((message) => (message.role === 'tool' ? message.content : []))
+      .find((part) => part.type === 'tool-result' && part.toolCallId === 'look')
+    const output = result?.type === 'tool-result' ? result.output : undefined
+    assert({
+      given: 'a read-only mission selects a visual example from its newly enabled Slides workspace',
+      should: 'send only the chosen image to the model, without an asset path, upload or Google write',
+      actual: {
+        refused: String(refused).includes('call load_workspace_tools'),
+        available: calls.map((call) => call.tools?.some((tool) => tool.name === 'view_slide_examples')),
+        index: calls.map((call) => call.prompt.some((m) => m.role === 'system' && m.content.includes('value-gap'))),
+        uploads: calls.some((call) => call.tools?.some((tool) => tool.name === 'upload_image')),
+        privatePath: JSON.stringify(calls).includes('atlas-private.png'),
+        image:
+          output?.type === 'content' &&
+          output.value.some(
+            (part) => part.type === 'file-data' && part.mediaType === 'image/png' && part.data.startsWith('iVBOR'),
+          ),
+      },
+      expected: {
+        refused: true,
+        available: [false, true, true],
+        index: [false, true, true],
+        uploads: false,
+        privatePath: false,
+        image: true,
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('loading another workspace adds its tools and prompt on the next model step', async () => {
   const reads: MissionFormat[] = []
