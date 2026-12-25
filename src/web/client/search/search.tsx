@@ -309,6 +309,9 @@ function Preview({
             {item.date && <span>{item.date}</span>}
           </div>
         </div>
+        {item.relativePath && (
+          <a href={'/collections?document=' + encodeURIComponent(item.relativePath)}>Manage collections</a>
+        )}
         {item.properties.length > 0 && (
           <dl>
             {item.properties.map(({ label, value }, index) => (
@@ -701,7 +704,7 @@ export function SearchWorkspace({
                     : 'Search names, dates, titles, and document text.'}
                 </p>
               </div>
-              {initial.kind !== 'more' && (initial.query.trim() || initial.kind !== 'all') && (
+              {(initial.query.trim() || initial.kind !== 'all') && (
                 <Button
                   size="compact-sm"
                   variant="primary-quiet"

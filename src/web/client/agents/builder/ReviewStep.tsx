@@ -325,7 +325,12 @@ export function ReviewStep({
               change={(folders) => update({ folders })}
               disabled={busy}
             />
-            <CollectionSelection value={draft.selection} who={name} change={(selection) => update({ selection })} />
+            <CollectionSelection
+              context={[fields.responsibilities, fields.outcome].filter(Boolean).join('\n')}
+              value={draft.selection}
+              who={name}
+              change={(selection) => update({ selection })}
+            />
           </fieldset>
         )}
       </details>

@@ -163,6 +163,9 @@ export function ConversationMain({ ymd, slug, go }: { ymd: string; slug: string;
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item onClick={() => go(fileHref(file))}>Open in Explorer</Menu.Item>
+                  <Menu.Item onClick={() => go('/collections?document=' + encodeURIComponent(file))}>
+                    Manage collections
+                  </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </nav>
