@@ -1,6 +1,6 @@
 /**
  * The model providers' keys, each on its own page under Connections ›
- * Services: Anthropic, OpenAI, Gemini and Cerebras. A pasted key is checked with the
+ * Services. A pasted key is checked with the
  * provider before it goes in the keychain, and every visit asks again, so a
  * revoked key reads as refused. A key still in Sky's src/.env file shows as
  * such until one is saved here; the keychain's key wins.

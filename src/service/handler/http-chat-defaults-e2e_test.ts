@@ -1,12 +1,13 @@
 import * as path from 'node:path'
 import type { Page } from 'playwright'
-import type { ResolvedModel } from '#shared/ai/models.ts'
+import { PROFILES, type ResolvedModel } from '#shared/ai/models.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
 import { removeConfigValue, setConfigValue } from '#shared/config/write.ts'
 import { assert, test } from '#test'
 import { EFFORTS, type Effort } from '#universal/ai/effort.ts'
 import { replyThreadTestHost } from './chat/replyThreadsTestHelpers.ts'
 import { maybeScreenshot, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { profileLabel } from './settings/mod.ts'
 
 test(
   {
@@ -14,10 +15,13 @@ test(
     timeout: 60000,
   },
   async (t) => {
+    const flash = 'default-openrouter-deepseek-v4.1-flash-1214'
+    const router = PROFILES[flash]
     const presets = [
       { name: 'starter', label: 'Starter', provider: 'openai', model: 'gpt-6.1-sol' },
       { name: 'atlas', label: 'Atlas', provider: 'anthropic', model: 'claude-opus-5-6' },
       { name: 'sample', label: 'Sample', provider: 'gemini', model: 'gemini-4-neon' },
+      { name: flash, label: profileLabel(router), provider: router.provider, model: router.model },
     ]
     let profile = 'starter'
     let effort: Effort | undefined
@@ -121,6 +125,9 @@ test(
           actual: [await page.title(), await makeDefault.count(), await suggestion.count()],
           expected: ['sky:chat - New chat', 0, 0],
         })
+        await picker.click()
+        await page.getByRole('option', { name: 'DeepSeek V4.1 Flash 1214', exact: true }).waitFor()
+        await page.keyboard.press('Escape')
         await page.getByRole('radio', { name: 'Low' }).click()
         await makeDefault.click()
         await button('Undo').waitFor()
@@ -344,6 +351,29 @@ async function checkBuilderAssignment(page: Page, origin: string) {
   await save.click()
   await builder.getByText('Follows Reasoning').waitFor()
   await builder.getByText('Claude Opus 5.6').waitFor()
+  const coding = page.getByRole('link', { name: 'Change model for Agent coding' })
+  await coding.getByText('Follows Reasoning').waitFor()
+  await page.goto(`${tasks}/agent-coding`)
+  const editor = page.getByRole('dialog', { name: 'Agent coding' })
+  await editor.getByText('Specific preset', { exact: true }).click()
+  await editor.getByPlaceholder('Choose a preset').click()
+  await page.getByRole('option', { name: /DeepSeek V4\.1 Flash 1214/ }).click()
+  const codingTitle = await page.title()
+  await editor.getByRole('button', { name: 'Save assignment' }).click()
+  await coding.getByText('Specific preset').waitFor()
+  await page.reload()
+  await coding.getByText(/DeepSeek V4\.1 Flash 1214/).waitFor()
+  await builder.getByText('Follows Reasoning').waitFor()
+  await coding.click()
+  await editor.getByRole('button', { name: 'Reset to default' }).click()
+  await editor.getByRole('button', { name: 'Save assignment' }).click()
+  await coding.getByText('Follows Reasoning').waitFor()
+  assert({
+    given: 'a direct link to the agent coding model',
+    should: 'identify the task while editing',
+    actual: codingTitle,
+    expected: 'sky · Agent coding model',
+  })
   const overview = 'sky · Models by Task'
   const assignment = 'sky · Agent builder model'
   assert({

@@ -113,6 +113,12 @@ test(
     app.get('/settings/_api/connections', (c) =>
       c.json({ google: { client: false, accounts: [], setup: [] }, secrets: [] }),
     )
+    let routerKey = false
+    app.get('/settings/_api/connections/keys/openrouter', (c) => c.json({ source: routerKey ? 'keychain' : null }))
+    app.post('/settings/_api/connections/keys/openrouter', async (c) => {
+      routerKey = (await c.req.json()).key === 'synthetic-key'
+      return c.json({ ok: routerKey }, routerKey ? 200 : 400)
+    })
     app.get('/settings/_api/connections/slack', (c) => c.json({ installed: false }))
     app.route('/', createTestHttpApp([path.join(root, 'journal')]))
     const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
@@ -454,6 +460,23 @@ test(
           [true, true, false].map((enabled) => ({ email, enabled })),
           [],
         ],
+      })
+
+      await page.goto(`${base}/settings/connections/openrouter`)
+      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      await page.getByLabel('API key', { exact: true }).fill('synthetic-key')
+      await page.getByRole('button', { name: 'Save to keychain' }).click()
+      await page.getByText('Saved. OpenRouter accepts the key.').waitFor()
+      const routerTitle = await page.title()
+      await page.getByRole('button', { name: '‹ Connections' }).click()
+      await page.getByRole('button', { name: 'Manage OpenRouter key' }).waitFor()
+      await page.goBack()
+      await page.getByText('Saved in your keychain.').waitFor()
+      assert({
+        given: 'a direct visit to the OpenRouter key page and a saved test key',
+        should: 'preserve the provider and the connection across navigation',
+        actual: [routerTitle, await page.title(), routerKey],
+        expected: ['sky · OpenRouter', 'sky · OpenRouter', true],
       })
 
       // An overnight success is transient in the shell and stays available in About Sky.

@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Settings — the web's settings section
@@ -195,12 +195,10 @@ Pages:
   Google setup and Connections link here; the former `/settings/credentials/typesafe`
   link remains supported. See
   `_shared-ts/ai/docs/2026-09-17-typesafe-jev.md`.
-- **Connections → Anthropic, OpenAI, Gemini, Cerebras, SubQ** — `/settings/connections/<provider>`
-  (`providerKeys.ts`, routes under `/keys/<provider>`): the five model providers'
-  keys, set up the way TypeSafe's is.
-  A pasted key is checked with a lightweight authenticated provider request (listing models, or `GET /v1/files?limit=1`
-  for SubQ) and stored as `<provider>/main` only when accepted; every visit checks again, so the row reads Connected,
-  Refused or Not set.
+- **Connections → Anthropic, OpenAI, Gemini, Cerebras, OpenRouter, SubQ** — `/settings/connections/<provider>`
+  uses `providerKeys.ts` and the routes under `/keys/<provider>`.
+  Sky checks a pasted key by listing models, calling `GET /api/v1/key` for OpenRouter or `GET /v1/files?limit=1` for SubQ.
+  It stores accepted keys as `<provider>/main` and checks them again on every visit.
   A key still in `src/.env` reads as such until one is saved here.
   Where Sky reads these keys: [Providers and their keys](../../../../_shared-ts/ai/docs/README.md#providers-and-their-keys).
 - **Extensions** — `/settings/extensions`: the installed extensions, each
@@ -346,7 +344,7 @@ Tests script every part; route and browser tests use fake SDK clients and
 | Account integration grants | the keychain, through `context.secrets`; managed by Connections |
 | Website logins, passkeys and verification codes | the user's password manager; no inventory or secret reads in Settings |
 | Password manager setup preferences | `state/credentials/sources.json` — metadata only, not sign-in authorization |
-| Provider API keys | the keychain, under `<provider>/main`, managed and validated under Connections for Anthropic, OpenAI, Gemini, Cerebras, SubQ, and TypeSafe; the five language-model providers check the keychain first and fall back to `src/.env` |
+| Provider API keys | the keychain, under `<provider>/main`, managed and validated under Connections for Anthropic, OpenAI, Gemini, Cerebras, OpenRouter, SubQ, and TypeSafe. The six language-model providers check the keychain first and fall back to `src/.env` |
 
 The config file stays free of secrets. Connections shows presence, usernames
 and key tails. Settings has no endpoint for revealing stored credential values.

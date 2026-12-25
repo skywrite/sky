@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # Model registry — roles, profiles, providers
@@ -18,7 +18,7 @@ updated: 2026-12-22
   in pickers and Settings (else the model's name). The shipped set is `defaultProfiles.ts`; a person's own come from
   `ai.profiles` in `~/.sky/config.jsonc` (config wins on a name clash).
 - **provider** — the AI-SDK provider the profile resolves through
-  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`, `subq`).
+  (`anthropic`, `openai`, `gemini`, `ollama`, `lm-studio`, `cerebras`, `openrouter`, `subq`).
 
 The UI calls profiles **presets**. A preset owns its model, default effort,
 and provider options. Roles point to presets; they do not own another copy
@@ -158,6 +158,9 @@ brought back after a restart sends the prompts it sent before (`ChatStore/autosa
   Concurrent research calls can exhaust the minute token budget even when each request fits the context window.
   When Cerebras returns that throttle without a retry delay, its fetch supplies the reset time or gives the quota
   nearly a minute to refill so the SDK can retry the rejected request.
+- `openrouter` (`llm/openrouterProvider.ts`) uses `openrouter/main` or `OPENROUTER_API_KEY`.
+  Keep provider-qualified model IDs intact when calling Chat Completions at `openrouter.ai/api/v1`.
+  The [agent relay](../../../lib/agents/docs/README.md#sharing-model-access) only accepts built-in model IDs.
 - `subq` (`llm/subqProvider.ts`) reads its key from the OS keychain entry
   `subq/main` (Settings → Connections → SubQ, or `sky secrets:set subq main`)
   and falls back to `SUBQ_API_KEY` from `src/.env`. One key serves both
@@ -172,7 +175,7 @@ The authenticated fetch observes cancellation while waiting for credentials and 
 It cancels only the caller's wait, leaving the secrets provider's shared read available to other callers.
 Late completion of a cancelled read cannot start that caller's request.
 
-All seven language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
+All eight language-model adapters use `llm/modelFetch.ts` so Bun's five-minute socket idle default cannot cut a quiet
 generation short before the transcript pipeline's 20-minute deadline.
 The shared fetch forwards caller cancellation and uses a 20-minute idle backstop.
 Claude, OpenAI and Gemini also share a guard (`llm/idleGuardFetch.ts`) that gives up on a stream gone silent, since a
@@ -243,7 +246,8 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
   named by profile so repointing the reasoning role does not move it.
 - Superseded profiles stay in the catalog unless explicitly retired: a
   person's config or a command flag may still name them. The retired
-  built-ins are Opus 5.5 and Sonnet 5.5 (2026-12-22), SubQ Savant 1.4 (2026-12-21),
+  built-ins are OpenRouter’s Qwen3 Coder Next, GPT-OSS 120B, DeepSeek V3.2 and Kimi K2.5 (2026-12-23),
+  Opus 5.5 and Sonnet 5.5 (2026-12-22), SubQ Savant 1.4 (2026-12-21),
   GPT-6 Astra and GPT-6.2 Astra (2026-12-11), Fable 5.1 (2026-11-09),
   Haiku 4.5 (2026-10-08), Sonnet 5 (2026-09-28),
   Opus 5 (2026-09-22), Opus 4.6/4.8,
@@ -263,8 +267,8 @@ recorded verdicts. See the [2026-09-17](2026-09-17-typesafe-jev.md) note and
     off every agent until its machine catches up.
 - Compare the two models’ default effort before replacing a preset that states none.
   Sonnet went from high on 5.5 to medium on 5.6, so `default-sonnet-5.6` states high.
-- Pi has its own model list and runs on the Reasoning role. Moving that role to a new model needs a Pi release that
-  knows it, or every terminal job an agent delegates stops with “Pi does not recognize”.
+- Pi has its own model list. The Agent coding task follows Reasoning unless pinned.
+  Check Pi supports the provider, model ID and transport before changing either default.
 - [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has standard and Fast presets
   (`default-gpt-6.3-astra` and `default-gpt-6.3-astra-fast`) at high effort.
   Frontier uses a separate standard-tier preset at xhigh effort. Changing effort preserves the selected service tier.

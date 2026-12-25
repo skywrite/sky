@@ -115,7 +115,7 @@ New agent setup selects **Use my AI connections** by default under **Settings & 
 The owner can adjust the daily limits or opt out before creation.
 The creation screen discloses provider charges beside the action.
 Saved drafts and existing agents keep their settings.
-Change access later in **Agents → Profile → Shared Models**.
+Change access later in the agent's **Settings → AI & Shared Models**.
 
 Both Sky installations need this feature.
 The agent chooses its own presets and constructs its own requests.
@@ -131,8 +131,8 @@ The connection goes away while the owner’s Sky restarts.
 Pi repeats a lost request for up to a minute, which outlasts that.
 
 Treat the VM as an untrusted caller, even when its agent prompt says to stay within a role.
-The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, Cerebras, SubQ and Jev models,
-and for the built-in models it just replaced, because an agent’s machine updates after the owner’s.
+The host allows specific model operations for Sky’s built-in Anthropic, OpenAI, Gemini, OpenRouter, Cerebras,
+SubQ and Jev models. It also allows recently replaced built-ins because an agent’s machine updates after the owner’s.
 It also accepts OpenAI image creation and edits, and transcription with inline files.
 It rejects arbitrary destinations, redirects, saved response references, hosted file retrieval and server tools.
 Live voice and account management require separate access.
@@ -141,6 +141,9 @@ The host sees the request and response in transit, and forwards the request to t
 The default daily limit per agent is 100 requests, including up to 4 images.
 Token checks, cache refreshes and retries count toward the limit, which resets on the host’s calendar day.
 Costs vary by model and request size.
+The optional OpenRouter ceiling limits the input and output prices per million tokens on shared requests.
+The host supplies that routing constraint and rejects guest-supplied providers, plugins and model fallbacks.
+Use the OpenRouter key's credit limit to cap total spending across everyone sharing it.
 The host keeps the settings and current day’s per-model counts in `inference.json` and `inference-usage.json`
 beside the registration. Disabling sharing closes the channel and cancels active calls.
 Separate guest keys and any existing SmolVM credential bindings have independent permissions and billing.
@@ -507,7 +510,10 @@ The agent's own web chat and `sky ai:chat` can also delegate directly and show t
 Sky owns the brief and evaluates the result.
 `delegate_to_terminal_agent` gives Pi the objective, context, constraints and expected outcome.
 Pi runs its own model and tool loop from the guest home in a fresh session.
-The agent’s **Reasoning** preset must select a model Pi recognizes from Anthropic, OpenAI or Gemini.
+**AI → Models → By Task → Agent coding** in the guest follows **Reasoning** by default.
+Pick an Anthropic, OpenAI, Gemini or OpenRouter preset Pi recognizes.
+Setup can seed this task and optionally the guest’s Reasoning role once.
+Later guest changes and resets survive restarts.
 Pi uses the same provider transport as Sky, including the shared connection and its limits when enabled.
 The adapter sends the full conversation inline on each Anthropic request.
 This keeps the relay independent of provider-stored message threads in the owner's account.
