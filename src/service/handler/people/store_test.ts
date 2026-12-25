@@ -2485,6 +2485,40 @@ test('A strong spoken alias can win over a higher ranked homophone in a househol
   }
 })
 
+test('Attachment rel links appear in profile activity without shifting lastInteraction', async () => {
+  const f = await fixture()
+  try {
+    await f.seed('people/Jane-Doe.md', '---\nname: Jane Doe\n---\n')
+    await f.seed('people/Maya-Lin.md', '---\nname: Maya Lin\n---\n')
+    await f.seed('time/2026/W04/01-20/meeting_Sync.md', '---\nwhen: 2026-01-20\nwho: Jane Doe\n---\n# Sync\n')
+    await f.seed(
+      'time/2026/W24/06-14/journal_Park-Day.md',
+      '---\nwhen: 2026-06-14\nattachments:\n  - file: 2026-06-14_Kite.jpg\n    rel: Jane Doe, Maya Lin\n---\n# Park Day\n',
+    )
+    const index = await f.profiles.index()
+    const janeSummary = index.people.find((p) => p.name === 'Jane Doe')
+    const mayaSummary = index.people.find((p) => p.name === 'Maya Lin')
+    const mayaDetail = await f.profiles.detail('person', 'people/Maya-Lin.md')
+    assert({
+      given: 'a newer journal that tags Jane and Maya only via attachment rel',
+      should:
+        'keep Jane’s lastInteraction on the earlier meeting, leave Maya’s null, and show Maya’s activity via attachment',
+      actual: {
+        janeLast: janeSummary?.lastInteraction,
+        mayaLast: mayaSummary?.lastInteraction,
+        mayaActivity: mayaDetail.activity.map((a) => [a.path, a.via]),
+      },
+      expected: {
+        janeLast: '2026-01-20',
+        mayaLast: undefined,
+        mayaActivity: [['time/2026/W24/06-14/journal_Park-Day.md', 'attachment']],
+      },
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('Saving person profiles preserves preferred, legal, and other name order', async () => {
   const f = await fixture()
   try {
