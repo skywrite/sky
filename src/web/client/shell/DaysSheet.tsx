@@ -5,7 +5,7 @@ import './DaysSheet.css'
 
 /**
  * On a phone the day's date opens what the sidebar lists under Today: today itself, Needs You,
- * tomorrow, the past days and the two weeks. Choosing one goes there and closes the sheet.
+ * Waiting On, tomorrow, the past days and the two weeks. Choosing one goes there and closes the sheet.
  */
 export function DaysSheet({
   opened,

@@ -6,6 +6,7 @@ const OWN: Record<string, { icon: SidebarIconName; label: string }> = {
   agents: { icon: 'agents', label: 'Agents' },
   chat: { icon: 'chat', label: 'Chat' },
   decisions: { icon: 'future', label: 'Decisions' },
+  Meeting: { icon: 'people', label: 'Meeting' },
   projects: { icon: 'projects', label: 'Projects' },
   promises: { icon: 'today', label: 'Your daily summary' },
 }

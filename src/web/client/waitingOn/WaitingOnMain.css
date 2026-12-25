@@ -1,0 +1,102 @@
+/* Waiting On. It is laid out like Needs You and shares its blocks, rows and dialog. Only what differs is here. */
+
+.sky-wo-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 28px;
+}
+.sky-wo-head > .sky-ny-btn {
+  flex: none;
+  margin-bottom: 6px;
+}
+.sky-wo-head > .sky-ny-btn[aria-pressed='true'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+.sky-wo-part:first-child > :first-child {
+  margin-top: 30px;
+}
+
+/* Work that can be left alone steps back. */
+.sky-wo-place[data-calm] .sky-ny-row-line {
+  color: var(--sky-text-2);
+}
+.sky-ny-ghead + .sky-wo-place > .sky-ny-item,
+.sky-wo-bare > .sky-wo-place:first-child > .sky-ny-item {
+  border-top: 0;
+}
+/* Sorted by person, a line falls only between people. */
+.sky-wo-place[data-same] > .sky-ny-item {
+  border-top-color: transparent;
+}
+.sky-wo-bare {
+  padding-top: 8px;
+}
+
+/* The bar that leads to the other page: it names the page, and the arrow points there. */
+.sky-wo-bar a:not(.sky-ny-name) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  color: var(--sky-accent);
+  text-decoration: none;
+}
+
+/* What was said, by whom and when. */
+.sky-wo-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+}
+.sky-wo-facts > div {
+  display: contents;
+}
+.sky-wo-facts dt {
+  padding-top: 2px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--sky-text-2);
+}
+.sky-wo-facts dd {
+  font-size: 17.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sky-wo-facts :is(time, .sky-ny-link) {
+  font-size: 15.5px;
+  white-space: nowrap;
+}
+.sky-wo-facts time {
+  color: var(--sky-dim);
+}
+
+@media (max-width: 900px) {
+  .sky-wo-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .sky-wo-head > .sky-ny-btn {
+    margin-bottom: 0;
+  }
+  .sky-wo-part:first-child > :first-child {
+    margin-top: 24px;
+  }
+  .sky-wo-bar {
+    width: calc(100% + 8px);
+    margin-inline: -4px;
+  }
+  .sky-wo-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .sky-wo-facts > div {
+    display: block;
+  }
+  .sky-wo-facts > div + div {
+    margin-top: 10px;
+  }
+}

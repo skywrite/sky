@@ -200,6 +200,7 @@ the ask, every request, linked work, and voice questions.
 Today is a primary sidebar destination above Future, Chat, Outbox (when enabled), Projects, and Agents.
 It always opens the notebook's current day at `/`. Needs You sits beneath it on every page that shows these
 destinations, with how many things are on it; see the [Needs You design](../../service/handler/needsYou/docs/README.md).
+Waiting On follows, with how many are off track; see the [Waiting On design](../../lib/waitingOn/docs/README.md).
 Tomorrow, recent days, This Week, and Next Week follow only on day, week, streaks, and day-files pages.
 Tomorrow shares the indented date group with Yesterday and the other dates.
 Subdued blue text and a divider separate it from **Past Days**, with no extra
@@ -269,7 +270,8 @@ Tapping outside, More again, Escape, or going anywhere closes it.
 
 The rest of the sidebar has a place on the page it belongs to:
 
-- The day's date opens Needs You, Tomorrow, the past days and the weeks in a sheet (`client/shell/DaysSheet.tsx`).
+- The day's date opens Needs You, Waiting On, Tomorrow, the past days and the weeks in a sheet
+  (`client/shell/DaysSheet.tsx`).
   It shares `client/shell/DayNav.tsx` with the sidebar.
 - `/settings` opens the Settings Hub (`client/settings/SettingsHome.tsx`, ordered by `homeSections.ts`) on both
   desktop and phone, keeping the main workspace sidebar in place on wide screens.

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { inPlace } from '../shell/inPlace.ts'
+import { WAITING_ON_HREF } from '../waitingOn/routes.ts'
 import { Glance } from './Glance.tsx'
 import { NeedsList } from './NeedsList.tsx'
 import { Quiet } from './Quiet.tsx'
@@ -39,9 +40,12 @@ export function NeedsYouMain({
     <main className="sky-main">
       <div className="sky-scroll">
         <div className="sky-ny-col">
-          <nav className="sky-ny-crumb" aria-label="Today">
+          <nav className="sky-ny-crumb" aria-label="Nearby pages">
             <a href="/" onClick={(event) => inPlace(event, () => navigate('/'))}>
               ‹ Today
+            </a>
+            <a href={WAITING_ON_HREF} onClick={(event) => inPlace(event, () => navigate(WAITING_ON_HREF))}>
+              Waiting On ›
             </a>
           </nav>
           {report && unconnected !== null ? (

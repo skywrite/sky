@@ -99,6 +99,10 @@ import { useSidebarShortcuts } from './shell/useSidebarShortcuts.ts'
 import { StreaksMain } from './streaks/streaks.tsx'
 import { TrackingMain } from './tracking/tracking.tsx'
 import { AuditionMain } from './voice/audition.tsx'
+import { waitingOnRouteOf } from './waitingOn/routes.ts'
+import { SidebarWaitingOn } from './waitingOn/SidebarWaitingOn.tsx'
+import { useWaitingOn } from './waitingOn/useWaitingOn.ts'
+import { WaitingOnMain } from './waitingOn/WaitingOnMain.tsx'
 import { useWeek, weekHref, weekIdOf, WeekMain } from './week/week.tsx'
 import { isWhiteboardPath } from './whiteboard/routes.ts'
 import { WhiteboardMain } from './whiteboard/WhiteboardMain.tsx'
@@ -290,10 +294,13 @@ function Canvas() {
   // /needs-you is what only the owner can settle, /needs-you/<id> one of those things open over the list.
   const needsYouRoute = needsYouRouteOf(path)
   const isNeedsYou = needsYouRoute !== null
-  // An agent's notebook has no owner waiting on it.
+  // /waiting-on is what others owe the owner, /waiting-on/<id> one of those things open over the list.
+  const waitingOnRoute = waitingOnRouteOf(path)
+  const isWaitingOn = waitingOnRoute !== null
+  // An agent's notebook has no owner waiting on it, or waiting on anyone.
   useEffect(() => {
-    if (agent && isNeedsYou) go('/', true)
-  }, [isNeedsYou, go])
+    if (agent && (isNeedsYou || isWaitingOn)) go('/', true)
+  }, [isNeedsYou, isWaitingOn, go])
   const isSearch = path === '/search'
   const isWhiteboard = isWhiteboardPath(path)
   // '' is the explorer itself, a path is a file open in it, null is any other page.
@@ -399,6 +406,7 @@ function Canvas() {
     !isStreaks &&
     !isResponseScore &&
     !isNeedsYou &&
+    !isWaitingOn &&
     !isSearch &&
     !isWhiteboard &&
     !isWeek &&
@@ -438,6 +446,7 @@ function Canvas() {
       isStreaks ||
       isResponseScore ||
       isNeedsYou ||
+      isWaitingOn ||
       isWhiteboard ||
       isProjects ||
       isAgents ||
@@ -475,6 +484,7 @@ function Canvas() {
     isStreaks,
     isResponseScore,
     isNeedsYou,
+    isWaitingOn,
     isOutbox,
     peopleRoute,
     placesRoute,
@@ -513,6 +523,7 @@ function Canvas() {
     isStreaks ||
     isResponseScore ||
     isNeedsYou ||
+    isWaitingOn ||
     filesRoute !== null ||
     meetingRoute !== null ||
     messageRoute !== null ||
@@ -534,8 +545,13 @@ function Canvas() {
   const tomorrowActive = showDateNav && !isWeek && tomorrowYmd !== null && activeDayYmd === tomorrowYmd
   // The sidebar counts what needs the owner on every page. A phone shows it only on the page and in its sheet.
   const needsYou = useNeedsYou(!agent && (!narrow || isNeedsYou || daysOpen), isNeedsYou)
-  const needsYouRow = !agent && <SidebarNeedsYou needsYou={needsYou} active={isNeedsYou} navigate={navigate} />
-  // Needs You, tomorrow, the past days and the two weeks: under Today in the sidebar, and in a phone's days sheet.
+  const waitingOn = useWaitingOn(!agent && (!narrow || isWaitingOn || daysOpen), isWaitingOn)
+  const needsYouRow = !agent && (
+    <SidebarNeedsYou needsYou={needsYou} active={isNeedsYou} navigate={navigate}>
+      <SidebarWaitingOn waitingOn={waitingOn} active={isWaitingOn} navigate={navigate} />
+    </SidebarNeedsYou>
+  )
+  // Needs You, Waiting On, tomorrow, the past days and the two weeks: under Today, and in a phone's days sheet.
   const dayNav = {
     lead: needsYouRow,
     tomorrowYmd,
@@ -926,6 +942,8 @@ function Canvas() {
           <ResponseScoreMain navigate={navigate} />
         ) : needsYouRoute && !agent ? (
           <NeedsYouMain open={needsYouRoute.open} needsYou={needsYou} navigate={navigate} onAsk={askInNewChat} />
+        ) : waitingOnRoute && !agent ? (
+          <WaitingOnMain open={waitingOnRoute.open} waitingOn={waitingOn} navigate={navigate} />
         ) : isWhiteboard ? (
           <WhiteboardMain search={search} navigate={navigate} />
         ) : isCollections ? (

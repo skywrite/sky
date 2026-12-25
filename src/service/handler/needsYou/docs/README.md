@@ -8,6 +8,7 @@ updated: 2026-12-24
 `/needs-you` lists what only the owner can settle: replies, decisions, approvals, questions and promises.
 This folder gathers the rows; `web/client/needsYou/` is the page.
 Its count sits under Today in the sidebar, and in the sheet behind the day's date on a phone.
+[Waiting On](../../../../lib/waitingOn/docs/README.md) is its counterpart: what others owe the owner.
 
 **From Agents** gathers agent requests, including [code reviews](../../../../lib/agents/docs/README.md#requesting-an-owner-review).
 Urgent requests appear once in the first group. Each keeps its usual action and the source owns its resolution.

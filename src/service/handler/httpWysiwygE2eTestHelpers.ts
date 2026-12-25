@@ -495,6 +495,8 @@ export async function runWysiwygE2e(
     needsResponse?: import('#lib/needsResponse/mod.ts').NeedsResponseHost
     /** Script what Needs You's requests and promises say; left out, each shows its own words */
     needsYou?: import('./http.ts').HttpHandlerOptions['needsYou']
+    /** Serve Waiting On over this list; left out, its page has nothing to load */
+    waitingOn?: import('./http.ts').HttpHandlerOptions['waitingOn']
     todoPriority?: import('./day/mod.ts').DayRoutesOptions['todoPriority']
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
     journal?: import('./journal/mod.ts').JournalOptions
@@ -586,6 +588,7 @@ export async function runWysiwygE2e(
         proofread: options.proofread,
         needsResponse: options.needsResponse,
         needsYou: options.needsYou,
+        waitingOn: options.waitingOn,
         reminderPriority: options.reminderPriority ?? {
           rank: async ({ tasks }) => tasks.map(() => 0),
           context: async () => [],

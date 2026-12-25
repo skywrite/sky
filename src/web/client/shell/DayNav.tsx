@@ -3,8 +3,8 @@ import type { DayRef } from '../day/day.tsx'
 import { type WeekData, weekHref } from '../week/week.tsx'
 
 /**
- * Needs You, then tomorrow, the past days and the two weeks: under Today in the sidebar, and in
- * the sheet a phone opens from the day's date.
+ * Needs You and Waiting On, then tomorrow, the past days and the two weeks: under Today in the
+ * sidebar, and in the sheet a phone opens from the day's date.
  */
 export function DayNav({
   lead,
@@ -17,7 +17,7 @@ export function DayNav({
   thisWeek,
   navigate,
 }: {
-  /** Needs You's row. An agent's notebook has no owner waiting on it, so it has none. */
+  /** The rows of Needs You and Waiting On. An agent's notebook has no owner to keep them for, so it has none. */
   lead?: ReactNode
   tomorrowYmd: string | null
   tomorrowActive: boolean

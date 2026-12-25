@@ -1126,6 +1126,12 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       ? c.json({ message: 'Not found.' }, 404)
       : c.html(renderAppHtml('sky · Needs You')),
   )
+  app.get('/waiting-on', (c) => c.html(renderAppHtml('sky · Waiting On')))
+  app.get('/waiting-on/*', (c) =>
+    c.req.path === '/waiting-on/_api' || c.req.path.startsWith('/waiting-on/_api/')
+      ? c.json({ message: 'Not found.' }, 404)
+      : c.html(renderAppHtml('sky · Waiting On')),
+  )
   app.get('/streaks', (c) => c.html(renderAppHtml('sky · Streaks')))
   app.get('/responses', (c) => c.html(renderAppHtml('sky · Response Score')))
   app.get('/streaks/*', (c) =>
