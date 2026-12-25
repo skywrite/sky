@@ -1,6 +1,6 @@
 ---
 created: 2026-12-13
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Git updates and notebook verification
@@ -14,13 +14,14 @@ There is no dependency on the VM manager.
 
 | Stage | Responsibility |
 | --- | --- |
+| Firmware bootstrapper | `bootstrap.ts` (bundled to `bootstrap.mjs` outside the checkout) delivers CI-green code first with zero AI or migration dependencies. |
 | Discovery | `git.ts` and `discovery.ts` resolve the installed and target commits and load the notebook checkpoint. |
-| Migration review | `review.ts` delegates source inspection to Pi in managed VMs and asks Sky to assess local impact. |
-| Rehearsal | `plan.ts`, `transform.ts` and `build.ts` reproduce a saved plan on a private copy and verify the candidate. |
+| Migration review | `review.ts` delegates post-boot notebook migration end-to-end to the coding harness on the newly installed build. |
+| Rehearsal | `plan.ts`, `build.ts` and `probe.ts` replay staged edits on a private copy and verify the candidate build. |
 | Recovery | `snapshot.ts`, `switch.ts` and `transaction.ts` preserve the prior state and reconcile interrupted operations. |
 | Client compatibility | `clientProbe.ts` builds the web client and checks [offline compatibility](../../../web/docs/README.md#opening-without-the-mac). |
 | Execution | `engine.ts` coordinates authorization, CI, rehearsal, draining, publication and verification. |
-| Scheduling | `launch.ts` and `schedule.ts` launch independent attempts within the configured installation's policy. |
+| Scheduling | `launch.ts` and `schedule.ts` run Stage 1 code delivery first and hand off Stage 2 migration to the new build. |
 
 ## The two starting points
 
@@ -57,47 +58,41 @@ An agent's service has `whatsNew.ts` read the difference between the two builds 
 each installation skips a different set of them.
 The updater restarts the service before it records `updated`, so the service looks every minute, not only at startup.
 
-## What a model can do
+## Two-stage firmware updates
 
-In a managed VM the updater delegates source inspection to Pi with the agent's **Agent coding** preset.
-Each page gets an in-memory Pi session with only `read_source` and `finish_inspection`.
-The updater already holds its lock, so Pi reads a frozen page and follows literal paths in the pinned Git trees
-without invoking another updater or starting a terminal job.
-A report requires a successful read and a separate structured finish.
-Incomplete work stops the plan. Sky never silently substitutes a different inspector.
+Automatic updates always run in two decoupled stages so a migration bug or missing model key can never block code
+delivery:
 
-Sky uses **Migration review** for the final decision and for source inspection outside managed VMs.
-Both tasks follow **Reasoning** by default.
-The inspector reads commit messages and a net diff and requests committed readers and writers.
-Git supplies status and names for test fixtures and generated timing data, which can dwarf the production changes.
-Filtering the two groups before rename detection keeps the production side of a file moving between them.
-Each diff request includes the pinned package import mappings.
-If a requested path is missing, the reviewer can choose a replacement once from actual neighbours and suffix matches
-in the two trees. An omitted or invalid replacement stops the review.
-Large diffs keep file boundaries where possible and identify the source of each continuation.
-When full readers span several requests, their changed lines accompany the final assessment if they fit.
-Preliminary findings can mistake internal fields or changes to future writes for changes to existing files.
+1. **Stage 1 — Code update (`bootstrap.ts`):** Checks CI, rehearses the target build in an isolated worktree (frozen
+   install, Bun runtime pin, CLI and web smoke checks), snapshots the checkout and dependencies, switches `HEAD` to
+   `target`, and confirms the new service boots. No AI, coding harness or notebook migration runs in Stage 1.
+   A standalone zero-AI bundle (`~/.sky/upgrades/<checkout-hash>/bootstrap.mjs`) also runs from `bin/sky-service`
+   before startup in autonomous mode (rate-limited to once per minute via `poll.json`), so even a crash-looping build
+   can download and boot the next CI-green fix.
+2. **Stage 2 — Post-boot notebook migration (`tick.ts --migrate`):** Once the new build is installed (`HEAD === target`),
+   Stage 1 hands off to a fresh process in the newly switched checkout. If **Allow notebook changes** is on and
+   `lastMigratedHead !== HEAD`, the new build runs the coding harness to migrate `lastMigratedHead..HEAD`, verifies
+   records, and swaps affected notebook files atomically. Rolling back a completed two-stage update reverts both the
+   notebook snapshot and its paired code snapshot together.
 
-The private `inspection.json` retains completed source findings for one Git range, inspector, model selection and prompt.
-Changing reviewers also invalidates pending automatic plans and holds, including those saved before Pi was enabled.
-An interrupted review can reuse matching pages. A fresh plan always rebuilds the inventory and final decision.
+## What the coding harness does
 
-Only identifiers from the inspected production code qualify for aggregate counts in the notebook.
-Including the vocabulary of the entire diff would let names in test fixtures or documentation trigger counts.
-The planner only looks up paths present in the pinned trees.
-It sends neither notebook bodies nor a directory listing.
-There are no model tools for shell access or writing files.
-Incomplete results and unresolved decisions stop execution.
-A matching edit at a storage call site can also flag a missed folder, YAML field or heading rename.
+`review.ts` delegates migration end-to-end to the configured coding harness (`pi` via `src/lib/coding/harness.ts`),
+using the model assigned to **Settings → AI → Models → By Task → Migration review** (defaulting to **Reasoning**).
+Sky creates a disposable scratch workspace containing a detached Git worktree of the target commit (`candidate/`) and a
+staging copy of the notebook (`book/`), then gives the harness one open-ended session with its full native tools.
+The harness inspects `base..target`, checks `book/`, migrates files directly in `book/` if needed, and writes a JSON
+report to `result.json` (`complete`, `summary`, `changes`, `decisions`).
+Incomplete reports and unresolved `decisions` stop the plan without touching the live notebook or checkpoint.
 
-The model can propose a bounded set of structural operations.
-`transform.ts` resolves moves and references against the original paths.
-It rejects collisions, traversal, ambiguous rules, unsupported fields and lossy decoding.
+Sky diffs `book/` before and after the run to compute exact file edits (moves, in-place edits, creates and deletes) and
+stages the migrated file copies beside the plan (`plans/<id>/`).
 The reviewed plan hashes the input and output inventories, each edit, the Git range and the assessment.
+Changing the **Migration review** model assignment or harness invalidates cached automatic plans and review holds.
 The approval ID is a digest of the whole plan.
 CLI approval applies only to that ID, and an automatic retry must recheck the policy before publishing.
 
-The isolated worktree installs both frozen lockfiles with a separate home and data directory.
+The isolated rehearsal worktree installs both frozen lockfiles with a separate home and data directory.
 The notebook inventory excludes the top-level [agent directories](../../../../docs/public/nbfs.md#agent-directories).
 Each agent has its own build and checkpoint, so a parent migration cannot target an agent path.
 The verification processes get the notebook layout, time zone and headless setting in a minimal configuration.

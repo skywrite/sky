@@ -103,8 +103,8 @@ Connect dedicated accounts in the owner's **Agents → Profile** before trying t
 [press release workflow](../../../../docs/public/todo/roles-and-agents.md#first-trial-in-smolvm).
 
 New guests check for [automatic updates](../../../../docs/public/upgrade.md#turn-on-automatic-updates) every minute.
-During [migration review](../../upgrade/docs/README.md#what-a-model-can-do), Pi inspects committed source with
-**Agent coding** and Sky assesses notebook changes with **Migration review**.
+During [migration review](../../upgrade/docs/README.md#what-the-coding-harness-does), the coding harness inspects
+committed source and migrates a staging copy of the notebook using **Migration review**.
 Each update also migrates the agent's notebook, starting from the build that created it.
 Turn off **Allow notebook changes** in the agent's **About Sky** to update only the app. Restarts preserve that choice.
 For an agent created before this default, turn on both switches there.
