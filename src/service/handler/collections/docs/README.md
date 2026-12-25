@@ -68,6 +68,7 @@ Recordings stay live and are never archived.
 Guests cannot create an archive of delivered material.
 
 Each project created in the builder owns one initially private collection, identified by the project ID.
+An explicit project rule follows the notebook project's stable reference.
 Older projects can set up that collection on demand and retain their independent links and pinned histories.
 The optional children field lists other collection IDs.
 Membership is the union of direct matches, explicit additions and recursively included documents.
@@ -75,6 +76,25 @@ Exclusions apply last at each level, so removing a document from a project leave
 Cycles and missing links invalidate the affected parent.
 Its effective sharing revision includes the child revisions, so changing a child definition pauses prior parent grants.
 Live additions under an unchanged definition still follow the recipient's existing policy.
+
+An optional plain-language purpose adds a second way to find relevant documents.
+Names, links, tags, titles, body mentions and transcripts rank candidates locally.
+The [project conversation](../../../../docs/public/topics/workstreams/README.md#starting-from-context) combines a first pass
+over selections, ranked matches and recent mentions with Chat retrieval and follow-up research.
+A Chat result is a candidate. The catalog resolves its current text and checks exclusions before returning an excerpt.
+It can read supported files attached to selected documents.
+Searching the contents of other attached files requires an explicit choice.
+An inferred match records the document revision, a reason and a quote verified against the supplied excerpt.
+It expires when the document changes and never writes a historical relationship into the notebook.
+
+While the service runs, private collections with a purpose check up to twelve candidates every five minutes.
+The first automatic pass considers the 48 highest ranked historical candidates across batches.
+New or changed revisions remain eligible even if they rank below that set.
+Manual checks can continue further into the backlog.
+The owner cache keys each decision by purpose, file search setting and document revision.
+Automatic checks skip inactive projects and collections with grants, including grants through an ancestor.
+The save checks grants and the definition revision again under the collection lock.
+An explicit edit to a shared collection follows the normal access review.
 
 A project reads the approved lists, gaps and changes.
 Removing a link leaves the collection, other links, permissions and original documents intact.

@@ -583,6 +583,7 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       createWorkstreamRoutes({
         ...options.workstreams,
         ensureProject: collectionService.ensureProject,
+        projectContext: collectionService.context,
         projectEvidence: collectionService.projectEvidence,
       }),
     )

@@ -18,6 +18,7 @@ import { WorkstreamError } from '#lib/workstreams/types.ts'
 import { fetchNowSync } from '#shared/nbfs/mod.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import type { WorkstreamsRoutesOptions } from './mod.ts'
+import { gatherProjectChat } from './projectChat.ts'
 
 export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesOptions {
   const runtime = createWorkstreamsRuntime(config)
@@ -48,8 +49,8 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
       await store.initialize()
       return setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today())
     },
-    capture: async (input, signal) => {
-      const timeout = AbortSignal.timeout(30_000)
+    capture: async (input, signal, documents) => {
+      const timeout = AbortSignal.timeout(input.documents ? 180_000 : 30_000)
       const captureSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
       captureSignal.throwIfAborted()
       let today: PlainDate
@@ -58,15 +59,17 @@ export function createWorkstreamsHost(config: typeof Config): WorkstreamsRoutesO
       } catch {
         today = PlainDate.today()
       }
-      const context = await loadCaptureContext(
-        {
-          notebookDir: config.DIR_BASE,
-          timeDir: config.DIR_TIME,
-          today,
-          intent: [input.intent, ...input.answers.map((answer) => answer.answer)].join('\n'),
-        },
-        captureSignal,
-      )
+      const context = input.documents
+        ? await gatherProjectChat(config, input, documents ?? { sources: [], limited: true }, today, captureSignal)
+        : await loadCaptureContext(
+            {
+              notebookDir: config.DIR_BASE,
+              timeDir: config.DIR_TIME,
+              today,
+              intent: [input.intent, ...input.answers.map((answer) => answer.answer)].join('\n'),
+            },
+            captureSignal,
+          )
       captureSignal.throwIfAborted()
       return captureWorkstream(input, context, today, captureSignal)
     },

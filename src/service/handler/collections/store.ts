@@ -39,6 +39,18 @@ const rule = z.union([
   z.tuple([z.literal('query'), text, z.string().trim().min(1).max(4096)]),
 ])
 export const filterSchema = z.strictObject({
+  purpose: z.string().trim().max(1200).optional(),
+  findings: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(4096),
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        reason: z.string().trim().min(1).max(320),
+        quote: z.string().trim().min(1).max(320),
+      }),
+    )
+    .max(2000)
+    .optional(),
   rules: z
     .array(rule)
     .max(50)
@@ -60,7 +72,14 @@ const definition = filterSchema.extend({
   description: z.string().trim().max(500),
 })
 const stored = definition.extend({ projectId: id.optional() })
-export const projectDocuments = filterSchema.pick({ children: true, include: true, exclude: true })
+export const projectDocuments = filterSchema.pick({
+  children: true,
+  include: true,
+  exclude: true,
+  purpose: true,
+  findings: true,
+  searchFiles: true,
+})
 export type ProjectDocuments = z.infer<typeof projectDocuments>
 export const saveSchema = definition.extend({
   confirmation: z.string().optional(),
@@ -174,6 +193,14 @@ function checkedChildren(rows: Saved[], parent: string | undefined, ids: string[
   return ids.map(check)
 }
 
+export function hasGrants(state: State, id: string) {
+  const shared = new Set(state.grants.map((g) => g.collection))
+  for (let n = -1; n !== shared.size;) {
+    n = shared.size
+    for (const c of state.collections) if (shared.has(c.id)) for (const child of c.children ?? []) shared.add(child)
+  }
+  return shared.has(id)
+}
 export function visible(rows: Source[], grant: Grant) {
   const hidden = new Set(grant.withheld)
   rows = rows.filter((s) => !hidden.has(s.item.id))
@@ -249,6 +276,7 @@ export async function impact(
   const criteria = (d: typeof next) =>
     JSON.stringify([
       d.rules,
+      d.purpose,
       d.join,
       !!d.searchFiles,
       checkedChildren(state.collections, old.id, d.children).map((c) => [c.id, c.revision]),
@@ -405,11 +433,11 @@ export class CollectionStore {
   private lock<T>(action: (state: State) => Promise<T>) {
     return withProcessLock(this.grantsFile + '.lock', async () => action(await this.read()))
   }
-  async ensureProject(project: string, title: string, documents?: ProjectDocuments) {
+  async ensureProject(project: string, title: string, documents?: ProjectDocuments, reference?: string) {
     return this.save(
       {
         name: title.replace(/\s+/g, ' ').trim().slice(0, 90) || 'Project documents',
-        rules: [],
+        rules: reference ? [['project', reference]] : [],
         join: 'all',
         description: '',
         include: [],
@@ -419,7 +447,7 @@ export class CollectionStore {
       project,
     )
   }
-  async save(input: z.infer<typeof saveSchema>, project?: string) {
+  async save(input: z.infer<typeof saveSchema>, project?: string, privateOnly = false) {
     return this.lock(async (state) => {
       const { id, revision, description, confirmation, ...config } = saveSchema.parse(input)
       if (project) {
@@ -432,10 +460,11 @@ export class CollectionStore {
         }
       }
       const old = id ? must(state.collections.find((c) => c.id === id && c.revision === revision)) : undefined
+      if (privateOnly) must(old && !hasGrants(state, old.id), 'Review access before changing a shared collection.')
       const projectId = old?.projectId ?? project
       const children = checkedChildren(state.collections, id, config.children)
       must(
-        projectId || config.rules.length || config.include.length || children.length,
+        projectId || config.purpose || config.rules.length || config.include.length || children.length,
         'Choose a filter, document or collection.',
       )
       must(
@@ -443,7 +472,11 @@ export class CollectionStore {
         'A collection with this name already exists. Choose a different name.',
       )
       const all =
-        old || config.rules.length || config.include.length || config.exclude.length
+        old ||
+        config.rules.some(([key]) => key === 'query') ||
+        config.include.length ||
+        config.exclude.length ||
+        config.findings?.length
           ? await this.catalog(!!id)
           : undefined
       for (const rule of config.rules) if (rule[0] === 'query') await all!.query(rule[2])
@@ -456,6 +489,12 @@ export class CollectionStore {
         [...config.include, ...config.exclude].every((v) => known.has(v)),
         'A selected document is no longer available. Review the list and try again.',
       )
+      if (config.findings?.length) {
+        const current = new Map(all!.sources.map((s) => [s.item.id, s.revision]))
+        config.findings = config.findings.filter(
+          (row) => config.purpose && current.get(row.id) === row.revision && !config.exclude.includes(row.id),
+        )
+      }
       const raw = new Document(projectId ? { ...config, projectId } : config, description).toMarkdown()
       if (old) {
         const expansion = await impact(state, all!, old, config)

@@ -62,6 +62,13 @@ export function CollectionPage({
           )}
         </div>
       </div>
+      {row.purpose && (
+        <p>
+          <strong>What Sky looks for</strong>
+          <br />
+          {row.purpose}
+        </p>
+      )}
       {row.description && <p>{row.description}</p>}
       {row.rules.length > 0 && (
         <div className="skc-refine">

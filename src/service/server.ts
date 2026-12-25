@@ -312,9 +312,10 @@ export function createServer(options: ServerOptions): Server {
       scores: () =>
         scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), store.getTagsWithScores()),
       host: options.agents,
+      activeProject: async (id) => (await options.workstreams?.store.get(id))?.state === 'active',
       tailnet: options.tailnet,
     })
-    if (options.agents) stopCollections = collectionService.start()
+    stopCollections = collectionService.start()
     const yoga = createYogaInstance(store, markdownStore, { baseDir: markdownBaseDir, dirs: markdownDirs })
     return createHttpApp({
       collectionsService: collectionService,

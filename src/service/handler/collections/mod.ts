@@ -9,6 +9,8 @@ import { connectionPage } from './connection.ts'
 import { candidates } from './discovery.ts'
 import { evidenceStore } from './evidence.ts'
 import { interpret, type QueryModel } from './interpret.ts'
+import { copyProjectFile } from './projectFile.ts'
+import { interviewContext, purposeSearch, type Judge } from './purpose.ts'
 import { QueryError } from './query.ts'
 import { mediaResponse, part, playback, player, readPart } from './recordings.ts'
 import { digest, packet, replica, mediaKey } from './replica.ts'
@@ -50,11 +52,18 @@ const action = z.strictObject({
     .optional(),
 })
 export function collections(
-  options: Setup & { host?: AgentsHost; queryModel?: QueryModel; tailnet?: () => Promise<Tailnet | null> },
+  options: Setup & {
+    host?: AgentsHost
+    activeProject?: (id: string) => Promise<boolean>
+    judge?: Judge
+    queryModel?: QueryModel
+    tailnet?: () => Promise<Tailnet | null>
+  },
 ) {
   const { host } = options
   const store = new CollectionStore(options)
   const sync = agentSync(store, host)
+  const search = purposeSearch(store, options.judge)
   const guest = () => host?.identity()
   const tailnet = async () => options.tailnet?.().catch(() => null)
   const routes = new Hono()
@@ -106,6 +115,22 @@ export function collections(
     const { q, field, browse, limit, project, ...filter } = query.parse(await c.req.json())
     const children = filter.children?.length ? (await store.read()).collections : []
     return c.json(await matches(await store.catalog(), filter, q, limit, field, browse, project, children))
+  })
+  routes.post('/discover', async (c) => {
+    if (guest()) return c.notFound()
+    const filter = filterSchema.parse(await c.req.json())
+    try {
+      return c.json(await search.discover(filter, c.req.raw.signal))
+    } catch (e) {
+      if (e instanceof CollectionError) throw e
+      return c.json(
+        {
+          message:
+            'Sky could not check these documents. Your selection is unchanged. Check the model settings and retry.',
+        },
+        503,
+      )
+    }
   })
   routes.post('/suggest', async (c) => {
     const { q } = z.strictObject({ q: z.string().max(16000) }).parse(await c.req.json())
@@ -184,6 +209,15 @@ export function collections(
       .parse(await c.req.json())
     await evidence.gap(input.id, input.label, input.remove)
     return c.json({ ok: true })
+  })
+  routes.post('/project/file', async (c) => {
+    if (guest()) return c.notFound()
+    const origin = c.req.header('Origin')
+    if (!origin || origin !== new URL(c.req.url).origin || c.req.header('Sec-Fetch-Site') === 'cross-site')
+      return c.json({ message: 'Open Projects on your own Sky to copy a file.' }, 403)
+    const file = (await c.req.formData()).get('file')
+    if (!(file instanceof File)) return c.json({ message: 'Choose a file to copy to Library.' }, 400)
+    return c.json(await copyProjectFile(options, file))
   })
   routes.post('/project/setup', async (c) => {
     if (guest()) return c.notFound()
@@ -317,11 +351,49 @@ export function collections(
     async projectEvidence(project: string) {
       return guest() ? [] : evidence.project(project)
     },
-    async ensureProject(project: string, title: string, documents?: ProjectDocuments) {
-      if (!guest()) await store.ensureProject(project, title, documents)
+    context: (input: Parameters<typeof interviewContext>[1]) =>
+      !options.store && !input.documents?.include.length && !input.documents?.children?.length
+        ? Promise.resolve({ sources: [], limited: true })
+        : interviewContext(store, input),
+    async ensureProject(project: string, title: string, documents?: ProjectDocuments, reference?: string) {
+      if (!guest()) await store.ensureProject(project, title, documents, reference)
     },
     connections: connectionPage(store, async () => (await tailnet()) ?? null),
-    start: sync.start,
+    start() {
+      const stop = host ? sync.start() : undefined
+      const controller = new AbortController()
+      let running = false
+      const refresh = async () => {
+        if (guest() || running) return
+        running = true
+        try {
+          const { collections } = await store.read()
+          for (const row of collections) {
+            if (controller.signal.aborted) return
+            if (!row.purpose) continue
+            try {
+              await search.refresh(row, controller.signal, options.activeProject ?? (async () => false))
+            } catch {
+              // Keep the last successful definition. Retry on the next pass, never change a grant.
+              if (!controller.signal.aborted)
+                console.warn('Could not refresh a collection. Retry from Edit collection.')
+            }
+          }
+        } finally {
+          running = false
+        }
+      }
+      const timer = setInterval(
+        () => void refresh().catch(() => console.warn('Could not read collections for refresh.')),
+        300000,
+      )
+      timer.unref?.()
+      return () => {
+        controller.abort()
+        clearInterval(timer)
+        stop?.()
+      }
+    },
     removeAgent: sync.removeAgent,
   }
 }

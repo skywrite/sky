@@ -15,7 +15,20 @@ export const fieldNames = Object.keys(manualFields) as Field[]
 export type QueryRule = ['query', request: string, graphql: string]
 export type ManualRule = [Field, string]
 export type Rule = ManualRule | QueryRule
+export interface Finding {
+  id: string
+  revision: string
+  reason: string
+  quote: string
+}
+export interface Discovery {
+  findings: Finding[]
+  examined: number
+  candidates: number
+}
 export interface Filter {
+  purpose?: string
+  findings?: Finding[]
   rules: Rule[]
   join: 'all' | 'any'
   include: string[]

@@ -2,13 +2,24 @@ import type { Access, Filter, Item, Summary, Restrictions } from '../../../servi
 export const library = '/collections'
 export const view = (id: string) => library + '/view/' + encodeURIComponent(id)
 export const sharing = (id?: string) => library + '/share' + (id ? '?id=' + encodeURIComponent(id) : '')
-export const filterOf = ({ rules, join, include, exclude, searchFiles, children }: Filter): Filter => ({
+export const filterOf = ({
   rules,
   join,
   include,
   exclude,
   searchFiles,
   children,
+  purpose,
+  findings,
+}: Filter): Filter => ({
+  rules,
+  join,
+  include,
+  exclude,
+  searchFiles,
+  children,
+  purpose,
+  findings,
 })
 export type Go = (to: string) => void
 export type Recipients = { tailnet?: string; agents: { key: string; name: string; role: string }[] }

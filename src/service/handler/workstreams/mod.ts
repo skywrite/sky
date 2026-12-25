@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
+import type { CaptureContext } from '#lib/workstreams/capture.ts'
 import {
   CaptureRequestSchema,
   CaptureResponseSchema,
@@ -40,7 +41,8 @@ import type { Links } from '../collections/types.ts'
 
 export type WorkstreamsRoutesOptions = {
   projectEvidence?: (project: string) => Promise<Links>
-  ensureProject?: (project: string, title: string, documents?: ProjectDocuments) => Promise<void>
+  projectContext?: (request: CaptureRequest) => Promise<CaptureContext>
+  ensureProject?: (project: string, title: string, documents?: ProjectDocuments, reference?: string) => Promise<void>
   store: WorkstreamStore
   projectNotebook?: ProjectNotebook
   wakeAssignments?: () => Promise<unknown>
@@ -48,7 +50,7 @@ export type WorkstreamsRoutesOptions = {
   identityTime?: () => string
   today?: () => string
   draft: (intent: string, sources: Workstream['sources']) => Promise<unknown>
-  capture?: (request: CaptureRequest, signal?: AbortSignal) => Promise<CaptureResponse>
+  capture?: (request: CaptureRequest, signal?: AbortSignal, context?: CaptureContext) => Promise<CaptureResponse>
   run: (
     id: string,
     request?: string,
@@ -278,19 +280,20 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     if (!host.capture)
       throw new WorkstreamError('Sky’s intake conversation is unavailable. Try again after setup.', 503)
     try {
-      return c.json(CaptureResponseSchema.parse(await host.capture(input, c.req.raw.signal)))
+      const context = input.documents ? await host.projectContext?.(input) : undefined
+      return c.json(CaptureResponseSchema.parse(await host.capture(input, c.req.raw.signal, context)))
     } catch (error) {
       if (error instanceof WorkstreamError) throw error
       if (error instanceof Error && error.name === 'TimeoutError')
         throw new WorkstreamError(
-          'Sky took too long to review this. Try again; your intention has not been saved.',
+          'Sky took too long to review this. The project has not been saved. Retry or edit the brief yourself.',
           503,
         )
       if (error instanceof Error && error.name === 'AbortError')
-        throw new WorkstreamError('This review was canceled. Your intention has not been saved.', 503)
+        throw new WorkstreamError('This review was canceled. You can resume it or edit the brief yourself.', 503)
       throw new WorkstreamError(
         error instanceof z.ZodError
-          ? 'Sky returned an incomplete starting point. Try again; your intention has not been saved.'
+          ? 'Sky returned an incomplete brief. The project has not been saved. Retry or edit the brief yourself.'
           : error instanceof Error
             ? error.message
             : 'Sky could not review this intention. Try again.',
@@ -310,7 +313,7 @@ export function createWorkstreamRoutes(host: WorkstreamsRoutesOptions): Hono {
     const documents = projectDocuments.optional().parse(raw.documents)
     const provision = async (work: WorkstreamRecord) => {
       try {
-        await host.ensureProject?.(work.id, work.title, documents)
+        await host.ensureProject?.(work.id, work.title, documents, work.project)
         return {}
       } catch {
         // The project is durable. Never ask the user to create it again.

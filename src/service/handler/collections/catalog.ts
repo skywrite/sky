@@ -336,9 +336,30 @@ async function ruleMatch(catalog: Catalog, filter: Filter) {
       if (rule[0] === 'text') highlight ??= rule[1]
     }
   }
+  // A model decision applies only to the version it inspected. A revision needs a fresh judgment.
+  const found = new Map((filter.purpose ? filter.findings : [])?.map((f) => [f.id, f]))
+  const finding = (s: Source) => {
+    const row = found.get(s.item.id)
+    return row?.revision === s.revision ? row : undefined
+  }
   const test = (s: Source) =>
-    tests.length > 0 && (filter.join === 'all' ? tests.every((test) => test(s)) : tests.some((test) => test(s)))
-  const reason = (s: Source) => labels.filter((_, i) => tests[i](s)).join(' · ')
+    !!finding(s) ||
+    (tests.length > 0 && (filter.join === 'all' ? tests.every((test) => test(s)) : tests.some((test) => test(s))))
+  const reason = (s: Source) => {
+    const match = finding(s)
+    if (match) return match.reason + ' · “' + match.quote + '”'
+    return labels
+      .flatMap((label, i) => {
+        if (!tests[i](s)) return []
+        const [field, value] = filter.rules[i]
+        if (field !== 'project') return [label]
+        const link = s.entry.doc.relationships.find(
+          (r) => r.reason && (r.ref === value || r.ref === 'projects/' + value || r.ref === 'projects/open/' + value),
+        )
+        return [link?.reason ? label + ' · ' + link.reason : label]
+      })
+      .join(' · ')
+  }
   return { test, highlight, reason, labels }
 }
 // Resolve once per query. Each level applies its own exclusions after the union.
