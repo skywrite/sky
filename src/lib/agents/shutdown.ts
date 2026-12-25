@@ -25,9 +25,11 @@ export async function verifyDisksClosed(state: string) {
 
   // lsof exits 1 even when just one of several files is closed. Include our own
   // open directory so a failed or empty scan can never count as a clean shutdown.
+  // -w suppresses unrelated mount stat() warnings on stderr; -Fpft selects f
+  // explicitly because lsof 4.94+ (Ubuntu 24.04) no longer auto-selects it.
   await using probe = await open(state, 'r')
   const lsof = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof'
-  const args = ['-nP', '-Fpt', '-f', '--', state, ...disks.map((file) => join(file.parentPath, file.name))]
+  const args = ['-wnP', '-Fpft', '-f', '--', state, ...disks.map((file) => join(file.parentPath, file.name))]
   let pid: string | undefined
   for (const pause of [0, 250, 500]) {
     if (pause) await delay(pause)
@@ -35,7 +37,7 @@ export async function verifyDisksClosed(state: string) {
     const { code, stdout, stderr } = await runCommand(lsof, args, { signal })
     const processes = stdout.split(/^p/m)
     const self = processes.find((entry) => entry.startsWith(process.pid + '\n'))
-    if (signal.aborted || ![0, 1].includes(code) || stderr || !self?.includes('f' + probe.fd + '\ntDIR\n'))
+    if (signal.aborted || ![0, 1].includes(code) || stderr || !self?.includes('\nf' + probe.fd + '\ntDIR\n'))
       throw new Error('Sky couldn’t check the VM disks. Check that lsof can inspect open files and retry.')
     pid = processes.find((entry) => entry.includes('\ntREG\n'))?.split('\n')[0]
     if (!pid) return
