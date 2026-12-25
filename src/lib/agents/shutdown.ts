@@ -42,3 +42,15 @@ export async function verifyDisksClosed(state: string) {
   }
   throw new Error('Process ' + pid + ' still has a VM disk open. Wait for it to close and retry.')
 }
+
+export async function stopTemporaryMachine(vm: VM, state: string) {
+  try {
+    await stopMachine(vm)
+    await verifyDisksClosed(state)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error('Sky kept the temporary VM at ' + state + ' because shutdown was unconfirmed. ' + reason, {
+      cause: error,
+    })
+  }
+}

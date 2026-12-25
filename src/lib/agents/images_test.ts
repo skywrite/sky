@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -14,6 +14,7 @@ test('deletion releases a guest waiting on the shared browser builder', async ()
       `#!/bin/sh
 set -eu
 shift 2
+if [ "$1 $2" = 'machine ls' ]; then echo '[{"name":"sky-agent","state":"stopped"}]'; fi
 if [ "$1 $2" = 'machine cp' ]; then
   touch "$HOME/waiting"
   for i in $(seq 1 150); do
@@ -71,6 +72,7 @@ set -eu
 shift 2
 case "$1 $2" in
   "machine create") echo "$@" >> "$HOME/creates" ;;
+  "machine ls") echo '[{"name":"sky-agent","state":"stopped"}]' ;;
   "machine cp") echo chromium > "$4" ;;
   "pack create")
     if mkdir "$HOME/first" 2>/dev/null; then
@@ -123,6 +125,50 @@ esac
         true,
         false,
       ],
+    })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('a failed builder shutdown preserves its private VM for recovery', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'sky-image-test-'))
+  try {
+    await writeFile(
+      join(home, 'smolvm'),
+      `#!/bin/sh
+set -eu
+case "$3 $4" in
+  "machine start") echo original > "$2/storage.raw" ;;
+  "machine stop") echo "stop failed" >&2; exit 1 ;;
+  "pack create") touch "$HOME/packed" ;;
+esac
+`,
+      { mode: 0o700 },
+    )
+    const script = `
+      import build from ${JSON.stringify(new URL('./images.ts', import.meta.url).href)}
+      await build({ dir: process.env.HOME, part: 'sky' }).catch(error => console.log(error.message))
+    `
+    const { stdout } = await promisify(execFile)(process.execPath, ['--no-env-file', '-e', script], {
+      cwd: home,
+      env: { HOME: home, PATH: home + ':/usr/bin:/bin', NODE_ENV: 'test' },
+      timeout: 10_000,
+    })
+    const files = await readdir(home)
+    const work = files.find((file) => file.startsWith('build-'))!
+    const state = join(home, work, 'vm')
+    assert({
+      given: 'a builder whose stop command failed',
+      should: 'report the recovery path and leave the disk in place without packing or publishing',
+      actual: [
+        stdout.includes('stop failed'),
+        stdout.includes(state),
+        await readFile(join(state, 'storage.raw'), 'utf8'),
+        files.includes('packed'),
+        files.includes('sky.smolmachine'),
+      ],
+      expected: [true, true, 'original\n', false, false],
     })
   } finally {
     await rm(home, { recursive: true, force: true })

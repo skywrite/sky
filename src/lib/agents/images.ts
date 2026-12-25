@@ -4,6 +4,7 @@ import process from 'node:process'
 import { missing } from '#lib/jobs/files.ts'
 import { createProcessJob } from '#lib/jobs/mod.ts'
 import { checkFolder, findSmolvm, machineArgs, smolvm, vmName, type Roots } from './runtime.ts'
+import { stopTemporaryMachine } from './shutdown.ts'
 
 type Part = 'sky' | 'browser'
 interface Build {
@@ -65,10 +66,12 @@ export default async function build({ dir, part }: Build) {
   const state = path.join(work, 'vm')
   const vm = smolvm(binary, state)
   const browser = part === 'browser'
+  let safeToRemove = true
   try {
     await mkdir(state, { mode: 0o700 })
     const args = machineArgs(browser ? file(dir, 'sky') : undefined)
     await vm.command([...args, '--', '/bin/sleep', 'infinity'], 120_000)
+    safeToRemove = false
     try {
       await vm.command(['start', '--name', vmName], 240_000)
       if (browser) {
@@ -78,11 +81,12 @@ export default async function build({ dir, part }: Build) {
         await vm.install('base', 'UTC', undefined, uid)
       }
     } finally {
-      await vm.command(['stop', '--name', vmName], 90_000)
+      await stopTemporaryMachine(vm, state)
+      safeToRemove = true
     }
     if (!browser) await vm.run(['pack', 'create', '--from-vm', vmName, '-o', path.join(work, 'sky')], 240_000)
     await rename(file(work, part), target)
   } finally {
-    await rm(work, { recursive: true, force: true })
+    if (safeToRemove) await rm(work, { recursive: true, force: true })
   }
 }

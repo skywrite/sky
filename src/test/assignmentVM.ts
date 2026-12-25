@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { connect } from '#lib/agents/inference/channel.ts'
 import { findSmolvm, smolvm, vmName } from '#lib/agents/runtime.ts'
+import { stopTemporaryMachine } from '#lib/agents/shutdown.ts'
 import type { TerminalHarness } from '#lib/agents/terminal/mod.ts'
 import { terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { runCommand } from '#lib/sys/command.ts'
@@ -36,7 +37,7 @@ export async function withEvaluationVM<T>(
   let requests = 0
   let tokens = 0
   let estimatedUSD = 0
-  let started = false
+  let startAttempted = false
   try {
     const script = fileURLToPath(new URL('./assignmentGuest.ts', import.meta.url))
     const build = await runCommand(process.execPath, ['build', '--target=bun', script, '--outfile=' + bundle])
@@ -70,8 +71,8 @@ export async function withEvaluationVM<T>(
       ],
       120000,
     )
+    startAttempted = true
     await vm.command(['start', '--name', vmName], 120000)
-    started = true
     const machine = await vm.inspect()
     if (!machine || machine.shared_folders.length || machine.port_mappings.length || machine.credentials?.length)
       throw new Error('This test requires an isolated base image.')
@@ -149,7 +150,7 @@ export async function withEvaluationVM<T>(
       channel.stop()
     }
   } finally {
-    if (started) await vm.command(['stop', '--name', vmName], 90000)
+    if (startAttempted) await stopTemporaryMachine(vm, state)
     await rm(root, { recursive: true, force: true })
   }
 }
