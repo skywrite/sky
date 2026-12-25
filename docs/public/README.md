@@ -1,6 +1,6 @@
 ---
 created: 2026-12-23
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Sky Documentation
@@ -14,6 +14,8 @@ updated: 2026-12-24
 ## Using Sky
 
 - [Notebook overview](overview.md) explains how the web app, CLI and editor share your files.
+- [Collections](../../src/service/handler/collections/docs/README.md) explains how to select documents, pin versions
+  for review and share material with a connection or agent.
 - [File layout and dates](nbfs.md) covers storage locations, day boundaries and notebook time.
 - [CLI commands](commands.md) groups common tasks by what you want to do.
 
