@@ -33,7 +33,12 @@ import {
 
 type Config = { DIR_SKY_LOCAL: string; DIR_USER_DATA?: string; agentRoots(key: string): Roots }
 type Connection = { binding: Binding; channel: ReturnType<typeof launchBroker> }
-export function createBrokerManager(host: AgentsHost, config: Config, hold: () => () => void) {
+export function createBrokerManager(
+  host: AgentsHost,
+  config: Config,
+  hold: () => () => void,
+  runtime = { findSmolvm, runningMachine, monitor },
+) {
   const owner = config.DIR_SKY_LOCAL
   const moneyDir = config.DIR_USER_DATA ? join(config.DIR_USER_DATA, 'money') : undefined
   const active = new Map<string, Connection>()
@@ -63,20 +68,20 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
       (observer && observer.registration !== registration)
     )
       disconnect(key)
-    const binary = await findSmolvm()
+    const binary = await runtime.findSmolvm()
     if (!binary) return
     const b = binding(key, registration, binary)
     const local = localOf(b)
-    const state = await policy(local, registration)
-    const watch = state.settings.monitor && (await mediated(local, registration))
-    // Loss of the guest-owned socket must not tear down root telemetry.
-    if (!watch) observers.get(key)?.stop()
-    if (watch && !observers.has(key))
+    // The observer uses SmolVM exec independently of the network gateway and
+    // guest socket. Keep sampling an existing VM even if either is unavailable.
+    if (!(await policy(local, registration)).settings.monitor) observers.get(key)?.stop()
+    else if (!observers.has(key))
       await host
         .withAgent(key, async (record) => {
           if (stopped || record.registration !== registration) return
-          await runningMachine({ roots: b.roots, port: record.port })
-          const stop = await monitor(b, () => observers.delete(key))
+          if (!(await policy(local, registration)).settings.monitor) return
+          await runtime.runningMachine({ roots: b.roots, port: record.port })
+          const stop = await runtime.monitor(b, () => observers.delete(key))
           observers.set(key, { registration, stop })
         })
         .catch(() => {})

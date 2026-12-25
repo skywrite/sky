@@ -355,6 +355,8 @@ Heartbeat can notice a reminder. Projects owns the schedule once the agent accep
 ## Host broker and activity
 
 Update Sky on the Mac and in the VM to get the guest tools.
+The Mac can start sampling processes on an already running VM once it verifies the agent's mounts and port.
+Check **Activity** for process sampling and network controls separately.
 Use **Restart agent** once to bind the network gateway for an existing agent.
 The disk and both notebook mounts stay in place.
 Until that restart, the profile reports that network controls are inactive.
@@ -438,6 +440,8 @@ Use **Stop agent** to interrupt running work. Assignments continue after the nex
 General internet access still permits activity outside the broker.
 
 The root observer runs a fixed host-supplied script in Ubuntu over a separate SmolVM stream.
+It can report process and socket samples without a running TCP gateway or guest Sky service.
+Only the host gateway can allow or deny a new connection.
 The tested kernel lacks tracefs and kernel BTF. The observer samples process metadata and socket inodes from
 `/proc` once per second and reports sequence gaps, truncation and missed heartbeats.
 Short-lived activity can be invisible. A recent matching destination suggests a process association.

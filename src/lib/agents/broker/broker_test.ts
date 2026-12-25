@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from '#test'
 import { createAgentsHost } from '../host.ts'
+import { machine } from '../runtime.ts'
 import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
 import { pressRelations } from '../types.ts'
 import { activityQuery } from './activity.ts'
@@ -13,6 +14,7 @@ import { webDecision } from './browser.ts'
 import { deliver } from './delivery.ts'
 import { broker } from './dispatch.ts'
 import { createBrokerManager } from './manager.ts'
+import { beatFile } from './monitor.ts'
 import { destination, permits, prelude } from './network.ts'
 import { action, ownerCommand, type Account, type Permissions } from './protocol.ts'
 import { session, type Session } from './providers.ts'
@@ -20,7 +22,7 @@ import { defaults, logEvent, policy, recent, savePolicy, saveRegistry } from './
 
 const target = 'C0123456'
 const access: Permissions = { targets: [target], read: true, draft: true, send: 'review', deliver: false }
-async function setup() {
+async function setup(runtime?: Parameters<typeof createBrokerManager>[3]) {
   const owner = await mkdtemp(join(tmpdir(), 'sky-test-broker-'))
   const local = join(owner, 'agents', 'atlas')
   const roots = { DIR_BASE: join(owner, 'notes'), DIR_USER_DATA: join(owner, 'data'), DIR_SKY_LOCAL: local }
@@ -37,7 +39,7 @@ async function setup() {
   const agent: Account = { id: randomUUID(), home: registration, label: 'Atlas', provider: 'slack', identity: 'T1/U1' }
   const personal: Account = { ...agent, id: randomUUID(), home: 'owner', label: 'Jane Doe', identity: 'T1/U2' }
   await saveRegistry(owner, [agent, personal, { ...agent, id: randomUUID(), home: 'someone-else', identity: 'T1/U3' }])
-  const manager = createBrokerManager(host, config, () => () => {})
+  const manager = createBrokerManager(host, config, () => () => {}, runtime)
   const grant = async (permissions = access, previous: string | null = null) =>
     manager.profile(key, { registration, action: 'grant', account: agent.id, access: permissions, previous })
   const events: string[] = []
@@ -71,6 +73,55 @@ async function setup() {
     },
   }
 }
+
+test('Process sampling can attach to a running guest without the TCP gateway or a responding guest service', async () => {
+  const steps: string[] = []
+  let verified = false
+  const f = await setup({
+    findSmolvm: async () => '/mock/smolvm',
+    runningMachine: async ({ roots, port }) => {
+      steps.push('verify ' + port)
+      if (!verified) throw new Error('VM mounts changed')
+      return machine('/mock/smolvm', roots)
+    },
+    monitor: async (binding, done) => {
+      steps.push('attach')
+      const file = beatFile(binding.roots.DIR_SKY_LOCAL)
+      await mkdir(join(binding.roots.DIR_SKY_LOCAL, 'broker'), { recursive: true })
+      await writeFile(file, JSON.stringify({ registration: binding.registration, at: 123 }))
+      return () => {
+        steps.push('stop')
+        done()
+      }
+    },
+  })
+  const offline = spyOn(f.host, 'assignmentPort').mockRejectedValue(new Error('Guest service offline'))
+  try {
+    await f.manager.prepare(f.b.key)
+    const first = await f.manager.profile(f.b.key)
+    verified = true
+    await f.manager.prepare(f.b.key)
+    await f.manager.prepare(f.b.key)
+    const live = await f.manager.profile(f.b.key)
+    await f.manager.profile(f.b.key, {
+      registration: f.b.registration,
+      action: 'settings',
+      version: live.version,
+      settings: { ...live.settings, monitor: false },
+    })
+    await f.manager.prepare(f.b.key)
+    const off = await f.manager.profile(f.b.key)
+    assert({
+      given: 'an invalid VM, then a verified VM without mediation, and finally an opt-out',
+      should: 'attach once after verification, report the heartbeat separately and stop on opt-out',
+      actual: [steps, first.heartbeat, live.network, live.connected, live.heartbeat, off.heartbeat],
+      expected: [['verify 14000', 'verify 14000', 'attach', 'stop'], undefined, false, false, 123, undefined],
+    })
+  } finally {
+    offline.mockRestore()
+    await f.close()
+  }
+})
 
 test('Account scope, hosted approval and one-time delivery survive a worker restart', async () => {
   const f = await setup()
