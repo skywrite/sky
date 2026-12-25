@@ -2,9 +2,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
+import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import { assert, test } from '#test'
 import { describePhoto, resolvePhotoDescriptionModel } from './describe.ts'
 import { extractExifTakenFromBuffer } from './exif.ts'
+import { sampleVideoTimestamps } from './preview.ts'
 
 test('resolvePhotoDescriptionModel runs Balanced at low effort with room for thinking tokens', () => {
   const resolved = resolvePhotoDescriptionModel()
@@ -112,6 +114,90 @@ test('describePhoto collapses 4+ people locally without sending surnames to the 
       expected: {
         receivedNames: undefined,
         suggestedFilename: '2026-06-14_11-20_Rivera-and-Doe-families-smiling-at-sunny-park.jpeg',
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('describePhoto samples multiple keyframes from a short video and weaves people names into the video filename', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-describe-video-test-'))
+  try {
+    const movPath = path.join(dir, 'IMG_4821.MOV')
+    await runFfmpeg(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=160x120:rate=10:duration=3',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        'use_metadata_tags',
+        '-metadata',
+        'com.apple.quicktime.creationdate=2026-06-14T15:20:00-0500',
+        movPath,
+      ],
+      { describe: 'generate short test mov clip' },
+    )
+
+    let seenKind: string | undefined
+    let frameCount = 0
+    let allValidJpeg = false
+    let receivedNames: readonly string[] | undefined
+
+    const described = await describePhoto({
+      sourcePath: movPath,
+      originalFilename: 'IMG_4821.MOV',
+      datePrefix: '2026-06-16',
+      people: ['Jane Doe', 'Maya Lin'],
+      callModel: async (_jpeg, _signal, peopleFirstNames, ctx) => {
+        seenKind = ctx?.mediaKind
+        frameCount = ctx?.frames.length ?? 0
+        receivedNames = peopleFirstNames
+        const metas = await Promise.all((ctx?.frames ?? []).map((f) => sharp(f).metadata()))
+        allValidJpeg = metas.length > 0 && metas.every((m) => m.format === 'jpeg' && !m.exif)
+        return JSON.stringify({
+          sceneSummary: 'Jane and Maya launching a red kite',
+          caption: 'Jane and Maya launch a bright red kite across the grassy hill.',
+        })
+      },
+    })
+
+    assert({
+      given: 'a 3-second MOV video with QuickTime creationdate and two tagged people',
+      should:
+        'sample 3 clean JPEG keyframes, pass video context + first names, prefix with definitive capture time, and preserve .MOV extension',
+      actual: {
+        timestamps: {
+          short: sampleVideoTimestamps(0.8),
+          mid: sampleVideoTimestamps(3),
+          longer: sampleVideoTimestamps(15),
+        },
+        seenKind,
+        frameCount,
+        allValidJpeg,
+        receivedNames,
+        exifDatePrefix: described?.exifDatePrefix,
+        suggestedFilename: described?.suggestedFilename,
+        caption: described?.caption,
+      },
+      expected: {
+        timestamps: {
+          short: [0.4],
+          mid: [0.36, 1.5, 2.64],
+          longer: [1.8, 5.6, 9.4, 13.2],
+        },
+        seenKind: 'video',
+        frameCount: 3,
+        allValidJpeg: true,
+        receivedNames: ['Jane', 'Maya'],
+        exifDatePrefix: '2026-06-14_15-20',
+        suggestedFilename: '2026-06-14_15-20_Jane-and-Maya-launching-a-red-kite.MOV',
+        caption: 'Jane and Maya launch a bright red kite across the grassy hill.',
       },
     })
   } finally {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -13,6 +13,9 @@ const DEFAULT_THUMB_WIDTH = 640
 const MAX_THUMB_WIDTH = 1600
 const MIN_THUMB_WIDTH = 120
 const MAX_CONCURRENT_GENERATIONS = 4
+
+/** Maximum video duration (in seconds) eligible for automatic drop description/captioning (5 minutes). */
+export const SHORT_VIDEO_MAX_SECONDS = 300
 
 let activeJobs = 0
 const waiters: Array<() => void> = []
@@ -137,6 +140,81 @@ export async function getMediaPreviewJpeg(source: string, options: PreviewOption
     return await readFile(finalPath)
   } finally {
     inFlight.delete(cached)
+  }
+}
+
+/** Compute evenly-spaced seek timestamps (in seconds) across a video for representative frame sampling. */
+export function sampleVideoTimestamps(durationSeconds: number | undefined, maxFrames = 4): number[] {
+  const limit = Math.max(1, Math.min(6, Math.round(maxFrames)))
+  if (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    return [0.5]
+  }
+  if (durationSeconds < 1.5 || limit === 1) {
+    return [Math.max(0, Number((durationSeconds * 0.5).toFixed(2)))]
+  }
+  const count = durationSeconds < 6 ? Math.min(3, limit) : limit
+  const startFrac = 0.12
+  const endFrac = 0.88
+  const step = count > 1 ? (endFrac - startFrac) / (count - 1) : 0
+  const out: number[] = []
+  for (let i = 0; i < count; i++) {
+    const t = Number((durationSeconds * (startFrac + step * i)).toFixed(2))
+    if (out.length === 0 || t > out[out.length - 1]!) out.push(t)
+  }
+  return out
+}
+
+export interface VideoKeyframesResult {
+  frames: Uint8Array[]
+  durationSeconds?: number
+}
+
+/**
+ * Extract 1–4 representative JPEG keyframes (stripped of container metadata) across a video clip
+ * so vision models can describe the action cleanly. Falls back to a single poster frame if probing
+ * or multi-seek extraction fails.
+ */
+export async function extractVideoKeyframesJpeg(
+  source: string,
+  options: { maxFrames?: number; width?: number; cacheDir?: string } = {},
+): Promise<VideoKeyframesResult> {
+  if (!isVideoFile(source)) throw new Error('Keyframes can only be extracted from video files.')
+  const width = clampWidth(options.width ?? 768)
+  const probed = await probeMedia(source).catch(() => null)
+  const durationSeconds = probed?.durationSeconds ?? undefined
+  const timestamps = sampleVideoTimestamps(durationSeconds, options.maxFrames ?? 4)
+  const scale = `scale='min(${width > 0 ? width : 768},iw)':-2`
+  const workDir = path.join(options.cacheDir ?? path.join(os.tmpdir(), 'sky-media-previews'), `kf-${randomUUID()}`)
+  const frames: Uint8Array[] = []
+
+  try {
+    await mkdir(workDir, { recursive: true })
+    for (let i = 0; i < timestamps.length; i++) {
+      const target = path.join(workDir, `frame-${i}.jpg`)
+      try {
+        await runFfmpeg(
+          'ffmpeg',
+          ['-y', '-ss', String(timestamps[i]), '-i', source, '-frames:v', '1', '-vf', scale, '-q:v', '4', target],
+          { describe: `Could not extract frame ${i + 1} from ${path.basename(source)}` },
+        )
+        const bytes = await readFile(target)
+        if (bytes.byteLength > 0) frames.push(new Uint8Array(bytes))
+      } catch {
+        // Ignore individual seek misses (e.g. truncated tail) and keep frames that succeeded.
+      }
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {})
+  }
+
+  if (frames.length === 0) {
+    const poster = await getMediaPreviewJpeg(source, { width, cacheDir: options.cacheDir })
+    frames.push(poster)
+  }
+
+  return {
+    frames,
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
   }
 }
 

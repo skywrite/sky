@@ -48,8 +48,9 @@ while leaving a person's `lastInteraction` date driven by actual conversations a
   Updates `document.title` to `sky · <filename> · <document title>` while open and restores the document title on close.
   OS-specific file reveal (**Show in Finder**, **Show in Explorer**, or **Show in Files**) is shown only inside the full
   viewer and only when browsing directly on the local host (`localhost` / `127.0.0.1` / `::1`).
-  Supports EXIF `DateTimeOriginal` prefixes (`YYYY-MM-DD_HH-MM_`), EXIF GPS map view with city-level Sky Places
-  tagging, automatic renaming with identified people's first names (collapsing 4+ people via Sky Groups, shared
+  Supports EXIF/QuickTime capture prefixes (`YYYY-MM-DD_HH-MM_`), GPS map view with city-level Sky Places tagging,
+  automatic captioning and descriptive naming on dropped photos and short videos (sampled across up to 4 keyframes),
+  automatic renaming with identified or tagged people's first names (collapsing 4+ people via Sky Groups, shared
   surnames, or `Group`), one-click suggested renames, manual renaming, and inline **Undo** while keeping frontmatter
   `attachments:`, inline Markdown image links, sibling day notes, and the local face store in sync.
   Confirmed face boxes fade out until hovered on the photo or right-side panel, and background strangers can be

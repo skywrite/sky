@@ -8,8 +8,9 @@
  */
 
 import sharp from 'sharp'
+import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import { runCommand } from '#lib/sys/mod.ts'
-import { isPhotoFile, needsImageConversion } from './mediaTypes.ts'
+import { isPhotoFile, isVideoFile, needsImageConversion } from './mediaTypes.ts'
 
 export interface ExifTakenTimestamp {
   /** Capture calendar date (`YYYY-MM-DD`). */
@@ -306,4 +307,80 @@ export async function readPhotoTakenTimestamp(filePath: string): Promise<ExifTak
 /** Convenience helper returning the definitive `YYYY-MM-DD_HH-MM` EXIF prefix for a photo, or `null`. */
 export async function readPhotoTakenPrefix(filePath: string): Promise<string | null> {
   return (await readPhotoExifMetadata(filePath)).taken?.prefix ?? null
+}
+
+const ISO6709_RE = /^([+-]\d{1,2}(?:\.\d+)?)([+-]\d{1,3}(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?\/?$/
+
+/**
+ * Parse an ISO 6709 location tag from QuickTime/MP4 containers
+ * (for example `+48.8584+002.2945+035.000/` or `+37.3317-122.0307/`).
+ */
+export function parseIso6709Location(raw: string): ExifGpsCoordinates | null {
+  const match = ISO6709_RE.exec(raw.trim())
+  if (!match?.[1] || !match[2]) return null
+  return normalizeCoordinates(Number(match[1]), Number(match[2]))
+}
+
+interface FfprobeTagsJson {
+  format?: {
+    tags?: Record<string, unknown>
+  }
+}
+
+function readTagString(tags: Record<string, unknown> | undefined, keys: readonly string[]): string | null {
+  if (!tags) return null
+  for (const key of keys) {
+    for (const [tagKey, value] of Object.entries(tags)) {
+      if (tagKey.toLowerCase() === key.toLowerCase() && typeof value === 'string' && value.trim()) {
+        return value.trim()
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Extract definitive wall-clock capture date/time (`com.apple.quicktime.creationdate`, avoiding
+ * copy-mutated UTC `creation_time`) and ISO 6709 GPS coordinates from `ffprobe` JSON output.
+ */
+export function extractVideoMetadataFromFfprobeJson(stdout: string): ExifPhotoMetadata {
+  const empty: ExifPhotoMetadata = { taken: null, location: null }
+  let parsed: FfprobeTagsJson
+  try {
+    parsed = JSON.parse(stdout) as FfprobeTagsJson
+  } catch {
+    return empty
+  }
+  const tags = parsed.format?.tags
+  const rawDate = readTagString(tags, ['com.apple.quicktime.creationdate'])
+  const rawLoc = readTagString(tags, ['com.apple.quicktime.location.ISO6709', 'location', 'location-eng'])
+  return {
+    taken: rawDate ? parseExifDateTime(rawDate) : null,
+    location: rawLoc ? parseIso6709Location(rawLoc) : null,
+  }
+}
+
+/** Read a video's QuickTime/MP4 capture timestamp and GPS coordinates via `ffprobe`, degrading safely if unavailable. */
+export async function readVideoCaptureMetadata(filePath: string): Promise<ExifPhotoMetadata> {
+  if (!isVideoFile(filePath)) return { taken: null, location: null }
+  try {
+    const stdout = await runFfmpeg('ffprobe', ['-show_entries', 'format_tags', '-of', 'json', filePath], {
+      describe: `ffprobe could not read capture tags from ${filePath}`,
+    })
+    return extractVideoMetadataFromFfprobeJson(stdout)
+  } catch {
+    return { taken: null, location: null }
+  }
+}
+
+/** Read capture timestamp and GPS coordinates for either a photo (EXIF) or a video (QuickTime/MP4 container tags). */
+export async function readMediaCaptureMetadata(filePath: string): Promise<ExifPhotoMetadata> {
+  if (isPhotoFile(filePath)) return await readPhotoExifMetadata(filePath)
+  if (isVideoFile(filePath)) return await readVideoCaptureMetadata(filePath)
+  return { taken: null, location: null }
+}
+
+/** Return the definitive `YYYY-MM-DD_HH-MM` capture prefix for a photo or video, or `null` when absent. */
+export async function readMediaTakenPrefix(filePath: string): Promise<string | null> {
+  return (await readMediaCaptureMetadata(filePath)).taken?.prefix ?? null
 }

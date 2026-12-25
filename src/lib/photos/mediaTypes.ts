@@ -45,16 +45,17 @@ export function needsImageConversion(file: string): boolean {
  * Any human-appended word (for example `IMG_0042-frame-repair.jpg` or `Kite.jpg`) is preserved.
  */
 const DEVICE_DEFAULT_STEMS: readonly RegExp[] = [
-  /^(?:img|dsc|dscf|dscn|pxl|mvimg|vid|dji|gopr|sam|p)[_-]?\d{3,}(?:[_-]\d+)*(?:[_-](?:mp|cover|hdr|edit|raw))?$/i,
-  /^(?:photo|image|picture|pic|capture|clipboard|pasted(?:[-_ ]image)?)(?:[-_ ]?\d+)?$/i,
+  /^(?:img|dsc|dscf|dscn|pxl|mvimg|vid|mov|mvi|dji|gopr|gx\d{2}|gh\d{2}|sam|p)[_-]?\d{3,}(?:[_-]\d+)*(?:[_-](?:mp|cover|hdr|edit|raw))?$/i,
+  /^(?:photo|image|picture|pic|video|movie|capture|clipboard|pasted(?:[-_ ]image)?)(?:[-_ ]?\d+)?$/i,
   /^screenshot(?:[-_ ]\d{4}[-_.]\d{2}[-_.]\d{2}(?:[-_ ](?:at[-_ ])?\d{1,2}[-_.:]\d{2}(?:[-_.:]\d{2})?(?:[-_ ]?(?:am|pm))?)?)?(?:[-_ ]?\(\d+\))?$/i,
   /^screen[-_ ]shot[-_ ]\d{4}[-_.]\d{2}[-_.]\d{2}(?:[-_ ](?:at[-_ ])?\d{1,2}[-_.:]\d{2}(?:[-_.:]\d{2})?(?:[-_ ]?(?:am|pm))?)?$/i,
+  /^screen[-_ ]recording[-_ ]\d{4}[-_.]\d{2}[-_.]\d{2}(?:[-_ ](?:at[-_ ])?\d{1,2}[-_.:]\d{2}(?:[-_.:]\d{2})?(?:[-_ ]?(?:am|pm))?)?(?:[-_ ]?\(\d+\))?$/i,
   /^clean[-_ ]?shot[-_ ]\d{4}[-_.]\d{2}[-_.]\d{2}(?:[-_ ]at[-_ ]\d{2}[-_.:]\d{2}[-_.:]\d{2})?(?:@\dx)?$/i,
   /^\d{8}[_-]\d{6}(?:[_-]\d+)?$/,
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 ]
 
-/** Matches a valid photo filename date prefix: definitive EXIF `YYYY-MM-DD_HH-MM` or fallback `YYYY-MM-DD`. */
+/** Matches a valid photo/video filename date prefix: definitive EXIF/QuickTime `YYYY-MM-DD_HH-MM` or fallback `YYYY-MM-DD`. */
 export const PHOTO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2})?$/
 
 const LEADING_DATE_PREFIX_RE = /^(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}|_\d{6})?)_(.+)$/
@@ -63,7 +64,7 @@ const LEADING_DATE_PREFIX_RE = /^(\d{4}-\d{2}-\d{2}(?:_\d{2}-\d{2}|_\d{6})?)_(.+
 export function isDeviceDefaultFilename(filename: string): boolean {
   const base = path.posix.basename(filename.replaceAll('\\', '/')).trim()
   const ext = path.posix.extname(base)
-  if (!ext || !isPhotoFile(base)) return false
+  if (!ext || !isVisualMediaFile(base)) return false
   const stem = base.slice(0, -ext.length).trim()
   if (!stem) return false
   const withoutDate = splitDatePrefix(stem).rest
@@ -71,7 +72,7 @@ export function isDeviceDefaultFilename(filename: string): boolean {
 }
 
 /**
- * Apply a definitive EXIF `YYYY-MM-DD_HH-MM` (or `YYYY-MM-DD`) prefix to a photo filename,
+ * Apply a definitive EXIF/QuickTime `YYYY-MM-DD_HH-MM` (or `YYYY-MM-DD`) prefix to a photo or video filename,
  * replacing any existing leading date/time prefix while preserving folder, rest of stem, and extension.
  */
 export function applyPhotoDatePrefix(filename: string, definitivePrefix: string): string {
@@ -80,7 +81,7 @@ export function applyPhotoDatePrefix(filename: string, definitivePrefix: string)
   const dir = path.posix.dirname(normalized)
   const base = path.posix.basename(normalized)
   const ext = path.posix.extname(base)
-  if (!ext || !isPhotoFile(base)) return filename
+  if (!ext || !isVisualMediaFile(base)) return filename
   const stem = base.slice(0, -ext.length)
   const { rest } = splitDatePrefix(stem)
   const nextBase = `${definitivePrefix}_${rest}${ext}`
@@ -104,7 +105,7 @@ export function buildPhotoFilename(
   const trimmed = summary.trim()
   if (!trimmed || /[\r\n/\\:?*<>|"]/.test(trimmed)) return null
   const ext = path.posix.extname(path.posix.basename(originalFilename.replaceAll('\\', '/')))
-  if (!ext || !isPhotoFile(`a${ext}`)) return null
+  if (!ext || !isVisualMediaFile(`a${ext}`)) return null
 
   const slug = slugify(trimmed, { preserveCase: true })
   const words = slug.split('-').filter(Boolean)

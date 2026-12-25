@@ -2,11 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
+import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import { assert, test } from '#test'
 import {
   extractExifMetadataFromBuffer,
   extractExifTakenFromBuffer,
+  extractVideoMetadataFromFfprobeJson,
   parseExifDateTime,
+  parseIso6709Location,
+  readMediaCaptureMetadata,
   readPhotoExifMetadata,
   readPhotoTakenPrefix,
   readPhotoTakenTimestamp,
@@ -192,6 +196,86 @@ test('readPhotoExifMetadata extracts EXIF GPS coordinates across hemispheres and
         },
         zero: { taken: null, location: null },
         empty: { taken: null, location: null },
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('parseIso6709Location and readMediaCaptureMetadata extract QuickTime capture dates and GPS from videos', async () => {
+  const parsedTags = extractVideoMetadataFromFfprobeJson(
+    JSON.stringify({
+      format: {
+        tags: {
+          creation_time: '2026-06-16T22:00:00.000000Z',
+          'com.apple.quicktime.creationdate': '2026-06-14T15:20:00-0500',
+          'com.apple.quicktime.location.ISO6709': '+48.8584+002.2945+035.000/',
+        },
+      },
+    }),
+  )
+  const copyTimeOnly = extractVideoMetadataFromFfprobeJson(
+    JSON.stringify({
+      format: {
+        tags: {
+          creation_time: '2026-06-16T22:00:00.000000Z',
+        },
+      },
+    }),
+  )
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-video-meta-test-'))
+  try {
+    const movPath = path.join(dir, 'clip.mov')
+    await runFfmpeg(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=blue:s=160x120:d=1',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        'use_metadata_tags',
+        '-metadata',
+        'com.apple.quicktime.creationdate=2026-06-14T15:20:00-0500',
+        '-metadata',
+        'com.apple.quicktime.location.ISO6709=+48.8584+002.2945+035.000/',
+        movPath,
+      ],
+      { describe: 'generate synthetic mov clip' },
+    )
+    const fromVideo = await readMediaCaptureMetadata(movPath)
+
+    assert({
+      given: 'ISO 6709 strings, ffprobe JSON, and a real QuickTime mov carrying creationdate + GPS',
+      should:
+        'extract wall-clock QuickTime capture dates and GPS coordinates, ignore copy-mutated creation_time, and reject Null Island',
+      actual: {
+        locations: [
+          parseIso6709Location('+48.8584+002.2945+035.000/'),
+          parseIso6709Location('-33.8568-074.0445/'),
+          parseIso6709Location('+00.0000+000.0000/'),
+          parseIso6709Location('not-gps'),
+        ],
+        parsedTags,
+        copyTimeOnly,
+        fromVideo,
+      },
+      expected: {
+        locations: [{ latitude: 48.8584, longitude: 2.2945 }, { latitude: -33.8568, longitude: -74.0445 }, null, null],
+        parsedTags: {
+          taken: { date: '2026-06-14', time: '15-20', prefix: '2026-06-14_15-20' },
+          location: { latitude: 48.8584, longitude: 2.2945 },
+        },
+        copyTimeOnly: { taken: null, location: null },
+        fromVideo: {
+          taken: { date: '2026-06-14', time: '15-20', prefix: '2026-06-14_15-20' },
+          location: { latitude: 48.8584, longitude: 2.2945 },
+        },
       },
     })
   } finally {

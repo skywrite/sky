@@ -111,10 +111,10 @@ export const TASK_GROUPS = [
       },
       {
         id: 'photo-description',
-        label: 'Photo descriptions',
-        description: 'Describe newly dropped photos for device-default filenames and suggested captions',
+        label: 'Photo & video descriptions',
+        description: 'Describe newly dropped photos and short videos for filenames and captions',
         instructions:
-          'Use an image-capable model. It receives only a resized, oriented photo stripped of metadata — never your journal text, filenames, People profiles, or face vectors.',
+          'Use an image-capable model. It receives only resized frames stripped of metadata — never your journal text, filenames, People profiles, or face vectors.',
         role: 'balanced',
         effort: 'low',
       },
