@@ -2006,13 +2006,26 @@ test('Only the owner can change shared model access for an agent', async () => {
   const extra = await send({ ...grant, url: 'https://example.org' })
   const outOfRange = await send({ ...grant, dailyImages: -1 })
   const owner = await send(grant)
+  const unlimited = await send({ enabled: true })
   agents.identity = () => ({ name: 'Atlas', role: 'Editor', key: '_self' })
   const guest = await send(grant)
   assert({
-    given: 'cross-origin, destination override, invalid limit, owner and nested agent attempts',
-    should: 'accept only the explicit local grant',
-    actual: [foreign.status, extra.status, outOfRange.status, owner.status, guest.status, seen],
-    expected: [403, 400, 400, 200, 404, [{ key: 'atlas', ...grant }]],
+    given:
+      'cross-origin, destination override, invalid limit, capped and unlimited owner grants, and nested agent attempts',
+    should: 'accept only the explicit local grants',
+    actual: [foreign.status, extra.status, outOfRange.status, owner.status, unlimited.status, guest.status, seen],
+    expected: [
+      403,
+      400,
+      400,
+      200,
+      200,
+      404,
+      [
+        { key: 'atlas', ...grant },
+        { key: 'atlas', enabled: true },
+      ],
+    ],
   })
 })
 

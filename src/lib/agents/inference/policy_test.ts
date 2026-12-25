@@ -199,7 +199,7 @@ test('No arbitrary forwarding or retrieval of owner account resources', async ()
   })
 })
 
-test('Model use is reserved atomically, persists across restarts and resets with the host day', async () => {
+test('Model use is reserved atomically, unlimited by default, ignores token checks, and enforces optional limits', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sky-ledger-'))
   try {
     let day = '2026-01-03'
@@ -207,30 +207,71 @@ test('Model use is reserved atomically, persists across restarts and resets with
     const account = ledger(dir, () => day)
     const image = () => account.reserve('openai', 'illustration', true)
     const chat = () => account.reserve('anthropic', 'writer', false)
+    const tokens = () => account.reserve('anthropic', 'writer', false, true)
     const off = await chat()
     await account.save(settings)
+    const tokenOk = await tokens()
     const simultaneous = await Promise.all([image(), image()])
     const allowed = await chat()
     const exhausted = await chat()
+    const tokenWhileCapped = await tokens()
     const next = ledger(dir, () => day)
     const saved = await next.counts()
     day = '2026-01-04'
     const fresh = await image()
-    await next.save({ ...settings, enabled: false })
+    // Clearing optional limits restores unlimited access.
+    await next.save({ enabled: true })
+    const unlimitedCalls = await Promise.all([chat(), chat(), image(), image()])
+    await next.save({ enabled: false })
+    const revoked = await chat()
+    const cappedRes = await forward(
+      {
+        id: 1,
+        url: 'https://api.anthropic.com/v1/messages',
+        type: 'application/json',
+        beta: '',
+        data: Buffer.from(JSON.stringify({ model: 'claude-opus-5-6', messages: [] })).toString('base64'),
+      },
+      new AbortController().signal,
+      async () => ({ denied: 'daily-requests', limit: 2 }),
+      (async () => new Response('ok')) as unknown as typeof fetch,
+      async () => 'mock',
+    )
+    const cappedBody = (await cappedRes.json()) as { error?: { message?: string } }
     assert({
-      given: 'a new guest, racing images, a full day and revocation',
-      should: 'grant only explicit use and apply both limits',
+      given: 'a new guest, free token checks, racing images, optional limits, unlimited mode and revocation',
+      should:
+        'grant unlimited use when uncapped, ignore token checks, enforce optional limits with 429, and deny when off',
       actual: [
         off,
-        simultaneous.filter(Boolean).length,
+        tokenOk,
+        simultaneous.filter((r) => r === true).length,
         allowed,
         exhausted,
+        tokenWhileCapped,
         saved.requests,
         saved.images,
         fresh,
-        await chat(),
+        unlimitedCalls.every((r) => r === true),
+        revoked,
+        cappedRes.status,
+        cappedBody.error?.message?.includes('Daily request limit reached (2)'),
       ],
-      expected: [false, 1, true, false, 2, 1, true, false],
+      expected: [
+        { denied: 'off' },
+        true,
+        1,
+        true,
+        { denied: 'daily-requests', limit: 2 },
+        true,
+        2,
+        1,
+        true,
+        true,
+        { denied: 'off' },
+        429,
+        true,
+      ],
     })
   } finally {
     await rm(dir, { recursive: true, force: true })

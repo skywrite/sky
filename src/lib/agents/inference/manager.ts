@@ -13,10 +13,10 @@ import type { Reserve } from './policy.ts'
 export const Access = z.strictObject({
   enabled: z.boolean(),
   openRouterMaxPrice: z.number().min(0).max(1000).optional(),
-  dailyRequests: z.number().int().min(1).max(10000),
-  dailyImages: z.number().int().min(0).max(100),
+  dailyRequests: z.number().int().min(1).max(10000).optional(),
+  dailyImages: z.number().int().min(0).max(100).optional(),
 })
-const defaults = { enabled: false, dailyRequests: 100, dailyImages: 4 }
+const defaults: z.infer<typeof Access> = { enabled: false }
 const usage = z.strictObject({
   day: z.string(),
   requests: z.number().int().nonnegative(),
@@ -35,21 +35,24 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
     const saved = current ? usage.parse(current) : null
     return saved?.day === day ? saved : usage.parse({ day, requests: 0, images: 0, models: {} })
   }
-  const reserve: Reserve = (provider, model, image) =>
+  const reserve: Reserve = (provider, model, image, tokenCheck = false) =>
     withProcessLock(file + '.lock', async () => {
       const settings = await access()
-      const entry = await counts()
-      if (
-        !settings.enabled ||
-        entry.requests >= settings.dailyRequests ||
-        (image && entry.images >= settings.dailyImages)
-      )
-        return false
-      entry.requests++
-      if (image) entry.images++
-      const name = provider + '/' + model
-      entry.models[name] = (entry.models[name] ?? 0) + 1
-      await writeJson(totals, entry)
+      if (!settings.enabled) return { denied: 'off' }
+      if (!tokenCheck) {
+        const entry = await counts()
+        if (settings.dailyRequests !== undefined && entry.requests >= settings.dailyRequests) {
+          return { denied: 'daily-requests', limit: settings.dailyRequests }
+        }
+        if (image && settings.dailyImages !== undefined && entry.images >= settings.dailyImages) {
+          return { denied: 'daily-images', limit: settings.dailyImages }
+        }
+        entry.requests++
+        if (image) entry.images++
+        const name = provider + '/' + model
+        entry.models[name] = (entry.models[name] ?? 0) + 1
+        await writeJson(totals, entry)
+      }
       return provider === 'openrouter' && settings.openRouterMaxPrice !== undefined
         ? { maxPrice: settings.openRouterMaxPrice }
         : true
@@ -84,7 +87,9 @@ export function createAgentInference(host: AgentsHost, config: Config, hold: () 
       await host.withAgent(key, async (record) => {
         if (record.registration !== registration || stopped || !(await usage.access()).enabled) return
         const reserve: Reserve = (...args) =>
-          host.withAgent(key, async (current) => current.registration === registration && usage.reserve(...args))
+          host.withAgent(key, async (current) =>
+            current.registration === registration ? usage.reserve(...args) : false,
+          )
         const channel = await connect(binary, config.agentRoots(key), reserve, () => channels.delete(key), hold)
         channels.set(key, channel)
         if (stopped) channel.stop()

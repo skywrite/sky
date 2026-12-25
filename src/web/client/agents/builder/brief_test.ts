@@ -108,10 +108,11 @@ test('review separates model suggestions and explicit controls', () => {
   d.images = '0'
   d.selection.ids = ['atlas']
   const b = build(d, report)
-  d.requests = ''
+  d.requests = '0'
   assert({
     given: 'an interview, manual edits and explicitly granted access',
-    should: 'preselect shared models with daily limits and keep collection access separate',
+    should:
+      'preselect shared models as unlimited by default, honor optional limits, and keep collection access separate',
     actual: [
       a.brief.name,
       a.setup,
@@ -127,7 +128,7 @@ test('review separates model suggestions and explicit controls', () => {
     ],
     expected: [
       'Atlas',
-      { portrait: true, models: { dailyRequests: 100, dailyImages: 4 } },
+      { portrait: true, models: {} },
       undefined,
       true,
       { models: { dailyRequests: 12, dailyImages: 0 } },

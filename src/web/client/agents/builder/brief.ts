@@ -22,8 +22,8 @@ export function blank(ids: string[] = []): Draft {
     turns: [],
     edits: {},
     selection: { ids, mode: 'review', recordings: false },
-    requests: '100',
-    images: '4',
+    requests: '',
+    images: '',
     shared: true,
     portrait: true,
     suggest: true,
@@ -118,8 +118,8 @@ export function build(d: Draft, report: AgentsReport) {
       }),
     ...(d.shared && {
       models: {
-        dailyRequests: Number(d.requests),
-        dailyImages: Number(d.images),
+        ...(d.requests.trim() && { dailyRequests: Number(d.requests.trim()) }),
+        ...(d.images.trim() && { dailyImages: Number(d.images.trim()) }),
         ...(d.openRouterPrice?.trim() && { openRouterMaxPrice: Number(d.openRouterPrice) }),
       },
     }),
@@ -146,10 +146,16 @@ export function build(d: Draft, report: AgentsReport) {
     if (brief.personality.length > 4000) return 'Shorten the personality to 4,000 characters.'
     if (setup.models) {
       const { dailyRequests: r, dailyImages: i, openRouterMaxPrice: price } = setup.models
+      const reqText = d.requests.trim()
+      const imgText = d.images.trim()
       if (price !== undefined && (!Number.isFinite(price) || price < 0 || price > 1000))
         return 'Choose an OpenRouter price from $0 to $1,000 per million tokens or leave the ceiling blank.'
-      if (!/^\d+$/.test(d.requests) || !/^\d+$/.test(d.images) || r < 1 || r > 10000 || i > Math.min(r, 100))
-        return 'Check model limits in Settings & Access. Allow 1–10,000 requests and 0–100 images a day. Images count toward the request limit.'
+      if (reqText && (!/^\d+$/.test(reqText) || r === undefined || r < 1 || r > 10000))
+        return 'Check model limits in Settings & Access. Allow 1–10,000 requests a day, or leave blank for unlimited.'
+      if (imgText && (!/^\d+$/.test(imgText) || i === undefined || i < 0 || i > 100))
+        return 'Check model limits in Settings & Access. Allow 0–100 images a day, or leave blank for unlimited.'
+      if (r !== undefined && i !== undefined && i > r)
+        return 'Check model limits in Settings & Access. Images count toward the request limit.'
     }
     return ''
   }

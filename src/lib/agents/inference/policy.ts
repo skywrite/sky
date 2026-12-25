@@ -199,8 +199,30 @@ async function payload(call: Call, provider: Provider, googleModel?: string): Pr
   return { body: JSON.stringify(data), model, image }
 }
 
-export type Reserve = (provider: Provider, model: string, image: boolean) => Promise<boolean | { maxPrice: number }>
+export type ReserveResult =
+  | boolean
+  | { maxPrice: number }
+  | { denied: 'off' | 'daily-requests' | 'daily-images'; limit?: number }
+export type Reserve = (
+  provider: Provider,
+  model: string,
+  image: boolean,
+  tokenCheck?: boolean,
+) => Promise<ReserveResult>
 const problem = (status: number, message: string) => Response.json({ error: { message } }, { status })
+
+function deniedResponse(permission: ReserveResult): Response | null {
+  if (permission === true || (typeof permission === 'object' && 'maxPrice' in permission)) return null
+  if (permission === false || permission.denied === 'off') {
+    return problem(403, 'Shared model access is off. Turn it on in the agent’s AI & Shared Models settings.')
+  }
+  const kind = permission.denied === 'daily-images' ? 'image' : 'request'
+  const cap = permission.limit !== undefined ? ` (${permission.limit})` : ''
+  return problem(
+    429,
+    `Daily ${kind} limit reached${cap}. Raise or clear the limit in the agent’s AI & Shared Models settings.`,
+  )
+}
 
 /** The agent never supplies a credential, an arbitrary URL, request headers, or a redirect target. */
 export async function forward(
@@ -224,11 +246,13 @@ export async function forward(
   if (typeof data.body === 'string') headers.set('content-type', 'application/json')
   if (provider === 'anthropic' && /^[a-z0-9, -]+$/.test(call.beta)) headers.set('anthropic-beta', call.beta)
   signal.throwIfAborted()
-  const permission = await reserve(provider, data.model, data.image)
-  if (!permission)
-    return problem(403, 'Shared model access is off or the daily request limit was reached. Check the agent profile.')
+  const tokenCheck =
+    call.url.endsWith('/count_tokens') || call.url.endsWith('/input_tokens') || call.url.endsWith(':countTokens')
+  const permission = await reserve(provider, data.model, data.image, tokenCheck)
+  const rejected = deniedResponse(permission)
+  if (rejected) return rejected
   signal.throwIfAborted()
-  if (provider === 'openrouter' && typeof permission === 'object') {
+  if (provider === 'openrouter' && typeof permission === 'object' && 'maxPrice' in permission) {
     const max = permission.maxPrice
     const json = JSON.parse(String(data.body))
     json.provider = { max_price: { prompt: max, completion: max, request: 0, image: 0 } }

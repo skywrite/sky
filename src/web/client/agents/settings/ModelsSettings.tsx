@@ -22,7 +22,7 @@ export function ModelsSettings({
   saveError: string
   saving: boolean
   save: (
-    update: { enabled: boolean; dailyRequests: number; dailyImages: number; openRouterMaxPrice?: number },
+    update: { enabled: boolean; dailyRequests?: number; dailyImages?: number; openRouterMaxPrice?: number },
     toastText?: string,
   ) => Promise<boolean>
   reload: () => void
@@ -31,21 +31,23 @@ export function ModelsSettings({
   const [images, setImages] = useState<string | number>()
   const [price, setPrice] = useState<string | number>()
 
-  const currentRequests = requests ?? status?.dailyRequests ?? 100
-  const currentImages = images ?? status?.dailyImages ?? 4
+  const currentRequests = requests ?? status?.dailyRequests ?? ''
+  const currentImages = images ?? status?.dailyImages ?? ''
   const currentPrice = price ?? status?.openRouterMaxPrice ?? ''
 
   const requestsError =
-    typeof currentRequests !== 'number' ||
-    !Number.isInteger(currentRequests) ||
-    currentRequests < 1 ||
-    currentRequests > 10000
-      ? 'Enter a whole number between 1 and 10,000.'
+    currentRequests !== '' &&
+    (typeof currentRequests !== 'number' ||
+      !Number.isInteger(currentRequests) ||
+      currentRequests < 1 ||
+      currentRequests > 10000)
+      ? 'Enter a whole number between 1 and 10,000, or leave blank.'
       : undefined
 
   const imagesError =
-    typeof currentImages !== 'number' || !Number.isInteger(currentImages) || currentImages < 0 || currentImages > 100
-      ? 'Enter a whole number between 0 and 100.'
+    currentImages !== '' &&
+    (typeof currentImages !== 'number' || !Number.isInteger(currentImages) || currentImages < 0 || currentImages > 100)
+      ? 'Enter a whole number between 0 and 100, or leave blank.'
       : undefined
 
   const priceError =
@@ -54,20 +56,27 @@ export function ModelsSettings({
       : undefined
 
   const invalid = Boolean(requestsError || imagesError || priceError)
-  const dirty = requests !== undefined || images !== undefined || price !== undefined
+  const dirty =
+    currentRequests !== (status?.dailyRequests ?? '') ||
+    currentImages !== (status?.dailyImages ?? '') ||
+    currentPrice !== (status?.openRouterMaxPrice ?? '')
 
-  const reqPct = status
-    ? Math.min(100, Math.round((status.usage.requests / Math.max(1, status.dailyRequests)) * 100))
-    : 0
-  const imgPct = status ? Math.min(100, Math.round((status.usage.images / Math.max(1, status.dailyImages)) * 100)) : 0
+  const reqPct =
+    status && status.dailyRequests !== undefined
+      ? Math.min(100, Math.round((status.usage.requests / Math.max(1, status.dailyRequests)) * 100))
+      : undefined
+  const imgPct =
+    status && status.dailyImages !== undefined
+      ? Math.min(100, Math.round((status.usage.images / Math.max(1, status.dailyImages)) * 100))
+      : undefined
 
   async function commit(enabled: boolean, toastText: string) {
     if (!status || saving || invalid) return
     const ok = await save(
       {
         enabled,
-        dailyRequests: Number(currentRequests),
-        dailyImages: Number(currentImages),
+        dailyRequests: currentRequests === '' ? undefined : Number(currentRequests),
+        dailyImages: currentImages === '' ? undefined : Number(currentImages),
         openRouterMaxPrice: currentPrice === '' ? undefined : Number(currentPrice),
       },
       toastText,
@@ -86,7 +95,7 @@ export function ModelsSettings({
           <h2>AI &amp; Shared Models</h2>
           <p>
             Let {agent.name} use your AI providers for reasoning, images, and transcription through a private relay,
-            bounded by daily budgets.
+            with optional daily limits.
           </p>
         </div>
       </div>
@@ -120,8 +129,8 @@ export function ModelsSettings({
             </div>
             <div className="sky-as-block-pad">
               <p className="sky-as-block-note">
-                Your Sky keeps the API keys on this computer. Provider charges apply; token checks and retries count
-                toward daily limits.
+                Your Sky keeps the API keys on this computer. Provider charges apply; leave limits blank for unlimited
+                use. Token checks do not count toward limits.
               </p>
 
               <div className="sky-as-usage-strip" aria-live="polite">
@@ -129,23 +138,35 @@ export function ModelsSettings({
                   <div className="sky-as-usage-top">
                     <span>Requests today</span>
                     <strong>
-                      {status.usage.requests} / {status.dailyRequests}
+                      {status.dailyRequests !== undefined
+                        ? `${status.usage.requests} / ${status.dailyRequests}`
+                        : status.usage.requests}
                     </strong>
                   </div>
-                  <div className="sky-as-bar">
-                    <div className="sky-as-bar-fill" style={{ width: `${reqPct}%` }} />
-                  </div>
+                  {reqPct !== undefined ? (
+                    <div className="sky-as-bar">
+                      <div className="sky-as-bar-fill" style={{ width: `${reqPct}%` }} />
+                    </div>
+                  ) : (
+                    <div className="sky-as-usage-meta">Unlimited</div>
+                  )}
                 </div>
                 <div>
                   <div className="sky-as-usage-top">
                     <span>Images today</span>
                     <strong>
-                      {status.usage.images} / {status.dailyImages}
+                      {status.dailyImages !== undefined
+                        ? `${status.usage.images} / ${status.dailyImages}`
+                        : status.usage.images}
                     </strong>
                   </div>
-                  <div className="sky-as-bar">
-                    <div className="sky-as-bar-fill" style={{ width: `${imgPct}%` }} />
-                  </div>
+                  {imgPct !== undefined ? (
+                    <div className="sky-as-bar">
+                      <div className="sky-as-bar-fill" style={{ width: `${imgPct}%` }} />
+                    </div>
+                  ) : (
+                    <div className="sky-as-usage-meta">Unlimited</div>
+                  )}
                 </div>
                 <div>
                   <div className="sky-as-usage-top">
@@ -159,7 +180,8 @@ export function ModelsSettings({
               <div className="sky-as-grid-3">
                 <NumberInput
                   label="Requests per day"
-                  description="1 – 10,000 requests"
+                  description="Optional cap (1 – 10,000)"
+                  placeholder="Unlimited"
                   min={1}
                   max={10000}
                   allowDecimal={false}
@@ -170,7 +192,8 @@ export function ModelsSettings({
                 />
                 <NumberInput
                   label="Images per day"
-                  description="0 – 100 images"
+                  description="Optional cap (0 – 100)"
+                  placeholder="Unlimited"
                   min={0}
                   max={100}
                   allowDecimal={false}

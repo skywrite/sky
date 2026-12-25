@@ -138,8 +138,9 @@ It rejects arbitrary destinations, redirects, saved response references, hosted 
 Live voice and account management require separate access.
 The host sees the request and response in transit, and forwards the request to the chosen provider.
 
-The default daily limit per agent is 100 requests, including up to 4 images.
-Token checks, cache refreshes and retries count toward the limit, which resets on the host’s calendar day.
+Shared model access is unlimited by default, with optional daily request and image limits per agent that reset on the
+host’s calendar day.
+Token checks do not count toward those limits; retries do.
 Costs vary by model and request size.
 The optional OpenRouter ceiling limits the input and output prices per million tokens on shared requests.
 The host supplies that routing constraint and rejects guest-supplied providers, plugins and model fallbacks.

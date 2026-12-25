@@ -158,9 +158,10 @@ export function SettingsHub({
       ? Math.min(100, Math.round((usage.diskUsedGiB / usage.diskTotalGiB) * 100))
       : 0
 
-  const reqPct = inference
-    ? Math.min(100, Math.round((inference.usage.requests / Math.max(1, inference.dailyRequests)) * 100))
-    : 0
+  const reqPct =
+    inference && inference.dailyRequests !== undefined
+      ? Math.min(100, Math.round((inference.usage.requests / Math.max(1, inference.dailyRequests)) * 100))
+      : undefined
 
   const pendingPkgCount = pendingReviews(software?.history ?? []).length
   const maintenanceAlert = agent.maintenance?.filter((item) => item.state === 'decision' || item.state === 'blocked')
@@ -238,7 +239,11 @@ export function SettingsHub({
       case 'models': {
         if (!inference) return { primary: inferenceError ? 'Unavailable' : 'Loading…' }
         return {
-          primary: inference.enabled ? `${inference.usage.requests} / ${inference.dailyRequests} today` : 'Sharing off',
+          primary: inference.enabled
+            ? inference.dailyRequests !== undefined
+              ? `${inference.usage.requests} / ${inference.dailyRequests} today`
+              : `${inference.usage.requests} today`
+            : 'Sharing off',
           secondary: inference.enabled
             ? inference.connected
               ? 'Host keys · Connected'
@@ -457,7 +462,9 @@ export function SettingsHub({
                 ? 'Unavailable'
                 : 'Loading…'
               : inference.enabled
-                ? `${inference.usage.requests} / ${inference.dailyRequests} requests`
+                ? inference.dailyRequests !== undefined
+                  ? `${inference.usage.requests} / ${inference.dailyRequests} requests`
+                  : `${inference.usage.requests} ${inference.usage.requests === 1 ? 'request' : 'requests'}`
                 : 'Shared models off'}
           </div>
           <p className="sky-as-hero-sub">
@@ -466,13 +473,17 @@ export function SettingsHub({
                 ? 'Could not reach shared model settings.'
                 : 'Checking shared model access and broker status.'
               : inference.enabled
-                ? `Today · ${inference.usage.images} of ${inference.dailyImages} ${inference.dailyImages === 1 ? 'image' : 'images'}` +
+                ? (inference.dailyImages !== undefined
+                    ? `Today · ${inference.usage.images} of ${inference.dailyImages} ${inference.dailyImages === 1 ? 'image' : 'images'}`
+                    : inference.dailyRequests === undefined
+                      ? `Today · ${inference.usage.images} ${inference.usage.images === 1 ? 'image' : 'images'} · Unlimited`
+                      : `Today · ${inference.usage.images} ${inference.usage.images === 1 ? 'image' : 'images'}`) +
                   (inference.openRouterMaxPrice !== undefined
                     ? ` · OpenRouter cap $${inference.openRouterMaxPrice}/1M`
                     : '')
                 : 'Using credentials configured inside the agent’s own Sky.'}
           </p>
-          {inference?.enabled && (
+          {inference?.enabled && reqPct !== undefined && (
             <div className="sky-as-hero-meters" data-cols="1">
               <div>
                 <div className="sky-as-meter-label">

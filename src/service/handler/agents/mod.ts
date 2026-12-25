@@ -254,7 +254,7 @@ export function createAgentRoutes(
         {
           message: grant.error.issues.some((i) => i.path[0] === 'openRouterMaxPrice')
             ? 'Choose an OpenRouter price between $0 and $1,000 per million tokens or leave it blank.'
-            : 'Choose daily limits of 1–10,000 requests and 0–100 images.',
+            : 'Leave daily limits blank for unlimited use, or choose 1–10,000 requests and 0–100 images.',
         },
         400,
       )
@@ -398,7 +398,7 @@ export function createAgentRoutes(
               : parsed.error.issues.some((issue) => issue.path[1] === 'plan')
                 ? 'Check the virtual machine sizes and assignment limits in Settings & Access.'
                 : setupError
-                  ? 'Check the model limits. Allow 1–10,000 requests and 0–100 images a day.'
+                  ? 'Check the model limits. Leave them blank for unlimited use, or allow 1–10,000 requests and 0–100 images a day.'
                   : 'Check the agent name and complete the role, success criteria and personality.',
         },
         400,

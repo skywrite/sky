@@ -282,7 +282,7 @@ export function ReviewStep({
             <Checkbox
               label="Use my AI connections"
               checked={draft.shared}
-              description="Your keys stay on this computer. You pay for model usage within your daily limits."
+              description="Your keys stay on this computer. Unlimited by default; optional daily caps can be set below."
               onChange={(e) => update({ shared: e.currentTarget.checked })}
             />
             {draft.shared && (
@@ -290,6 +290,7 @@ export function ReviewStep({
                 <TextInput
                   type="number"
                   label="Requests per day"
+                  placeholder="Unlimited"
                   min={1}
                   max={10000}
                   value={draft.requests}
@@ -298,12 +299,13 @@ export function ReviewStep({
                 <TextInput
                   type="number"
                   label="Images per day"
+                  placeholder="Unlimited"
                   min={0}
                   max={100}
                   value={draft.images}
                   onChange={(e) => update({ images: e.currentTarget.value })}
                 />
-                <small>Images, token counts and retries count toward the daily request limit.</small>
+                <small>Leave limits blank for unlimited use. Token checks do not count toward limits.</small>
                 {(draft.codingModel?.startsWith('default-openrouter-') || !!draft.openRouterPrice) && (
                   <TextInput
                     type="number"

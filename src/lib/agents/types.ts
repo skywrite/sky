@@ -18,7 +18,7 @@ export interface AgentSetup {
   useForReasoning?: boolean
   portrait?: boolean
   appearance?: string
-  models?: { dailyRequests: number; dailyImages: number; openRouterMaxPrice?: number }
+  models?: { dailyRequests?: number; dailyImages?: number; openRouterMaxPrice?: number }
 }
 
 /** Reserved outside the namespace of registered agent keys. */

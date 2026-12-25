@@ -163,8 +163,8 @@ export function useInferenceData(agent: AgentSummary, enabled: boolean, onToast?
     async (
       update: {
         enabled: boolean
-        dailyRequests: number
-        dailyImages: number
+        dailyRequests?: number
+        dailyImages?: number
         openRouterMaxPrice?: number
       },
       toastText = 'Saved model limits.',
