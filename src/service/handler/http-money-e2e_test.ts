@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { serve } from '@hono/node-server'
 import { executeVirtualBrowserCheckout } from '#lib/money/checkoutBrowser.ts'
 import { createPrivacyApiClient, createPrivacyConnectionHost } from '#lib/money/providers.ts'
 import { createMoneyStore } from '#lib/money/store.ts'
@@ -9,6 +10,21 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+
+function startMockServer(fetch: (req: Request) => Response | Promise<Response>) {
+  // Use @hono/node-server instead of Bun.serve: once any earlier test in the same shard calls
+  // Hono's serve(), globalThis.Response becomes Hono's lightweight wrapper, which Bun.serve rejects.
+  const server = serve({ fetch, hostname: '127.0.0.1', port: 0 })
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw new Error('Mock server failed to bind port')
+  return {
+    port: addr.port,
+    close() {
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      server.close()
+    },
+  }
+}
 
 test(
   {
@@ -24,14 +40,11 @@ test(
     let receivedShippingStreet = ''
     const closedCards: string[] = []
 
-    const storeServer = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      async fetch(req) {
-        const url = new URL(req.url)
-        if (url.pathname === '/checkout-normal' && req.method === 'GET') {
-          return new Response(
-            `<!doctype html><html><body>
+    const storeServer = startMockServer(async (req) => {
+      const url = new URL(req.url)
+      if (url.pathname === '/checkout-normal' && req.method === 'GET') {
+        return new Response(
+          `<!doctype html><html><body>
               <h1>Atlas Store Checkout</h1>
               <div id="order-total" data-checkout-total="3246">$32.46</div>
               <form method="POST" action="/submit">
@@ -46,25 +59,25 @@ test(
                 <button type="submit">Place Order</button>
               </form>
             </body></html>`,
-            { headers: { 'content-type': 'text/html' } },
-          )
-        }
-        if (url.pathname === '/submit' && req.method === 'POST') {
-          const form = await req.formData()
-          receivedCardPan = String(form.get('card_number') ?? '')
-          receivedCardCvv = String(form.get('cvc') ?? '')
-          receivedShippingStreet = String(form.get('address1') ?? '')
-          return new Response(
-            `<!doctype html><html><body>
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/submit' && req.method === 'POST') {
+        const form = await req.formData()
+        receivedCardPan = String(form.get('card_number') ?? '')
+        receivedCardCvv = String(form.get('cvc') ?? '')
+        receivedShippingStreet = String(form.get('address1') ?? '')
+        return new Response(
+          `<!doctype html><html><body>
               <h1>Thank you for your order!</h1>
               <p>Order confirmed: <span data-order-number="SYN-90421">#SYN-90421</span></p>
             </body></html>`,
-            { headers: { 'content-type': 'text/html' } },
-          )
-        }
-        if (url.pathname === '/checkout-price-jump') {
-          return new Response(
-            `<!doctype html><html><body>
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/checkout-price-jump') {
+        return new Response(
+          `<!doctype html><html><body>
               <h1>Atlas Store Checkout</h1>
               <div id="order-total" data-checkout-total="5900">$59.00</div>
               <form method="POST" action="/submit">
@@ -73,12 +86,12 @@ test(
                 <button type="submit">Place Order</button>
               </form>
             </body></html>`,
-            { headers: { 'content-type': 'text/html' } },
-          )
-        }
-        if (url.pathname === '/checkout-captcha') {
-          return new Response(
-            `<!doctype html><html><body>
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      if (url.pathname === '/checkout-captcha') {
+        return new Response(
+          `<!doctype html><html><body>
               <h1>Verify you are human</h1>
               <div class="g-recaptcha" data-sitekey="test-sitekey"></div>
               <form method="POST" action="/submit">
@@ -87,49 +100,44 @@ test(
                 <button type="submit">Place Order</button>
               </form>
             </body></html>`,
-            { headers: { 'content-type': 'text/html' } },
-          )
-        }
-        return new Response('Not found', { status: 404 })
-      },
+          { headers: { 'content-type': 'text/html' } },
+        )
+      }
+      return new Response('Not found', { status: 404 })
     })
 
-    const privacyServer = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      async fetch(req) {
-        const url = new URL(req.url)
-        if (req.method === 'GET' && url.pathname === '/v1/funding_sources') {
-          return Response.json({
-            data: [
-              {
-                token: 'fund-real-1',
-                type: 'DEPOSITORY_CHECKING',
-                account_name: 'Checking',
-                last_four: '4821',
-                state: 'ENABLED',
-              },
-            ],
-          })
-        }
-        if (req.method === 'POST' && url.pathname === '/v1/cards') {
-          const token = `priv-card-${closedCards.length + 1}`
-          return Response.json({
-            token,
-            last_four: '4242',
-            state: 'OPEN',
-            pan: '4111222233334242',
-            cvv: '831',
-            exp_month: '08',
-            exp_year: '2029',
-          })
-        }
-        if (req.method === 'PATCH' && url.pathname.startsWith('/v1/cards/')) {
-          closedCards.push(url.pathname.split('/').pop() ?? '')
-          return Response.json({ state: 'CLOSED' })
-        }
-        return new Response('{}', { status: 404 })
-      },
+    const privacyServer = startMockServer(async (req) => {
+      const url = new URL(req.url)
+      if (req.method === 'GET' && url.pathname === '/v1/funding_sources') {
+        return Response.json({
+          data: [
+            {
+              token: 'fund-real-1',
+              type: 'DEPOSITORY_CHECKING',
+              account_name: 'Checking',
+              last_four: '4821',
+              state: 'ENABLED',
+            },
+          ],
+        })
+      }
+      if (req.method === 'POST' && url.pathname === '/v1/cards') {
+        const token = `priv-card-${closedCards.length + 1}`
+        return Response.json({
+          token,
+          last_four: '4242',
+          state: 'OPEN',
+          pan: '4111222233334242',
+          cvv: '831',
+          exp_month: '08',
+          exp_year: '2029',
+        })
+      }
+      if (req.method === 'PATCH' && url.pathname.startsWith('/v1/cards/')) {
+        closedCards.push(url.pathname.split('/').pop() ?? '')
+        return Response.json({ state: 'CLOSED' })
+      }
+      return new Response('{}', { status: 404 })
     })
 
     try {
@@ -263,8 +271,8 @@ test(
         ],
       })
     } finally {
-      storeServer.stop(true)
-      privacyServer.stop(true)
+      storeServer.close()
+      privacyServer.close()
       await rm(dir, { recursive: true, force: true })
     }
   },

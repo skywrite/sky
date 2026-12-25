@@ -537,7 +537,15 @@ export async function executeVirtualBrowserCheckout(input: CheckoutBrowserInput)
       env,
       viewport: { width: 1440, height: 900 },
       ignoreDefaultArgs: ['--enable-automation'],
-      args: ['--disable-blink-features=AutomationControlled', '--window-size=1440,900'],
+      args: [
+        '--disable-blink-features=AutomationControlled',
+        '--window-size=1440,900',
+        // In loopback-only automated tests, fail non-loopback lookups (e.g. Chrome's autofill/safe-browsing
+        // pings) immediately so host firewalls cannot stall form submission or touch the network.
+        ...(input.allowLoopbackForTest
+          ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost']
+          : []),
+      ],
       timeout: 30_000,
     })
     context.setDefaultTimeout(10_000)
