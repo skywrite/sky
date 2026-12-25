@@ -10,6 +10,12 @@ const shapes = {
     </>
   ),
   notes: <path d="M13 5H5v16h14v-8m-9-1 9-9 3 3-9 9-4 1 1-4Z" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3.5 2" />
+    </>
+  ),
   calendar: (
     <>
       <rect x="3" y="5" width="18" height="16" rx="3" />

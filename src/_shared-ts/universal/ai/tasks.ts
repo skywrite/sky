@@ -76,6 +76,16 @@ export const TASK_GROUPS = [
           'Read each waiting message and open project question once and put it in one sentence. Look through new daily summaries for promises.',
         role: 'reasoning',
       },
+      {
+        id: 'waiting-on',
+        label: 'Waiting On',
+        description: 'Keep the list of what other people owe you',
+        instructions:
+          'Read new messages, sent mail and meeting notes once. Add what you asked for or were promised, and check off what arrived.',
+        role: 'reasoning',
+        effort: 'medium',
+        prompt: 'lib/waitingOn/prompts/waiting-on.prompt.md',
+      },
     ],
   },
   {

@@ -1,6 +1,6 @@
 ---
 created: 2026-07-28
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Commands
@@ -167,6 +167,7 @@ sky email:inbox:follow:sync      # create follows for new threads, fetch new mes
 sky telegram:inbox:fetch         # poll a Telegram bot for messages and photos
 sky beeper:auth                  # connect Beeper Desktop: WhatsApp, iMessage, Signal and the rest on this Mac
 sky beeper:inbox:sync            # save new Beeper messages into the day's messages folder
+sky waiting:check                # read what is new and update the Waiting On list
 ```
 
 Follows are the accountability half of communication: a thread you're waiting on gets a
