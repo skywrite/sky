@@ -3,7 +3,7 @@ import * as path from 'node:path'
 import type { CommandsManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { skyLocalDir } from '#shared/config/roots.ts'
-import { build, verifyRecords } from './build.ts'
+import { build } from './build.ts'
 import {
   CIError,
   DEFAULT_CI_GATE,
@@ -19,8 +19,9 @@ import { Busy, closeGate, drain, participants, readPause } from './gate.ts'
 import { guestBinary } from './guestBun.ts'
 import { fingerprint, scan } from './notebook.ts'
 import { buildTools, createPlan, readPlan, rehearse, type Rehearsal, type Update } from './plan.ts'
-import type { Reviewer } from './review.ts'
-import { prepareRescue, rescueFile, watchUpgrade } from './safety.ts'
+import { verifyRecords } from './probe.ts'
+import type { Migrator } from './review.ts'
+import { prepareBootstrap, prepareRescue, rescueFile, watchUpgrade } from './safety.ts'
 import { snapshot } from './snapshot.ts'
 import { policy, type Installation } from './state.ts'
 import { exclusive, type Report } from './status.ts'
@@ -33,7 +34,7 @@ export interface EngineTools {
     options?: { gate?: CIGate; signal?: AbortSignal; cacheDir?: string },
   ) => Promise<CIResult>
   builds: typeof buildTools
-  model?: Reviewer
+  migrator?: Migrator
 }
 
 export const production: EngineTools = { ci: verifyCI, builds: buildTools }
@@ -161,6 +162,7 @@ export async function execute(
       await authorize()
       if (automatic && (await participants(root)).some((p) => p.kind !== 'service')) throw new Busy()
       await prepareRescue(root)
+      await prepareBootstrap(root).catch(() => {})
       const finalCI = await green(install, target, tools, gate, signal)
       await authorize()
       await tell('draining', 'Waiting for active work to finish.', target, id, { gate, runUrl: finalCI.runUrl })
@@ -249,8 +251,8 @@ export async function manual(install: Installation, request: Manual, tools = pro
       await tell('current', 'Sky and this notebook are up to date.', range.target)
       return null
     }
-    await tell('planning', 'Reviewing source and notebook structure.', range.target)
-    const plan = await createPlan(install, range, tools.model)
+    await tell('planning', 'Reviewing source changes and preparing any notebook migrations.', range.target)
+    const plan = await createPlan(install, range, tools.migrator)
     if (plan.assessment.decisions.length) {
       await tell('blocked', plan.assessment.decisions.join(' '), range.target, plan.id)
       return plan

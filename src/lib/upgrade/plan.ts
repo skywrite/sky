@@ -1,13 +1,23 @@
+import { constants } from 'node:fs'
+import { chmod, copyFile, mkdir, rename, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
-import { build, prepare, probe, smoke, verifyRecords, withCandidate, type Build } from './build.ts'
+import { build, prepare, probe, smoke, withCandidate, type Build } from './build.ts'
 import { recheck, type Range } from './discovery.ts'
 import { gitText } from './git.ts'
-import { fingerprint, NotebookChanged, scan, type Edit, type NotebookFile } from './notebook.ts'
-import type { ReadRecord } from './probe.ts'
-import { review, type Review, type Reviewer } from './review.ts'
+import {
+  diffNotebook,
+  fingerprint,
+  hashFile,
+  location,
+  NotebookChanged,
+  scan,
+  type Edit,
+  type NotebookFile,
+} from './notebook.ts'
+import { verifyRecords, type ReadRecord } from './probe.ts'
+import { review, type Migrator, type Review } from './review.ts'
 import { digest, type Installation } from './state.ts'
-import { transform } from './transform.ts'
 import { temporary } from './workspace.ts'
 
 export interface UpgradePlan extends Review {
@@ -18,45 +28,117 @@ export interface UpgradePlan extends Review {
   edits: Edit[]
 }
 
-export function expectedFiles(files: NotebookFile[], edits: Edit[]) {
-  const changes = new Map(edits.map((edit) => [edit.from, edit]))
-  return files
-    .map((file) => {
-      const edit = changes.get(file.name)
-      return edit ? { name: edit.to, hash: edit.after, mode: edit.mode } : file
-    })
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+export function planFilesDir(install: Installation, id: string) {
+  if (!/^[0-9a-f]{64}$/.test(id)) throw new Error('Use the full plan ID from sky upgrade:plan.')
+  return path.join(install.state, 'plans', id)
+}
+
+export function expectedFiles(files: NotebookFile[], edits: Edit[]): NotebookFile[] {
+  const byFrom = new Map<string, Edit>()
+  const created: NotebookFile[] = []
+  for (const edit of edits) {
+    if (edit.from !== null) byFrom.set(edit.from, edit)
+    else if (edit.to !== null && edit.after !== null) {
+      created.push({ name: edit.to, hash: edit.after, mode: edit.mode })
+    }
+  }
+  const result: NotebookFile[] = []
+  for (const file of files) {
+    const edit = byFrom.get(file.name)
+    if (!edit) result.push(file)
+    else if (edit.to !== null && edit.after !== null) {
+      result.push({ name: edit.to, hash: edit.after, mode: edit.mode })
+    }
+  }
+  result.push(...created)
+  return result.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+async function verifyStagedFiles(dir: string, edits: Edit[]) {
+  for (const [i, edit] of edits.entries()) {
+    if (edit.to === null || edit.after === null) continue
+    if ((await hashFile(path.join(dir, `after-${i}`))) !== edit.after)
+      throw new Error(`The staged migration copy for ${edit.to} is missing or damaged. Run sky upgrade:plan again.`)
+  }
+}
+
+async function applyPlanEdits(install: Installation, plan: UpgradePlan, book: string, signal?: AbortSignal) {
+  if (!plan.edits.length) return
+  const dir = planFilesDir(install, plan.id)
+  await verifyStagedFiles(dir, plan.edits)
+  for (const [i, edit] of plan.edits.entries()) {
+    signal?.throwIfAborted()
+    if (edit.from !== null) {
+      const source = await location(book, edit.from)
+      if ((await hashFile(source)) !== edit.before) throw new NotebookChanged()
+      await unlink(source)
+    }
+    if (edit.to !== null && edit.after !== null) {
+      const dest = await location(book, edit.to)
+      await mkdir(path.dirname(dest), { recursive: true })
+      await copyFile(path.join(dir, `after-${i}`), dest, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+      await chmod(dest, edit.mode)
+      if ((await hashFile(dest)) !== edit.after)
+        throw new Error(`The rehearsed copy for ${edit.to} does not match the authorized plan.`)
+    }
+  }
 }
 
 export async function createPlan(
   install: Installation,
   range: Range,
-  model?: Reviewer,
+  migrator?: Migrator,
   signal?: AbortSignal,
 ): Promise<UpgradePlan> {
   await recheck(install, range)
   return temporary(install, async (dir) => {
-    const copy = path.join(dir, 'book')
-    const files = await scan(install.notebook, copy, signal)
+    const book = path.join(dir, 'book')
+    const files = await scan(install.notebook, book, signal)
     const before = fingerprint(files)
-    const report = await review(install.code, range, copy, files, model, signal, model ? undefined : install.state)
+    const report = await withCandidate(
+      install,
+      range.target,
+      dir,
+      (candidate) => review(install.code, range, { scratch: dir, candidate, book }, files, migrator, signal),
+      signal,
+    )
     let edits: Edit[] = []
     let after = before
     if (!report.assessment.decisions.length) {
       try {
-        edits = await transform(copy, files, report.assessment.changes, signal)
-        after = fingerprint(await scan(copy, undefined, signal))
+        const afterFiles = await scan(book, undefined, signal)
+        edits = diffNotebook(files, afterFiles)
+        after = fingerprint(afterFiles)
         if (after !== fingerprint(expectedFiles(files, edits)))
-          throw new Error('Unrelated files changed during the dry run.')
+          throw new Error('Could not reconcile the migrated notebook files.')
       } catch (error) {
         signal?.throwIfAborted()
-        report.assessment.decisions.push(
-          error instanceof Error ? error.message : 'Review the proposed changes manually.',
-        )
+        report.assessment.decisions.push(error instanceof Error ? error.message : 'Review the migrated files manually.')
+        edits = []
+        after = before
       }
     }
     const data = { range, ...report, before, after, edits }
     const id = digest(JSON.stringify(data))
+    if (edits.some((edit) => edit.to !== null)) {
+      const staged = path.join(dir, 'staged')
+      await mkdir(staged, { recursive: true, mode: 0o700 })
+      for (const [i, edit] of edits.entries()) {
+        if (edit.to === null || edit.after === null) continue
+        const src = await location(book, edit.to)
+        const dst = path.join(staged, `after-${i}`)
+        await copyFile(src, dst, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+        if ((await hashFile(dst)) !== edit.after)
+          throw new Error(`The staged copy for ${edit.to} does not match its hash.`)
+      }
+      const filesDir = planFilesDir(install, id)
+      await mkdir(path.dirname(filesDir), { recursive: true, mode: 0o700 })
+      await rename(staged, filesDir).catch(async (error: unknown) => {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error
+        await verifyStagedFiles(filesDir, edits)
+      })
+    }
     const plan = { id, ...data }
     await writeJson(path.join(install.state, 'plans', id + '.json'), plan)
     return plan
@@ -112,14 +194,12 @@ export async function rehearse<T>(
           const files = await scan(install.notebook, book, signal)
           if (fingerprint(files) !== plan.before) throw new NotebookChanged()
           const before = await tools.probe(original, signal)
-          const edits = await transform(book, files, plan.assessment.changes, signal)
-          if (JSON.stringify(edits) !== JSON.stringify(plan.edits))
-            throw new Error('The rehearsed edits differ from the authorized plan.')
-          await tools.smoke(candidate, signal)
-          const records = await tools.probe(candidate, signal)
-          await verifyRecords(book, before, records, edits)
+          await applyPlanEdits(install, plan, book, signal)
           if (fingerprint(await scan(book, undefined, signal)) !== plan.after)
             throw new Error('The rehearsal changed unrelated content.')
+          await tools.smoke(candidate, signal)
+          const records = await tools.probe(candidate, signal)
+          await verifyRecords(book, before, records, plan.edits)
           verified.migration = { plan, records }
         } else {
           await tools.smoke(candidate, signal)

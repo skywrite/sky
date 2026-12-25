@@ -54,7 +54,13 @@ async function finish(root: string, pause: Pause) {
 
 /** Restore in reverse order. Each operation checks its own disk state, so replay after
  * a crash in either direction is safe. Leave the pause in place on ambiguous evidence. */
-async function restore(install: Installation, record: Snapshot, pause: Pause, interrupted: boolean) {
+async function restoreStep(
+  install: Installation,
+  record: Snapshot,
+  pause: Pause,
+  interrupted: boolean,
+  restart = true,
+) {
   await preflightRestore(install, record, interrupted)
   const { code, root } = install
   const { range } = record
@@ -67,14 +73,34 @@ async function restore(install: Installation, record: Snapshot, pause: Pause, in
     await progress(install, record, pause, 'restoring', i)
     await changeFile(install, record, i, false)
   }
-  const pid = await checkService(root, pause, range.buildHead)
-  if (pid && record.runtime) await verifyServiceBun(install.home, pid)
+  if (restart) {
+    const pid = await checkService(root, pause, range.buildHead)
+    if (pid && record.runtime) await verifyServiceBun(install.home, pid)
+  }
   if (record.after !== null) await recordCheckpoint(install, range.lastMigratedHead)
   await writeJson(latestFile(install), { id: record.previous })
   // A supervisor must not reinstall a failed or deliberately reverted build a minute later.
   await writeJson(path.join(install.state, 'restored.json'), { target: range.target })
   await progress(install, record, pause, 'restored')
-  await finish(root, pause)
+}
+
+async function restore(install: Installation, record: Snapshot, pause: Pause, interrupted: boolean) {
+  await restoreStep(install, record, pause, interrupted, true)
+  await finish(install.root, pause)
+}
+
+async function pairedCodeSnapshot(install: Installation, record: Snapshot): Promise<Snapshot | null> {
+  if (record.after === null || record.range.buildHead !== record.range.target || !record.previous) return null
+  const prev = await readSnapshot(install, record.previous).catch(() => null)
+  if (
+    !prev ||
+    prev.after !== null ||
+    prev.range.target !== record.range.buildHead ||
+    prev.range.buildHead === prev.range.target ||
+    prev.range.lastMigratedHead !== record.range.lastMigratedHead
+  )
+    return null
+  return prev
 }
 
 export async function rollback(install: Installation, execute: boolean) {
@@ -82,18 +108,34 @@ export async function rollback(install: Installation, execute: boolean) {
   if (!id) throw new Error('There is no completed Sky upgrade to roll back for this notebook.')
   const record = await readSnapshot(install, id)
   await preflightRestore(install, record, false)
+  const paired = await pairedCodeSnapshot(install, record)
+  if (paired) {
+    // Check that the paired Stage 1 code snapshot’s deps and runtime are intact before touching disk.
+    await preflightRestore(install, paired, false, record.range.target)
+  }
   if (execute) {
     const pause = await closeGate(install.root)
     try {
       await watchUpgrade(install.root, pause)
       await drain(install.root)
-      await restore(install, record, pause, false)
+      if (paired) {
+        await restoreStep(install, record, pause, false, false)
+        await restoreStep(install, paired, pause, false, true)
+        await finish(install.root, pause)
+      } else {
+        await restore(install, record, pause, false)
+      }
     } catch (error) {
       if (!(await journal(install.root))) await openGate(install.root, pause)
       throw error
     }
   }
-  return { id, restored: execute, range: record.range, files: record.edits.map((edit) => edit.to) }
+  return {
+    id,
+    restored: execute,
+    range: paired ? { ...record.range, buildHead: paired.range.buildHead } : record.range,
+    files: record.edits.map((edit) => edit.to ?? edit.from ?? ''),
+  }
 }
 
 export async function applySnapshot(

@@ -7,7 +7,7 @@ export function planOutput(value: UpgradePlan | null, applied: boolean) {
   const lines = [
     `${range.lastMigratedHead ?? range.reviewFrom ?? 'Unverified notebook'} → ${range.target} (${commits} commits)`,
     `Plan  ${id}`,
-    ...(value.inspector === 'pi' ? ['Pi inspected the source. Sky reviewed the notebook changes.'] : []),
+    ...(value.inspector ? [`Migrated with ${value.inspector}.`] : []),
     assessment.summary,
     ...assessment.dependencies,
     ...assessment.compatibility,
@@ -16,7 +16,15 @@ export function planOutput(value: UpgradePlan | null, applied: boolean) {
       const scope = rule.within ? ` in ${rule.within}` : ''
       return `${rule.kind}  ${rule.from} → ${rule.to}${scope}  ${rule.evidence}`
     }),
-    ...edits.map((edit) => (edit.from === edit.to ? `Edit  ${edit.to}` : `Move  ${edit.from} → ${edit.to}`)),
+    ...edits.map((edit) =>
+      edit.from === null
+        ? `Create  ${edit.to}`
+        : edit.to === null
+          ? `Delete  ${edit.from}`
+          : edit.from === edit.to
+            ? `Edit  ${edit.to}`
+            : `Move  ${edit.from} → ${edit.to}`,
+    ),
     ...assessment.decisions,
   ]
   if (applied) lines.push('Upgrade complete. The notebook and installed build were verified.')

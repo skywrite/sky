@@ -1,11 +1,10 @@
+import { mkdir, rename } from 'node:fs/promises'
 import * as path from 'node:path'
 import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { assert, test } from '#test'
-import { verifyRecords } from './build.ts'
 import { fixture, note, problem } from './fixtures.ts'
-import { location, scan } from './notebook.ts'
-import { readNotebook } from './probe.ts'
-import { transform } from './transform.ts'
+import { diffNotebook, location, scan } from './notebook.ts'
+import { readNotebook, verifyRecords } from './probe.ts'
 
 test('An upgrade handles one notebook at a time', async () => {
   await fixture(async ({ install }) => {
@@ -43,10 +42,11 @@ test('The candidate has to recognize each moved collection record in its own rea
           otherDirs: dir ? [] : [path.join(root, 'habits')],
         }),
       )
+    const beforeFiles = await scan(root)
     const before = await read('streaks')
-    const edits = await transform(root, await scan(root), [
-      { kind: 'move', from: 'streaks', to: 'habits', within: '', evidence: 'src/records.ts' },
-    ])
+    await mkdir(path.join(root, 'habits'), { recursive: true })
+    await rename(path.join(root, 'streaks/Atlas.md'), path.join(root, 'habits/Atlas.md'))
+    const edits = diffNotebook(beforeFiles, await scan(root))
     const fallback = await read()
     const missingReader = await problem(verifyRecords(root, before, fallback, edits))
     const after = await read('habits')

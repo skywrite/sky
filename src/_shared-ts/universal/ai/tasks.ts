@@ -190,7 +190,7 @@ export const TASK_GROUPS = [
       {
         id: 'agent-coding',
         label: 'Agent coding',
-        description: 'Terminal work and migration investigations in an agent’s Linux VM',
+        description: 'Terminal work in an agent’s Linux VM',
         instructions:
           'Use Pi to edit files, run builds and verify changes. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
         role: 'reasoning',
@@ -198,9 +198,9 @@ export const TASK_GROUPS = [
       {
         id: 'migration-review',
         label: 'Migration review',
-        description: 'Decide which notebook changes a Sky update requires',
+        description: 'Inspect Sky updates and migrate notebook files during upgrades',
         instructions:
-          'Check source changes against local counts. In a managed VM, Pi investigates the source first using Agent coding.',
+          'Use the coding harness to compare Sky builds and migrate a staging copy of the notebook. Choose a supported Anthropic, OpenAI, Gemini or OpenRouter preset.',
         role: 'reasoning',
       },
       {

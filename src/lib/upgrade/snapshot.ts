@@ -113,16 +113,35 @@ export async function snapshot(
     await rename(candidate.bun, path.join(dir, 'bun-next'))
     await switchBun(install.home, dir, candidate.runtime, true, true)
   }
+  const vacated = new Set(edits.filter((edit) => edit.from !== null && edit.from !== edit.to).map((edit) => edit.from!))
   for (const [i, edit] of edits.entries()) {
     signal?.throwIfAborted()
-    const source = await location(notebook, edit.from)
-    if (edit.from !== edit.to && (await hashFile(await location(notebook, edit.to))) !== null)
-      throw new Error(`${edit.to} already exists.`)
-    await saveCopy(source, path.join(dir, `before-${i}`), edit.before)
-    await saveCopy(await location(candidate.notebook, edit.to), path.join(dir, `after-${i}`), edit.after)
+    if (edit.from !== null && edit.before !== null) {
+      const source = await location(notebook, edit.from)
+      await saveCopy(source, path.join(dir, `before-${i}`), edit.before)
+    }
+    if (edit.to !== null && edit.after !== null) {
+      if (
+        edit.from !== edit.to &&
+        !vacated.has(edit.to) &&
+        (await hashFile(await location(notebook, edit.to))) !== null
+      )
+        throw new Error(`${edit.to} already exists.`)
+      await saveCopy(await location(candidate.notebook, edit.to), path.join(dir, `after-${i}`), edit.after)
+    }
   }
   const deps = await stageDependencies(code, candidate.code, dir, range)
-  const destinations = plan?.assessment.changes.filter((rule) => rule.kind === 'move').map((rule) => rule.to) ?? []
+  const destSet = new Set<string>(
+    plan?.assessment.changes.filter((rule) => rule.kind === 'move').map((rule) => rule.to) ?? [],
+  )
+  for (const edit of edits) {
+    if (edit.from !== null && edit.to !== null && edit.from !== edit.to) {
+      const fromDir = path.posix.dirname(edit.from)
+      const toDir = path.posix.dirname(edit.to)
+      if (toDir !== '.' && toDir !== fromDir) destSet.add(toDir)
+    }
+  }
+  const destinations = [...destSet]
   const data: Snapshot = {
     id,
     range,
@@ -149,10 +168,10 @@ export async function readSnapshot(install: Installation, id: string) {
     throw new Error('The recovery record is missing or damaged.')
   for (const [i, edit] of saved.data.edits.entries()) {
     if (
-      (await hashFile(path.join(dir, `before-${i}`))) !== edit.before ||
-      (await hashFile(path.join(dir, `after-${i}`))) !== edit.after
+      (edit.before !== null && (await hashFile(path.join(dir, `before-${i}`))) !== edit.before) ||
+      (edit.after !== null && (await hashFile(path.join(dir, `after-${i}`))) !== edit.after)
     ) {
-      throw new Error(`The recovery copy for ${edit.from} is missing or damaged.`)
+      throw new Error(`The recovery copy for ${edit.from ?? edit.to} is missing or damaged.`)
     }
   }
   return saved.data
@@ -163,24 +182,44 @@ async function fileState(install: Installation, record: Snapshot, i: number) {
   const dir =
     record.holdingInode === undefined ? snapshot : (await holdingDirectory(install, record.id, record.holdingInode)).dir
   const edit = record.edits[i]
-  const source = await location(install.notebook, edit.from)
-  const dest = await location(install.notebook, edit.to)
+  const source = edit.from !== null ? await location(install.notebook, edit.from) : null
+  const dest = edit.to !== null ? await location(install.notebook, edit.to) : null
   const original = path.join(dir, `held-${i}`)
   const retired = path.join(dir, `retired-${i}`)
-  const src = await hashFile(source)
-  const dst = dest === source ? src : await hashFile(dest)
-  const before = src === edit.before && (dest === source || dst === null)
-  const after = dst === edit.after && (dest === source || src === null)
+  const src = source !== null ? await hashFile(source) : null
+  const dst = dest !== null ? (dest === source ? src : await hashFile(dest)) : null
+  const before =
+    edit.from === null
+      ? dst === null
+      : edit.to === null
+        ? src === edit.before
+        : src === edit.before && (dest === source || dst === null)
+  const after =
+    edit.to === null
+      ? src === null
+      : edit.from === null
+        ? dst === edit.after
+        : dst === edit.after && (dest === source || src === null)
   // An absent file counts as an interrupted move only if we can prove we took possession of it.
-  const midway = !src && !dst && (await hashFile(original)) === edit.before
+  const midway = edit.from !== null && edit.to !== null && !src && !dst && (await hashFile(original)) === edit.before
   return { edit, source, dest, original, retired, before, after, midway }
 }
 
-export async function preflightRestore(install: Installation, record: Snapshot, interrupted: boolean) {
+export async function preflightRestore(
+  install: Installation,
+  record: Snapshot,
+  interrupted: boolean,
+  expectedCheckpoint?: string | null,
+) {
   const { range } = record
   const { head } = await inspectBuild(install.code, range.target, range.buildHead)
   const verified = await checkpoint(install)
-  const expected = record.after === null ? range.lastMigratedHead : range.target
+  const expected =
+    expectedCheckpoint !== undefined
+      ? expectedCheckpoint
+      : record.after === null
+        ? range.lastMigratedHead
+        : range.target
   if (
     (!interrupted && (head !== range.target || (await gitText(install.code, 'status', '--porcelain')))) ||
     (verified !== expected && !(interrupted && verified === range.lastMigratedHead))
@@ -192,14 +231,14 @@ export async function preflightRestore(install: Installation, record: Snapshot, 
   const conflicts: string[] = []
   if (record.destinations.length) {
     // New records must not be stranded in a collection the old reader cannot see.
-    const migrated = new Set(record.edits.map((edit) => edit.to))
+    const migrated = new Set(record.edits.map((edit) => edit.to).filter((name): name is string => name !== null))
     for (const name of await notebookPaths(install.notebook)) {
       if (!migrated.has(name) && record.destinations.some((dest) => name.startsWith(dest + '/'))) conflicts.push(name)
     }
   }
   for (const i of record.edits.keys()) {
     const { before, after, midway, edit } = await fileState(install, record, i)
-    if (!after && !(interrupted && (before || midway))) conflicts.push(edit.to)
+    if (!after && !(interrupted && (before || midway))) conflicts.push(edit.to ?? edit.from ?? '')
   }
   if (conflicts.length)
     throw new Error(`Preserve subsequent edits first. Rollback conflicts with ${conflicts.join(', ')}.`)
@@ -210,37 +249,50 @@ export async function changeFile(install: Installation, record: Snapshot, i: num
   const dir = snapshotDir(install, record.id)
   const { edit, source, dest, original, retired, before, after, midway } = await fileState(install, record, i)
   if (forward ? after : before) return
-  if (!midway && (forward ? !before : !after))
-    throw new Error(`${edit.from} changed. Preserve the edit before continuing.`)
+  const label = edit.from ?? edit.to ?? 'file'
+  if (!midway && (forward ? !before : !after)) throw new Error(`${label} changed. Preserve the edit before continuing.`)
   const held = forward ? original : retired
-  const temp = path.join(path.dirname(held), randomUUID() + '.tmp')
   // In a folder shared with a VM, SmolVM makes a file read-only when one of its two names is deleted. So there it only
   // ever has one. Sky is paused during a migration, so the rename needs no lock.
   // See lib/agents/docs/2026-12-22-shared-folder-hard-links.md.
   const publish = record.holdingInode === undefined ? link : renameIfFree
-  // Prepare and verify on the destination volume before taking possession of
-  // the original. A full or read-only mount leaves the live file in place.
-  await saveCopy(path.join(dir, `${forward ? 'after' : 'before'}-${i}`), temp, forward ? edit.after : edit.before)
-  try {
-    await chmod(temp, edit.mode)
-    const file = await location(install.notebook, forward ? edit.to : edit.from)
-    await mkdir(path.dirname(file), { recursive: true })
-    if ((await lstat(path.dirname(file))).dev !== (await lstat(temp)).dev)
-      throw new Error(`Cannot publish ${edit.to} across a nested mount. Restore the notebook layout first.`)
-    if (!midway) {
-      const current = forward ? source : dest
-      if ((await hashFile(held)) !== null) throw new Error('An unexpected recovery file is present.')
-      await rename(current, held)
-      if ((await hashFile(held)) !== (forward ? edit.before : edit.after)) {
-        // An editor won the last race. Return its bytes without replacing a new destination.
-        await publish(held, current)
-        throw new Error(`${edit.from} was edited during migration. Its contents were preserved.`)
+  const outgoing = forward ? source : dest
+  const outgoingHash = forward ? edit.before : edit.after
+  const incoming = forward ? dest : source
+  const incomingHash = forward ? edit.after : edit.before
+  if (incoming !== null && incomingHash !== null) {
+    const temp = path.join(path.dirname(held), randomUUID() + '.tmp')
+    // Prepare and verify on the destination volume before taking possession of
+    // the original. A full or read-only mount leaves the live file in place.
+    await saveCopy(path.join(dir, `${forward ? 'after' : 'before'}-${i}`), temp, incomingHash)
+    try {
+      await chmod(temp, edit.mode)
+      await mkdir(path.dirname(incoming), { recursive: true })
+      if ((await lstat(path.dirname(incoming))).dev !== (await lstat(temp)).dev)
+        throw new Error(
+          `Cannot publish ${edit.to ?? edit.from} across a nested mount. Restore the notebook layout first.`,
+        )
+      if (!midway && outgoing !== null && outgoingHash !== null) {
+        if ((await hashFile(held)) !== null) throw new Error('An unexpected recovery file is present.')
+        await rename(outgoing, held)
+        if ((await hashFile(held)) !== outgoingHash) {
+          // An editor won the last race. Return its bytes without replacing a new destination.
+          await publish(held, outgoing)
+          throw new Error(`${label} was edited during migration. Its contents were preserved.`)
+        }
       }
+      // Exclusive publication. A sync tool creating the destination wins and we stop.
+      await publish(temp, incoming)
+    } finally {
+      await rm(temp, { force: true })
     }
-    // Exclusive publication. A sync tool creating the destination wins and we stop.
-    await publish(temp, file)
-  } finally {
-    await rm(temp, { force: true })
+  } else if (outgoing !== null && outgoingHash !== null) {
+    if ((await hashFile(held)) !== null) throw new Error('An unexpected recovery file is present.')
+    await rename(outgoing, held)
+    if ((await hashFile(held)) !== outgoingHash) {
+      await publish(held, outgoing)
+      throw new Error(`${label} was edited during migration. Its contents were preserved.`)
+    }
   }
 }
 

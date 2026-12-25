@@ -13,10 +13,10 @@ export interface NotebookFile {
 }
 
 export interface Edit {
-  from: string
-  to: string
-  before: string
-  after: string
+  from: string | null
+  to: string | null
+  before: string | null
+  after: string | null
   mode: number
 }
 
@@ -127,34 +127,79 @@ export async function markdown(file: string) {
   return text
 }
 
-/** Only names from the public source vocabulary and aggregate counts reach the model.
- * Record names, custom headings, field values and notebook bodies stay on the machine. */
-export async function profile(root: string, files: NotebookFile[], vocabulary: Set<string>, signal?: AbortSignal) {
-  const folders = new Map<string, number>()
-  const keys = new Map<string, number>()
-  const headings = new Map<string, number>()
-  const count = (map: Map<string, number>, key: string) => {
-    if (vocabulary.has(key)) map.set(key, 1 + (map.get(key) ?? 0))
+const folded = (name: string) => name.normalize('NFC').toLowerCase()
+
+/** Compute the exact set of file changes (deletes, moves, edits, creates) between two scanned notebook trees. */
+export function diffNotebook(before: NotebookFile[], after: NotebookFile[]): Edit[] {
+  const beforeMap = new Map(before.map((file) => [file.name, file]))
+  const afterMap = new Map<string, NotebookFile>()
+  const afterFolded = new Set<string>()
+  for (const file of after) {
+    relativeName(file.name)
+    const key = folded(file.name)
+    if (afterFolded.has(key)) throw new Error(`Case-only path collision at ${file.name}. Review the migration.`)
+    afterFolded.add(key)
+    afterMap.set(file.name, file)
   }
-  let documents = 0
-  for (const { name } of files) {
-    signal?.throwIfAborted()
-    const parts = name.split('/').slice(0, -1)
-    for (const part of new Set(parts)) count(folders, part)
-    if (!/\.md$/i.test(name)) continue
-    documents++
-    const text = await markdown(path.join(root, name))
-    const header = /^\uFEFF?---\r?\n([\s\S]*?)^(?:---|\.\.\.)\s*$/m.exec(text)
-    if (header?.index === 0) {
-      for (const match of header[1].matchAll(/^([a-zA-Z][\w-]*):/gm)) count(keys, match[1])
+  const edits: Edit[] = []
+  for (const old of before) {
+    const next = afterMap.get(old.name)
+    if (next && (old.hash !== next.hash || old.mode !== next.mode)) {
+      edits.push({ from: old.name, to: next.name, before: old.hash, after: next.hash, mode: next.mode })
     }
-    for (const match of text.matchAll(/^#{1,6} +([a-zA-Z][\w -]{0,79})[ \t]*\r?$/gm)) count(headings, match[1].trim())
   }
-  return {
-    files: files.length,
-    documents,
-    folders: Object.fromEntries(folders),
-    keys: Object.fromEntries(keys),
-    headings: Object.fromEntries(headings),
+  const removed = before.filter((file) => !afterMap.has(file.name))
+  const added = after.filter((file) => !beforeMap.has(file.name))
+  const removedFolded = new Set(removed.map((file) => folded(file.name)))
+  for (const file of added) {
+    if (removedFolded.has(folded(file.name))) {
+      throw new Error(`Case-only rename to ${file.name} is not supported across filesystems. Review it manually.`)
+    }
   }
+  const matchedRemoved = new Set<string>()
+  const matchedAdded = new Set<string>()
+  const moves: Edit[] = []
+  // Pass 1: exact content hash matches (preferring identical basenames).
+  for (const old of removed) {
+    const candidates = added.filter((next) => !matchedAdded.has(next.name) && next.hash === old.hash)
+    if (!candidates.length) continue
+    const base = path.posix.basename(old.name)
+    const match = candidates.find((next) => path.posix.basename(next.name) === base) ?? candidates[0]
+    matchedRemoved.add(old.name)
+    matchedAdded.add(match.name)
+    moves.push({ from: old.name, to: match.name, before: old.hash, after: match.hash, mode: match.mode })
+  }
+  // Pass 2: unambiguous same-basename matches (file moved and modified together).
+  const remainingRemoved = removed.filter((file) => !matchedRemoved.has(file.name))
+  const remainingAdded = added.filter((file) => !matchedAdded.has(file.name))
+  const countByBase = (list: NotebookFile[]) => {
+    const counts = new Map<string, number>()
+    for (const file of list) {
+      const base = path.posix.basename(file.name)
+      counts.set(base, 1 + (counts.get(base) ?? 0))
+    }
+    return counts
+  }
+  const removedCounts = countByBase(remainingRemoved)
+  const addedCounts = countByBase(remainingAdded)
+  for (const old of remainingRemoved) {
+    const base = path.posix.basename(old.name)
+    if (removedCounts.get(base) !== 1 || addedCounts.get(base) !== 1) continue
+    const match = remainingAdded.find((next) => path.posix.basename(next.name) === base)!
+    matchedRemoved.add(old.name)
+    matchedAdded.add(match.name)
+    moves.push({ from: old.name, to: match.name, before: old.hash, after: match.hash, mode: match.mode })
+  }
+  const deletes: Edit[] = removed
+    .filter((file) => !matchedRemoved.has(file.name))
+    .map((old) => ({ from: old.name, to: null, before: old.hash, after: null, mode: old.mode }))
+  const creates: Edit[] = added
+    .filter((file) => !matchedAdded.has(file.name))
+    .map((next) => ({ from: null, to: next.name, before: null, after: next.hash, mode: next.mode }))
+  const byPath = (a: Edit, b: Edit) => {
+    const ka = a.from ?? a.to ?? ''
+    const kb = b.from ?? b.to ?? ''
+    return ka < kb ? -1 : ka > kb ? 1 : 0
+  }
+  return [...deletes.sort(byPath), ...moves.sort(byPath), ...edits.sort(byPath), ...creates.sort(byPath)]
 }

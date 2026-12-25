@@ -78,7 +78,7 @@ function PlanDetails({ id }: { id: string }) {
             <p>{plan.summary}</p>
             {plan.changes.map(({ kind, within, from, to }, index) => (
               <div key={index}>
-                {{ move: 'Move', key: 'Field', heading: 'Heading' }[kind]} {mono(from)} → {mono(to)}
+                {{ move: 'Move', key: 'Field', heading: 'Heading', edit: 'Edit' }[kind]} {mono(from)} → {mono(to)}
                 {within && <> in {mono(within)}</>}
               </div>
             ))}
@@ -159,7 +159,7 @@ export function AutomaticUpdates({ settings, change, error, disabled }: ReturnTy
         {enabled && (
           <Row
             label="Allow notebook changes"
-            sub="Leave off to update only the app. Sky reviews code and structural counts with your selected models. Managed agents use Pi to inspect the code. Sky tests changes on a copy and backs up affected files."
+            sub="Leave off to update only the app. Sky uses the coding harness with your Migration review model on a staging copy of the notebook and backs up affected files."
           >
             <OnOff
               label="Allow notebook changes"

@@ -223,8 +223,16 @@ function migration(update: FinishedUpdate): ReactNode {
     return <div className="sky-updates-mig-quiet">Details are no longer saved</div>
   }
   const { changes, more, notes, inspector } = migrationDetails(value)
+  const inspectorLabel =
+    inspector === 'pi'
+      ? 'Pi inspected the code'
+      : inspector === 'codex'
+        ? 'Codex inspected the code'
+        : inspector === 'claude'
+          ? 'Claude inspected the code'
+          : null
   if (!changes.length && !notes) {
-    return inspector === 'pi' ? <div className="sky-updates-mig-quiet">Pi inspected the code</div> : null
+    return inspectorLabel ? <div className="sky-updates-mig-quiet">{inspectorLabel}</div> : null
   }
   return (
     <div className="sky-updates-mig-active">
@@ -233,7 +241,7 @@ function migration(update: FinishedUpdate): ReactNode {
         <span>Migrated</span>
         {notes > 0 && <span className="sky-updates-mig-notes">· {plural(notes, 'note')}</span>}
       </div>
-      {(changes.length > 0 || more > 0 || inspector === 'pi') && (
+      {(changes.length > 0 || more > 0 || inspectorLabel) && (
         <ul className="sky-updates-mig-list">
           {changes.map(({ kind, from, to }) => (
             <li key={`${kind}\0${from}\0${to}`}>
@@ -245,7 +253,7 @@ function migration(update: FinishedUpdate): ReactNode {
             </li>
           ))}
           {more > 0 && <li className="sky-updates-mig-more">{more} more</li>}
-          {inspector === 'pi' && <li className="sky-updates-mig-more">Pi inspected the code</li>}
+          {inspectorLabel && <li className="sky-updates-mig-more">{inspectorLabel}</li>}
         </ul>
       )}
     </div>

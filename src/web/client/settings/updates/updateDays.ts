@@ -8,7 +8,7 @@ export interface UpdateDay {
 }
 
 export interface MigrationChange {
-  kind: 'move' | 'key' | 'heading'
+  kind: 'move' | 'key' | 'heading' | 'edit'
   from: string
   to: string
 }
@@ -17,7 +17,7 @@ export interface MigrationDetails {
   changes: MigrationChange[]
   more: number
   notes: number
-  inspector?: 'pi'
+  inspector?: 'pi' | 'codex' | 'claude'
 }
 
 /** Updates by the day they finished on, where the reader is. The list and its days stay newest first. */

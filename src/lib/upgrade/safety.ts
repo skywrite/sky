@@ -5,18 +5,27 @@ import * as path from 'node:path'
 import type { Pause } from './gate.ts'
 
 export const rescueFile = (root: string) => path.join(root, 'recover.mjs')
+export const bootstrapFile = (root: string) => path.join(root, 'bootstrap.mjs')
 
-export async function prepareRescue(root: string) {
+async function bundleOutsideCheckout(entry: string, destination: string, label: string) {
   const build = await Bun.build({
-    entrypoints: [path.join(import.meta.dirname, 'rescue.ts')],
+    entrypoints: [path.join(import.meta.dirname, entry)],
     target: 'bun',
     format: 'esm',
   })
-  if (!build.success || build.outputs.length !== 1) throw new Error('Could not prepare independent upgrade recovery.')
-  await mkdir(root, { recursive: true, mode: 0o700 })
-  const temporary = path.join(root, randomUUID() + '.tmp')
+  if (!build.success || build.outputs.length !== 1) throw new Error(`Could not prepare ${label}.`)
+  await mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
+  const temporary = path.join(path.dirname(destination), randomUUID() + '.tmp')
   await writeFile(temporary, await build.outputs[0].text(), { flag: 'wx', mode: 0o600 })
-  await rename(temporary, rescueFile(root))
+  await rename(temporary, destination)
+}
+
+export async function prepareRescue(root: string) {
+  await bundleOutsideCheckout('rescue.ts', rescueFile(root), 'independent upgrade recovery')
+}
+
+export async function prepareBootstrap(root: string) {
+  await bundleOutsideCheckout('bootstrap.ts', bootstrapFile(root), 'independent firmware bootstrapper')
 }
 
 export async function watchUpgrade(root: string, pause: Pause) {

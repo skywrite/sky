@@ -1,17 +1,17 @@
 import { execFile } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import process from 'node:process'
 import { promisify } from 'node:util'
-import { HEADLESS, NBFS_LAYOUT, TIMEZONE } from '#config'
-import { managedGuest } from '#lib/agents/managedGuest.ts'
+import { parse } from 'jsonc-parser'
 import { readJson } from '#lib/jobs/files.ts'
 import { skyLocalDir } from '#shared/config/roots.ts'
-import Document from '#shared/models/Markdown/Document/mod.ts'
+import { DEFAULT_LAYOUT_PATTERN } from '#shared/nbfs/layout/registry.ts'
 import { API_VERSION, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { git, gitText, isCommit } from './git.ts'
 import { guestBinary, stageBun, type BunChange } from './guestBun.ts'
-import { markdown, type Edit } from './notebook.ts'
-import { parsedRecord, type ReadRecord } from './probe.ts'
+import type { ReadRecord } from './probe.ts'
 import type { Installation } from './state.ts'
 
 export interface Build {
@@ -22,17 +22,67 @@ export interface Build {
   bun: string
   runtime?: BunChange
   managed: boolean
+  headless: boolean
+  timezone: string
+  layout: string
 }
 
-export function build(install: Installation, code: string, home: string, notebook: string): Build {
-  const managed =
+function safeConfig(home: string): {
+  timezone?: unknown
+  headless?: unknown
+  nbfs?: { layout?: unknown }
+  agent?: { name?: unknown; role?: unknown }
+} {
+  try {
+    const file = path.join(skyLocalDir(home), 'config.jsonc')
+    if (!existsSync(file)) return {}
+    const parsed = parse(readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function isManagedGuest(install: Installation, parsed: ReturnType<typeof safeConfig>): boolean {
+  const uid = process.getuid?.()
+  const name = typeof parsed.agent?.name === 'string' ? parsed.agent.name.trim() : ''
+  const role = typeof parsed.agent?.role === 'string' ? parsed.agent.role.trim() : ''
+  return (
     install.headless &&
+    process.platform === 'linux' &&
+    Boolean(uid) &&
+    process.geteuid?.() === uid &&
     install.home === '/home/sky' &&
     install.code === '/home/sky/sky-app' &&
     install.notebook === '/home/sky/Sky' &&
     process.execPath === guestBinary(install.home) &&
-    managedGuest()
-  return { code, home, notebook, cache: path.join(install.root, 'cache'), bun: process.execPath, managed }
+    existsSync('/usr/local/bin/sky-boot') &&
+    existsSync('/etc/sky-agent.conf') &&
+    Boolean(name && role)
+  )
+}
+
+export function build(install: Installation, code: string, home: string, notebook: string): Build {
+  const parsed = safeConfig(install.home)
+  const timezone =
+    typeof parsed.timezone === 'string' && parsed.timezone.trim()
+      ? parsed.timezone.trim()
+      : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const layout =
+    typeof parsed.nbfs?.layout === 'string' && parsed.nbfs.layout.trim()
+      ? parsed.nbfs.layout.trim()
+      : DEFAULT_LAYOUT_PATTERN
+  return {
+    code,
+    home,
+    notebook,
+    cache: path.join(install.root, 'cache'),
+    bun: process.execPath,
+    managed: isManagedGuest(install, parsed),
+    headless: install.headless,
+    timezone,
+    layout,
+  }
 }
 
 /** Only reproduce the notebook layout and clock. No provider keys, local command
@@ -41,7 +91,7 @@ async function bun(build: Build, task: string, args: string[], signal?: AbortSig
   const { code, home, notebook, cache } = build
   const settings = path.join(skyLocalDir(home), 'config.jsonc')
   await mkdir(path.dirname(settings), { recursive: true, mode: 0o700 })
-  const config = JSON.stringify({ headless: HEADLESS, timezone: TIMEZONE, nbfs: { layout: NBFS_LAYOUT } })
+  const config = JSON.stringify({ headless: build.headless, timezone: build.timezone, nbfs: { layout: build.layout } })
   await writeFile(settings, config, { flag: 'wx', mode: 0o600 }).catch(async (error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || (await readFile(settings, 'utf8')) !== config) throw error
   })
@@ -105,7 +155,7 @@ export async function smoke(source: Build, signal?: AbortSignal) {
   const client = await readJson<{ api: number; queue: number[]; build: string; layout: string; headless: boolean }>(
     report,
   )
-  if (client && (client.layout !== NBFS_LAYOUT || client.headless !== HEADLESS))
+  if (client && (client.layout !== source.layout || client.headless !== source.headless))
     throw new Error('This build changed the notebook layout or operating mode. Check configuration before upgrading.')
   if (
     !client ||
@@ -126,30 +176,6 @@ export async function probe(build: Build, signal?: AbortSignal) {
   const records = await readJson<ReadRecord[]>(report)
   if (!Array.isArray(records)) throw new Error('The build did not verify its notebook reader.')
   return records
-}
-
-export async function verifyRecords(root: string, original: ReadRecord[], candidate: ReadRecord[], edits: Edit[]) {
-  const moves = new Map(edits.map((edit) => [edit.from, edit.to]))
-  const current = new Map(candidate.map((item) => [item.name, item]))
-  if (original.length !== candidate.length || current.size !== original.length)
-    throw new Error('The candidate changed the record count.')
-  for (const old of original) {
-    const name = moves.get(old.name) ?? old.name
-    const record = current.get(name)
-    if (!record || (old.indexed && !record.indexed)) throw new Error(`The candidate lost the record ${name}.`)
-    if (old.typed && !record.typed)
-      throw new Error(`The candidate no longer recognizes ${name} as a collection record. Review its destination.`)
-    if (!Number.isSafeInteger(record.problems) || record.problems > old.problems)
-      throw new Error(`The candidate reported new problems reading ${name}. Review its fields before upgrading.`)
-    const expected = parsedRecord(Document.fromMarkdown(await markdown(path.join(root, name))))
-    if (record.parsed !== expected) throw new Error(`The candidate reads different content from ${name}.`)
-    if (
-      old.relationships.length !== record.relationships.length ||
-      old.relationships.some((previous, i) => previous && (moves.get(previous) ?? previous) !== record.relationships[i])
-    ) {
-      throw new Error(`A relationship in ${name} no longer resolves to the same record.`)
-    }
-  }
 }
 
 export async function withCandidate<T>(

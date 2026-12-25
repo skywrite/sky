@@ -1,4 +1,6 @@
-import type { Reviewer } from '#lib/upgrade/review.ts'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Migrator } from '#lib/upgrade/review.ts'
 import { assert, test } from '#test'
 import { migrationDecision, migrationTrial, type Decision } from './migrationCases.ts'
 
@@ -16,24 +18,27 @@ const move: Decision = {
 }
 const empty: Decision = { blocked: false, changes: [] }
 
-function reviewerFor({ changes }: Decision): Reviewer {
-  return async (stage) =>
-    stage === 'inspect'
-      ? {
-          complete: true,
-          summary: 'Reader inspected.',
-          readers: ['src/records.ts'],
-          concerns: [],
-        }
-      : {
-          complete: true,
-          summary: 'Assessment.',
-          dependencies: [],
-          compatibility: [],
-          verification: ['Read the migrated copy.'],
-          decisions: [],
-          changes: changes,
-        }
+function migratorFor({ changes, blocked }: Decision): Migrator {
+  return async (ws) => {
+    if (!blocked && changes.length) {
+      await mkdir(join(ws.book, 'routines'), { recursive: true })
+      await rename(join(ws.book, 'streaks/Atlas.md'), join(ws.book, 'routines/Atlas.md'))
+      const idx = await readFile(join(ws.book, 'index.md'), 'utf8')
+      await writeFile(join(ws.book, 'index.md'), idx.replaceAll('streaks/', 'routines/'))
+    }
+    await writeFile(
+      ws.resultPath,
+      JSON.stringify({
+        complete: true,
+        summary: 'Assessment.',
+        dependencies: [],
+        compatibility: [],
+        verification: ['Read the migrated copy.'],
+        decisions: blocked ? ['Conflict requires owner review.'] : [],
+        changes: blocked ? [] : changes,
+      }),
+    )
+  }
 }
 
 for (const scenario of ['skipped', 'compatible', 'mixed', 'collision'] as const) {
@@ -57,7 +62,7 @@ for (const scenario of ['skipped', 'compatible', 'mixed', 'collision'] as const)
         await check(expected)
         return migrationDecision(JSON.stringify(expected))
       },
-      reviewerFor(scenario === 'compatible' ? empty : move),
+      migratorFor(expected),
     )
     assert({
       given: 'a candidate error followed by a corrected plan',
@@ -66,14 +71,7 @@ for (const scenario of ['skipped', 'compatible', 'mixed', 'collision'] as const)
       expected: [
         scenario === 'mixed' ? [false, false, true] : [false, true],
         [
-          // The current storage rename guard escalates the writer-only change even after a no-op assessment.
-          [
-            'reviewer',
-            scenario === 'compatible',
-            scenario === 'collision',
-            scenario === 'compatible' ? 0 : 1,
-            scenario === 'skipped',
-          ],
+          ['reviewer', expected.blocked, false, expected.changes.length, true],
           ['assignment', expected.blocked, false, expected.changes.length, true],
         ],
       ],
@@ -86,7 +84,7 @@ test('The migration comparison preserves the other result if either investigator
     throw new Error('No evidence returned.')
   }
   const first = await migrationTrial('skipped', async () => move, fail)
-  const second = await migrationTrial('skipped', fail, reviewerFor(move))
+  const second = await migrationTrial('skipped', fail, migratorFor(move))
   assert({
     given: 'an error in the reviewer or the assignment',
     should: 'count the failure and retain the successful comparison without inventing a decision',

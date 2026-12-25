@@ -1,19 +1,23 @@
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import * as path from 'node:path'
-import { managedGuest } from '#lib/agents/managedGuest.ts'
+import process from 'node:process'
 import { missing, readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { getDarwinIdleMs } from '#lib/sys/idle.ts'
 import fetchNow from '#shared/nbfs/fetchNow.ts'
 import readDay from '#shared/nbfs/readDay.ts'
 import { PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { FirmwareDeferred, FirmwareWaitingForCI, flashCode } from './bootstrap.ts'
 import { CIError, selectGate, type CIGate } from './ci.ts'
 import { connected, connectivity, disconnected, intervalMs } from './connectivity.ts'
 import { discover, pinned, recheck, type Range } from './discovery.ts'
 import { Deferred, execute, green, production, WaitingForCI, type EngineTools } from './engine.ts'
 import { Busy, participants, paused } from './gate.ts'
 import { remoteHead, RemoteHeadError, revision } from './git.ts'
+import { guestBinary } from './guestBun.ts'
 import { fingerprint, NotebookChanged, scan } from './notebook.ts'
-import { createPlan, readPlan, type UpgradePlan } from './plan.ts'
-import { IncompleteReview, MissingReviewKey, missingReviewKey, reviewKey } from './review.ts'
+import type { UpgradePlan } from './plan.ts'
+import { prepareBootstrap } from './safety.ts'
 import { checkpoint, nowMs, policy, type Installation, type UpdatePolicy } from './state.ts'
 import { exclusive, remoteCheckFailed, updateProblem, type Report } from './status.ts'
 
@@ -135,10 +139,38 @@ async function claim(install: Installation, settings: UpdatePolicy, time: Clock)
   })
 }
 
+/** Spawn the newly installed build’s tick.ts --migrate so post-boot migrations always execute new code. */
+export async function spawnNewMigration(install: Installation, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  const guestBun = guestBinary(install.home)
+  const runtime = install.headless && existsSync(guestBun) ? guestBun : process.execPath
+  const child = spawn(runtime, ['--env-file=.env', 'run', 'lib/upgrade/tick.ts', '--migrate'], {
+    cwd: path.join(install.code, 'src'),
+    env: { ...process.env, SKY_CODE_DIR: install.code, SKY_DIR: install.notebook },
+    stdio: 'ignore',
+  })
+  const abort = () => {
+    child.kill()
+  }
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', (code) =>
+        code === 0 ? resolve() : reject(new Error('Post-update notebook migration failed. See sky upgrade:status.')),
+      )
+    })
+  } finally {
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 export interface SchedulerTools extends EngineTools {
   time: Clock
   remote: typeof remoteHead
   check: typeof discover
+  /** Runs after Stage 1 switches HEAD when migrations are enabled, so the newly installed code migrates the notebook. */
+  handoff?: (install: Installation, signal?: AbortSignal) => Promise<void>
 }
 export const schedulerTools: SchedulerTools = {
   ...production,
@@ -147,123 +179,34 @@ export const schedulerTools: SchedulerTools = {
   check: discover,
 }
 
-async function pendingAttempt(
+async function runStageTwoMigration(
   install: Installation,
   settings: UpdatePolicy,
   gate: CIGate,
+  range: Range,
+  saved: Pending | null,
   tools: SchedulerTools,
-  remote: string | null,
   authorize: () => Promise<void>,
   signal: AbortSignal,
   tell: Report,
 ) {
   const file = pendingPath(install)
-  const tellCurrent = (target: string) =>
-    tell('current', settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.', target)
-  const confirmed = async (target: string, current = false) => {
-    signal.throwIfAborted()
-    await connected(install, timestamp(tools.time))
-    if (remoteCheckFailed(await updateProblem(install))) {
-      if (current) await tellCurrent(target)
-      else await tell('checked', 'Sky can reach origin/main again.', target)
-    }
-  }
-  // Older schedulers could cache failed reviews even with migrate=false. Never
-  // carry their plan, retry timer or review hold into an app-only update.
-  const scope = settings.migrate ? 'notebook' : 'app'
-  const previous = await readJson<Pending>(file)
-  let saved = previous?.scope === scope ? previous : null
-  // A plan or hold from before Pi was enabled, or from a different model assignment,
-  // cannot stand in for an investigation with the current reviewers.
-  if (settings.migrate && !tools.model && (saved?.plan || saved?.reviewHold) && saved.reviewKey !== (await reviewKey()))
-    saved = null
-  let pending = saved && saved.target === remote ? saved : null
-  if (pending && pending.gate !== gate) {
-    pending = {
-      ...pending,
-      gate,
-      retryAt: undefined,
-      reviewHold: undefined,
-      waitingForCI: undefined,
-      rehearsed: undefined,
-    }
-  }
-  const now = timestamp(tools.time)
-  // Discovery stays on its minute cadence. Do not repeatedly pay for an unavailable model,
-  // rescan an ambiguous notebook, or exhaust the CI quota on a failing build.
-  if (pending?.retryAt && pending.retryAt > now) return confirmed(pending.target)
-  if (
-    pending?.current &&
-    (!settings.migrate || (await checkpoint(install)) === remote) &&
-    (await revision(install.code, 'HEAD'))?.sha === remote
-  ) {
-    return confirmed(pending.target, true)
-  }
-  const held = await readJson<{ target: string }>(path.join(install.state, 'restored.json'))
-  if (remote && held?.target === remote) {
-    await connected(install, now)
-    await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', remote)
-    return
-  }
-  if (pending?.rehearsed && (await participants(install.root)).some((entry) => entry.kind !== 'service')) {
-    await confirmed(pending.target)
-    throw new Busy()
-  }
-  let range = pending?.range
-  if (
-    pending?.reviewHold &&
-    range &&
-    (await checkpoint(install)) === range.lastMigratedHead &&
-    (await revision(install.code, 'HEAD'))?.sha === range.buildHead
-  ) {
-    if (pending.reviewHold === 'incomplete' || (await missingReviewKey())) return confirmed(pending.target)
-    pending.reviewHold = undefined
-  }
-  if (range) {
-    try {
-      await recheck(install, range)
-    } catch {
-      range = undefined
-    }
-  }
-  if (!range || range.target !== remote || range.reviewFrom !== undefined || !pending) {
-    await authorize()
-    // A successful lookup alone cannot resolve a failed fetch. Do not publish a
-    // checking event for a retry that may need to stay silent.
-    const checked = await tools.check(install, signal)
-    signal.throwIfAborted()
-    if (checked.remoteFailure) throw new RemoteHeadError(checked.remoteFailure, 'fetch')
-    if (checked.target) await confirmed(checked.target)
-    if (checked.blocked.length) {
-      await tell('blocked', checked.blocked.join(' '), checked.target ?? undefined)
-      return
-    }
-    range = pinned(checked)
-    if (held?.target === range.target) {
-      await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', range.target)
-      return
-    }
-    pending = {
-      target: range.target,
-      range,
-      scope,
-      gate,
-      plan: settings.migrate && sameRange(saved?.range, range) ? saved?.plan : undefined,
-      reviewKey: saved?.reviewKey,
-    }
-    if (range.buildHead === range.target && (!settings.migrate || !checked.needsReview)) {
-      await writeJson(file, { ...pending, current: true })
-      await tellCurrent(range.target)
-      return
-    }
-    await writeJson(file, pending)
-  } else await confirmed(range.target)
   const { target } = range
-  // A missing preview or a stale pointer must never redirect this attempt to
-  // another valid plan. Rebuild from the pinned range and recheck CI instead.
-  const cached = settings.migrate && pending.plan ? await readPlan(install, pending.plan).catch(() => null) : null
+  const [{ createPlan, readPlan }, { IncompleteReview, MissingReviewKey, reviewKey }] = await Promise.all([
+    import('./plan.ts'),
+    import('./review.ts'),
+  ])
+  let pending: Pending = {
+    target,
+    range,
+    scope: 'notebook',
+    gate,
+    plan: sameRange(saved?.range, range) ? saved?.plan : undefined,
+    reviewKey: saved?.reviewKey,
+  }
+  const cached = pending.plan ? await readPlan(install, pending.plan).catch(() => null) : null
   let plan: UpgradePlan | null = cached && sameRange(cached.range, range) ? cached : null
-  // Only ask the model again for a blocked decision if the notebook changed.
+  // Only ask the harness again for a blocked decision if the notebook changed.
   if (
     plan?.assessment.decisions.length &&
     plan.before !== fingerprint(await scan(install.notebook, undefined, signal))
@@ -274,52 +217,45 @@ async function pendingAttempt(
   let runUrl: string | undefined
   for (let attempt = 0; ; attempt++) {
     try {
-      if (settings.migrate && !plan) {
+      if (!plan) {
         await authorize()
-        // Never send an unverified branch to the configured model automatically.
         await tell('checking', `Checking CI gate ${gate} in GitHub Actions.`, target, undefined, {
           gate,
           runUrl: undefined,
         })
         const ci = await green(install, target, tools, gate, signal)
         runUrl = ci.runUrl
-        if (!tools.model) pending.reviewKey = await reviewKey()
-        const message =
-          !tools.model && managedGuest()
-            ? 'Pi is inspecting source changes for Sky’s notebook migration review.'
-            : 'Inspecting changes since the last verified notebook build.'
-        await tell('planning', message, target, undefined, {
+        if (!tools.migrator) pending.reviewKey = await reviewKey()
+        await tell('planning', 'Reviewing source changes and preparing any notebook migrations.', target, undefined, {
           gate,
           runUrl: ci.runUrl,
         })
-        plan = await createPlan(install, range, tools.model, signal)
+        plan = await createPlan(install, range, tools.migrator, signal)
         pending.plan = plan.id
         await writeJson(file, pending)
       }
-      if (plan?.assessment.decisions.length) {
-        // Authorization changes invalidate this cache. Revisit unresolved owner decisions
-        // periodically so that correcting a collision can unblock the same build.
+      if (plan.assessment.decisions.length) {
         await writeJson(file, { ...pending, retryAt: tools.time.now().epochMilliseconds + 15 * intervalMs })
         await tell('blocked', plan.assessment.decisions.join(' '), target, plan.id)
         return
       }
-      await execute(install, plan ?? { range }, { automatic: true, gate, authorize, signal }, tell, tools)
-      await writeJson(file, { target, current: true, scope, gate })
+      await execute(install, plan, { automatic: true, gate, authorize, signal }, tell, tools)
+      await writeJson(file, { target, current: true, scope: 'notebook', gate })
       return
     } catch (error) {
       if ((error instanceof IncompleteReview || error instanceof MissingReviewKey) && !signal.aborted) {
         // Keep polling Git without repeating an unresolved review. A missing
-        // connection can be detected locally before repeating CI or the copy.
-        const missing = error instanceof MissingReviewKey
-        await writeJson(file, { ...pending, reviewHold: missing ? 'missing-key' : 'incomplete' })
+        // connection can be detected locally before repeating CI or staging.
+        const missingKey = error instanceof MissingReviewKey
+        await writeJson(file, { ...pending, reviewHold: missingKey ? 'missing-key' : 'incomplete' })
         const retry =
-          settings.mode === 'autonomous' && !missing ? ' Automatic review will resume on the next push.' : ''
+          settings.mode === 'autonomous' && !missingKey ? ' Automatic review will resume on the next push.' : ''
         await tell('blocked', error.message + retry, target, undefined, { gate, runUrl })
         return
       }
       if (error instanceof NotebookChanged) {
         plan = null
-        pending = { target, range, scope, gate }
+        pending = { target, range, scope: 'notebook', gate }
         await writeJson(file, pending)
         if (!attempt) continue
         throw new Deferred('The notebook is still changing. Sky will review it again at the next check.', { gate })
@@ -345,6 +281,251 @@ async function pendingAttempt(
   }
 }
 
+async function pendingAttempt(
+  install: Installation,
+  settings: UpdatePolicy,
+  gate: CIGate,
+  tools: SchedulerTools,
+  remote: string | null,
+  authorize: () => Promise<void>,
+  signal: AbortSignal,
+  tell: Report,
+): Promise<{ handoffMigrate: boolean }> {
+  const file = pendingPath(install)
+  const tellCurrent = (target: string) =>
+    tell('current', settings.migrate ? 'Sky and this notebook are up to date.' : 'Sky is up to date.', target)
+  const confirmed = async (target: string, current = false) => {
+    signal.throwIfAborted()
+    await connected(install, timestamp(tools.time))
+    if (remoteCheckFailed(await updateProblem(install))) {
+      if (current) await tellCurrent(target)
+      else await tell('checked', 'Sky can reach origin/main again.', target)
+    }
+  }
+  const scope = settings.migrate ? 'notebook' : 'app'
+  const previous = await readJson<Pending>(file)
+  let saved = previous?.scope === scope ? previous : null
+  if (settings.migrate && !tools.migrator && (saved?.plan || saved?.reviewHold)) {
+    const { reviewKey } = await import('./review.ts')
+    if (saved.reviewKey !== (await reviewKey())) saved = null
+  }
+  let pending = saved && saved.target === remote ? saved : null
+  if (pending && pending.gate !== gate) {
+    pending = {
+      ...pending,
+      gate,
+      retryAt: undefined,
+      reviewHold: undefined,
+      waitingForCI: undefined,
+      rehearsed: undefined,
+    }
+  }
+  const now = timestamp(tools.time)
+  const head = (await revision(install.code, 'HEAD'))?.sha ?? null
+  const currentCheckpoint = await checkpoint(install)
+  // Discovery stays on its minute cadence. Do not repeatedly pay for an unavailable model,
+  // rescan an ambiguous notebook, or exhaust the CI quota on a failing build.
+  if (pending?.retryAt && pending.retryAt > now) {
+    await confirmed(pending.target)
+    return { handoffMigrate: false }
+  }
+  if (pending?.current && (!settings.migrate || currentCheckpoint === remote) && head === remote) {
+    await confirmed(pending.target, true)
+    return { handoffMigrate: false }
+  }
+  const held = await readJson<{ target: string }>(path.join(install.state, 'restored.json'))
+  if (remote && held?.target === remote) {
+    await connected(install, now)
+    await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', remote)
+    return { handoffMigrate: false }
+  }
+  if (pending?.rehearsed && (await participants(install.root)).some((entry) => entry.kind !== 'service')) {
+    await confirmed(pending.target)
+    throw new Busy()
+  }
+  let range = pending?.range
+  // A review hold only pauses Stage 2 migration on the ALREADY installed commit.
+  // A newer remote commit (head !== remote) always bypasses reviewHold so Stage 1 flashes new code immediately.
+  if (
+    pending?.reviewHold &&
+    range &&
+    head === range.target &&
+    currentCheckpoint === range.lastMigratedHead &&
+    head === range.buildHead
+  ) {
+    const holdActive =
+      pending.reviewHold === 'incomplete' || (await (await import('./review.ts')).missingReviewKey()) !== null
+    if (holdActive) {
+      await confirmed(pending.target)
+      return { handoffMigrate: false }
+    }
+    pending.reviewHold = undefined
+  }
+  if (range) {
+    try {
+      await recheck(install, range)
+    } catch {
+      range = undefined
+    }
+  }
+  if (!range || range.target !== remote || range.reviewFrom !== undefined || !pending) {
+    await authorize()
+    // A successful lookup alone cannot resolve a failed fetch. Do not publish a
+    // checking event for a retry that may need to stay silent.
+    const checked = await tools.check(install, signal)
+    signal.throwIfAborted()
+    if (checked.remoteFailure) throw new RemoteHeadError(checked.remoteFailure, 'fetch')
+    if (checked.target) await confirmed(checked.target)
+    if (checked.blocked.length) {
+      await tell('blocked', checked.blocked.join(' '), checked.target ?? undefined)
+      return { handoffMigrate: false }
+    }
+    range = pinned(checked)
+    if (held?.target === range.target) {
+      await tell('blocked', 'This build was rolled back. Waiting for a new build or a manual upgrade.', range.target)
+      return { handoffMigrate: false }
+    }
+    pending = {
+      target: range.target,
+      range,
+      scope,
+      gate,
+      plan: settings.migrate && sameRange(saved?.range, range) ? saved?.plan : undefined,
+      reviewKey: saved?.reviewKey,
+    }
+    if (range.buildHead === range.target && (!settings.migrate || !checked.needsReview)) {
+      await writeJson(file, { ...pending, current: true })
+      await tellCurrent(range.target)
+      return { handoffMigrate: false }
+    }
+    await writeJson(file, pending)
+  } else await confirmed(range.target)
+
+  // STAGE 1: FIRMWARE CODE UPDATE FIRST.
+  // Never run AI or notebook migrations before downloading and switching to the new build.
+  if (range.buildHead !== range.target) {
+    try {
+      await flashCode(
+        install,
+        range,
+        { automatic: true, gate, migratePending: settings.migrate, authorize, signal },
+        tell,
+        tools,
+      )
+      await prepareBootstrap(install.root).catch(() => {})
+      const needsMigrate = settings.migrate && (await checkpoint(install)) !== range.target
+      if (needsMigrate) {
+        await writeJson(file, {
+          target: range.target,
+          range: { ...range, buildHead: range.target },
+          scope: 'notebook',
+          gate,
+        })
+        return { handoffMigrate: true }
+      }
+      await writeJson(file, { target: range.target, current: true, scope, gate })
+      return { handoffMigrate: false }
+    } catch (error) {
+      if (error instanceof FirmwareWaitingForCI) {
+        const waitingForCI = (pending.waitingForCI ?? 0) + 1
+        const minutes = waitingForCI < 5 ? 1 : 5
+        await writeJson(file, {
+          ...pending,
+          waitingForCI,
+          retryAt: tools.time.now().epochMilliseconds + minutes * intervalMs,
+        })
+        throw new WaitingForCI(error.result)
+      }
+      if (error instanceof FirmwareDeferred)
+        throw new Deferred(error.message, { gate: error.gate, runUrl: error.runUrl })
+      if (error instanceof Busy) await writeJson(file, { ...pending, rehearsed: true })
+      else if (!signal.aborted && !(error instanceof Deferred)) {
+        const backoff =
+          error instanceof CIError && error.retryAfterMs !== undefined
+            ? Math.min(Math.max(error.retryAfterMs, intervalMs), 60 * intervalMs)
+            : 15 * intervalMs
+        await writeJson(file, { ...pending, retryAt: tools.time.now().epochMilliseconds + backoff })
+      }
+      throw error
+    }
+  }
+
+  // STAGE 2: POST-BOOT NOTEBOOK MIGRATION (already running the new build!).
+  if (settings.migrate && (await checkpoint(install)) !== range.target) {
+    await runStageTwoMigration(install, settings, gate, range, saved, tools, authorize, signal, tell)
+  }
+  return { handoffMigrate: false }
+}
+
+function makeAuthorization(
+  install: Installation,
+  settings: UpdatePolicy,
+  gate: CIGate,
+  tools: SchedulerTools,
+  night?: string,
+) {
+  return async (signal: AbortSignal) => {
+    signal.throwIfAborted()
+    const current = await policy(install)
+    if (
+      current.mode !== settings.mode ||
+      current.migrate !== settings.migrate ||
+      selectGate({ automatic: true, mode: current.mode, headless: install.headless }) !== gate
+    )
+      throw new Deferred('Automatic update settings changed.', { gate })
+    if (settings.mode === 'personal' && night && (await eligibleNight(install, tools.time)) !== night) {
+      throw new Deferred('Overnight update deferred until the next quiet night.', { gate })
+    }
+  }
+}
+
+/**
+ * Stage 2 entry point: runs notebook migration inside the already-installed build (`HEAD === target`).
+ * Invoked by `tick.ts --migrate` immediately after Stage 1 flashes a new build, so the NEW build’s
+ * migrator always runs instead of the old build’s.
+ */
+export async function migrateInstalled(install: Installation, tools: SchedulerTools = schedulerTools) {
+  const settings = await policy(install)
+  if (settings.mode === 'off' || !settings.migrate || paused(install.root)) return
+  const head = (await revision(install.code, 'HEAD'))?.sha ?? null
+  const cp = await checkpoint(install)
+  if (!head || cp === head) return
+  const gate = selectGate({ automatic: true, mode: settings.mode, headless: install.headless })
+  const night = settings.mode === 'personal' ? (nightFor(tools.time.now()) ?? undefined) : undefined
+  const controller = new AbortController()
+  const { signal } = controller
+  const checkAuth = makeAuthorization(install, settings, gate, tools, night)
+  const authorize = () => checkAuth(signal)
+  const monitor = setInterval(() => void authorize().catch((error) => controller.abort(error)), 5000)
+  try {
+    await prepareBootstrap(install.root).catch(() => {})
+    await exclusive(install, async (tell) => {
+      try {
+        await authorize()
+        const range: Range = { buildHead: head, lastMigratedHead: cp, target: head }
+        await recheck(install, range)
+        const previous = await readJson<Pending>(pendingPath(install))
+        const saved = previous?.scope === 'notebook' && previous.target === head ? previous : null
+        await runStageTwoMigration(install, settings, gate, range, saved, tools, authorize, signal, tell)
+      } catch (error) {
+        const reason = signal.aborted ? signal.reason : error
+        if (reason instanceof Deferred || reason instanceof Busy) {
+          const target = reason instanceof WaitingForCI ? reason.result.target : undefined
+          const meta =
+            reason instanceof WaitingForCI
+              ? { gate: reason.result.gate, runUrl: reason.result.runUrl }
+              : reason instanceof Deferred
+                ? { gate: reason.gate ?? gate, runUrl: reason.runUrl }
+                : { gate }
+          await tell('deferred', reason.message, target, undefined, meta)
+        } else throw error
+      }
+    })
+  } finally {
+    clearInterval(monitor)
+  }
+}
+
 /** The service and a standalone watcher may both be running. Only one claims a minute
  * or a night, and every switch uses the same serialized runner as the manual command. */
 export async function tick(install: Installation, tools = schedulerTools) {
@@ -355,27 +536,18 @@ export async function tick(install: Installation, tools = schedulerTools) {
   const gate = selectGate({ automatic: true, mode: settings.mode, headless: install.headless })
   const controller = new AbortController()
   const { signal } = controller
-  const authorize = async () => {
-    signal.throwIfAborted()
-    const current = await policy(install)
-    if (
-      current.mode !== settings.mode ||
-      current.migrate !== settings.migrate ||
-      selectGate({ automatic: true, mode: current.mode, headless: install.headless }) !== gate
-    )
-      throw new Deferred('Automatic update settings changed.', { gate })
-    if (settings.mode === 'personal' && (await eligibleNight(install, tools.time)) !== slot.night) {
-      throw new Deferred('Overnight update deferred until the next quiet night.', { gate })
-    }
-  }
+  const checkAuth = makeAuthorization(install, settings, gate, tools, slot.night)
+  const authorize = () => checkAuth(signal)
   const monitor = setInterval(() => void authorize().catch((error) => controller.abort(error)), 5000)
+  let handoffMigrate = false
   try {
     await exclusive(install, async (tell) => {
       const started = timestamp(tools.time)
       try {
         await authorize()
         const remote = settings.mode === 'autonomous' ? await tools.remote(install.code, signal) : null
-        await pendingAttempt(install, settings, gate, tools, remote, authorize, signal, tell)
+        const outcome = await pendingAttempt(install, settings, gate, tools, remote, authorize, signal, tell)
+        handoffMigrate = outcome.handoffMigrate
       } catch (error) {
         const reason = signal.aborted ? signal.reason : error
         if (reason instanceof RemoteHeadError) {
@@ -400,5 +572,15 @@ export async function tick(install: Installation, tools = schedulerTools) {
     })
   } finally {
     clearInterval(monitor)
+  }
+  // Release upgrade-lock before handing off to the newly installed build’s migrator.
+  if (handoffMigrate) {
+    if (tools.handoff) {
+      await tools.handoff(install, signal)
+    } else if (tools === schedulerTools) {
+      await spawnNewMigration(install, signal)
+    } else {
+      await migrateInstalled(install, tools)
+    }
   }
 }

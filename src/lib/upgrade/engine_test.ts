@@ -227,11 +227,13 @@ test('An unresolved source review waits for a new push and a transient failure b
         ...schedulerTools,
         ...makeTools(),
         time: { ...clock, now: () => now },
-        model: async () => {
+        migrator: async (ws) => {
           calls++
-          if (calls <= 2)
-            return { complete: true, readers: ['src/missing.ts'], summary: 'Unknown reader', concerns: [] }
-          if (calls === 3) now = at('11:25')
+          if (calls === 1) {
+            await writeFile(ws.resultPath, JSON.stringify({ complete: false, summary: 'Could not verify source.' }))
+            return
+          }
+          if (calls === 2) now = at('11:25')
           throw new Error('Temporary outage')
         },
       }
@@ -250,7 +252,7 @@ test('An unresolved source review waits for a new push and a transient failure b
       now = at('11:40')
       await problem(tick(install, tools))
       assert({
-        given: 'a failed path correction, then a new push whose review runs for 24 minutes before losing connectivity',
+        given: 'an incomplete review, then a new push whose review runs for 24 minutes before losing connectivity',
         should: 'stop repeated paid reviews for the first SHA and wait 15 minutes from the failure for the second',
         actual: [
           first.event?.phase,
@@ -263,7 +265,7 @@ test('An unresolved source review waits for a new push and a transient failure b
           await checkpoint(install),
           await gitText(install.code, 'rev-parse', 'HEAD'),
         ],
-        expected: ['blocked', target, 2, true, later, 3, 4, base, base],
+        expected: ['blocked', target, 1, true, later, 2, 3, base, later],
       })
     },
     source('streaks'),
@@ -325,9 +327,9 @@ test(
           checks++
           return schedulerTools.check(...args)
         },
-        model: async (...args) => {
+        migrator: async (...args) => {
           reviews++
-          return tools.model!(...args)
+          return tools.migrator!(...args)
         },
         ci: async (_code, sha, options) => ciResult(minute === 0 ? 'pending' : 'passed', sha, options?.gate),
       }
@@ -339,9 +341,9 @@ test(
         await tick(install, scheduler)
         assert({
           given: 'a new build, pending CI and an active detached worker',
-          should: 'prepare only once and defer the switch',
+          should: 'defer the switch without running notebook migrations before code switches',
           actual: [polls, checks, reviews, await checkpoint(install), (await status(install)).event?.phase],
-          expected: [2, 1, 2, base, 'deferred'],
+          expected: [2, 1, 0, base, 'deferred'],
         })
       } finally {
         release()
@@ -354,7 +356,7 @@ test(
         given: 'the next idle interval, then another poll',
         should: 'apply one approved change and keep subsequent checks lightweight',
         actual: [polls, checks, reviews, await checkpoint(install), await contents(install.notebook, newName)],
-        expected: [4, 1, 2, target, body],
+        expected: [4, 1, 1, target, body],
       })
     })
   },
@@ -363,18 +365,27 @@ test(
 function makeTools(): EngineTools {
   return {
     ci: async (_code, sha, options) => ciResult('passed', sha, options?.gate),
-    model: async (stage) =>
-      stage === 'inspect'
-        ? { complete: true, readers: ['src/records.ts'], summary: 'Changed folder', concerns: [] }
-        : {
-            complete: true,
-            summary: 'Move folder',
-            dependencies: [],
-            compatibility: [],
-            verification: ['Read both versions'],
-            decisions: [],
-            changes: [{ kind: 'move', within: '', from: 'streaks', to: 'habits', evidence: 'src/records.ts' }],
-          },
+    migrator: async (ws) => {
+      const from = path.join(ws.book, oldName)
+      const to = path.join(ws.book, newName)
+      const text = await readFile(from, 'utf8').catch(() => null)
+      if (text !== null) {
+        await mkdir(path.dirname(to), { recursive: true })
+        await rename(from, to)
+      }
+      await writeFile(
+        ws.resultPath,
+        JSON.stringify({
+          complete: true,
+          summary: 'Move folder',
+          dependencies: [],
+          compatibility: [],
+          verification: ['Read both versions'],
+          decisions: [],
+          changes: [{ kind: 'move', within: '', from: 'streaks', to: 'habits', evidence: 'src/records.ts' }],
+        }),
+      )
+    },
     builds: {
       prepare: async ({ code }) => {
         await mkdir(path.join(code, 'node_modules'))
@@ -490,12 +501,12 @@ test(
           checks++
           return schedulerTools.check(...args)
         },
-        model: async (...args) => {
-          if (args[0] === 'decide' && ++reviews === 1) {
+        migrator: async (...args) => {
+          if (++reviews === 1) {
             await note(install.notebook, 'another.md', 'Second edit')
             await advance(origin, source('routines'), 'Later push', target)
           }
-          return tools.model!(...args)
+          return tools.migrator!(...args)
         },
       }
       await setPolicy(install, { mode: 'autonomous', migrate: true })
@@ -551,9 +562,9 @@ test('App-only updates leave migration review for a later opt-in', { timeout: 30
           return tools.builds.probe(...args)
         },
       },
-      model: async (...args) => {
+      migrator: async (...args) => {
         reviews++
-        return tools.model!(...args)
+        return tools.migrator!(...args)
       },
     }
     // A previous release could cache a blocked migration even with changes switched off.
@@ -593,7 +604,7 @@ test('App-only updates leave migration review for a later opt-in', { timeout: 30
       given: 'the owner later enables migrations without a new push',
       should: 'review the skipped range even though the app is already current',
       actual: [await checkpoint(install), await contents(install.notebook, newName), reviews],
-      expected: [target, body, 2],
+      expected: [target, body, 1],
     })
   })
 })
@@ -616,7 +627,7 @@ test('An app-only rollback never creates a notebook checkpoint', { timeout: 3000
         idle: async () => 4 * 3_600_000,
         started: async () => now.plainDateTime.plainDate.addDays(-1),
       },
-      model: async () => {
+      migrator: async () => {
         throw new Error('Unexpected model call')
       },
       builds: {
@@ -677,16 +688,16 @@ test('An old cached plan cannot redirect an automatic attempt to a different com
     await tick(install, {
       ...schedulerTools,
       ...tools,
-      model: async (...args) => {
+      migrator: async (...args) => {
         reviews++
-        return tools.model!(...args)
+        return tools.migrator!(...args)
       },
     })
     assert({
       given: 'the cached ID still names a complete, valid review of the previous target',
       should: 'review the new target before installing it',
       actual: [reviews, await checkpoint(install), await gitText(install.code, 'rev-parse', 'HEAD')],
-      expected: [2, later, later],
+      expected: [1, later, later],
     })
   })
 })

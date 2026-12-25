@@ -12,6 +12,7 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
 import { DIR_SKY_LOCAL } from '#config'
+import type { MigrationHarness } from '#lib/coding/harness.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 import { keychainAuthFetch } from '#shared/ai/keychainAuthFetch.ts'
@@ -60,10 +61,10 @@ type Connection = {
   network: (endpoint: string, options: RequestInit & { timeout: false }) => Promise<Response>
 }
 
-function codingConnection({ provider, model }: ModelProfile): Connection {
+function codingConnection({ provider, model }: ModelProfile, taskLabel = 'Agent coding'): Connection {
   if (provider !== 'anthropic' && provider !== 'openai' && provider !== 'gemini' && provider !== 'openrouter')
     throw new Error(
-      'Choose an Anthropic, OpenAI, Gemini or OpenRouter preset in the agent’s AI → Models → By Task → Agent coding.',
+      `Choose an Anthropic, OpenAI, Gemini or OpenRouter preset in Settings → AI → Models → By Task → ${taskLabel}.`,
     )
   // The owner's Sky takes a shared connection down while it restarts. Hold on to it, so that Pi sees a lost connection
   // and tries again. Looking for a key at that moment would end the job.
@@ -72,7 +73,7 @@ function codingConnection({ provider, model }: ModelProfile): Connection {
     : keychainAuthFetch(
         new KeychainSecretsProvider(),
         PROVIDER_KEYS[provider].secret,
-        'Connect the agent’s coding model or enable shared model access.',
+        `Connect the ${taskLabel} model in Settings → Connections or enable shared model access.`,
       )
   return { provider, model, network }
 }
@@ -179,67 +180,29 @@ export async function piSession(
   return 'report' in reply ? incomplete(reply.report) : observedOutcome(reply.result, reply.observed, reply.lastFailed)
 }
 
-/** The updater owns its lock and supplies immutable evidence. This session has no terminal,
- * working checkout, persistent job, package broker or access to either notebook. */
-export async function inspectWithPi<T>(
-  profile: ModelProfile,
-  system: string,
-  evidence: string,
-  readSource: (path: string) => Promise<string>,
-  schema: z.ZodType<T>,
-  signal: AbortSignal,
-) {
-  if (!terminalGuest()) throw new Error('Pi source inspection requires a managed Sky agent VM.')
-  const request = z.object({ path: z.string().max(500) })
-  let opened = false
-  let reads = 0
-  const read: ToolDefinition = {
-    name: 'read_source',
-    label: 'Inspect committed source',
-    description:
-      'First use path "" for the assigned evidence. Then use exact repository paths for original and candidate source.',
-    parameters: z.toJSONSchema(request, { target: 'draft-7' }) as ToolDefinition['parameters'],
-    executionMode: 'sequential',
-    async execute(_id, input) {
-      signal.throwIfAborted()
-      const { path } = request.parse(input)
-      if (!opened && path) throw new Error('Read the assigned evidence first with path "".')
-      if (opened && !path) throw new Error('The assigned evidence is already in this session.')
-      if (++reads > 9) throw new Error('List the remaining files in readers for Sky to check.')
-      const text = path ? await readSource(path) : evidence
-      opened = true
-      return { content: [{ type: 'text', text }], details: {} }
-    },
-  }
-  const reply = await runSession(codingConnection(profile), signal, {
-    kind: 'inspection',
-    system,
-    brief:
-      'Inspect the assigned source with read_source using path "". Follow relevant imports as needed. Call finish_inspection alone to return your finding to Sky.',
-    tools: [read],
-    finish: {
-      name: 'finish_inspection',
-      description: 'Report this source finding and the exact readers Sky should verify.',
-      schema,
-    },
+/** Run an end-to-end notebook migration inside a disposable staging workspace using Pi’s full native coding tools. */
+export const runPiMigration: MigrationHarness = async (task, signal) => {
+  await runSession(codingConnection(task.profile, 'Migration review'), signal, {
+    kind: 'migration',
+    cwd: task.cwd,
+    brief: task.prompt,
+    tools: [],
   })
-  if ('report' in reply || !opened || !reply.observed || reply.lastFailed) return null
-  return reply.result
 }
 
 type SessionTask<T> = {
+  cwd: string
   brief: string
   tools: ToolDefinition[]
-  finish: { name: string; description: string; schema: z.ZodType<T> }
 } & (
   | {
       kind: 'terminal'
-      cwd: string
       folder?: string
       progress?: (text: string) => void
       onUsage?: (stats: { tokens: { total: number }; cost: number }) => void
+      finish: { name: string; description: string; schema: z.ZodType<T> }
     }
-  | { kind: 'inspection'; system: string }
+  | { kind: 'migration' }
 )
 
 async function runSession<T>(
@@ -251,7 +214,7 @@ async function runSession<T>(
   const agentDir = await mkdtemp(join(tmpdir(), 'sky-terminal-'))
   try {
     const terminal = task.kind === 'terminal' ? task : undefined
-    const cwd = terminal?.cwd ?? agentDir
+    const cwd = task.cwd
     const folder = terminal?.folder
     const { provider, model: id } = connection
     const runtime = await ModelRuntime.create({
@@ -263,7 +226,7 @@ async function runSession<T>(
     const model = runtime.getModel(provider === 'gemini' ? 'google' : provider, id)
     if (!model || (provider === 'openrouter' && model.api !== 'openai-completions'))
       throw new Error(
-        'Pi does not support ' + id + '. Choose another preset under Agent coding in the agent’s settings.',
+        `Pi does not support ${id}. Choose another preset under ${terminal ? 'Agent coding' : 'Migration review'} in Settings → AI → Models.`,
       )
     await runtime.setRuntimeApiKey(model.provider, 'sky-managed')
     const stream = runtime.streamSimple.bind(runtime)
@@ -275,23 +238,11 @@ async function runSession<T>(
         provider === 'anthropic'
           ? { ...selected, compat: { ...selected.compat, supportsMessageThreads: false } }
           : selected
-      // Pi normally adds its local working directory to the prompt. Source review
-      // has no working tree and needs only the pinned evidence and instructions.
-      if (!terminal) {
-        const messages = context.messages.map((message) => {
-          if (message.role !== 'system' || !message.sections?.cwd) return message
-          const sections = { ...message.sections }
-          delete sections.cwd
-          return { ...message, sections }
-        })
-        context = { ...context, messages }
-      }
       return stream(inline, context, { ...options, fetch: transport, transport: 'sse' })
     }
     // Pi waits 2, 4, 8, 16 and 32 seconds. That outlasts a restart of the owner's Sky or a Mac waking up.
     const settingsManager = SettingsManager.inMemory({
       retry: { enabled: true, maxRetries: 5 },
-      ...(terminal ? {} : { compaction: { enabled: false } }),
     })
     const resourceLoader = new DefaultResourceLoader({
       cwd,
@@ -302,31 +253,29 @@ async function runSession<T>(
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      ...(task.kind === 'inspection'
-        ? { systemPrompt: task.system }
-        : { appendSystemPrompt: [await withAgentAutonomy(instructions)] }),
+      ...(terminal ? { appendSystemPrompt: [await withAgentAutonomy(instructions)] } : {}),
     })
     await resourceLoader.reload()
     let finished: { id: string; result: T } | undefined
-    const end: ToolDefinition = {
-      name: task.finish.name,
-      label: 'Report to Sky',
-      promptSnippet: terminal
-        ? 'Finish the mission with observed evidence and outstanding issues.'
-        : task.finish.description,
-      description: task.finish.description,
-      // Pi consumes JSON Schema. Keep the exact same bounds on the Sky side of the adapter.
-      parameters: z.toJSONSchema(task.finish.schema, { target: 'draft-7' }) as ToolDefinition['parameters'],
-      executionMode: 'sequential',
-      async execute(id, input) {
-        const result = task.finish.schema.parse(input)
-        if (JSON.stringify(result).length > 24000) throw new Error('Shorten the report to 24000 characters.')
-        finished = { id, result }
-        return { content: [{ type: 'text', text: 'Report received.' }], details: {}, terminate: true }
-      },
-    }
-    const customTools = [end, ...task.tools]
-    const builtins = terminal ? ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'] : []
+    const end: ToolDefinition | undefined = terminal
+      ? {
+          name: terminal.finish.name,
+          label: 'Report to Sky',
+          promptSnippet: 'Finish the mission with observed evidence and outstanding issues.',
+          description: terminal.finish.description,
+          // Pi consumes JSON Schema. Keep the exact same bounds on the Sky side of the adapter.
+          parameters: z.toJSONSchema(terminal.finish.schema, { target: 'draft-7' }) as ToolDefinition['parameters'],
+          executionMode: 'sequential',
+          async execute(id, input) {
+            const result = terminal.finish.schema.parse(input)
+            if (JSON.stringify(result).length > 24000) throw new Error('Shorten the report to 24000 characters.')
+            finished = { id, result }
+            return { content: [{ type: 'text', text: 'Report received.' }], details: {}, terminate: true }
+          },
+        }
+      : undefined
+    const customTools = end ? [end, ...task.tools] : [...task.tools]
+    const builtins = ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls']
     const continuing = !!folder && (await readdir(folder)).length > 0
     const { session } = await createAgentSession({
       cwd,
@@ -359,11 +308,11 @@ async function runSession<T>(
           fsyncSync(file)
           closeSync(file)
         }
-        if (event.type === 'tool_execution_end' && event.toolName !== end.name) {
+        if (event.type === 'tool_execution_end' && event.toolName !== end?.name) {
           lastFailed = event.isError
           observed ||= !lastFailed
         }
-        if (event.type === 'tool_execution_start' && event.toolName !== end.name)
+        if (event.type === 'tool_execution_start' && event.toolName !== end?.name)
           terminal?.progress?.('Pi · ' + ++count + ' · ' + event.toolName)
       })
       const { brief } = task
@@ -386,12 +335,16 @@ async function runSession<T>(
         if (last?.role === 'assistant' && last.stopReason === 'length')
           throw new Error('Pi’s answer was cut off. Narrow the objective and check the work already done.')
         throw Object.assign(
-          new Error('Pi could not finish. Check the agent’s coding model, connection and shared usage limit.'),
+          new Error(
+            terminal
+              ? 'Pi could not finish. Check the agent’s coding model, connection and shared usage limit.'
+              : 'Pi could not finish the migration review. Check Migration review in Settings → AI → Models, your connection and any shared usage limit.',
+          ),
           { isRetryable: unanswered },
         )
       }
-      const report = session.getLastAssistantText()?.trim()
-      if (!report) throw new Error('Pi returned no report. Check what changed before retrying.')
+      const report = session.getLastAssistantText()?.trim() ?? ''
+      if (terminal && !report) throw new Error('Pi returned no report. Check what changed before retrying.')
       return { report }
     } finally {
       signal.removeEventListener('abort', abort)

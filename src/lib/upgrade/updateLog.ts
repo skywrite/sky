@@ -6,6 +6,7 @@
  */
 
 import * as path from 'node:path'
+import type { CodingHarness } from '#lib/coding/desktop.ts'
 import { readJson, withProcessLock, writeJson } from '#lib/jobs/files.ts'
 import { paused } from './gate.ts'
 import { isCommit } from './git.ts'
@@ -27,7 +28,7 @@ export interface FinishedUpdate {
   to: string
   files: number
   /** 'off' when it wasn't allowed to change the notebook. Null when its plan can no longer be read. */
-  migration: 'off' | { notes: number; changes: NotebookChange[]; inspector?: 'pi' } | null
+  migration: 'off' | { notes: number; changes: NotebookChange[]; inspector?: CodingHarness } | null
   /** Structured summary (abilities + improvements). Present once described in the current format. */
   summary?: UpdateSummary
   /** Legacy flat headlines from earlier versions; kept visible until re-described into `summary`. */
@@ -72,11 +73,13 @@ async function finished(
   const files = await changedFiles(install.code, from, to).catch(() => null)
   if (files === null) return null
   const changes = plan?.assessment.changes.map(({ kind, from, to }) => ({ kind, from, to })) ?? []
-  const migration = !event.plan
-    ? 'off'
-    : plan
-      ? { notes: plan.edits.length, changes, ...(plan.inspector && { inspector: plan.inspector }) }
-      : null
+  const migration = event.migratePending
+    ? null
+    : !event.plan
+      ? 'off'
+      : plan
+        ? { notes: plan.edits.length, changes, ...(plan.inspector && { inspector: plan.inspector }) }
+        : null
   return { id: event.id, at: event.at, from, to, files, migration }
 }
 
@@ -86,7 +89,7 @@ export async function updateLog(install: Installation): Promise<FinishedUpdate[]
   if (!events.length) return (await readJson<FinishedUpdate[]>(logFile(install))) ?? []
   return locked(install, async () => {
     const saved = await readJson<FinishedUpdate[]>(logFile(install))
-    const updates = saved ?? []
+    const updates = saved ? saved.map((entry) => ({ ...entry })) : []
     const latest = updates[0]?.at ?? 0
     const fresh: FinishedUpdate[] = []
     for (const [index, event] of events.entries()) {
@@ -95,10 +98,28 @@ export async function updateLog(install: Installation): Promise<FinishedUpdate[]
       const update = await finished(install, event, events.slice(index + 1))
       if (update) fresh.push(update)
     }
-    const list = [...fresh, ...updates].slice(0, MAX_UPDATES)
-    const undone = list.slice(0, fresh.length + 1).filter((update) => !update.undone && wasUndone(update, events))
+    let merged = false
+    const kept: FinishedUpdate[] = []
+    const pool = [...fresh, ...updates]
+    // Merge a Stage 2 post-boot migration (from === to) onto the Stage 1 code update that landed on `to`.
+    const consumed = new Set<string>()
+    for (const [i, entry] of fresh.entries()) {
+      if (entry.from !== entry.to || !entry.migration || entry.migration === 'off') continue
+      const target = pool
+        .slice(i + 1)
+        .find((older) => older.to === entry.to && older.from !== entry.to && older.migration === null)
+      if (!target) continue
+      target.migration = entry.migration
+      consumed.add(entry.id)
+      merged = true
+    }
+    for (const entry of fresh) {
+      if (!consumed.has(entry.id)) kept.push(entry)
+    }
+    const list = [...kept, ...updates].slice(0, MAX_UPDATES)
+    const undone = list.slice(0, kept.length + 1).filter((update) => !update.undone && wasUndone(update, events))
     for (const update of undone) update.undone = true
-    if (fresh.length || undone.length) await writeJson(logFile(install), list)
+    if (fresh.length || undone.length || merged) await writeJson(logFile(install), list)
     return list
   })
 }

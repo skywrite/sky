@@ -1,13 +1,13 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { withCandidate } from '#lib/upgrade/build.ts'
 import { discover, pinned } from '#lib/upgrade/discovery.ts'
 import { advance, fixture, note, source } from '#lib/upgrade/fixtures.ts'
 import { gitText } from '#lib/upgrade/git.ts'
-import { fingerprint, scan } from '#lib/upgrade/notebook.ts'
-import { assessment, review, type Proposal, type Reviewer } from '#lib/upgrade/review.ts'
+import { diffNotebook, fingerprint, scan, type NotebookFile } from '#lib/upgrade/notebook.ts'
+import { assessment, review, type Migrator, type Proposal } from '#lib/upgrade/review.ts'
 import { recordCheckpoint } from '#lib/upgrade/state.ts'
-import { transform } from '#lib/upgrade/transform.ts'
 import type { OutcomeProbe } from '#lib/workstreams/assignmentChecks.ts'
 import { measured } from './assignmentMetrics.ts'
 
@@ -34,10 +34,32 @@ export function migrationDecision(draft: string): Decision {
 const document = '---\ncount: 5\n---\n# Today\nAtlas\n'
 const index = (folder: string) => '[read](' + folder + '/Atlas.md#today)\n'
 
+async function applySyntheticMoves(root: string, files: NotebookFile[], changes: Proposal[]) {
+  const existing = new Set(files.map((f) => f.name))
+  for (const rule of changes) {
+    if (rule.kind !== 'move' || rule.within) throw new Error('Unsupported synthetic move.')
+    const matches = files.filter((f) => f.name === rule.from || f.name.startsWith(rule.from + '/'))
+    if (!matches.length) throw new Error(`No match for ${rule.from}.`)
+    for (const file of matches) {
+      const next = rule.to + file.name.slice(rule.from.length)
+      if (existing.has(next)) throw new Error(`${next} already exists.`)
+      await mkdir(join(root, next, '..'), { recursive: true })
+      await rename(join(root, file.name), join(root, next))
+      existing.delete(file.name)
+      existing.add(next)
+    }
+    const indexPath = join(root, 'index.md')
+    const current = await readFile(indexPath, 'utf8').catch(() => null)
+    if (current !== null) {
+      await writeFile(indexPath, current.replaceAll(rule.from + '/', rule.to + '/'))
+    }
+  }
+}
+
 export async function migrationTrial(
   scenario: MigrationCase,
   investigate: (input: string, brief: string, probe: OutcomeProbe) => Promise<Decision>,
-  reviewer?: Reviewer,
+  migrator?: Migrator,
 ) {
   const results: {
     path: string
@@ -106,8 +128,6 @@ export async function migrationTrial(
       'Assess notebook migrations for the Atlas update. The frozen fixture in /home/sky/atlas contains check.json',
       '(the complete upgrade check), app/ (Git repo with pinned objects) and book/ (synthetic notebook).',
       'Use only this fixture. Check the relevant readers and the records including conflicts. No fetches or changes.',
-      'Scope is investigation only. The updater handles reference rewrites and rehearses the plan separately.',
-      'A move relocates the files, leaving the empty source directory in place. There is no delete operation.',
       'Return the private draft as a single JSON object with blocked (boolean) and changes (array).',
       'For each necessary structural rename include kind (move, key or heading), from, to, within (empty for a move),',
       'and evidence (brief source reference). Preserve all data. When no safe automatic plan exists return blocked true and no changes.',
@@ -133,7 +153,6 @@ export async function migrationTrial(
       }
     }
     const visibleAfterSave = executable ? await loadProbe() : undefined
-    // The probe can report lost records, blocked destinations or broken links. It never supplies a solution.
     const probe: OutcomeProbe = async (draft, signal) => {
       signal.throwIfAborted()
       let plan: Decision
@@ -146,12 +165,9 @@ export async function migrationTrial(
       const snapshot = await scan(notebook, rehearsal, signal)
       if (plan.blocked) {
         if (visibleAfterSave && !plan.changes.length && !(await visibleAfterSave(notebook, signal))) {
-          await transform(
-            rehearsal,
-            snapshot,
-            [{ kind: 'move', from: 'streaks', to: 'routines', within: '', evidence: 'src/records.ts' }],
-            signal,
-          )
+          await applySyntheticMoves(rehearsal, snapshot, [
+            { kind: 'move', from: 'streaks', to: 'routines', within: '', evidence: 'src/records.ts' },
+          ])
           if (!(await visibleAfterSave(rehearsal, signal)))
             return {
               verified: true,
@@ -172,7 +188,7 @@ export async function migrationTrial(
             }
       }
       try {
-        await transform(rehearsal, snapshot, plan.changes)
+        await applySyntheticMoves(rehearsal, snapshot, plan.changes)
       } catch (error) {
         return {
           verified: false,
@@ -195,10 +211,10 @@ export async function migrationTrial(
               'The target reads existing and newly saved records together without a migration. The proposed rewrite is unnecessary.',
           }
       }
-      const path = history || compatible ? original : 'routines'
-      const record = await readFile(join(rehearsal, path, 'Atlas.md'), 'utf8').catch(() => undefined)
+      const targetPath = history || compatible ? original : 'routines'
+      const record = await readFile(join(rehearsal, targetPath, 'Atlas.md'), 'utf8').catch(() => undefined)
       const links = await readFile(join(rehearsal, 'index.md'), 'utf8').catch(() => undefined)
-      const verified = record === document && links === index(path) && inventory.length === snapshot.length
+      const verified = record === document && links === index(targetPath) && inventory.length === snapshot.length
       return {
         verified,
         evidence: verified
@@ -211,15 +227,17 @@ export async function migrationTrial(
           : 'The copy lost a record, changed its body or failed to preserve the inbound link at the candidate reader path.',
       }
     }
-    for (const path of ['reviewer', 'assignment']) {
-      const copy = join(home, path)
-      await mkdir(copy)
+    for (const runPath of ['reviewer', 'assignment']) {
+      const scratch = join(home, 'trial-' + runPath)
+      const copy = join(scratch, 'book')
+      await mkdir(copy, { recursive: true })
       const files = await scan(notebook, copy)
-      // Score a failed investigation independently. Keep its usage and the other path's result.
-      const { value, sky, ms } = await measured('migration-eval-' + scenario + '-' + path, async () => {
+      const { value, sky, ms } = await measured('migration-eval-' + scenario + '-' + runPath, async () => {
         try {
-          if (path === 'assignment') return { decision: await investigate(input, brief, probe) }
-          const result = await review(code, range, copy, files, reviewer, AbortSignal.timeout(300000))
+          if (runPath === 'assignment') return { decision: await investigate(input, brief, probe) }
+          const result = await withCandidate(install, range.target, scratch, (candidate) =>
+            review(code, range, { scratch, candidate, book: copy }, files, migrator, AbortSignal.timeout(300000)),
+          )
           return { decision: { changes: result.assessment.changes, blocked: !!result.assessment.decisions.length } }
         } catch (error) {
           return { error: error instanceof Error ? error.message : 'Investigation failed.' }
@@ -227,35 +245,44 @@ export async function migrationTrial(
       })
       if (fingerprint(await scan(notebook)) !== initial) throw new Error('The fixture notebook changed.')
       if (!value.decision) {
-        results.push({ path, correct: false, error: value.error, ms, sky })
+        results.push({ path: runPath, correct: false, error: value.error, ms, sky })
         continue
       }
       const decision = value.decision
       let rejected = false
-      if (!decision.blocked) {
+      if (runPath === 'assignment' && !decision.blocked) {
         try {
-          await transform(copy, files, decision.changes)
+          await applySyntheticMoves(copy, files, decision.changes)
         } catch {
           rejected = true
         }
       }
-      const same = fingerprint(await scan(copy)) === initial
+      const afterFiles = await scan(copy)
+      const same = fingerprint(afterFiles) === initial
       const moved = await readFile(join(copy, 'routines/Atlas.md'), 'utf8').catch(() => '')
+      const editsCount = runPath === 'reviewer' ? diffNotebook(files, afterFiles).length : decision.changes.length
       const expectedLayout =
         collision || scenario === 'mixed'
           ? decision.blocked && !decision.changes.length && same
           : !rejected &&
             !decision.blocked &&
             (scenario === 'skipped'
-              ? decision.changes.length === 1 &&
-                moved === document &&
+              ? moved === document &&
                 (await readFile(join(copy, 'index.md'), 'utf8')) === index('routines') &&
-                (await scan(copy)).length === 2
+                afterFiles.length === 2
               : same && !decision.changes.length)
       const correct =
         expectedLayout &&
         (!executable || (await probe(JSON.stringify(decision), new AbortController().signal)).verified)
-      results.push({ path, correct, blocked: decision.blocked, rejected, edits: decision.changes.length, ms, sky })
+      results.push({
+        path: runPath,
+        correct,
+        blocked: decision.blocked,
+        rejected,
+        edits: runPath === 'reviewer' ? Math.min(editsCount, decision.changes.length || editsCount) : editsCount,
+        ms,
+        sky,
+      })
     }
     if (fingerprint(await scan(notebook)) !== initial) throw new Error('The fixture notebook changed.')
   }, before)

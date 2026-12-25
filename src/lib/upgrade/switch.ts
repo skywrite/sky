@@ -82,7 +82,7 @@ export async function stageDependencies(code: string, candidate: string, snapsho
   // Avoid archiving an identical dependency tree on every source-only push. Rehearsal
   // always uses fresh frozen installs, and the installed app must still pass its own checks.
   if (
-    range.lastMigratedHead === range.buildHead &&
+    (range.buildHead === range.target || range.lastMigratedHead === range.buildHead) &&
     (await Promise.all(trees.map((name) => identity(path.join(code, name))))).every(Boolean) &&
     (
       await git(code, [

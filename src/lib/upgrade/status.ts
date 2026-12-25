@@ -33,6 +33,8 @@ export interface UpdateEventMeta {
   failure?: 'remote-head'
   /** The build a finished update replaced. */
   from?: string
+  /** True when a Stage 1 code switch finished with notebook migrations enabled and awaiting Stage 2. */
+  migratePending?: boolean
 }
 
 export interface UpdateEvent extends UpdateEventMeta {
@@ -122,6 +124,7 @@ export async function report(
     ...(runUrl ? { runUrl } : {}),
     ...(meta?.failure ? { failure: meta.failure } : {}),
     ...(meta?.from ? { from: meta.from } : {}),
+    ...(meta?.migratePending ? { migratePending: true } : {}),
   }
   await writeJson(current(install), event)
   if (!['checked', 'current', 'updated', 'prepared', 'restored', 'deferred', 'blocked', 'failed'].includes(phase))
