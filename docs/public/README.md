@@ -26,6 +26,7 @@ Start with the [architecture guide](architecture.md) for the code layout and the
 Design notes for individual modules live in the `docs/` folders beside their code.
 
 - [Computer use](topics/computer-use/README.md) covers browser and desktop tasks.
+- [Data views](topics/data-views/README.md) proposes reusable sources, metrics, models and charts with pinned results.
 - [Photos, videos, and local face recognition](../../src/lib/photos/docs/README.md) covers document media previews,
   frontmatter tagging, local ONNX face recognition, and platform support for macOS, Windows, Linux, and Intel Mac.
 - [Extensions](topics/extensions/README.md) explains how to add capabilities to Sky.
