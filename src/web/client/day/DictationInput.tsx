@@ -1,6 +1,6 @@
 import './DictationInput.css'
 import { Input, Textarea, type TextareaProps } from '@mantine/core'
-import { useEffect, useId, useRef, type Ref } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type Ref } from 'react'
 import { connectionHref } from '../settings/settingsRoutes.ts'
 import { appendDictation } from './entryDictation.ts'
 import { EntryListeningWave } from './EntryListeningWave.tsx'
@@ -12,9 +12,20 @@ type Props = Omit<TextareaProps, 'value' | 'onChange' | 'maxLength'> & {
   field: DictationField
   inputRef?: Ref<HTMLTextAreaElement>
   micRef?: Ref<HTMLButtonElement>
+  editor?: ReactNode
 }
 
-export function DictationInput({ dictation, field, inputRef, micRef, label, disabled, autoFocus, ...textarea }: Props) {
+export function DictationInput({
+  dictation,
+  field,
+  inputRef,
+  micRef,
+  label,
+  disabled,
+  autoFocus,
+  editor,
+  ...textarea
+}: Props) {
   const id = useId()
   const transcript = useRef<HTMLDivElement>(null)
   const selected = dictation.field === field.name
@@ -41,17 +52,19 @@ export function DictationInput({ dictation, field, inputRef, micRef, label, disa
             <span>{appendDictation(field.text, dictation.speech).slice(field.text.length)}</span>
           </div>
         ) : (
-          <Textarea
-            {...textarea}
-            ref={inputRef}
-            id={id}
-            autosize
-            autoFocus={autoFocus && !usedMic.current}
-            value={field.text}
-            maxLength={field.limit}
-            disabled={disabled}
-            onChange={(event) => field.setText(event.currentTarget.value)}
-          />
+          (editor ?? (
+            <Textarea
+              {...textarea}
+              ref={inputRef}
+              id={id}
+              autosize
+              autoFocus={autoFocus && !usedMic.current}
+              value={field.text}
+              maxLength={field.limit}
+              disabled={disabled}
+              onChange={(event) => field.setText(event.currentTarget.value)}
+            />
+          ))
         )}
         <EntryMicrophone
           buttonRef={micRef}

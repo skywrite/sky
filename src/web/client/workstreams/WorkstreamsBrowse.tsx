@@ -7,12 +7,12 @@ import { openWorkstreamMenu, type WorkstreamMenuTarget } from './WorkstreamsMenu
 /** Keyboard and screen-reader navigation over the same filtered work as the canvas. */
 export function WorkstreamsBrowse({
   items,
-  navigate,
+  onSelect,
   onMenu,
   busy,
 }: {
   items: WorkstreamRecord[]
-  navigate: (path: string) => void
+  onSelect: (id: string, activityId?: string) => void
   onMenu: (target: WorkstreamMenuTarget) => void
   busy: boolean
 }) {
@@ -26,7 +26,7 @@ export function WorkstreamsBrowse({
   )
   const open = (id: string, activityId?: string) => {
     setOpened(false)
-    navigate(`/projects/${encodeURIComponent(id)}${activityId ? `?activity=${encodeURIComponent(activityId)}` : ''}`)
+    onSelect(id, activityId)
   }
   const menu = (target: WorkstreamMenuTarget) => {
     setOpened(false)

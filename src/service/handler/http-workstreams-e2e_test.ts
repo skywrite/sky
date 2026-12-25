@@ -197,6 +197,7 @@ test(
       const intention = 'Get the Atlas pilot going over the next few weeks.'
       await page.getByRole('textbox', { name: 'What do you want to get done?', exact: true }).fill(intention)
       await page.getByRole('textbox', { name: 'What do you want to get done?', exact: true }).press('Enter')
+      await page.getByRole('button', { name: 'Review brief', exact: true }).click()
       await page.getByRole('button', { name: 'Start project', exact: true }).waitFor()
       assert({
         given: 'an intention whose timing and starting point are already understood',
@@ -208,7 +209,7 @@ test(
           await page.getByLabel('Your intention', { exact: true }).count(),
           await page.getByLabel('Let Sky check in and prepare next steps', { exact: true }).isChecked(),
         ],
-        expected: [[{ intent: intention, answers: [] }], 0, 0, 0, true],
+        expected: [[{ intent: intention, answers: [], documents: { include: [], exclude: [] } }], 0, 0, 0, true],
       })
       await page.getByRole('button', { name: 'Start project', exact: true }).click()
       await page.locator('.sky-workstream-detail').waitFor()
@@ -255,7 +256,7 @@ test(
           item.artifacts.length,
           calls,
         ],
-        expected: [intention, intention, 'Timing: A few weeks', 0, 2, 1, 1],
+        expected: ['Atlas pilot', 'Agree a useful pilot scope.', 'Timing: A few weeks', 0, 2, 1, 1],
       })
       assert({
         given: 'a project opened from the canvas',
@@ -383,7 +384,7 @@ test(
             .getByText(/Outbox ↗/)
             .count(),
         ],
-        expected: [`/projects/${item.id}`, 0],
+        expected: ['/projects/Atlas-pilot', 0],
       })
       const queued = (await outbox.list())[0]!
       await page.goto(origin + outboxHref(queued.id))
@@ -402,14 +403,14 @@ test(
       })
       // A link saved in a day file before workstreams became projects still opens the project.
       await page.goto(`${origin}/workstreams/${item.id}`)
-      await page.waitForURL(`${origin}/projects/${item.id}`)
+      await page.waitForURL(`${origin}/projects/Atlas-pilot`)
       await page.locator('.sky-workstream-detail').waitFor()
       await page.waitForFunction((title) => document.title === title, `sky · ${item.title}`)
       assert({
         given: 'the address older day-file links use',
         should: 'open the same project at its current address and name it in the tab',
         actual: [page.url(), await page.title()],
-        expected: [`${origin}/projects/${item.id}`, `sky · ${item.title}`],
+        expected: [`${origin}/projects/Atlas-pilot`, `sky · ${item.title}`],
       })
       await composer.fill('The next discussion is scheduled; no preparation is needed yet.')
       await page.getByRole('button', { name: 'Save note only', exact: true }).click()

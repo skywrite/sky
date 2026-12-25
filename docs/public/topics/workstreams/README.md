@@ -64,48 +64,51 @@ Deletion and restoration check the revision. A minimal receipt prevents a stale 
 
 ## Creating a project
 
-On an empty canvas, describe the result to start a conversation with the Cerebras capture profile.
+On an empty canvas, describe the result to start a conversation using the configured Reasoning role.
 Creation remains an explicit action.
 Check for related work first. When the intended result is uncertain, a useful first activity may be to clarify it.
 Keep suggested commitments separate from the owner's instructions.
 
 ### Starting from context
 
-Web capture reads recent day files and summaries, week plans and check-ins, and
-matching relationship profiles before asking a question. This is a limited first
-pass over recent records and names or links, not an exhaustive notebook search.
-Source links show the evidence actually used; partial coverage must not be
-presented as certainty about the person's whole situation.
+New Project uses Chat’s Markdown composer.
+The map and timeline keep their state while the owner describes a result, chooses documents or resumes a draft.
+The owner can combine suggested answers with typed or dictated details in a single message.
+The editable draft beside the conversation and the final review use the same fields.
+On a phone the draft opens in a drawer.
+If Sky is unavailable the owner can retry or write the brief manually.
+The `/capture` conversation and the existing `/draft` proposal API serve different flows.
 
-Outcome, timing, and current situation are three things to understand, not three
-required questions. The intention and notes may already establish the outcome
-and current situation. Completion timing comes only from the owner's current
-intention, answer, or explicit choice; notebook dates and weekly priorities
-never select a horizon or create a completion commitment.
-Leave unspecified timing open. The owner can change it from the draft.
-Ask one
-consequential missing question at a time, at most three, without repeating an
-answered field. Broad outcomes and uncertainty are valid. Known context avoids
-a generic status interview; a specific gap or conflicting evidence can still
-need clarification. The conversation is a short wizard: Back and visited-step
-navigation retain answers without another model call; mobile swipes revisit
-visited steps without submitting them. Changing an earlier answer invalidates
-later results before continuing. The owner can edit the concise starting point
-before saving.
+Each turn rebuilds ChatContext from the request and conversation so revisions and exclusions take effect after resume.
+ChatEngine receives the visible exchanges, current brief, explicit corrections and evidence.
+The only tools are read-only research and proposing a brief.
+When a document has been excluded, follow-up research uses ChatContext queries because independent research agents
+can read arbitrary notebook documents.
+All proposed sources pass through the project’s collection catalog for scope, revision and quote verification.
+The owner can continue after Sky has enough information, including after the last question.
+Once a provisional brief exists the owner can revise an answer or skip remaining questions.
+When questions end, show the evidence and gaps and offer to add documents before reviewing the brief.
+Reuse the draft for review unless the owner supplied a new answer or changed the selected documents.
+Persist pending selection changes with the draft so resuming it still reads the new evidence.
+The original request stays available alongside the suggested outcome.
+Only the owner's current words or explicit timing choice establish a horizon.
+Even a project due this week starts as a project, with broad timing in the notes.
 
-The original intention remains the outcome. Sky may offer minimally sharpened
-wording, which is applied only when the owner chooses it. Amounts, people, and
-commitments mentioned in notes do not become part of the owner's goal. Source
-context stays in an expandable disclosure, separate from the outcome and timing.
+An unfinished interview lives in the owner's workstream state and has no project, grant or assignment.
+Save during typing and on navigation. The Projects link waits for the latest save before leaving.
+New Project assigns `/projects/new/<id>` before the first edit.
+The ID doubles as the retry key for creation. Empty drafts have an address without appearing in the draft list.
+Opening that address after creation takes the owner to the resulting project.
+A retry after a lost response must find the same project, notebook entry and collection.
+Discard checks the saved revision and moves the draft to Trash under the same lock used for autosave and creation.
+Keep the revision receipt so a delayed first save or start request cannot bring a discarded draft back.
+Copying a local file to Library is a separate explicit action and survives closing or discarding the draft.
 
-“This week” offers a week plan entry or a project.
-Only the week plan option uses the week capture route and creates no project.
-Longer or uncertain horizons can start ongoing work. Broad timing
-is preserved in notes without inventing an exact deadline. Creation saves the
-outcome, understanding, and cited sources, with private notebook sources marked
-sensitive for future reporting. The optional Sky assistance control remains
-visible. Further actions, decisions, and coordination develop inside the work.
-The `/capture` conversation is separate from the existing `/draft` proposal API.
+Starting a project saves its approved outcome, situation, goals, decisions, actions and team.
+Only direct document selections can become sensitive runner sources.
+Inferred matches and included collections stay subject to
+[collection membership and evidence review](../../../../src/service/handler/collections/docs/README.md#evidence-and-projects).
+Historical evidence can inform a new project without editing old notebook links.
 
 ## Map and Timeline
 
@@ -203,6 +206,8 @@ Shared source notes and day plans stay in the notebook.
 [Project IDs](../../../../src/lib/workstreams/identities.ts) use local creation time and up to six case-preserved
 title words, such as `2025-03-15_13-30-42_Launch-the-Atlas-Pilot`. A collision gets a numeric suffix.
 The ID survives title edits and moves.
+The [web address](../../../../src/web/client/workstreams/routes.ts) uses the notebook folder name when unambiguous.
+Older links and API calls still use the permanent ID.
 Capture, promotion and accepted child proposals also keep an operation ID so a retry finds the original project.
 Report duplicate IDs, broken links and moved sources. Preserve unknown frontmatter and human prose on edits.
 

@@ -18,6 +18,8 @@ import ProjectDocument from '#shared/models/Project/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { startDraft } from '../../../web/client/workstreams/captureWizard.ts'
+import type { DraftSummary, SavedDraft } from './drafts.ts'
 import { createWorkstreamRoutes, type WorkstreamsRoutesOptions } from './mod.ts'
 
 const NOW = '2025-03-15 12:00'
@@ -47,6 +49,7 @@ async function fixture(options: FixtureOptions = {}) {
   const makeApp = () =>
     createWorkstreamRoutes({
       store,
+      trashDir: path.join(root, '.trash'),
       now: () => NOW,
       today: () => NOW.slice(0, 10),
       capture: options.capture,
@@ -113,6 +116,103 @@ async function fixture(options: FixtureOptions = {}) {
     clean: () => rm(root, { recursive: true, force: true }),
   }
 }
+
+test('an empty project link can be reloaded or discarded before the first autosave', async () => {
+  const f = await fixture()
+  try {
+    const data = startDraft()
+    const url = '/drafts/' + data.requestId
+    const open = await (await f.app.request(url)).json()
+    const list = await (await f.app.request('/drafts')).json()
+    const removed = await f.send(url + '/discard', { revision: 0 })
+    const late = await f.send('/drafts', { revision: 0, data: { ...data, intent: 'Pilot the guide' } })
+    assert({
+      given: 'an address opened before typing, then discarded while the first write is delayed',
+      should: 'list no blank draft and retire the address without recreating the draft',
+      actual: [open, list, removed.status, late.status, (await f.app.request(url)).status],
+      expected: [{ empty: true }, [], 200, 409, 404],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('discard trashes just the reviewed draft and keeps delayed saves and starts from recreating it', async () => {
+  const f = await fixture()
+  try {
+    const data = startDraft('Invite pilot readers')
+    const id = data.requestId
+    const other = startDraft('Plan a move')
+    const url = '/drafts/' + id
+    const discard = (revision: number) => f.send(url + '/discard', { revision })
+    const list = async () => (await (await f.app.request('/drafts')).json()) as DraftSummary[]
+    const source = path.join(f.root, 'Guide.md')
+    await writeFile(source, 'Pilot guide')
+    data.documents.include.push('Guide.md')
+    await f.send('/drafts', { revision: 0, data })
+    await f.send('/drafts', { revision: 0, data: other })
+    const first = (await list()).find((d) => d.id === id)!
+    data.title = 'Atlas pilot'
+    await f.send('/drafts', { revision: first.revision, data })
+    const foreign = await f.send(url + '/discard', { revision: 2 }, { origin: 'https://example.com' })
+    const stale = await discard(first.revision)
+    const current = (await (await f.app.request(url)).json()) as SavedDraft
+    assert({
+      given: 'a draft edited in a different tab since the list loaded',
+      should: 'reject cross-site and stale discards and keep the newer edits',
+      actual: [first.revision, foreign.status, stale.status, current.data.title, current.revision],
+      expected: [1, 403, 409, 'Atlas pilot', 2],
+    })
+    const removed = await discard(current.revision)
+    const retry = await discard(current.revision)
+    const lateSave = await f.send('/drafts', { revision: current.revision, data })
+    const lateFirstSave = await f.send('/drafts', { revision: 0, data })
+    const lateStart = await f.send('/create', { title: data.title, requestId: id })
+    const trashed = JSON.parse(await readFile(path.join(f.root, '.trash', id + '.json'), 'utf8')) as SavedDraft
+    assert({
+      given: 'a confirmed discard, a lost reply and late requests from an old tab',
+      should: 'keep the saved draft in Trash, leave the document and other draft alone and create no project',
+      actual: [
+        removed.status,
+        retry.status,
+        lateSave.status,
+        lateFirstSave.status,
+        lateStart.status,
+        (await f.app.request(url)).status,
+        (await list()).map((d) => d.id),
+        trashed,
+        await readFile(source, 'utf8'),
+        (await f.store.list()).length,
+      ],
+      expected: [200, 200, 409, 409, 409, 404, [other.requestId], current, 'Pilot guide', 0],
+    })
+  } finally {
+    await f.clean()
+  }
+})
+
+test('a draft survives an unavailable Trash and a completed project cannot be discarded as a draft', async () => {
+  const f = await fixture()
+  try {
+    const data = startDraft('Plan a move')
+    const url = '/drafts/' + data.requestId
+    await f.send('/drafts', { revision: 0, data })
+    await writeFile(path.join(f.root, '.trash'), 'Not a directory')
+    const failed = await f.send(url + '/discard', { revision: 1 })
+    const restored = await f.app.request(url)
+    const updated = await f.send('/drafts', { revision: 1, data: { ...data, title: 'Move' } })
+    const created = await f.create({ title: 'Move', requestId: data.requestId })
+    const blocked = await f.send(url + '/discard', { revision: 2 })
+    assert({
+      given: 'a failed move to Trash followed by project creation',
+      should: 'allow editing the draft after failure and protect the created project',
+      actual: [failed.status, restored.status, updated.status, blocked.status, (await f.store.get(created.id))?.title],
+      expected: [503, 200, 200, 409, 'Move'],
+    })
+  } finally {
+    await f.clean()
+  }
+})
 
 test('a web project has one editable notebook overview, one stable ref and a day timeline across retries', async () => {
   const f = await fixture({ withProjectsDir: true })

@@ -112,6 +112,7 @@ import { WaitingOnMain } from './waitingOn/WaitingOnMain.tsx'
 import { useWeek, weekHref, weekIdOf, WeekMain } from './week/week.tsx'
 import { isWhiteboardPath } from './whiteboard/routes.ts'
 import { WhiteboardMain } from './whiteboard/WhiteboardMain.tsx'
+import { legacyProjectHref } from './workstreams/routes.ts'
 import { WorkstreamsMain } from './workstreams/WorkstreamsMain.tsx'
 
 /**
@@ -145,6 +146,8 @@ function useRoute(): [
     if (window.location.pathname === '/voice') history.replaceState(null, '', `/thread/${crypto.randomUUID()}`)
     const legacyOutboxItem = outboxLegacyItemPath(window.location.pathname, window.location.search)
     if (legacyOutboxItem) history.replaceState(null, '', legacyOutboxItem)
+    const project = legacyProjectHref(window.location)
+    if (project) history.replaceState(null, '', project)
     const legacyAgent = legacyAgentPath(window.location.pathname, window.location.search, window.location.hash)
     if (legacyAgent) history.replaceState(null, '', legacyAgent)
     return { path: window.location.pathname, search: window.location.search }
@@ -256,10 +259,8 @@ function Canvas() {
   const settingsHome = path === '/settings' || path === '/settings/'
   const peopleRoute = peopleRouteOf(path)
   const placesRoute = placesRouteOf(path)
-  // /projects is every project, /projects/<id> opens its brief. Links saved in day files still say
-  // /workstreams/<id>, so that address opens the same page.
-  const projectsPath = ['/projects', '/workstreams'].find((root) => path === root || path.startsWith(`${root}/`))
-  const isProjects = projectsPath !== undefined
+  // /projects/<name> opens a brief. /projects/new/<id> opens a draft, even before the first edit.
+  const isProjects = path === '/projects' || path.startsWith('/projects/')
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const agentRoute = agentRouteOf(path)
   const isAgents = agentRoute !== null
@@ -275,10 +276,8 @@ function Canvas() {
   useEffect(() => {
     if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
   }, [settingsSection, go])
-  const projectId = (projectsPath && decodeURIComponent(path.slice(projectsPath.length + 1))) || null
-  useEffect(() => {
-    if (projectsPath === '/workstreams') go(`/projects${path.slice(projectsPath.length)}${search}`, true)
-  }, [projectsPath, path, search, go])
+  const projectDraftId = path.match(/^\/projects\/new\/([^/]+)\/?$/)?.[1]
+  const projectName = (isProjects && !projectDraftId && decodeURIComponent(path.slice('/projects/'.length))) || null
   const isRecurring = path === '/recurring'
   // /made is what Sky has made, /made/reference-files what it can start from; both live in Chat's part of the navigation.
   const isMade = isMadePath(path)
@@ -1012,8 +1011,9 @@ function Canvas() {
           !agent && <MoneyMain route={moneyRoute} navigate={navigate} />
         ) : isProjects ? (
           <WorkstreamsMain
-            id={projectId}
-            newProject={!projectId && new URLSearchParams(search).get('new') === '1'}
+            projectName={projectName}
+            draftId={projectDraftId}
+            draftParent={projectDraftId ? (new URLSearchParams(search).get('parent') ?? undefined) : undefined}
             navigate={navigate}
           />
         ) : isNewAutomation ? (

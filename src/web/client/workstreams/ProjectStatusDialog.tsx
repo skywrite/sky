@@ -11,6 +11,7 @@ type Failure = { item: WorkstreamRecord; message: string }
 export function ProjectStatusDialog({
   target,
   current,
+  projectHref,
   busy,
   act,
   onChanged,
@@ -18,6 +19,7 @@ export function ProjectStatusDialog({
 }: {
   target: StatusTarget
   current: WorkstreamRecord[]
+  projectHref: (id: string) => string
   busy: boolean
   act: (action: () => Promise<void>) => Promise<void>
   onChanged: (items: WorkstreamRecord[], message: string) => void
@@ -176,7 +178,7 @@ export function ProjectStatusDialog({
                       <strong>{item.title}</strong> — {message}
                       {latest && latest.revision !== reviewed?.revision && (
                         <Text size="sm">
-                          <a href={`/projects/${encodeURIComponent(item.id)}`} target="_blank" rel="noreferrer">
+                          <a href={projectHref(item.id)} target="_blank" rel="noreferrer">
                             Review latest project ↗
                           </a>
                           {latest.state !== item.state && ` Now ${latest.state}.`}

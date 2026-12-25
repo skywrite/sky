@@ -21,6 +21,7 @@ export function ComposerEditor({
   ref,
   text,
   placeholder,
+  label = placeholder,
   disabled,
   onText,
   onSubmit,
@@ -29,9 +30,11 @@ export function ComposerEditor({
   ref?: Ref<ComposerEditorHandle>
   text: string
   placeholder: string
+  label?: string
   disabled: boolean
   onText: (text: string) => void
-  onSubmit: () => void
+  /** Omit in the expanded writing view or with a software keyboard to give Enter to the editor. */
+  onSubmit?: () => void
   /** Files pasted in; a dropped file is left to the page's drop target */
   onFiles?: (files: File[]) => void
 }) {
@@ -58,7 +61,10 @@ export function ComposerEditor({
         },
         onStatus: () => {},
         onConflict: () => {},
-        onSubmit: () => hooks.current.onSubmit(),
+        // Switching writing modes must preserve the caret, selection and undo history.
+        get onSubmit() {
+          return hooks.current.onSubmit
+        },
         onFiles: (files) => hooks.current.onFiles?.(files),
       },
     )
@@ -96,7 +102,7 @@ export function ComposerEditor({
         ref={root}
         className="sky-doc-body sky-wysiwyg sky-composer-text"
         role="textbox"
-        aria-label={placeholder}
+        aria-label={label}
         aria-placeholder={placeholder}
         aria-multiline="true"
         aria-disabled={disabled || undefined}

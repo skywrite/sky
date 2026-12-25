@@ -1,16 +1,20 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import type { Locator, Page } from 'playwright'
+import type { CaptureContext } from '#lib/workstreams/capture.ts'
 import type { CaptureRequest, CaptureResponse } from '#lib/workstreams/captureTypes.ts'
 import { syncNotebookProjects } from '#lib/workstreams/notebookProjects.ts'
 import { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { ActivitySchema, type WorkstreamRecord, type WorkstreamReport } from '#lib/workstreams/types.ts'
+import MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { CollectionStore } from './collections/store.ts'
+import { blank } from './collections/types.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 
@@ -45,6 +49,7 @@ async function visibleCanvasItem(page: Page, selector: string, underProject = fa
 }
 
 interface CaptureCall {
+  context?: CaptureContext
   input: CaptureRequest
   resolve: (response: CaptureResponse) => void
   reject: (error: Error) => void
@@ -65,11 +70,6 @@ function captureResponse(input: CaptureRequest, changes: Partial<CaptureResponse
   }
 }
 
-const timing: Partial<CaptureResponse> = {
-  horizon: null,
-  horizonLabel: 'Timing not set',
-  question: { field: 'timing', prompt: 'Roughly when do you want this done?', choices: [] },
-}
 const clarification: Partial<CaptureResponse> = {
   question: { field: 'situation', prompt: QUESTION, choices: [] },
 }
@@ -99,7 +99,23 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
       }
       waiters.add(check)
     })
-  const app = createTestHttpApp([path.join(root, 'workstreams'), path.join(root, 'time')], {
+  const roots = ['workstreams', 'time', 'library', 'projects'].map((dir) => path.join(root, dir))
+  for (const dir of roots) await mkdir(dir, { recursive: true })
+  const markdownStore = await MarkdownStore.build({
+    timeDirs: [roots[1]],
+    peopleDirs: [],
+    orgDirs: [],
+    libraryDir: roots[2],
+    projectsDir: roots[3],
+  })
+  const collections = new CollectionStore({
+    base: root,
+    roots,
+    store: markdownStore,
+    data: path.join(root, '.user-data'),
+  })
+  const app = createTestHttpApp(roots, {
+    markdownStore,
     chat: {
       timeDir: path.join(root, 'time'),
       createSession: async () => {
@@ -119,9 +135,9 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
       today: () => NOW.slice(0, 10),
       setup: async () => ({}),
       automation: async () => null,
-      capture: (input) =>
+      capture: (input, _signal, context) =>
         new Promise((resolve, reject) => {
-          calls.push({ input, resolve, reject })
+          calls.push({ input, context, resolve, reject })
           for (const notify of waiters) notify()
         }),
       draft: async () => {
@@ -151,15 +167,13 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
   await page.goto(`http://127.0.0.1:${address.port}/projects`)
   if (theme === 'dark')
     await page.waitForFunction(() => document.documentElement.getAttribute('data-mantine-color-scheme') === 'dark')
-  // The capture dialog. The project it creates opens as a dialog of its own on a wide screen.
-  const dialog = page.getByRole('dialog').and(page.locator(':not(.sky-workstream-dialog)'))
-  const intention = () => dialog.getByRole('textbox', { name: 'What do you want to get done?', exact: true })
+  const dialog = page.locator('.project-builder')
+  const intention = () => dialog.getByRole('textbox', { name: 'What would you like to accomplish?', exact: true })
   const submit = async (text: string) => {
     const target = calls.length + 1
-    const box = page.getByRole('textbox', { name: 'What do you want to get done?', exact: true })
-    await box.fill(text)
-    if (mobile) await page.getByRole('button', { name: 'Send', exact: true }).click()
-    else await box.press('Enter')
+    await intention().fill(text)
+    if (mobile) await dialog.getByRole('button', { name: 'Send', exact: true }).click()
+    else await intention().press('Enter')
     await waitForCalls(target)
   }
   const answer = async (index: number, changes: Partial<CaptureResponse> = {}) => {
@@ -177,6 +191,8 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
     intention,
     calls,
     errors,
+    markdownStore,
+    collections,
     waitForCalls,
     submit,
     answer,
@@ -187,27 +203,6 @@ async function captureFixture(mobile = false, theme: 'light' | 'dark' = 'light')
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
       await rm(root, { recursive: true, force: true })
     },
-  }
-}
-
-/** Real touch input exercises the browser's pointer/touch dispatch and scrolling, rather than calling React handlers. */
-async function swipe(page: Page, target: Locator, dx: number, dy = 0): Promise<void> {
-  await target.scrollIntoViewIfNeeded()
-  const rect = await target.boundingBox()
-  if (!rect) throw new Error('Missing swipe target')
-  const x = rect.x + (dx < 0 ? 0.8 : 0.2) * rect.width
-  const y = rect.y + rect.height / 2
-  const session = await page.context().newCDPSession(page)
-  try {
-    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-    for (let step = 1; step <= 6; step++)
-      await session.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: x + (dx * step) / 6, y: y + (dy * step) / 6 }],
-      })
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  } finally {
-    await session.detach()
   }
 }
 
@@ -355,146 +350,553 @@ test(
 
 test(
   {
-    name: 'capture wizard restores visited steps, invalidates edited branches, adopts wording by choice and retries ambiguous saves',
+    name: 'a new project combines a file, a reusable collection and evidence with a verified reason',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
     timeout: 90000,
   },
   async () => {
     const f = await captureFixture()
-    const nav = f.dialog.getByRole('navigation', { name: 'Project setup steps' })
-    const back = f.dialog.getByRole('button', { name: 'Back', exact: true })
-    const next = f.dialog.getByRole('button', { name: 'Continue', exact: true })
-    const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
-    const question = f.dialog.getByRole('textbox', { name: QUESTION, exact: true })
+    const button = (name: string) => f.dialog.getByRole('button', { name, exact: true })
     try {
+      for (const [name, body] of [
+        ['Guide', 'Reviewed the draft.'],
+        ['Feedback', 'Twelve customers requested a pilot.'],
+      ]) {
+        const file = path.join(f.root, 'library', name + '.md')
+        const text = '---\ntitle: ' + name + '\n---\n\n' + body
+        await writeFile(file, text)
+        f.markdownStore.set(file, text)
+      }
+      const child = await f.collections.save({
+        ...blank,
+        name: 'Guides',
+        description: '',
+        include: ['library/Guide.md'],
+      })
+      await f.page.goto(new URL('/projects?new=1', f.page.url()).href)
+      await f.page.waitForFunction(() => document.title.includes('New Project'))
+      await button('Add documents or collections').click()
+      const picker = f.page.getByRole('dialog', { name: 'Choose project documents' })
+      await picker.locator('input[type=file]').setInputFiles({
+        name: 'Invitation.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('Invite twelve people.'),
+      })
+      await picker.getByText('Selected · 1', { exact: true }).waitFor()
+      await picker.getByRole('button', { name: 'Use selection' }).click()
+      await button('1 document').waitFor()
+      await f.screenshot('notebook.png')
       await f.submit(INTENTION)
-      await f.answer(0, timing)
-      await f.dialog.getByRole('button', { name: 'A few months', exact: true }).waitFor()
-      await back.click()
+      const sources = f.calls[0]!.context!.sources
+      const candidate = sources.find((s) => s.path === 'library/Feedback.md')!
       assert({
-        given: 'the first timing question and a step back',
-        should: 'restore the original intention as editable text',
-        actual: await f.intention().inputValue(),
-        expected: INTENTION,
-      })
-      await next.click()
-      await f.dialog.getByRole('button', { name: 'A few months', exact: true }).waitFor()
-      assert({
-        given: 'unchanged forward navigation to a visited question',
-        should: 'restore the result without another model request',
-        actual: f.calls.length,
-        expected: 1,
-      })
-      await f.dialog.getByRole('button', { name: 'A few months', exact: true }).click()
-      assert({
-        given: 'a timing option selected before Continue',
-        should: 'mark the choice without submitting or creating work',
+        given: 'a local file and a relevant note',
+        should: 'consult the direct selection and evaluate the note separately',
         actual: [
-          await f.dialog.getByRole('button', { name: 'A few months', exact: true }).getAttribute('aria-pressed'),
+          sources
+            .filter((s) => s.selected)
+            .map((s) => s.label)
+            .sort(),
+          candidate.selected,
+          (await f.collections.read()).collections.length,
+        ],
+        expected: [['Invitation'], false, 1],
+      })
+      const { content: _body, ...meta } = candidate
+      const proposal = {
+        purpose: 'Find pilot requests.',
+        sources: [{ ...meta, reason: 'Customer interest', quote: 'Twelve customers requested a pilot.' }],
+      }
+      await f.answer(0, { ...proposal, missing: ['A guide for the pilot group'] })
+      await f.dialog.locator('.project-gather').getByText('A guide for the pilot group', { exact: true }).waitFor()
+      await f.dialog.getByText('Customer interest', { exact: true }).waitFor()
+      await f.screenshot('gather.png')
+      await button('Add documents').click()
+      await picker.getByPlaceholder('Find a collection').click()
+      await f.page.getByRole('option', { name: /Guides/ }).click()
+      await f.page.keyboard.press('Escape')
+      await picker.getByRole('button', { name: 'Use selection' }).click()
+      await button('Review brief').click()
+      await f.waitForCalls(2)
+      const next = f.calls[1]!
+      assert({
+        given: 'a new collection selected during the conversation',
+        should: 'read it together with the original file before finalizing the brief',
+        actual: [
+          next.input.finish,
+          next.input.documents?.children,
+          next.context?.sources
+            .filter((s) => s.selected)
+            .map((s) => s.label)
+            .sort(),
+        ],
+        expected: [true, [child.id], ['Guide', 'Invitation']],
+      })
+      await f.answer(1, proposal)
+      await f.dialog.getByText('Review 3 documents', { exact: true }).click()
+      await f.dialog.getByText(/Customer interest/).waitFor()
+      await f.screenshot('documents.png')
+      await f.dialog.getByRole('checkbox', { name: 'Feedback', exact: true }).click()
+      await f.dialog.getByText('Review 2 documents', { exact: true }).waitFor()
+      await f.dialog.getByRole('checkbox', { name: 'Invitation', exact: true }).waitFor()
+      await button('Start project').click()
+      await f.dialog.waitFor({ state: 'hidden' })
+      const state = await f.collections.read()
+      const saved = state.collections.find((c) => c.projectId)!
+      assert({
+        given: 'an excluded match and two chosen sources',
+        should: 'save one private project collection with its original rules and owner exclusion',
+        actual: [
+          state.collections.length,
+          state.grants.length,
+          saved.children,
+          saved.include.length,
+          saved.exclude,
+          saved.purpose,
+          saved.findings,
+          saved.rules,
+          f.errors,
+        ],
+        expected: [
+          2,
+          0,
+          [child.id],
+          1,
+          ['library/Feedback.md'],
+          'Find pilot requests.',
+          [],
+          [['project', (await f.store.list())[0]?.project]],
+          [],
+        ],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+test(
+  {
+    name: 'new projects have a stable address before typing, across navigation and when resumed from older links',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const start = f.page.getByRole('button', { name: '＋ New project', exact: true })
+    try {
+      await start.click()
+      await f.intention().waitFor()
+      const href = f.page.url()
+      const id = new URL(href).pathname.split('/').at(-1)!
+      await f.page.reload()
+      await f.intention().waitFor()
+      assert({
+        given: 'New project before any content has been entered',
+        should: 'keep its own address on reload without listing a blank draft',
+        actual: [
+          /^\/projects\/new\/[\da-f-]{36}$/.test(new URL(href).pathname),
+          f.page.url(),
+          await f.page.title(),
+          await (await f.page.request.get(new URL('/workstreams/_api/drafts', href).href)).json(),
+        ],
+        expected: [true, href, 'sky · New Project', []],
+      })
+      const saving = f.page.waitForResponse(
+        (r) => r.url().endsWith('/workstreams/_api/drafts') && r.request().method() === 'POST',
+      )
+      await f.intention().fill(INTENTION)
+      await f.page.goBack()
+      const payload = (await saving).request().postDataJSON()
+      await start.click()
+      const other = f.page.url()
+      await f.dialog.getByRole('button', { name: INTENTION, exact: true }).click()
+      await f.intention().waitFor()
+      assert({
+        given: 'back navigation immediately after typing',
+        should: 'save under the URL ID and resume the same address from a different new draft',
+        actual: [payload.data.requestId, other !== href, f.page.url(), await f.intention().innerText(), f.calls.length],
+        expected: [id, true, href, INTENTION, 0],
+      })
+      const changed = 'Invite the next group of readers.'
+      await f.intention().fill(changed)
+      await f.page.reload()
+      await f.intention().waitFor()
+      const reloaded = await f.intention().innerText()
+      await f.page.goto(new URL('/projects?new=1&draft=' + id, href).href)
+      await f.intention().waitFor()
+      assert({
+        given: 'a reload and a saved link in the old format',
+        should: 'open the same edited draft without starting a project',
+        actual: [
+          f.page.url(),
+          reloaded,
+          await f.intention().innerText(),
           f.calls.length,
           (await f.store.list()).length,
+          f.errors,
         ],
-        expected: ['true', 1, 0],
+        expected: [href, changed, changed, 0, 0, []],
       })
-      await next.click()
-      await f.answer(1, clarification)
-      await question.fill('The vendor approved the scope.')
-      await question.press('Enter')
-      await f.answer(2)
-      await ready.waitFor()
-      assert({
-        given: 'a complete starting point with context and alternative wording from Sky',
-        should: 'keep the original outcome and leave both context and suggested wording secondary',
-        actual: [
-          await f.dialog.locator('.sky-workstream-capture-outcome').textContent(),
-          await f.dialog.getByText(CONTEXT, { exact: true }).isVisible(),
-          await f.dialog.getByText(SUGGESTION, { exact: true }).isVisible(),
-          (await f.store.list()).length,
-        ],
-        expected: [INTENTION, false, false, 0],
-      })
-      await f.dialog.getByText('Context Sky found', { exact: true }).click()
-      await f.dialog.getByText(CONTEXT, { exact: true }).waitFor()
-      await f.dialog.getByText('Context Sky found', { exact: true }).click()
-      await back.click()
-      assert({
-        given: 'Back from review to the answered question',
-        should: 'restore the exact answer draft',
-        actual: await question.inputValue(),
-        expected: 'The vendor approved the scope.',
-      })
-      await next.click()
-      await ready.waitFor()
-      assert({
-        given: 'an unchanged answer revisited and continued',
-        should: 'reuse the review instead of asking Sky again',
-        actual: f.calls.length,
-        expected: 3,
-      })
-
-      await nav.getByRole('button', { name: 'Timing', exact: true }).click()
-      await f.dialog.getByRole('button', { name: 'This week', exact: true }).click()
-      await next.click()
-      await f.dialog.getByRole('button', { name: 'Add to this week', exact: true }).waitFor()
-      assert({
-        given: 'timing changed to this week after reaching a project review',
-        should: 'replace the old creation action without saving anything',
-        actual: [await ready.count(), f.calls.length, (await f.store.list()).length],
-        expected: [0, 3, 0],
-      })
-      await nav.getByRole('button', { name: 'Timing', exact: true }).click()
-      await f.dialog.getByRole('button', { name: 'A few weeks', exact: true }).click()
-      await next.click()
-      await f.waitForCalls(4)
-      assert({
-        given: 'another timing change while the new result is pending',
-        should: 'invalidate both previous final actions',
-        actual: [await ready.count(), await f.dialog.getByRole('button', { name: 'Add to this week' }).count()],
-        expected: [0, 0],
-      })
-      await f.answer(3, clarification)
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+test(
+  {
+    name: 'project addresses preserve a map request and a sub-project before the first edit',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const { page } = f
+    try {
+      const quick = page.getByRole('textbox', { name: 'What do you want to get done?' })
+      await quick.fill(INTENTION)
+      await quick.press('Enter')
+      await f.answer(0, clarification)
+      const question = f.dialog.getByRole('heading', { name: QUESTION })
+      await question.waitFor()
+      const href = page.url()
+      await page.goBack()
+      await quick.waitFor()
+      await page.goForward()
       await question.waitFor()
       assert({
-        given: 'the same useful question after the timing change',
-        should: 'retain its answer as an editable draft',
-        actual: await question.inputValue(),
-        expected: 'The vendor approved the scope.',
+        given: 'a request entered on the map and a return through browser history',
+        should: 'resume the same interview without submitting it again or putting the request in the link',
+        actual: [page.url(), new URL(href).search, new URL(href).pathname.startsWith('/projects/new/'), f.calls.length],
+        expected: [href, '', true, 1],
       })
-      await next.click()
-      await f.answer(4)
+      const parent = await f.store.create(
+        { id: '2025-03-15_13-30-42_Pilot', title: 'Pilot', outcome: 'Recruit readers.' },
+        NOW,
+      )
+      await page.goto(new URL('/projects/' + parent.id, href).href)
+      await page.getByRole('tab', { name: 'Details', exact: true }).click()
+      await page.getByRole('button', { name: '＋ Sub-project' }).click()
+      await f.intention().waitFor()
+      const child = page.url()
+      await page.reload()
+      await f.intention().waitFor()
+      const title = await page.title()
+      await f.intention().fill('Invite the first readers')
+      await f.dialog.getByRole('button', { name: '‹ Projects' }).click()
+      await f.dialog.waitFor({ state: 'hidden' })
+      const id = new URL(child).pathname.split('/').at(-1)!
+      const { data } = await (await page.request.get(new URL('/workstreams/_api/drafts/' + id, href).href)).json()
+      assert({
+        given: 'a blank sub-project linked from the parent, reloaded, then edited',
+        should: 'save under the address first assigned to it and retain its parent',
+        actual: [
+          new URL(child).pathname !== new URL(href).pathname,
+          new URL(child).search,
+          title,
+          data.requestId,
+          data.parentId,
+          new URL(page.url()).pathname,
+          f.errors,
+        ],
+        expected: [true, '?parent=Pilot', 'sky · New Sub-project', id, parent.id, '/projects/Pilot', []],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+test(
+  {
+    name: 'project links use the notebook name while activity links and requests keep their identity',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const { page } = f
+    try {
+      const project = await f.store.create(
+        {
+          project: 'Atlas-2',
+          title: 'Revised Atlas pilot',
+          activities: [ActivitySchema.parse({ id: 'invite', title: 'Invite readers', state: 'ready' })],
+        },
+        NOW,
+      )
+      const overview = page.url()
+      const suffix = '?activity=invite#activity-invite'
+      const canonical = overview + '/Atlas-2' + suffix
+      const activity = page.locator('#activity-invite [aria-expanded="true"]')
+      await page.goto(overview + '/' + project.id + suffix)
+      await page.waitForURL(canonical)
+      await activity.waitFor()
+      await page.goBack()
+      await page.waitForURL(overview)
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      await page.goForward()
+      await page.waitForURL(canonical)
+      await activity.waitFor()
+      const details = page.waitForResponse('**/workstreams/_api/' + project.id)
+      await page.reload()
+      await activity.waitFor()
+      assert({
+        given: 'a bookmarked project ID, Back and Forward, and a direct reload of the shorter URL',
+        should: 'keep the activity, title and folder name while loading details by the permanent ID',
+        actual: [page.url(), await page.title(), (await details).status(), f.errors],
+        expected: [canonical, 'sky · Revised Atlas pilot', 200, []],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+test(
+  {
+    name: 'discard a project draft from the list or builder without a late autosave restoring it',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const { page } = f
+    const start = page.getByRole('button', { name: '＋ New project', exact: true })
+    const button = (name: string) => f.dialog.getByRole('button', { name, exact: true })
+    const confirm = page.getByRole('dialog', { name: /^Discard/ })
+    const held = Promise.withResolvers<void>()
+    try {
+      await start.click()
+      await f.intention().fill(INTENTION)
+      await button('Draft options').click()
+      await page.getByRole('menuitem', { name: 'Save and exit' }).click()
+      await start.click()
+      const other = 'Plan the next workshop'
+      await f.intention().fill(other)
+      await button('‹ Projects').click()
+      await start.click()
+      const remove = button(`Discard draft “${other}”`)
+      await remove.waitFor()
+      await f.screenshot('draft-list.png')
+      await remove.click()
+      await confirm.getByText(`Discard “${other}”?`).waitFor()
+      await confirm.getByRole('button', { name: 'Cancel' }).click()
+      await remove.click()
+      await confirm.getByRole('button', { name: 'Discard draft' }).click()
+      await remove.waitFor({ state: 'hidden' })
+      await page.reload()
+      await button(INTENTION).waitFor()
+      assert({
+        given: 'a discard canceled once and then confirmed from the draft list',
+        should: 'leave the other draft ready to resume without starting an interview',
+        actual: [await remove.count(), f.calls.length, await page.title()],
+        expected: [0, 0, 'sky · New Project'],
+      })
+      await button(INTENTION).click()
+      await f.intention().waitFor()
+      const discardedLink = page.url()
+      await page.route(
+        '**/workstreams/_api/drafts',
+        async (route) => {
+          await held.promise
+          await route.continue()
+        },
+        { times: 1 },
+      )
+      const saving = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/drafts'))
+      const edited = 'Invite six pilot readers'
+      await f.intention().fill(edited)
+      await saving
+      await button('Draft options').click()
+      await page.getByRole('menuitem', { name: 'Discard draft…' }).click()
+      await confirm.getByText(`Discard “${edited}”?`).waitFor()
+      await f.screenshot('discard-draft.png')
+      await confirm.getByRole('button', { name: 'Discard draft' }).click()
+      held.resolve()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      await page.goBack()
+      await f.intention().waitFor()
+      await page.goForward()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      await start.click()
+      await f.intention().waitFor()
+      assert({
+        given: 'a discard while the latest edit was still saving, followed by navigation',
+        should: 'leave no resumable drafts or projects',
+        actual: [
+          await (await page.request.get(new URL('/workstreams/_api/drafts', page.url()).href)).json(),
+          await page.title(),
+          (await f.store.list()).length,
+          f.errors,
+        ],
+        expected: [[], 'sky · New Project', 0, []],
+      })
+      await page.goto(discardedLink)
+      await f.dialog.getByRole('alert').filter({ hasText: 'discarded' }).waitFor()
+      assert({
+        given: 'a bookmark for a discarded draft',
+        should: 'explain what happened without bringing the draft back',
+        actual: [await f.intention().count(), await page.title()],
+        expected: [0, 'sky · New Project'],
+      })
+    } finally {
+      held.resolve()
+      await f.cleanup()
+    }
+  },
+)
+test(
+  {
+    name: 'discard a project draft on a phone during research and recover from a failed discard',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture(true, 'dark')
+    const { page } = f
+    try {
+      await page.getByRole('button', { name: '＋ New project', exact: true }).click()
+      await f.submit(INTENTION)
+      await f.answer(0, clarification)
+      const reply = f.dialog.getByRole('textbox', { name: 'Your answer' })
+      const open = async () => {
+        await f.dialog.getByRole('button', { name: 'Draft options' }).click()
+        await page.getByRole('menuitem', { name: 'Discard draft…' }).click()
+      }
+      const confirm = page.getByRole('dialog', { name: 'Discard “Atlas pilot”?' })
+      await reply.fill('The invitations went out.')
+      await open()
+      await confirm.waitFor()
+      await f.screenshot('discard-mobile.png')
+      await page.keyboard.press('Escape')
+      await confirm.waitFor({ state: 'hidden' })
+      await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
+      await f.waitForCalls(2)
+      await open()
+      await page.route(
+        '**/drafts/*/discard',
+        (route) => route.fulfill({ status: 503, json: { message: 'Could not move this draft to Trash.' } }),
+        { times: 1 },
+      )
+      const discard = confirm.getByRole('button', { name: 'Discard draft' })
+      await discard.click()
+      await confirm.getByRole('alert').waitFor()
+      assert({
+        given: 'an interrupted interview and a failed discard',
+        should: 'identify the draft, preserve the answer and allow a retry',
+        actual: [await confirm.getByRole('alert').innerText(), await reply.innerText(), await page.title()],
+        expected: [
+          'Could not move this draft to Trash.',
+          'The invitations went out.',
+          'sky · Atlas pilot · New Project',
+        ],
+      })
+      await discard.click()
+      await page.waitForFunction(() => document.title === 'sky · Projects')
+      await f.answer(1)
+      assert({
+        given: 'a late response after confirming the retry',
+        should: 'keep the discarded interview out of the draft list',
+        actual: [await (await page.request.get(new URL('/workstreams/_api/drafts', page.url()).href)).json(), f.errors],
+        expected: [[], []],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+test(
+  {
+    name: 'project interview resumes a conversation, reviews a brief and retries ambiguous saves',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 90000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const btn = (name: string) => f.dialog.getByRole('button', { name, exact: true })
+    const ready = btn('Start project')
+    const start = f.page.getByRole('button', { name: '＋ New project', exact: true })
+    try {
+      await start.click()
+      await f.intention().waitFor()
+      const creationLink = f.page.url()
+      await f.screenshot('intro.png')
+      await f.intention().fill(INTENTION)
+      await f.screenshot('typed.png')
+      assert({
+        given: 'a request before Sky has prepared anything',
+        should: 'offer send and an in-composer attachment without extra paths or a manual save action',
+        actual: [
+          await btn('Send').isEnabled(),
+          await f.dialog.locator('.sky-composer').getByRole('button', { name: 'Add documents or collections' }).count(),
+          await f.dialog
+            .getByText(
+              /Review now|Review brief|Save & exit|Continue without Sky|Start with a blank project|From my notebook/,
+            )
+            .count(),
+        ],
+        expected: [true, 1, 0],
+      })
+      await f.submit(INTENTION)
+      await f.answer(0, clarification)
+      await f.dialog.getByRole('heading', { name: QUESTION }).waitFor()
+      const box = f.dialog.getByRole('textbox', { name: 'Your answer' })
+      await box.fill('Approved yesterday.')
+      await f.screenshot('conversation.png')
+      await btn('‹ Projects').click()
+      await start.click()
+      await btn('Atlas pilot').click()
+      await box.waitFor()
+      assert({
+        given: 'a saved setup before a follow-up was sent',
+        should: 'resume the conversation without duplicating a model call or creating a project',
+        actual: [await box.innerText(), f.calls.length, (await f.store.list()).length],
+        expected: ['Approved yesterday.', 1, 0],
+      })
+      await btn('Review brief').click()
+      await f.answer(1, {
+        goals: ['Invite twelve customers'],
+        actions: ['Send invitations'],
+        decisions: ['Where should we launch?'],
+        purpose: 'Find pilot notes, invitations and launch decisions.',
+      })
       await ready.waitFor()
-      await nav.getByRole('button', { name: 'Intention', exact: true }).click()
-      const changed = 'Bring 24 customers into the Atlas pilot.'
-      await f.intention().fill(changed)
-      await next.click()
-      await f.waitForCalls(6)
-      assert({
-        given: 'a revised original intention',
-        should: 'request a new understanding before allowing creation',
-        actual: [f.calls[5]!.input.intent, await ready.count(), (await f.store.list()).length],
-        expected: [changed, 0, 0],
-      })
-      await f.answer(5)
-      await ready.waitFor()
-      await f.dialog.getByRole('button', { name: 'Sharpen wording', exact: true }).click()
-      const outcome = f.dialog.getByRole('textbox', { name: 'Outcome', exact: true })
-      assert({
-        given: 'a changed intention and Sky’s proposed alternative',
-        should: 'keep the current owner wording until the suggestion is explicitly selected',
-        actual: await outcome.inputValue(),
-        expected: changed,
-      })
-      await f.dialog.getByRole('button', { name: 'Use suggested wording', exact: true }).click()
-      assert({
-        given: 'explicit selection of Sky’s wording',
-        should: 'put that suggestion into the editable outcome',
-        actual: await outcome.inputValue(),
-        expected: SUGGESTION,
-      })
-      await f.dialog.getByRole('button', { name: 'Done editing', exact: true }).click()
+      await f.screenshot('review-top.png')
+      await f.dialog.getByLabel('Timing', { exact: true }).selectOption('this-week')
       await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
-      await f.screenshot('wizard-review-desktop.png')
-
+      assert({
+        given: 'Review brief with a pending answer and a short timeline',
+        should: 'use that answer and keep the project brief',
+        actual: [
+          f.calls[1]?.input.answers.at(-1)?.answer,
+          f.calls[1]?.input.finish,
+          await ready.isVisible(),
+          await f.dialog.getByText(SUGGESTION, { exact: true }).isVisible(),
+        ],
+        expected: ['Approved yesterday.', true, true, true],
+      })
+      await f.screenshot('review.png')
+      await btn('Edit purpose').click()
+      const purpose = 'Find pilot invitations. Skip scheduling chatter.'
+      await f.dialog.getByLabel('What should Sky look for?').fill(purpose)
+      await btn('Done').click()
+      await btn('‹ Back to interview').click()
+      await btn('Change answer 1').click()
+      await box.fill('Approval is still pending.')
+      await btn('Send').click()
+      await f.answer(2, { purpose: 'Old instructions.', actions: ['Request approval'] })
+      await btn('Review brief').click()
+      await ready.waitFor()
+      assert({
+        given: 'a corrected answer after editing the search instructions',
+        should: 'replace the old answer and preserve the explicit edits',
+        actual: [
+          f.calls[2]?.input.answers.map((a) => a.answer),
+          f.calls[2]?.input.documents?.purpose,
+          await f.dialog.getByText(purpose).isVisible(),
+          await f.dialog.getByLabel('Timing', { exact: true }).inputValue(),
+        ],
+        expected: [['Approval is still pending.'], purpose, true, 'this-week'],
+      })
       // Lose the save response after the real server persists the project: retry must stay idempotent.
       const payloads: unknown[] = []
       await f.page.route('**/workstreams/_api/create', async (route) => {
@@ -512,8 +914,8 @@ test(
         should: 'freeze the pending branch and offer an explicit retry',
         actual: [
           (await f.store.list()).length,
-          await nav.getByRole('button', { name: 'Intention', exact: true }).isDisabled(),
-          await f.dialog.getByRole('button', { name: 'Edit outcome', exact: true }).isDisabled(),
+          await btn('‹ Back to interview').isDisabled(),
+          await btn('Edit brief').isDisabled(),
         ],
         expected: [1, true, true],
       })
@@ -527,6 +929,7 @@ test(
         expected: [2, payloads[0], 1, SUGGESTION, 'off', []],
       })
       const project = items[0]!
+      const projectPath = '/projects/' + project.project
       const overview = await readFile(
         path.join(f.store.notebookRoot, project.projectFolder!, '_project', 'overview.md'),
         'utf8',
@@ -534,9 +937,24 @@ test(
       const day = await readFile(path.join(f.store.notebookRoot, 'time', dayFile(NOW.slice(0, 10))), 'utf8')
       assert({
         given: 'a save retried from the web builder',
-        should: 'persist the chosen outcome and log creation once',
-        actual: [overview.includes(SUGGESTION), day.split(`projects/${project.project} -> Created`).length - 1],
-        expected: [true, 1],
+        should: 'log creation once, retain one collection and retire the draft',
+        actual: [
+          new URL(f.page.url()).pathname,
+          overview.includes(SUGGESTION),
+          day.split(`projects/${project.project} -> Created`).length - 1,
+          (await f.collections.read()).collections.map((c) => [c.projectId, c.purpose]),
+          await (await f.page.request.get(new URL('/workstreams/_api/drafts', f.page.url()).href)).json(),
+        ],
+        expected: [projectPath, true, 1, [[project.id, purpose]], []],
+      })
+      await f.page.goto(creationLink)
+      await f.page.waitForURL('**' + projectPath)
+      await f.page.waitForFunction((title) => document.title === 'sky · ' + title, project.title)
+      assert({
+        given: 'the link copied before the first message',
+        should: 'refer to the project that came from that draft, even after a creation retry',
+        actual: [project.creationOperationId, (await f.store.list()).length, f.calls.length],
+        expected: ['capture:' + new URL(creationLink).pathname.split('/').at(-1), 1, 3],
       })
     } finally {
       await f.cleanup()
@@ -546,111 +964,46 @@ test(
 
 test(
   {
-    name: 'mobile capture swipes only between visited steps and preserves typing and vertical scrolling',
+    name: 'mobile project builder keeps the brief editable and fits the keyboard viewport',
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
-    timeout: 90000,
+    timeout: 60000,
   },
   async () => {
     const f = await captureFixture(true, 'dark')
-    const nav = f.dialog.getByRole('navigation', { name: 'Project setup steps' })
-    const next = f.dialog.getByRole('button', { name: 'Continue', exact: true })
-    const timingHeading = f.dialog.getByRole('heading', { name: 'Roughly when do you want this done?', exact: true })
-    const timingText = f.dialog.locator('.sky-workstream-capture-question .sky-workstream-capture-intent')
-    const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
     try {
-      const initialBox = f.page.getByRole('textbox', { name: 'What do you want to get done?', exact: true })
-      await initialBox.fill(INTENTION)
-      await initialBox.press('Enter')
-      assert({
-        given: 'an intention being typed on a touch device',
-        should: 'let Return add a line rather than submit',
-        actual: [await initialBox.inputValue(), f.calls.length],
-        expected: [INTENTION + '\n', 0],
-      })
-      await f.submit(INTENTION)
-      await f.answer(0, timing)
-      await timingHeading.waitFor()
-      await swipe(f.page, timingText, -140)
-      assert({
-        given: 'a left swipe toward a step that has not been reached',
-        should: 'stay on timing without submitting a choice or creating work',
-        actual: [await timingHeading.isVisible(), f.calls.length, (await f.store.list()).length],
-        expected: [true, 1, 0],
-      })
-      await swipe(f.page, timingText, 140)
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
       await f.intention().waitFor()
-      assert({
-        given: 'the original intention reopened by a right swipe',
-        should: 'restore its text without another request',
-        actual: [await f.intention().inputValue(), f.calls.length],
-        expected: [INTENTION, 1],
-      })
-      await swipe(f.page, f.intention(), -140)
-      assert({
-        given: 'a horizontal drag beginning inside the text input',
-        should: 'leave the current step and text intact',
-        actual: [await f.intention().isVisible(), await f.intention().inputValue()],
-        expected: [true, INTENTION],
-      })
-      await next.click()
-      await timingHeading.waitFor()
-      await f.dialog.getByRole('button', { name: 'A few months', exact: true }).click()
-      await next.click()
-      await f.answer(1)
-      await ready.waitFor()
-      const outcome = f.dialog.locator('.sky-workstream-capture-outcome')
-      await swipe(f.page, outcome, -140)
-      assert({
-        given: 'a left swipe on the final review',
-        should: 'never substitute for Start project',
-        actual: [await ready.isVisible(), (await f.store.list()).length],
-        expected: [true, 0],
-      })
-      await swipe(f.page, outcome, 140)
-      await timingHeading.waitFor()
-      await swipe(f.page, timingText, -140)
-      await ready.waitFor()
-      await swipe(f.page, outcome, 10, 100)
-      assert({
-        given: 'visited-step horizontal navigation followed by a mostly vertical gesture',
-        should: 'restore the review without another request and keep vertical scrolling on that step',
-        actual: [await ready.isVisible(), f.calls.length, (await f.store.list()).length],
-        expected: [true, 2, 0],
-      })
-      await f.dialog.getByRole('button', { name: 'Edit outcome', exact: true }).click()
-      const edit = f.dialog.getByRole('textbox', { name: 'Outcome', exact: true })
-      await edit.press('Enter')
-      await swipe(f.page, edit, 140)
-      assert({
-        given: 'typing and dragging within the outcome editor',
-        should: 'preserve editing and keep the original wording available',
-        actual: [
-          await edit.isVisible(),
-          (await edit.inputValue()).replace('\n', ''),
-          (await edit.inputValue()).includes('\n'),
-          f.calls.length,
-        ],
-        expected: [true, INTENTION, true, 2],
-      })
-      await edit.fill(INTENTION)
+      await f.screenshot('intro-mobile.png')
+      await f.intention().fill(INTENTION)
+      await f.screenshot('typed-mobile.png')
+      await f.submit(INTENTION)
+      await f.answer(0)
+      const review = f.dialog.getByRole('button', { name: 'Review brief', exact: true })
+      await review.waitFor()
+      await f.screenshot('gather-mobile.png')
+      await review.click()
+      await f.dialog.getByRole('button', { name: 'Edit brief' }).click()
+      const outcome = f.dialog.getByRole('textbox', { name: 'Outcome', exact: true })
+      await outcome.fill('Ten readers finish the trail.')
       await f.page.setViewportSize({ width: 390, height: 430 })
-      await f.dialog.getByRole('button', { name: 'Done editing', exact: true }).scrollIntoViewIfNeeded()
-      await f.screenshot('wizard-mobile-keyboard-dark.png')
-      await f.dialog.getByRole('button', { name: 'Done editing', exact: true }).click()
-      await ready.scrollIntoViewIfNeeded()
+      await outcome.scrollIntoViewIfNeeded()
+      await f.screenshot('edit-mobile.png')
       await f.page.setViewportSize({ width: 390, height: 844 })
-      await f.screenshot('wizard-review-mobile-dark.png')
+      await f.dialog.getByRole('button', { name: 'Preview brief' }).click()
+      const ready = f.dialog.getByRole('button', { name: 'Start project', exact: true })
+      await ready.scrollIntoViewIfNeeded()
+      await f.screenshot('review-mobile.png')
       assert({
-        given: 'mobile editing, navigation and a reduced keyboard viewport',
-        should: 'keep the final action reachable without horizontal overflow, unsolicited saves or browser errors',
+        given: 'a mobile brief edited with the keyboard open',
+        should: 'preserve edits and keep start reachable with no horizontal scroll or unsolicited save',
         actual: [
+          await f.dialog.getByText('Ten readers finish the trail.').isVisible(),
           await ready.isVisible(),
           await f.page.evaluate(() => document.documentElement.scrollWidth),
-          await nav.getByRole('button', { name: 'Review', exact: true }).isEnabled(),
           (await f.store.list()).length,
           f.errors,
         ],
-        expected: [true, 390, true, 0, []],
+        expected: [true, true, 390, 0, []],
       })
     } finally {
       await f.cleanup()
@@ -699,8 +1052,9 @@ test(
       await f.page.reload()
       await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
       await f.intention().fill('Prepare the Atlas customer workshop over the next few weeks.')
-      await f.dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+      await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
       await f.answer(0, { horizon: 'few-weeks', horizonLabel: 'A few weeks' })
+      await f.dialog.getByRole('button', { name: 'Review brief', exact: true }).click()
       await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
       const creation = f.page.waitForResponse(
         (value) => value.url().endsWith('/workstreams/_api/create') && value.request().method() === 'POST',
@@ -796,8 +1150,9 @@ test(
       await f.page.getByRole('option', { name: 'Jane Doe', exact: true }).click()
       await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
       await f.intention().fill('Ship a new Atlas milestone over the next few weeks.')
-      await f.dialog.getByRole('button', { name: 'Continue', exact: true }).click()
+      await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
       await f.answer(1)
+      await f.dialog.getByRole('button', { name: 'Review brief', exact: true }).click()
       await f.dialog.getByRole('checkbox', { name: 'Let Sky check in and prepare next steps', exact: true }).uncheck()
       const filteredCreation = f.page.waitForResponse(
         (value) => value.url().endsWith('/workstreams/_api/create') && value.request().method() === 'POST',
@@ -1083,6 +1438,204 @@ test(
       await browser?.close()
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
       await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'a project chat combines suggestions and multiline replies without losing edits',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    const button = (name: string) => f.dialog.getByRole('button', { name, exact: true })
+    const answer = f.dialog.getByRole('textbox', { name: 'Your answer' })
+    try {
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
+      await f.submit(INTENTION)
+      await f.answer(0, {
+        question: {
+          field: 'situation',
+          prompt: QUESTION,
+          choices: [
+            { label: 'Approval is in', value: 'Approval is in' },
+            { label: 'Still waiting', value: 'Still waiting' },
+            { label: 'No approval needed', value: 'No approval needed' },
+          ],
+        },
+        goals: ['Invite the first group', 'Get feedback from readers'],
+        decisions: ['Which trail should we use?'],
+        actions: ['Review the route with the guide.'],
+      })
+      await answer.waitFor()
+      const height = () => answer.evaluate((el) => el.getBoundingClientRect().height)
+      const before = await height()
+      await answer.click()
+      const focused = await height()
+      await answer.pressSequentially('For the pilot only.')
+      await button('Approval is in').click()
+      await f.screenshot('choice.png')
+      await answer.press('End')
+      await answer.press('Shift+Enter')
+      await f.page.keyboard.type('Check again on Friday.')
+      const grown = await height()
+      await button('Expand editor').click()
+      await answer.press('Enter')
+      await f.page.keyboard.type('Keep the group small.')
+      await f.screenshot('expanded.png')
+      await button('Collapse editor').click()
+      await button('Edit outcome').click()
+      await f.dialog.getByLabel('Outcome', { exact: true }).fill('Invite six people.')
+      await button('Done editing outcome').click()
+      assert({
+        given: 'focus, a typed answer, a suggestion, a line break, and the expanded editor',
+        should: 'start at one line, grow with content and wait for Send',
+        actual: [
+          before === focused,
+          focused < 36,
+          grown > focused,
+          await button('Approval is in').getAttribute('aria-pressed'),
+          f.calls.length,
+        ],
+        expected: [true, true, true, 'true', 1],
+      })
+      await answer.press('Enter')
+      await f.answer(1, {
+        question: {
+          field: 'outcome',
+          prompt: 'Which groups?',
+          multiple: true,
+          choices: [
+            { label: 'Readers', value: 'Readers' },
+            { label: 'Guides', value: 'Guides' },
+          ],
+        },
+      })
+      await button('Readers').click()
+      await button('Guides').click()
+      await button('Send').click()
+      await f.answer(2)
+      await button('Add documents').waitFor()
+      await answer.fill('Change the route to the north trail.')
+      await button('Review brief').click()
+      await f.answer(3)
+      await button('Start project').waitFor()
+      const first = f.calls[1]!.input
+      assert({
+        given: 'a combined reply, two selections, and a correction after the final question',
+        should: 'carry corrections and paragraphs into later turns and preserve explicit edits in review',
+        actual: [
+          first.answers[0]?.answer.split(/\n+/),
+          first.corrections?.outcome,
+          f.calls[2]!.input.answers[1]?.answer.split(/\n+/),
+          f.calls[3]!.input.answers[2]?.answer,
+          await f.dialog.getByText('Invite six people.', { exact: true }).isVisible(),
+          (await f.store.list()).length,
+          f.errors,
+        ],
+        expected: [
+          ['Approval is in', 'For the pilot only.', 'Check again on Friday.', 'Keep the group small.'],
+          'Invite six people.',
+          ['Readers', 'Guides'],
+          'Change the route to the north trail.',
+          true,
+          0,
+          [],
+        ],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+test(
+  {
+    name: 'a project conversation uses the mobile keyboard for new lines and an editable draft drawer',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture(true, 'dark')
+    try {
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
+      await f.submit(INTENTION)
+      await f.answer(0, clarification)
+      const reply = f.dialog.getByRole('textbox', { name: 'Your answer' })
+      await reply.fill('Approval is in.')
+      await reply.press('End')
+      await reply.press('Enter')
+      await f.page.keyboard.type('The pilot can start.')
+      await f.screenshot('answer-mobile.png')
+      await f.dialog.getByRole('button', { name: 'Show project draft' }).click()
+      const drawer = f.page.getByRole('dialog', { name: 'Project Draft' })
+      await drawer.getByRole('button', { name: 'Edit outcome' }).click()
+      await drawer.getByLabel('Outcome', { exact: true }).fill('Ready for ten new readers.')
+      await f.page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      await f.dialog.getByRole('button', { name: 'Send', exact: true }).click()
+      await f.waitForCalls(2)
+      assert({
+        given: 'a phone Return and an outcome edit in the drawer',
+        should: 'send one answer only after tapping send',
+        actual: [f.calls[1]!.input.answers[0]?.answer.split(/\n+/), f.calls[1]!.input.corrections?.outcome, f.errors],
+        expected: [['Approval is in.', 'The pilot can start.'], 'Ready for ten new readers.', []],
+      })
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+test(
+  {
+    name: 'project composer keeps pasted paragraphs and confirms files before copying them',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const f = await captureFixture()
+    try {
+      await f.page.getByRole('button', { name: '＋ New project', exact: true }).click()
+      const input = f.intention()
+      await input.click()
+      let copied = 0
+      f.page.on('request', (req) => {
+        if (req.url().endsWith('/collections/_api/project/file')) copied++
+      })
+      await input.evaluate((el) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.setData('text/plain', 'Launch the guide.\n\nReach twelve readers.')
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+      })
+      await input.evaluate((el) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.items.add(new File(['Trail details.'], 'Guide.md', { type: 'text/markdown' }))
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+      })
+      const copy = f.dialog.getByRole('button', { name: 'Copy and attach' })
+      await copy.waitFor()
+      const send = f.dialog.getByRole('button', { name: 'Send', exact: true })
+      assert({
+        given: 'a pasted document',
+        should: 'wait for a choice before saving a copy',
+        actual: [copied, await send.isDisabled()],
+        expected: [0, true],
+      })
+      await copy.click()
+      await f.dialog.getByRole('button', { name: '1 document' }).waitFor()
+      await send.click()
+      await f.waitForCalls(1)
+      assert({
+        given: 'the owner accepts the file and sends the text',
+        should: 'include the clip and preserve the paragraphs as one request',
+        actual: [copied, f.calls[0]?.input.intent.split(/\n+/), f.calls[0]?.input.documents?.include.length, f.errors],
+        expected: [1, ['Launch the guide.', 'Reach twelve readers.'], 1, []],
+      })
+    } finally {
+      await f.cleanup()
     }
   },
 )
