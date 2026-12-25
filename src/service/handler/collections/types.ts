@@ -36,6 +36,11 @@ export interface Filter {
   children?: string[]
   searchFiles?: boolean
 }
+// Older collections keep the editable request in the second slot of the query rule.
+export const followUpSeparator = ' · Follow-up: '
+export type QueryExchange = { request: string; graphql: string }
+export const savedRequest = (q: string, history: QueryExchange[]) =>
+  [...history.map(({ request }) => request), q].join(followUpSeparator)
 export type QueryPlan = { rule: QueryRule; label: string }
 export type Interpretation = { plan: QueryPlan | null }
 export const blank: Filter = { rules: [], join: 'all', include: [], exclude: [] }

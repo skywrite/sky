@@ -321,10 +321,10 @@ test(
     timeout: 60000,
   },
   async () => {
-    const f = await fixture(async ({ query }) =>
+    const f = await fixture(async ({ query, history }) =>
       query.includes('unresolved')
         ? 'NONE'
-        : query.includes('Follow-up')
+        : history?.length
           ? '{ meetings(where:{series:"Atlas Call",bodyContains:"trail signs"}) {path} }'
           : '{ meetings(where:{series:"Atlas Call"}){path} }',
     )
@@ -582,6 +582,134 @@ test(
     } finally {
       await browser?.close()
       if ('closeAllConnections' in server) server.closeAllConnections()
+      server.close()
+      await f.close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Collection refinements keep one draft, selections and exact previous searches inside the builder',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 30000,
+  },
+  async () => {
+    const prompts: string[][] = []
+    const f = await fixture(async ({ query, history = [] }) => {
+      prompts.push([...history.map((h) => h.request), query])
+      if (query === 'Only trail signs') return '{ meetings(where:{bodyContains:"trail signs"}) { path } }'
+      if (query === 'Only the library') return '{ documents(where:{pathContains:"/library/"}) { path } }'
+      return '{ meetings(where:{series:"Atlas Call"}) { path } }'
+    })
+    const server = serve({ fetch: f.app.fetch, hostname: '127.0.0.1', port: 0 })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing local port')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 390, height: 860 }, reducedMotion: 'reduce' })
+      page.setDefaultTimeout(6000)
+      const writes: string[] = []
+      page.on('request', (req) => {
+        const path = new URL(req.url()).pathname
+        if (req.method() === 'POST' && (/^\/chat\b/.test(path) || /\/(save|share)$/.test(path))) writes.push(path)
+      })
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      const refine = async (text: string) => {
+        await page.getByRole('textbox', { name: 'Refine this request' }).fill(text)
+        await button('Refine').click()
+      }
+      const excluded = page.getByRole('checkbox', { name: 'Atlas Call · A new trail guide' })
+      await page.goto('http://127.0.0.1:' + address.port + '/collections/new')
+      await page.getByRole('textbox', { name: 'Search documents' }).fill('Atlas calls')
+      await page.getByRole('group', { name: 'Notebook query' }).waitFor()
+      await excluded.uncheck()
+      await page.getByText('1 document', { exact: true }).waitFor()
+      await refine('Only trail signs')
+      await page
+        .getByRole('group', { name: 'Notebook query' })
+        .getByText(/trail signs/)
+        .waitFor()
+      await refine('Only the library')
+      await page.getByRole('checkbox', { name: 'Employee handbook' }).waitFor()
+      await page.getByText('2 earlier searches', { exact: true }).click()
+      const history = page.locator('.sky-object-history')
+      const dir = env.get('SKY_COLLECTION_SCREENSHOTS')
+      if (dir) await page.screenshot({ path: path.join(dir, 'SearchHistory.png'), fullPage: true })
+      assert({
+        given: 'two follow-ups on a phone',
+        should: 'retain readable searches and just one current editor, with no Chat or save actions',
+        actual: [
+          prompts,
+          await history.getByRole('textbox').count(),
+          await button('Refine').count(),
+          await history.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+          writes,
+        ],
+        expected: [
+          [
+            ['Atlas calls'],
+            ['Atlas calls', 'Only trail signs'],
+            ['Atlas calls', 'Only trail signs', 'Only the library'],
+          ],
+          0,
+          1,
+          true,
+          [],
+        ],
+      })
+      await button('Add filter').click()
+      await page.getByRole('button', { name: 'Close filters' }).click()
+      await button('Edit search').click()
+      await page.getByText('2 earlier searches', { exact: true }).click()
+      await button('Restore search').last().click()
+      await page
+        .getByRole('group', { name: 'Notebook query' })
+        .getByText(/trail signs/)
+        .waitFor()
+      await button('Undo refinement').click()
+      await excluded.waitFor()
+      assert({
+        given: 'restoring a prior query and then undoing the first refinement',
+        should: 'restore both exact proposals without calling a model, keeping exclusions and the builder title',
+        actual: [
+          prompts.length,
+          await excluded.isChecked(),
+          await button('Undo refinement').count(),
+          await page
+            .getByRole('status')
+            .filter({ hasText: /^1 document$/ })
+            .count(),
+          await page.title(),
+          writes,
+        ],
+        expected: [3, false, 0, 1, 'sky · New Collection', []],
+      })
+      await refine('Only trail signs')
+      await page
+        .getByRole('group', { name: 'Notebook query' })
+        .getByText(/trail signs/)
+        .waitFor()
+      await button('Save collection').click()
+      await page.getByRole('textbox', { name: /^Name/ }).fill('Atlas planning')
+      await page.getByRole('dialog').getByRole('button', { name: 'Save collection' }).click()
+      await button('Edit collection').click()
+      await page.reload()
+      await button('Edit search').click()
+      await button('Run previous search').waitFor()
+      await page
+        .getByRole('group', { name: 'Notebook query' })
+        .getByText(/trail signs/)
+        .waitFor()
+      assert({
+        given: 'a saved search reopened after reloading the editor',
+        should: 'use the saved query and require an explicit request to regenerate an earlier one',
+        actual: [prompts.length, await button('Undo refinement').count(), await page.title(), writes],
+        expected: [4, 0, 'sky · Edit Atlas planning', ['/collections/_api/save']],
+      })
+    } finally {
+      await browser?.close()
       server.close()
       await f.close()
     }

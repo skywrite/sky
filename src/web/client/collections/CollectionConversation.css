@@ -1,0 +1,19 @@
+.skc-prior {
+  margin-top: 12px;
+  padding: 4px 0 4px 16px;
+  border-left: 2px solid var(--sky-border-soft);
+}
+.skc-prior .skc-pair {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.skc-prior .skc-link,
+.skc-editor .sky-object-history .skc-link {
+  font-size: 15px;
+}
+.skc-refinement {
+  background: var(--sky-accent-soft);
+  color: var(--sky-text);
+  padding: 7px 14px;
+  border-radius: 16px;
+}

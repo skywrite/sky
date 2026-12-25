@@ -122,6 +122,7 @@ export function CollectionsMain({ path, search, navigate }: { path: string; sear
               </>
             ) : mode === 'edit' ? (
               <CollectionEditor
+                key={row.id + search}
                 collection={row}
                 params={params}
                 back={() => navigate(view(row.id))}

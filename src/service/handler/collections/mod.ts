@@ -30,6 +30,7 @@ import {
   type Setup,
 } from './store.ts'
 import { agentSync } from './sync.ts'
+import { followUpSeparator, savedRequest } from './types.ts'
 
 const query = filterSchema.extend({
   q: z.string().trim().max(500),
@@ -38,7 +39,23 @@ const query = filterSchema.extend({
   browse: z.boolean().optional(),
   project: z.string().max(500).optional(),
 })
-const searchText = z.strictObject({ q: z.string().trim().min(3).max(500) })
+const searchText = z
+  .strictObject({
+    q: z.string().trim().min(1).max(500),
+    history: z
+      .array(
+        z.strictObject({
+          request: z.string().trim().min(1).max(500),
+          graphql: z.string().trim().min(1).max(4096),
+        }),
+      )
+      .max(Math.floor(500 / (followUpSeparator.length + 1)))
+      .default([]),
+  })
+  .refine(({ q, history }) => {
+    const length = savedRequest(q, history).length
+    return length >= 3 && length <= 500
+  })
 const action = z.strictObject({
   id: digest.or(z.string().regex(/^[a-f0-9]{48}$/)),
   action: z.enum(['change', 'allow', 'skip', 'revoke']),
@@ -143,13 +160,14 @@ export function collections(
     )
   })
   routes.post('/interpret', async (c) => {
-    const { q } = searchText.parse(await c.req.json())
+    const { q, history } = searchText.parse(await c.req.json())
     try {
       const plan = await interpret(
         q,
         c.req.raw.signal,
         options.queryModel,
-        candidates((await store.catalog()).sources, q, options.scores),
+        candidates((await store.catalog()).sources, savedRequest(q, history), options.scores),
+        history,
       )
       return c.json({ plan })
     } catch {

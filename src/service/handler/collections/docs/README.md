@@ -20,7 +20,16 @@ Hints contain opaque keys, kinds, counts and matching request terms.
 Only Sky resolves keys to notebook labels, before validating the query.
 Documents, unrelated searches, manual selections and recipients stay local.
 Suggestions from a project or agent brief require explicit selection.
-A failed interpretation leaves the literal search available.
+The builder runs ChatEngine with the fast query model and an empty tool set.
+Each follow-up replays the owner's requests and validated query proposals, with resolved aliases masked again.
+A failed initial interpretation leaves the literal search available.
+A failed refinement keeps the previous results visible and blocks saving until retry or undo.
+
+The builder keeps earlier searches in memory so restoring a reviewed query makes no model call.
+Manual inclusions, exclusions and file options remain independent of that history.
+After reopening a saved collection, only the final query is available.
+Reconstructing an earlier search from the saved wording requires an explicit request.
+See [interactive objects in conversations](../../../../web/docs/README.md#interactive-objects-in-conversations).
 
 Each notebook query rule stores the original request and the validated GraphQL in the collection's Markdown file.
 Preview, refresh, access review and delivery use the same DomainCollection executor as notebook queries.

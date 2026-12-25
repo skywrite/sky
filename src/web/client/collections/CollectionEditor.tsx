@@ -4,21 +4,24 @@ import {
   blank,
   count,
   fields,
+  followUpSeparator,
   ruleLabel,
   type Field,
   type Expansion,
   type Filter,
   type Rule,
-  type QueryPlan,
+  type QueryRule,
   type Summary,
 } from '../../../service/handler/collections/types.ts'
 import { SEARCH_KINDS, type SearchKind } from '../../../service/handler/search/types.ts'
 import { errorText, filterOf, request } from './api.ts'
+import { CollectionConversation } from './CollectionConversation.tsx'
 import { DocumentRows } from './DocumentRows.tsx'
 import { FilterIcon } from './FilterIcon.tsx'
 import { IncludedCollections } from './IncludedCollections.tsx'
+import { PurposeEditor } from './PurposeEditor.tsx'
 import { QueryDetails } from './QueryDetails.tsx'
-import { useCollectionQuery } from './useCollectionQuery.ts'
+import { useCollectionQuery, type Refinement } from './useCollectionQuery.ts'
 import { useMatches } from './useMatches.ts'
 
 function ManualPicker({ filter, apply, close }: { filter: Filter; apply: (ids: string[]) => void; close: () => void }) {
@@ -66,7 +69,6 @@ function ManualPicker({ filter, apply, close }: { filter: Filter; apply: (ids: s
   )
 }
 
-const followUpSeparator = ' · Follow-up: '
 const categories: Field[] = ['series', 'tag', 'kind', 'project', 'date']
 export function CollectionEditor({
   collection,
@@ -114,7 +116,9 @@ export function CollectionEditor({
     return initial
   })
   const [turn, follow] = useState('')
-  const [conversation, converse] = useState<{ text: string; previous?: QueryPlan }[]>([])
+  const [conversation, converse] = useState<Refinement[]>([])
+  // A filter chip can be reopened in this draft without losing its reviewed intermediate queries.
+  const histories = useRef(new WeakMap<QueryRule, Refinement[]>())
   const [expansion, confirm] = useState<Expansion>()
   const [direct, exact] = useState(false)
   const [value, type] = useState(params?.get('q') ?? params?.get('describe') ?? '')
@@ -132,12 +136,13 @@ export function CollectionEditor({
   const [description, describe] = useState(collection?.description ?? '')
   const [issue, fail] = useState('')
   const [busy, wait] = useState(false)
+  const [checking, check] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     input.current?.focus({ preventScroll: true })
   }, [])
-  const term = [value.trim(), ...conversation.map((turn) => turn.text)].filter(Boolean).join(followUpSeparator)
-  const query = useCollectionQuery(interpret ? term : '')
+  const term = value.trim()
+  const query = useCollectionQuery(interpret ? term : '', conversation)
   const inferred = query.plan
   const unresolved = !!conversation.length && !inferred
   const prior = unresolved ? conversation.at(-1)?.previous : undefined
@@ -175,6 +180,7 @@ export function CollectionEditor({
     focus()
   }
   function accept(next: Rule[]) {
+    if (inferred && next.includes(inferred.rule)) histories.current.set(inferred.rule, conversation)
     set({ ...base, rules: next, join: next.length ? join : 'all' })
     update('')
     close()
@@ -183,6 +189,13 @@ export function CollectionEditor({
   useEffect(() => {
     if (commit && !unresolved && !query.pending && !query.failed) finish()
   }, [commit, query.pending, query.failed, unresolved])
+  function restore(at: number) {
+    const history = conversation.slice(0, at)
+    query.restore(value, history, conversation[at]?.previous)
+    converse(history)
+    follow('')
+    commitWhenReady(false)
+  }
   function literal() {
     allowAI(false)
     converse([])
@@ -198,6 +211,7 @@ export function CollectionEditor({
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
       if (browse) close()
+      else if (conversation.length) restore(conversation.length - 1)
       else if (inferred || query.pending) literal()
       else if (visible) suggest(false)
       else update('')
@@ -228,7 +242,7 @@ export function CollectionEditor({
       include: base.include.filter((v) => v !== id),
       exclude: excluded
         ? base.exclude.filter((v) => v !== id)
-        : included && !rules.length && !base.children?.length
+        : included && !base.purpose && !rules.length && !base.children?.length
           ? base.exclude
           : [...base.exclude, id],
     })
@@ -264,7 +278,12 @@ export function CollectionEditor({
     }
   }
   const label = collection ? 'Save changes' : 'Save collection'
-  const valid = !!collection?.projectId || rules.length > 0 || base.include.length > 0 || !!base.children?.length
+  const valid =
+    !!collection?.projectId ||
+    !!base.purpose?.trim() ||
+    rules.length > 0 ||
+    base.include.length > 0 ||
+    !!base.children?.length
   const choices = data?.facets.filter(([v]) => v.toLowerCase().includes(find.toLowerCase())) ?? []
   const live = collection?.access.filter((g) => g.mode === 'live' && !g.paused).map((g) => g.name)
   const remaining = base.exclude.filter((id) => !data?.rows.some((row) => row.id === id))
@@ -278,7 +297,7 @@ export function CollectionEditor({
         <h1>{collection ? 'Edit ' + collection.name : 'New Collection'}</h1>
         <Button
           variant="primary"
-          disabled={!data || !valid || query.pending || unresolved || !!problem}
+          disabled={checking || !data || !valid || query.pending || unresolved || !!problem}
           onClick={() => {
             fail('')
             confirm(undefined)
@@ -293,7 +312,7 @@ export function CollectionEditor({
             if (!name && rules[0])
               rename(
                 ruleLabel(rules[0])
-                  .split(' · Follow-up: ')[0]
+                  .split(followUpSeparator)[0]
                   .replace(/[“”]/g, '')
                   .slice(0, 90),
               )
@@ -348,7 +367,7 @@ export function CollectionEditor({
                 onClick={() => drop(i)}
               >
                 <FilterIcon name={k} size={16} />
-                <span>{ruleLabel(rule).replaceAll(' · Follow-up: ', ' · ')}</span>
+                <span>{ruleLabel(rule).replaceAll(followUpSeparator, ' · ')}</span>
                 <FilterIcon name="close" size={15} />
               </button>
             )
@@ -428,7 +447,10 @@ export function CollectionEditor({
                       update(request)
                       exact(false)
                       allowAI(true)
-                      converse(turns.map((text) => ({ text })))
+                      close()
+                      const history = histories.current.get(rule) ?? turns.map((text) => ({ text }))
+                      converse(history)
+                      query.restore(request, history, { rule, label: data?.labels?.[i] ?? rule[1] })
                     }}
                   >
                     Edit search
@@ -438,335 +460,276 @@ export function CollectionEditor({
             </div>
           ),
       )}
-      {query.pending ? (
-        <div className="skc-refine">
-          <small role="status">Searching notebook…</small>
-          <button className="skc-link" onClick={literal}>
-            Search as typed
-          </button>
-        </div>
-      ) : inferred ? (
-        <div className="skc-refine" aria-label="Notebook query" role="group">
-          <QueryDetails rule={inferred.rule} label={inferred.label}>
-            <button
-              className="skc-link"
-              onClick={() => {
-                accept(rules)
-                show(true)
-              }}
-            >
-              Add filter
-            </button>
-            <button className="skc-link" onClick={literal}>
-              Search as typed
-            </button>
-          </QueryDetails>
-        </div>
-      ) : unresolved ? (
-        <div className="skc-refine">
-          <small role="alert">
-            Couldn’t apply that refinement. {prior ? 'Showing your previous results. ' : ''}Retry or undo it before
-            saving.
-          </small>
-          <button className="skc-link" onClick={query.retry}>
-            Retry
-          </button>
-        </div>
-      ) : query.failed ? (
-        <div className="skc-refine">
-          <small role="status">Couldn’t build a notebook query. Searching as typed.</small>
-          <button className="skc-link" onClick={query.retry}>
-            Retry
-          </button>
-        </div>
-      ) : null}
-      {!browse && (
-        <div className="skc-actions skc-query-tools">
-          <Checkbox
-            size="sm"
-            color="var(--sky-action-primary)"
-            label="Include file contents in search"
-            checked={!!base.searchFiles}
-            onChange={(e) => set({ ...base, searchFiles: e.target.checked })}
-          />
-          {conversation.map(({ text }, i) => (
-            <span className="skc-chip" key={i}>
-              {text}
-            </span>
-          ))}
-          {!!conversation.length && (
-            <button
-              className="skc-link"
-              onClick={() => {
-                converse(conversation.slice(0, -1))
-                follow('')
-              }}
-            >
-              Undo refinement
-            </button>
-          )}
-        </div>
-      )}
-      {inferred && !direct && !browse && term.length < 486 && (
-        <form
-          className="skc-follow"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!turn.trim() || term.length + turn.trim().length + 14 > 500) return
-            converse([...conversation, { text: turn.trim(), previous: inferred }])
-            allowAI(true)
-            commitWhenReady(false)
-            follow('')
-          }}
-        >
-          <TextInput
-            aria-label="Refine this request"
-            placeholder="Refine, e.g. only last quarter"
-            value={turn}
-            maxLength={Math.max(0, 500 - term.length - 14)}
-            onChange={(e) => follow(e.target.value)}
-          />
-          <Button type="submit" disabled={!turn.trim()}>
-            Refine
-          </Button>
-        </form>
-      )}
-      {browse ? (
-        <section
-          className="skc-suggestions"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') close()
-          }}
-          aria-label="Add a filter"
-        >
-          <div className="skc-pair">
-            {field ? (
-              <button className="skc-link" onClick={() => chooseField()}>
-                <FilterIcon name="back" />
-                {fields[field]}
-              </button>
-            ) : (
-              <strong>Add a filter</strong>
-            )}
-            <ActionIcon aria-label="Close filters" onClick={close}>
-              <FilterIcon name="close" />
-            </ActionIcon>
+      <CollectionConversation
+        request={value}
+        edits={conversation}
+        plan={browse || direct ? null : inferred}
+        pending={query.pending}
+        failed={query.failed}
+        turn={turn}
+        type={follow}
+        refine={(text, previous) => {
+          converse([...conversation, { text, previous, count: data?.count }])
+          commitWhenReady(false)
+          follow('')
+        }}
+        restore={restore}
+        retry={query.retry}
+        literal={literal}
+        filters={() => {
+          accept(rules)
+          show(true)
+        }}
+      >
+        {!browse && (
+          <div className="skc-actions skc-query-tools">
+            <Checkbox
+              size="sm"
+              color="var(--sky-action-primary)"
+              label="Include file contents in search"
+              checked={!!base.searchFiles}
+              onChange={(e) => set({ ...base, searchFiles: e.target.checked, findings: undefined })}
+            />
           </div>
-          {!field ? (
-            categories.map((k) => (
-              <button key={k} className="skc-option skc-category" onClick={() => chooseField(k)}>
-                <FilterIcon name={k} size={20} />
-                <strong>{fields[k]}</strong>
-                <FilterIcon name="next" />
-              </button>
-            ))
-          ) : field === 'date' ? (
-            <div className="skc-actions">
-              <TextInput
-                type="date"
-                label="On or after"
-                max={end || undefined}
-                value={find}
-                onChange={(e) => refine(e.target.value)}
-              />
-              <TextInput
-                type="date"
-                label="On or before"
-                min={find || undefined}
-                value={end}
-                onChange={(e) => through(e.target.value)}
-              />
-              <Button
-                disabled={query.pending || (!find && !end) || !!(find && end && end < find)}
-                onClick={() => {
-                  const next = [...rules]
-                  if (find) next.push(['date', find])
-                  if (end) next.push(['until', end])
-                  accept(next)
-                }}
-              >
-                Add filter
-              </Button>
-            </div>
-          ) : (
-            <>
-              <TextInput
-                aria-label={'Find ' + fields[field]}
-                placeholder="Filter choices…"
-                value={find}
-                onChange={(e) => refine(e.target.value)}
-              />
-              <div className="skc-values">
-                {choices.map(([v, n]) => (
-                  <button
-                    key={v}
-                    className="skc-option skc-category"
-                    disabled={query.pending || rules.some(([k, t]) => k === field && t === v)}
-                    onClick={() => accept([...rules, [field, v]])}
-                  >
-                    <FilterIcon name={field} />
-                    <strong>{ruleLabel([field, v])}</strong>
-                    <small>{count(n)}</small>
-                  </button>
-                ))}
-                {data && !choices.length && (
-                  <p>
-                    {find ? 'No matches. Try another name.' : 'No values for this filter yet. Choose another filter.'}
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      ) : visible ? (
-        <section className="skc-suggestions">
-          <div className="skc-pair">
-            <strong>Suggested Filters</strong>
-            <small className="skc-keys">↑ ↓ to move　 ↵ to select</small>
-          </div>
-          <div role="listbox" aria-label="Suggested Filters" id="skc-options">
-            {options.map(({ rule, rules: next, count: n }, i) => (
-              <button
-                type="button"
-                role="option"
-                aria-selected={active === i}
-                id={'skc-' + i}
-                key={JSON.stringify(rule)}
-                className="skc-option"
-                onClick={() => accept(next)}
-              >
-                <FilterIcon name={rule[0]} size={20} />
-                <span>{fields[rule[0]]}</span>
-                <strong>{ruleLabel(rule)}</strong>
-                <small>{count(n)}</small>
-                <FilterIcon name="enter" size={16} />
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : (
-        !term &&
-        base.rules.length > 0 &&
-        base.join === 'all' &&
-        options.length > 0 && (
-          <div className="skc-refine">
-            <small>Refine by</small>
-            {options.map((s) => (
-              <button className="skc-chip" key={JSON.stringify(s.rule)} onClick={() => accept(s.rules)}>
-                <FilterIcon name={s.rule[0]} size={16} />
-                {ruleLabel(s.rule)}
-              </button>
-            ))}
-          </div>
-        )
-      )}
-      {!inferred && !unresolved && rules.length > 1 && (
-        <div className="skc-refine">
-          Match{' '}
-          <select
-            aria-label="Match filters"
-            value={join}
-            onChange={(e) => {
-              const mode = e.target.value as Filter['join']
-              set({ ...base, join: mode })
+        )}
+        {browse ? (
+          <section
+            className="skc-suggestions"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') close()
             }}
+            aria-label="Add a filter"
           >
-            <option value="all">all filters</option>
-            <option value="any">any filter</option>
-          </select>
-          <button className="skc-link" onClick={() => accept([])}>
-            Clear filters
+            <div className="skc-pair">
+              {field ? (
+                <button className="skc-link" onClick={() => chooseField()}>
+                  <FilterIcon name="back" />
+                  {fields[field]}
+                </button>
+              ) : (
+                <strong>Add a filter</strong>
+              )}
+              <ActionIcon aria-label="Close filters" onClick={close}>
+                <FilterIcon name="close" />
+              </ActionIcon>
+            </div>
+            {!field ? (
+              categories.map((k) => (
+                <button key={k} className="skc-option skc-category" onClick={() => chooseField(k)}>
+                  <FilterIcon name={k} size={20} />
+                  <strong>{fields[k]}</strong>
+                  <FilterIcon name="next" />
+                </button>
+              ))
+            ) : field === 'date' ? (
+              <div className="skc-actions">
+                <TextInput
+                  type="date"
+                  label="On or after"
+                  max={end || undefined}
+                  value={find}
+                  onChange={(e) => refine(e.target.value)}
+                />
+                <TextInput
+                  type="date"
+                  label="On or before"
+                  min={find || undefined}
+                  value={end}
+                  onChange={(e) => through(e.target.value)}
+                />
+                <Button
+                  disabled={query.pending || (!find && !end) || !!(find && end && end < find)}
+                  onClick={() => {
+                    const next = [...rules]
+                    if (find) next.push(['date', find])
+                    if (end) next.push(['until', end])
+                    accept(next)
+                  }}
+                >
+                  Add filter
+                </Button>
+              </div>
+            ) : (
+              <>
+                <TextInput
+                  aria-label={'Find ' + fields[field]}
+                  placeholder="Filter choices…"
+                  value={find}
+                  onChange={(e) => refine(e.target.value)}
+                />
+                <div className="skc-values">
+                  {choices.map(([v, n]) => (
+                    <button
+                      key={v}
+                      className="skc-option skc-category"
+                      disabled={query.pending || rules.some(([k, t]) => k === field && t === v)}
+                      onClick={() => accept([...rules, [field, v]])}
+                    >
+                      <FilterIcon name={field} />
+                      <strong>{ruleLabel([field, v])}</strong>
+                      <small>{count(n)}</small>
+                    </button>
+                  ))}
+                  {data && !choices.length && (
+                    <p>
+                      {find ? 'No matches. Try another name.' : 'No values for this filter yet. Choose another filter.'}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        ) : visible ? (
+          <section className="skc-suggestions">
+            <div className="skc-pair">
+              <strong>Suggested Filters</strong>
+              <small className="skc-keys">↑ ↓ to move　 ↵ to select</small>
+            </div>
+            <div role="listbox" aria-label="Suggested Filters" id="skc-options">
+              {options.map(({ rule, rules: next, count: n }, i) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active === i}
+                  id={'skc-' + i}
+                  key={JSON.stringify(rule)}
+                  className="skc-option"
+                  onClick={() => accept(next)}
+                >
+                  <FilterIcon name={rule[0]} size={20} />
+                  <span>{fields[rule[0]]}</span>
+                  <strong>{ruleLabel(rule)}</strong>
+                  <small>{count(n)}</small>
+                  <FilterIcon name="enter" size={16} />
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : (
+          !term &&
+          base.rules.length > 0 &&
+          base.join === 'all' &&
+          options.length > 0 && (
+            <div className="skc-refine">
+              <small>Refine by</small>
+              {options.map((s) => (
+                <button className="skc-chip" key={JSON.stringify(s.rule)} onClick={() => accept(s.rules)}>
+                  <FilterIcon name={s.rule[0]} size={16} />
+                  {ruleLabel(s.rule)}
+                </button>
+              ))}
+            </div>
+          )
+        )}
+        {!inferred && !unresolved && rules.length > 1 && (
+          <div className="skc-refine">
+            Match{' '}
+            <select
+              aria-label="Match filters"
+              value={join}
+              onChange={(e) => {
+                const mode = e.target.value as Filter['join']
+                set({ ...base, join: mode })
+              }}
+            >
+              <option value="all">all filters</option>
+              <option value="any">any filter</option>
+            </select>
+            <button className="skc-link" onClick={() => accept([])}>
+              Clear filters
+            </button>
+          </div>
+        )}
+        <PurposeEditor filter={base} change={set} disabled={busy} prepare={check} />
+        <IncludedCollections
+          parent={collection?.id}
+          value={base.children ?? []}
+          disabled={busy}
+          change={(children) => set({ ...base, children })}
+        />
+        <div className="skc-pair skc-head">
+          <div>
+            <h2 role="status">
+              {problem
+                ? 'Results unavailable'
+                : !data || (!data.count && query.pending)
+                  ? 'Searching…'
+                  : count(data.count)}
+            </h2>
+            {!!rules.length && <p>New matches will be added automatically.</p>}
+          </div>
+          <button className="skc-link" onClick={() => add(true)}>
+            <FilterIcon name="plus" />
+            Add documents
           </button>
         </div>
-      )}
-      <IncludedCollections
-        parent={collection?.id}
-        value={base.children ?? []}
-        disabled={busy}
-        change={(children) => set({ ...base, children })}
-      />
-      <div className="skc-pair skc-head">
-        <div>
-          <h2 role="status">
-            {problem
-              ? 'Results unavailable'
-              : !data || (!data.count && query.pending)
-                ? 'Searching…'
-                : count(data.count)}
-          </h2>
-          {!!rules.length && <p>New matches will be added automatically.</p>}
-        </div>
-        <button className="skc-link" onClick={() => add(true)}>
-          <FilterIcon name="plus" />
-          Add documents
-        </button>
-      </div>
-      {problem && (
-        <p role="alert">
-          {problem} <Button onClick={retry}>Retry</Button>
-        </p>
-      )}
-      {data && (
-        <>
-          {!valid && !browse && !data.related?.length && (
-            <div className="skc-empty">
-              <h2>What should this collection include?</h2>
-              <p>Type to see matches, pick a filter or add individual documents.</p>
-              <Button onClick={() => show(true)}>Choose a filter</Button>
-            </div>
-          )}
-          {valid && !query.pending && !data.total && (
-            <div className="skc-empty">
-              <h2>No matching documents</h2>
-              <p>Try another search or save these filters for future matches.</p>
-            </div>
-          )}
-          <DocumentRows
-            rows={data.rows}
-            term={data.highlight}
-            checked={(id) => !base.exclude.includes(id)}
-            toggle={toggle}
-          />
-          {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
-          {!!data.related?.length && !query.pending && (
-            <details className="skc-related" open={!!project && !valid}>
-              <summary>
-                {project ? 'Suggested Project Material' : 'Other Sources to Consider'} · {data.related.length}
-              </summary>
-              <p>Only the ones you select will be added.</p>
-              <DocumentRows
-                rows={data.related}
-                checked={() => false}
-                toggle={(id) => set({ ...base, include: [...new Set([...base.include, id])] })}
-              />
-            </details>
-          )}
-          {remaining.length > 0 && (
-            <details>
-              <summary>{count(remaining.length, 'other exclusion')}</summary>
-              {remaining.map((id) => (
-                <div className="skc-pair" key={id}>
-                  {id}
-                  <button className="skc-link" onClick={() => toggle(id)}>
-                    Restore
-                  </button>
-                </div>
-              ))}
-            </details>
-          )}
-          {data.missing.map((id) => (
-            <p role="alert" key={id}>
-              {id} is unavailable.{' '}
-              <button
-                className="skc-link"
-                onClick={() => set({ ...base, include: base.include.filter((v) => v !== id) })}
-              >
-                Remove from collection
-              </button>
-            </p>
-          ))}
-        </>
-      )}
+        {problem && (
+          <p role="alert">
+            {problem} <Button onClick={retry}>Retry</Button>
+          </p>
+        )}
+        {data && (
+          <>
+            {!valid && !browse && !data.related?.length && (
+              <div className="skc-empty">
+                <h2>What should this collection include?</h2>
+                <p>Type to see matches, pick a filter or add individual documents.</p>
+                <Button onClick={() => show(true)}>Choose a filter</Button>
+              </div>
+            )}
+            {valid && !query.pending && !data.total && (
+              <div className="skc-empty">
+                <h2>No matching documents</h2>
+                <p>Try another search or save these filters for future matches.</p>
+              </div>
+            )}
+            <DocumentRows
+              rows={data.rows}
+              term={data.highlight}
+              checked={(id) => !base.exclude.includes(id)}
+              toggle={toggle}
+            />
+            {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
+            {!!data.related?.length && !query.pending && (
+              <details className="skc-related" open={!!project && !valid}>
+                <summary>
+                  {project ? 'Suggested Project Material' : 'Other Sources to Consider'} · {data.related.length}
+                </summary>
+                <p>Only the ones you select will be added.</p>
+                <DocumentRows
+                  rows={data.related}
+                  checked={() => false}
+                  toggle={(id) => set({ ...base, include: [...new Set([...base.include, id])] })}
+                />
+              </details>
+            )}
+            {remaining.length > 0 && (
+              <details>
+                <summary>{count(remaining.length, 'other exclusion')}</summary>
+                {remaining.map((id) => (
+                  <div className="skc-pair" key={id}>
+                    {id}
+                    <button className="skc-link" onClick={() => toggle(id)}>
+                      Restore
+                    </button>
+                  </div>
+                ))}
+              </details>
+            )}
+            {data.missing.map((id) => (
+              <p role="alert" key={id}>
+                {id} is unavailable.{' '}
+                <button
+                  className="skc-link"
+                  onClick={() => set({ ...base, include: base.include.filter((v) => v !== id) })}
+                >
+                  Remove from collection
+                </button>
+              </p>
+            ))}
+          </>
+        )}
+      </CollectionConversation>
       {manual && (
         <ManualPicker
           filter={base}
