@@ -1,6 +1,6 @@
 ---
 created: 2026-09-01
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Chat model — the pieces under every chat host
@@ -118,8 +118,10 @@ it was about ([narrative](2026-10-07-rel-missed-what-the-clipped-transcript-hid.
 
 A chat, like every capture, links as many entities as it is really about, with no count limit (`autoRel.ts`,
 2026-12-02).
-Extraction lists every name the text discusses, projects of any status resolve, and the picker reads the whole text
-and links what its owner would later look it up under.
+Extraction lists every name the text discusses, and the picker reads the whole text and links what its owner
+would later look it up under.
+Only open projects can become new links.
+See [project eligibility and historical previews](../../../../lib/notebook/enrich/docs/README.md).
 A name that only comes up along the way is not linked.
 Asking which records a person would use to find the entry limits incidental links while allowing several main subjects.
 The alternatives are described in the [design note](2026-12-02-as-many-links-as-the-entry-is-about.md).
