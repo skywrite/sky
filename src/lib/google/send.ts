@@ -122,8 +122,10 @@ async function replyHeaders(
   { replyTo, subject, to }: Pick<EmailReview, 'replyTo' | 'subject' | 'to'>,
 ) {
   if (!replyTo) return
-  const { reply, inReplyTo, references } = await gmailReply(client, { account: client.email, ...replyTo })
-  if (reply.subject !== subject || reply.to.toLowerCase() !== emailLists({ to }).to[0]?.toLowerCase())
+  const [recipient] = emailLists({ to }).to
+  const source = { account: client.email, ...replyTo }
+  const { reply, inReplyTo, references } = await gmailReply(client, source, recipient)
+  if (reply.subject !== subject || reply.to.toLowerCase() !== recipient?.toLowerCase())
     throw new SendError(
       'The recipient or subject does not match the original Gmail message. Check the thread. Nothing was sent.',
     )
