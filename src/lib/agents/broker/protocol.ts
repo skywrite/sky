@@ -61,6 +61,28 @@ const form = z.strictObject({
   form: z.number().int().min(0).max(50),
 })
 const send = z.strictObject({ op: z.literal('send'), ...compose })
+const requestId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:-]+$/)
+const orderRef = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .regex(/^[A-Za-z0-9._:-]+$/)
+const currency = z.string().trim().min(2).max(12).toUpperCase()
+const price = z.strictObject({ currency, minor: z.number().int().min(1).max(100_000_000) })
+const listing = z.strictObject({
+  url,
+  seller: line,
+  product: line,
+  variant: line.optional(),
+  quantity: z.number().int().min(1).max(20).default(1),
+  observedPrice: price,
+})
 export const action = z.discriminatedUnion('op', [
   ...folderAction.options,
   z.strictObject({ op: z.literal('accounts') }),
@@ -70,6 +92,33 @@ export const action = z.discriminatedUnion('op', [
   send,
   z.strictObject({ op: z.literal('browse'), url }),
   form,
+  z.strictObject({ op: z.literal('purchasing.capabilities') }),
+  z.strictObject({ op: z.literal('purchasing.propose'), requestId, listing }),
+  z.strictObject({
+    op: z.literal('purchasing.quote'),
+    orderRef,
+    deliveryAddressId: orderRef.optional(),
+    recipientLabel: line.optional(),
+    shippingMinor: z.number().int().min(0).max(10_000_000).optional(),
+    taxMinor: z.number().int().min(0).max(10_000_000).optional(),
+  }),
+  z.strictObject({
+    op: z.literal('purchasing.purchase'),
+    requestId,
+    orderRef,
+    quoteRevision: z.number().int().min(1),
+  }),
+  z.strictObject({
+    op: z.literal('purchasing.buy'),
+    requestId,
+    listing,
+    deliveryAddressId: orderRef.optional(),
+    recipientLabel: line.optional(),
+    shippingMinor: z.number().int().min(0).max(10_000_000).optional(),
+    taxMinor: z.number().int().min(0).max(10_000_000).optional(),
+  }),
+  z.strictObject({ op: z.literal('purchasing.status'), orderRef }),
+  z.strictObject({ op: z.literal('purchasing.receipt'), orderRef }),
 ])
 export type Action = z.infer<typeof action>
 export type External = z.infer<typeof send> | z.infer<typeof form> | FolderChange
@@ -156,6 +205,10 @@ export type Result = {
   messages?: Message[]
   content?: string
   reference?: string
+  state?: string
+  reason?: string
+  capabilities?: Record<string, unknown>
+  order?: Record<string, unknown>
 }
 export type Report = {
   settings: Preferences

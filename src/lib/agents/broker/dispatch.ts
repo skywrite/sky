@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { MoneyError, type MoneyStore } from '#lib/money/store.ts'
+import type { PurchaseOrder } from '#lib/money/types.ts'
 import { folderRequest } from '../folders/broker.ts'
 import type { FolderAction } from '../folders/protocol.ts'
 import { AgentError, type AgentsHost } from '../host.ts'
@@ -32,10 +34,47 @@ import {
   type Policy,
 } from './state.ts'
 
+function isPurchasingOp(
+  input: Action,
+): input is Extract<
+  Action,
+  | { op: 'purchasing.capabilities' }
+  | { op: 'purchasing.propose' }
+  | { op: 'purchasing.quote' }
+  | { op: 'purchasing.purchase' }
+  | { op: 'purchasing.buy' }
+  | { op: 'purchasing.status' }
+  | { op: 'purchasing.receipt' }
+> {
+  return input.op.startsWith('purchasing.')
+}
+
+/** Narrow, scoped order view safe to return to the calling agent (never exposes street addresses or payment fields). */
+function scopedOrderView(order: PurchaseOrder) {
+  return {
+    reference: order.id,
+    revision: order.revision,
+    state: order.state,
+    reason: order.reasonCode,
+    product: order.item.product,
+    variant: order.item.variant,
+    quantity: order.item.quantity,
+    seller: order.item.seller,
+    total: { currency: order.pricing.currency, minor: order.pricing.totalMinor },
+    recipientLabel: order.delivery.recipientLabel,
+    deliveryStatus: order.delivery.status,
+    orderNumber: order.merchant.orderNumber,
+    receiptStatus: order.merchant.receiptStatus,
+  }
+}
+
 function authorize(state: Policy, accounts: Account[], input: Exclude<Action, FolderAction>) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   if (input.op === 'accounts')
     return { mode: 'allow', version: '', sender: '', detail: 'List granted accounts', account: undefined }
+  if (isPurchasingOp(input)) {
+    return { mode: 'allow', version: String(state.version), sender: 'money', detail: input.op, account: undefined }
+  }
   if (input.op === 'browse' || input.op === 'submit') {
     const mode = webDecision(input, state.settings)
     if (mode === 'off') throw new AgentError('This browser action is disabled.')
@@ -72,7 +111,14 @@ export function available(state: Policy, accounts: Account[]): Available[] {
   })
 }
 
-export function broker(host: AgentsHost, b: Binding, open = openSession, web = browser, trashDir?: string) {
+export function broker(
+  host: AgentsHost,
+  b: Binding,
+  open = openSession,
+  web = browser,
+  money?: MoneyStore,
+  trashDir?: string,
+) {
   const local = localOf(b)
   function locked<T>(operation: (state: Policy, accounts: Account[]) => Promise<T>) {
     return host.withAgent(b.key, async (current) => {
@@ -158,7 +204,11 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
           detail = input.op + ('path' in input ? ' · ' + input.path : '')
           return { result: await folderRequest(local, state, input, facts, approved, trashDir) }
         }
-        source = input.op === 'browse' || input.op === 'submit' ? 'browser' : 'message'
+        source = isPurchasingOp(input)
+          ? 'policy'
+          : input.op === 'browse' || input.op === 'submit'
+            ? 'browser'
+            : 'message'
         detail = input.op
         const auth = authorize(state, accounts, input)
         detail = auth.detail
@@ -202,7 +252,207 @@ export function broker(host: AgentsHost, b: Binding, open = openSession, web = b
           if (current.version !== auth.version || current.mode !== auth.mode) throw new AgentError(changed)
         })
       let result: Result
-      if (input.op === 'browse' || input.op === 'submit') {
+      if (isPurchasingOp(input)) {
+        if (!money) throw new AgentError('Purchasing is not configured on the owner’s Sky.')
+        try {
+          if (input.op === 'purchasing.capabilities') {
+            const { grant, authority } = await money.getAgentGrant(b.key)
+            result = {
+              ok: true,
+              message: authority.limitingRule,
+              capabilities: {
+                level: grant.level,
+                canPropose: authority.canPropose,
+                canExecute: authority.canExecute,
+                canAutoBuy: authority.canAutoBuy,
+                paused: authority.paused,
+                currency: authority.currency,
+                perOrderCapMinor: authority.perOrderCapMinor,
+                autoApproveUpToMinor: authority.autoApproveUpToMinor,
+                effectiveRemainingMinor: authority.effectiveRemainingMinor,
+                itemScope: grant.itemScope,
+                allowedSellers: grant.allowedSellers,
+              },
+            }
+          } else if (input.op === 'purchasing.propose') {
+            const order = await money.proposePurchase({
+              requestId: input.requestId,
+              source: { kind: 'agent', agentKey: b.key, label: b.key },
+              listing: {
+                url: input.listing.url,
+                seller: input.listing.seller,
+                product: input.listing.product,
+                variant: input.listing.variant,
+                quantity: input.listing.quantity,
+                observedPrice: input.listing.observedPrice,
+              },
+            })
+            result = {
+              ok: true,
+              reference: order.id,
+              state: order.state,
+              message: 'Ready to review. No order placed.',
+              order: scopedOrderView(order),
+            }
+          } else if (input.op === 'purchasing.quote') {
+            const existing = await money.read((s) =>
+              s.orders.find((o) => o.id === input.orderRef && o.source.agentKey === b.key),
+            )
+            if (!existing) throw new AgentError('This purchase reference is unavailable.')
+            const { authority } = await money.getAgentGrant(b.key)
+            if (!authority.canExecute) {
+              result = {
+                ok: false,
+                reference: existing.id,
+                state: 'blocked',
+                reason: 'propose_only',
+                message: authority.limitingRule,
+              }
+            } else {
+              const quoted = await money.quoteOrder(existing.id, {
+                addressId: input.deliveryAddressId,
+                recipientLabel: input.recipientLabel,
+                shippingMinor: input.shippingMinor,
+                taxMinor: input.taxMinor,
+                actor: { kind: 'agent', agentKey: b.key },
+              })
+              result = {
+                ok: true,
+                reference: quoted.id,
+                state: quoted.state,
+                message: 'Quote ready. Confirm authority before submitting.',
+                order: scopedOrderView(quoted),
+              }
+            }
+          } else if (input.op === 'purchasing.purchase') {
+            const existing = await money.read((s) =>
+              s.orders.find((o) => o.id === input.orderRef && o.source.agentKey === b.key),
+            )
+            if (!existing) throw new AgentError('This purchase reference is unavailable.')
+            const updated = await money.submitPurchase({
+              orderId: existing.id,
+              requestId: input.requestId,
+              quoteRevision: input.quoteRevision,
+              actor: { kind: 'agent', agentKey: b.key },
+            })
+            result = {
+              ok: updated.state !== 'blocked',
+              reference: updated.id,
+              state: updated.state,
+              reason: updated.reasonCode,
+              message:
+                updated.state === 'confirmed'
+                  ? 'Order confirmed by merchant.'
+                  : updated.state === 'needs_review'
+                    ? 'Waiting for owner review in Needs You and Money.'
+                    : (updated.reasonMessage ?? `Order state is ${updated.state}.`),
+              order: scopedOrderView(updated),
+            }
+          } else if (input.op === 'purchasing.buy') {
+            const proposed = await money.proposePurchase({
+              requestId: input.requestId,
+              source: { kind: 'agent', agentKey: b.key, label: b.key },
+              listing: {
+                url: input.listing.url,
+                seller: input.listing.seller,
+                product: input.listing.product,
+                variant: input.listing.variant,
+                quantity: input.listing.quantity,
+                observedPrice: input.listing.observedPrice,
+              },
+              shippingMinor: input.shippingMinor,
+              taxMinor: input.taxMinor,
+              addressId: input.deliveryAddressId,
+              recipientLabel: input.recipientLabel,
+            })
+            const { authority } = await money.getAgentGrant(b.key)
+            if (!authority.canExecute) {
+              result = {
+                ok: true,
+                reference: proposed.id,
+                state: proposed.state,
+                message: 'Proposed for owner review in Money and Needs You. No order placed.',
+                order: scopedOrderView(proposed),
+              }
+            } else {
+              const quoted =
+                proposed.state === 'proposed'
+                  ? await money.quoteOrder(proposed.id, {
+                      addressId: input.deliveryAddressId,
+                      recipientLabel: input.recipientLabel,
+                      shippingMinor: input.shippingMinor,
+                      taxMinor: input.taxMinor,
+                      actor: { kind: 'agent', agentKey: b.key },
+                    })
+                  : proposed
+              const updated =
+                quoted.state === 'quoted'
+                  ? await money.submitPurchase({
+                      orderId: quoted.id,
+                      requestId: `buy:${input.requestId}`,
+                      quoteRevision: quoted.revision,
+                      actor: { kind: 'agent', agentKey: b.key },
+                    })
+                  : quoted
+              result = {
+                ok: updated.state !== 'blocked',
+                reference: updated.id,
+                state: updated.state,
+                reason: updated.reasonCode,
+                message:
+                  updated.state === 'confirmed'
+                    ? `Order confirmed${updated.merchant.orderNumber ? ` (#${updated.merchant.orderNumber})` : ''}.`
+                    : updated.state === 'needs_review'
+                      ? 'Waiting for owner review in Needs You and Money.'
+                      : (updated.reasonMessage ?? `Order state is ${updated.state}.`),
+                order: scopedOrderView(updated),
+              }
+            }
+          } else if (input.op === 'purchasing.status') {
+            const existing = await money.read((s) =>
+              s.orders.find((o) => o.id === input.orderRef && o.source.agentKey === b.key),
+            )
+            if (!existing) throw new AgentError('This purchase reference is unavailable.')
+            result = {
+              ok: true,
+              reference: existing.id,
+              state: existing.state,
+              reason: existing.reasonCode,
+              message: existing.reasonMessage ?? `Order is ${existing.state}.`,
+              order: scopedOrderView(existing),
+            }
+          } else {
+            const existing = await money.read((s) =>
+              s.orders.find((o) => o.id === input.orderRef && o.source.agentKey === b.key),
+            )
+            if (!existing) throw new AgentError('This purchase reference is unavailable.')
+            if (existing.merchant.receiptStatus !== 'verified') {
+              result = {
+                ok: true,
+                reference: existing.id,
+                state: existing.state,
+                message: 'Receipt is not yet verified.',
+                order: scopedOrderView(existing),
+              }
+            } else {
+              result = {
+                ok: true,
+                reference: existing.id,
+                state: existing.state,
+                message: `Verified receipt ${existing.merchant.receiptRef ?? existing.merchant.orderNumber ?? ''}.`,
+                order: {
+                  ...scopedOrderView(existing),
+                  receiptRef: existing.merchant.receiptRef,
+                  confirmedAt: existing.merchant.confirmedAt,
+                },
+              }
+            }
+          }
+        } catch (err) {
+          if (err instanceof MoneyError) throw new AgentError(err.message)
+          throw err
+        }
+      } else if (input.op === 'browse' || input.op === 'submit') {
         result = await web(local, settings, input, check)
       } else if (input.op === 'draft') {
         await check()

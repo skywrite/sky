@@ -30,10 +30,11 @@ import {
   visible,
 } from './state.ts'
 
-type Config = { DIR_SKY_LOCAL: string; agentRoots(key: string): Roots }
+type Config = { DIR_SKY_LOCAL: string; DIR_USER_DATA?: string; agentRoots(key: string): Roots }
 type Connection = { binding: Binding; channel: ReturnType<typeof launchBroker> }
 export function createBrokerManager(host: AgentsHost, config: Config, hold: () => () => void) {
   const owner = config.DIR_SKY_LOCAL
+  const moneyDir = config.DIR_USER_DATA ? join(config.DIR_USER_DATA, 'money') : undefined
   const active = new Map<string, Connection>()
   const observers = new Map<string, { registration: string; stop: () => void }>()
   const opening = new Map<string, Promise<void>>()
@@ -44,6 +45,7 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
     owner,
     roots: config.agentRoots(key),
     binary,
+    ...(moneyDir ? { moneyDir } : {}),
   })
   function disconnect(key: string) {
     const current = active.get(key)

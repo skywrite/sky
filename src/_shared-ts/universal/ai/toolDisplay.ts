@@ -6,6 +6,7 @@ const TOOL_PRESENTATION: Readonly<Record<string, { displayName: string }>> = {
   install_packages: { displayName: 'Install Ubuntu packages' },
   agent_broker: { displayName: 'Agent resources' },
   linked_folders: { displayName: 'Linked folders' },
+  buy_item: { displayName: 'Purchasing' },
   ai_image: { displayName: 'AI Image' },
   google_agent: { displayName: 'Google Agent' },
   google_email_trash: { displayName: 'Gmail Trash' },
