@@ -10,6 +10,8 @@ import {
 import { LocationPicker } from '../places/LocationPicker.tsx'
 import type { LightboxImage } from './CardLightbox.tsx'
 import { EmailAddresses } from './EmailAddresses.tsx'
+import { type ProfileDraft } from './nameDraft.ts'
+import { NameFields } from './NameFields.tsx'
 import { OrganizationFields } from './OrganizationFields.tsx'
 import { contactReview } from './organizations.ts'
 import { PersonTags } from './PersonTags.tsx'
@@ -34,6 +36,7 @@ export function ProfileFormFields({
   attachedCards,
   autoFocusName = true,
   onFieldChange,
+  onPatch,
   onNotesChange,
   onMoreToggle,
   onNamesakeChange,
@@ -45,7 +48,7 @@ export function ProfileFormFields({
   profile?: ProfileDetail
   organizations: OrganizationEditor
   groups: string[]
-  draft: ProfileFields
+  draft: ProfileDraft
   notes: string
   more: boolean
   duplicates: ProfileSummary[]
@@ -53,6 +56,7 @@ export function ProfileFormFields({
   attachedCards?: AttachedCardPreview[]
   autoFocusName?: boolean
   onFieldChange: <K extends keyof ProfileFields>(key: K, value: ProfileFields[K]) => void
+  onPatch: (patch: Partial<ProfileDraft>) => void
   onNotesChange: (value: string) => void
   onMoreToggle: () => void
   onNamesakeChange: (value: boolean) => void
@@ -126,59 +130,70 @@ export function ProfileFormFields({
       {list('phonePersonal', 'Personal phone', 'Personal phone number')}
     </div>
   )
+  const duplicatesBlock =
+    duplicates.length > 0 ? (
+      <div className="sky-people-duplicates">
+        <p>Already in your notebook:</p>
+        {duplicates.map((item) => (
+          <a
+            key={item.id}
+            href={profileHref(item)}
+            onClick={(event) => {
+              if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              onDuplicateClick(profileHref(item))
+            }}
+          >
+            {item.name} · {item.title || item.sites[0] || item.id}
+          </a>
+        ))}
+        {type === 'person' ? (
+          <Checkbox
+            label="This is a different person with the same name"
+            checked={namesake}
+            onChange={(event) => onNamesakeChange(event.currentTarget.checked)}
+          />
+        ) : (
+          <p>An organization needs a name of its own.</p>
+        )}
+      </div>
+    ) : null
+
   return (
     <div className="sky-people-form-fields" data-type={type}>
-      <div className={type === 'person' ? 'sky-people-form-row' : undefined}>
-        <TextInput
-          label="Name"
-          placeholder={type === 'person' ? 'Full name' : 'Organization name'}
-          required
+      {type === 'person' ? (
+        <NameFields
+          preferred={draft.name}
+          legal={draft.legalName}
+          others={draft.aliases}
           autoFocus={autoFocusName}
-          value={draft.name}
-          onChange={(event) => onFieldChange('name', event.currentTarget.value)}
-          maxLength={300}
+          afterPrimary={duplicatesBlock}
+          onChange={({ preferred, legal, others }) => onPatch({ name: preferred, legalName: legal, aliases: others })}
         />
+      ) : (
+        <>
+          <TextInput
+            label="Name"
+            placeholder="Organization name"
+            required
+            autoFocus={autoFocusName}
+            value={draft.name}
+            onChange={(event) => onFieldChange('name', event.currentTarget.value)}
+            maxLength={300}
+          />
+          {duplicatesBlock}
+          {aliases}
+        </>
+      )}
 
-        {type === 'person' && (
+      {type === 'person' ? (
+        <>
           <TextInput
             label="Role"
             placeholder="What they do"
             value={draft.title}
             onChange={(event) => onFieldChange('title', event.currentTarget.value)}
           />
-        )}
-      </div>
-      {duplicates.length > 0 && (
-        <div className="sky-people-duplicates">
-          <p>Already in your notebook:</p>
-          {duplicates.map((item) => (
-            <a
-              key={item.id}
-              href={profileHref(item)}
-              onClick={(event) => {
-                if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                event.preventDefault()
-                onDuplicateClick(profileHref(item))
-              }}
-            >
-              {item.name} · {item.title || item.sites[0] || item.id}
-            </a>
-          ))}
-          {type === 'person' ? (
-            <Checkbox
-              label="This is a different person with the same name"
-              checked={namesake}
-              onChange={(event) => onNamesakeChange(event.currentTarget.checked)}
-            />
-          ) : (
-            <p>An organization needs a name of its own.</p>
-          )}
-        </div>
-      )}
-
-      {type === 'org' && aliases}
-      {type === 'person' ? (
-        <>
           <OrganizationFields editor={organizations} name={draft.name} />
           <div className="sky-people-contacts" ref={contacts}>
             {review && kept !== review.message && (
@@ -301,7 +316,6 @@ export function ProfileFormFields({
 
       {more && (
         <div className="sky-people-more-section">
-          {type === 'person' && aliases}
           <LocationPicker
             value={draft.location}
             valueLabel={profile?.location === draft.location ? profile.locationLabel : ''}

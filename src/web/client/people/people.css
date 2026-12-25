@@ -901,6 +901,87 @@
   flex-direction: column;
   gap: 18px;
 }
+.sky-people-names {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.sky-people-name-field {
+  min-width: 0;
+}
+.sky-people-name-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+.sky-people-name-promote,
+.sky-people-alias-promote {
+  color: var(--sky-accent);
+  background: none;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.sky-people-name-promote {
+  font-size: 13.5px;
+  flex: none;
+}
+.sky-people-name-promote:hover,
+.sky-people-alias-promote:hover {
+  text-decoration: underline;
+}
+.sky-people-name-promote:focus-visible,
+.sky-people-alias-promote:focus-visible {
+  outline: 2px solid var(--sky-action-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.sky-people-name-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sky-text-2);
+}
+.sky-people-alias {
+  max-width: 100%;
+}
+.sky-people-alias-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+}
+.sky-people-alias-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sky-people-alias-promote {
+  flex: none;
+  font-size: 12px;
+  padding-left: 7px;
+  border-left: 1px solid var(--sky-border-soft);
+}
+.sky-people-name-order-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  color: var(--sky-text-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+  padding: 9px 10px 9px 14px;
+  border-radius: var(--mantine-radius-md);
+  background: var(--sky-side);
+  overflow-wrap: anywhere;
+}
+.sky-people-name-order-hint .sky-button {
+  margin-left: auto;
+  flex: none;
+}
 .sky-people-emails-label {
   display: flex;
   align-items: center;
@@ -1288,6 +1369,7 @@
     padding: 14px 18px max(18px, env(safe-area-inset-bottom));
   }
   .sky-people-form-fields[data-type='person'],
+  .sky-people-names,
   .sky-people-contacts {
     gap: 16px;
   }

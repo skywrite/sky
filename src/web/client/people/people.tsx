@@ -2,6 +2,7 @@ import './people.css'
 import { ActionIcon, Button, Modal, Select, Textarea, TextInput } from '@mantine/core'
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { SOCIAL_NETWORK_LABEL, type SocialImport } from '#lib/social/types.ts'
+import { splitPersonNames } from '#shared/models/Person/names.ts'
 import {
   groupHref,
   newGroupHref,
@@ -186,13 +187,17 @@ function ProfilePage({
   const emails = [...new Set([...profile.emailBusiness, ...profile.emailPersonal])]
   const phones = [...new Set([...profile.phoneBusiness, ...profile.phonePersonal])]
   const pending = profile.organizationLookups?.filter((job) => !job.error).map((job) => job.name)
+  const personNames = profile.type === 'person' ? splitPersonNames([profile.name, ...profile.aliases]) : null
+  const legalName = personNames?.legal
+  const otherNames = personNames ? personNames.others : profile.aliases
   const hasDetails = Boolean(
     emails.length ||
     phones.length ||
     profile.sites.length ||
     profile.location ||
     profile.met ||
-    profile.aliases.length ||
+    legalName ||
+    otherNames.length ||
     profile.current.length ||
     profile.past.length ||
     profile.tags.length,
@@ -399,10 +404,16 @@ function ProfilePage({
                 <dd>{profile.met}</dd>
               </>
             )}
-            {profile.aliases.length > 0 && (
+            {legalName && (
+              <>
+                <dt>Legal name</dt>
+                <dd>{legalName}</dd>
+              </>
+            )}
+            {otherNames.length > 0 && (
               <>
                 <dt>Also known as</dt>
-                <dd>{profile.aliases.join(', ')}</dd>
+                <dd>{otherNames.join(', ')}</dd>
               </>
             )}
           </dl>

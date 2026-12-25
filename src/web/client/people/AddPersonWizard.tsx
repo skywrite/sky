@@ -9,7 +9,6 @@ import {
   type SocialNetwork,
 } from '#lib/social/types.ts'
 import {
-  blankProfile,
   organizationMatches,
   type PeopleIndex,
   type ProfileDetail,
@@ -20,6 +19,7 @@ import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { placesApi } from '../places/placesApi.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
+import { blankDraft, draftToProfileFields, mergeImportedNames, type ProfileDraft } from './nameDraft.ts'
 import { OrganizationUndo } from './OrganizationUndo.tsx'
 import { peopleApi, peopleUpload, saveProfile } from './peopleApi.ts'
 import { PeopleImportProgress } from './peopleImportProgress.tsx'
@@ -279,7 +279,7 @@ export function AddPersonWizard({
   const scanAbort = useRef<AbortController | null>(null)
 
   // Review / form state
-  const [draft, setDraft] = useState<ProfileFields>(() => blankProfile('person'))
+  const [draft, setDraft] = useState<ProfileDraft>(() => blankDraft('person'))
   const [notes, setNotes] = useState('')
   const [more, setMore] = useState(false)
   const [namesake, setNamesake] = useState(false)
@@ -290,7 +290,7 @@ export function AddPersonWizard({
   const [leaveFor, setLeaveFor] = useState<string | null>(null)
 
   const appliedJobId = useRef<string | null>(null)
-  const initialSnapshot = useRef(JSON.stringify(blankProfile('person')))
+  const initialSnapshot = useRef(JSON.stringify(blankDraft('person')))
   const frontPhotoRef = useRef<LocalPhoto | null>(null)
   const backPhotoRef = useRef<LocalPhoto | null>(null)
   frontPhotoRef.current = frontPhoto
@@ -299,10 +299,11 @@ export function AddPersonWizard({
   const running = job?.status === 'running'
   const networkAvailable = index.socialNetworks?.[network] ?? (network === 'linkedin' && index.linkedInAvailable)
   const duplicates = index.people.filter((item) => plain(item.name) === plain(draft.name) && Boolean(draft.name.trim()))
-  const organizations = useOrganizationEditor(draft, index.orgs, (next) => {
-    setDraft((old) => ({ ...old, ...next }))
+  const patchDraft = (patch: Partial<ProfileDraft>) => {
+    setDraft((old) => ({ ...old, ...patch }))
     setDiscard(false)
-  })
+  }
+  const organizations = useOrganizationEditor(draft, index.orgs, patchDraft)
   const dirty = initialSnapshot.current !== JSON.stringify(draft) || Boolean(notes.trim()) || attachedCards.length > 0
 
   const dialogHeading =
@@ -380,8 +381,7 @@ export function AddPersonWizard({
     const networkLabel = SOCIAL_NETWORK_LABEL[imported.network]
     setDraft((old) => ({
       ...old,
-      name: old.name || imported.name,
-      aliases: uniqueText([...old.aliases, ...imported.aliases]),
+      ...mergeImportedNames(old, { name: imported.name, aliases: imported.aliases }),
       title: old.title || imported.title,
       location: old.location || imported.location,
       emailBusiness: uniqueText([...old.emailBusiness, ...imported.emailBusiness]),
@@ -559,8 +559,7 @@ export function AddPersonWizard({
       })
       setDraft((old) => ({
         ...old,
-        name: old.name || scanned.name,
-        aliases: uniqueText([...old.aliases, ...scanned.aliases]),
+        ...mergeImportedNames(old, { name: scanned.name, aliases: scanned.aliases }),
         title: old.title || scanned.title,
         location: old.location || scanned.location,
         emailBusiness: uniqueText([...old.emailBusiness, ...scanned.emailBusiness]),
@@ -586,11 +585,7 @@ export function AddPersonWizard({
       )
       setMore(
         Boolean(
-          scanned.aliases.length ||
-          scanned.location ||
-          scanned.sites.length ||
-          scanned.emailPersonal.length ||
-          scanned.phonePersonal.length,
+          scanned.location || scanned.sites.length || scanned.emailPersonal.length || scanned.phonePersonal.length,
         ),
       )
       setSource('card')
@@ -615,7 +610,7 @@ export function AddPersonWizard({
     setError('')
     try {
       const saved = await saveProfile({
-        ...draft,
+        ...draftToProfileFields(draft),
         notes,
         allowNamesake: namesake,
         ...(attachedCards.length
@@ -1087,6 +1082,7 @@ export function AddPersonWizard({
                   namesake={namesake}
                   attachedCards={attachedCards}
                   onFieldChange={setField}
+                  onPatch={patchDraft}
                   onNotesChange={(value) => {
                     setNotes(value)
                     setDiscard(false)

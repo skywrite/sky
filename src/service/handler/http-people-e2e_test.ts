@@ -483,7 +483,7 @@ test(
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
           await capture('07-mobile-person')
           await page.getByRole('button', { name: 'Edit', exact: true }).click()
-          await page.getByRole('textbox', { name: 'Name', exact: true }).waitFor()
+          await page.getByRole('textbox', { name: 'Preferred name', exact: true }).waitFor()
           await capture('08-mobile-edit')
           await page.getByRole('button', { name: 'Cancel', exact: true }).click()
           settings.theme = 'dark'
@@ -802,7 +802,7 @@ test(
             .first()
             .click()
           await tab.getByRole('button', { name: /Enter details manually/ }).click()
-          await tab.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
+          await tab.getByRole('textbox', { name: 'Preferred name', exact: true }).fill(name)
           await tab.getByRole('button', { name: 'More details', exact: true }).click()
         }
 
@@ -843,7 +843,7 @@ test(
         await dialog.getByText('Not linked to a saved place yet.', { exact: true }).waitFor()
         await capture('location-03-old-text')
         await location.fill('Nowhere at all')
-        await dialog.getByRole('textbox', { name: 'Name', exact: true }).click()
+        await dialog.getByRole('textbox', { name: 'Preferred name', exact: true }).click()
         const afterTyping = await valueOf()
         await dialog.getByRole('button', { name: 'Use Burlington, VT, USA', exact: true }).click()
         const chosen = await valueOf()
@@ -1243,7 +1243,7 @@ test(
         await page.goto(base + '/people')
         await page.getByRole('button', { name: /Add person/ }).click()
         await dialog.getByRole('button', { name: /Enter details manually/ }).click()
-        await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Sam Rivera')
+        await dialog.getByRole('textbox', { name: 'Preferred name', exact: true }).fill('Sam Rivera')
         await capture('job-06-empty')
         const tags = dialog.getByRole('combobox', { name: 'Tags', exact: true })
         await tags.fill('Advisors')
@@ -1652,6 +1652,131 @@ test(
         await page.locator('.wire.association .wire-label').click()
         await dialog.getByRole('button', { name: 'Cancel' }).click()
         await capture('canvas-links')
+      })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'People names: show Legal name separately from Also known as, save in order, and support Make preferred',
+    timeout: 60_000,
+  },
+  async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-people-names-'))
+    try {
+      const [peopleDir, orgsDir] = ['people', 'orgs'].map((dir) => path.join(root, dir))
+      await Promise.all([mkdir(peopleDir), mkdir(orgsDir)])
+      await writeFile(
+        path.join(peopleDir, 'Matt-Bell.md'),
+        '---\nname:\n  - Matt Bell\n  - Matthew James Bell\n  - MB\n  - Dr Bell\n---\n\n# Matt Bell\n',
+      )
+      await writeFile(
+        path.join(peopleDir, 'Ann-Bell.md'),
+        `---\nname:\n  - Ann Bell\n  - AB\n  - Dr Ann Bell\n---\n\n# Ann Bell\n\n${'History line. '.repeat(25_000)}\n`,
+      )
+      await writeFile(
+        path.join(peopleDir, 'Formal-Bell.md'),
+        '---\nname:\n  - William Bell\n  - Bill Bell\n---\n\n# William Bell\n',
+      )
+      const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir] })
+      const app = createTestHttpApp([peopleDir, orgsDir], {
+        markdownStore: store,
+        people: { peopleDir, orgsDir, stateDir: path.join(root, '.state') },
+      })
+      await withPeopleServer(t, app, { width: 1280, height: 900 }, async ({ base, page, errors, capture }) => {
+        page.setDefaultTimeout(7000)
+        const details = page.getByRole('complementary', { name: 'Profile details' })
+        const dialog = page.getByRole('dialog')
+
+        // 1. Matt Bell shows Legal name and Also known as separately
+        await page.goto(`${base}/people/people/Matt-Bell.md`)
+        await page.getByRole('heading', { name: 'Matt Bell', exact: true }).waitFor()
+        const mattDetails = await details.locator('dl dt, dl dd').allTextContents()
+        await capture('names-01-profile')
+
+        // 2. Edit Matt Bell: promote MB while keeping Matthew James Bell as Legal name
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        const preferredInput = dialog.getByRole('textbox', { name: 'Preferred name', exact: true })
+        const legalInput = dialog.getByRole('textbox', { name: 'Legal name (optional)', exact: true })
+        await preferredInput.waitFor()
+        const initialEditorValues = [await preferredInput.inputValue(), await legalInput.inputValue()]
+        await capture('names-02-editor')
+        await dialog.getByRole('button', { name: 'Make MB preferred', exact: true }).click()
+        const promotedEditorValues = [await preferredInput.inputValue(), await legalInput.inputValue()]
+        await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+        await page.getByRole('heading', { name: 'MB', exact: true }).waitFor()
+        const mattAfter = await readFile(path.join(peopleDir, 'Matt-Bell.md'), 'utf8')
+        const mbDetails = await details.locator('dl dt, dl dd').allTextContents()
+
+        // 3. Ann Bell has initials + title, so no Legal name row is shown
+        await page.goto(`${base}/people/people/Ann-Bell.md`)
+        await page.getByRole('heading', { name: 'Ann Bell', exact: true }).waitFor()
+        const annDetails = await details.locator('dl dt, dl dd').allTextContents()
+
+        // Add a legal name and an un-committed alias on a >300 KB profile, then click Save directly
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await legalInput.fill('Ann Marie Bell')
+        await dialog.getByRole('combobox', { name: 'Also known as', exact: true }).fill('Annie')
+        await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+        await details.getByText('Ann Marie Bell', { exact: true }).waitFor()
+        const annAfter = await readFile(path.join(peopleDir, 'Ann-Bell.md'), 'utf8')
+
+        // 4. Inverted formal-first profile surfaces the lint hint with one-click fix
+        await page.goto(`${base}/people/people/Formal-Bell.md`)
+        await page.getByRole('heading', { name: 'William Bell', exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await dialog.getByText('“William Bell” looks like the legal name for “Bill Bell”.', { exact: true }).waitFor()
+        await capture('names-03-lint-hint')
+        await dialog.getByRole('button', { name: 'Make Bill Bell preferred', exact: true }).first().click()
+        const formalFixed = [await preferredInput.inputValue(), await legalInput.inputValue()]
+        await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+        await page.getByRole('heading', { name: 'Bill Bell', exact: true }).waitFor()
+        // Renaming William Bell opens the Update references dialog; dismiss it before continuing.
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden' })
+        const billAfter = await readFile(path.join(peopleDir, 'Formal-Bell.md'), 'utf8')
+
+        // 5. Check mobile layout has no horizontal overflow
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await preferredInput.waitFor()
+        const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+        await capture('names-04-mobile-editor')
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+        assert({
+          given: 'profiles with legal names, non-legal aliases, editor promotions, and an inverted formal name',
+          should: 'render Legal name and Also known as cleanly and persist [preferred, legal, ...others]',
+          actual: {
+            mattDetails,
+            initialEditorValues,
+            promotedEditorValues,
+            mbDetails,
+            mattOrder: mattAfter.includes('- MB\n  - Matthew James Bell\n  - Matt Bell\n  - Dr Bell'),
+            annDetails,
+            annOrder: annAfter.includes('- Ann Bell\n  - Ann Marie Bell\n  - AB\n  - Dr Ann Bell\n  - Annie'),
+            formalFixed,
+            billOrder: billAfter.includes('- Bill Bell\n  - William Bell'),
+            mobileOverflow,
+            errors,
+          },
+          expected: {
+            mattDetails: ['Legal name', 'Matthew James Bell', 'Also known as', 'MB, Dr Bell'],
+            initialEditorValues: ['Matt Bell', 'Matthew James Bell'],
+            promotedEditorValues: ['MB', 'Matthew James Bell'],
+            mbDetails: ['Legal name', 'Matthew James Bell', 'Also known as', 'Matt Bell, Dr Bell'],
+            mattOrder: true,
+            annDetails: ['Also known as', 'AB, Dr Ann Bell'],
+            annOrder: true,
+            formalFixed: ['Bill Bell', 'William Bell'],
+            billOrder: true,
+            mobileOverflow: false,
+            errors: [],
+          },
+        })
       })
     } finally {
       await rm(root, { recursive: true, force: true })

@@ -2,7 +2,6 @@ import { ActionIcon, Button, Modal } from '@mantine/core'
 import { useRef, useState } from 'react'
 import type { SocialImport } from '#lib/social/types.ts'
 import {
-  blankProfile,
   type PeopleIndex,
   type ProfileDetail,
   type ProfileFields,
@@ -11,6 +10,7 @@ import {
 import { useDialogTitle } from '../lib/useDialogTitle.ts'
 import { useNarrowLayout } from '../shell/useNarrowLayout.ts'
 import { AddPersonWizard } from './AddPersonWizard.tsx'
+import { blankDraft, draftFromProfile, draftToProfileFields, type ProfileDraft } from './nameDraft.ts'
 import { OrganizationUndo } from './OrganizationUndo.tsx'
 import { saveProfile } from './peopleApi.ts'
 import { ProfileFormFields } from './ProfileFormFields.tsx'
@@ -35,7 +35,7 @@ function DirectProfileEditor({
   navigate: (path: string) => void
 }) {
   const narrow = useNarrowLayout()
-  const [draft, setDraft] = useState<ProfileFields>(() => (profile ? { ...profile } : blankProfile(type)))
+  const [draft, setDraft] = useState<ProfileDraft>(() => (profile ? draftFromProfile(profile) : blankDraft(type)))
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,13 +52,14 @@ function DirectProfileEditor({
     setDraft((old) => ({ ...old, [key]: value }))
     setDiscard(false)
   }
+  const patchDraft = (patch: Partial<ProfileDraft>) => {
+    setDraft((old) => ({ ...old, ...patch }))
+    setDiscard(false)
+  }
   const duplicates = (type === 'person' ? index.people : index.orgs).filter(
     (item) => item.id !== profile?.id && plain(item.name) === plain(draft.name) && Boolean(draft.name.trim()),
   )
-  const organizations = useOrganizationEditor(draft, index.orgs, (next) => {
-    setDraft((old) => ({ ...old, ...next }))
-    setDiscard(false)
-  })
+  const organizations = useOrganizationEditor(draft, index.orgs, patchDraft)
   const dirty = initial.current !== JSON.stringify(draft) || Boolean(notes.trim())
 
   const close = () => {
@@ -82,7 +83,7 @@ function DirectProfileEditor({
     setError('')
     try {
       const saved = await saveProfile({
-        ...draft,
+        ...draftToProfileFields(draft),
         id: profile?.id,
         revision: profile?.revision,
         notes: profile ? undefined : notes,
@@ -141,6 +142,7 @@ function DirectProfileEditor({
               duplicates={duplicates}
               namesake={namesake}
               onFieldChange={setField}
+              onPatch={patchDraft}
               onNotesChange={(value) => {
                 setNotes(value)
                 setDiscard(false)
