@@ -45,6 +45,7 @@ import {
   type Operation,
   type Roots,
 } from './runtime.ts'
+import { stopMachine, verifyDisksClosed } from './shutdown.ts'
 import type { AgentSoftware } from './software/manager.ts'
 import { jobs as softwareJobs } from './software/state.ts'
 import {
@@ -742,10 +743,7 @@ export function createAgentsHost(
             const current = await vm.inspect()
             if (current) {
               checkMachine(current, record.port, mounts)
-              if (current.state !== 'stopped' && current.state !== 'created') {
-                await vm.command(['stop', '--name', vmName], 90_000)
-                if ((await vm.inspect())?.state !== 'stopped') throw new Error('Stop did not finish.')
-              }
+              if (current.state !== 'stopped' && current.state !== 'created') await stopMachine(vm)
             }
           } catch {
             throw new AgentError(
@@ -761,6 +759,17 @@ export function createAgentsHost(
           throw new AgentError(
             record.name + ' has stopped, but ' + task + ' is still finishing. Wait a moment and retry.',
           )
+        }
+        if (state) {
+          try {
+            await verifyDisksClosed(stateDir(roots))
+          } catch (error) {
+            const reason =
+              error instanceof Error && !('code' in error)
+                ? error.message
+                : 'Check permissions on the VM folder and retry.'
+            throw new AgentError('Sky couldn’t move ' + record.name + ' to Trash. ' + reason, { cause: error })
+          }
         }
         await move(roots)
         maintenance.remove(key)

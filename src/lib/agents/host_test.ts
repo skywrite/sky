@@ -1,12 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { spyOn } from 'bun:test'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { writeJson } from '#lib/jobs/files.ts'
 import { jobFile, type JobRecord } from '#lib/jobs/mod.ts'
+import * as commands from '#lib/sys/command.ts'
+import { trashAgent } from '#service/handler/agents/remove.ts'
 import { createAboutMeHost } from '#service/handler/settings/createAboutMeHost.ts'
 import { readSkyConfigFile } from '#shared/config/loader.ts'
 import { setConfigValues } from '#shared/config/write.ts'
@@ -653,6 +655,65 @@ test('deletion verifies the registration, workspace and a confirmed VM stop befo
       should: 'leave the linked directory alone',
       actual: [!!(await failure(() => remove())), calls.length],
       expected: [true, 4],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('Trash waits for the VM disks even after SmolVM forgets the worker', { timeout: 15_000 }, async () => {
+  const { host, config, runtime, key, close } = await runningAgent()
+  try {
+    const roots = config.agentRoots(key)
+    const registration = (await host.list()).agents[0]!.registration
+    const folder = path.join(machines.stateDir(roots), 'cache/vms/sample')
+    const trash = path.join(config.DIR_SKY_LOCAL, 'trash')
+    await mkdir(folder, { recursive: true })
+    await writeFile(path.join(folder, 'storage.raw'), '')
+    await host.control(key, 'stop')
+    const missing = createAgentsHost(config, runtime)
+    let moves = 0
+    const remove = (owner: typeof host) =>
+      owner.remove(key, registration, async (target) => {
+        moves++
+        await trashAgent(target, trash)
+      })
+    const disk = await open(path.join(folder, 'overlay.raw'), 'w')
+    try {
+      const stopped = await failure(() => remove(host))
+      const forgotten = await failure(() => remove(missing))
+      assert({
+        given: 'one open disk, a stopped record with no PID and then no machine record at all',
+        should: 'identify the holder and leave sharing and all three folders alone',
+        actual: [
+          [stopped, forgotten].every((error) => error.includes('Atlas') && error.includes('Process ' + process.pid)),
+          moves,
+          (await host.list()).agents[0]?.registration,
+        ],
+        expected: [true, 0, registration],
+      })
+    } finally {
+      await disk.close()
+    }
+    const scan = spyOn(commands, 'runCommand').mockResolvedValue({ success: false, code: 1, stdout: '', stderr: '' })
+    try {
+      const unverified = await failure(() => remove(missing))
+      assert({
+        given: 'a disk scan that cannot even see the open directory',
+        should: 'explain how to retry without moving any files',
+        actual: [unverified.includes('lsof'), moves],
+        expected: [true, 0],
+      })
+    } finally {
+      scan.mockRestore()
+    }
+    await remove(missing)
+    const moved = path.join(trash, 'Sky agent - ' + key)
+    assert({
+      given: 'a retry once the worker releases the last open disk',
+      should: 'move the complete agent into one recoverable Trash folder',
+      actual: [moves, (await readdir(moved)).sort(), (await host.list()).agents.length],
+      expected: [1, ['Data', 'Notebook', 'Runtime'], 0],
     })
   } finally {
     await close()

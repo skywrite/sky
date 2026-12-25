@@ -21,6 +21,7 @@ import {
   vmName,
   type Operation,
 } from './runtime.ts'
+import { stopMachine, verifyDisksClosed } from './shutdown.ts'
 
 export default async function provision(
   operation: Operation,
@@ -38,7 +39,8 @@ export default async function provision(
   await stage(action === 'stop' ? 'Stopping the virtual machine' : 'Checking the workspace')
   let current = await vm.inspect()
   if (action === 'stop') {
-    if (current && current.state !== 'stopped') await vm.command(['stop', '--name', vmName], 90_000)
+    if (current && current.state !== 'stopped' && current.state !== 'created') await stopMachine(vm)
+    await verifyDisksClosed(stateDir(roots))
     return
   }
 
@@ -75,13 +77,11 @@ export default async function provision(
     await stage(
       action === 'restart' ? 'Stopping the virtual machine' : 'Restarting the VM after service recovery failed',
     )
-    await vm.command(['stop', '--name', vmName], 90_000)
-    current = await vm.inspect()
-    if (current?.state !== 'stopped')
-      throw new Error('The requested VM restart stopped before Sky could verify shutdown.')
+    current = await stopMachine(vm)
     checkMachine(current, port, await mountPaths(roots))
   }
 
+  if (current?.state !== 'running') await verifyDisksClosed(stateDir(roots))
   if (portrait && !installed) await runtime.launch('portrait', operation).catch(() => {})
   if (!current) {
     await stage('Preparing the shared Linux and Sky installation')
