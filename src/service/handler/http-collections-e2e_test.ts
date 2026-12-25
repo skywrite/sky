@@ -165,6 +165,7 @@ for (const width of [1440, 393])
           await capture('Filters')
           await button('Project').click()
           await button('Close filters').click()
+          const interpretedTrailSigns = page.waitForResponse((res) => res.url().endsWith('/_api/interpret'))
           await field.fill('trail signs')
           await page.getByText('1 document', { exact: true }).first().waitFor()
           await page.locator('.skc-doc').first().click()
@@ -176,11 +177,18 @@ for (const width of [1440, 393])
               term,
             )
           await match('trail signs')
+          // Wait for the background broad-topic interpretation to land while the preview modal is open;
+          // refetching matches must not unmount DocumentRows or dismiss the open preview.
+          await interpretedTrailSigns
+          await match('trail signs')
           await button('Close document').click()
           await title('New Collection')
+          const interpretedOfflineMaps = page.waitForResponse((res) => res.url().endsWith('/_api/interpret'))
           await field.fill('offline maps')
           await page.getByText('2 documents', { exact: true }).first().waitFor()
           await page.locator('.skc-doc').first().click()
+          await match('offline maps')
+          await interpretedOfflineMaps
           await match('offline maps')
           await button('Close document').click()
           await title('New Collection')

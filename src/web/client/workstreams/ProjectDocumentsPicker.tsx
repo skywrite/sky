@@ -294,27 +294,31 @@ function Browse({
             {list.issue}
             <Button onClick={list.retry}>Retry</Button>
           </p>
-        ) : list.data ? (
+        ) : (
           <>
             <DocumentRows
-              rows={list.data.rows}
+              rows={list.data?.rows ?? []}
               term={browse ? q : ''}
               checked={checked}
               toggle={(id) => {
                 if (!disabled && !copying) change(toggle(value, id, checked(id)))
               }}
             />
-            {!list.data.rows.length && (
-              <p>
-                {browse
-                  ? 'No documents found. Try a different search.'
-                  : 'Browse documents or include a collection to start.'}
-              </p>
+            {list.data ? (
+              <>
+                {!list.data.rows.length && (
+                  <p>
+                    {browse
+                      ? 'No documents found. Try a different search.'
+                      : 'Browse documents or include a collection to start.'}
+                  </p>
+                )}
+                {list.data.total > list.data.rows.length && <Button onClick={list.more}>Show more</Button>}
+              </>
+            ) : (
+              <p>Checking documents…</p>
             )}
-            {list.data.total > list.data.rows.length && <Button onClick={list.more}>Show more</Button>}
           </>
-        ) : (
-          <p>Checking documents…</p>
         )}
       </div>
     </>

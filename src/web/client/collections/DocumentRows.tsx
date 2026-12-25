@@ -29,7 +29,7 @@ export function DocumentRows({
   sharing?: { recordings: boolean }
   permissions?: (item: Item) => import('react').ReactNode
 }) {
-  const [preview, set] = useState<Item>()
+  const [preview, set] = useState<{ item: Item; term: string }>()
   const groups = new Map<string, Item[]>()
   const repeats = new Map<string, number>()
   for (const row of rows) {
@@ -51,7 +51,7 @@ export function DocumentRows({
             onChange={() => toggle?.(d.id)}
           />
         )}
-        <button className="skc-doc" type="button" onClick={() => set(d)}>
+        <button className="skc-doc" type="button" onClick={() => set({ item: d, term })}>
           <span>
             <strong>
               <Highlight text={d.title} q={term} />
@@ -85,27 +85,31 @@ export function DocumentRows({
     </div>
   )
   return (
-    <div className="skc-rows">
-      {[...groups].map(([key, group]) =>
-        group.length === 1 ? (
-          render(group[0])
-        ) : (
-          <details key={key} open={!!sharing}>
-            <summary>
-              {group[0].title} · {group.length} identical copies
-            </summary>
-            {group.map(render)}
-          </details>
-        ),
+    <>
+      {groups.size > 0 && (
+        <div className="skc-rows">
+          {[...groups].map(([key, group]) =>
+            group.length === 1 ? (
+              render(group[0])
+            ) : (
+              <details key={key} open={!!sharing}>
+                <summary>
+                  {group[0].title} · {group.length} identical copies
+                </summary>
+                {group.map(render)}
+              </details>
+            ),
+          )}
+        </div>
       )}
       {preview && (
         <DocumentPreview
-          permissions={sharing ? preview : undefined}
-          item={preview}
-          term={term}
+          permissions={sharing ? preview.item : undefined}
+          item={preview.item}
+          term={preview.term}
           close={() => set(undefined)}
         />
       )}
-    </div>
+    </>
   )
 }

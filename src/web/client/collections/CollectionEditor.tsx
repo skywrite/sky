@@ -43,19 +43,23 @@ function ManualPicker({ filter, apply, close }: { filter: Filter; apply: (ids: s
         <div className="skc-picks">
           {issue ? (
             <p role="alert">{issue}</p>
-          ) : data ? (
+          ) : (
             <>
               <DocumentRows
-                rows={data.rows}
+                rows={data?.rows ?? []}
                 term={q}
                 checked={(id) => ids.includes(id)}
                 toggle={(id) => set(ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id])}
               />
-              {!data.rows.length && <p>No documents found. Try another search.</p>}
-              {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
+              {data ? (
+                <>
+                  {!data.rows.length && <p>No documents found. Try another search.</p>}
+                  {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
+                </>
+              ) : (
+                <p>Searching…</p>
+              )}
             </>
-          ) : (
-            <p>Searching…</p>
           )}
         </div>
         <div className="sky-dialog-actions">
@@ -668,27 +672,27 @@ export function CollectionEditor({
             {problem} <Button onClick={retry}>Retry</Button>
           </p>
         )}
+        {data && !valid && !browse && !data.related?.length && (
+          <div className="skc-empty">
+            <h2>What should this collection include?</h2>
+            <p>Type to see matches, pick a filter or add individual documents.</p>
+            <Button onClick={() => show(true)}>Choose a filter</Button>
+          </div>
+        )}
+        {data && valid && !query.pending && !data.total && (
+          <div className="skc-empty">
+            <h2>No matching documents</h2>
+            <p>Try another search or save these filters for future matches.</p>
+          </div>
+        )}
+        <DocumentRows
+          rows={data?.rows ?? []}
+          term={data?.highlight}
+          checked={(id) => !base.exclude.includes(id)}
+          toggle={toggle}
+        />
         {data && (
           <>
-            {!valid && !browse && !data.related?.length && (
-              <div className="skc-empty">
-                <h2>What should this collection include?</h2>
-                <p>Type to see matches, pick a filter or add individual documents.</p>
-                <Button onClick={() => show(true)}>Choose a filter</Button>
-              </div>
-            )}
-            {valid && !query.pending && !data.total && (
-              <div className="skc-empty">
-                <h2>No matching documents</h2>
-                <p>Try another search or save these filters for future matches.</p>
-              </div>
-            )}
-            <DocumentRows
-              rows={data.rows}
-              term={data.highlight}
-              checked={(id) => !base.exclude.includes(id)}
-              toggle={toggle}
-            />
             {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
             {!!data.related?.length && !query.pending && (
               <details className="skc-related" open={!!project && !valid}>

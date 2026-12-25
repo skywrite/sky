@@ -130,9 +130,9 @@ export function CollectionPage({
           {issue} {data ? 'Showing the last successful result.' : ''} <Button onClick={retry}>Retry</Button>
         </p>
       )}
+      <DocumentRows rows={data ? data.rows.filter((d) => !row.exclude.includes(d.id)) : []} term={data?.highlight} />
       {data ? (
         <>
-          <DocumentRows rows={data.rows.filter((d) => !row.exclude.includes(d.id))} term={data.highlight} />
           {data.total > data.rows.length && <Button onClick={more}>Show more</Button>}
           {!data.count && <p>No matches yet. Edit the filters or add documents to this collection.</p>}
           {data.missing.map((id) => (
