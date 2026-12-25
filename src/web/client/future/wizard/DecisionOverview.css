@@ -1,0 +1,223 @@
+.sky-wizard[data-guided][data-overview] .sky-wizard-fields {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.sky-wizard[data-overview] .sky-guide-status > button {
+  margin-left: auto;
+}
+
+.sky-overview-links {
+  display: flex;
+  gap: 16px;
+}
+
+.sky-overview-section {
+  scroll-margin-top: 18px;
+}
+
+.sky-overview {
+  --decision-tint: color-mix(in srgb, var(--sky-wizard-pick-soft) 45%, var(--sky-bg));
+  scroll-margin-top: 18px;
+  outline: none;
+}
+
+.sky-overview-next {
+  border-radius: 18px;
+  padding: clamp(18px, 2.2vw, 28px);
+  border: 1px solid var(--sky-border-soft);
+  background: var(--decision-tint);
+}
+
+.sky-overview-next p {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--sky-text-2);
+}
+
+.sky-overview .sky-guide-row:last-child {
+  margin-bottom: 0;
+}
+
+.sky-overview-section {
+  margin-top: 32px;
+}
+
+.sky-overview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.sky-wizard[data-overview] .sky-overview-heading h2 {
+  font-size: 22px;
+}
+
+.sky-overview-heading button {
+  font-size: 15px;
+}
+
+.sky-wizard[data-overview] :is(.sky-overview-item, .sky-overview-priorities) {
+  border-bottom: 1px solid var(--sky-border-soft);
+  margin: 0;
+  scroll-margin-top: 15px;
+}
+
+.sky-wizard[data-overview] .sky-overview-priorities {
+  margin-top: 10px;
+}
+
+.sky-wizard[data-overview] :is(.sky-overview-item, .sky-overview-priorities) > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 12px;
+  gap: 20px;
+  align-items: center;
+  list-style: none;
+  margin: 0;
+  padding: 16px 6px 16px 0;
+  line-height: 1.45;
+  border-radius: 8px;
+  font-weight: 400;
+  color: var(--sky-text-2);
+}
+
+.sky-overview :is(.sky-overview-item, .sky-overview-priorities) > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sky-overview :is(.sky-overview-item, .sky-overview-priorities) > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--sky-dim);
+  border-bottom: 2px solid var(--sky-dim);
+  transform: rotate(-45deg);
+}
+
+.sky-overview :is(.sky-overview-item, .sky-overview-priorities)[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.sky-overview summary strong {
+  display: block;
+  color: var(--sky-text);
+  font-size: 17px;
+  font-weight: 590;
+}
+
+.sky-overview summary:hover strong {
+  color: var(--sky-accent);
+}
+
+.sky-overview summary span span {
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+
+.sky-overview summary b {
+  font-size: 15px;
+  color: var(--sky-accent);
+  font-weight: 540;
+}
+
+.sky-overview .sky-overview-odds {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-overview-odds b {
+  display: block;
+}
+
+.sky-overview-odds b[data-result='confirmed'] {
+  color: var(--sky-wizard-good-ink);
+}
+
+.sky-overview-odds b[data-result='refuted'] {
+  color: var(--sky-wizard-bad-ink);
+}
+
+.sky-overview summary span .sky-overview-evidence {
+  color: var(--sky-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-overview .sky-overview-body {
+  border: 0;
+  border-radius: 14px;
+  padding: clamp(16px, 2vw, 26px);
+  margin: 0 0 16px;
+  background: var(--decision-tint);
+}
+
+.sky-wizard[data-overview] .sky-overview-body h2 {
+  font-size: 21px;
+}
+
+.sky-overview-body h3 {
+  margin-top: 16px;
+}
+
+.sky-wizard[data-overview] .sky-overview-body > details:first-child {
+  margin-top: 0;
+}
+
+.sky-overview .sky-wizard-key::before {
+  content: '';
+}
+
+.sky-overview .sky-wizard-opt[aria-checked='true'] .sky-wizard-key::before {
+  content: '✓';
+}
+
+.sky-wizard[data-overview] .sky-overview-add {
+  margin: 12px 0 0;
+}
+
+.sky-overview-add[open] {
+  background: var(--decision-tint);
+  border-radius: 14px;
+  padding: 18px;
+}
+
+@media (max-width: 650px) {
+  .sky-wizard[data-overview] :is(.sky-overview-item, .sky-overview-priorities) > summary {
+    grid-template-columns: minmax(0, 1fr) 12px;
+    gap: 6px 14px;
+  }
+
+  .sky-overview :is(.sky-overview-item, .sky-overview-priorities) > summary::after {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .sky-overview summary > :nth-child(2) {
+    grid-column: 1;
+  }
+
+  .sky-overview .sky-overview-odds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    text-align: left;
+  }
+
+  .sky-overview summary .sky-overview-odds span {
+    margin: 0;
+  }
+
+  .sky-wizard[data-overview] .sky-guide-status > button {
+    margin-left: 0;
+  }
+
+  .sky-overview .sky-guide-row {
+    gap: 8px 12px;
+  }
+}

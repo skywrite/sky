@@ -5,10 +5,11 @@ import { useEffect, useRef } from 'react'
  * Enter on a choice continues too, since Space is what ticks it; on any other button or link it does
  * what that control does.
  */
-export function useWizardKeys(next: () => void): void {
+export function useWizardKeys(next: () => void, enabled = true): void {
   const latest = useRef(next)
   latest.current = next
   useEffect(() => {
+    if (!enabled) return
     const press = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
       const target = event.target as HTMLElement
@@ -23,5 +24,5 @@ export function useWizardKeys(next: () => void): void {
     }
     window.addEventListener('keydown', press)
     return () => window.removeEventListener('keydown', press)
-  }, [])
+  }, [enabled])
 }

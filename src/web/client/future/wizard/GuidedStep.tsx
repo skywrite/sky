@@ -1,249 +1,17 @@
 import { Button } from '@mantine/core'
-import { useState, type ReactNode } from 'react'
-import type { DecidingAnswers } from '#lib/decisionWizard/answers.ts'
-import type { WizardFlow } from '#lib/decisionWizard/flow.ts'
-import {
-  CHECK_KINDS,
-  CHECK_LABEL,
-  RELEVANCE_LABEL,
-  checkKind,
-  checkStatus,
-  checkReady,
-  deferred,
-  eligible,
-  estimateLabel,
-  excluded,
-  followUp,
-  selected,
-  type CheckKind,
-  type Inquiry,
-} from '#lib/decisionWizard/guidance.ts'
-import { BANDS, type Band, type DecidingPlan } from '#lib/decisionWizard/plan.ts'
-import { READINESS_LABEL, type Readiness } from '#lib/decisionWizard/readiness.ts'
+import { deferred, eligible, followUp, selected } from '#lib/decisionWizard/guidance.ts'
+import { BANDS, type Band } from '#lib/decisionWizard/plan.ts'
 import { finalCall } from '#lib/decisionWizard/screens.ts'
-import { AssumptionStep } from './AssumptionStep.tsx'
 import { Chips } from './Chips.tsx'
 import { Choices } from './Choices.tsx'
 import { CompareGrid } from './CompareGrid.tsx'
-import { OddsScale } from './OddsScale.tsx'
+import { DecidingStep, type DecidingStepProps } from './DecidingStep.tsx'
 
-type Props = {
-  plan: DecidingPlan
-  answers: DecidingAnswers
-  set: (patch: Partial<DecidingAnswers>) => void
-  screen: string
-  today: string
-  ask: (inquiry?: Inquiry, manual?: boolean) => void
-  go: (id: string) => void
-  flow: WizardFlow
-  children: ReactNode
-}
-
-function AddAssumption({ plan, answers, ask }: Pick<Props, 'plan' | 'answers' | 'ask'>) {
-  const [belief, write] = useState('')
-  const [option, choose] = useState('')
-  const [impact, explain] = useState('')
-  const [kind, setKind] = useState<CheckKind | ''>('')
-  const value = { belief, impact, kind: kind || undefined, option: option === '' ? null : Number(option) }
-  return (
-    <details className="sky-guide-add">
-      <summary>Add an assumption</summary>
-      <label className="sky-guide-field">
-        What are you counting on?
-        <textarea value={belief} rows={2} maxLength={2000} onChange={(e) => write(e.currentTarget.value)} />
-      </label>
-      <label className="sky-guide-field">
-        How should Sky check this?
-        <select value={kind} onChange={(e) => setKind(e.currentTarget.value as CheckKind | '')}>
-          <option value="">Let Sky work it out</option>
-          {CHECK_KINDS.map((key) => (
-            <option key={key} value={key}>
-              {CHECK_LABEL[key]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="sky-guide-field">
-        Which option depends on it?
-        <select value={option} onChange={(e) => choose(e.currentTarget.value)}>
-          <option value="">The whole decision</option>
-          {eligible(plan, answers).map((n) => (
-            <option key={n} value={n}>
-              {plan.options[n]!.title}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="sky-guide-field">
-        What would change if you were wrong?
-        <textarea value={impact} rows={2} maxLength={2000} onChange={(e) => explain(e.currentTarget.value)} />
-      </label>
-      <div className="sky-guide-row">
-        <Button disabled={!belief.trim()} variant="primary" onClick={() => ask(value)}>
-          Check my notebook
-        </Button>
-        <Button disabled={!belief.trim()} onClick={() => ask(value, true)}>
-          Use my evidence
-        </Button>
-      </div>
-    </details>
-  )
-}
-
-function Tradeoffs({ plan, answers: a, set }: Pick<Props, 'plan' | 'answers' | 'set'>) {
-  const suggestions = [
-    ...new Set([
-      ...(plan.guide?.sacrifices ?? []),
-      'Nothing yet. I need more information.',
-      ...(a.sacrifice ? [a.sacrifice] : []),
-    ]),
-  ]
-  const priority = plan.wants[a.top ?? a.wants?.[0] ?? -1]
-  return (
-    <>
-      <h2>What are you willing to sacrifice?</h2>
-      <p className="sky-wizard-lede">
-        {priority
-          ? `Your first priority is “${priority.title}”. What could give way to protect it?`
-          : 'What can give way to protect what matters most?'}
-      </p>
-      <Choices
-        label="Acceptable tradeoff"
-        items={suggestions.map((title) => ({ id: title, title }))}
-        picked={a.sacrifice ? [a.sacrifice] : []}
-        onPick={(sacrifice) => set({ sacrifice })}
-        other={{
-          label: 'Something else…',
-          hint: 'Describe the tradeoff in your own words.',
-          onUse: (sacrifice) => set({ sacrifice }),
-        }}
-      />
-      <details>
-        <summary>Timing, Reversibility and Consequences</summary>
-        <label className="sky-guide-field">
-          Decide by
-          <input type="date" value={a.by ?? ''} onChange={(e) => set({ by: e.currentTarget.value })} />
-        </label>
-        {(
-          [
-            ['urgency', 'How urgent is this?', ['Now', 'Soon', 'Flexible']],
-            ['reversibility', 'How easy is it to undo?', ['Easy', 'Costly', 'Very hard']],
-            ['consequences', 'How much is at stake?', ['Low', 'Moderate', 'High']],
-          ] as const
-        ).map(([key, name, values]) => (
-          <div key={key}>
-            <p className="sky-wizard-group">{name}</p>
-            <Chips
-              label={name}
-              labels={[...values]}
-              picked={[values.findIndex((v) => v === a[key])]}
-              onPick={(n) => set({ [key]: values[n] })}
-            />
-          </div>
-        ))}
-      </details>
-    </>
-  )
-}
-
-function ReadinessNote({ status, current, go }: { status: Readiness; current: number; go: Props['go'] }) {
-  const waiting = status.state === 'waiting'
-  return (
-    <div className="sky-guide-readiness" data-state={status.state} role="status">
-      <strong>{READINESS_LABEL[status.state]}</strong>
-      {status.state === 'ready' ? (
-        <p>You can weigh the options with the evidence you have.</p>
-      ) : (
-        <>
-          {current !== status.at && <p>{status.belief}</p>}
-          {(!waiting || current !== status.at) && <p>{status.next}</p>}
-          {waiting ? (
-            <p>Verify this before asking Frontier.</p>
-          ) : (
-            <p>If the answer is worth the delay, check now. You can also decide with this uncertainty.</p>
-          )}
-          {current !== status.at && !waiting && (
-            <button type="button" className="sky-wizard-link" onClick={() => go(`check:${status.at}`)}>
-              Review this assumption
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-function Forecast({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'plan' | 'set' | 'go'>) {
-  const options = eligible(plan, a)
-  const missing = selected(plan, a).filter((n) => excluded(plan, a, n))
-  return (
-    <>
-      <h2>{options.length ? 'What do you expect to happen?' : 'Every option has a blocker.'}</h2>
-      {missing.map((n) => (
-        <p className="sky-wizard-note" key={n}>
-          Set aside “{plan.options[n]!.title}” because a required assumption was ruled out.
-        </p>
-      ))}
-      {options.length === 0 ? (
-        <p className="sky-wizard-lede">
-          Revisit an assumption below or{' '}
-          <button className="sky-wizard-link" onClick={() => go('options')}>
-            change your options
-          </button>
-          .
-        </p>
-      ) : (
-        <p className="sky-wizard-lede">
-          Estimate each outcome you can. Sky’s initial estimate appears after yours. You can leave the odds open.
-        </p>
-      )}
-      {options.map((n) => {
-        const option = plan.options[n]!
-        const mine = a.odds?.[n]
-        return (
-          <div className="sky-guide-option" key={n}>
-            <h3>{option.title}</h3>
-            <p>{option.question || option.outcomes[0]?.text}</p>
-            <OddsScale
-              label={option.title}
-              mine={mine}
-              sky={option.odds}
-              onPick={(value) => set({ odds: { ...a.odds, [n]: value } })}
-            />
-            {mine !== undefined && (
-              <>
-                <p className="sky-wizard-note">{option.oddsWhy}</p>
-                {Math.abs(mine - option.odds) >= 2 && (
-                  <label className="sky-guide-field">
-                    What might Sky be missing?
-                    <textarea
-                      rows={2}
-                      maxLength={2000}
-                      value={a.oddsNote?.[n] ?? ''}
-                      onChange={(e) => set({ oddsNote: { ...a.oddsNote, [n]: e.currentTarget.value } })}
-                    />
-                  </label>
-                )}
-              </>
-            )}
-            <details>
-              <summary>Outcomes and Risks</summary>
-              {option.outcomes.map((o, j) => (
-                <p key={j}>{o.text}</p>
-              ))}
-              <p>{option.against}</p>
-              {option.outside && <p>{option.outside}</p>}
-            </details>
-          </div>
-        )
-      })}
-    </>
-  )
-}
+type Props = DecidingStepProps & { go: (id: string) => void }
 
 function Provisional({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'plan' | 'set' | 'go'>) {
   const options = eligible(plan, a)
-  const priority = plan.wants[a.top ?? a.wants?.[0] ?? -1]
+  const priority = plan.wants[(a.wants?.length === 1 ? a.wants[0] : a.top) ?? -1]
   return (
     <>
       <h2>What would you do now?</h2>
@@ -258,7 +26,7 @@ function Provisional({ answers: a, plan, set, go }: Pick<Props, 'answers' | 'pla
           <p className="sky-wizard-note" key={n}>
             Set aside “{plan.options[q.option ?? -1]?.title}”{' · '}
             {q.belief} {followUp(q, check)}{' '}
-            <button className="sky-wizard-link" onClick={() => go(`check:${n}`)}>
+            <button className="sky-wizard-link" onClick={() => go('overview')}>
               Review evidence
             </button>
           </p>
@@ -441,13 +209,9 @@ function Confirmation({ answers: a, plan, set, today }: Pick<Props, 'answers' | 
 }
 
 export function GuidedStep(props: Props) {
-  const { plan, answers: a, set, screen, today, flow, ask, go, children } = props
+  const { plan, answers: a, set, screen } = props
   const guide = plan.guide
-  if (!guide) return children
-  const index = screen.startsWith('check:') ? Number(screen.slice(6)) : -1
-  const q = guide.questions[index]
-  const { readiness, ready, investigate, reviewOutcomes } = flow
-  const notice = readiness && <ReadinessNote status={readiness} current={index} go={go} />
+  if (!guide) return <DecidingStep {...props} />
   const action =
     screen === 'instinct' ? (
       <>
@@ -469,19 +233,6 @@ export function GuidedStep(props: Props) {
           />
         )}
       </>
-    ) : screen === 'trade' ? (
-      <Tradeoffs {...props} />
-    ) : q ? (
-      <AssumptionStep
-        key={index}
-        question={q}
-        today={today}
-        optionTitle={(at) => plan.options[at]?.title}
-        check={a.checks?.[index] ?? { estimates: [] }}
-        change={(check) => set({ checks: { ...a.checks, [index]: check } })}
-      />
-    ) : screen === 'forecast' ? (
-      <Forecast {...props} />
     ) : screen === 'call' ? (
       <Provisional {...props} />
     ) : screen === 'answer' ? (
@@ -489,74 +240,24 @@ export function GuidedStep(props: Props) {
     ) : screen === 'record' ? (
       <Confirmation {...props} />
     ) : (
-      children
+      <DecidingStep {...props} />
     )
   return (
     <>
-      {!q && notice}
-      {!q && (
-        <div className="sky-guide-label">
-          {screen === 'answer'
-            ? 'Frontier assessment'
-            : screen === 'record'
-              ? 'Mark as decided'
-              : screen === 'options'
-                ? guide.format === 'binary'
-                  ? 'Yes or no'
-                  : 'Compare alternatives'
-                : screen === 'call'
-                  ? 'Your assessment'
-                  : screen === 'forecast'
-                    ? 'Forecast the outcome'
-                    : 'Next step'}
-        </div>
-      )}
+      <div className="sky-guide-label">
+        {screen === 'answer'
+          ? 'Frontier assessment'
+          : screen === 'record'
+            ? 'Mark as decided'
+            : screen === 'options'
+              ? guide.format === 'binary'
+                ? 'Yes or no'
+                : 'Compare alternatives'
+              : screen === 'call'
+                ? 'Your assessment'
+                : 'Next step'}
+      </div>
       {action}
-      {q && notice}
-      {investigate && (
-        <div className="sky-guide-more">
-          {reviewOutcomes && (
-            <button className="sky-wizard-link" onClick={() => go('forecast')}>
-              Review outcomes
-            </button>
-          )}
-          {screen !== 'trade' && ready && !deferred(a.checks?.[index]) && (
-            <button className="sky-wizard-link" onClick={() => ask()}>
-              {q && !q.kind && !q.mine && a.checks?.[index]?.result === 'open'
-                ? 'Ask Sky to break this down'
-                : 'Investigate another question'}
-            </button>
-          )}
-          <AddAssumption {...props} />
-        </div>
-      )}
-      {guide.questions.length > 0 && (
-        <details className="sky-guide-history">
-          <summary>Assumptions and Evidence · {guide.questions.length}</summary>
-          {guide.questions.map((item, n) => {
-            const check = a.checks?.[n]
-            return (
-              <div className="sky-guide-history-row" key={n}>
-                <button className="sky-wizard-link" onClick={() => go(`check:${n}`)}>
-                  {item.belief}
-                </button>
-                <p>
-                  {item.mine ? 'You added this' : 'Sky suggested this'} · {CHECK_LABEL[checkKind(item, check)]} ·{' '}
-                  {checkStatus(check)}
-                </p>
-                {check?.relevance && <p>{RELEVANCE_LABEL[check.relevance]}</p>}
-                {checkReady(item, check) && followUp(item, check) && <p>To check · {followUp(item, check)}</p>}
-                {check?.estimates.map((e, j) => (
-                  <p key={j}>
-                    {j ? 'Revised' : 'Initial estimate'} · {estimateLabel(e.probability)} {e.why}
-                  </p>
-                ))}
-                {check?.evidence && <p>{check.evidence}</p>}
-              </div>
-            )
-          })}
-        </details>
-      )}
     </>
   )
 }

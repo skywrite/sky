@@ -1,5 +1,6 @@
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
 import { assumptionLines, selected } from './guidance.ts'
+import { suggestedAssumptions } from './overview.ts'
 import { BANDS, type Category, type DecidedPlan, type DecidingPlan } from './plan.ts'
 import { chosenOptions, finalCall, finalOdds, orderedWants, skyPick } from './screens.ts'
 
@@ -80,7 +81,13 @@ export function decidingRecord(
     )
   })
   const rests = plan.guide
-    ? assumptionLines(plan, answers)
+    ? [
+        ...assumptionLines(plan, answers),
+        ...suggestedAssumptions(plan, answers).map(
+          ({ hinge, options }) =>
+            `Sky suggested for ${options.map((i) => '“' + plan.options[i]!.title + '”').join(' and ')} — ${sentence(hinge.belief)} Not checked.`,
+        ),
+      ]
     : open
       ? chosen.flatMap((index) =>
           plan.options[index]!.hinges.map((hinge) => `${sentence(hinge.belief)} To check: ${sentence(hinge.cost)}`),

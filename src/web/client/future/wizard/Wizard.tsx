@@ -2,14 +2,17 @@ import { Button } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { DecidedAnswers, DecidingAnswers, WizardAnswers } from '#lib/decisionWizard/answers.ts'
 import { enterStep, wizardFlow } from '#lib/decisionWizard/flow.ts'
-import type { Inquiry } from '#lib/decisionWizard/guidance.ts'
+import { selected, type Inquiry } from '#lib/decisionWizard/guidance.ts'
+import { suggestedAssumptions } from '#lib/decisionWizard/overview.ts'
+import type { DecidingPlan } from '#lib/decisionWizard/plan.ts'
 import { pathOf, STAGES } from '#lib/decisionWizard/screens.ts'
 import type { WizardSaved } from '#lib/decisionWizard/session.ts'
 import { niceDate } from '../dates.ts'
 import { FutureLink } from '../FutureLink.tsx'
 import { decisionHref, wizardHref } from '../routes.ts'
 import { DecidedStep } from './DecidedStep.tsx'
-import { DecidingStep } from './DecidingStep.tsx'
+import type { DecidingStepProps } from './DecidingStep.tsx'
+import { DecisionOverview } from './DecisionOverview.tsx'
 import { Elapsed } from './Elapsed.tsx'
 import { GuidedStep } from './GuidedStep.tsx'
 import { Rail } from './Rail.tsx'
@@ -22,6 +25,26 @@ import './GuidedStep.css'
 
 const listed = (days: string[], today: string): string => days.map((day) => niceDate(day, today)).join(' and ')
 const scrollToQuestion = () => document.querySelector('.sky-future .sky-scroll')?.scrollTo(0, 0)
+
+function OverviewLinks({ plan, answers }: { plan: DecidingPlan; answers: DecidingAnswers }) {
+  const options = selected(plan, answers).length
+  const assumptions = plan.guide!.questions.length + suggestedAssumptions(plan, answers).length
+  const jump = (id: string) => {
+    const section = document.getElementById(id)
+    section?.focus({ preventScroll: true })
+    section?.scrollIntoView({ block: 'start' })
+  }
+  return (
+    <nav className="sky-overview-links" aria-label="Decision sections">
+      <button className="sky-wizard-link" onClick={() => jump('decision-options')}>
+        {options} options
+      </button>
+      <button className="sky-wizard-link" onClick={() => jump('decision-assumptions')}>
+        {assumptions} {assumptions === 1 ? 'assumption' : 'assumptions'}
+      </button>
+    </nav>
+  )
+}
 
 /** What the person sees once the decision is in the notebook, and what happens next. */
 function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; navigate: (to: string) => void }) {
@@ -77,10 +100,7 @@ function Saved({ saved, today, navigate }: { saved: WizardSaved; today: string; 
 }
 
 /**
- * One run of the decision wizard. Sky has thought the decision through once;
- * each step reads that plan and asks one question, answered by a click. The
- * person's answers are kept as they go, so a reload or a later visit picks up
- * at the same step.
+ * Guided drafts share one overview between visits. Only a check requested in this tab opens its editor automatically.
  */
 export function Wizard({
   id,
@@ -100,6 +120,7 @@ export function Wizard({
   const { run, error, act, edit, flush, save, discard, problem, setProblem, conflict, refresh } = useRun(id)
   const [saved, setSaved] = useState<WizardSaved | null>(null)
   const [busy, setBusy] = useState(false)
+  const [inspect, setInspect] = useState<number>()
   const [reload, setReload] = useState(0)
   const plan = run?.status === 'ready' ? run.plan : null
   const adding = Boolean(run?.adding && !run.adding.error)
@@ -108,6 +129,7 @@ export function Wizard({
   const answers = run?.answers ?? {}
   const flow = plan && wizardFlow(plan, answers, run?.step ?? null)
   const screen = flow?.screen
+  const overview = screen?.id === 'overview' && !working
   useEffect(() => {
     if (conflict) scrollToQuestion()
   }, [conflict])
@@ -163,13 +185,16 @@ export function Wizard({
   const go = (to: string, kind: 'move' | 'seal' = 'move') => {
     if (!plan || working || adding) return
     void guarded(async () => {
+      setInspect(undefined)
       await act('progress', { ...enterStep(plan, answers, { kind, to }), now: kind === 'seal' })
       scrollToQuestion()
     })
   }
   const work = (job: { kind: 'investigate' | 'frontier' | 'manual'; inquiry?: Inquiry }) =>
     void guarded(async () => {
+      if (adding) return
       if (!working && screen) await flush(screen.id)
+      setInspect(job.kind === 'frontier' ? undefined : guide?.questions.length)
       await act('work', job)
       scrollToQuestion()
     })
@@ -180,14 +205,12 @@ export function Wizard({
       navigate('/future/decisions')
     })
   const next = () => {
-    if (!flow?.ready || flow.hidden || busy || adding || working || saved || conflict) return
+    if (!flow?.ready || busy || adding || working || saved || conflict) return
     const action = flow.primary
     switch (action.kind) {
       case 'move':
       case 'seal':
         return go(action.to, action.kind)
-      case 'later':
-        return later()
       case 'investigate':
       case 'frontier':
         return work({ kind: action.kind })
@@ -204,13 +227,16 @@ export function Wizard({
       }
     }
   }
-  useWizardKeys(next)
+  useWizardKeys(next, !overview && !working)
 
   const reloadLatest = async () => {
     if (busy) return
     setBusy(true)
     try {
-      if (await refresh()) setReload((n) => n + 1)
+      if (await refresh()) {
+        setInspect(undefined)
+        setReload((n) => n + 1)
+      }
     } finally {
       setBusy(false)
     }
@@ -311,6 +337,24 @@ export function Wizard({
       </div>
     )
 
+  const deciding: Omit<DecidingStepProps, 'plan'> = {
+    screen: screen.id,
+    answers: answers as DecidingAnswers,
+    set,
+    today,
+    adding: run.adding,
+    onAdd: (kind, text, call) =>
+      submitText('add', { kind, text, ...(call ? { call: true, because: call.because } : {}) }),
+    onDropAddition: () => void guarded(() => act('drop')),
+    onRetryAddition: () =>
+      void guarded(async () => {
+        const held = run.adding
+        if (!held) return
+        const { kind, text, call, because } = held
+        await act('add', { kind, text, ...(call ? { call: true, because: because ?? '' } : {}) })
+      }),
+    onReword: (text) => submitText('reword', { text }),
+  }
   const stages = STAGES[pathOf(plan, answers)]
   const wide = !!guide || screen.id === 'call' || screen.id === 'record'
   const talk = () => {
@@ -320,7 +364,12 @@ export function Wizard({
     )
   }
   return (
-    <div className="sky-wizard" data-view="steps" data-guided={!!guide || undefined}>
+    <div
+      className="sky-wizard"
+      data-view="steps"
+      data-guided={!!guide || undefined}
+      data-overview={overview || undefined}
+    >
       {crumbs}
       <div className="sky-wizard-head">
         <h1>{title}</h1>
@@ -353,7 +402,18 @@ export function Wizard({
           </span>
           {(answers as DecidingAnswers).by && <span>Decide by {(answers as DecidingAnswers).by}</span>}
           {(answers as DecidingAnswers).sealed && <span>First instinct sealed</span>}
-          <span>{stages[screen.stage]}</span>
+          {overview && plan.kind === 'deciding' && <OverviewLinks plan={plan} answers={answers as DecidingAnswers} />}
+          {overview ? (
+            <button className="sky-wizard-link" onClick={() => go('frame')} disabled={busy || adding || !!conflict}>
+              Edit question
+            </button>
+          ) : screen.stage > 1 && !working ? (
+            <button className="sky-wizard-link" onClick={() => go('overview')} disabled={busy || adding || !!conflict}>
+              Decision overview
+            </button>
+          ) : (
+            <span>{stages[screen.stage]}</span>
+          )}
         </div>
       )}
       {!guide && (
@@ -377,7 +437,7 @@ export function Wizard({
       <div className="sky-wizard-cols" data-wide={wide}>
         <fieldset
           key={reload}
-          disabled={!!conflict || busy}
+          disabled={!!conflict || busy || (overview && adding)}
           className="sky-wizard-q sky-wizard-fields"
           aria-label={stages[screen.stage]}
         >
@@ -427,39 +487,17 @@ export function Wizard({
           ) : (
             <>
               {plan.kind === 'deciding' ? (
-                <GuidedStep
-                  key={screen.id}
-                  screen={screen.id}
-                  plan={plan}
-                  answers={answers as DecidingAnswers}
-                  set={set}
-                  today={today}
-                  flow={flow}
-                  ask={(inquiry, manual) => work({ kind: manual ? 'manual' : 'investigate', inquiry })}
-                  go={go}
-                >
-                  <DecidingStep
-                    screen={screen.id}
+                overview ? (
+                  <DecisionOverview
+                    {...deciding}
                     plan={plan}
-                    answers={answers as DecidingAnswers}
-                    set={set}
-                    today={today}
-                    adding={run.adding}
-                    onAdd={(kind, text, call) =>
-                      submitText('add', { kind, text, ...(call ? { call: true, because: call.because } : {}) })
-                    }
-                    onDropAddition={() => void guarded(() => act('drop'))}
-                    onRetryAddition={() =>
-                      void guarded(async () => {
-                        const held = run.adding
-                        if (!held) return
-                        const { kind, text, call, because } = held
-                        await act('add', { kind, text, ...(call ? { call: true, because: because ?? '' } : {}) })
-                      })
-                    }
-                    onReword={(text) => submitText('reword', { text })}
+                    inspect={inspect}
+                    go={go}
+                    ask={(inquiry, manual) => work({ kind: manual ? 'manual' : 'investigate', inquiry })}
                   />
-                </GuidedStep>
+                ) : (
+                  <GuidedStep key={screen.id} {...deciding} plan={plan} go={go} />
+                )
               ) : (
                 <DecidedStep
                   screen={screen.id}
@@ -470,21 +508,19 @@ export function Wizard({
                 />
               )}
               {adding && <Elapsed compact key={run.adding?.since} elapsedMs={run.elapsedMs} />}
-              {!conflict && (
+              {!conflict && !overview && (
                 <div className="sky-wizard-actions">
                   {flow.back ? (
                     <Button disabled={busy || adding} onClick={() => go(flow.back!)}>
-                      Back
+                      {flow.back === 'overview' ? 'Back to overview' : 'Back'}
                     </Button>
                   ) : (
                     <span />
                   )}
                   {!guide && <span className="sky-wizard-hint">Number keys choose, Enter continues</span>}
-                  {!flow.hidden && (
-                    <Button variant="primary" loading={busy} disabled={!flow.ready || adding} onClick={next}>
-                      {flow.primary.label}
-                    </Button>
-                  )}
+                  <Button variant="primary" loading={busy} disabled={!flow.ready || adding} onClick={next}>
+                    {flow.primary.label}
+                  </Button>
                 </div>
               )}
             </>

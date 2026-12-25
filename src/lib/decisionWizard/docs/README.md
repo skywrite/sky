@@ -1,6 +1,6 @@
 ---
 created: 2026-11-23
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # The decision wizard
@@ -24,6 +24,17 @@ Decision framing prepares the question, alternatives, possible outcomes, tradeof
 Decision research handles notebook queries, evidence gathering and routine follow-ups.
 Both tasks follow the Frontier model by default, with high effort for framing and medium for research when supported.
 An explicit preset or another role keeps its own effort.
+
+After the question, options and first instinct, guided runs share one editable overview.
+An older run saved at priorities, a check or the forecast opens there without rewriting its answers.
+Opening an editor is local to the tab. The list and the overview use `overviewFocus` to point to the next question.
+A pivotal missing fact takes precedence. It pauses advice and recording while the person keeps comparing and investigating.
+
+Framing can identify one assumption worth checking first and explain how the answer could change the decision.
+Show the remaining dependencies of shortlisted options beside the person's checks.
+They are suggestions until investigated. Inserting them into `guide.questions` on load would shift existing answer indices
+and make every suggestion a prerequisite for deciding.
+An investigation of a suggestion keeps Sky's attribution, even when the person supplies the evidence.
 
 Each investigation reads the current answers, recent notebook passages and relevant project documents.
 Use framing to challenge a person's assumption or revisit a pivotal, disputed or revised assumption.
@@ -149,7 +160,7 @@ Never retry that draft against a newer revision automatically.
 ## The decision is in the notebook from the second step
 
 A decision being made is written to the notebook as an open decision once the person moves past the first step.
-It is rewritten each time they move to another step or leave the page, and settled when they save.
+It is rewritten when they change steps, save an edit on the overview or finish later, and settled when they save.
 So it is a real record while it is worked on: listed under To Decide, pinned in every chat like any open decision,
 and there for a chat's `rel:` to point to.
 The first version wrote nothing until the final save, and a chat opened on the decision had no record to pin.

@@ -40,7 +40,9 @@ export function CompareGrid({
             <tr key={want}>
               <th scope="row">
                 {plan.wants[want]!.title}
-                {n === 0 && wants.length > 1 && <span className="sky-wizard-first">Comes first</span>}
+                {n === 0 && wants.length > 1 && (!plan.guide || answers.top === want) && (
+                  <span className="sky-wizard-first">Comes first</span>
+                )}
               </th>
               {options.map((option) => {
                 const key = `${want}.${option}`

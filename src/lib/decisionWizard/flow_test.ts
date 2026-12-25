@@ -2,6 +2,7 @@ import { assert, test } from '#test'
 import type { DecidingAnswers } from './answers.ts'
 import { actionBlocker, enterStep, stepFor, wizardFlow } from './flow.ts'
 import type { Question } from './guidance.ts'
+import { overviewFocus, suggestedAssumptions } from './overview.ts'
 import { sampleDecidedPlan, sampleDecidingPlan } from './testHelpers.ts'
 
 const question: Question = {
@@ -74,12 +75,12 @@ test('the guided path seals an instinct, investigates, gets advice and follows t
       actionBlocker(plan, final, 'save'),
     ],
     expected: [
-      'wants',
+      'overview',
       plan.wantsSuggested,
       true,
       false,
-      'investigate',
-      'check:0',
+      'move',
+      'overview',
       false,
       'frontier',
       true,
@@ -99,43 +100,109 @@ test('an open fact, a deferred check and a forecast lead to different actions', 
   plan.guide = { format: 'selection', questions: [question], sacrifices: [] }
   const open = { result: 'open' as const, relevance: 'decision' as const, estimates: [] }
   const blocked = { ...answers, checks: { 0: open } }
-  const pause = wizardFlow(plan, blocked, 'check:0')
-  const deferred = wizardFlow(plan, { ...answers, checks: { 0: { ...open, relevance: 'execution' } } }, 'check:0')
+  const pause = overviewFocus(plan, blocked)
+  const deferred = overviewFocus(plan, { ...answers, checks: { 0: { ...open, relevance: 'execution' } } })
   plan.guide.questions.push({ ...question, kind: 'prediction' })
   const prediction = wizardFlow(plan, blocked, 'check:1')
   const estimated: DecidingAnswers = {
     ...blocked,
     checks: { 0: open, 1: { result: 'open', estimates: [{ probability: 0, why: 'No time left.' }] } },
   }
-  const review = wizardFlow(plan, estimated, 'check:1')
+  const review = overviewFocus(plan, estimated)
   assert({
     given: 'a critical open fact and a later prediction',
-    should: 'allow more investigation, wait for odds and direct the final check back to the pivotal fact',
+    should: 'keep exploration available and require the pivotal evidence before advice or recording',
     actual: [
-      pause.primary.kind,
-      pause.investigate,
-      deferred.primary.kind,
-      deferred.reviewOutcomes,
-      prediction.hidden,
+      pause.target === 'assumption' && pause.at,
+      pause.canDecide,
+      deferred.canDecide,
+      prediction.screen.id,
       prediction.ready,
-      review.primary,
+      review.target === 'assumption' && review.at,
       stepFor(plan, estimated, 'forecast'),
-      actionBlocker(plan, estimated, 'investigate'),
+      stepFor(plan, estimated, 'answer'),
+      actionBlocker(plan, blocked, 'investigate'),
       !!actionBlocker(plan, estimated, 'frontier'),
       !!actionBlocker(plan, estimated, 'save'),
     ],
+    expected: [0, false, true, 'overview', false, 0, 'overview', 'overview', undefined, true, true],
+  })
+})
+
+test('the overview picks up existing work and surfaces each remaining dependency once', () => {
+  const plan = sampleDecidingPlan()
+  const hinge = plan.options[0]!.hinges[0]!
+  plan.options[1]!.hinges.push({ ...hinge, belief: hinge.belief.toUpperCase() })
+  plan.guide = { format: 'selection', questions: [], sacrifices: [] }
+  const before = suggestedAssumptions(plan, answers)
+  const steps = ['wants', 'top', 'trade', 'forecast', 'check:0', 'check:3']
+  const focus = overviewFocus(plan, answers)
+  plan.guide.questions.push({ ...question, mine: false, belief: hinge.belief })
+  const review = overviewFocus(plan, answers)
+  assert({
+    given: 'a sealed draft, the same dependency under two options, and then a targeted check',
+    should: 'keep previous indices and deliberate edits, block guesses and let the person investigate elsewhere',
+    actual: [
+      steps.map((step) => stepFor(plan, answers, step)),
+      stepFor(plan, { ...answers, sealed: false }, 'check:0'),
+      enterStep(plan, { ...answers, wants: [] }, { kind: 'move', to: 'overview' }).answers.wants,
+      before.map((item) => item.options),
+      suggestedAssumptions(plan, answers),
+      focus.target,
+      review.title,
+      review.reason.includes(question.impact),
+      review.canDecide,
+      actionBlocker(plan, answers, 'investigate'),
+      !!actionBlocker(plan, { ...answers, call: 1 }, 'frontier'),
+    ],
     expected: [
-      'later',
-      true,
-      'investigate',
-      true,
+      steps.map(() => 'overview'),
+      'instinct',
+      [],
+      [[0, 1]],
+      [],
+      'research',
+      question.question,
       true,
       false,
-      { kind: 'move', label: 'Review missing evidence', to: 'check:0' },
-      'check:0',
       undefined,
       true,
+    ],
+  })
+})
+
+test('a framing question can guide research without committing to a recommendation', () => {
+  const plan = sampleDecidingPlan()
+  plan.guide = { format: 'selection', questions: [], sacrifices: [] }
+  const hinge = plan.options[0]!.hinges[0]!
+  hinge.checkFirst = { question: 'When will funding be available?', why: 'An early hire needs funding before launch.' }
+  const focus = overviewFocus(plan, answers)
+  const removed = overviewFocus(plan, { ...answers, options: [1, 2] })
+  plan.guide.questions.push({ ...question, mine: false, option: 0, belief: hinge.belief })
+  const resolved = {
+    ...answers,
+    checks: { 0: { estimates: [], result: 'confirmed' as const, evidence: 'Funds received.' } },
+  }
+  assert({
+    given: 'a question proposed during framing, a changed shortlist and a checked assumption',
+    should: 'use the reason and option from framing only while the question is relevant and unchecked',
+    actual: [
+      focus.title,
+      focus.reason,
+      focus.target === 'research' && focus.inquiry,
+      focus.canDecide,
+      removed.target === 'research' && removed.inquiry,
+      overviewFocus(plan, resolved).target,
+      overviewFocus(plan, { ...resolved, odds: { 0: 0, 1: 2 } }).target,
+    ],
+    expected: [
+      hinge.checkFirst.question,
+      hinge.checkFirst.why,
+      { fromPlan: true, option: 0, belief: hinge.belief, impact: '' },
       true,
+      undefined,
+      'forecast',
+      'decide',
     ],
   })
 })

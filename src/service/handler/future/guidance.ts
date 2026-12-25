@@ -22,6 +22,7 @@ import { FutureError } from './types.ts'
 const text = z.string().max(2000)
 const index = z.number().int().nonnegative()
 const inquiry = z.object({
+  fromPlan: z.boolean().optional(),
   kind: z.enum(CHECK_KINDS).optional(),
   belief: text.trim().min(1, 'Write down the assumption you want to test.'),
   option: index.nullable(),
@@ -35,9 +36,11 @@ export const WorkInput = z.discriminatedUnion('kind', [
 
 export function ownQuestion(input: Inquiry): Question {
   return {
-    ...input,
+    belief: input.belief,
+    option: input.option,
+    impact: input.impact,
     kind: input.kind ?? 'verification',
-    mine: true,
+    mine: !input.fromPlan,
     probability: null,
     basis: '',
     finding: '',

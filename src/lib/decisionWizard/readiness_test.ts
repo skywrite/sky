@@ -1,7 +1,8 @@
 import { assert, test } from '#test'
 import type { DecidingAnswers } from './answers.ts'
 import type { Check, Question } from './guidance.ts'
-import { decisionReadiness, evidenceStep, readinessForStep } from './readiness.ts'
+import { overviewFocus } from './overview.ts'
+import { decisionReadiness } from './readiness.ts'
 import { sampleDecidingPlan } from './testHelpers.ts'
 
 const funding: Question = {
@@ -86,19 +87,15 @@ test('only a missing fact about a live alternative can hold up the decision', ()
     should: 'focus the saved follow-up, redirect a resumed assessment and stop waiting if that option is removed',
     actual: [
       wait,
-      evidenceStep('record', wait),
-      evidenceStep('trade', wait),
+      overviewFocus(plan, { ...answers, checks: { ...answers.checks, 2: { estimates: [] } } }).next,
       removed.state,
-      readinessForStep(plan, answers, 'forecast')?.state,
-      readinessForStep(plan, answers, 'wants'),
+      decisionReadiness(plan, answers).state,
     ],
     expected: [
       { state: 'waiting', at: 1, belief: funding.belief, next: 'Ask the pilot lead.' },
-      'check:1',
-      'trade',
+      'Waiting for critical information · Ask the pilot lead.',
       'investigate',
       'investigate',
-      undefined,
     ],
   })
 })

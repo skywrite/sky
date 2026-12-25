@@ -11,7 +11,7 @@ export function decidingDefaults(screen: string, plan: DecidingPlan, answers: De
   const next = { ...answers }
   const call = finalCall(plan, answers)
   if (screen === 'care') next.care ??= plan.care.suggest
-  if (screen === 'wants') next.wants ??= [...plan.wantsSuggested]
+  if (screen === 'wants' || screen === 'overview') next.wants ??= [...plan.wantsSuggested]
   if (screen === 'options') next.options ??= plan.options.map((_, at) => at)
   if (screen === 'open')
     // Every check that can be done starts as a to-do; the person unticks what they will not do.

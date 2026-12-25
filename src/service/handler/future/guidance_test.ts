@@ -105,7 +105,7 @@ test('A guided decision keeps the person’s independent estimates and only sett
         'instinct' in calls[0]!,
         'call' in calls[0]!,
       ],
-      expected: ['check:0', true, 'answer', 'No openings until November.', false, false, false],
+      expected: ['overview', true, 'answer', 'No openings until November.', false, false, false],
     })
     answers.call = 1
     answers.beforeAssessment = 2
@@ -247,7 +247,7 @@ test('an unresolved deciding fact pauses Frontier and the final save while furth
       ],
       expected: [
         200,
-        'check:0',
+        'overview',
         'Waiting for critical information · Read the budget.',
         409,
         true,
@@ -289,4 +289,79 @@ test('a run that already showed advice before snapshots existed never invents an
     ],
     expected: [null, true],
   })
+})
+
+test('a suggested assumption can be investigated while another question still needs an answer', async () => {
+  const seen: string[] = []
+  const f = await futureFixture({
+    guidance: {
+      async investigate(_facts, inquiry) {
+        if (!inquiry?.fromPlan) throw new Error('Expected the selected assumption.')
+        seen.push(inquiry.belief)
+        return {
+          belief: inquiry.belief,
+          option: inquiry.option,
+          kind: 'verification',
+          mine: false,
+          impact: 'The hire needs funding.',
+          probability: null,
+          basis: '',
+          finding: '',
+          sources: [],
+          question: 'When would the funds arrive?',
+          suggestions: [],
+        }
+      },
+      async assess() {
+        throw new Error('Still awaiting evidence.')
+      },
+    },
+  })
+  try {
+    const { id } = await f.wizard.start({ statement: 'Who should lead sales?', decided: false })
+    await f.settled(id)
+    const answers: DecidingAnswers = {
+      frame: 1,
+      options: [0, 1],
+      sealed: true,
+      instinct: null,
+      wants: [0],
+      sacrifice: 'Wait a month.',
+    }
+    const edit = () => f.postWizard(id, 'progress', { answers, step: 'overview' })
+    await edit()
+    await f.postWizard(id, 'work', {
+      kind: 'manual',
+      inquiry: { kind: 'prediction', belief: 'A contractor will be available.', option: null, impact: '' },
+    })
+    const belief = sampleDecidingPlan().options[0]!.hinges[0]!.belief
+    const ask = (option: number) =>
+      f.postWizard(id, 'work', { kind: 'investigate', inquiry: { fromPlan: true, option, belief, impact: '' } })
+    const wrong = await ask(1)
+    const response = await ask(0)
+    const run = await f.settled(id)
+    const questions = run.plan?.kind === 'deciding' ? run.plan.guide?.questions : undefined
+    const repeated = await ask(0)
+    answers.checks = { 1: { estimates: [], result: 'confirmed', evidence: 'The signed agreement confirms the date.' } }
+    answers.call = 0
+    await edit()
+    const draft = await f.wizard.get(id)
+    const pending = await f.postWizard(id, 'work', { kind: 'frontier' })
+    assert({
+      given: 'an unanswered prediction, an option-specific check and an edit without leaving the overview',
+      should: 'check the intended assumption once, retain its source and index, update the open record and hold advice',
+      actual: [
+        wrong.status,
+        response.status,
+        seen,
+        questions?.map((q) => q.mine),
+        repeated.status,
+        draft.openText?.includes(answers.checks[1]!.evidence!),
+        pending.status,
+      ],
+      expected: [409, 200, [belief], [true, false], 409, true, 409],
+    })
+  } finally {
+    await f.dispose()
+  }
 })

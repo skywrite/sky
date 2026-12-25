@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { DecidedAnswers, DecidingAnswers } from '#lib/decisionWizard/answers.ts'
 import { actionBlocker, nextQuestion, stepAfterWork, stepFor } from '#lib/decisionWizard/flow.ts'
 import { decisionFacts, eligible } from '#lib/decisionWizard/guidance.ts'
+import { suggestedAssumptions } from '#lib/decisionWizard/overview.ts'
 import type { DecidedPlan, DecidingPlan, Find } from '#lib/decisionWizard/plan.ts'
 import { decidedRecord, decidingRecord, type DecisionRecord, recordMarkdown } from '#lib/decisionWizard/record.ts'
 import { chosenOptions } from '#lib/decisionWizard/screens.ts'
@@ -402,7 +403,8 @@ export class DecisionWizard {
         }
         const file = this.openFile(session)
         if (!file || session.openText == null) return
-        if (!force && session.openStep === session.step) return
+        // The overview can hold an entire investigation without changing steps.
+        if (!force && session.openStep === session.step && session.step !== 'overview') return
         const written = await this.options.commands.update({
           file,
           title: record.title,
@@ -446,6 +448,14 @@ export class DecisionWizard {
         !eligible(plan, answers).includes(job.inquiry.option)
       )
         throw new FutureError('That option is no longer available. Choose another option.', 409)
+      if (job.kind !== 'frontier' && job.inquiry?.fromPlan) {
+        const inquiry = job.inquiry
+        const suggested = suggestedAssumptions(plan, answers).some(
+          (item) => item.hinge.belief.trim() === inquiry.belief && item.inquiry.option === inquiry.option,
+        )
+        if (!suggested)
+          throw new FutureError('This suggestion has changed. Review the assumptions before continuing.', 409)
+      }
       if (job.kind === 'frontier' && plan.guide.assessment) {
         current.step = stepAfterWork(plan, answers)
         return

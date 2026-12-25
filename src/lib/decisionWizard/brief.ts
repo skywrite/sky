@@ -32,6 +32,7 @@ const STEP: Record<string, string> = {
   options: 'choosing which options to weigh',
   hinge: 'deciding whether to check something first',
   open: 'setting a day to decide by',
+  overview: 'comparing options, assumptions and evidence',
   call: 'making the call',
   answer: 'seeing whether Sky would make the same call',
   first: 'choosing the first step',

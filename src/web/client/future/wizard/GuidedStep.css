@@ -10,8 +10,7 @@
   text-wrap: balance;
 }
 .sky-guide-status,
-.sky-guide-row,
-.sky-guide-more {
+.sky-guide-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -170,22 +169,6 @@
 .sky-wizard[data-guided] details[open] > summary {
   margin-bottom: 10px;
 }
-.sky-guide-readiness {
-  margin-block: 18px;
-  border-inline-start: 3px solid var(--sky-wizard-pick);
-  padding-inline-start: 16px;
-  color: var(--sky-text-2);
-  font-size: 16px;
-}
-.sky-guide-readiness:first-child {
-  margin-block: 0 24px;
-}
-.sky-guide-readiness strong {
-  color: var(--sky-text);
-}
-.sky-guide-readiness[data-state='waiting'] {
-  border-color: var(--sky-workstream-violet-accent);
-}
 .sky-guide-estimates,
 .sky-guide-option {
   padding: 16px 20px;
@@ -218,25 +201,6 @@
 .sky-guide-suggestions button {
   text-align: left;
   padding: 9px 12px;
-}
-.sky-guide-history,
-.sky-guide-history-row {
-  border-top: 1px solid var(--sky-border-soft);
-  padding-top: 12px;
-}
-.sky-guide-history-row button {
-  text-align: left;
-}
-.sky-guide-history-row p {
-  color: var(--sky-text-2);
-  font-size: 15px;
-}
-.sky-guide-more .sky-guide-add {
-  margin: 0;
-}
-.sky-guide-more .sky-guide-add[open] {
-  width: 100%;
-  color: var(--sky-text);
 }
 @media (max-width: 850px) {
   .sky-wizard[data-guided] .sky-wizard-head {

@@ -1,5 +1,6 @@
 import type { DecidedAnswers, DecidingAnswers } from './answers.ts'
-import { checkReady, eligible, selected } from './guidance.ts'
+import { eligible, selected } from './guidance.ts'
+import { overviewBlocker } from './overview.ts'
 import type { Band, DecidedPlan, DecidingPlan } from './plan.ts'
 
 /**
@@ -16,7 +17,7 @@ export interface Screen {
 }
 
 export const STAGES = {
-  guided: ['Clarify', 'Priorities', 'Investigate', 'Decide', 'Follow through'],
+  guided: ['Clarify', 'Decision Overview', 'Decide', 'Follow Through'],
   full: [
     'The decision',
     'What you want',
@@ -84,15 +85,11 @@ export function decidingScreens(plan: DecidingPlan, answers: DecidingAnswers): S
       { id: 'frame', stage: 0 },
       { id: 'options', stage: 0 },
       { id: 'instinct', stage: 0 },
-      { id: 'wants', stage: 1 },
-      ...((answers.wants?.length ?? 0) > 1 ? [{ id: 'top', stage: 1 }] : []),
-      { id: 'trade', stage: 1 },
-      ...plan.guide.questions.map((_, at) => ({ id: `check:${at}`, stage: 2 })),
-      { id: 'forecast', stage: 2 },
-      { id: 'call', stage: 3 },
-      { id: 'answer', stage: 3 },
-      { id: 'first', stage: 4 },
-      { id: 'record', stage: 4 },
+      { id: 'overview', stage: 1 },
+      { id: 'call', stage: 2 },
+      { id: 'answer', stage: 2 },
+      { id: 'first', stage: 3 },
+      { id: 'record', stage: 3 },
     ]
   if (answers.care === 'fast')
     return [
@@ -151,11 +148,6 @@ export function decidedScreens(plan: DecidedPlan): Screen[] {
 export function decidingReady(screen: string, plan: DecidingPlan, answers: DecidingAnswers): boolean {
   const call = finalCall(plan, answers)
   if (plan.guide) {
-    if (screen.startsWith('check:')) {
-      const index = Number(screen.slice(6))
-      const q = plan.guide.questions[index]
-      return !!q && checkReady(q, answers.checks?.[index])
-    }
     switch (screen) {
       case 'frame':
         return answers.frame !== undefined && !!plan.frames[answers.frame]
@@ -167,10 +159,8 @@ export function decidingReady(screen: string, plan: DecidingPlan, answers: Decid
           answers.instinct === null ||
           (answers.instinct !== undefined && selected(plan, answers).includes(answers.instinct))
         )
-      case 'trade':
-        return !!answers.sacrifice?.trim()
-      case 'forecast':
-        return eligible(plan, answers).length > 0
+      case 'overview':
+        return overviewBlocker(plan, answers) === undefined
       case 'answer':
         return !!plan.guide.assessment && (answers.final === 'keep' || answers.final === 'switch')
       case 'record':
