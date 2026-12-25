@@ -11,14 +11,16 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { type DescribeModelCaller, describePhoto } from '#lib/photos/describe.ts'
-import { readPhotoExifMetadata } from '#lib/photos/exif.ts'
+import { readMediaCaptureMetadata } from '#lib/photos/exif.ts'
 import { type PhotoPlacesAdapter, resolvePhotoCityLocation, type ReverseGeocodeFn } from '#lib/photos/location.ts'
 import {
   applyPhotoDatePrefix,
   isDeviceDefaultFilename,
   isMessageDocumentPath,
-  isPhotoFile,
+  isVideoFile,
+  isVisualMediaFile,
 } from '#lib/photos/mediaTypes.ts'
+import { readVisualMediaMetadata, SHORT_VIDEO_MAX_SECONDS } from '#lib/photos/preview.ts'
 import { loadSkyConfig, photosConfig } from '#shared/config/loader.ts'
 import type { PhotosConfig } from '#shared/config/types.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -39,6 +41,100 @@ export interface AttachmentRoutesOptions {
   describeCaller?: DescribeModelCaller
   placesStore?: PhotoPlacesAdapter | null
   reverseGeocode?: ReverseGeocodeFn
+}
+
+interface PreparedVisualDrop {
+  desiredName: string
+  namingStatus: 'preserved' | 'described' | 'fallback'
+  namingError?: string
+  suggestedCaption?: string
+  locationRef?: string
+  locationLabel?: string
+}
+
+async function prepareDroppedVisualMedia(input: {
+  sourcePath: string
+  name: string
+  day?: string
+  allowDescribe: boolean
+  config: PhotosConfig
+  describeCaller?: DescribeModelCaller
+  placesStore?: PhotoPlacesAdapter | null
+  reverseGeocode?: ReverseGeocodeFn
+}): Promise<PreparedVisualDrop> {
+  let desiredName = input.name
+  let namingStatus: 'preserved' | 'described' | 'fallback' = 'preserved'
+  let namingError: string | undefined
+  let suggestedCaption: string | undefined
+  let locationRef: string | undefined
+  let locationLabel: string | undefined
+
+  const isVideo = isVideoFile(input.name)
+  const isGenericName = isDeviceDefaultFilename(input.name)
+
+  const capture = await readMediaCaptureMetadata(input.sourcePath)
+  const capturePrefix = capture.taken?.prefix ?? null
+  if (capturePrefix) desiredName = applyPhotoDatePrefix(input.name, capturePrefix)
+
+  if (capture.location && (input.placesStore || input.reverseGeocode)) {
+    const resolvedCity = await resolvePhotoCityLocation({
+      coordinates: capture.location,
+      reverseGeocode: input.reverseGeocode,
+      placesStore: input.placesStore,
+      savePlace: Boolean(input.placesStore),
+    }).catch(() => null)
+    if (resolvedCity?.ref) {
+      locationRef = resolvedCity.ref
+      locationLabel = resolvedCity.label
+    }
+  }
+
+  let shouldDescribe = false
+  if (input.allowDescribe && input.config.autoDescribe) {
+    if (!isVideo) {
+      shouldDescribe = isGenericName
+    } else {
+      const meta = await readVisualMediaMetadata(input.sourcePath)
+      shouldDescribe = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+    }
+  }
+
+  if (shouldDescribe) {
+    try {
+      const described = await describePhoto({
+        sourcePath: input.sourcePath,
+        originalFilename: input.name,
+        datePrefix: input.day ?? PlainDate.today().ymd,
+        definitiveDatePrefix: capturePrefix,
+        timeoutMs: 20_000,
+        callModel: input.describeCaller,
+      })
+      if (described?.caption) suggestedCaption = described.caption
+      if (isGenericName) {
+        if (described?.suggestedFilename) {
+          desiredName = described.suggestedFilename
+          namingStatus = 'described'
+        } else {
+          namingStatus = 'fallback'
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (isGenericName) {
+        namingStatus = 'fallback'
+        namingError = msg
+      }
+      console.warn('[photos] auto-describe fallback:', msg)
+    }
+  }
+
+  return {
+    desiredName,
+    namingStatus,
+    ...(namingError ? { namingError } : {}),
+    ...(suggestedCaption ? { suggestedCaption } : {}),
+    ...(locationRef ? { locationRef, locationLabel } : {}),
+  }
 }
 
 export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
@@ -77,76 +173,36 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     try {
       const { relativePath } = document.value
       const destination = destinationFor(relativePath)
-      let desiredName = name
-      let namingStatus: 'preserved' | 'described' | 'fallback' = 'preserved'
-      let namingError: string | undefined
-      let suggestedCaption: string | undefined
-      let locationRef: string | undefined
-      let locationLabel: string | undefined
+      let prepared: PreparedVisualDrop = { desiredName: name, namingStatus: 'preserved' }
 
-      const isNonMessagePhoto = !isMessageDocumentPath(relativePath) && isPhotoFile(name)
-      const shouldDescribe =
-        c.req.query('describe') !== '0' &&
-        isNonMessagePhoto &&
-        isDeviceDefaultFilename(name) &&
-        readConfig().autoDescribe
-
-      if (isNonMessagePhoto) {
+      if (!isMessageDocumentPath(relativePath) && isVisualMediaFile(name)) {
         const stagingDir = path.join(userDataDir, 'tmp')
         await mkdir(stagingDir, { recursive: true })
         const staging = path.join(stagingDir, `describe-${randomUUID()}${path.extname(name)}`)
         try {
           await writeFile(staging, data)
-          const exif = await readPhotoExifMetadata(staging)
-          const exifPrefix = exif.taken?.prefix ?? null
-          if (exifPrefix) desiredName = applyPhotoDatePrefix(name, exifPrefix)
-          if (exif.location && (options.placesStore || options.reverseGeocode)) {
-            const resolvedCity = await resolvePhotoCityLocation({
-              coordinates: exif.location,
-              reverseGeocode: options.reverseGeocode,
-              placesStore: options.placesStore,
-              savePlace: Boolean(options.placesStore),
-            }).catch(() => null)
-            if (resolvedCity?.ref) {
-              locationRef = resolvedCity.ref
-              locationLabel = resolvedCity.label
-            }
-          }
-          if (shouldDescribe) {
-            const described = await describePhoto({
-              sourcePath: staging,
-              originalFilename: name,
-              datePrefix: destination.day ?? PlainDate.today().ymd,
-              definitiveDatePrefix: exifPrefix,
-              timeoutMs: 20_000,
-              callModel: options.describeCaller,
-            })
-            if (described?.suggestedFilename) {
-              desiredName = described.suggestedFilename
-              namingStatus = 'described'
-              if (described.caption) suggestedCaption = described.caption
-            } else {
-              namingStatus = 'fallback'
-            }
-          }
-        } catch (err) {
-          if (shouldDescribe) {
-            namingStatus = 'fallback'
-            namingError = err instanceof Error ? err.message : String(err)
-            console.warn('[photos] auto-describe fallback:', namingError)
-          }
+          prepared = await prepareDroppedVisualMedia({
+            sourcePath: staging,
+            name,
+            day: destination.day,
+            allowDescribe: c.req.query('describe') !== '0',
+            config: readConfig(),
+            describeCaller: options.describeCaller,
+            placesStore: options.placesStore,
+            reverseGeocode: options.reverseGeocode,
+          })
         } finally {
           await rm(staging, { force: true })
         }
       }
 
-      const stored = await storeAttachment({ userDataDir, relativePath, name: desiredName, data }, destination)
+      const stored = await storeAttachment({ userDataDir, relativePath, name: prepared.desiredName, data }, destination)
       return c.json({
         ...stored,
-        ...(namingStatus !== 'preserved' ? { namingStatus, originalName: name } : {}),
-        ...(namingError ? { namingError } : {}),
-        ...(suggestedCaption ? { suggestedCaption } : {}),
-        ...(locationRef ? { locationRef, locationLabel } : {}),
+        ...(prepared.namingStatus !== 'preserved' ? { namingStatus: prepared.namingStatus, originalName: name } : {}),
+        ...(prepared.namingError ? { namingError: prepared.namingError } : {}),
+        ...(prepared.suggestedCaption ? { suggestedCaption: prepared.suggestedCaption } : {}),
+        ...(prepared.locationRef ? { locationRef: prepared.locationRef, locationLabel: prepared.locationLabel } : {}),
       })
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
@@ -171,72 +227,34 @@ export function createAttachmentRoutes(options: AttachmentRoutesOptions): Hono {
     if (!request) return c.json({ message: 'a file name is required' }, 400)
     const { dir, day } = destinationFor(document.value.relativePath)
 
-    let desiredName = request.name
-    let namingStatus: 'preserved' | 'described' | 'fallback' = 'preserved'
-    let namingError: string | undefined
-    let suggestedCaption: string | undefined
-    let locationRef: string | undefined
-    let locationLabel: string | undefined
+    let prepared: PreparedVisualDrop = { desiredName: request.name, namingStatus: 'preserved' }
 
-    const isNonMessagePhoto = !isMessageDocumentPath(document.value.relativePath) && isPhotoFile(request.name)
-    const shouldDescribe =
-      c.req.query('describe') !== '0' &&
-      isNonMessagePhoto &&
-      isDeviceDefaultFilename(request.name) &&
-      readConfig().autoDescribe
-
-    if (isNonMessagePhoto) {
-      const exif = await readPhotoExifMetadata(request.path)
-      const exifPrefix = exif.taken?.prefix ?? null
-      if (exifPrefix) desiredName = applyPhotoDatePrefix(request.name, exifPrefix)
-      if (exif.location && (options.placesStore || options.reverseGeocode)) {
-        const resolvedCity = await resolvePhotoCityLocation({
-          coordinates: exif.location,
-          reverseGeocode: options.reverseGeocode,
-          placesStore: options.placesStore,
-          savePlace: Boolean(options.placesStore),
-        }).catch(() => null)
-        if (resolvedCity?.ref) {
-          locationRef = resolvedCity.ref
-          locationLabel = resolvedCity.label
-        }
-      }
-      if (shouldDescribe) {
-        try {
-          const described = await describePhoto({
-            sourcePath: request.path,
-            originalFilename: request.name,
-            datePrefix: day ?? PlainDate.today().ymd,
-            definitiveDatePrefix: exifPrefix,
-            timeoutMs: 20_000,
-            callModel: options.describeCaller,
-          })
-          if (described?.suggestedFilename) {
-            desiredName = described.suggestedFilename
-            namingStatus = 'described'
-            if (described.caption) suggestedCaption = described.caption
-          } else {
-            namingStatus = 'fallback'
-          }
-        } catch (err) {
-          namingStatus = 'fallback'
-          namingError = err instanceof Error ? err.message : String(err)
-          console.warn('[photos] auto-describe fallback:', namingError)
-        }
-      }
+    if (!isMessageDocumentPath(document.value.relativePath) && isVisualMediaFile(request.name)) {
+      prepared = await prepareDroppedVisualMedia({
+        sourcePath: request.path,
+        name: request.name,
+        day,
+        allowDescribe: c.req.query('describe') !== '0',
+        config: readConfig(),
+        describeCaller: options.describeCaller,
+        placesStore: options.placesStore,
+        reverseGeocode: options.reverseGeocode,
+      })
     }
 
-    const moved = await keeper.move(dir, { ...request, name: desiredName })
+    const moved = await keeper.move(dir, { ...request, name: prepared.desiredName })
     if ('refused' in moved) return c.json({ message: moved.refused }, 409)
     return c.json({
       file: moved.name,
       ...(day ? { day } : {}),
       moveId: moved.moveId,
       from: moved.from,
-      ...(namingStatus !== 'preserved' ? { namingStatus, originalName: request.name } : {}),
-      ...(namingError ? { namingError } : {}),
-      ...(suggestedCaption ? { suggestedCaption } : {}),
-      ...(locationRef ? { locationRef, locationLabel } : {}),
+      ...(prepared.namingStatus !== 'preserved'
+        ? { namingStatus: prepared.namingStatus, originalName: request.name }
+        : {}),
+      ...(prepared.namingError ? { namingError: prepared.namingError } : {}),
+      ...(prepared.suggestedCaption ? { suggestedCaption: prepared.suggestedCaption } : {}),
+      ...(prepared.locationRef ? { locationRef: prepared.locationRef, locationLabel: prepared.locationLabel } : {}),
     })
   })
 

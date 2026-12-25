@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
+import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import type { FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
 import type { PhotosConfig } from '#shared/config/types.ts'
 import { assert, test } from '#test'
@@ -734,6 +735,249 @@ attachments:
         first: [200, false, '2026-06-14_11-20_Rivera-and-Doe-families-smiling-at-sunny-park.jpeg', 1],
         second: [200, true, '2026-06-14_11-20_Rivera-and-Doe-families-smiling-at-sunny-park.jpeg', 1],
         suggest: [200, '2026-06-14_11-20_Rivera-and-Doe-families-smiling-at-sunny-park.jpeg', true],
+      },
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('attach and mediaRoutes caption short videos on drop, extract QuickTime capture date/GPS, and auto-rename when tagging people', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'sky-media-video-test-'))
+  try {
+    const dayDirPath = path.join(root, 'time/2026/W24/06-16')
+    const userDataDir = path.join(root, '.user-data')
+    const dayFilesDir = path.join(userDataDir, 'attachments/2026/06/16')
+    await mkdir(dayDirPath, { recursive: true })
+    await mkdir(dayFilesDir, { recursive: true })
+
+    const journalRel = 'time/2026/W24/06-16/journal_Park-Clip.md'
+    await writeFile(
+      path.join(root, journalRel),
+      `---
+when: 2026-06-16
+attachments: []
+---
+
+# Park Clip
+`,
+    )
+
+    const sampleMovPath = path.join(root, 'source.mov')
+    await runFfmpeg(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=160x120:rate=10:duration=2',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        'use_metadata_tags',
+        '-metadata',
+        'com.apple.quicktime.creationdate=2026-06-14T15:20:00-0500',
+        '-metadata',
+        'com.apple.quicktime.location.ISO6709=+48.8584+002.2945+035.000/',
+        sampleMovPath,
+      ],
+      { describe: 'generate test mov clip' },
+    )
+    const movBytes = new Uint8Array(await readFile(sampleMovPath))
+    const plainMovPath = path.join(root, 'plain.mov')
+    await runFfmpeg(
+      'ffmpeg',
+      ['-y', '-f', 'lavfi', '-i', 'color=c=green:s=160x120:d=2', '-pix_fmt', 'yuv420p', plainMovPath],
+      { describe: 'generate plain mov clip' },
+    )
+    const plainMovBytes = new Uint8Array(await readFile(plainMovPath))
+
+    let autoDescribe = true
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      userDataDir,
+      media: {
+        skyLocalDir: path.join(root, '.sky-local'),
+        cacheDir: path.join(root, 'cache'),
+        readPhotosConfig: () => ({
+          faceRecognition: false,
+          faceModel: 'buffalo_l',
+          autoDescribe,
+          firstNamesInFilenames: true,
+        }),
+        reverseGeocode: async () => ({
+          kind: 'city',
+          name: 'Paris',
+          country: 'FR',
+          coordinates: { latitude: 48.8566, longitude: 2.3522 },
+          googlePlaceId: 'ChIJParisVideoTest',
+        }),
+        describeCaller: async (_jpeg, _signal, peopleFirstNames, ctx) => {
+          if (ctx?.mediaKind !== 'video' || ctx.frames.length < 2) {
+            throw new Error(`Expected video multi-frame context, got ${ctx?.mediaKind}:${ctx?.frames.length}`)
+          }
+          if (peopleFirstNames?.length === 2) {
+            return JSON.stringify({
+              sceneSummary: `${peopleFirstNames[0]} and ${peopleFirstNames[1]} launching a red kite`,
+              caption: `${peopleFirstNames[0]} and ${peopleFirstNames[1]} launch a red kite on the hill.`,
+            })
+          }
+          if (peopleFirstNames?.length === 1) {
+            return JSON.stringify({
+              sceneSummary: `${peopleFirstNames[0]} launching a red kite`,
+              caption: `${peopleFirstNames[0]} launches a red kite on the hill.`,
+            })
+          }
+          return JSON.stringify({
+            sceneSummary: 'Red kite launch on hill',
+            caption: 'Launching a red kite across the grassy hill.',
+          })
+        },
+      },
+    })
+
+    // 1. Camera-default short video drop -> QuickTime capture prefix + scene filename + caption.
+    const defaultDropRes = await app.request(
+      `http://localhost/docs/_api/attach/${journalRel}?name=${encodeURIComponent('IMG_4821.MOV')}`,
+      { method: 'PUT', body: movBytes },
+    )
+    const defaultDrop = (await defaultDropRes.json()) as {
+      file: string
+      namingStatus?: string
+      suggestedCaption?: string
+    }
+
+    // 2. Custom-named short video drop -> preserves custom filename AND still returns caption.
+    const customDropRes = await app.request(
+      `http://localhost/docs/_api/attach/${journalRel}?name=${encodeURIComponent('Park-Highlight.mov')}`,
+      { method: 'PUT', body: plainMovBytes },
+    )
+    const customDrop = (await customDropRes.json()) as {
+      file: string
+      namingStatus?: string
+      suggestedCaption?: string
+    }
+
+    // Record the dropped default video in frontmatter, then test meta, describe, and person-tagging renames.
+    await writeFile(
+      path.join(root, journalRel),
+      `---
+when: 2026-06-16
+attachments:
+  - file: ${defaultDrop.file}
+    caption: ${defaultDrop.suggestedCaption}
+  - file: IMG_9001.mov
+---
+
+# Park Clip
+`,
+    )
+    await writeFile(path.join(dayFilesDir, 'IMG_9001.mov'), plainMovBytes)
+
+    // 3. Video meta exposes duration, QuickTime exifDatePrefix, and QuickTime GPS location.
+    const metaRes = await app.request(
+      `http://localhost/docs/_api/media/meta/time/2026/W24/06-16/${encodeURIComponent(defaultDrop.file)}?document=${encodeURIComponent(journalRel)}`,
+    )
+    const meta = (await metaRes.json()) as {
+      kind: string
+      durationSeconds?: number
+      exifDatePrefix?: string
+      exifLocation?: { latitude: number; longitude: number }
+    }
+
+    // 4. Explicit /describe/* works on videos.
+    const descRes = await app.request(
+      `http://localhost/docs/_api/media/describe/time/2026/W24/06-16/${encodeURIComponent(defaultDrop.file)}?document=${encodeURIComponent(journalRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ people: ['Jane Doe'] }),
+      },
+    )
+    const desc = (await descRes.json()) as { suggestedFilename: string; caption: string }
+
+    // 5. Person-tagging auto-rename on video: Jane -> Jane and Maya.
+    const r1 = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-16/${encodeURIComponent(defaultDrop.file)}?document=${encodeURIComponent(journalRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ people: ['Jane Doe'], autoSuffix: true }),
+      },
+    )
+    const b1 = (await r1.json()) as { newFile: string; suggestedCaption?: string }
+
+    const r2 = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-16/${encodeURIComponent(b1.newFile)}?document=${encodeURIComponent(journalRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ people: ['Jane Doe', 'Maya Lin'], previousPeople: ['Jane Doe'], autoSuffix: true }),
+      },
+    )
+    const b2 = (await r2.json()) as { newFile: string; suggestedCaption?: string }
+
+    // 6. With autoDescribe off, tagging Jane on IMG_9001.mov still strips the camera-default stem cleanly.
+    autoDescribe = false
+    const r3 = await app.request(
+      `http://localhost/docs/_api/media/rename/time/2026/W24/06-16/IMG_9001.mov?document=${encodeURIComponent(journalRel)}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ people: ['Jane Doe'], autoSuffix: true }),
+      },
+    )
+    const b3 = (await r3.json()) as { newFile: string }
+
+    const journalAfter = await readFile(path.join(root, journalRel), 'utf8')
+
+    assert({
+      given: 'short videos dropped with device-default and custom names, then described and tagged with people',
+      should:
+        'auto-caption both drops, rename camera defaults with QuickTime capture prefixes, expose video metadata, and auto-rename cleanly on person tags',
+      actual: {
+        defaultDrop: [defaultDropRes.status, defaultDrop.file, defaultDrop.namingStatus, defaultDrop.suggestedCaption],
+        customDrop: [customDropRes.status, customDrop.file, customDrop.namingStatus, customDrop.suggestedCaption],
+        meta: {
+          kind: meta.kind,
+          hasDuration: typeof meta.durationSeconds === 'number' && meta.durationSeconds > 1.5,
+          exifDatePrefix: meta.exifDatePrefix,
+          exifLocation: meta.exifLocation,
+        },
+        desc: [descRes.status, desc.suggestedFilename, desc.caption],
+        renameJane: [r1.status, b1.newFile, b1.suggestedCaption],
+        renameJaneMaya: [r2.status, b2.newFile, b2.suggestedCaption],
+        renameDeterministicDefault: [r3.status, b3.newFile],
+        diskUpdated: [
+          existsSync(path.join(dayFilesDir, b2.newFile)),
+          existsSync(path.join(dayFilesDir, b3.newFile)),
+          journalAfter.includes(`file: ${b2.newFile}`),
+          journalAfter.includes(`file: ${b3.newFile}`),
+        ],
+      },
+      expected: {
+        defaultDrop: [
+          200,
+          '2026-06-14_15-20_Red-kite-launch-on-hill.MOV',
+          'described',
+          'Launching a red kite across the grassy hill.',
+        ],
+        customDrop: [200, 'Park-Highlight.mov', undefined, 'Launching a red kite across the grassy hill.'],
+        meta: {
+          kind: 'video',
+          hasDuration: true,
+          exifDatePrefix: '2026-06-14_15-20',
+          exifLocation: { latitude: 48.8584, longitude: 2.2945 },
+        },
+        desc: [200, '2026-06-14_15-20_Jane-launching-a-red-kite.MOV', 'Jane launches a red kite on the hill.'],
+        renameJane: [200, '2026-06-14_15-20_Jane-launching-a-red-kite.MOV', 'Jane launches a red kite on the hill.'],
+        renameJaneMaya: [
+          200,
+          '2026-06-14_15-20_Jane-and-Maya-launching-a-red-kite.MOV',
+          'Jane and Maya launch a red kite on the hill.',
+        ],
+        renameDeterministicDefault: [200, '2026-06-16_Jane.mov'],
+        diskUpdated: [true, true, true, true],
       },
     })
   } finally {

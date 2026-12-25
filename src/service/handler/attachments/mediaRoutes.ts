@@ -13,7 +13,7 @@ import { readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promise
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { type DescribeModelCaller, describePhoto } from '#lib/photos/describe.ts'
-import { readPhotoExifMetadata, readPhotoTakenPrefix } from '#lib/photos/exif.ts'
+import { readMediaCaptureMetadata, readMediaTakenPrefix } from '#lib/photos/exif.ts'
 import { downloadFaceModelPack, FACE_MODEL_PACKS, getFaceModelStatus } from '#lib/photos/faces/models.ts'
 import { createOnnxFaceEngine, type FaceDetectionEngine } from '#lib/photos/faces/onnxEngine.ts'
 import type { NormalizedFaceBox } from '#lib/photos/faces/scrfd.ts'
@@ -26,11 +26,12 @@ import {
   isDeviceDefaultFilename,
   isMessageDocumentPath,
   isPhotoFile,
+  isVideoFile,
   isVisualMediaFile,
   sanitizeAttachmentRename,
 } from '#lib/photos/mediaTypes.ts'
 import { photoGroupsFromStore, resolvePeopleFilenameGrouping } from '#lib/photos/peopleGrouping.ts'
-import { getMediaPreviewJpeg, readVisualMediaMetadata } from '#lib/photos/preview.ts'
+import { getMediaPreviewJpeg, readVisualMediaMetadata, SHORT_VIDEO_MAX_SECONDS } from '#lib/photos/preview.ts'
 import { revealLabelFor, showInFileManager } from '#lib/photos/reveal.ts'
 import { rewriteAttachmentReferencesInMarkdown } from '#lib/photos/rewriteMarkdown.ts'
 import { loadSkyConfig, photosConfig } from '#shared/config/loader.ts'
@@ -352,8 +353,8 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
     if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
     const meta = await readVisualMediaMetadata(resolved.value.filePath)
-    const exif = isPhotoFile(resolved.value.filePath)
-      ? await readPhotoExifMetadata(resolved.value.filePath)
+    const exif = isVisualMediaFile(resolved.value.filePath)
+      ? await readMediaCaptureMetadata(resolved.value.filePath)
       : { taken: null, location: null }
     const exifDatePrefix = exif.taken?.prefix ?? null
     const exifLocation = exif.location ?? undefined
@@ -393,13 +394,13 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     })
   })
 
-  // Reverse-geocode a photo's EXIF GPS coordinates to a city-level Sky Place, optionally saving the place record.
+  // Reverse-geocode a photo or video's GPS coordinates to a city-level Sky Place, optionally saving the place record.
   app.post('/docs/_api/media/location/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/location/')
     if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
     const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
     if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
-    if (!isPhotoFile(resolved.value.filePath)) {
+    if (!isVisualMediaFile(resolved.value.filePath)) {
       return c.json({ found: false })
     }
     const body = (await c.req.json().catch(() => ({}))) as { savePlace?: unknown }
@@ -410,7 +411,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     if (savePlace && origin === 'message') {
       return c.json({ message: 'Files pulled in from messages stay read-only.' }, 409)
     }
-    const exif = await readPhotoExifMetadata(resolved.value.filePath)
+    const exif = await readMediaCaptureMetadata(resolved.value.filePath)
     if (!exif.location) return c.json({ found: false })
 
     const reverseGeocode = options.reverseGeocode ?? options.mapsHost?.reverseGeocode
@@ -465,7 +466,9 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     const oldDir = path.posix.dirname(oldRelFile)
     const oldBase = path.posix.basename(oldRelFile)
     const docDatePrefix = datePrefixForDocument(docPath, options.userDataDir)
-    const exifPrefix = isPhotoFile(resolved.value.filePath) ? await readPhotoTakenPrefix(resolved.value.filePath) : null
+    const exifPrefix = isVisualMediaFile(resolved.value.filePath)
+      ? await readMediaTakenPrefix(resolved.value.filePath)
+      : null
     const datePrefix = exifPrefix ?? docDatePrefix
 
     let desiredRelFile: string | null = null
@@ -483,12 +486,23 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         )
       }
     } else if (body?.autoDescribe === true) {
-      if (origin !== 'attached' || !isPhotoFile(oldBase)) {
+      if (origin !== 'attached' || !isVisualMediaFile(oldBase)) {
         return c.json({ ok: true, oldFile: oldRelFile, newFile: oldRelFile, unchanged: true, updatedDocs: [] })
       }
       let nextRel = exifPrefix ? applyPhotoDatePrefix(oldRelFile, exifPrefix) : oldRelFile
       let suggestedCaption: string | undefined
-      if (isDeviceDefaultFilename(oldBase) && readConfig().autoDescribe) {
+      const isVideo = isVideoFile(oldBase)
+      const isGenericName = isDeviceDefaultFilename(oldBase)
+      let shouldDescribe = false
+      if (readConfig().autoDescribe) {
+        if (!isVideo) {
+          shouldDescribe = isGenericName
+        } else {
+          const meta = await readVisualMediaMetadata(resolved.value.filePath)
+          shouldDescribe = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+        }
+      }
+      if (shouldDescribe) {
         try {
           const described = await describePhoto({
             sourcePath: resolved.value.filePath,
@@ -498,7 +512,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
             timeoutMs: 20_000,
             callModel: options.describeCaller,
           })
-          if (described?.suggestedFilename) {
+          if (isGenericName && described?.suggestedFilename) {
             nextRel =
               oldDir && oldDir !== '.' ? `${oldDir}/${described.suggestedFilename}` : described.suggestedFilename
           }
@@ -545,7 +559,13 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
 
       let sceneSummary: string | undefined
       let suggestedCaption: string | undefined
-      if (body.describeIfGeneric !== false && isPhotoFile(oldBase) && readConfig().autoDescribe) {
+      let canDescribeWithPeople =
+        body.describeIfGeneric !== false && isVisualMediaFile(oldBase) && readConfig().autoDescribe
+      if (canDescribeWithPeople && isVideoFile(oldBase)) {
+        const meta = await readVisualMediaMetadata(resolved.value.filePath)
+        canDescribeWithPeople = meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS
+      }
+      if (canDescribeWithPeople) {
         try {
           const described = await describePhoto({
             sourcePath: resolved.value.filePath,
@@ -591,7 +611,15 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     }
 
     if (desiredRelFile === oldRelFile) {
-      return c.json({ ok: true, oldFile: oldRelFile, newFile: oldRelFile, unchanged: true, updatedDocs: [] })
+      const suggestedCaption = c.get('suggestedCaption' as never) as string | undefined
+      return c.json({
+        ok: true,
+        oldFile: oldRelFile,
+        newFile: oldRelFile,
+        unchanged: true,
+        updatedDocs: [],
+        ...(suggestedCaption ? { suggestedCaption } : {}),
+      })
     }
 
     const desiredBase = path.posix.basename(desiredRelFile)
@@ -655,20 +683,20 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
     return c.json({ ok: true, label: result.label, file: path.basename(resolved.value.filePath) })
   })
 
-  // Explicit scene description & suggested caption/filename for an existing photo (never auto-saves).
+  // Explicit scene description & suggested caption/filename for an existing photo or video (never auto-saves).
   app.post('/docs/_api/media/describe/*', async (c) => {
     const fileParam = decodeRoutePath(c.req.url, '/docs/_api/media/describe/')
     if (!fileParam) return c.json({ message: 'Invalid file path.' }, 400)
     const resolved = await resolveSafeMediaFile(fileParam, c.req.query('document'), options)
     if (!resolved.ok) return c.json({ message: resolved.message }, resolved.status)
-    if (!isPhotoFile(resolved.value.filePath)) {
-      return c.json({ message: 'Photo descriptions are only available for still images.' }, 400)
+    if (!isVisualMediaFile(resolved.value.filePath)) {
+      return c.json({ message: 'Descriptions are only available for photos and videos.' }, 400)
     }
     const body = (await c.req.json().catch(() => ({}))) as { datePrefix?: string; people?: unknown }
     const people = Array.isArray(body.people)
       ? body.people.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : undefined
-    const exifPrefix = await readPhotoTakenPrefix(resolved.value.filePath)
+    const exifPrefix = await readMediaTakenPrefix(resolved.value.filePath)
     const groups = photoGroupsFromStore(options.markdownStore)
     const originalRel = attachmentRelPath(resolved.value.relativeFilePath, resolved.value.documentPath)
     const datePrefix =
@@ -688,7 +716,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         callModel: options.describeCaller,
       })
       if (!result) {
-        return c.json({ message: 'Could not produce a description for this photo.' }, 502)
+        return c.json({ message: 'Could not produce a description for this file.' }, 502)
       }
       const unchanged = Boolean(
         result.suggestedFilename && path.posix.basename(result.suggestedFilename) === path.posix.basename(originalRel),
