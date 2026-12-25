@@ -10,10 +10,12 @@
  */
 
 import { type Dirent, existsSync, realpathSync } from 'node:fs'
-import { lstat, readdir, readFile, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, stat, unlink } from 'node:fs/promises'
 import * as path from 'node:path'
+import { linkOrRename } from '#lib/nbfs/linkOrRename.ts'
 import { sha256File } from '#lib/notebook/attachments.ts'
 import { type FileFacts, type Located, locateFile, matchesFacts, whereWord } from '#lib/sys/locateFile.ts'
+import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
 import {
   defaultSearchDirs,
@@ -78,6 +80,8 @@ export interface ImportSourceFilesHost {
 
 export interface CreateImportSourceFilesOptions {
   markdownBaseDir: string
+  /** Tracked notebook root folders (e.g. `time/`, `people/`, `library/`), always excluded from source trashing. */
+  markdownDirs?: string[]
   userDataDir: string
   keep?: KeepOptions
   trashDir?: string
@@ -105,11 +109,11 @@ function isInsideDir(candidate: string, dir: string): boolean {
 async function filterVerifiedCandidates(
   candidates: Located[],
   sha256: string,
-  excludedDirs: string[],
+  isExcluded: (candidatePath: string) => boolean,
 ): Promise<LocatedSourceFile[]> {
   const verified: LocatedSourceFile[] = []
   for (const candidate of candidates) {
-    if (excludedDirs.some((dir) => isInsideDir(candidate.path, dir))) continue
+    if (isExcluded(candidate.path)) continue
     const hash = await sha256File(candidate.path).catch(() => null)
     if (hash === sha256) verified.push({ path: candidate.path, where: candidate.where })
   }
@@ -216,12 +220,33 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
   const searchDirs = options.keep?.searchDirs ?? defaultSearchDirs()
   const spotlight = options.keep?.spotlight ?? process.platform === 'darwin'
   const trashDir = options.trashDir ?? defaultTrashDir(options.userDataDir)
-  // Never mistake Sky's own staging folder, saved attachments, or Trash for a user source file.
-  const excludedDirs = [
+  // Never mistake Sky's notebook, local runtime data, staging folder, saved attachments, or Trash for a user source file.
+  const alwaysExcludedDirs = [
+    path.resolve(DIR_SKY_LOCAL),
     path.resolve(options.userDataDir),
     path.resolve(options.userDataDir, 'attachments'),
     path.resolve(trashDir),
+    ...(options.markdownDirs ?? []).map((dir) => path.resolve(dir)),
   ]
+  const baseDir = path.resolve(options.markdownBaseDir)
+  const canonicalBase = canonicalPath(baseDir)
+  // Keep explicitly configured source folders (e.g. test Downloads/Desktop fixtures nested under a temp root)
+  // working while still excluding the rest of markdownBaseDir and every Sky storage/notebook directory.
+  const allowedSearchDirsInsideBase = searchDirs
+    .map((dir) => path.resolve(dir))
+    .filter(
+      (dir) =>
+        canonicalPath(dir) !== canonicalBase &&
+        isInsideDir(dir, baseDir) &&
+        !alwaysExcludedDirs.some((excluded) => isInsideDir(dir, excluded)),
+    )
+  const isExcluded = (candidatePath: string): boolean => {
+    if (alwaysExcludedDirs.some((dir) => isInsideDir(candidatePath, dir))) return true
+    if (isInsideDir(candidatePath, baseDir)) {
+      return !allowedSearchDirsInsideBase.some((dir) => isInsideDir(candidatePath, dir))
+    }
+    return false
+  }
 
   return {
     async locate({ name, size, lastModified, sha256 }) {
@@ -234,14 +259,14 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
       if (sourceName) {
         const facts: FileFacts = { name: sourceName, size, lastModified: roundedModified }
         const quickHits = await locateFile(facts, { searchDirs, spotlight: false })
-        const quickVerified = await filterVerifiedCandidates(quickHits, sha256, excludedDirs)
+        const quickVerified = await filterVerifiedCandidates(quickHits, sha256, isExcluded)
         if (quickVerified.length === 1) return { source: quickVerified[0] }
         if (quickVerified.length > 1) return { ambiguousSources: quickVerified }
       }
 
       // Fallback inside Desktop/Downloads by size + mtime + SHA-256: survives any browser or macOS filename mangling.
       const scanHits = await scanSearchDirsByFacts(searchDirs, size, roundedModified)
-      const scanVerified = await filterVerifiedCandidates(scanHits, sha256, excludedDirs)
+      const scanVerified = await filterVerifiedCandidates(scanHits, sha256, isExcluded)
       if (scanVerified.length === 1) return { source: scanVerified[0] }
       if (scanVerified.length > 1) return { ambiguousSources: scanVerified }
 
@@ -251,7 +276,7 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
         { name: sourceName, size, lastModified: roundedModified },
         { searchDirs: [], spotlight: true },
       )
-      const verified = await filterVerifiedCandidates(allHits, sha256, excludedDirs)
+      const verified = await filterVerifiedCandidates(allHits, sha256, isExcluded)
       if (verified.length === 1) return { source: verified[0] }
       if (verified.length > 1) return { ambiguousSources: verified }
       return {}
@@ -267,7 +292,7 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
 
     async trash({ sourcePath, size, lastModified, sha256 }) {
       const resolved = path.resolve(sourcePath)
-      if (excludedDirs.some((dir) => isInsideDir(resolved, dir))) {
+      if (isExcluded(resolved)) {
         return { ok: false, reason: 'it is already inside Sky’s storage or Trash' }
       }
       if (!existsSync(resolved)) {
@@ -301,9 +326,25 @@ export function createImportSourceFilesHost(options: CreateImportSourceFilesOpti
     },
 
     async restore(from, to) {
-      if (!existsSync(to) || existsSync(from)) return 'moved-on'
-      await moveFile(to, from)
-      return 'ok'
+      if (!isInsideDir(to, trashDir)) return 'moved-on'
+      const trashedInfo = await lstat(to).catch(() => null)
+      if (!trashedInfo?.isFile()) return 'moved-on'
+      // Use lstat (not existsSync) so a broken symlink at `from` is never silently overwritten.
+      const existingAtOrigin = await lstat(from).catch(() => null)
+      if (existingAtOrigin !== null) return 'moved-on'
+      try {
+        const outcome = await linkOrRename(to, from)
+        if (outcome === 'linked') await unlink(to)
+        return 'ok'
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code
+        if (code === 'EEXIST') return 'moved-on'
+        if (code === 'EXDEV') {
+          await moveFile(to, from)
+          return 'ok'
+        }
+        throw err
+      }
     },
   }
 }

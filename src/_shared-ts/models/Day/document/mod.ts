@@ -218,7 +218,14 @@ export default class DayDocument extends ListDocument {
    * TODO: Consider adding more ref types: videos, goals, journal entries, etc.
    */
   get allDocumentRefs(): DocumentRef[] {
-    return [...this.meetingRefs, ...this.messageRefs, ...this.noteRefs, ...this.projectRefs, ...this.decisionRefs]
+    return [
+      ...this.meetingRefs,
+      ...this.messageRefs,
+      ...this.noteRefs,
+      ...this.momentRefs,
+      ...this.projectRefs,
+      ...this.decisionRefs,
+    ]
   }
 
   private extractDocumentRefs(pathPattern: string): DocumentRef[] {

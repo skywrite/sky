@@ -540,8 +540,8 @@ test('startArgs() — photos, mixed media, and voice memos filed as a Moment', (
       voice: [voice.command, voice.args.fromVoiceMemo, voice.args.fromMedia, voice.args.category],
     },
     expected: {
-      photos: ['moment:new', '/tmp/a.jpg,/tmp/b.jpg', 'Park Picnic', 'Personal Complete'],
-      mixed: ['moment:new', '/tmp/a.jpg,/tmp/clip.mov', undefined, 'Personal Complete'],
+      photos: ['moment:new', ['/tmp/a.jpg', '/tmp/b.jpg'], 'Park Picnic', 'Personal Complete'],
+      mixed: ['moment:new', ['/tmp/a.jpg', '/tmp/clip.mov'], undefined, 'Personal Complete'],
       voice: ['moment:new', '/tmp/memo.m4a', undefined, 'Personal Complete'],
     },
   })

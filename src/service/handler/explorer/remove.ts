@@ -17,10 +17,11 @@ import { withLock } from '#lib/outbox/files.ts'
 import { exists, readTextFile, writeTextFile } from '#shared/fs/mod.ts'
 import type { Link } from '#shared/models/Markdown/Link/mod.ts'
 import { Document } from '#shared/models/Markdown/mod.ts'
-import { dayDir, dayFile } from '#shared/nbfs/mod.ts'
+import { dayDir, dayFile, isActionPath } from '#shared/nbfs/mod.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { defaultTrashDir, moveFile, sweep, trashFile } from '../attachments/keep.ts'
+import { attachmentDestination } from '../attachments/mod.ts'
 import { formatDateLabel } from '../home/today.ts'
 import { resolveMarkdownPreviewRequest, toNotebookRelativePath } from '../markdown-preview/request.ts'
 import type { ExplorerRoutesOptions } from './mod.ts'
@@ -53,6 +54,8 @@ export interface RemovedLine {
 interface Removal {
   file: string
   trashed: string
+  /** Moment-owned attachment folder moved to Trash together with the Moment document so Undo restores both. */
+  attachmentDir?: { from: string; trashed: string }
   day: { file: string; ymd: string; lines: RemovedLine[] } | null
   expires: number
 }
@@ -179,20 +182,40 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
     if (!info?.isFile()) return c.json({ message: `no file at ${relativePath}` }, 404)
     const day = remove.timeDir ? dayOf(relativePath, base, remove.timeDir) : null
     const trashed = await trashFile(filePath, trashDir)
+    let trashedAttachmentDir: { from: string; trashed: string } | undefined
+    if (isActionPath('moment', relativePath)) {
+      const dest = attachmentDestination(relativePath, remove.userDataDir)
+      if (dest.prefix && (await stat(dest.dir).catch(() => null))?.isDirectory()) {
+        try {
+          trashedAttachmentDir = { from: dest.dir, trashed: await trashFile(dest.dir, trashDir) }
+        } catch (err) {
+          await moveFile(trashed, filePath).catch(() => {})
+          return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
+        }
+      }
+    }
     let lines: RemovedLine[] = []
     if (day) {
       try {
         lines = await locked(day.ymd, () => takeOffDay(day, relativePath))
       } catch (err) {
-        // The day would not change, so the file comes back: nothing half-done.
+        // The day would not change, so the file (and any Moment attachment folder) comes back: nothing half-done.
         await moveFile(trashed, filePath).catch(() => {})
+        if (trashedAttachmentDir)
+          await moveFile(trashedAttachmentDir.trashed, trashedAttachmentDir.from).catch(() => {})
         return c.json({ message: err instanceof Error ? err.message : String(err) }, 500)
       }
     }
     const moveId = randomUUID()
     sweep(moves)
     const gone = day && lines.length > 0 ? { file: day.file, ymd: day.ymd, lines } : null
-    moves.set(moveId, { file: filePath, trashed, day: gone, expires: Date.now() + TTL_MS })
+    moves.set(moveId, {
+      file: filePath,
+      trashed,
+      ...(trashedAttachmentDir ? { attachmentDir: trashedAttachmentDir } : {}),
+      day: gone,
+      expires: Date.now() + TTL_MS,
+    })
     const answer: RemoveAnswer = {
       ok: true,
       moveId,
@@ -210,6 +233,9 @@ export function createRemoveRoutes(options: ExplorerRoutesOptions, remove: Explo
     if (!move) return c.json({ message: 'nothing to undo' }, 404)
     if (!existsSync(move.trashed) || existsSync(move.file)) return c.json({ message: 'the file has moved on' }, 409)
     await moveFile(move.trashed, move.file)
+    if (move.attachmentDir && existsSync(move.attachmentDir.trashed) && !existsSync(move.attachmentDir.from)) {
+      await moveFile(move.attachmentDir.trashed, move.attachmentDir.from).catch(() => {})
+    }
     moves.delete(moveId)
     const { day } = move
     if (day) await locked(day.ymd, () => putBackOnDay(day))

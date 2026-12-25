@@ -208,9 +208,18 @@ export function isSettled(state: ImportState): boolean {
 /** How long a filed import or a refused file stays after it settles: long enough for the dialog that watched it to show what was filed, or why the file was refused. */
 export const SETTLED_RETENTION_MS = 10 * 60 * 1000
 
-/** Whether a job has nothing left to offer: it was filed, or its file was refused. A failed or cancelled run stays — a Start can pick it up. */
-export function isDisposable(job: ImportJob): boolean {
-  return (job.state === 'done' && !job.linkError) || (job.readback.refusal !== null && isSettled(job.state))
+/** Whether a job has nothing left to offer: it was filed (with no active Source Trash undo window), or its file was refused. A failed or cancelled run stays — a Start can pick it up. */
+export function isDisposable(job: ImportJob, now = Date.now()): boolean {
+  const hasPendingSourceUndo = Boolean(
+    job.sourceTrash &&
+    job.sourceTrash.trashed.length > 0 &&
+    !job.sourceTrash.restored &&
+    now - Date.parse(job.settled ?? job.created) < SETTLED_RETENTION_MS,
+  )
+  return (
+    (job.state === 'done' && !job.linkError && !hasPendingSourceUndo) ||
+    (job.readback.refusal !== null && isSettled(job.state))
+  )
 }
 
 /** The job as a list row and as the dialog's data. */
@@ -382,7 +391,7 @@ export class JobStore {
   async sweep(now = Date.now()): Promise<string[]> {
     const gone: string[] = []
     for (const { job } of [...this.records.values()]) {
-      if (!isDisposable(job)) continue
+      if (!isDisposable(job, now)) continue
       if (now - Date.parse(job.settled ?? job.created) < SETTLED_RETENTION_MS) continue
       await this.remove(job.id)
       gone.push(job.id)

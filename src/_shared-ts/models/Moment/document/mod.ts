@@ -1,4 +1,4 @@
-import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
+import { type Attachment, attachmentsToYaml } from '#shared/models/Markdown/Document/attachment.ts'
 import Document from '#shared/models/Markdown/Document/mod.ts'
 import type { RelEntry } from '#shared/models/Markdown/Document/relationships.ts'
 import TagSet from '#shared/models/TagSet/mod.ts'
@@ -7,16 +7,19 @@ import { PlainDateTime, When } from '#universal/dates/nbdt/mod.ts'
 export default class MomentDocument extends Document {
   constructor(yaml: Record<string, unknown> = {}, markdown = '', yamlError?: string) {
     const normalizedYaml = { ...yaml }
-    if (normalizedYaml['tags']) {
+    if (normalizedYaml['tags'] !== undefined && normalizedYaml['tags'] !== null) {
       const tags = TagSet.fromUnknown(normalizedYaml['tags'])
-      normalizedYaml['tags'] = String(tags)
+      const rendered = String(tags)
+      if (rendered) normalizedYaml['tags'] = rendered
+      else delete normalizedYaml['tags']
     }
 
     super(normalizedYaml, markdown, yamlError)
   }
 
   get summary(): string {
-    return (this.yaml['summary'] as string) ?? ''
+    const raw = this.yaml['summary']
+    return raw === undefined || raw === null ? '' : String(raw)
   }
 
   get when(): When | undefined {
@@ -29,13 +32,18 @@ export default class MomentDocument extends Document {
   }
 
   get where(): string | undefined {
-    return this.yaml['where'] as string | undefined
+    const raw = this.yaml['where']
+    if (raw === undefined || raw === null) return undefined
+    const text = String(raw).trim()
+    return text || undefined
   }
 
   get who(): string | undefined {
     const raw = this.yaml['who']
+    if (raw === undefined || raw === null) return undefined
     if (Array.isArray(raw)) return raw.map(String).join(', ')
-    return raw as string | undefined
+    const text = String(raw).trim()
+    return text || undefined
   }
 
   static create(props: {
@@ -70,11 +78,7 @@ export default class MomentDocument extends Document {
       ...(props.tags && String(props.tags).trim() ? { tags: props.tags } : {}),
       ...(props.attachments && props.attachments.length > 0
         ? {
-            attachments: props.attachments.map((entry) => ({
-              file: entry.file,
-              ...(entry.rel && entry.rel.length > 0 ? { rel: entry.rel.join(', ') } : {}),
-              ...(entry.caption?.trim() ? { caption: entry.caption.trim() } : {}),
-            })),
+            attachments: attachmentsToYaml(props.attachments),
           }
         : {}),
     }

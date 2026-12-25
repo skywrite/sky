@@ -12,7 +12,7 @@
  * of it.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
@@ -396,6 +396,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
   const app = new Hono()
   const linkWrites = new Map<string, Promise<void>>()
   const openingJournals = new Map<string, Promise<void>>()
+  const restoringSources = new Set<string>()
   /** What the dialog needs besides the job. An unsaved Trash choice is one the person has not been asked for yet. */
   const dialogOptions = () => {
     const saved = options.trashOriginals?.read()
@@ -674,7 +675,8 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               }
             : (() => {
                 const photoBatch = !audioConversation && readbacks.every((item) => item.kinds[0] === 'moment')
-                const momentOnly = photoBatch && readbacks.some((item) => item.kinds.length === 1)
+                const momentOnly =
+                  !audioConversation && readbacks.some((item) => item.kinds.length === 1 && item.kinds[0] === 'moment')
                 return {
                   ...readbacks[0],
                   summary: audioConversation
@@ -714,8 +716,10 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
           ? `${filingDay} ${proposed.slice(11)}`
           : proposed
         : proposed
+    const visualMultiBatch =
+      !readback.refusal && files.length > 1 && (readback.source === 'media' || readback.source === 'image')
     // Keyed once, now: a filed run moves the upload on, and the key must outlive it.
-    const kept =
+    let kept =
       readback.refusal ||
       readback.source === 'document' ||
       (files.length > 1 && !audioConversation && !videoPair) ||
@@ -728,6 +732,16 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               ...(audioConversation ? { paths: files.map((item) => path.join(dir, item.name)) } : {}),
             })
             .catch(() => null)
+    if (!kept && visualMultiBatch) {
+      const hashes = await Promise.all(files.map((item) => sha256File(path.join(dir, item.name)).catch(() => null)))
+      if (hashes.every((h): h is string => Boolean(h))) {
+        const key = createHash('sha256')
+          .update([...hashes].sort().join('\n'))
+          .digest('hex')
+          .slice(0, 32)
+        kept = { key, resume: null }
+      }
+    }
     // One run per file: a second would share the first one's run record, and both would file it. The file
     // dropped again while its import runs or waits opens that import, and this upload is let go.
     const existing = kept ? store.live(kept.key) : undefined
@@ -1220,30 +1234,45 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
       return c.json({ message: 'Restore files from the Sky app.' }, 403)
     await loaded
-    const record = store.get(c.req.param('id'))
+    const id = c.req.param('id')
+    const record = store.get(id)
     if (!record) return notFound(c)
+    if (restoringSources.has(id)) {
+      return c.json({ message: 'Already putting these files back.' }, 409)
+    }
     const state = record.job.sourceTrash
     if (!state || state.trashed.length === 0 || state.restored || !options.sourceFiles)
       return c.json({ message: 'There is no trashed source file to put back.' }, 409)
-    const remaining: TrashedSourceFile[] = []
-    const problems: string[] = []
-    for (const item of state.trashed) {
-      const outcome = await options.sourceFiles.restore(item.from, item.to)
-      if (outcome !== 'ok') {
-        remaining.push(item)
-        problems.push(`${item.name} has moved on and could not be put back in ${item.where}.`)
+    restoringSources.add(id)
+    try {
+      const remaining: TrashedSourceFile[] = []
+      const problems: string[] = []
+      for (const item of state.trashed) {
+        try {
+          const outcome = await options.sourceFiles.restore(item.from, item.to)
+          if (outcome !== 'ok') {
+            remaining.push(item)
+            problems.push(`${item.name} has moved on and could not be put back in ${item.where}.`)
+          }
+        } catch (err) {
+          remaining.push(item)
+          const detail = err instanceof Error ? err.message : String(err)
+          problems.push(`Could not put ${item.name} back in ${item.where}: ${detail}`)
+        }
       }
-    }
-    if (problems.length > 0) {
-      record.job.sourceTrash = { ...state, trashed: remaining, restored: remaining.length === 0 }
+      if (problems.length > 0) {
+        record.job.sourceTrash = { ...state, trashed: remaining, restored: remaining.length === 0 }
+        await store.persist(record.job)
+        store.emit(record, { type: 'source-trash', sourceTrash: record.job.sourceTrash })
+        return c.json({ message: problems.join(' '), job: summarize(record.job) }, 409)
+      }
+      record.job.sourceTrash = { ...state, restored: true }
       await store.persist(record.job)
       store.emit(record, { type: 'source-trash', sourceTrash: record.job.sourceTrash })
-      return c.json({ message: problems.join(' '), job: summarize(record.job) }, 409)
+      return c.json({ job: summarize(record.job) })
+    } finally {
+      restoringSources.delete(id)
     }
-    record.job.sourceTrash = { ...state, restored: true }
-    await store.persist(record.job)
-    store.emit(record, { type: 'source-trash', sourceTrash: record.job.sourceTrash })
-    return c.json({ job: summarize(record.job) })
   })
 
   app.post('/:id/remove', async (c) => {

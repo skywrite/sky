@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { Hono } from 'hono'
 import { sha256File } from '#lib/notebook/attachments.ts'
@@ -966,6 +966,78 @@ test('import route locates, trashes, and restores Desktop transcripts with colon
       mangledTrashed: [['2026-01-27_Jane:Alex.txt', 'Desktop']],
       goneAfterMangled: true,
       decoyIntact: true,
+    },
+  })
+})
+
+test('source files host excludes notebook DIR_BASE from trashing and refuses broken-symlink or outside-trash restores', async () => {
+  const root = await makeTempDir({ prefix: 'sky-import-notebook-guard-' })
+  const notebookDir = path.join(root, 'notebook')
+  const userDataDir = path.join(root, 'user-data')
+  const trashDir = path.join(root, 'trash')
+  const outsideDir = path.join(root, 'outside')
+  await Promise.all([
+    mkdir(path.join(notebookDir, 'library'), { recursive: true }),
+    mkdir(userDataDir, { recursive: true }),
+    mkdir(trashDir, { recursive: true }),
+    mkdir(outsideDir, { recursive: true }),
+  ])
+
+  const libraryDir = path.join(notebookDir, 'library')
+  const nbFile = path.join(libraryDir, 'reference.jpg')
+  await writeFile(nbFile, 'notebook-photo-bytes')
+  const nbHash = await sha256File(nbFile)
+  const nbInfo = await stat(nbFile)
+
+  const host = createImportSourceFilesHost({
+    markdownBaseDir: notebookDir,
+    markdownDirs: [libraryDir],
+    userDataDir,
+    keep: { searchDirs: [libraryDir], spotlight: false },
+    trashDir,
+  })
+
+  const locatedInNotebook = await host.locate({
+    name: 'reference.jpg',
+    size: nbInfo.size,
+    lastModified: Math.floor(nbInfo.mtimeMs),
+    sha256: nbHash,
+  })
+  const trashNotebookAttempt = await host.trash({
+    sourcePath: nbFile,
+    name: 'reference.jpg',
+    size: nbInfo.size,
+    lastModified: Math.floor(nbInfo.mtimeMs),
+    sha256: nbHash,
+  })
+
+  // Restore must reject a broken symlink at `from` AND reject `to` outside `trashDir`.
+  const trashedFile = path.join(trashDir, 'sample.jpg')
+  await writeFile(trashedFile, 'trashed-bytes')
+  const brokenSymlinkOrigin = path.join(outsideDir, 'broken-origin.jpg')
+  await symlink(path.join(outsideDir, 'does-not-exist.jpg'), brokenSymlinkOrigin)
+  const outsideFile = path.join(outsideDir, 'not-in-trash.jpg')
+  await writeFile(outsideFile, 'outside-bytes')
+
+  const restoreOverBrokenSymlink = await host.restore(brokenSymlinkOrigin, trashedFile)
+  const restoreOutsideTrash = await host.restore(path.join(outsideDir, 'dest.jpg'), outsideFile)
+
+  assert({
+    given: 'a file inside DIR_BASE (notebook), a broken symlink at restore origin, and a source outside trashDir',
+    should: 'never locate or trash notebook files and refuse unsafe restores with moved-on',
+    actual: {
+      locatedInNotebook: locatedInNotebook.source ?? null,
+      trashNotebookOk: trashNotebookAttempt.ok,
+      notebookFileIntact: await exists(nbFile),
+      restoreOverBrokenSymlink,
+      restoreOutsideTrash,
+    },
+    expected: {
+      locatedInNotebook: null,
+      trashNotebookOk: false,
+      notebookFileIntact: true,
+      restoreOverBrokenSymlink: 'moved-on',
+      restoreOutsideTrash: 'moved-on',
     },
   })
 })

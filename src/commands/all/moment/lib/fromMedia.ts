@@ -23,6 +23,8 @@ import { PlainDateTime, When } from '#universal/dates/nbdt/mod.ts'
 import type { MomentTagEnricher } from './enrichTags.ts'
 
 export interface MomentMediaDeps {
+  /** Pre-split media paths (preserves filenames containing commas when invoked in-process from web import). */
+  mediaPaths?: readonly string[]
   readPhotosConfig?: () => PhotosConfig
   describeCaller?: DescribeModelCaller
   suggestTitleCaller?: MomentTitleCaller
@@ -235,8 +237,14 @@ export async function prepareMomentMedia(input: {
       if (!isVideo) {
         if (isGeneric || !explicitSummary) describeIndices.push(index)
       } else {
-        const meta = await readVisualMediaMetadata(item.filePath).catch(() => ({ durationSeconds: undefined }))
-        if (meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS) {
+        const meta = await readVisualMediaMetadata(item.filePath).catch(() => ({
+          durationSeconds: undefined,
+          hasVideo: undefined,
+        }))
+        if (
+          meta.hasVideo !== false &&
+          (meta.durationSeconds == null || meta.durationSeconds <= SHORT_VIDEO_MAX_SECONDS)
+        ) {
           describeIndices.push(index)
         }
       }

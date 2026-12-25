@@ -158,11 +158,19 @@ async function* runMomentFromMedia(
   })
   const cmd = new MomentNewTask()
   let settled = false
+  const fromMediaList = Array.isArray(args.fromMedia)
+    ? args.fromMedia.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    : undefined
   const pending = cmd.run(
     {
       args: {
         summary: typeof args.summary === 'string' ? args.summary : undefined,
-        fromMedia: typeof args.fromMedia === 'string' ? args.fromMedia : undefined,
+        fromMedia:
+          typeof args.fromMedia === 'string'
+            ? args.fromMedia
+            : fromMediaList && fromMediaList.length > 0
+              ? fromMediaList[0]
+              : undefined,
         fromAudio: undefined,
         when: args.when as PlainDateTime,
         who: undefined,
@@ -177,7 +185,10 @@ async function* runMomentFromMedia(
       tasks: {} as never,
       rawArgs,
     },
-    mediaDeps,
+    {
+      ...mediaDeps,
+      ...(fromMediaList && fromMediaList.length > 0 ? { mediaPaths: fromMediaList } : {}),
+    },
   )
   const mark = () => {
     settled = true

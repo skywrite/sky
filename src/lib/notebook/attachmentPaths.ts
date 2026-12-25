@@ -67,7 +67,13 @@ export function attachmentCandidates(
   if (documentRelativePath) {
     const document = attachmentDestination(documentRelativePath, userDataDir, attachmentsRoot)
     const relative = path.relative(path.dirname(documentRelativePath), fileRelativePath)
-    if (document.day === day && relative && !relative.startsWith('../') && !path.isAbsolute(relative)) {
+    if (
+      document.day === day &&
+      relative &&
+      relative !== '..' &&
+      !relative.startsWith('../') &&
+      !path.isAbsolute(relative)
+    ) {
       candidates.push(path.join(dayRoot, relative))
       if (document.prefix && !relative.replaceAll('\\', '/').startsWith(`${document.prefix}/`)) {
         candidates.push(path.join(document.dir, relative))

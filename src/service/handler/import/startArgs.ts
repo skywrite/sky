@@ -164,7 +164,7 @@ export function startArgs(job: StartContext, fields: StartFields, input: string 
         return {
           command: 'moment:new',
           args: {
-            fromMedia: filePaths.join(','),
+            fromMedia: filePaths,
             ...(fields.summary?.trim() ? { summary: fields.summary.trim() } : {}),
             ...(fields.body?.trim() ? { body: fields.body.trim() } : {}),
             ...(fields.tags ? { tags: fields.tags } : {}),

@@ -67,7 +67,8 @@ export function createMomentRoutes(options: MomentRoutesOptions): Hono {
     const body = await bodyOf(c)
     const rawContent = typeof body?.content === 'string' ? body.content : ''
     const allowEmpty = body?.allowEmpty === true
-    const fallbackTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim() : 'Moment'
+    const fallbackTitle =
+      typeof body?.title === 'string' && body.title.trim() ? body.title.replace(/[\r\n]+/g, ' ').trim() : 'Moment'
     const category = categoryOf(body?.category) ?? 'Personal'
 
     if (!allowEmpty && !rawContent.trim()) {
@@ -145,9 +146,13 @@ export function createMomentRoutes(options: MomentRoutesOptions): Hono {
       const line = momentLine(content, momentDayPath(slug))
       if (line?.list === target) return
       let raw = line?.raw
+      let removedBefore: string | null = null
       if (line) {
         const removed = DayDocument.deleteItem(content, line.list, line.raw)
-        if (removed.kind === 'written') await atomicWrite(dayPath, removed.content)
+        if (removed.kind === 'written') {
+          removedBefore = content
+          await atomicWrite(dayPath, removed.content)
+        }
       } else {
         const doc = await readMarkdownContent(file)
         raw = dayLine(
@@ -156,7 +161,12 @@ export function createMomentRoutes(options: MomentRoutesOptions): Hono {
           momentDayPath(slug),
         )
       }
-      await writeDayItems(day, target, raw!, { timeDir: options.timeDir })
+      try {
+        await writeDayItems(day, target, raw!, { timeDir: options.timeDir })
+      } catch (err) {
+        if (removedBefore !== null) await atomicWrite(dayPath, removedBefore).catch(() => {})
+        throw err
+      }
     })
     return c.json({ category })
   })
@@ -225,7 +235,15 @@ function categoryOf(value: unknown): MomentCategory | null {
 }
 
 function isMomentName(slug: string): boolean {
-  return slug.length > 0 && slug.length <= 200 && !slug.includes('/') && !slug.includes('\\') && !slug.startsWith('.')
+  return (
+    slug.length > 0 &&
+    slug.length <= 200 &&
+    slug !== '_api' &&
+    !slug.includes('/') &&
+    !slug.includes('\\') &&
+    !slug.startsWith('.') &&
+    !/[\u0000-\u001f\u007f]/.test(slug)
+  )
 }
 
 function momentFile(options: MomentRoutesOptions, day: PlainDate, slug: string): string {
@@ -267,9 +285,14 @@ function plainWords(text: string): string {
     .trim()
 }
 
+/**
+ * Moments live inside `time/<week>/<day>/actions/moments/`, so the directory carries the date and
+ * filenames stay readable `<Slug>.md` (matching day notes). Reserve `new` and `_api` URL segments.
+ */
 export function momentFileStem(title: string): string {
   const stem = slugify(title.replace(/…$/, ''), { suggestedLength: 50, preserveCase: true }) || 'Moment'
-  return stem.toLowerCase() === BLANK_PAGE ? `${stem}-Moment` : stem
+  const lower = stem.toLowerCase()
+  return lower === BLANK_PAGE || lower === '_api' ? `${stem}-Moment` : stem
 }
 
 export function stampMoment(content: string, title: string, ymd: string, time: string): string {
