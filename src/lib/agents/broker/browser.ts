@@ -5,7 +5,7 @@ import { isPublicWebAddress, safeWebUrl } from '#commands/lib/web/safeWebFetch.t
 import { withProcessLockAt } from '#lib/jobs/files.ts'
 import { isolatedWorkerEnv } from '#lib/jobs/mod.ts'
 import { AgentError } from '../host.ts'
-import type { Action, Preferences, Result } from './protocol.ts'
+import type { Action, ActivityFacts, Preferences, Result } from './protocol.ts'
 import { directory, logEvent } from './state.ts'
 
 export type WebRequest = Extract<Action, { op: 'browse' | 'submit' }> | { op: 'login'; url: string }
@@ -68,6 +68,7 @@ export async function browser(
   request: WebRequest,
   check: () => Promise<void>,
   resolveSites = resolver,
+  facts: ActivityFacts = {},
 ): Promise<Result> {
   const pageUrl = webAddress(request.url, settings)
   if (webDecision(request, settings) === 'off') throw new AgentError('This site or form is disabled.')
@@ -138,7 +139,13 @@ export async function browser(
             submitted = true
             await check()
           }
-          if (req.isNavigationRequest()) await logEvent(local, 'browser', 'observed', req.method() + ' ' + url.origin)
+          if (req.isNavigationRequest())
+            await logEvent(local, 'browser', 'observed', req.method() + ' ' + url.origin, undefined, {
+              ...facts,
+              operation: req.method(),
+              target: url.origin,
+              evidence: 'observed',
+            })
           await route.fallback()
         } catch {
           await route.abort().catch(() => {})

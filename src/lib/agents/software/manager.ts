@@ -5,7 +5,7 @@ import { AgentError, setupBusy, type AgentsHost } from '../host.ts'
 import { findSmolvm, type Roots } from '../runtime.ts'
 import { launchBroker } from './connection.ts'
 import { due, pendingReviews, type Entry, type SoftwareCommand, type SoftwareReport } from './policy.ts'
-import { entry, jobs, now, reconcile, record, save } from './state.ts'
+import { beginInstallation, entry, jobs, now, reconcile, record, save } from './state.ts'
 import { idle } from './worker.ts'
 
 type Config = { DIR_SKY_LOCAL: string; agentRoots(key: string): Roots }
@@ -59,6 +59,12 @@ export function createAgentSoftware(host: AgentsHost, config: Config, hold: () =
         throw new AgentError('Start the agent and wait for it to finish its current work, then retry.')
       const task = entry(kind, approved?.packages ?? [])
       if (approved) task.reviewed = approved.id
+      await beginInstallation(
+        roots,
+        task,
+        approved ? 'review' : command === 'scheduled' ? 'scheduled' : 'manual',
+        command === 'scheduled' ? 'system' : 'owner',
+      )
       await jobs(roots).start({ roots, port, registration, entry: task, approved, access: state.settings.install })
       return report(kind === 'install' ? 'Starting installation' : 'Checking for Ubuntu updates')
     })

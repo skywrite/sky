@@ -235,7 +235,9 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
         await atomicWrite(file, JSON.stringify(entries))
         if (entry.broker) {
           const { chatRequest } = await import('#lib/agents/broker/chat.ts')
-          entry.turn.reply = await chatRequest(input.text).catch(() => entry!.turn.reply)
+          entry.turn.reply = await chatRequest(input.text, undefined, undefined, input.requestId).catch(
+            () => entry!.turn.reply,
+          )
           delete entry.broker
           await atomicWrite(file, JSON.stringify(entries))
         }

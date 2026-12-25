@@ -18,6 +18,7 @@ import { validTarget } from './providers.ts'
 import { approve } from './review.ts'
 import { mediated } from './start.ts'
 import {
+  accountFacts,
   changed,
   directory,
   localOf,
@@ -152,11 +153,19 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
         })
       const site = webAddress(command.url, state.settings)
       await check()
-      await logEvent(local, 'browser', 'started', 'Owner sign-in · ' + site.origin)
+      const login = {
+        operation: 'sign in',
+        actor: 'owner',
+        target: site.origin,
+        trace: randomUUID(),
+        policyVersion: state.version,
+      } as const
+      await logEvent(local, 'browser', 'started', 'Owner sign-in · ' + site.origin, undefined, login)
       const release = hold()
-      void browser(local, state.settings, { op: 'login', url: site.href }, check)
+      void browser(local, state.settings, { op: 'login', url: site.href }, check, undefined, login)
         .then(
-          () => logEvent(local, 'browser', 'complete', 'Owner sign-in window closed · ' + site.origin),
+          () =>
+            logEvent(local, 'browser', 'complete', 'Owner sign-in window closed · ' + site.origin, undefined, login),
           () =>
             logEvent(
               local,
@@ -165,6 +174,8 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
               'Could not complete sign-in · ' +
                 site.origin +
                 '. Close any other agent browser window and check Playwright.',
+              undefined,
+              login,
             ),
         )
         .catch(() => {})
@@ -174,6 +185,23 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
     await host.withAgent(b.key, async (current) => {
       if (current.registration !== b.registration) throw new AgentError(changed)
       const state = await policy(local, b.registration)
+      const prior = state.pending
+      async function saveChanges() {
+        await savePolicy(local, state)
+        for (const item of prior) {
+          if (state.pending.includes(item)) continue
+          await logEvent(local, 'policy', 'denied', 'Pending approval canceled after access changed', item.id, {
+            trace: item.id,
+            turn: item.turn,
+            approval: item.id,
+            operation: 'invalidate',
+            actor: 'system',
+            evidence: 'confirmed',
+            grant: item.request.op === 'send' ? item.version : undefined,
+            policyVersion: state.version,
+          })
+        }
+      }
       if (command.action === 'settings') {
         if (command.version !== state.version) throw new AgentError(changed)
         const settings = command.settings
@@ -197,11 +225,27 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
                   JSON.stringify(state.settings[k as keyof typeof settings]),
               )
               .join(', '),
+          undefined,
+          {
+            actor: 'owner',
+            operation: 'settings',
+            permission: settings.paused ? 'paused' : settings.network,
+            controls: {
+              network: settings.network,
+              monitor: settings.monitor,
+              paused: settings.paused,
+              auditor: settings.auditor,
+              publish: settings.publish,
+              signup: settings.signup,
+              requestsPerHour: settings.requestsPerHour,
+            },
+            policyVersion: state.version + 1,
+          },
         )
         state.settings = settings
         state.version++
         state.pending = state.pending.filter((r) => r.request.op !== 'submit' && !settings.paused)
-        await savePolicy(local, state)
+        await saveChanges()
         return
       }
       await lockRegistry(owner, async () => {
@@ -210,8 +254,15 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
         if (!account) throw new AgentError(changed)
         const previous = state.grants.find((g) => g.account === account.id)
         const label = account.provider + ' · ' + account.label
+        const facts = {
+          actor: 'owner',
+          operation: command.action,
+          account: accountFacts(account),
+          grant: previous?.id,
+          policyVersion: state.version,
+        } as const
         if (command.action === 'disconnect') {
-          await logEvent(local, 'policy', 'denied', 'Disconnected ' + label)
+          await logEvent(local, 'policy', 'denied', 'Disconnected ' + label, undefined, facts)
           await forget(owner, accounts, account)
         } else if ((previous?.id ?? null) !== (command.action === 'grant' ? command.previous : command.grant))
           throw new AgentError(changed)
@@ -242,9 +293,11 @@ export function createBrokerManager(host: AgentsHost, config: Config, hold: () =
               ' · ' +
               access.targets.join(', '),
             id,
+            { ...facts, grant: id, previousGrant: previous?.id, access, permission: 'send ' + access.send },
           )
-        } else if (command.action === 'revoke') await logEvent(local, 'policy', 'denied', 'Access revoked · ' + label)
-        await savePolicy(local, state)
+        } else if (command.action === 'revoke')
+          await logEvent(local, 'policy', 'denied', 'Access revoked · ' + label, undefined, facts)
+        await saveChanges()
       })
     })
     void prepare(b.key)

@@ -63,7 +63,10 @@ export async function startMediated(binary: string, roots: Roots, registration: 
     const id = current.mediation_machine_id ?? /mediation.*?([a-f0-9]{32})/i.exec(result.stdout)?.[1]
     child.stdin.write(JSON.stringify({ pid: current.pid, machine: id }) + '\n')
     if ((await next()) !== 'ready') throw new Error('Network binding failed.')
-    await logEvent(local, 'network', 'complete', 'Host network mediation started')
+    await logEvent(local, 'network', 'complete', 'Host network mediation started', undefined, {
+      operation: 'gateway start',
+      evidence: 'confirmed',
+    })
     child.unref()
   } catch {
     child.kill()

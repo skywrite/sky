@@ -4,7 +4,7 @@ import { AgentError, createAgentsHost, setupBusy } from '../host.ts'
 import { connect } from './channel.ts'
 import type { Binding } from './connection.ts'
 import { installRequest, pendingReviews, type Receipt } from './policy.ts'
-import { entry, jobs, reconcile, record } from './state.ts'
+import { beginInstallation, entry, jobs, reconcile, record } from './state.ts'
 
 const failed = (message: string): Receipt => ({ success: false, status: 'failed', message, packages: [] })
 const changed = 'This agent has changed. Refresh the profile before managing software.'
@@ -54,11 +54,13 @@ input.once('line', async (line) => {
             }
           if (pending.length >= 20)
             throw new AgentError('Resolve pending package requests in Profile → Software before requesting more.')
+          const task = entry('install', packages)
+          await beginInstallation(roots, task, state.settings.install, 'agent')
           const job = await worker.start({
             roots,
             port: current.port,
             registration,
-            entry: entry('install', packages),
+            entry: task,
             access: state.settings.install,
           })
           return { id: job.id }

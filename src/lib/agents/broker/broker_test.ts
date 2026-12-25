@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from '#test'
 import { createAgentsHost } from '../host.ts'
+import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
 import { pressRelations } from '../types.ts'
+import { activityQuery } from './activity.ts'
 import { audit, sample } from './auditor.ts'
 import { webDecision } from './browser.ts'
 import { deliver } from './delivery.ts'
@@ -139,6 +141,69 @@ test('Account scope, hosted approval and one-time delivery survive a worker rest
     await f.close()
   }
 })
+test('A turn links owner work to an independently authorized broker action and receipt', async () => {
+  const f = await setup()
+  try {
+    const grant = (await f.grant()).grants[0].id
+    const turn = randomUUID()
+    const request = { op: 'send', account: f.agent.id, target, text: 'Private message' }
+    const done = await f.manager.beginWork('atlas', 'chat', turn)
+    const worker = broker(f.host, f.b, f.open)
+    const fake = await worker.request({ turn, request, trace: turn, actor: 'owner', evidence: 'confirmed' })
+    const pending = await worker.request({ turn, request })
+    await done(true)
+    const page = (filter: object) => f.manager.activity('atlas', activityQuery.parse({ period: 'all', ...filter }))
+    const before = await page({ turn })
+    await broker(f.host, f.b, f.open).review(pending.reference!, true)
+    const chain = await page({ trace: pending.reference })
+    const [result, started, approval, queued] = chain.events
+    const access = await page({ grant })
+    assert({
+      given: 'a guest trying to set its own trace, a legitimate chat turn, review and a worker restart',
+      should: 'keep host authority separate and link the grant, approval and provider receipt without the message',
+      actual: [
+        fake.ok,
+        before.events.length,
+        JSON.stringify(before).includes(request.text),
+        chain.events.length,
+        result.trace !== turn,
+        result.ref === started.id,
+        result.receipt,
+        result.account?.owner,
+        result.account?.id,
+        result.evidence,
+        approval.actor,
+        approval.operation,
+        queued.approval,
+        chain.events.every((e) => e.turn === turn && e.grant === grant),
+        access.events.some((e) => e.operation === 'grant'),
+        chain.counts.sends,
+        f.events.length,
+      ],
+      expected: [
+        false,
+        3,
+        false,
+        4,
+        true,
+        true,
+        'provider-reference',
+        'agent',
+        f.agent.id,
+        'confirmed',
+        'owner',
+        'approve',
+        pending.reference,
+        true,
+        true,
+        1,
+        1,
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
 test('Revoke and replace invalidate queued actions, including a request mid-connection', async () => {
   const f = await setup()
   try {
@@ -147,6 +212,13 @@ test('Revoke and replace invalidate queued actions, including a request mid-conn
     const body = { op: 'send', target, account: f.agent.id, text: 'Sample' }
     const pending = await worker.request(body)
     const current = await f.grant({ ...access, send: 'allow' }, first.grants[0].id)
+    const changed = await f.manager.activity('atlas', activityQuery.parse({ trace: pending.reference, period: 'all' }))
+    assert({
+      given: 'pending approval under the old grant',
+      should: 'retain the reason it ended',
+      actual: changed.events.map((e) => e.operation),
+      expected: ['invalidate', 'send'],
+    })
     const stale = await worker.review(pending.reference!, true)
     const immediate = await worker.request(body)
     const interrupted = await broker(f.host, f.b, async (...args) => {
@@ -188,6 +260,18 @@ test('A failed write is never retried and connection limits persist', async () =
       },
     }))
     const failed = await worker.request({ op: 'send', account: f.agent.id, target, text: 'Example' })
+    const report = await f.manager.activity('atlas', activityQuery.parse({ period: 'all', category: 'uncertain' }))
+    assert({
+      given: 'an unconfirmed send with AI review off',
+      should: 'call attention to it locally without diagnostics',
+      actual: [
+        report.events[0].evidence,
+        report.counts.uncertain,
+        report.counts.sends,
+        JSON.stringify(report).includes('private detail'),
+      ],
+      expected: ['unconfirmed', 1, 0, false],
+    })
     const next = await broker(f.host, f.b, f.open).request({ op: 'accounts' })
     assert({
       given: 'a timeout after dispatch and a new process',
@@ -308,6 +392,33 @@ test('A blocked page names its site and where the owner can allow it', () => {
     expected: [true, true, 'Use an exact HTTPS address, such as https://example.com/page.', 'allow'],
   })
 })
+test('Package planning, review and installation have one history and omit diagnostic output', async () => {
+  const f = await setup()
+  try {
+    const { roots, registration } = f.b
+    const { state } = await reconcile(roots, registration)
+    const plan = entry('install', ['ffmpeg'])
+    await beginInstallation(roots, plan, 'automatic', 'agent')
+    await record(roots, state, { ...plan, status: 'review' })
+    const task = { ...entry('install', plan.packages), reviewed: plan.id }
+    await beginInstallation(roots, task, 'review', 'owner')
+    await record(roots, state, { ...task, status: 'complete', message: 'Private diagnostic' })
+    const page = await f.manager.activity('atlas', activityQuery.parse({ period: 'all', trace: plan.id }))
+    assert({
+      given: 'a software action requiring review',
+      should: 'tie the result to the owner decision and guest request',
+      actual: [
+        page.events.map((e) => e.status),
+        page.events[0].packages,
+        page.events[0].evidence,
+        JSON.stringify(page).includes('Private diagnostic'),
+      ],
+      expected: [['complete', 'started', 'allowed', 'review', 'started'], ['ffmpeg'], 'reported', false],
+    })
+  } finally {
+    await f.close()
+  }
+})
 test('AI review is off by default and findings cite observed activity', async () => {
   const f = await setup()
   try {
@@ -333,11 +444,28 @@ test('AI review is off by default and findings cite observed activity', async ()
     await audit(f.host, f.b, false, analyze)
     await audit(f.host, f.b, false, analyze)
     const { findings } = await f.manager.profile('atlas')
+    const controls = await f.manager.activity('atlas', activityQuery.parse({ period: 'all', policy: 1 }))
+    assert({
+      given: 'a historical policy version',
+      should: 'show the selected controls without any configured form URLs or secrets',
+      actual: controls.events.map((e) => e.controls),
+      expected: [
+        {
+          network: 'observe',
+          paused: false,
+          monitor: true,
+          auditor: true,
+          publish: 'off',
+          signup: 'off',
+          requestsPerHour: 240,
+        },
+      ],
+    })
     assert({
       given: 'one network event and two scheduled checks',
       should: 'only review opted-in activity once and display supported findings',
-      actual: [disabled, calls, findings.map((x) => [x.detail, x.ref])],
-      expected: [0, 1, [['Check destination · 203.0.113.5:443', event.id]]],
+      actual: [disabled, calls, findings.map((x) => [x.detail, x.ref, x.evidence, x.citations])],
+      expected: [0, 1, [['Check destination · 203.0.113.5:443', event.id, 'inferred', [event.id]]]],
     })
   } finally {
     await f.close()

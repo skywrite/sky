@@ -2233,7 +2233,12 @@ test(
     await saveRegistry(root, [
       { id: account, provider: 'slack', identity: 'T1/U1', label: 'Atlas in Example', home: 'atlas' },
     ])
-    agents.broker = createBrokerManager(agents, { DIR_SKY_LOCAL: root, agentRoots: () => roots }, () => () => {})
+    const manager = createBrokerManager(agents, { DIR_SKY_LOCAL: root, agentRoots: () => roots }, () => () => {})
+    agents.broker = {
+      ...manager,
+      profile: async (...args) => ({ ...(await manager.profile(...args)), heartbeat: epochMillisecondsNow() }),
+      activity: async (...args) => ({ ...(await manager.activity(...args)), heartbeat: epochMillisecondsNow() }),
+    }
     await agents.broker.profile('atlas', {
       action: 'grant',
       registration: 'atlas',
@@ -2242,8 +2247,40 @@ test(
       access: { targets: ['C000001'], read: true, draft: true, deliver: false, send: 'review' },
     })
     const api = broker(agents, { key: 'atlas', owner: root, registration: 'atlas', roots, binary: '' })
-    await api.request({ op: 'send', account, target: 'C000001', text: 'Sample pending message' })
+    const turn = 'cf683140-f1f1-4802-a644-348759b5ce11'
+    const finish = await manager.beginWork('atlas', 'chat', turn)
+    await api.request({ turn, request: { op: 'send', account, target: 'C000001', text: 'Sample pending message' } })
+    await finish(true)
+    for (let i = 1; i <= 60; i++) {
+      await logEvent(roots.DIR_SKY_LOCAL, 'linux', 'observed', 'worker · PID ' + i, undefined, {
+        process: { pid: i, parent: 1, uid: 1000, start: String(i), name: 'worker' },
+        operation: 'process',
+        evidence: 'reported',
+      })
+    }
     await logEvent(roots.DIR_SKY_LOCAL, 'network', 'denied', '203.0.113.7:443')
+    const endpoint = { ip: '192.0.2.10', port: 443, transport: 'tcp' as const, host: 'example.com' }
+    const flow = await logEvent(
+      roots.DIR_SKY_LOCAL,
+      'network',
+      'allowed',
+      '192.0.2.10:443 · reported example.com',
+      undefined,
+      {
+        endpoint,
+        operation: 'tcp',
+        evidence: 'confirmed',
+        permission: 'observe',
+      },
+    )
+    await logEvent(roots.DIR_SKY_LOCAL, 'linux', 'observed', 'curl · PID 123', flow.id, {
+      process: { pid: 123, parent: 2, uid: 1000, start: '345', name: 'curl' },
+      endpoint: { ...endpoint, host: undefined },
+      match: flow.id,
+      operation: 'socket',
+      evidence: 'reported',
+    })
+    await logEvent(roots.DIR_SKY_LOCAL, 'linux', 'warning', 'Process sample truncated. Some events may be missing.')
     const app = createTestHttpApp([path.join(root, 'time')], { agents })
     const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
     let browser
@@ -2256,6 +2293,78 @@ test(
       await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/activity')
       const activity = page.getByRole('region', { name: 'Broker activity' })
       await activity.getByText('203.0.113.7:443').waitFor()
+      await maybeScreenshot(page, 'activity.png')
+      const timeline = activity.locator('.sky-activity-timeline')
+      const popup = page.getByRole('dialog')
+      const closeDetails = () => popup.getByRole('button', { name: 'Close details' }).click()
+      const visibleEntries = await timeline
+        .getByRole('listitem')
+        .evaluateAll((rows) => rows.filter((row) => row.getBoundingClientRect().bottom <= window.innerHeight).length)
+      await timeline.getByText('Requested approval to send via Slack').waitFor()
+      await timeline.getByText('60 Linux process samples').click()
+      await timeline.getByRole('button', { name: 'Earlier events' }).waitFor()
+      await timeline.getByRole('button', { name: 'Back to previous activity' }).click()
+      await timeline.getByRole('button', { name: '1 to check' }).click()
+      await page.getByRole('menuitem', { name: /Monitoring gap/ }).click()
+      await timeline.getByText('Some events may be missing. Check the monitoring status.').waitFor()
+      await timeline.getByRole('button', { name: 'Back to previous activity' }).click()
+      await activity.getByRole('button', { name: 'Monitoring', exact: true }).click()
+      await popup.getByText(/Network controls are off.*Linux process samples are arriving/).waitFor()
+      await closeDetails()
+      await activity.getByRole('button', { name: 'Network Destinations' }).click()
+      await popup.getByText('TCP 192.0.2.10:443').waitFor()
+      await maybeScreenshot(popup, 'activity-network.png')
+      await popup.getByText('TCP 192.0.2.10:443').click()
+      await timeline.getByText('TCP 192.0.2.10:443').waitFor()
+      await timeline.getByText('Linux reported a TCP socket').click()
+      await popup.getByRole('definition').filter({ hasText: 'curl · PID 123' }).waitFor()
+      await popup.getByRole('button', { name: 'Possible Mac match' }).click()
+      await timeline.getByText('192.0.2.10:443 · reported example.com').waitFor()
+      await timeline.getByRole('button', { name: 'Clear filters' }).click()
+      await timeline.getByRole('button', { name: 'Search activity' }).click()
+      await timeline.getByLabel('Search activity').fill('C000001')
+      await timeline.getByRole('button', { name: 'Filter activity, All events' }).click()
+      await page.getByRole('menuitem', { name: 'Messaging', exact: true }).click()
+      const search = await timeline.getByLabel('Search activity').inputValue()
+      await timeline.getByText('Requested approval to send via Slack').click()
+      await popup.getByRole('button', { name: 'Follow action' }).click()
+      await timeline.getByText('Action history').waitFor()
+      await timeline.getByRole('button', { name: 'Activity period, All history' }).waitFor()
+      const metadata = await page.request.get(
+        'http://127.0.0.1:' + address.port + '/agents/_api/atlas/activity?feed=highlights',
+      )
+      const payload = await metadata.text()
+      const sanitized = payload.includes('C000001') && !payload.includes('Sample pending message')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await timeline.getByRole('button', { name: 'Clear filters' }).click()
+      await timeline.getByText('1 Linux socket sample').waitFor()
+      await page.mouse.move(1, 1)
+      await maybeScreenshot(page, 'activity-phone.png')
+      await timeline.getByText('Requested approval to send via Slack').click()
+      await popup.getByRole('button', { name: 'Open Work' }).waitFor()
+      const activityFits = await activity.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      const detailsFit = await popup.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      await maybeScreenshot(popup, 'activity-mobile.png')
+      assert({
+        given: 'a long stream of Linux events and an earlier request for approval',
+        should: 'show several entries immediately, preserve search when filtering and fit on a phone',
+        actual: [visibleEntries >= 4, search, activityFits, detailsFit],
+        expected: [true, 'C000001', true, true],
+      })
+      await closeDetails()
+      await timeline.getByRole('button', { name: 'Network', exact: true }).click()
+      await popup.getByText('TCP 192.0.2.10:443').waitFor()
+      await popup.getByText('How to read these records').click()
+      await popup.getByText(/Host names are unverified/).scrollIntoViewIfNeeded()
+      await maybeScreenshot(page, 'activity-mobile-network.png')
+      await closeDetails()
+      await page.getByRole('link', { name: /Open notebook/ }).waitFor()
+      await page.setViewportSize({ width: 1280, height: 920 })
+      await page.getByRole('button', { name: 'Agent actions' }).click()
+      await page.getByRole('menuitem', { name: 'Stop agent' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Stop Atlas?' })
+      await dialog.getByText(/Sky can’t restart this VM with network controls/).waitFor()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
       const title = await page.title()
       await page.getByRole('link', { name: 'Settings', exact: true }).click()
       await page.getByRole('link', { name: /Security & Controls/ }).click()
@@ -2297,6 +2406,8 @@ test(
           await page.title(),
           noContent,
           fits,
+          sanitized,
+          metadata.headers()['cache-control'],
           (await agents.broker.profile('atlas')).pending.length,
         ],
         expected: [
@@ -2305,6 +2416,8 @@ test(
           'sky · Activity · Atlas · Agents',
           true,
           true,
+          true,
+          'private, no-store',
           0,
         ],
       })

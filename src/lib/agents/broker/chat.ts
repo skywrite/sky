@@ -60,9 +60,9 @@ export function grounded(input: Action, message: string, accounts: Available[]) 
 
 // The caller durably reserves this turn before dispatch. No retry loop around
 // an effect and no content from attachments, pages or prior messages as authority.
-export async function chatRequest(message: string, ask = choose, call = requestBroker) {
+export async function chatRequest(message: string, ask = choose, call = requestBroker, turn?: string) {
   const signal = AbortSignal.timeout(60000)
-  const listing = await call({ op: 'accounts' }, signal)
+  const listing = await call({ op: 'accounts' }, signal, undefined, turn)
   if (!listing.ok) return listing.message
   const accounts = listing.accounts ?? []
   const { question, ...proposal } = await ask(message, accounts, signal)
@@ -78,7 +78,7 @@ export async function chatRequest(message: string, ask = choose, call = requestB
         .join('\n')
         .slice(0, 5900) || 'No accounts are shared yet. Connect one in Profile.'
     )
-  const outcome = await call(request, signal)
+  const outcome = await call(request, signal, undefined, turn)
   const receipt = [
     outcome.message,
     outcome.reference,

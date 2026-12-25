@@ -12,6 +12,7 @@ export async function requestBroker(
   input: unknown,
   signal?: AbortSignal,
   unix = join(DIR_SKY_LOCAL, 'broker.sock'),
+  turn?: string,
 ): Promise<Result> {
   const parsed = action.safeParse(input)
   if (!parsed.success) return { ok: false, message: 'Check the broker operation and its required fields.' }
@@ -21,7 +22,7 @@ export async function requestBroker(
     timeout: false,
     redirect: 'error',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(parsed.data),
+    body: JSON.stringify(turn ? { turn, request: parsed.data } : parsed.data),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000),
   }
   try {

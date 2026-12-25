@@ -11,7 +11,9 @@ import { openSession } from './accounts.ts'
 import { browser, webDecision } from './browser.ts'
 import {
   action,
+  turnRequest,
   type ActivityFacts,
+  type Grant,
   type Account,
   type Action,
   type Activity,
@@ -34,6 +36,9 @@ import {
   type Policy,
 } from './state.ts'
 
+function messagePermission(grant: Grant, op: 'send' | 'read' | 'draft' | 'openDraft') {
+  return op === 'send' ? grant.send : grant[op === 'openDraft' ? 'draft' : op] ? 'allow' : 'off'
+}
 function isPurchasingOp(
   input: Action,
 ): input is Extract<
@@ -91,7 +96,7 @@ function authorize(state: Policy, accounts: Account[], input: Exclude<Action, Fo
   const grant = state.grants.find((g) => g.account === input.account)
   if (!account || !grant || !validTarget(account.provider, input.target) || !grant.targets.includes(input.target))
     throw new AgentError('Account or destination unavailable. Check the exact grant under Profile.')
-  const mode = input.op === 'send' ? grant.send : grant[input.op === 'openDraft' ? 'draft' : input.op] ? 'allow' : 'off'
+  const mode = messagePermission(grant, input.op)
   if (mode === 'off') throw new AgentError('The owner has disabled this messaging action.')
   if (input.op === 'draft' || input.op === 'send') {
     if (account.provider === 'gmail' && !input.subject) throw new AgentError('Include a subject for this email.')
@@ -148,6 +153,7 @@ export function broker(
           // Consume before execution. No restart or double click can replay an external action.
           state.pending = state.pending.filter((item) => item.id !== review.id)
           await savePolicy(local, state)
+          facts.turn = approved.turn
           if (approved.request.op === 'send') {
             const input = approved.request
             const account = accounts.find((a) => a.id === input.account)
@@ -186,6 +192,8 @@ export function broker(
                 'policy',
                 'denied',
                 'Hourly broker limit reached. Further requests blocked until capacity returns.',
+                undefined,
+                { ...facts, permission: 'rate limit', evidence: 'confirmed' },
               )
               state.limitedUntil = state.requests[0] + 3600000
               await savePolicy(local, state)
@@ -196,7 +204,9 @@ export function broker(
           state.requests.push(now())
           await savePolicy(local, state)
         }
-        const parsed = action.safeParse(approved?.request ?? body)
+        const envelope = turnRequest.safeParse(body)
+        if (envelope.success) facts.turn = envelope.data.turn
+        const parsed = action.safeParse(approved?.request ?? (envelope.success ? envelope.data.request : body))
         if (!parsed.success) throw new AgentError('Invalid broker request.')
         const input = parsed.data
         if (input.op === 'folders' || 'folder' in input) {
@@ -210,15 +220,41 @@ export function broker(
             ? 'browser'
             : 'message'
         detail = input.op
+        facts.actor = 'agent'
+        facts.operation = input.op === 'submit' ? input.purpose : input.op
+        if ('account' in input) {
+          const granted = state.grants.find((g) => g.account === input.account)
+          const account = accounts.find((a) => a.id === input.account)
+          if (granted && account) {
+            facts.account = accountFacts(account)
+            facts.grant = granted.id
+            facts.permission = granted.targets.includes(input.target)
+              ? messagePermission(granted, input.op)
+              : 'outside grant'
+            if (granted.targets.includes(input.target)) facts.target = input.target
+          } else facts.permission = 'no grant'
+        }
+        if (state.settings.paused) facts.permission = 'paused'
         const auth = authorize(state, accounts, input)
+        facts.permission = auth.mode
+        if ('url' in input) facts.target = auth.sender
         detail = auth.detail
         if (approved && approved.version !== auth.version) throw new AgentError(changed)
         if (input.op === 'accounts') {
+          const listing = available(state, accounts)
+          // The background delivery poll lists grants every few minutes, even
+          // with no accounts. Only a chat lookup belongs in the timeline.
+          if (facts.turn)
+            await logEvent(local, source, 'complete', detail, undefined, {
+              ...facts,
+              resultCount: listing.length,
+              evidence: 'confirmed',
+            })
           return {
             result: {
               ok: true,
               message: 'Granted identities and exact destinations.',
-              accounts: available(state, accounts),
+              accounts: listing,
             },
           }
         }
@@ -228,8 +264,15 @@ export function broker(
           )
           if (!pending) {
             if (state.pending.length >= 30) throw new AgentError('Resolve pending approvals in Work first.')
-            const item = { id: randomUUID(), at: now(), request: input, version: auth.version, sender: auth.sender }
-            await logEvent(local, source, 'review', detail, item.id)
+            const item = {
+              id: trace,
+              at: now(),
+              request: input,
+              version: auth.version,
+              sender: auth.sender,
+              turn: facts.turn,
+            }
+            await logEvent(local, source, 'review', detail, item.id, { ...facts, approval: item.id })
             state.pending.push(item)
             await savePolicy(local, state)
           }
@@ -241,7 +284,7 @@ export function broker(
             },
           }
         }
-        reference = (await logEvent(local, source, 'started', detail, approved?.id)).id
+        reference = (await logEvent(local, source, 'started', detail, approved?.id, facts)).id
         return { input, auth, settings: state.settings }
       })
       if (prepared.result) return prepared.result
@@ -453,7 +496,7 @@ export function broker(
           throw err
         }
       } else if (input.op === 'browse' || input.op === 'submit') {
-        result = await web(local, settings, input, check)
+        result = await web(local, settings, input, check, undefined, facts)
       } else if (input.op === 'draft') {
         await check()
         await writeJson(join(directory(local), 'drafts', reference + '.json'), { grant: auth.version, input })
@@ -496,7 +539,12 @@ export function broker(
         }
       }
       await locked(async () =>
-        logEvent(local, source, 'complete', detail + (result.reference ? ' · ' + result.reference : ''), reference),
+        logEvent(local, source, 'complete', detail + (result.reference ? ' · ' + result.reference : ''), reference, {
+          ...facts,
+          evidence: 'confirmed',
+          resultCount: result.messages?.length,
+          receipt: input.op === 'send' ? result.reference?.replace(/[\p{C}]/gu, ' ').slice(0, 256) : undefined,
+        }),
       )
       return result
     } catch (error) {

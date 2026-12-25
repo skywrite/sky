@@ -51,6 +51,36 @@ export function entry(kind: Kind, packages: string[]): Entry {
   }
 }
 
+export async function beginInstallation(
+  roots: Roots,
+  event: Entry,
+  permission: string,
+  actor: 'agent' | 'system' | 'owner',
+) {
+  const facts = {
+    trace: event.reviewed ?? event.id,
+    actor,
+    operation: event.kind,
+    permission,
+    packages: event.packages,
+    approval: event.reviewed,
+  }
+  if (event.reviewed)
+    await logEvent(roots.DIR_SKY_LOCAL, 'software', 'allowed', 'Owner approved package changes', event.reviewed, {
+      ...facts,
+      operation: 'approve',
+      evidence: 'confirmed',
+    })
+  await logEvent(
+    roots.DIR_SKY_LOCAL,
+    'software',
+    'started',
+    event.kind + ' · ' + (event.packages.join(', ') || 'Ubuntu maintenance'),
+    event.id,
+    facts,
+  )
+}
+
 // All callers hold the registration lock. Reconcile before reserving another job so a service
 // restart or lost client cannot erase the outcome. Full run records stay outside both mounts.
 export async function reconcile(roots: Roots, registration: string) {
@@ -94,6 +124,14 @@ export async function record(roots: Roots, state: State, event: Entry) {
     event.status,
     event.kind + ' · ' + (event.packages.join(', ') || 'Ubuntu maintenance'),
     event.id,
+    {
+      trace: event.reviewed ?? event.id,
+      operation: event.kind,
+      actor: event.reviewed ? 'owner' : event.kind === 'install' ? 'agent' : 'system',
+      approval: event.reviewed ?? (event.status === 'review' ? event.id : undefined),
+      packages: event.packages.slice(0, 32).map((p) => p.slice(0, 128)),
+      evidence: event.status === 'failed' ? 'unconfirmed' : event.status === 'complete' ? 'reported' : 'confirmed',
+    },
   )
   const history = [event, ...state.history]
   const pending = new Set(pendingReviews(history))

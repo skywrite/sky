@@ -450,6 +450,15 @@ Publishing and signup require distinct, explicitly listed same-origin POST endpo
 These controls cannot establish the meaning of a website action. A GET can have side effects.
 
 **Activity** reads append-only metadata from the Mac runtime, outside both guest mounts.
+The Mac assigns each operation a trace ID.
+Follow an action to see the request, grant, one-time approval, execution and result where available.
+An agent may report the ID of a chat turn to link related requests.
+Only the Mac selects the trace, actor, permissions and approval.
+Assignment responses and Linux samples are guest reports.
+A provider receipt confirms acceptance, and a successful form POST confirms submission.
+Delivery, publication and account creation need separate verification.
+An interrupted action can lack a final record. Check the service before retrying it.
+
 Highlights groups routine network and Linux samples by type and collapses earlier steps of completed actions.
 Use **All events**, search or a detail view to inspect individual records, including older text records.
 The overview uses the agent's time zone and up to 50,000 recent records.
@@ -459,6 +468,10 @@ Sky suggests a match only for a single recent Mac allow decision within 15 secon
 The process name, reported hostname and time proximity cannot prove who contacted a site or why.
 Older entries without structured addresses remain searchable and contribute no inferred addresses.
 
+Local rules highlight coverage gaps, repeated denials, form submissions and uncertain sends without a model.
+Sky flags a send or form submission with no recorded result after three minutes for manual verification.
+New destinations, hostname hints and process names at known endpoints compare with the preceding seven calendar days.
+Sky skips that comparison when it lacks a baseline or the scan limit cuts it short.
 The optional hourly auditor sends a bounded sample of recent events to the owner's Reasoning model.
 It receives no tools or approval authority. Findings are advisory and include references to observed events.
 Activity omits message bodies, credentials and packet contents. Account labels, recipients, site names and process

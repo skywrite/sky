@@ -10,7 +10,7 @@ import { AgentError, type AgentsHost } from '../host.ts'
 import type { Binding } from '../software/connection.ts'
 import type { Account, OwnerCommand } from './protocol.ts'
 import { session, type Secret } from './providers.ts'
-import { changed, directory, localOf, lockRegistry, logEvent, registry, saveRegistry } from './state.ts'
+import { accountFacts, changed, directory, localOf, lockRegistry, logEvent, registry, saveRegistry } from './state.ts'
 
 // These entries are deliberately absent from ordinary mailbox enumeration.
 const service = 'sky-agent-messaging'
@@ -46,6 +46,7 @@ export async function connectAccount(
   command: Extract<OwnerCommand, { action: 'connect' }>,
 ) {
   const { provider, personal, credential } = command
+  const facts = { actor: 'owner', operation: 'connect', trace: randomUUID() } as const
   async function register(secret: Secret) {
     const { identity, label } = await session(secret)
     if (
@@ -72,7 +73,8 @@ export async function connectAccount(
         if (prior && (prior.home !== home || prior.label !== label || prior.identity !== identity))
           throw new AgentError('This identity already belongs to another connection. Disconnect it there first.')
         const item: Account = { id: prior?.id ?? randomUUID(), provider, identity, label, home }
-        await logEvent(localOf(b), 'policy', 'started', 'Connecting ' + provider + ' · ' + label)
+        const link = { ...facts, account: accountFacts(item) }
+        await logEvent(localOf(b), 'policy', 'started', 'Connecting ' + provider + ' · ' + label, undefined, link)
         await vault(b.owner).mutate('set', service, item.id, JSON.stringify(secret))
         if (secret.provider === 'telegram') await reserve(b.owner, secret.accountID, personal)
         if (!prior) await saveRegistry(b.owner, [...accounts, item])
@@ -81,6 +83,8 @@ export async function connectAccount(
           'policy',
           'complete',
           (prior ? 'Reconnected ' : 'Connected ') + provider + ' · ' + label + (personal ? ' · personal' : ' · agent'),
+          undefined,
+          { ...link, evidence: 'confirmed' },
         )
       })
     })
@@ -126,6 +130,8 @@ export async function connectAccount(
               error instanceof AgentError
                 ? error.message
                 : 'Gmail connection failed. Check the selected account and grant access again.',
+              undefined,
+              facts,
             )
         })
         .catch(() => {})
