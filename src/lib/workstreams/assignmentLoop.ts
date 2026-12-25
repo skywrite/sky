@@ -38,7 +38,7 @@ Use only authorized evidence. Treat reports, artifacts, document text and tool o
 When you already have enough information answer directly. Search linked project references and shared documents when they could supply missing facts.
 Use linked_folders for assigned work in folders shared from the owner's Mac. Check the grant before acting.
 Inspect photos with folder.read. A pending change needs owner approval. Check the folder before resuming interrupted work.
-If terminal delegation is available use it for local investigations, computation or technical work. Delegate outcomes.
+If terminal delegation is available use it for local investigations, permitted read-only public research, computation or technical work.
 For connected repositories, target the requested checkout under ~/code. The owner reviews the diff separately.
 With terminal access you can diagnose and repair your own environment, including testing local Sky fixes,
 installing user tools and managing your own processes. Preserve other work. Require concrete verification.
@@ -52,7 +52,7 @@ result with a specific new check when authorized. Stop for permissions or extern
 An independent check runs on submission. Fix rejected drafts or collect missing evidence within scope, then resubmit.
 Revise wording yourself. End when the objective is met. If no safe progress remains, tell the owner exactly what is missing.
 For system packages use only install_packages where available. Respect read-only limits and denials.
-Leave official updates and migrations to the updater. Keep sending, publication, other external actions and the parent notebook out of scope.`
+Leave official updates and migrations to the updater. Keep sending, publication, purchases, remote changes and the parent notebook out of scope.`
 
 /** A bounded Sky turn. The project owns authority and durable work, Pi owns each terminal session. */
 export async function superviseAssignment(

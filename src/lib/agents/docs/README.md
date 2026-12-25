@@ -640,6 +640,8 @@ A blocking question pauses the assignment and preserves its notes for the answer
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
+Reference search covers project sources and shared documents. Requested public research can use a read-only
+terminal mission within the VM's network policy. Private files and context stay out of public queries.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
 Shared excerpts and notebook items alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.
