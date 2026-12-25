@@ -173,6 +173,7 @@ function ProfilePage({
   unlinking,
   activityError,
   onInspectCard,
+  onPhotoViewerOpenChange,
 }: {
   profile: ProfileDetail
   refresh: () => Promise<void>
@@ -184,6 +185,7 @@ function ProfilePage({
   unlinking: string | null
   activityError: string
   onInspectCard: (image: LightboxImage) => void
+  onPhotoViewerOpenChange?: (open: boolean) => void
 }) {
   const emails = [...new Set([...profile.emailBusiness, ...profile.emailPersonal])]
   const phones = [...new Set([...profile.phoneBusiness, ...profile.phonePersonal])]
@@ -265,6 +267,7 @@ function ProfilePage({
               photos={profile.photos}
               navigate={navigate}
               refresh={refresh}
+              onViewerOpenChange={onPhotoViewerOpenChange}
             />
           )}
           {profile.type === 'person' && profile.cards.length > 0 && (
@@ -527,12 +530,14 @@ export function PeopleMain({
     return () => abort.abort()
   }, [load])
   const section = route.type === 'person' ? 'People' : route.type === 'org' ? 'Organizations' : 'Groups'
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false)
   useEffect(() => {
+    if (photoViewerOpen) return
     if (!route.canvas || !index)
       document.title = route.canvas
         ? `sky · ${route.slug || 'New group'} · Canvas`
         : `sky · ${profile?.name || group?.name || section}`
-  }, [profile?.name, group?.name, section, route.canvas, route.slug, !!index])
+  }, [profile?.name, group?.name, section, route.canvas, route.slug, !!index, photoViewerOpen])
   const socialAvailable = Boolean(
     route.type !== 'group' &&
     index &&
@@ -768,6 +773,7 @@ export function PeopleMain({
               unlinking={unlinking}
               activityError={activityError}
               onInspectCard={setCardLightbox}
+              onPhotoViewerOpenChange={setPhotoViewerOpen}
             />
           )
         ) : (

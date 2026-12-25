@@ -8,7 +8,7 @@
 
 import { Button, Checkbox, Drawer, FileButton, Modal } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
-import { type DragEvent, useEffect, useState } from 'react'
+import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { type DayFile, readListing } from '../attachments/files.tsx'
 import { type ListedFile, type Locate, type Located, post, sizeLabel, uploadBytes } from '../attachments/keep.ts'
 import { attachmentRenameHref, isVisualMediaName } from '../attachments/mediaTypes.ts'
@@ -320,6 +320,14 @@ export function useAttachFiles({
   const [busy, setBusy] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [attached, setAttached] = useState<Attached[] | null>(null)
+  const activeFileRef = useRef(file)
+  activeFileRef.current = file
+
+  useEffect(() => {
+    setBusy(null)
+    setProblem(null)
+    setAttached(null)
+  }, [file])
 
   useEffect(() => {
     if (!attached) return
@@ -328,7 +336,8 @@ export function useAttachFiles({
   }, [attached])
 
   const take = async (files: File[]) => {
-    if (files.length === 0 || busy || !file) return
+    const targetFile = file
+    if (files.length === 0 || busy || !targetFile) return
     setProblem(null)
     setAttached(null)
     const done: Attached[] = []
@@ -336,9 +345,12 @@ export function useAttachFiles({
       for (const f of files) {
         const visual = isVisualMediaName(f.name)
         setBusy(visual ? `Adding & describing ${f.name}…` : `Adding ${f.name}…`)
-        let result = await attachFile(f, file, (fraction) =>
-          setBusy(`Copying ${f.name} · ${Math.round(fraction * 100)}%`),
-        )
+        let result = await attachFile(f, targetFile, (fraction) => {
+          if (activeFileRef.current === targetFile) {
+            setBusy(`Copying ${f.name} · ${Math.round(fraction * 100)}%`)
+          }
+        })
+        if (activeFileRef.current !== targetFile) return
         const initial: InitialAttachmentMetadata | undefined =
           result.locationRef || result.suggestedCaption
             ? {
@@ -353,11 +365,12 @@ export function useAttachFiles({
           setBusy(`Describing ${result.name}…`)
           try {
             await beforeRename?.()
-            const res = await fetch(attachmentRenameHref(file, result.name), {
+            const res = await fetch(attachmentRenameHref(targetFile, result.name), {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ autoDescribe: true, autoSuffix: true }),
+              body: JSON.stringify({ autoDescribe: true, autoSuffix: true, updateCaption: true }),
             })
+            if (activeFileRef.current !== targetFile) return
             if (res.ok) {
               const data = (await res.json().catch(() => ({}))) as {
                 oldFile?: string
@@ -365,6 +378,7 @@ export function useAttachFiles({
                 unchanged?: boolean
                 frontmatter?: string | null
                 suggestedCaption?: string
+                captionUpdated?: boolean
               }
               if (!data.unchanged && data.newFile && data.newFile !== result.name) {
                 const oldFile = data.oldFile ?? result.name
@@ -377,8 +391,11 @@ export function useAttachFiles({
                 onRenamed?.({ oldFile, newFile: data.newFile, frontmatter: data.frontmatter })
               } else if (data.suggestedCaption) {
                 result = { ...result, suggestedCaption: data.suggestedCaption }
+                if (data.captionUpdated && data.frontmatter !== undefined) {
+                  onRenamed?.({ oldFile: result.name, newFile: result.name, frontmatter: data.frontmatter })
+                }
               }
-              if (data.suggestedCaption) {
+              if (data.suggestedCaption && !data.captionUpdated) {
                 await onAdd(result.name, { caption: data.suggestedCaption })
               }
             }
@@ -389,11 +406,11 @@ export function useAttachFiles({
         done.push(result)
       }
     } catch (err) {
-      setProblem((err as Error).message)
+      if (activeFileRef.current === targetFile) setProblem((err as Error).message)
     } finally {
-      setBusy(null)
+      if (activeFileRef.current === targetFile) setBusy(null)
     }
-    if (done.length > 0) {
+    if (done.length > 0 && activeFileRef.current === targetFile) {
       setAttached(done)
       const fallbackError = done.find((a) => a.namingStatus === 'fallback' && a.namingError)?.namingError
       if (fallbackError) setProblem(`Auto-naming unavailable: ${fallbackError}`)

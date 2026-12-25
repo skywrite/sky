@@ -5,9 +5,10 @@
 
 import { Autocomplete, Textarea, TextInput } from '@mantine/core'
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import { When } from '#universal/dates/nbdt/mod.ts'
+import { PlainDate, When } from '#universal/dates/nbdt/mod.ts'
 import { chatHref } from '../chat/routes.ts'
 import { LinksInput } from '../links/links.tsx'
+import { momentHrefOf } from '../moments/routes.ts'
 import { LocationPicker } from '../places/LocationPicker.tsx'
 import { addPerson, AddPersonError, canAddPerson } from './addPerson.ts'
 import { ChipsInput } from './ChipsInput.tsx'
@@ -21,9 +22,9 @@ const SEARCH_DEBOUNCE_MS = 80
 const FOLD_LENGTH = 160
 const URL_RE = /^https?:\/\/\S+$/i
 
-/** The page for a notebook path: saved chats open in the Chat view; other files open in Explorer. */
+/** The page for a notebook path: moments and saved chats open in their views; other files open in Explorer. */
 export function hrefOf(path: string): string {
-  return chatHref(path) ?? `/explorer/${path.split('/').map(encodeURIComponent).join('/')}`
+  return momentHrefOf(path) ?? chatHref(path) ?? `/explorer/${path.split('/').map(encodeURIComponent).join('/')}`
 }
 
 /** The file route for a file named beside the document. */
@@ -41,10 +42,17 @@ function whenHint(value: string): { text: string; ok: boolean } | null {
   if (trimmed.length === 0) return null
   const bareTime = BARE_TIME_RANGE_RE.exec(trimmed)
   if (bareTime) {
+    const parseTime = (t: string): number | null => {
+      const [h, m] = t.split(':').map(Number) as [number, number]
+      if (!Number.isFinite(h) || !Number.isFinite(m) || m < 0 || m > 59 || h < 0 || h > 35) return null
+      return h * 60 + m
+    }
+    const startMins = parseTime(bareTime[1]!)
+    if (startMins === null) return { text: 'not a valid time', ok: false }
     if (!bareTime[2]) return null
-    const [sh, sm] = bareTime[1]!.split(':').map(Number)
-    const [eh, em] = bareTime[2].split(':').map(Number)
-    const minutes = eh * 60 + em - (sh * 60 + sm)
+    const endMins = parseTime(bareTime[2])
+    if (endMins === null) return { text: 'not a valid time', ok: false }
+    const minutes = endMins - startMins
     if (minutes <= 0) return { text: 'end must be after start', ok: false }
     const hours = Math.floor(minutes / 60)
     const rest = minutes % 60
@@ -56,11 +64,14 @@ function whenHint(value: string): { text: string; ok: boolean } | null {
   } catch {
     return { text: 'not a date or a range', ok: false }
   }
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed)
   const parts: string[] = []
   if (match) {
-    const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    parts.push(day.toLocaleDateString(undefined, { weekday: 'short' }))
+    try {
+      parts.push(new PlainDate(match[1]!).dayShort)
+    } catch {
+      // Ignore malformed calendar date prefix.
+    }
   }
   const minutes = when.durationMinutes
   if (minutes !== null && minutes > 0) {

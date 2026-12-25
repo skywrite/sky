@@ -303,8 +303,10 @@ export function useNoteFile(
     reload: async () => {
       const note = opened.current
       if (!note?.path) return
+      window.clearTimeout(timer.current)
       const fresh = await call<{ content: string; version: number }>(contentApi(note.path)).catch(() => null)
       if (!fresh || opened.current !== note) return
+      window.clearTimeout(timer.current)
       conflict.current = null
       note.version = fresh.version
       note.base = fresh.content

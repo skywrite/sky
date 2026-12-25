@@ -52,18 +52,21 @@ export function PhotosSettingsCard({
   const [clearing, setClearing] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const [error, setError] = useState('')
+  const [clearError, setClearError] = useState('')
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch('/docs/_api/media/faces/status')
-      if (res.ok) setStatus((await res.json()) as FaceStatusResponse)
+      const res = await fetch('/docs/_api/media/faces/status', signal ? { signal } : undefined)
+      if (!signal?.aborted && res.ok) setStatus((await res.json()) as FaceStatusResponse)
     } catch {
       // Service availability is surfaced by the parent Settings page.
     }
   }, [])
 
   useEffect(() => {
-    void loadStatus()
+    const abort = new AbortController()
+    void loadStatus(abort.signal)
+    return () => abort.abort()
   }, [loadStatus, photos.faceModel, photos.faceRecognition])
 
   const updateKey = async (key: string, value: string, message: string) => {
@@ -77,6 +80,8 @@ export function PhotosSettingsCard({
         await onSaved(message)
         await loadStatus()
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save photo settings.')
     } finally {
       setBusyKey(null)
     }
@@ -106,18 +111,19 @@ export function PhotosSettingsCard({
 
   const clearRecognitionData = async () => {
     setClearing(true)
+    setClearError('')
     setError('')
     try {
       const res = await fetch('/docs/_api/media/faces/clear', { method: 'POST' })
       const body = (await res.json().catch(() => ({}))) as { message?: string }
-      if (!res.ok) setError(body.message ?? 'Could not clear local recognition data.')
+      if (!res.ok) setClearError(body.message ?? 'Could not clear local recognition data.')
       else {
         setConfirmClear(false)
         await loadStatus()
         await onSaved('Cleared local face recognition data.')
       }
     } catch {
-      setError('Could not reach Sky to clear recognition data.')
+      setClearError('Could not reach Sky to clear recognition data.')
     } finally {
       setClearing(false)
     }
@@ -186,9 +192,11 @@ export function PhotosSettingsCard({
               <span className="sky-photos-model-status" data-state={modelStatus.status}>
                 {modelStatus.status === 'ready'
                   ? 'Downloaded and ready on this computer'
-                  : modelStatus.status === 'unsupported'
-                    ? (modelStatus.error ?? 'Not supported on this CPU/OS')
-                    : `Not downloaded yet (~${modelStatus.approxMb} MB)`}
+                  : modelStatus.status === 'downloading'
+                    ? `Downloading (~${modelStatus.approxMb} MB)…`
+                    : modelStatus.status === 'unsupported'
+                      ? (modelStatus.error ?? 'Not supported on this CPU/OS')
+                      : `Not downloaded yet (~${modelStatus.approxMb} MB)`}
               </span>
             ) : null}
           </div>
@@ -260,7 +268,12 @@ export function PhotosSettingsCard({
 
       <Modal
         opened={confirmClear}
-        onClose={() => setConfirmClear(false)}
+        onClose={() => {
+          if (!clearing) {
+            setConfirmClear(false)
+            setClearError('')
+          }
+        }}
         title="Clear local face recognition data?"
         centered
       >
@@ -269,8 +282,13 @@ export function PhotosSettingsCard({
             This deletes all local face vectors and pending match records stored on this computer. Visible{' '}
             <code>rel:</code> tags, captions, filenames, and original photos in your notebook are never changed.
           </p>
+          {clearError ? (
+            <p className="sky-photos-error" role="alert" style={{ margin: 0 }}>
+              {clearError}
+            </p>
+          ) : null}
           <div className="sky-dialog-actions">
-            <Button variant="secondary" onClick={() => setConfirmClear(false)}>
+            <Button variant="secondary" disabled={clearing} onClick={() => setConfirmClear(false)}>
               Cancel
             </Button>
             <Button variant="danger" loading={clearing} onClick={() => void clearRecognitionData()}>

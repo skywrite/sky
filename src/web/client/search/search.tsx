@@ -26,6 +26,7 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { LinkIcon } from '../links/linkIcon.tsx'
 import { meetingHref } from '../meetings/meetingPage.tsx'
 import { messageHref } from '../messages/messageRoute.ts'
+import { momentHrefOf } from '../moments/routes.ts'
 
 const LABELS: Record<SearchKind, string> = {
   person: 'Person',
@@ -348,7 +349,13 @@ function Preview({
               current.backlinks?.map((link) => (
                 <a
                   key={link.path}
-                  href={meetingHref(link.path) ?? messageHref(link.path) ?? chatHref(link.path) ?? fileHref(link.path)}
+                  href={
+                    momentHrefOf(link.path) ??
+                    meetingHref(link.path) ??
+                    messageHref(link.path) ??
+                    chatHref(link.path) ??
+                    fileHref(link.path)
+                  }
                   className="sky-search-related"
                 >
                   <span>

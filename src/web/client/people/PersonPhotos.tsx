@@ -31,35 +31,61 @@ export function PersonPhotos({
   photos,
   navigate,
   refresh,
+  onViewerOpenChange,
 }: {
   personId: string
   personName: string
   photos: readonly ProfilePhoto[]
   navigate: (path: string) => void
   refresh: () => Promise<void>
+  onViewerOpenChange?: (open: boolean) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [optimisticRenames, setOptimisticRenames] = useState<Record<string, string>>({})
   const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({})
   const [resolved, setResolved] = useState<Record<string, Resolved | null>>({})
 
   useEffect(() => {
     setExpanded(false)
     setActiveId(null)
+    setOptimisticRenames({})
     setFailedThumbs({})
     setResolved({})
   }, [personId])
 
+  useEffect(() => {
+    onViewerOpenChange?.(activeId !== null)
+  }, [activeId, onViewerOpenChange])
+
+  useEffect(() => {
+    return () => onViewerOpenChange?.(false)
+  }, [onViewerOpenChange])
+
+  // Apply optimistic renames so the modal never drops to `null` / flickers while `refresh()` is in flight.
+  const effectivePhotos = useMemo(
+    () =>
+      photos.map((photo) => {
+        const renamedFile = optimisticRenames[photo.id]
+        if (!renamedFile || renamedFile === photo.file) return photo
+        return { ...photo, id: `${photo.docPath}::${renamedFile}`, file: renamedFile }
+      }),
+    [photos, optimisticRenames],
+  )
+
   const visiblePhotos = useMemo(
-    () => (expanded || photos.length <= INITIAL_VISIBLE_COUNT ? photos : photos.slice(0, INITIAL_VISIBLE_COUNT)),
-    [expanded, photos],
+    () =>
+      expanded || effectivePhotos.length <= INITIAL_VISIBLE_COUNT
+        ? effectivePhotos
+        : effectivePhotos.slice(0, INITIAL_VISIBLE_COUNT),
+    [expanded, effectivePhotos],
   )
   const groups = useMemo(() => groupProfilePhotos(visiblePhotos), [visiblePhotos])
-  const hiddenCount = photos.length - visiblePhotos.length
+  const hiddenCount = effectivePhotos.length - visiblePhotos.length
 
   const viewerItems = useMemo<MediaViewerItem[]>(
     () =>
-      photos.map((photo) => ({
+      effectivePhotos.map((photo) => ({
         id: photo.id,
         file: photo.file,
         caption: photo.caption,
@@ -69,12 +95,12 @@ export function PersonPhotos({
         docHref: photoDocHref(photo.docPath),
         ...(photo.docDate ? { docDate: photo.docDate } : {}),
       })),
-    [photos],
+    [effectivePhotos],
   )
 
   const activePhoto = useMemo(
-    () => (activeId ? (photos.find((photo) => photo.id === activeId) ?? null) : null),
-    [activeId, photos],
+    () => (activeId ? (effectivePhotos.find((photo) => photo.id === activeId) ?? null) : null),
+    [activeId, effectivePhotos],
   )
   const activeRelKey = activePhoto ? `${activePhoto.docPath}\n${activePhoto.rel.join('\n')}` : ''
 
@@ -91,16 +117,41 @@ export function PersonPhotos({
 
   if (photos.length === 0) return null
 
-  const updateMetadata = async (file: string, patch: { rel?: string[]; caption?: string }) => {
-    const targetDocPath = activePhoto?.docPath
+  const updateMetadata = async (
+    file: string,
+    patch: { rel?: string[]; caption?: string },
+    explicitDocPath?: string,
+  ) => {
+    const targetDocPath = explicitDocPath ?? activePhoto?.docPath
     if (!targetDocPath) return
     await saveFrontmatter(targetDocPath, (body) => updateAttachmentMetadata(body, file, patch))
     await refresh()
   }
 
   const handleRenamed = (result: MediaRenameResult) => {
-    if (result.docPath) setActiveId(`${result.docPath}::${result.newFile}`)
-    void refresh()
+    if (result.docPath) {
+      const oldId = `${result.docPath}::${result.oldFile}`
+      const newId = `${result.docPath}::${result.newFile}`
+      setOptimisticRenames((prev) => {
+        // Re-map any chained renames pointing at oldId to newFile so Undo/multiple renames stay seamless.
+        const next: Record<string, string> = {}
+        let chained = false
+        for (const [origId, curFile] of Object.entries(prev)) {
+          if (`${result.docPath}::${curFile}` === oldId) {
+            next[origId] = result.newFile
+            chained = true
+          } else {
+            next[origId] = curFile
+          }
+        }
+        if (!chained) next[oldId] = result.newFile
+        return next
+      })
+      setActiveId((cur) => (cur === oldId ? newId : cur))
+    }
+    void refresh().then(() => {
+      setOptimisticRenames({})
+    })
   }
 
   return (

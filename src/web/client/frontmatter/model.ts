@@ -338,7 +338,7 @@ export function updateAttachmentMetadata(
       entry.delete('rel')
     } else {
       const existingRel = entry.get('rel', true)
-      const useSeq = isSeq(existingRel) || clean.some((name) => name.includes(','))
+      const useSeq = isSeq(existingRel) || clean.some((name) => name.includes(',') || name.includes(';'))
       entry.set('rel', useSeq ? seqOf(clean) : new Scalar(clean.join(', ')))
     }
   }

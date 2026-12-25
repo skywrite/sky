@@ -41,8 +41,10 @@ export function ImageLightbox({
   const hasPrev = index !== null && index > 0
   const hasNext = index !== null && index < images.length - 1
   const [revealInfo, setRevealInfo] = useState<{ canReveal: boolean; label: string } | null>(null)
+  const [revealError, setRevealError] = useState('')
 
   useEffect(() => {
+    setRevealError('')
     if (!image) {
       setRevealInfo(null)
       return
@@ -62,7 +64,9 @@ export function ImageLightbox({
           setRevealInfo(null)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (alive) setRevealInfo(null)
+      })
     return () => {
       alive = false
     }
@@ -72,12 +76,21 @@ export function ImageLightbox({
     if (!image) return
     const revealUrl = mediaRouteFromFileHref('reveal', image.href)
     if (!revealUrl) return
-    void fetch(revealUrl, { method: 'POST' }).catch(() => {})
+    setRevealError('')
+    void fetch(revealUrl, { method: 'POST' })
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { message?: string }
+          setRevealError(body.message ?? 'Could not reveal file.')
+        }
+      })
+      .catch(() => setRevealError('Could not reach Sky to reveal this file.'))
   }
 
   useEffect(() => {
     if (index === null || !multiple) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (event.key === 'ArrowLeft' && index > 0) {
         event.preventDefault()
         onChange(index - 1)
@@ -102,6 +115,11 @@ export function ImageLightbox({
       {image && (
         <div className="sky-conv-lightbox">
           <LightboxStage key={image.src} image={image} />
+          {revealError ? (
+            <p role="alert" style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--sky-action-danger)' }}>
+              {revealError}
+            </p>
+          ) : null}
           <div className="sky-conv-lightbox-actions">
             {multiple && index !== null && (
               <div className="sky-conv-lightbox-nav">

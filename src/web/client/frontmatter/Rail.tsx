@@ -219,8 +219,14 @@ export function DocumentRail({
       })
     })
   }
+  const [removeError, setRemoveError] = useState('')
   const handleRemoveAttachment = async (name: string) => {
-    await state.amend((body) => removeAttachment(body, name))
+    setRemoveError('')
+    try {
+      await state.amend((body) => removeAttachment(body, name))
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : `Could not remove ${name} from Files.`)
+    }
   }
   const attachController = useAttachFiles({
     file,
@@ -318,6 +324,11 @@ export function DocumentRail({
                   onOpenViewer={(name) => setActiveViewerFile(name)}
                   onRemoveAttachment={(name) => void handleRemoveAttachment(name)}
                 />
+                {removeError ? (
+                  <p className="sky-fm-error" role="alert" style={{ marginTop: 6 }}>
+                    {removeError}
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}

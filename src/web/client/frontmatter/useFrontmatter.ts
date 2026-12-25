@@ -76,6 +76,8 @@ export function useFrontmatter(
       alive = false
     }
   }, [namesKey, file]) // eslint-disable-line react-hooks/exhaustive-deps -- names is derived from namesKey
+  const readRef = useRef(read)
+  readRef.current = read
   // What the body is right now — a commit's text before the page has re-rendered with it.
   const latest = useRef(body)
   latest.current = body
@@ -90,13 +92,13 @@ export function useFrontmatter(
   const amend = async (change: (body: string) => string) => {
     if (onChange) return update(change)
     const next = await saveFrontmatter(file, change)
-    setWritten({ file, over: read, text: next })
+    setWritten({ file, over: readRef.current, text: next })
   }
   const adopt = (next: string | null) => {
     const trimmed = (next ?? '').replace(/\n$/, '')
     latest.current = trimmed
     if (onChange) onChange(isEmptyFrontmatter(trimmed) ? null : trimmed)
-    else setWritten({ file, over: read, text: trimmed })
+    else setWritten({ file, over: readRef.current, text: trimmed })
   }
   const learn = (name: string, hit: Resolved) => setResolved((previous) => ({ ...previous, [name]: hit }))
   return {

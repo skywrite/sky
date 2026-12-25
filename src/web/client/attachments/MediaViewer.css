@@ -91,8 +91,6 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 20px;
   overflow: auto;
   position: relative;
@@ -103,6 +101,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin: auto;
   max-width: 100%;
   max-height: 100%;
   transition: transform 180ms ease;
@@ -111,7 +110,7 @@
 .sky-mv-media-wrap img {
   display: block;
   max-width: 100%;
-  max-height: calc(92dvh - 185px);
+  max-height: calc(min(860px, 92dvh) - 185px);
   width: auto;
   height: auto;
   object-fit: contain;
@@ -121,8 +120,9 @@
 
 .sky-mv-video {
   display: block;
+  margin: auto;
   max-width: 100%;
-  max-height: calc(92dvh - 185px);
+  max-height: calc(min(860px, 92dvh) - 185px);
   border-radius: 10px;
   background: #000000;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);

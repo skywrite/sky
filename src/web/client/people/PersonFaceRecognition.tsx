@@ -11,14 +11,15 @@ export function PersonFaceRecognition({ profile }: { profile: ProfileDetail }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [modalError, setModalError] = useState('')
 
   useEffect(() => {
-    if (profile.type !== 'person' || !profile.name) {
-      setCount(0)
-      return
-    }
-    let alive = true
+    setConfirmOpen(false)
+    setModalError('')
     setStatus('')
+    setCount(0)
+    if (profile.type !== 'person' || !profile.name) return
+    let alive = true
     void fetch('/docs/_api/media/faces/status')
       .then((r) => (r.ok ? (r.json() as Promise<{ summary?: { byPerson?: Record<string, number> } }>) : null))
       .then((data) => {
@@ -43,6 +44,7 @@ export function PersonFaceRecognition({ profile }: { profile: ProfileDetail }) {
 
   const forget = async () => {
     setBusy(true)
+    setModalError('')
     setStatus('')
     try {
       const res = await fetch('/docs/_api/media/faces/forget', {
@@ -52,14 +54,14 @@ export function PersonFaceRecognition({ profile }: { profile: ProfileDetail }) {
       })
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { message?: string }
-        setStatus(body.message ?? 'Could not clear local recognition examples.')
+        setModalError(body.message ?? 'Could not clear local recognition examples.')
       } else {
         setCount(0)
         setConfirmOpen(false)
         setStatus(`Forgot local face examples for ${profile.name}.`)
       }
     } catch {
-      setStatus('Could not reach Sky to clear local recognition examples.')
+      setModalError('Could not reach Sky to clear local recognition examples.')
     } finally {
       setBusy(false)
     }
@@ -85,7 +87,12 @@ export function PersonFaceRecognition({ profile }: { profile: ProfileDetail }) {
       ) : null}
       <Modal
         opened={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
+        onClose={() => {
+          if (!busy) {
+            setConfirmOpen(false)
+            setModalError('')
+          }
+        }}
         title={`Forget ${profile.name} in face recognition?`}
         centered
       >
@@ -94,8 +101,13 @@ export function PersonFaceRecognition({ profile }: { profile: ProfileDetail }) {
             This removes {profile.name}’s local face examples on this computer so Sky stops recognizing them in future
             photos. Visible <code>rel:</code> tags, captions, filenames, and original photos stay untouched.
           </p>
+          {modalError ? (
+            <p role="alert" style={{ margin: 0, color: 'var(--sky-action-danger)', fontSize: 13.5 }}>
+              {modalError}
+            </p>
+          ) : null}
           <div className="sky-dialog-actions">
-            <Button variant="secondary" onClick={() => setConfirmOpen(false)}>
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirmOpen(false)}>
               Cancel
             </Button>
             <Button variant="danger" loading={busy} onClick={() => void forget()}>

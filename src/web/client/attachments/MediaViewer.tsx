@@ -134,7 +134,7 @@ export function MediaViewer({
   onClose: () => void
   /** Optional SPA navigator for links such as the cross-document `From` entry card. */
   onNavigate?: (href: string) => void
-  onUpdateMetadata: (file: string, patch: { rel?: string[]; caption?: string }) => Promise<void>
+  onUpdateMetadata: (file: string, patch: { rel?: string[]; caption?: string }, targetDocPath?: string) => Promise<void>
   /** Flush any pending editor saves before the server rewrites the document on disk. */
   beforeRename?: () => Promise<void>
   /** Sync frontmatter, editor/doc view, and active viewer selection after a rename succeeds. */
@@ -175,9 +175,10 @@ export function MediaViewer({
   const [suggestingCaption, setSuggestingCaption] = useState(false)
   const [suggestedCaption, setSuggestedCaption] = useState<string | null>(null)
 
-  // Manual `rel` person tagging state (photos & videos)
+  // Manual `rel` person tagging state (photos & videos), paired with the query that produced the list.
   const [relQuery, setRelQuery] = useState('')
-  const [relOptions, setRelOptions] = useState<Completion[]>([])
+  const [relCompletion, setRelCompletion] = useState<{ query: string; items: Completion[] }>({ query: '', items: [] })
+  const relOptions = relCompletion.items
 
   // EXIF GPS city lookup & tagging state (photos with EXIF coordinates)
   const [locationLoading, setLocationLoading] = useState(false)
@@ -196,7 +197,11 @@ export function MediaViewer({
   const [hoveredPerson, setHoveredPerson] = useState<PersonHoverTarget | null>(null)
   const [pickerRegionId, setPickerRegionId] = useState<string | null>(null)
   const [facePickerQuery, setFacePickerQuery] = useState('')
-  const [facePickerOptions, setFacePickerOptions] = useState<Completion[]>([])
+  const [facePickerCompletion, setFacePickerCompletion] = useState<{ query: string; items: Completion[] }>({
+    query: '',
+    items: [],
+  })
+  const facePickerOptions = facePickerCompletion.items
   const [downloadingModel, setDownloadingModel] = useState(false)
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -206,11 +211,20 @@ export function MediaViewer({
   const savedTitleRef = useRef<string | null>(null)
   const itemRef = useRef(item)
   itemRef.current = item
+  const activeTargetRef = useRef({ key: activeKey, docPath: activeDocPath, file: item?.file ?? '' })
+  activeTargetRef.current = { key: activeKey, docPath: activeDocPath, file: item?.file ?? '' }
+  const savedCaptionRef = useRef(item?.caption ?? '')
   const metaRef = useRef(meta)
   metaRef.current = meta
   const justRenamedToRef = useRef<string | null>(null)
   const justRenamedFileRef = useRef<string | null>(null)
   const skipNextAnalyzeRef = useRef<string | null>(null)
+  const analyzeSeqRef = useRef(0)
+  const renameSeqRef = useRef(0)
+  const describeSeqRef = useRef(0)
+  const locationSeqRef = useRef(0)
+
+  const baseNameOf = (filePath: string) => filePath.split('/').pop() ?? filePath
 
   // Keep browser tab title synced while open, restoring the document's latest title on close.
   useEffect(() => {
@@ -233,13 +247,17 @@ export function MediaViewer({
     }
   }, [item?.file, documentTitle])
 
-  // Reset per-item UI state when switching files; stop any video playback.
+  // Reset per-item UI state when switching files; stop any video playback and invalidate in-flight async updates.
   useEffect(() => {
     if (!activeKey && justRenamedToRef.current) return
     if (activeKey && justRenamedToRef.current === activeKey) {
       justRenamedToRef.current = null
+      setMediaFailed(false)
       return
     }
+    analyzeSeqRef.current += 1
+    describeSeqRef.current += 1
+    locationSeqRef.current += 1
     videoRef.current?.pause()
     setZoom(1)
     setMediaFailed(false)
@@ -247,35 +265,42 @@ export function MediaViewer({
     setProblem('')
     setUndoRename(null)
     setRenaming(false)
-    setRenameDraft(item?.file ?? '')
+    setRenameDraft(item?.file ? baseNameOf(item.file) : '')
     setSuggestedCaption(null)
+    savedCaptionRef.current = item?.caption ?? ''
     setCaptionDraft(item?.caption ?? '')
     setRelQuery('')
-    setRelOptions([])
+    setRelCompletion({ query: '', items: [] })
     setLocationData(null)
     setLocationLoading(false)
     setRegions([])
     setShowIgnoredFaces(false)
     setFacesError('')
+    setFacesLoading(false)
     setSelectedRegionId(null)
     setHoveredRegionId(null)
     setNearRegionId(null)
     setHoveredPerson(null)
     setPickerRegionId(null)
     setFacePickerQuery('')
+    setFacePickerCompletion({ query: '', items: [] })
   }, [activeKey]) // eslint-disable-line react-hooks/exhaustive-deps -- reset on file switch only
 
   // Keep caption draft synced if saved caption updates externally and user hasn't diverged.
   useEffect(() => {
-    if (item) setCaptionDraft(item.caption)
+    if (!item) return
+    const nextSaved = item.caption
+    setCaptionDraft((cur) => (cur === savedCaptionRef.current ? nextSaved : cur))
+    savedCaptionRef.current = nextSaved
   }, [item?.caption]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keyboard navigation (← / →) when not typing inside an input or textarea.
+  // Keyboard navigation (← / →) when not typing inside an input/textarea or seeking a focused video.
   useEffect(() => {
     if (!item || !multiple) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      if (target?.closest('input, textarea, video, [contenteditable="true"]')) return
       if (event.key === 'ArrowLeft' && index > 0) {
         event.preventDefault()
         onSelectFile(keyOf(items[index - 1]!))
@@ -351,11 +376,18 @@ export function MediaViewer({
       },
       options: { noticePrefix?: string; allowUndo?: boolean } = {},
     ): Promise<MediaRenameResult | null> => {
+      const targetDocPath = activeDocPath
+      const originHasId = Boolean(itemRef.current?.id && itemRef.current?.docPath)
+      const seq = ++renameSeqRef.current
+      const isCurrentTarget = () =>
+        renameSeqRef.current === seq &&
+        activeTargetRef.current.docPath === targetDocPath &&
+        activeTargetRef.current.file === targetFile
       setRenameBusy(true)
       setProblem('')
       try {
         await beforeRename?.()
-        const res = await fetch(attachmentRenameHref(activeDocPath, targetFile), {
+        const res = await fetch(attachmentRenameHref(targetDocPath, targetFile), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload),
@@ -372,31 +404,43 @@ export function MediaViewer({
           message?: string
         }
         if (!res.ok) {
-          setProblem(data.message ?? 'Could not rename this file.')
+          if (isCurrentTarget()) setProblem(data.message ?? 'Could not rename this file.')
           return null
         }
-        if (data.captionUpdated) {
-          setSuggestedCaption(null)
-          if (payload.restoreCaption !== undefined) setCaptionDraft(payload.restoreCaption)
-          else if (data.suggestedCaption) setCaptionDraft(data.suggestedCaption)
-        } else if (data.suggestedCaption && data.suggestedCaption.trim() !== (itemRef.current?.caption ?? '').trim()) {
-          setSuggestedCaption(data.suggestedCaption)
+        const stillHere = isCurrentTarget()
+        if (stillHere) {
+          if (data.captionUpdated) {
+            setSuggestedCaption(null)
+            const nextCaption =
+              payload.restoreCaption !== undefined ? payload.restoreCaption : (data.suggestedCaption ?? '')
+            if (payload.restoreCaption !== undefined || data.suggestedCaption) {
+              savedCaptionRef.current = nextCaption
+              setCaptionDraft(nextCaption)
+            }
+          } else if (
+            data.suggestedCaption &&
+            data.suggestedCaption.trim() !== (itemRef.current?.caption ?? '').trim()
+          ) {
+            setSuggestedCaption(data.suggestedCaption)
+          }
         }
         if (data.unchanged || !data.newFile || data.newFile === targetFile) {
-          setRenaming(false)
+          if (stillHere) setRenaming(false)
           if (data.captionUpdated) {
             const updated: MediaRenameResult = {
               oldFile: targetFile,
               newFile: targetFile,
               frontmatter: data.frontmatter,
-              docPath: activeDocPath,
+              docPath: targetDocPath,
             }
-            setUndoRename(
-              options.allowUndo === false
-                ? null
-                : { from: targetFile, to: targetFile, restoreCaption: data.previousCaption ?? '' },
-            )
-            setNotice(options.noticePrefix ? `${options.noticePrefix} · updated caption` : 'Updated caption')
+            if (stillHere) {
+              setUndoRename(
+                options.allowUndo === false
+                  ? null
+                  : { from: targetFile, to: targetFile, restoreCaption: data.previousCaption ?? '' },
+              )
+              setNotice(options.noticePrefix ? `${options.noticePrefix} · updated caption` : 'Updated caption')
+            }
             onRenamed?.(updated)
             return updated
           }
@@ -406,43 +450,42 @@ export function MediaViewer({
           oldFile: data.oldFile ?? targetFile,
           newFile: data.newFile,
           frontmatter: data.frontmatter,
-          docPath: activeDocPath,
+          docPath: targetDocPath,
         }
-        const nextSelectionKey =
-          itemRef.current?.id && itemRef.current?.docPath
-            ? `${itemRef.current.docPath}::${renamed.newFile}`
-            : renamed.newFile
-        justRenamedToRef.current = nextSelectionKey
-        justRenamedFileRef.current = renamed.newFile
-        skipNextAnalyzeRef.current = nextSelectionKey
-        setRenaming(false)
-        setRenameDraft(renamed.newFile)
-        setUndoRename(
-          options.allowUndo === false
-            ? null
-            : {
-                from: renamed.newFile,
-                to: renamed.oldFile,
-                ...(data.captionUpdated ? { restoreCaption: data.previousCaption ?? '' } : {}),
-              },
-        )
-        const renamedBase = renamed.newFile.split('/').pop() ?? renamed.newFile
-        const changeSummary = data.captionUpdated
-          ? `renamed to ${renamedBase} & updated caption`
-          : `renamed to ${renamedBase}`
-        setNotice(
-          options.noticePrefix
-            ? `${options.noticePrefix} · ${changeSummary}`
-            : changeSummary.charAt(0).toUpperCase() + changeSummary.slice(1),
-        )
+        const nextSelectionKey = originHasId && targetDocPath ? `${targetDocPath}::${renamed.newFile}` : renamed.newFile
         onRenamed?.(renamed)
-        onSelectFile(nextSelectionKey)
+        if (stillHere) {
+          justRenamedToRef.current = nextSelectionKey
+          justRenamedFileRef.current = renamed.newFile
+          skipNextAnalyzeRef.current = nextSelectionKey
+          setRenaming(false)
+          setRenameDraft(baseNameOf(renamed.newFile))
+          setUndoRename(
+            options.allowUndo === false
+              ? null
+              : {
+                  from: renamed.newFile,
+                  to: renamed.oldFile,
+                  ...(data.captionUpdated ? { restoreCaption: data.previousCaption ?? '' } : {}),
+                },
+          )
+          const renamedBase = baseNameOf(renamed.newFile)
+          const changeSummary = data.captionUpdated
+            ? `renamed to ${renamedBase} & updated caption`
+            : `renamed to ${renamedBase}`
+          setNotice(
+            options.noticePrefix
+              ? `${options.noticePrefix} · ${changeSummary}`
+              : changeSummary.charAt(0).toUpperCase() + changeSummary.slice(1),
+          )
+          onSelectFile(nextSelectionKey)
+        }
         return renamed
       } catch {
-        setProblem('Could not reach Sky to rename this file.')
+        if (isCurrentTarget()) setProblem('Could not reach Sky to rename this file.')
         return null
       } finally {
-        setRenameBusy(false)
+        if (renameSeqRef.current === seq) setRenameBusy(false)
         afterRename?.()
       }
     },
@@ -451,10 +494,16 @@ export function MediaViewer({
 
   const analyzeFaces = useCallback(
     async (file: string, recordAutoTags = false) => {
+      const targetDocPath = activeDocPath
+      const seq = ++analyzeSeqRef.current
+      const isStillHere = () =>
+        analyzeSeqRef.current === seq &&
+        activeTargetRef.current.docPath === targetDocPath &&
+        activeTargetRef.current.file === file
       setFacesLoading(true)
       setFacesError('')
       try {
-        const res = await fetch(attachmentFaceAnalyzeHref(activeDocPath, file), {
+        const res = await fetch(attachmentFaceAnalyzeHref(targetDocPath, file), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ recordAutoTags }),
@@ -467,6 +516,7 @@ export function MediaViewer({
           autoMatchedNames?: string[]
           message?: string
         }
+        if (!isStillHere()) return
         if (!res.ok) {
           setFacesError(data.message ?? 'Could not check faces in this photo.')
           return
@@ -484,13 +534,22 @@ export function MediaViewer({
         setSelectedRegionId(firstUnresolved?.regionId ?? null)
         // Auto-add high-confidence matches to plain `rel:` if not already listed.
         const current = itemRef.current
-        if (data.autoMatchedNames && data.autoMatchedNames.length > 0 && current && current.file === file) {
+        if (
+          data.autoMatchedNames &&
+          data.autoMatchedNames.length > 0 &&
+          current &&
+          current.file === file &&
+          activeTargetRef.current.docPath === targetDocPath
+        ) {
           const prevRel = current.rel
           const merged = [...new Set([...prevRel, ...data.autoMatchedNames])]
           if (merged.length > prevRel.length) {
-            await onUpdateMetadata(file, { rel: merged })
+            await onUpdateMetadata(file, { rel: merged }, targetDocPath)
+            if (!isStillHere()) return
             const shouldRename = Boolean(data.firstNamesInFilenames ?? metaRef.current?.firstNamesInFilenames)
-            const shouldCaption = Boolean(metaRef.current?.autoDescribe)
+            // Never silently overwrite an existing hand-written caption during passive auto-face matching;
+            // only auto-populate caption when empty (otherwise surface suggestion pill).
+            const shouldCaption = Boolean(metaRef.current?.autoDescribe && !current.caption.trim())
             if (shouldRename || shouldCaption) {
               await performRename(file, {
                 people: merged,
@@ -503,17 +562,19 @@ export function MediaViewer({
           }
         }
       } catch {
-        setFacesError('Could not reach Sky to check faces.')
+        if (isStillHere()) setFacesError('Could not reach Sky to check faces.')
       } finally {
-        setFacesLoading(false)
+        if (analyzeSeqRef.current === seq) setFacesLoading(false)
       }
     },
     [activeDocPath, onUpdateMetadata, performRename],
   )
 
   // Load local face recognition status when viewing a document-attached photo (never auto-runs on pulled-in message or inline-only images).
+  // Wait for `/media/meta` when `originProp` is omitted (e.g. PersonPhotos) so message/inline origin and `autoDescribe` are known first.
+  const originResolved = originProp !== undefined || meta !== null
   useEffect(() => {
-    if (!item || !isPhoto || isMessageMedia) return
+    if (!item || !isPhoto || isMessageMedia || !originResolved) return
     if (activeKey && skipNextAnalyzeRef.current === activeKey) {
       skipNextAnalyzeRef.current = null
       if (regionsRef.current.length > 0) return
@@ -532,18 +593,19 @@ export function MediaViewer({
     return () => {
       alive = false
     }
-  }, [activeKey, isPhoto, isMessageMedia, allowAutoFace]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeKey, isPhoto, isMessageMedia, allowAutoFace, originResolved]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounced People completions for manual `rel` picker.
   useEffect(() => {
-    if (!relQuery.trim()) {
-      setRelOptions([])
+    const trimmed = relQuery.trim()
+    if (!trimmed) {
+      setRelCompletion({ query: '', items: [] })
       return
     }
     let alive = true
     const timer = window.setTimeout(() => {
-      void fetchCompletions('people', relQuery.trim()).then((found) => {
-        if (alive) setRelOptions(found)
+      void fetchCompletions('people', trimmed).then((found) => {
+        if (alive) setRelCompletion({ query: trimmed, items: found })
       })
     }, 90)
     return () => {
@@ -555,13 +617,14 @@ export function MediaViewer({
   // Debounced People completions for face assignment picker.
   useEffect(() => {
     if (!pickerRegionId) {
-      setFacePickerOptions([])
+      setFacePickerCompletion({ query: '', items: [] })
       return
     }
+    const trimmed = facePickerQuery.trim()
     let alive = true
     const timer = window.setTimeout(() => {
-      void fetchCompletions('people', facePickerQuery.trim()).then((found) => {
-        if (alive) setFacePickerOptions(found)
+      void fetchCompletions('people', trimmed).then((found) => {
+        if (alive) setFacePickerCompletion({ query: trimmed, items: found })
       })
     }, 90)
     return () => {
@@ -586,13 +649,20 @@ export function MediaViewer({
 
   const saveCaption = async (nextText: string) => {
     if (!item) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
     setSavingCaption(true)
     setProblem('')
     try {
-      await onUpdateMetadata(item.file, { caption: nextText })
-      setNotice('Caption saved')
+      await onUpdateMetadata(targetFile, { caption: nextText }, targetDoc)
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        savedCaptionRef.current = nextText
+        setNotice('Caption saved')
+      }
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Caption could not be saved.')
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        setProblem(err instanceof Error ? err.message : 'Caption could not be saved.')
+      }
     } finally {
       setSavingCaption(false)
     }
@@ -600,30 +670,46 @@ export function MediaViewer({
 
   const requestCaptionSuggestion = async () => {
     if (!item || (!isPhoto && !isVideo)) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
+    const seq = ++describeSeqRef.current
+    const isStillHere = () =>
+      describeSeqRef.current === seq &&
+      activeTargetRef.current.docPath === targetDoc &&
+      activeTargetRef.current.file === targetFile
     setSuggestingCaption(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentDescribeHref(activeDocPath, item.file), {
+      const res = await fetch(attachmentDescribeHref(targetDoc, targetFile), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ people: item.rel, datePrefix: metaRef.current?.datePrefix }),
       })
       const data = (await res.json().catch(() => ({}))) as { caption?: string; message?: string }
+      if (!isStillHere()) return
       if (!res.ok || !data.caption) setProblem(data.message ?? 'Could not suggest a caption.')
       else setSuggestedCaption(data.caption)
     } catch {
-      setProblem('Could not reach Sky for a caption suggestion.')
+      if (isStillHere()) setProblem('Could not reach Sky for a caption suggestion.')
     } finally {
-      setSuggestingCaption(false)
+      if (describeSeqRef.current === seq) setSuggestingCaption(false)
     }
   }
 
   const requestFilenameSuggestion = async () => {
     if (!item || (!isPhoto && !isVideo) || !canRename) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
+    const currentCaption = item.caption
+    const seq = ++describeSeqRef.current
+    const isStillHere = () =>
+      describeSeqRef.current === seq &&
+      activeTargetRef.current.docPath === targetDoc &&
+      activeTargetRef.current.file === targetFile
     setSuggestingName(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentDescribeHref(activeDocPath, item.file), {
+      const res = await fetch(attachmentDescribeHref(targetDoc, targetFile), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ people: item.rel, datePrefix: metaRef.current?.datePrefix }),
@@ -634,19 +720,20 @@ export function MediaViewer({
         unchanged?: boolean
         message?: string
       }
+      if (!isStillHere()) return
       if (!res.ok || !data.suggestedFilename) {
         setProblem(data.message ?? 'Could not suggest a filename for this file.')
         return
       }
-      const base = data.suggestedFilename.split('/').pop() ?? data.suggestedFilename
+      const base = baseNameOf(data.suggestedFilename)
       setRenameDraft(base)
       setRenaming(true)
       if (data.unchanged) setNotice('Current filename already matches the suggestion.')
-      if (data.caption && data.caption.trim() !== item.caption.trim()) setSuggestedCaption(data.caption)
+      if (data.caption && data.caption.trim() !== currentCaption.trim()) setSuggestedCaption(data.caption)
     } catch {
-      setProblem('Could not reach Sky for a filename suggestion.')
+      if (isStillHere()) setProblem('Could not reach Sky for a filename suggestion.')
     } finally {
-      setSuggestingName(false)
+      if (describeSeqRef.current === seq) setSuggestingName(false)
     }
   }
 
@@ -654,18 +741,21 @@ export function MediaViewer({
     if (!item) return
     const clean = name.trim()
     if (!clean) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
     const prevRel = item.rel
     const next = [...new Set([...prevRel, clean])]
     setRelQuery('')
-    setRelOptions([])
+    setRelCompletion({ query: '', items: [] })
     setProblem('')
     try {
-      await onUpdateMetadata(item.file, { rel: next })
+      await onUpdateMetadata(targetFile, { rel: next }, targetDoc)
+      if (activeTargetRef.current.docPath !== targetDoc || activeTargetRef.current.file !== targetFile) return
       const isPersonTag = !clean.includes('/')
       const shouldRename = Boolean(metaRef.current?.firstNamesInFilenames)
       const shouldCaption = Boolean(metaRef.current?.autoDescribe)
       if (isPersonTag && (shouldRename || shouldCaption) && next.length > prevRel.length) {
-        await performRename(item.file, {
+        await performRename(targetFile, {
           people: next,
           previousPeople: prevRel,
           autoSuffix: true,
@@ -674,31 +764,47 @@ export function MediaViewer({
         })
       }
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not update links.')
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        setProblem(err instanceof Error ? err.message : 'Could not update links.')
+      }
     }
   }
 
   const removeRelName = async (name: string) => {
     if (!item) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
+    setHoveredPerson((cur) => (cur?.raw === name ? null : cur))
     setProblem('')
     try {
-      await onUpdateMetadata(item.file, { rel: item.rel.filter((n) => n !== name) })
+      await onUpdateMetadata(targetFile, { rel: item.rel.filter((n) => n !== name) }, targetDoc)
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not update links.')
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        setProblem(err instanceof Error ? err.message : 'Could not update links.')
+      }
     }
   }
 
   const tagPhotoCity = async () => {
     if (!item || (!isPhoto && !isVideo) || isMessageMedia || !meta?.exifLocation) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
+    const currentRel = item.rel
+    const seq = ++locationSeqRef.current
+    const isStillHere = () =>
+      locationSeqRef.current === seq &&
+      activeTargetRef.current.docPath === targetDoc &&
+      activeTargetRef.current.file === targetFile
     setTaggingLocation(true)
     setProblem('')
     try {
-      const res = await fetch(attachmentLocationHref(activeDocPath, item.file), {
+      const res = await fetch(attachmentLocationHref(targetDoc, targetFile), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ savePlace: true }),
       })
       const data = (await res.json().catch(() => ({}))) as PhotoLocationPayload & { message?: string }
+      if (!isStillHere()) return
       if (!res.ok) {
         setProblem(data.message ?? 'Could not save this place.')
         return
@@ -709,13 +815,13 @@ export function MediaViewer({
         setProblem('Could not determine a city-level place for these coordinates.')
         return
       }
-      const nextRel = [...new Set([...item.rel, ref])]
-      await onUpdateMetadata(item.file, { rel: nextRel })
-      setNotice(`Tagged ${data.city?.label ?? ref}`)
+      const nextRel = [...new Set([...currentRel, ref])]
+      await onUpdateMetadata(targetFile, { rel: nextRel }, targetDoc)
+      if (isStillHere()) setNotice(`Tagged ${data.city?.label ?? ref}`)
     } catch {
-      setProblem('Could not reach Sky to tag this location.')
+      if (isStillHere()) setProblem('Could not reach Sky to tag this location.')
     } finally {
-      setTaggingLocation(false)
+      if (locationSeqRef.current === seq) setTaggingLocation(false)
     }
   }
 
@@ -743,17 +849,19 @@ export function MediaViewer({
   const confirmFacePerson = async (region: FaceRegion, personName: string, personPath?: string) => {
     if (!item) return
     setProblem('')
+    const targetDoc = activeDocPath
     const currentFile = item.file
     const prevRel = item.rel
     try {
       // Write plain `rel:` to YAML first so local learning only commits after document save succeeds.
       const nextRel = [...new Set([...prevRel, personName])]
-      await onUpdateMetadata(currentFile, { rel: nextRel })
+      await onUpdateMetadata(currentFile, { rel: nextRel }, targetDoc)
       const res = await fetch('/docs/_api/media/faces/confirm', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ regionId: region.regionId, personName, personPath }),
       })
+      if (activeTargetRef.current.docPath !== targetDoc || activeTargetRef.current.file !== currentFile) return
       const confirmedOk = res.ok
       if (!confirmedOk) {
         const data = (await res.json().catch(() => ({}))) as { message?: string }
@@ -799,24 +907,34 @@ export function MediaViewer({
         setNotice(`Confirmed ${personName}`)
       }
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not confirm person.')
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === currentFile) {
+        setProblem(err instanceof Error ? err.message : 'Could not confirm person.')
+      }
     }
   }
 
   const rejectFace = async (region: FaceRegion, removeFromRel?: string) => {
     if (!item) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
     setProblem('')
     try {
       if (removeFromRel) {
-        await onUpdateMetadata(item.file, { rel: item.rel.filter((n) => n !== removeFromRel) })
+        await onUpdateMetadata(targetFile, { rel: item.rel.filter((n) => n !== removeFromRel) }, targetDoc)
       }
       const personName = region.decision.kind === 'unnamed' ? undefined : region.decision.personName
       const personPath = region.decision.kind === 'unnamed' ? undefined : region.decision.personPath
-      await fetch('/docs/_api/media/faces/reject', {
+      const res = await fetch('/docs/_api/media/faces/reject', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ regionId: region.regionId, personName, personPath }),
       })
+      if (activeTargetRef.current.docPath !== targetDoc || activeTargetRef.current.file !== targetFile) return
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { message?: string }
+        setProblem(data.message ?? 'Could not dismiss match.')
+        return
+      }
       setRegions((prev) =>
         prev.map((r) =>
           r.regionId === region.regionId
@@ -826,7 +944,9 @@ export function MediaViewer({
       )
       setNotice('Dismissed match')
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : 'Could not dismiss match.')
+      if (activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile) {
+        setProblem(err instanceof Error ? err.message : 'Could not dismiss match.')
+      }
     }
   }
 
@@ -894,7 +1014,8 @@ export function MediaViewer({
       const status = (await (await fetch('/docs/_api/media/faces/status')).json()) as FaceStatusPayload
       setFaceStatus(status)
       setNotice('Face recognition model ready')
-      if (item) void analyzeFaces(item.file, true)
+      const current = itemRef.current
+      if (current && isPhotoName(current.file)) void analyzeFaces(current.file, true)
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Could not download face recognition model.')
     } finally {
@@ -1060,8 +1181,13 @@ export function MediaViewer({
                       )
                       const matchesHoveredPerson = regionMatchesPerson(region.decision, hoveredPerson)
                       const isNearOrHovered = hoveredRegionId === region.regionId || nearRegionId === region.regionId
+                      const isSelected = selectedRegionId === region.regionId
                       const isRevealed =
-                        !isConfirmed || isNearOrHovered || pickerRegionId === region.regionId || matchesHoveredPerson
+                        !isConfirmed ||
+                        isNearOrHovered ||
+                        isSelected ||
+                        pickerRegionId === region.regionId ||
+                        matchesHoveredPerson
                       return (
                         <button
                           key={region.regionId}
@@ -1071,13 +1197,7 @@ export function MediaViewer({
                           data-confirmed={isConfirmed ? 'true' : undefined}
                           data-revealed={isRevealed ? 'true' : undefined}
                           data-pill-pos={region.box.y + region.box.h > 0.85 ? 'above' : undefined}
-                          data-selected={
-                            isNearOrHovered ||
-                            matchesHoveredPerson ||
-                            (!isConfirmed && selectedRegionId === region.regionId)
-                              ? 'true'
-                              : undefined
-                          }
+                          data-selected={isNearOrHovered || matchesHoveredPerson || isSelected ? 'true' : undefined}
                           style={{
                             left: `${region.box.x * 100}%`,
                             top: `${region.box.y * 100}%`,
@@ -1136,7 +1256,7 @@ export function MediaViewer({
                           void performRename(
                             undoRename.from,
                             {
-                              newName: undoRename.to,
+                              newName: baseNameOf(undoRename.to),
                               autoSuffix: false,
                               ...(undoRename.restoreCaption !== undefined
                                 ? { restoreCaption: undoRename.restoreCaption }
@@ -1468,8 +1588,9 @@ export function MediaViewer({
                         onKeyDown={(event) => {
                           if (event.key === 'Enter' && relQuery.trim()) {
                             event.preventDefault()
-                            const top = relOptions[0]
-                            void addRelName(top ? top.value : relQuery.trim())
+                            const trimmed = relQuery.trim()
+                            const fresh = relCompletion.query === trimmed ? relCompletion.items[0] : undefined
+                            void addRelName(fresh ? fresh.value : trimmed)
                           }
                         }}
                       />
@@ -1517,10 +1638,20 @@ export function MediaViewer({
                               config={meta.mapsConfig}
                               mini
                               navigate={(href) => {
-                                window.location.assign(href)
+                                if (onNavigate) {
+                                  onClose()
+                                  onNavigate(href)
+                                } else {
+                                  window.location.assign(href)
+                                }
                               }}
                               onSetup={() => {
-                                window.location.assign('/places')
+                                if (onNavigate) {
+                                  onClose()
+                                  onNavigate('/places')
+                                } else {
+                                  window.location.assign('/places')
+                                }
                               }}
                             />
                           </div>
@@ -1531,7 +1662,18 @@ export function MediaViewer({
                           ) : locationData?.city ? (
                             <div className="sky-mv-location-city">
                               {locationData.city.placeHref ? (
-                                <a href={locationData.city.placeHref}>{locationData.city.label}</a>
+                                <a
+                                  href={locationData.city.placeHref}
+                                  onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                                    if (!onNavigate || !locationData.city?.placeHref) return
+                                    inPlace(event, () => {
+                                      onClose()
+                                      onNavigate(locationData.city!.placeHref!)
+                                    })
+                                  }}
+                                >
+                                  {locationData.city.label}
+                                </a>
                               ) : (
                                 <strong>{locationData.city.label}</strong>
                               )}
@@ -1629,7 +1771,18 @@ export function MediaViewer({
                                 </div>
                                 {!meta.mapsConfig?.browserKey && meta.mapsConfig?.configurable ? (
                                   <div className="sky-mv-map-links">
-                                    <a href="/places">Connect map</a>
+                                    <a
+                                      href="/places"
+                                      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                                        if (!onNavigate) return
+                                        inPlace(event, () => {
+                                          onClose()
+                                          onNavigate('/places')
+                                        })
+                                      }}
+                                    >
+                                      Connect map
+                                    </a>
                                   </div>
                                 ) : null}
                               </>
@@ -1836,12 +1989,12 @@ export function MediaViewer({
                                       onKeyDown={(event) => {
                                         if (event.key === 'Enter' && facePickerQuery.trim()) {
                                           event.preventDefault()
-                                          const top = facePickerOptions[0]
-                                          void confirmFacePerson(
-                                            region,
-                                            top ? top.value : facePickerQuery.trim(),
-                                            top?.path,
-                                          )
+                                          const trimmed = facePickerQuery.trim()
+                                          const fresh =
+                                            facePickerCompletion.query === trimmed
+                                              ? facePickerCompletion.items[0]
+                                              : undefined
+                                          void confirmFacePerson(region, fresh ? fresh.value : trimmed, fresh?.path)
                                         }
                                       }}
                                     />

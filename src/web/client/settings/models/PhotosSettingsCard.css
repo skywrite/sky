@@ -28,13 +28,13 @@
 }
 
 .sky-photos-model-status[data-state='unsupported'] {
-  color: var(--mantine-color-orange-7);
+  color: var(--sky-amber);
 }
 
 .sky-photos-error {
   margin: 10px 0 0;
   font-size: 13.5px;
-  color: var(--mantine-color-orange-7);
+  color: var(--sky-action-danger);
 }
 
 @media (max-width: 650px) {

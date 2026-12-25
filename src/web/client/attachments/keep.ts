@@ -67,6 +67,7 @@ export function uploadBytes<T>(url: string, file: File, onProgress: (fraction: n
       }
     }
     xhr.onerror = () => reject(new Error('Upload failed'))
+    xhr.onabort = () => reject(new Error('Upload cancelled'))
     xhr.send(file)
   })
 }
