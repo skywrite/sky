@@ -1,11 +1,15 @@
 import { Button } from '@mantine/core'
+import { useEffect, useState } from 'react'
 import type { Report as BrokerReport } from '#lib/agents/broker/protocol.ts'
 import type { InferenceSettings } from '#lib/agents/inference/manager.ts'
 import type { RepositoryReport } from '#lib/agents/repositories.ts'
 import { planName, plans, type MachineSample } from '#lib/agents/resources.ts'
 import { pendingReviews, type SoftwareReport } from '#lib/agents/software/policy.ts'
 import type { AgentAction, AgentSummary } from '#lib/agents/types.ts'
+import type { AgentMoneyGrant, EffectiveAuthority } from '#lib/money/types.ts'
 import type { Summary as CollectionSummary } from '../../../../service/handler/collections/types.ts'
+import { formatMoney } from '../../money/format.ts'
+import { moneyRequest } from '../../money/request.ts'
 import { inPlace } from '../../shell/inPlace.ts'
 import { restartBlock, vmRunning } from '../lifecycle.ts'
 import { agentSettingsHref, type AgentSettingsSection } from '../routes.ts'
@@ -36,6 +40,14 @@ const ROWS: readonly HubRow[] = [
     description: 'Connected Slack, Gmail, and Telegram grants',
     icon: 'mail',
     tone: 'violet',
+  },
+  {
+    id: 'purchasing',
+    group: 'Access & Data',
+    title: 'Purchasing',
+    description: 'Approval policy, payment method, and auto-buy rules',
+    icon: 'wallet',
+    tone: 'green',
   },
   {
     id: 'resources',
@@ -155,6 +167,20 @@ export function SettingsHub({
   const softwareAlertCount = pendingPkgCount + (maintenanceAlert?.length ?? 0)
 
   const go = (section: AgentSettingsSection) => navigate(agentSettingsHref(agent.key, section))
+  const [purchasing, setPurchasing] = useState<{ grant: AgentMoneyGrant; authority: EffectiveAuthority } | null>(null)
+  useEffect(() => {
+    let alive = true
+    void moneyRequest<{ grant: AgentMoneyGrant; authority: EffectiveAuthority }>(
+      `/agents/${encodeURIComponent(agent.key)}`,
+    )
+      .then((res) => {
+        if (alive) setPurchasing(res)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [agent.key])
 
   const summaryOf = (id: AgentSettingsSection): { primary?: string; secondary?: string; alert?: string } => {
     switch (id) {
@@ -174,6 +200,23 @@ export function SettingsHub({
                 ? 'Broker connected'
                 : 'Broker offline',
         }
+      }
+      case 'purchasing': {
+        if (!purchasing) return { primary: 'Off', secondary: 'No payment access' }
+        if (purchasing.authority.paused && purchasing.grant.level !== 'off') return { alert: 'Paused' }
+        const label = {
+          off: 'Off',
+          propose: 'Approve every purchase',
+          execute_review: 'Approve every purchase',
+          buy_within_limits: 'Buy automatically',
+        }[purchasing.grant.level]
+        const secondary =
+          purchasing.grant.level === 'off'
+            ? 'No payment access'
+            : purchasing.grant.level === 'buy_within_limits' && purchasing.grant.autoApproveUpToMinor !== null
+              ? `Auto ≤ ${formatMoney({ currency: purchasing.authority.currency, minor: purchasing.grant.autoApproveUpToMinor })}`
+              : (purchasing.authority.walletLabel ?? 'Asks you every time')
+        return { primary: label, secondary }
       }
       case 'resources': {
         const colCount = collections?.length

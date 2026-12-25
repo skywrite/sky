@@ -976,7 +976,6 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
           icon={<ConnectionIcon kind="typesafe" />}
           label="TypeSafe"
           sub="Jev’s decision model. Configure its API key."
-          last
         >
           {data?.providerKeys?.typesafe === 'keychain' && <span className="sky-set-status">Keychain</span>}
           {data?.providerKeys?.typesafe === null && (
@@ -985,6 +984,22 @@ export function ConnectionsPane({ navigate }: { navigate: (to: string) => void }
             </span>
           )}
           <Button size="compact-sm" onClick={() => navigate(connectionHref('typesafe'))}>
+            Manage key
+          </Button>
+        </Row>
+        <Row
+          icon={<ConnectionIcon kind="privacy" />}
+          label="Privacy"
+          sub="Single-use virtual cards for online purchases."
+          last
+        >
+          {data?.providerKeys?.privacy === 'keychain' && <span className="sky-set-status">Keychain</span>}
+          {data?.providerKeys?.privacy !== 'keychain' && (
+            <span className="sky-set-status" data-tone="off">
+              Not set
+            </span>
+          )}
+          <Button size="compact-sm" onClick={() => navigate(connectionHref('privacy'))}>
             Manage key
           </Button>
         </Row>

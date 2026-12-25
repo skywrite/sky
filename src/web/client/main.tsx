@@ -57,6 +57,8 @@ import { ConversationMain } from './messages/ConversationMain.tsx'
 import { messageRouteOf } from './messages/messageRoute.ts'
 import { MomentMain } from './moments/MomentMain.tsx'
 import { momentRouteOf } from './moments/routes.ts'
+import { MoneyMain } from './money/MoneyMain.tsx'
+import { moneyRouteOf } from './money/routes.ts'
 import { NeedsYouMain } from './needsYou/NeedsYouMain.tsx'
 import { needsYouRouteOf } from './needsYou/routes.ts'
 import { SidebarNeedsYou } from './needsYou/SidebarNeedsYou.tsx'
@@ -261,9 +263,14 @@ function Canvas() {
   const isCollections = path === '/collections' || path.startsWith('/collections/')
   const agentRoute = agentRouteOf(path)
   const isAgents = agentRoute !== null
+  const moneyRoute = moneyRouteOf(path)
+  const isMoney = moneyRoute !== null
   useEffect(() => {
     if (agent && isAgents) go(SETTINGS_PAGES['about-me'].href, true)
   }, [isAgents, go])
+  useEffect(() => {
+    if (agent && isMoney) go('/', true)
+  }, [isMoney, go])
   // Only an agent has the Updates page. The owner's own updates are in About Sky.
   useEffect(() => {
     if (!agent && settingsSection === 'updates') go(SETTINGS_PAGES.about.href, true)
@@ -399,6 +406,7 @@ function Canvas() {
     placesRoute === null &&
     !isProjects &&
     !isAgents &&
+    !isMoney &&
     !isCollections &&
     !isRecurring &&
     !isMade &&
@@ -458,6 +466,7 @@ function Canvas() {
       isWhiteboard ||
       isProjects ||
       isAgents ||
+      isMoney ||
       isCollections ||
       isSearch ||
       importId ||
@@ -502,6 +511,7 @@ function Canvas() {
     isWhiteboard,
     isProjects,
     isAgents,
+    isMoney,
     isCollections,
     isSearch,
     importId,
@@ -700,6 +710,7 @@ function Canvas() {
     if (
       !url.pathname.startsWith('/thread/') &&
       !url.pathname.startsWith('/explorer/') &&
+      !url.pathname.startsWith('/money') &&
       !isMadePath(url.pathname) &&
       !isWhiteboardPath(url.pathname) &&
       filesRouteOf(url.pathname) === null &&
@@ -869,6 +880,18 @@ function Canvas() {
                   <span>Agents</span>
                 </button>
               )}
+              {!agent && (
+                <button
+                  type="button"
+                  className="sky-thread sky-side-primary"
+                  data-active={isMoney}
+                  aria-current={isMoney ? 'page' : undefined}
+                  onClick={() => navigate('/money')}
+                >
+                  <SidebarIcon name="money" />
+                  <span>Money</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -985,6 +1008,8 @@ function Canvas() {
               }
             />
           )
+        ) : moneyRoute ? (
+          !agent && <MoneyMain route={moneyRoute} navigate={navigate} />
         ) : isProjects ? (
           <WorkstreamsMain
             id={projectId}

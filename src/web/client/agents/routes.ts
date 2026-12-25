@@ -9,10 +9,11 @@
  */
 
 export const AGENTS_HREF = '/agents'
-export type AgentTab = 'chat' | 'work' | 'activity' | 'settings'
+export type AgentTab = 'chat' | 'work' | 'activity' | 'money' | 'settings'
 export type AgentSettingsSection =
   | 'identity'
   | 'accounts'
+  | 'purchasing'
   | 'resources'
   | 'models'
   | 'machine'
@@ -28,6 +29,7 @@ export type AgentRoute =
 export const SETTINGS_SECTION_TITLES: Record<AgentSettingsSection, string> = {
   identity: 'Identity & Brief',
   accounts: 'Accounts & Permissions',
+  purchasing: 'Purchasing',
   resources: 'Resources',
   models: 'AI & Shared Models',
   machine: 'Machine & Work Limits',
@@ -40,6 +42,7 @@ const LEGACY_TABS: Record<string, AgentTab> = {
   chat: 'chat',
   work: 'work',
   activity: 'activity',
+  money: 'money',
   settings: 'settings',
   profile: 'settings',
 }
@@ -47,6 +50,7 @@ const LEGACY_TABS: Record<string, AgentTab> = {
 const SETTINGS_SECTIONS = new Set<AgentSettingsSection>([
   'identity',
   'accounts',
+  'purchasing',
   'resources',
   'models',
   'machine',
@@ -82,6 +86,9 @@ export function agentRouteOf(pathname: string): AgentRoute | null {
   }
   if (second === 'activity') {
     return { kind: 'agent', key: first, tab: 'activity', assignment: null, section: null }
+  }
+  if (second === 'money') {
+    return { kind: 'agent', key: first, tab: 'money', assignment: null, section: null }
   }
   if (second === 'settings' || second === 'profile') {
     const decoded = decode(segments[2])

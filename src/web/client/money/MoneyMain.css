@@ -1,0 +1,931 @@
+/* Sky · Money — calm, typographic, native to Needs You, Future, and SettingsHome. */
+
+.sky-money {
+  min-height: 0;
+  color: var(--sky-text);
+  --sky-m-amber: var(--sky-workstream-orange-ink);
+  --sky-m-amber-soft: var(--sky-workstream-orange-fill);
+  --sky-m-green: var(--sky-workstream-green-ink);
+  --sky-m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sky-money-col {
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 32px 52px 110px;
+}
+
+:where(.sky-money) :where(h1, h2, h3, p, ul, ol, dl, dd) {
+  margin: 0;
+}
+
+:where(.sky-money) :where(ul, ol) {
+  list-style: none;
+  padding: 0;
+}
+
+/* ── Header, Tabs & Glance Sentence ────────────────────────────────────── */
+
+.sky-m-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.sky-m-head h1 {
+  font-size: 32px;
+  line-height: 1.2;
+  letter-spacing: -0.028em;
+  font-weight: 660;
+}
+
+.sky-m-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sky-m-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--sky-dim);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.sky-m-icon-btn:hover {
+  background: var(--sky-s2);
+  color: var(--sky-text);
+}
+
+.sky-m-icon-btn[data-active='true'] {
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-m-icon-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.sky-m-tabs {
+  display: flex;
+  gap: 30px;
+  margin-top: 24px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sky-m-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.sky-m-tabs a {
+  margin-bottom: -1px;
+  padding: 10px 0 13px;
+  border-bottom: 2px solid transparent;
+  color: var(--sky-dim);
+  font-size: 16.5px;
+  font-weight: 530;
+  text-decoration: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: color 120ms ease;
+}
+
+.sky-m-tabs a:hover {
+  color: var(--sky-text);
+}
+
+.sky-m-tabs a[aria-current='page'] {
+  border-bottom-color: var(--sky-text);
+  color: var(--sky-text);
+  font-weight: 590;
+}
+
+.sky-m-tab-n {
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-m-glance {
+  margin-top: 24px;
+  font-size: 23px;
+  line-height: 1.38;
+  letter-spacing: -0.015em;
+  font-weight: 430;
+  color: var(--sky-text);
+  text-wrap: pretty;
+}
+
+.sky-m-glance strong {
+  font-weight: 640;
+}
+
+.sky-m-glance-meta {
+  margin-top: 10px;
+  font-size: 15px;
+  color: var(--sky-dim);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-m-lead {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--sky-dim);
+  max-width: 58ch;
+}
+
+.sky-m-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--sky-accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sky-m-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ── Quiet Borderless Blocks (Needs You / Paused / Onboarding) ─────────── */
+
+.sky-m-block {
+  margin-top: 28px;
+  padding: 22px 26px 10px;
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+}
+
+[data-mantine-color-scheme='dark'] .sky-m-block {
+  background: var(--mantine-color-dark-6);
+}
+
+.sky-m-block-pad {
+  padding: 24px 28px;
+}
+
+.sky-m-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.sky-m-block-title {
+  font-size: 16.5px;
+  font-weight: 640;
+  letter-spacing: -0.008em;
+  color: var(--sky-text);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.sky-m-block[data-tone='amber'] .sky-m-block-title {
+  color: var(--sky-m-amber);
+}
+
+.sky-m-block[data-tone='danger'] {
+  background: var(--sky-action-danger-soft);
+}
+
+.sky-m-block[data-tone='danger'] .sky-m-block-title {
+  color: var(--sky-action-danger);
+}
+
+.sky-m-block-count {
+  font-weight: 430;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Hairline Lists Directly on Canvas ─────────────────────────────────── */
+
+.sky-m-section {
+  margin-top: 38px;
+}
+
+.sky-m-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.sky-m-section-label {
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sky-dim);
+}
+
+.sky-m-list {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-m-block .sky-m-list {
+  border-top: 0;
+}
+
+.sky-m-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 74px;
+  padding: 14px 10px;
+  margin: 0 -10px;
+  border-bottom: 1px solid var(--sky-border-soft);
+  border-radius: 0;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 120ms ease;
+}
+
+.sky-m-block .sky-m-row {
+  border-bottom: 0;
+  border-top: 1px solid var(--sky-border-soft);
+  margin: 0 -12px;
+  padding: 14px 12px;
+  min-height: 68px;
+}
+
+.sky-m-block .sky-m-row:first-child {
+  border-top: 0;
+}
+
+.sky-m-row[data-clickable='true'] {
+  cursor: pointer;
+}
+
+.sky-m-row[data-clickable='true']:hover {
+  background: var(--sky-side);
+  border-radius: 10px;
+}
+
+.sky-m-block .sky-m-row[data-clickable='true']:hover {
+  background: color-mix(in srgb, var(--sky-text) 4%, transparent);
+  border-radius: 10px;
+}
+
+.sky-m-row-no-chevron {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.sky-m-row-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: var(--sky-s2);
+  color: var(--sky-text-2);
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.sky-m-row-icon[data-tone='blue'] {
+  background: var(--sky-workstream-blue-fill);
+  color: var(--sky-workstream-blue-ink);
+}
+
+.sky-m-row-icon[data-tone='mint'] {
+  background: var(--sky-workstream-mint-fill);
+  color: var(--sky-workstream-mint-ink);
+}
+
+.sky-m-row-icon[data-tone='violet'] {
+  background: var(--sky-workstream-violet-fill);
+  color: var(--sky-workstream-violet-ink);
+}
+
+.sky-m-row-icon[data-tone='amber'] {
+  background: var(--sky-workstream-orange-fill);
+  color: var(--sky-workstream-orange-ink);
+}
+
+.sky-m-row-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.sky-m-row-copy {
+  min-width: 0;
+}
+
+.sky-m-row-title {
+  font-size: 16.5px;
+  font-weight: 590;
+  line-height: 1.35;
+  color: var(--sky-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sky-m-row-sub {
+  margin-top: 2px;
+  font-size: 14.5px;
+  color: var(--sky-dim);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sky-m-row-val {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex: none;
+}
+
+.sky-m-row-val-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+.sky-m-amount {
+  font-size: 16.5px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sky-m-status {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.sky-m-status[data-tone='amber'] {
+  color: var(--sky-m-amber);
+  font-weight: 520;
+}
+
+.sky-m-status[data-tone='green'] {
+  color: var(--sky-m-green);
+}
+
+.sky-m-status[data-tone='danger'] {
+  color: var(--sky-action-danger);
+}
+
+.sky-m-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.sky-m-subtle-tag {
+  font-size: 12.5px;
+  font-weight: 520;
+  color: var(--sky-dim);
+}
+
+.sky-m-chevron {
+  width: 15px;
+  height: 15px;
+  color: var(--sky-dim);
+  opacity: 0.65;
+  flex: none;
+}
+
+.sky-m-row:hover .sky-m-chevron {
+  color: var(--sky-text);
+  opacity: 1;
+}
+
+/* ── Whisper-Clean Budget Bar ──────────────────────────────────────────── */
+
+.sky-m-meter {
+  width: 136px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sky-s2);
+  overflow: hidden;
+  display: flex;
+  margin-top: 4px;
+}
+
+.sky-m-meter-lg {
+  width: 100%;
+  height: 7px;
+  margin-top: 12px;
+}
+
+.sky-m-meter-spent {
+  background: var(--sky-action-primary);
+  height: 100%;
+  transition: width 260ms var(--sky-m-ease);
+}
+
+.sky-m-meter-held {
+  background: var(--sky-m-amber);
+  height: 100%;
+  opacity: 0.72;
+  transition: width 260ms var(--sky-m-ease);
+}
+
+/* ── Filter Bar & Search ───────────────────────────────────────────────── */
+
+.sky-m-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sky-m-filter-tabs {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--sky-side);
+  padding: 3px;
+  border-radius: 10px;
+}
+
+.sky-m-filter-tabs button {
+  border: 0;
+  background: transparent;
+  color: var(--sky-dim);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 520;
+  padding: 4px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.sky-m-filter-tabs button[data-active='true'] {
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.sky-m-search {
+  border: 0;
+  background: var(--sky-side);
+  border-radius: 10px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 14.5px;
+  width: 210px;
+  color: var(--sky-text);
+  outline: none;
+}
+
+.sky-m-search:focus {
+  box-shadow: 0 0 0 2px var(--sky-accent-soft);
+}
+
+.sky-m-search::placeholder {
+  color: var(--sky-dim);
+}
+
+/* ── Tactile Toggle Switch ─────────────────────────────────────────────── */
+
+.sky-m-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  border: 0;
+  padding: 2px;
+  background: var(--sky-border-soft);
+  cursor: pointer;
+  transition: background-color 160ms var(--sky-m-ease);
+  flex: none;
+}
+
+.sky-m-toggle[aria-checked='true'] {
+  background: var(--sky-action-primary);
+}
+
+.sky-m-toggle span {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transform: translateX(0);
+  transition: transform 160ms var(--sky-m-ease);
+}
+
+.sky-m-toggle[aria-checked='true'] span {
+  transform: translateX(18px);
+}
+
+/* ── Editorial Detail Pages (Order / Profile / Agent) ──────────────────── */
+
+.sky-m-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--sky-dim);
+  font: inherit;
+  font-size: 15px;
+  text-decoration: none;
+  cursor: pointer;
+  margin-bottom: 18px;
+}
+
+.sky-m-back:hover {
+  color: var(--sky-text);
+}
+
+.sky-m-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.sky-m-detail-head h1 {
+  font-size: 30px;
+  line-height: 1.22;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+}
+
+.sky-m-detail-sub {
+  margin-top: 6px;
+  font-size: 16px;
+  color: var(--sky-dim);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sky-m-receipt {
+  margin-top: 32px;
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-m-receipt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 15.5px;
+}
+
+.sky-m-receipt-row dt {
+  color: var(--sky-dim);
+}
+
+.sky-m-receipt-row dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-weight: 480;
+}
+
+.sky-m-receipt-total {
+  font-size: 17px;
+  font-weight: 620;
+}
+
+.sky-m-receipt-total dt {
+  color: var(--sky-text);
+}
+
+.sky-m-receipt-total dd {
+  font-weight: 650;
+}
+
+.sky-m-timeline {
+  margin-top: 14px;
+  padding-left: 18px;
+  border-left: 1.5px solid var(--sky-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sky-m-timeline li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  font-size: 15px;
+}
+
+.sky-m-timeline li::before {
+  content: '';
+  position: absolute;
+  left: -23px;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sky-border-soft);
+  border: 2px solid var(--sky-bg);
+}
+
+.sky-m-timeline li[data-kind='verified']::before {
+  background: var(--sky-m-green);
+}
+
+.sky-m-timeline li[data-kind='warn']::before {
+  background: var(--sky-m-amber);
+}
+
+.sky-m-timeline-time {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── 3-Card Approval Policy Selector ───────────────────────────────────── */
+
+.sky-m-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.sky-m-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1.5px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.sky-m-mode-card:hover {
+  background: var(--sky-side);
+}
+
+.sky-m-mode-card[data-active='true'] {
+  border-color: var(--sky-action-primary);
+  background: color-mix(in srgb, var(--sky-action-primary) 7%, var(--sky-bg));
+}
+
+.sky-m-mode-card strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sky-m-mode-card span {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--sky-dim);
+}
+
+/* ── Clean Form Grids ──────────────────────────────────────────────────── */
+
+.sky-m-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.sky-m-form-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.sky-m-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sky-m-field label {
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--sky-text-2);
+}
+
+.sky-m-field input,
+.sky-m-field select {
+  width: 100%;
+  padding: 10px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text);
+  font: inherit;
+  font-size: 15.5px;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.sky-m-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  cursor: pointer;
+}
+
+.sky-m-field input:focus,
+.sky-m-field select:focus {
+  border-color: var(--sky-action-primary);
+}
+
+.sky-m-field small {
+  font-size: 13px;
+  color: var(--sky-dim);
+}
+
+/* ── Apple Pay / Sky Dialog Sheet ──────────────────────────────────────── */
+
+.sky-m-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sky-m-diff-note {
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: var(--sky-m-amber-soft);
+  color: var(--sky-m-amber);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+.sky-m-sheet-rows {
+  border-top: 1px solid var(--sky-border-soft);
+}
+
+.sky-m-sheet-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--sky-border-soft);
+  font-size: 15px;
+}
+
+.sky-m-sheet-row label {
+  color: var(--sky-dim);
+  flex: none;
+}
+
+.sky-m-sheet-row select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  padding-right: 20px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236c757d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0 center;
+  text-align: right;
+  font: inherit;
+  font-weight: 540;
+  color: var(--sky-text);
+  cursor: pointer;
+  outline: none;
+}
+
+.sky-m-sheet-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 4px;
+}
+
+.sky-m-sheet-total span {
+  font-size: 15px;
+  color: var(--sky-dim);
+}
+
+.sky-m-sheet-total strong {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-m-sheet-foot {
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  line-height: 1.45;
+}
+
+.sky-m-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.sky-m-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  display: inline-grid;
+  place-items: center;
+  font-size: 13.5px;
+  font-weight: 620;
+  flex: none;
+}
+
+.sky-m-error {
+  margin-top: 16px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: var(--sky-action-danger-soft);
+  color: var(--sky-action-danger);
+  font-size: 14.5px;
+}
+
+.sky-m-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  padding: 11px 20px;
+  border-radius: 999px;
+  background: var(--sky-text);
+  color: var(--sky-bg);
+  font-size: 14.5px;
+  font-weight: 500;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+@media (max-width: 900px) {
+  .sky-money-col {
+    padding: 20px 18px 90px;
+  }
+
+  .sky-m-mode-grid,
+  .sky-m-form-grid,
+  .sky-m-form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .sky-m-row-sub {
+    white-space: normal;
+  }
+}

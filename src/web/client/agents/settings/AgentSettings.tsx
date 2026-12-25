@@ -8,6 +8,7 @@ import { IdentitySettings } from './IdentitySettings.tsx'
 import { KnowledgeSettings } from './KnowledgeSettings.tsx'
 import { MachineSettings } from './MachineSettings.tsx'
 import { ModelsSettings } from './ModelsSettings.tsx'
+import { PurchasingSettings } from './PurchasingSettings.tsx'
 import { SecuritySettings } from './SecuritySettings.tsx'
 import { SettingsHub } from './SettingsHub.tsx'
 import { SoftwareSettings } from './SoftwareSettings.tsx'
@@ -121,6 +122,7 @@ export function AgentSettings({
               navigate={navigate}
             />
           )}
+          {section === 'purchasing' && <PurchasingSettings agent={agent} navigate={navigate} onToast={showToast} />}
           {section === 'resources' && (
             <KnowledgeSettings
               agent={agent}

@@ -35,6 +35,7 @@ const SECTION_TONE: Record<SettingsSection, BadgeTone> = {
   'day-review': 'orange',
   reminders: 'mint',
   connections: 'green',
+  payments: 'mint',
   'browser-automation': 'blue',
   extensions: 'violet',
   advanced: 'quiet',
@@ -54,6 +55,7 @@ function rowSummary(
   section: SettingsSection,
   data: SettingsData | null,
   connections: ConnectionsData | null,
+  paymentsSummary: { primary: string; secondary: string; paused: boolean } | null,
 ): { primary?: string; secondary?: string; isListValue?: boolean } {
   if (!data) return {}
   switch (section) {
@@ -138,6 +140,10 @@ function rowSummary(
         secondary: 'Google, Slack, Beeper, Notion',
       }
     }
+    case 'payments':
+      return paymentsSummary
+        ? { primary: paymentsSummary.primary, secondary: paymentsSummary.secondary }
+        : { primary: 'Methods & rules', secondary: 'Approve every purchase' }
     case 'browser-automation':
       return {
         primary: 'Sign-in & vaults',
@@ -188,6 +194,11 @@ let cachedConnections: ConnectionsData | null = null
 export function SettingsHome({ agent, navigate }: { agent: boolean; navigate: (to: string) => void }) {
   const { data } = useSettings()
   const [connections, setConnections] = useState<ConnectionsData | null>(cachedConnections)
+  const [paymentsSummary, setPaymentsSummary] = useState<{
+    primary: string
+    secondary: string
+    paused: boolean
+  } | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -200,8 +211,18 @@ export function SettingsHome({ agent, navigate }: { agent: boolean; navigate: (t
         }
       })
       .catch(() => {})
+    if (!agent) {
+      void fetch('/money/_api/summary', { signal: controller.signal })
+        .then((response) =>
+          response.ok ? (response.json() as Promise<{ primary: string; secondary: string; paused: boolean }>) : null,
+        )
+        .then((next) => {
+          if (next && !controller.signal.aborted) setPaymentsSummary(next)
+        })
+        .catch(() => {})
+    }
     return () => controller.abort()
-  }, [])
+  }, [agent])
 
   const chat = data?.models?.find((row) => row.role === 'chat')
   const chatPreset = chat && data?.profiles?.find((profile) => profile.name === chat.profile)
@@ -325,7 +346,7 @@ export function SettingsHome({ agent, navigate }: { agent: boolean; navigate: (t
                   const page = SETTINGS_PAGES[id]
                   const description = page.description || HUB_DESCRIPTION[id]
                   const href = homeRowHref(id, page.href)
-                  const summary = rowSummary(id, data, connections)
+                  const summary = rowSummary(id, data, connections, paymentsSummary)
                   return (
                     <a
                       key={id}

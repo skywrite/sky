@@ -13,6 +13,7 @@ export type ConnectionIconKind =
   | 'openrouter'
   | 'subq'
   | 'typesafe'
+  | 'privacy'
   | 'extension'
   | 'agent'
   | 'folder'
@@ -99,6 +100,15 @@ const META: Record<ConnectionIconKind, { tone: Tone; svg: JSX.Element }> = {
   typesafe: {
     tone: 'mint',
     svg: <path d="M4 12h5a4 4 0 0 0 4-4V6h7M9 12a4 4 0 0 1 4 4v2h7m-3-15 3 3-3 3m0 6 3 3-3 3" />,
+  },
+  privacy: {
+    tone: 'green',
+    svg: (
+      <>
+        <rect x="3.5" y="6" width="17" height="12" rx="2.5" />
+        <path d="M3.5 10h17M14.5 14h3" />
+      </>
+    ),
   },
   extension: {
     tone: 'violet',

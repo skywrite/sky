@@ -13,6 +13,12 @@ const icons = {
       <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12.5a29 29 0 0 0 18 0M12 12v3" />
     </>
   ),
+  money: (
+    <>
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" />
+      <path d="M2.5 10h19M15 14.2h3.5" />
+    </>
+  ),
   people: (
     <>
       <circle cx="10" cy="7" r="3.5" />

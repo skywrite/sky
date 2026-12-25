@@ -30,6 +30,8 @@ import { AppearancePane } from './AppearancePane.tsx'
 import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { ModelIcon } from './models/ModelIcon.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
+import { PaymentsSettings } from './PaymentsSettings.tsx'
+import { PrivacyConnection } from './PrivacyConnection.tsx'
 import { ProofreadSettings } from './ProofreadSettings.tsx'
 import { RemindersSettings } from './RemindersSettings.tsx'
 import { AboutMePane } from './settingsAboutMe.tsx'
@@ -510,6 +512,8 @@ export function SettingsMain({
     return <GoogleMain navigate={navigate} settings={data} onSettingsChanged={reload} />
   if (section === 'connections' && connectionPageOf(path) === 'notion') return <NotionMain navigate={navigate} />
   if (section === 'connections' && connectionPageOf(path) === 'typesafe') return <TypeSafeMain navigate={navigate} />
+  if (section === 'connections' && connectionPageOf(path) === 'privacy')
+    return <PrivacyConnection navigate={navigate} />
   const keyPage = section === 'connections' ? providerKeyPageOf(path) : null
   // Keyed by provider, so going from one provider's page to another starts fresh.
   if (keyPage)
@@ -566,6 +570,8 @@ export function SettingsMain({
             <AboutPane about={data?.about} agent={!!agent} navigate={navigate} />
           ) : section === 'updates' ? (
             <UpdatesPane navigate={navigate} />
+          ) : section === 'payments' ? (
+            <PaymentsSettings navigate={navigate} />
           ) : (
             data &&
             (section === 'experimental' ? (

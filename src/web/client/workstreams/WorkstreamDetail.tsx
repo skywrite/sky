@@ -14,6 +14,7 @@ import { DecisionsTab } from './DecisionsTab.tsx'
 import { DetailsEditor } from './DetailsEditor.tsx'
 import { DetailsTab } from './DetailsTab.tsx'
 import { OverviewEditor } from './OverviewEditor.tsx'
+import { ProjectMoneySummary } from './ProjectMoneySummary.tsx'
 import { ProjectOutcome } from './ProjectOutcome.tsx'
 import { statusGroup } from './projectStatus.ts'
 import { Prose } from './Prose.tsx'
@@ -359,6 +360,7 @@ export function WorkstreamDetail({
             </Tabs.Panel>
             <Tabs.Panel value="details">
               <DetailsTab historyOpen={historyOpen} />
+              <ProjectMoneySummary projectName={item.title} navigate={navigate} />
             </Tabs.Panel>
             <footer className="sky-workstream-footer">
               {folder ? (

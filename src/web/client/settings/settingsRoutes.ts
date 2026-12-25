@@ -54,6 +54,12 @@ export const SETTINGS_PAGES = {
     group: null,
     description: 'Connect the accounts and services that help Sky work with you.',
   },
+  payments: {
+    label: 'Payments',
+    href: '/settings/payments',
+    group: null,
+    description: 'Payment methods, private shipping addresses, and agent purchasing rules.',
+  },
   'browser-automation': {
     label: 'Browser Automation',
     href: '/settings/browser-automation',
@@ -156,6 +162,7 @@ export function settingsSectionOf(path: string): SettingsSection | null {
       ((id === 'models' ||
         id === 'prompts' ||
         id === 'connections' ||
+        id === 'payments' ||
         id === 'browser-automation' ||
         id === 'extensions') &&
         clean.startsWith(`${page.href}/`))
@@ -181,6 +188,7 @@ export const CONNECTION_PAGES = [
   'notion',
   'slack',
   'typesafe',
+  'privacy',
   'anthropic',
   'openai',
   'gemini',
@@ -197,6 +205,7 @@ export const CONNECTION_PAGE_LABEL: Record<ConnectionPage, string> = {
   notion: 'Notion',
   slack: 'Slack',
   typesafe: 'TypeSafe',
+  privacy: 'Privacy',
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   gemini: 'Gemini',

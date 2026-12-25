@@ -66,6 +66,12 @@ const SECTION_SHAPES: Record<SettingsSection, JSX.Element> = {
       <path d="M13 16.5 11 18.5a3.5 3.5 0 0 1-5-5l2-2" />
     </>
   ),
+  payments: (
+    <>
+      <rect x="3" y="6" width="18" height="12" rx="2.5" />
+      <path d="M3 10.2h18M15 14.2h3" />
+    </>
+  ),
   'browser-automation': (
     <>
       <circle cx="12" cy="12" r="8.5" />

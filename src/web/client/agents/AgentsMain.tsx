@@ -5,6 +5,8 @@ import type { AgentAction, AgentBrief, AgentsReport, AgentSetup, AgentSummary } 
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
 import type { Selection } from '../../../service/handler/collections/types.ts'
 import { request as collectionRequest } from '../collections/api.ts'
+import { EmbeddedAgentMoney } from '../money/EmbeddedAgentMoney.tsx'
+import { useHideAmounts } from '../money/request.ts'
 import { inPlace } from '../shell/inPlace.ts'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import { Assignments } from './Assignments.tsx'
@@ -53,10 +55,11 @@ function State({ agent }: { agent: AgentSummary }) {
   )
 }
 
-const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Settings'> = {
+const viewOf: Record<AgentTab, 'Chat' | 'Work' | 'Activity' | 'Money' | 'Settings'> = {
   chat: 'Chat',
   work: 'Work',
   activity: 'Activity',
+  money: 'Money',
   settings: 'Settings',
 }
 
@@ -95,6 +98,10 @@ function AgentPage({
   const changed = restart && confirm.revision !== a.revision
   const url = 'http://127.0.0.1:' + a.port + '/'
   const view = viewOf[tab]
+  const [hideAmounts] = useHideAmounts()
+  useEffect(() => {
+    if (view === 'Money') document.title = ['sky', 'Money', a.name, 'Agents'].join(' · ')
+  }, [view, a.name])
   const maintenanceHref = agentSettingsHref(a.key, 'software')
   return (
     <>
@@ -168,10 +175,10 @@ function AgentPage({
         navigate={navigate}
         notebook={hostBrowser ? url : undefined}
       />
-      {view !== 'Settings' && !ready && a.maintenance?.length ? (
+      {view !== 'Settings' && view !== 'Money' && !ready && a.maintenance?.length ? (
         <Maintenance agent={a} ready={ready} navigate={navigate} notebook={hostBrowser && ready ? url : undefined} />
       ) : null}
-      {view !== 'Settings' && !ready && (
+      {view !== 'Settings' && view !== 'Money' && !ready && (
         <section className="sky-agent-info" aria-live="polite">
           <h2>{a.message}</h2>
           {pending(a) ? (
@@ -198,6 +205,7 @@ function AgentPage({
         </section>
       )}
       {view === 'Work' && !selected && <Repositories key={view} agent={a} work />}
+      {view === 'Money' && <EmbeddedAgentMoney agentKey={a.key} hideAmounts={hideAmounts} navigate={navigate} />}
       {view === 'Settings' && (
         <AgentSettings
           agent={a}

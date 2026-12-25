@@ -1,4 +1,14 @@
-export type SettingsIconName = 'user' | 'mail' | 'folder' | 'spark' | 'cpu' | 'shield' | 'box' | 'trash' | 'chevron'
+export type SettingsIconName =
+  | 'user'
+  | 'mail'
+  | 'wallet'
+  | 'folder'
+  | 'spark'
+  | 'cpu'
+  | 'shield'
+  | 'box'
+  | 'trash'
+  | 'chevron'
 
 export function SettingsIcon({ name, size = 19 }: { name: SettingsIconName; size?: number }) {
   const common = {
@@ -25,6 +35,13 @@ export function SettingsIcon({ name, size = 19 }: { name: SettingsIconName; size
         <svg {...common}>
           <rect x="3" y="5" width="18" height="14" rx="2" />
           <path d="m3 7 9 6 9-6" />
+        </svg>
+      )
+    case 'wallet':
+      return (
+        <svg {...common}>
+          <rect x="3" y="6" width="18" height="12" rx="2.5" />
+          <path d="M3 10.2h18M15 14h3" />
         </svg>
       )
     case 'folder':

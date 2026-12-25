@@ -43,8 +43,8 @@ const LIVE = [
   /^\/import$/,
 ]
 
-/** Reads that may say something about how an account signs in. Nothing of theirs is written to the device. */
-const GUARDED = /connection|credential|secret|token|password|oauth|sign-?in|session/i
+/** Reads that may say something about how an account signs in or private financial records. Nothing of theirs is written to the device. */
+const GUARDED = /connection|credential|secret|token|password|oauth|sign-?in|session|^\/money\/_api/i
 
 /** The header that marks an answer as a saved copy handed back in the Mac's place. */
 export const SAVED_COPY = 'x-sky-saved'

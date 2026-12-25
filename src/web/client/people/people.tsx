@@ -25,6 +25,7 @@ import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
 import { ReferencesDialog, RenameFileLink, SpellingsNotice } from './peopleReferences.tsx'
 import { PersonFaceRecognition } from './PersonFaceRecognition.tsx'
+import { PersonMoneySection } from './PersonMoneySection.tsx'
 import { PersonPhotos } from './PersonPhotos.tsx'
 
 interface PeopleRoute {
@@ -288,6 +289,9 @@ function ProfilePage({
                 <ProfileRow key={person.id} profile={person} navigate={navigate} />
               ))}
             </section>
+          )}
+          {profile.type === 'person' && (
+            <PersonMoneySection personSlug={profile.slug} personName={profile.name} navigate={navigate} />
           )}
           {profile.activity.length > 0 && (
             <section>
