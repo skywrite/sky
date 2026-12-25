@@ -221,6 +221,7 @@ export const WorkstreamSchema = z
         retries: z.number().int().default(0),
         observedSources: z.record(z.string(), z.string()).optional(),
         initiativeSource: z.string().optional(),
+        initiativeNote: z.string().max(600).optional(),
         progress: z
           .object({
             summary: z.string().min(1).max(1200),

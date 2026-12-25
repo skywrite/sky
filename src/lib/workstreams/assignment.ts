@@ -112,6 +112,7 @@ export function assignmentContext(work: Workstream) {
     profile: work.assignment?.profile,
     initiativeSource: work.assignment?.initiativeSource,
     heartbeat: work.assignment?.heartbeat,
+    initiativeNote: work.assignment?.initiativeNote,
     clarifications: work.history
       .filter((entry) => entry.kind === 'revise' && entry.inReplyTo)
       .slice(-8)
@@ -127,6 +128,7 @@ export function assignmentSources(work: Workstream) {
     ? [
         { id: 'profile', content: assignment.profile },
         ...(assignment.heartbeat ? [{ id: 'heartbeat', content: assignment.heartbeat }] : []),
+        ...(assignment.initiativeNote ? [{ id: assignment.initiativeSource, content: assignment.initiativeNote }] : []),
         // The monitor observation precedes the instructions in the fixed investigation brief.
         ...(isHealthInvestigation(work) ? [{ id: 'health', content: work.intent.split('\n\n')[0] }] : []),
       ]

@@ -184,13 +184,17 @@ Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves n
 
 Heartbeat runs every five minutes by default. An interval checks standing duties once per notebook day
 and skips the model on idle checks. If you schedule specific times, each firing reviews duties due then.
-Heartbeat considers new or changed documents in batches of up to six excerpts.
-A document can be revisited on a specific later day. The agent can make up to eight planning checks and start three
-assignments per day. Drafting and verification have their own project limits.
+Heartbeat considers up to six changed document excerpts and sixteen open notebook items per check.
+It reads the agent’s own Day lists and standing commitments, skipping completed items and project links.
+An item can come back for consideration on a later day or at a specific time, including later today.
+Changes to active projects prompt a fresh look at duties so the agent can see what’s already covered.
+The agent can make up to eight planning checks and start three assignments per day.
+Project work and verification have their own limits.
 All model requests count toward shared usage when enabled.
 
 A scheduled duty needs a passage from the role or the Heartbeat instructions.
-Work prompted by Heartbeat instructions or a verified delivery must also cite the relevant role responsibility.
+Work prompted by Heartbeat instructions, a notebook item or a verified delivery must also cite the role responsibility.
+The original notebook entry is checked again before handoff. It cannot grant terminal access or authorize a purchase.
 The brief records the reason and passages. The planner’s description cannot serve as evidence for the draft.
 In a managed VM a standing duty can include technical work, such as checking and repairing a local service.
 Projects can delegate this work to the terminal without an owner message, subject to the same go-ahead and pause settings.
@@ -331,7 +335,7 @@ An independent check can request one immediate revision before the agent asks fo
 Today links up to three current priorities under **Most Important**, with actionable work above waiting work.
 Today links to the assigned outcome. The agent can organize the supporting work as to-dos inside the project.
 Only replace focus rows the agent wrote and the owner left untouched. Preserve summarized days.
-Reminders stay separate from assignment scheduling.
+Heartbeat can notice a reminder. Projects owns the schedule once the agent accepts the work.
 
 ## Host broker and activity
 
@@ -560,7 +564,7 @@ The agent can update its own supporting to-dos in the same write. Only the assig
 
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
-Shared excerpts alone cannot launch a terminal job.
+Shared excerpts and notebook items alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.
 Within the VM the agent can build tools and improve its own Sky installation.
 It must preserve existing permissions, test changes and verify the result after activation.

@@ -262,6 +262,151 @@ test('a dated follow-up brings an unchanged source back when a check is due', as
   }
 })
 
+test('Heartbeat notices new open Day items, revisits a reminder on time and grounds the assignment in the notebook', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const reminder = 'Check library opening news at noon.'
+  try {
+    await f.scan('08:00')
+    await mkdir(path.dirname(f.dayPath), { recursive: true })
+    await writeFile(path.join(f.local.DIR_TIME, 'commitments.md'), '# Commitments\n\n- Check opening dates.\n')
+    await writeFile(
+      f.dayPath,
+      '# Today\n\n## Professional Todos\n\n- Check the launch plan.\n- ~~Reviewed.~~\n\n## Commitments\n\n- Check the date.\n\n## Reminders\n\n- ' +
+        reminder +
+        '\n\n## Workstream Todos\n\n- Existing assignment\n',
+    )
+    let source = ''
+    plan.mockImplementationOnce(async ({ notebookItems }) => {
+      const notes = notebookItems as { content: string; id: string }[]
+      source = notes.find((n) => n.content === reminder)!.id
+      return { ...idle, revisit: [{ sourceId: source, on: day, at: '12:00' }] }
+    })
+    await f.scan('09:00')
+    await f.scan('11:59')
+    plan.mockResolvedValueOnce({ ...start, task: { ...task, quote: reminder, sourceId: source } })
+    const id = await f.scan('12:00')
+    await f.scan('12:05')
+    const work = (await f.store.list())[0]
+    assert({
+      given: 'a new day plan with a timed reminder, a finished task and an existing project link',
+      should: 'wake once on edit and once when due, preserving the cited entry without a discovery loop',
+      actual: [
+        plan.mock.calls.length,
+        (plan.mock.calls[1][0].notebookItems as { content: string }[]).map((n) => n.content),
+        work.id === id,
+        work.assignment?.initiativeNote,
+        work.assignment?.initiativeSource,
+      ],
+      expected: [
+        3,
+        ['Check the launch plan.', 'Check the date.', reminder, 'Check opening dates.'],
+        true,
+        reminder,
+        source,
+      ],
+    })
+    const drafted = await scanWorkstreams({
+      ...f.runtime(),
+      now: day + ' 12:06',
+      draft: async (input) => ({
+        draft: String(input.initiativeNote),
+        summary: 'Reviewed the open reminder.',
+        question: '',
+      }),
+      verifyAction: async () => ({
+        satisfied: true,
+        rationale: 'Checked the entry.',
+        artifactEvidence: [reminder],
+        sourceEvidence: [{ sourceId: source, quote: reminder }],
+        missingInputs: [],
+        requiresExternalResult: false,
+      }),
+    })
+    assert({
+      given: 'an accepted notebook assignment',
+      should: 'let the checker verify the original note independently of the planning summary',
+      actual: [drafted.failed, (await f.store.get(work.id))?.activities[0].actionVerification?.outcome],
+      expected: [0, 'accepted'],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat notices changes in active projects and reopened commitments without polling the model', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    await f.scan('08:00')
+    const title = 'Atlas launch'
+    await f.store.create({ title, state: 'active', outcome: 'Prepare a launch announcement.' }, day + ' 08:10')
+    await f.scan('08:15')
+    await f.scan('08:20')
+    await mkdir(path.dirname(f.dayPath), { recursive: true })
+    const entry = 'Review the launch date.'
+    const save = (text: string) => writeFile(f.dayPath, '## Commitments\n\n- ' + text + '\n')
+    await save(entry)
+    await f.scan('08:30')
+    await save('~~' + entry + '~~')
+    await f.scan('08:40')
+    await save(entry)
+    await f.scan('08:50')
+    await f.scan('09:00')
+    assert({
+      given: 'a new project, a commitment checked off and then reopened and several idle checks',
+      should: 'reconsider duties when the project changes and notice the reopened entry just once',
+      actual: plan.mock.calls.map(([input]) => [
+        input.reviewDuties,
+        (input.projects as { title: string }[]).map((p) => p.title),
+        (input.notebookItems as { content: string }[]).map((n) => n.content),
+      ]),
+      expected: [
+        [true, [], []],
+        [true, [title], []],
+        [false, [title], [entry]],
+        [false, [title], [entry]],
+      ],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat drops a stale proposal and cannot use notebook text to grant itself work', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative')
+  try {
+    await mkdir(path.dirname(f.dayPath), { recursive: true })
+    const note = 'Review the library announcement.'
+    const save = (text: string) => writeFile(f.dayPath, '## Reminders\n\n- ' + text + '\n')
+    await save(note)
+    plan.mockImplementationOnce(async (input) => {
+      const source = (input.notebookItems as { id: string }[])[0].id
+      await save('~~' + note + '~~')
+      return { ...start, task: { ...task, quote: note, sourceId: source } }
+    })
+    await f.scan('09:00')
+    await save(note)
+    plan.mockImplementationOnce(async (input) => ({
+      ...start,
+      task: { ...task, quote: note, sourceId: (input.notebookItems as { id: string }[])[0].id, roleQuote: undefined },
+    }))
+    const problem = await f.scan('09:05').catch((error: Error) => error.message)
+    assert({
+      given: 'a reminder checked off during planning and a fresh proposal lacking role evidence',
+      should: 'start neither assignment',
+      actual: [problem?.includes('did not match'), (await f.store.list()).length],
+      expected: [true, 0],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
 test('an interrupted assignment handoff repairs its Today link and grant without another model call', async () => {
   const f = await fixture()
   const plan = spyOn(ai, 'planInitiative').mockResolvedValue(start)

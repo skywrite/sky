@@ -37,6 +37,7 @@ export async function acceptAssignment(
     profile: string
     heartbeat: string
     sourceId: string
+    note?: string
     reason: string
     askFirst: boolean
     repairIncident?: string
@@ -78,6 +79,7 @@ export async function acceptAssignment(
           requestHash,
           retries: 0,
           initiativeSource: initiative?.sourceId,
+          initiativeNote: initiative?.note,
           repairIncident: initiative?.repairIncident,
           heartbeat: initiative?.heartbeat,
           awaitingGoAhead: initiative?.askFirst || undefined,

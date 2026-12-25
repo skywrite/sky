@@ -149,7 +149,7 @@ export async function superviseAssignment(
         }),
     })
   }
-  if (terminalGuest() && context.initiativeSource !== 'health') {
+  if (terminalGuest() && context.initiativeSource !== 'health' && (!context.initiativeNote || terminal)) {
     const output = brokerOutput()
     tools.linked_folders = tool({
       description: folderDescription,

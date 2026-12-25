@@ -17,6 +17,7 @@ import type { AgentIdentity } from '#shared/config/types.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
+import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
 import { terminalGuest } from './terminal/mod.ts'
 import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
@@ -27,6 +28,7 @@ const Checkpoint = z.object({
   checks: z.number().int(),
   starts: z.number().int(),
   reviewedDuties: z.boolean(),
+  projects: digest.optional(),
   seen: z.record(z.string(), digest),
   summary: z.string(),
   checkedAt: z.string(),
@@ -84,6 +86,7 @@ type InitiativeHost = AssignmentHost & {
   heartbeat: () => Promise<Heartbeat | undefined>
   invocation?: AutomationInvocation
   changes: (seen: Record<string, string>) => Promise<SharedSource[]>
+  notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
   plan?: typeof planInitiative
 }
@@ -92,24 +95,35 @@ function inventory(records: WorkstreamRecord[]) {
   return records
     .filter(isAssignment)
     .slice(0, 100)
-    .map((work) => ({
-      title: work.title,
-      due: work.due,
-      state: work.state,
-      draft: work.activities.find((a) => a.id === draftActivity)?.state,
-      sourceId: work.assignment?.initiativeSource,
-    }))
+    .map((work) => {
+      const draft = work.activities.find((a) => a.id === draftActivity)
+      return {
+        title: work.title,
+        due: work.due,
+        state: work.state,
+        draft: draft?.state,
+        waitingFor: draft?.waitingFor.slice(0, 200),
+        progress: work.assignment?.progress?.summary.slice(0, 240),
+        sourceId: work.assignment?.initiativeSource,
+      }
+    })
 }
 
 const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
-function beginReview(saved: Checkpoint | undefined, scope: string, today: string, now: string): Checkpoint {
+function beginReview(
+  saved: Checkpoint | undefined,
+  scope: string,
+  today: string,
+  now: string,
+  clock: string,
+): Checkpoint {
   const sameDay = saved?.day === today
   const sameScope = saved?.scope === scope
   const seen = sameScope ? saved.seen : {}
   const revisit = sameScope ? saved.revisit : {}
   for (const [id, on] of Object.entries(revisit)) {
-    if (on > today) continue
+    if (on > (on.length > 10 ? clock : today)) continue
     delete seen[id]
     delete revisit[id]
   }
@@ -121,6 +135,7 @@ function beginReview(saved: Checkpoint | undefined, scope: string, today: string
     seen,
     revisit,
     reviewedDuties: sameScope && sameDay && saved.reviewedDuties,
+    projects: sameScope ? saved.projects : undefined,
     pending: sameScope ? saved.pending : undefined,
     pendingHealth: sameScope ? saved.pendingHealth : undefined,
     retryAt: sameScope ? saved.retryAt : undefined,
@@ -133,6 +148,7 @@ type Decision = z.infer<typeof Initiative>
 type ReviewInput = {
   profile: string
   heartbeat: string
+  clock: string
   documents: SharedSource[]
   review: Checkpoint
   save: () => Promise<void>
@@ -156,7 +172,7 @@ async function unassignedIncident(store: WorkstreamStore, issues: OperationalIss
 // retry time intact while handing the investigation to Projects under the same daily start limit.
 async function investigate(
   host: InitiativeHost,
-  { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents'>,
+  { profile, heartbeat, review, save }: Omit<ReviewInput, 'documents' | 'clock'>,
   current: () => Promise<boolean>,
 ): Promise<HeartbeatResult | undefined> {
   if (!host.issues || (!review.pendingHealth && review.starts >= startsPerDay)) return
@@ -238,8 +254,9 @@ async function applyDecision(
   if (!task) {
     for (const doc of documents) {
       review.seen[doc.id] = doc.version
-      const next = decision.revisit?.find((item) => item.sourceId === doc.id && item.on > review.day)
-      if (next) review.revisit[doc.id] = next.on
+      const next = decision.revisit?.find((item) => item.sourceId === doc.id)
+      const time = next?.at ? next.on + ' ' + next.at : next?.on
+      if (time && time > input.clock) review.revisit[doc.id] = time
       else delete review.revisit[doc.id]
     }
     review.reviewedDuties = true
@@ -247,8 +264,8 @@ async function applyDecision(
     return
   }
 
-  // A delivery can never stand in for a quoted role or Heartbeat instruction.
-  const source = documents.find((doc) => doc.id.startsWith('shared-') && doc.id === task.sourceId)
+  // Notes and deliveries supply facts, never the authority of a standing duty.
+  const source = documents.find((doc) => /^(shared|note)-/.test(doc.id) && doc.id === task.sourceId)
   const duty = task.sourceId === 'profile' ? profile : task.sourceId === 'heartbeat' ? heartbeat : undefined
   const text = source?.content ?? (!review.reviewedDuties || review.pending ? duty : undefined)
   if (
@@ -297,7 +314,14 @@ async function applyDecision(
   const result = await acceptAssignment(
     { ...host, now: () => review.checkedAt },
     { requestId, title: task.title, brief, ...(task.due && task.quote.includes(task.due) && { due: task.due }) },
-    { profile, heartbeat, sourceId: task.sourceId, reason: summary, askFirst },
+    {
+      profile,
+      heartbeat,
+      sourceId: task.sourceId,
+      reason: summary,
+      askFirst,
+      note: source?.id.startsWith('note-') ? source.content : undefined,
+    },
   )
   if (source) review.seen[source.id] = source.version
   review.summary = (askFirst ? 'Proposed “' : 'Queued “') + task.title + '”. ' + summary
@@ -320,7 +344,8 @@ async function reviewInitiative(
   const scope = scopeOf(agent, profile, job)
   const saved = await checkpoint(dir)
   const { invocation } = host
-  const review = beginReview(saved, scope, today, now)
+  const clock = invocation?.now.toString() ?? now
+  const review = beginReview(saved, scope, today, now, clock)
   const save = () => atomicWrite(reviewFile(dir), JSON.stringify(review))
   const current = async () => {
     const identity = host.identity()
@@ -342,10 +367,39 @@ async function reviewInitiative(
       ? { now: invocation.now.toString(), timeZone: job.timeZone, target: invocation.target }
       : undefined
   if (invocation?.manual || schedule) review.reviewedDuties = false
-  const documents = await host.changes(review.seen)
-  if (!review.pending && review.reviewedDuties && !documents.length) return quiet('No changed documents or duties due.')
+  const recordsBefore = await store.list()
+  const projects = openProjects(recordsBefore)
+  const version = hash(JSON.stringify(projects))
+  if (review.projects !== version) review.reviewedDuties = false
+  const notes = (await host.notes?.()) ?? []
+  // A dated note can disappear between days. Keep the shared delivery history independent.
+  const activeNotes = new Set(notes.map((note) => note.id))
+  let removedNote = false
+  for (const id of Object.keys(review.seen)) {
+    if (!id.startsWith('note-')) continue
+    if (!activeNotes.has(id)) {
+      delete review.seen[id]
+      delete review.revisit[id]
+      removedNote = true
+    } else if (!review.revisit[id] && saved?.day !== today) delete review.seen[id]
+  }
+  const pendingId = review.pending?.decision.task?.sourceId
+  const changedNotes = notes
+    .filter((note) => review.seen[note.id] !== note.version)
+    .sort((a, b) => Number(b.id === pendingId) - Number(a.id === pendingId))
+    .slice(0, 16)
+  const sharedDocuments = await host.changes(review.seen)
+  const documents = [...changedNotes, ...sharedDocuments]
+  if (!review.pending && review.reviewedDuties && !documents.length) {
+    // Remember the removal even on an idle check so a reopened item becomes visible again.
+    if (removedNote && saved) {
+      review.summary = saved.summary
+      await save()
+    }
+    return quiet('No changed documents or duties due.')
+  }
   if (!(await current())) return quiet('Heartbeat or the agent identity changed. No assignment was started.')
-  const assignments = inventory(await store.list())
+  const assignments = inventory(recordsBefore)
   try {
     let decision = review.pending?.decision
     if (!decision) {
@@ -359,7 +413,10 @@ async function reviewInitiative(
           heartbeat: job.brief,
           schedule,
           assignments,
-          sharedDocuments: documents,
+          projects,
+          notebookItems: changedNotes,
+          clock,
+          sharedDocuments,
           reviewDuties: !review.reviewedDuties,
         },
         AbortSignal.timeout(60_000),
@@ -371,7 +428,9 @@ async function reviewInitiative(
       if (
         store.today() !== today ||
         profile !== (await agentProfile(store)) ||
-        JSON.stringify(await host.changes(review.seen)) !== JSON.stringify(documents) ||
+        JSON.stringify(await host.changes(review.seen)) !== JSON.stringify(sharedDocuments) ||
+        JSON.stringify((await host.notes?.()) ?? []) !== JSON.stringify(notes) ||
+        JSON.stringify(openProjects(records)) !== JSON.stringify(projects) ||
         JSON.stringify(inventory(records)) !== JSON.stringify(assignments)
       ) {
         review.summary = 'The context changed. I’ll check the latest information on the next pass.'
@@ -380,10 +439,11 @@ async function reviewInitiative(
       }
       const id = await applyDecision(
         host,
-        { profile, heartbeat: job.brief, documents, review, save },
+        { profile, heartbeat: job.brief, documents, clock, review, save },
         decision,
         records,
       )
+      review.projects = version
       delete review.pending
       await save()
       return id ? { outcome: 'acted' as const, message: review.summary, id } : quiet(review.summary)
@@ -439,6 +499,7 @@ export function runHeartbeat(
           : undefined,
       invocation,
       changes: (seen) => changedDocuments(config.DIR_BASE, config.DIR_STATE, seen),
+      notes: () => planningNotes(store, config.DIR_TIME, store.today()),
       setup: () => setupWorkstreams(config.DIR_AUTOMATIONS, store.stateDir, store.today()),
       planDay: (id, activityId, day, revision) =>
         planWorkstreamDay(
