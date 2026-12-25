@@ -30,7 +30,7 @@ import { matchLocation } from '#lib/places/locations.ts'
 import { detectSocialNetwork, SOCIAL_NETWORK_LABEL, socialProfileUrl, type SocialNetwork } from '#lib/social/types.ts'
 import slugify from '#lib/string/slugify.ts'
 import { emptyCanvas, type Canvas } from '#shared/models/Canvas/mod.ts'
-import { profileRefs } from '#shared/models/Group/canvas.ts'
+import { groupCanvas, profileRefs } from '#shared/models/Group/canvas.ts'
 import { groupDirectory } from '#shared/models/Group/mod.ts'
 import { groupKey, groupNames } from '#shared/models/Group/names.ts'
 import { parseAttachments, type Attachment } from '#shared/models/Markdown/Document/attachment.ts'
@@ -290,15 +290,30 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     })
     const orgs = orgRecords.map(routed)
     const directory = groupDirectory(store)
-    const groups = [...directory.values()]
-      .map(({ name, org, members }) => ({ name, org, memberCount: members.filter(({ path }) => allowed(path)).length }))
-      .sort((a, b) => a.name.localeCompare(b.name))
     const people = personRecords.map((person) => ({
       ...routed(person),
       groups: person.groups?.map((name) => directory.get(groupKey(name))?.name ?? name),
       current: resolveChoices(person.current, orgs),
       past: resolveChoices(person.past, orgs),
     }))
+    let refs: ReturnType<typeof profileRefs> | undefined
+    const groups = [...directory.values()]
+      .map(({ name, org, members, file }) => {
+        const ids = new Set(members.filter(({ path }) => allowed(path)).map(({ path }) => relative(path)))
+        const summary = { name, org, memberCount: ids.size }
+        if (!file?.doc.yaml.canvas || !allowed(file.path) || ids.size > 10) return summary
+        const { canvas } = groupCanvas(file.doc.yaml.canvas, () => undefined)
+        const hierarchy: [string, string][] = []
+        for (const link of canvas?.connections ?? []) {
+          if (link.type !== 'hierarchy') continue
+          refs ??= profileRefs(people)
+          const from = refs.resolve(link.from)
+          const to = refs.resolve(link.to)
+          if (from && to && ids.has(from) && ids.has(to)) hierarchy.push([from, to])
+        }
+        return hierarchy.length ? { ...summary, hierarchy } : summary
+      })
+      .sort((a, b) => a.name.localeCompare(b.name))
     const linkedInAvailable = Boolean(options.linkedIn || options.social?.networks?.linkedin)
     const socialNetworks: Record<SocialNetwork, boolean> = {
       linkedin: linkedInAvailable,

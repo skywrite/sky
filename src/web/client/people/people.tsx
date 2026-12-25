@@ -21,6 +21,7 @@ import { RenderedHtml } from '../lib/renderedHtml.tsx'
 import { momentHrefOf } from '../moments/routes.ts'
 import { CardLightbox, type LightboxImage } from './CardLightbox.tsx'
 import { CanvasIcon } from './groups/CanvasIcon.tsx'
+import { Gallery } from './groups/Gallery.tsx'
 import { GroupCanvas } from './groups/GroupCanvas.tsx'
 import { peopleApi } from './peopleApi.ts'
 import { PeopleEditor } from './peopleEditor.tsx'
@@ -665,8 +666,6 @@ export function PeopleMain({
   if (route.type === 'group') {
     if (route.canvas && index && !error)
       return <GroupCanvas key={group?.revision} index={index} group={group} navigate={navigate} refresh={load} />
-    const needle = query.trim().toLowerCase()
-    const visible = index?.groups.filter((item) => [item.name, item.org].join(' ').toLowerCase().includes(needle)) ?? []
     return (
       <main className="sky-main sky-people-main">
         {route.canvas && (
@@ -680,55 +679,29 @@ export function PeopleMain({
         {index && !route.canvas && (
           <>
             <header className="sky-people-heading">
-              <div>
-                <h1>Groups</h1>
-                <p>Keep track of teams, boards, and other groups of people.</p>
-              </div>
+              <h1>Groups</h1>
               <div className="sky-group-actions">
+                {index.groups.length > 1 && (
+                  <TextInput
+                    aria-label="Search groups"
+                    placeholder="Find a group or member"
+                    leftSection={<CanvasIcon n="search" s={17} />}
+                    value={query}
+                    onChange={(e) => setQuery(e.currentTarget.value)}
+                  />
+                )}
                 <Button variant="primary" leftSection={<CanvasIcon n="map" />} onClick={() => navigate(newGroupHref)}>
                   Create group
                 </Button>
               </div>
             </header>
             {tabs}
-            {index.groups.length > 0 && (
-              <TextInput
-                aria-label="Search groups"
-                placeholder="Search groups…"
-                mb="lg"
-                value={query}
-                onChange={(e) => setQuery(e.currentTarget.value)}
-              />
-            )}
-            {visible.length > 0 ? (
-              <div className="sky-people-list">
-                {visible.map((item) => (
-                  <AppLink key={item.name} href={groupHref(item.name)} navigate={navigate} className="sky-people-row">
-                    <span className="sky-people-row-text">
-                      <strong>{item.name}</strong>
-                      <span>
-                        {[item.org, `${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'}`]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </span>
-                    <span className="sky-people-row-arrow" aria-hidden="true">
-                      ›
-                    </span>
-                  </AppLink>
-                ))}
-              </div>
-            ) : (
-              <div className="sky-people-empty">
-                <h2>{needle ? 'No matching groups' : 'No groups yet'}</h2>
-                <p>
-                  {needle
-                    ? 'Try a different group or organization name.'
-                    : 'Create a group, then add people from your notebook. A person can belong to several groups.'}
-                </p>
-                {needle && <Button onClick={() => setQuery('')}>Clear search</Button>}
-              </div>
-            )}
+            <Gallery
+              index={index}
+              query={index.groups.length > 1 ? query : ''}
+              clear={() => setQuery('')}
+              navigate={navigate}
+            />
           </>
         )}
       </main>

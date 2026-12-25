@@ -41,13 +41,111 @@ async function withPeopleServer(
     })
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
-    const capture = (name: string) => maybeScreenshot(page, `${name}.png`, { envVar: 'SKY_PEOPLE_SCREENSHOTS' })
+    const capture = (name: string) =>
+      maybeScreenshot(page, `${name}.png`, { envVar: 'SKY_PEOPLE_SCREENSHOTS', animations: 'disabled' })
     await run({ base: `http://127.0.0.1:${address.port}`, browser, page, errors, capture })
   } finally {
     await browser?.close()
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 }
+
+test({ name: 'Groups: preview the saved diagram and rename from the title or menu', timeout: 60_000 }, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-group-rename-'))
+  try {
+    const [peopleDir, orgsDir, groupsDir] = ['people', 'orgs', 'groups'].map((dir) => path.join(root, dir))
+    await Promise.all([mkdir(peopleDir), mkdir(orgsDir), mkdir(groupsDir)])
+    const names = ['Jane Doe', 'Pat Sample', 'Sam Doe', 'Alex Doe', 'Mira Doe', 'Taylor Doe']
+    for (const name of names)
+      await writeFile(path.join(peopleDir, name + '.md'), '---\nname: ' + name + '\ngroups: [Sample Household]\n---\n')
+    const connections = names
+      .slice(0, 2)
+      .flatMap((from) => names.slice(2).map((to) => ({ from, to, type: 'hierarchy' })))
+    await writeFile(
+      path.join(groupsDir, 'Sample.md'),
+      '---\nname: Sample Household\ncanvas:\n  connections: ' + JSON.stringify(connections) + '\n---\n',
+    )
+    const store = await MarkdownStore.build({ peopleDirs: [peopleDir], orgDirs: [orgsDir], groupsDir })
+    const app = createTestHttpApp([peopleDir, orgsDir, groupsDir], {
+      markdownStore: store,
+      people: { peopleDir, orgsDir, stateDir: path.join(root, '.state') },
+    })
+    await withPeopleServer(t, app, { width: 1440, height: 840 }, async ({ base, page, capture, errors }) => {
+      page.setDefaultTimeout(7000)
+      const title = async (value: string) => page.waitForFunction((value) => document.title === value, 'sky · ' + value)
+      const group = (name: string) => page.getByRole('link', { name, exact: true })
+      await page.goto(base + '/groups')
+      await group('Sample Household').waitFor()
+      await title('Groups')
+      await capture('groups-gallery')
+      const faces = await page.locator('.mini-tree .mini-face').count()
+      await group('Sample Household').click()
+      await title('Sample Household · Canvas')
+      const rename = page.getByRole('heading').getByRole('button', { name: 'Sample Household' })
+      await rename.waitFor()
+      await waitForSettle(page)
+      await capture('groups-title')
+      await rename.click()
+      const dialog = page.getByRole('dialog')
+      const field = dialog.getByLabel('Group name')
+      await field.fill('Doe Household')
+      await capture('groups-rename')
+      await dialog.getByRole('button', { name: 'Rename group' }).click()
+      await title('Doe Household · Canvas')
+      await page.reload()
+      await title('Doe Household · Canvas')
+      await page.locator('.wire.hierarchy').nth(7).waitFor({ state: 'attached' })
+      await page.goBack()
+      await title('Groups')
+      await group('Doe Household').waitFor()
+      await page.goForward()
+      await title('Doe Household · Canvas')
+      await page.getByRole('button', { name: 'Group options' }).click()
+      await page.getByRole('menuitem', { name: 'Rename group' }).click()
+      await field.fill('Other')
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await title('Doe Household · Canvas')
+      await page.setViewportSize({ width: 375, height: 780 })
+      await page.getByRole('button', { name: 'Groups', exact: true }).click()
+      await group('Doe Household').waitFor()
+      await capture('groups-gallery-phone')
+      const fits = await page.locator('.sky-people-main').evaluate((el) => el.scrollWidth <= el.clientWidth)
+      const seed = async (dir: string, name: string, fields = '') => {
+        const file = path.join(dir, name + '.md')
+        const raw = '---\nname: ' + name + '\n' + fields + '---\n'
+        await writeFile(file, raw)
+        store.set(file, raw)
+      }
+      for (const name of ['Atlas Studio', 'Trail Crew', 'Book Club']) await seed(groupsDir, name)
+      await seed(peopleDir, 'June Ellis', 'groups: [Atlas Studio]\n')
+      for (const name of ['Robin Example', 'Maya Chen'])
+        await seed(peopleDir, name, 'groups: [Atlas Studio, Trail Crew]\n')
+      await page.reload()
+      await group('Trail Crew').waitFor()
+      await capture('groups-multiple-phone')
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await waitForSettle(page)
+      await capture('groups-multiple')
+      await page.getByLabel('Search groups').fill('June')
+      await group('Trail Crew').waitFor({ state: 'hidden' })
+      const results = await page.locator('.sky-group-gallery a').count()
+      await group('Atlas Studio').click()
+      await title('Atlas Studio · Canvas')
+      await page.getByRole('heading').getByRole('button', { name: 'Atlas Studio' }).click()
+      await field.fill('  doe   HOUSEHOLD ')
+      await dialog.getByText(/already exists/).waitFor()
+      const duplicateBlocked = await dialog.getByRole('button', { name: 'Rename group' }).isDisabled()
+      assert({
+        given: 'a saved group, a rename, cancellation, member search and a conflicting name',
+        should: 'preview the family, preserve its links, find groups by member and block duplicate names',
+        actual: [faces, fits, results, duplicateBlocked, errors],
+        expected: [6, true, 1, true, []],
+      })
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test(
   { name: 'Groups: add a person, follow both links, edit membership and revisit the group', timeout: 60_000 },

@@ -77,7 +77,10 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 14px;
+}
+.sky-group-actions input {
+  min-width: 240px;
 }
 .sky-group-members {
   margin: 36px 0;
@@ -1299,6 +1302,20 @@
   }
 }
 @media (max-width: 680px) {
+  .sky-people-heading:has(.sky-group-actions) {
+    align-items: center;
+    gap: 8px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  .sky-group-actions {
+    display: contents;
+  }
+  .sky-group-actions > div {
+    order: 1;
+    grid-column: 1 / -1;
+    margin-top: 10px;
+  }
   .sky-people-main {
     padding: 26px 22px 56px;
   }

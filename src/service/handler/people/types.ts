@@ -149,6 +149,8 @@ export interface GroupSummary {
   name: string
   org?: string
   memberCount: number
+  /** Parent and child profile IDs for small directory previews. */
+  hierarchy?: [string, string][]
 }
 
 export interface GroupDetail extends GroupSummary {
