@@ -15,6 +15,19 @@ wait_for_sky_upgrade() {
     [[ ! -f "$state/maintenance.json" ]] || "$1" --no-env-file "$state/recover.mjs" --service
 }
 
+# Firmware-style pre-boot update check outside the checkout. If a broken build is
+# crash-looping, this still fetches and flashes the next CI-green commit before boot.
+bootstrap_sky_firmware() {
+    local state
+    compgen -G "$HOME/.sky/upgrades/*/bootstrap.mjs" > /dev/null || return 0
+    state=$("$1" --no-env-file -e '
+      const code = require("node:fs").realpathSync(process.env.SKY_CODE_DIR || "..")
+      console.log(require("node:crypto").createHash("sha256").update(code).digest("hex"))
+    ') || return 0
+    state="$HOME/.sky/upgrades/$state"
+    [[ ! -f "$state/bootstrap.mjs" ]] || "$1" --no-env-file "$state/bootstrap.mjs" --boot || true
+}
+
 # A Linux user unit supervises this launcher. Keep the launcher alive on
 # code refreshes so systemd leaves ongoing worker processes alone.
 if [[ "$OSTYPE" == linux* ]]; then
@@ -22,6 +35,7 @@ if [[ "$OSTYPE" == linux* ]]; then
     cd "$(dirname "$(readlink -f "$0")")/../src" || exit 1
     while true; do
         wait_for_sky_upgrade "${SKY_BUN:-bun}" || exit 1
+        bootstrap_sky_firmware "${SKY_BUN:-bun}"
         "${SKY_BUN:-bun}" --env-file=.env run commands/all/service/start.ts
         status=$?
         if [[ $status != 3 ]]; then exit "$status"; fi
@@ -77,6 +91,7 @@ while :; do
   echo "Sky service logs: $STDOUT_LOG"
 
   wait_for_sky_upgrade bun >> "$STDOUT_LOG" 2>> "$STDERR_LOG" || exit 1
+  bootstrap_sky_firmware bun >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
   bun --env-file=.env run commands/all/service/start.ts >> "$STDOUT_LOG" 2>> "$STDERR_LOG"
   code=$?
   if [ "$code" -ne "$RELOAD" ]; then

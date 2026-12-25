@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'
 import { connectivity, intervalMs } from './connectivity.ts'
+import { prepareBootstrap } from './safety.ts'
 import { nextPoll } from './schedule.ts'
 import { nowMs, policy, type Installation } from './state.ts'
 
@@ -18,6 +19,7 @@ export const wakeGraceMs = (due: number, now: number) => (now - due > 30_000 ? 1
 export function startScheduler(install: Installation, onError: (error: unknown) => void) {
   let stopped = false
   let timer: ReturnType<typeof setTimeout>
+  void prepareBootstrap(install.root).catch(() => {})
   const schedule = (delay: number) => {
     if (stopped) return
     const due = nowMs() + delay
