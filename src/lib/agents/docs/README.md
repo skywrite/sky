@@ -73,9 +73,21 @@ Later agents boot from the local copy.
 Chat can open as soon as the guest service responds, while Chromium and the optional portrait finish separately.
 The guest uses the host notebook's timezone, falling back to the host system timezone and then UTC.
 
+Set the SmolVM size and assignment limits in **Settings & Access** during setup.
+For an existing agent, open **Settings → Machine & Work Limits**.
+Saving never stops a running machine.
+Sky checks the original mounts and port and applies a requested size before the next start.
+Storage and overlay can only grow. Machines without an explicit plan keep their existing size.
+The usage sample reports CPU across cores, memory and the Linux root filesystem, which lives on the overlay.
+
 The starting brief seeds `me/about.md` in a new notebook.
 The host keeps the original brief so the owner can see exactly what they provided.
-Subsequent edits in the guest's **Settings → About Me** belong to that Sky.
+The original name fixes the folder and URL.
+Profile edits go to a revisioned `profile.json` beside the immutable `agent.json` that identifies the registration.
+The guest keeps that folder key when its display name changes.
+It updates only the name and role still matching their previous values in **Settings → About Me**.
+Custom instructions and personality stay in the guest's own notebook.
+Replace or remove a photo in **Settings → Identity & Brief**. Generating each preview incurs a separate image request.
 Agent mode uses these responsibilities to decide when to take initiative.
 Model sharing and collection access have separate controls. The brief grants no credentials or external access.
 The interview preserves an explicit name or portrait preference.
@@ -549,6 +561,20 @@ The [launcher](../../coding/herdr.ts) passes a fixed review prompt pointing to t
 The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
 **Continue in Herdr** selects the recorded terminal. Closing the tab ends it, so a new review requires another click.
 
+### Repository access
+
+**Settings → Resources → Repositories** copies the default branch of a GitHub repository with the host's GitHub CLI login.
+Only the shallow Git objects and refs travel to a new checkout under `~/code`.
+There is no host checkout mount or GitHub credential in the copy.
+Disconnecting removes review and publication access. The guest retains the files.
+Code in the VM can reach the agent’s model providers.
+
+**Review diff** in Resources or Work compares the working tree, including new files, with the shared revision.
+The host rebuilds the tree in a private bare repository and displays its own text diff.
+A separate approval binds the registration, checkout, base, tree and diff.
+A changed tree needs fresh approval. The host only pushes a new branch and requests a draft pull request.
+It records the attempt before sending. Check GitHub after an uncertain response to avoid duplicate publication.
+
 ### Supervising an assignment
 
 For ordinary assignments the guest runs one bounded `ChatEngine` turn per attempt with its **Reasoning** model.
@@ -600,8 +626,10 @@ The executor checks quotes and source versions. The assessment is only as reliab
 A caller with an independent check can also test the proposed result and return that evidence to Sky.
 A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
 A successful check makes the draft eligible for owner review. It never approves or sends anything.
-The turn allows 12 steps, three research queries and four distinct assessments within 20 minutes.
-Up to four terminal missions can run per owner brief, including across restarts.
+Standard allows 12 steps, three research queries and four distinct assessments within 20 minutes.
+Its four terminal missions are per owner brief, including across restarts.
+Each attempt reads the guest’s latest work limits. Increasing the mission budget also increases supervisor steps.
+Time limits apply per attempt. Lowering the mission budget preserves completed evidence.
 
 ### Evaluating delegation
 

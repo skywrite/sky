@@ -11,7 +11,6 @@ import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { WorkstreamAIContext } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
-import { missionLimit } from './terminalAssignment.ts'
 import { WorkstreamError } from './types.ts'
 
 const draft = z.string().trim().min(1).max(12000)
@@ -40,6 +39,7 @@ When you already have enough information answer directly. Search linked project 
 Use linked_folders for assigned work in folders shared from the owner's Mac. Check the grant before acting.
 Inspect photos with folder.read. A pending change needs owner approval. Check the folder before resuming interrupted work.
 If terminal delegation is available use it for local investigations, computation or technical work. Delegate outcomes.
+For connected repositories, target the requested checkout under ~/code. The owner reviews the diff separately.
 With terminal access you can diagnose and repair your own environment, including testing local Sky fixes,
 installing user tools and managing your own processes. Preserve other work. Require concrete verification.
 Include changed files, commands, results, outstanding checks and recovery instructions in the report.
@@ -193,14 +193,14 @@ export async function superviseAssignment(
           return {
             ...result,
             success: result.outcome === 'completed',
-            remaining: missionLimit - memory.missions.length,
+            remaining: Math.max(0, terminal.missionLimit - memory.missions.length),
           }
         }),
     })
   }
   const engine = new ChatEngine({
     model: aiModel('reasoning', { maxRetries: 0, maxOutputTokens: 16_000 }),
-    maxSteps: 12,
+    maxSteps: Math.max(12, (terminal?.missionLimit ?? 0) + 8),
     approvalHandler: async () => ({ approved: false, reason: 'Assignments have no authority to approve actions.' }),
   })
   engine.appendUserMessage(

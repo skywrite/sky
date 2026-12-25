@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { checkRecovery, repairOperation, waitingForRetry } from '#lib/agents/maintenance/repair.ts'
+import { assignmentLimits } from '#lib/agents/managedGuest.ts'
 import { betweenUpdates } from '#lib/agents/software/activity.ts'
 import { delegateToTerminalAgent, terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
@@ -725,6 +726,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       // Heartbeat verifies standing duties against the role and charter before handoff.
       // Shared material can inform a mission, but cannot itself commission one.
       const guest = assigned && terminalGuest()
+      const limits = guest ? assignmentLimits() : undefined
       const terminal =
         guest &&
         grant.actionPolicies[draftActivity] &&
@@ -758,9 +760,10 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 return report
               },
               cutOff(previous) || previous?.status === 'completed',
+              limits?.missions,
             )
           : undefined
-      const signal = AbortSignal.timeout(guest ? 20 * 60_000 : 75_000)
+      const signal = AbortSignal.timeout(limits ? limits.minutes * 60_000 : 75_000)
       const checks =
         assigned && draft && grant.actionPolicies[draftActivity]
           ? assignmentChecks({

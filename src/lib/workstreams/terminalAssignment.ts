@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
+import { plans, workLimits } from '#lib/agents/resources.ts'
 import { closeJob } from '#lib/agents/terminal/jobs.ts'
 import {
   delegateToTerminalAgent,
@@ -11,8 +12,6 @@ import { incomplete, terminalResult } from '#lib/agents/terminal/outcome.ts'
 import { atomicWrite, hash, readOptional } from '#lib/outbox/files.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type WorkstreamRecord } from './types.ts'
-
-export const missionLimit = 4
 const attempt = z.number().int().nonnegative()
 const receipt = z.strictObject({
   key: z.string(),
@@ -25,7 +24,7 @@ const receipt = z.strictObject({
         result: terminalResult.optional(),
       }),
     )
-    .max(missionLimit),
+    .max(workLimits.shape.missions.maxValue!),
   revision: z.object({ draft: z.string().max(12000), feedback: z.string().max(4000) }).optional(),
 })
 type Receipt = z.infer<typeof receipt>
@@ -50,6 +49,7 @@ export function assignmentTerminal(
   grantRevision: string,
   run: TerminalHarness = delegateToTerminalAgent,
   resume = false,
+  missionLimit = plans.Standard.work.missions,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
@@ -111,6 +111,7 @@ export function assignmentTerminal(
   }
 
   return {
+    missionLimit,
     recover,
     pauseReason,
     async remember(draft: string, feedback: string) {

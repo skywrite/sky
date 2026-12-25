@@ -64,6 +64,21 @@ function step(id: string, toolName: string, input: unknown) {
   }
 }
 
+test('A change of coding budget preserves earlier mission evidence', async () => {
+  await fixture(async (store, work, grant) => {
+    const terminal = assignmentTerminal(store, work, grant, async () => done, false, 8)
+    for (let i = 0; i < 5; i++) await terminal.delegate({ objective: 'Run check ' + i }, new AbortController().signal)
+    const reset = assignmentTerminal(store, work, grant, async () => done)
+    await reset.recover()
+    assert({
+      given: 'five saved missions on Developer and a reset to Standard',
+      should: 'keep all five reports and stop before another mission',
+      actual: [terminal.pauseReason(), reset.evidence().length, !!reset.pauseReason()],
+      expected: [undefined, 5, true],
+    })
+  })
+})
+
 test('The supervisor can save work, let a tested local change reload, and verify it on a later turn', async () => {
   await fixture(async (store, work) => {
     const summary = 'Prepared a faster index.'
