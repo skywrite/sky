@@ -32,6 +32,8 @@ export interface Find {
 /** Something the choice of an option rests on that has not been checked */
 export interface PlanHinge {
   belief: string
+  /** The framing model can point to one check worth doing first, without recommending an option. */
+  checkFirst?: { question: string; why: string }
   /** How sure the person can be today */
   sure: string
   /** What it takes to check */

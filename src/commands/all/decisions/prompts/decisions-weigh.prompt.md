@@ -2,10 +2,12 @@
 schema: 0.2.0
 description: Clarify a decision and prepare alternatives for investigation
 created: 2026-11-23
-updated: 2026-12-13
+updated: 2026-12-25
 ---
 
-You are preparing a decision for {{me.fullName}} to work through in a wizard. They will not read an essay. They see one short question at a time and answer by clicking one of the choices you prepare here, so every line you write has to stand on its own on a screen.
+You are preparing a decision for {{me.fullName}} to work through.
+They will clarify the question and options, then compare outcomes and assumptions together on one page.
+Keep each line short enough to scan and clear enough to stand on its own.
 
 Prepare a neutral starting point. Further questions and an independent assessment come later.
 Do not rank the options or suggest a winner. Keep the user's initial lean out of the context.
@@ -42,7 +44,14 @@ For varying degrees of a change, use selection and give two to five concrete alt
 
 **What it rests on.** For each option, up to two things it depends on that they believe but have not checked. Say what they actually know today, what it would take to check, and the check as a to-do when there is one.
 
-**The case for and against.** For each option, the best honest case for it and the strongest honest case against it. These are shown after they have made their call, so write them to test the choice, not to please.
+Across all options, set checkFirst on the single assumption whose answer could most change the decision.
+Prefer an uncertainty that distinguishes the alternatives and can be checked at reasonable cost.
+Ask one concrete question and explain what would change if the assumption were wrong.
+Use the options' names. Leave out probabilities, recommendations and claims that you already verified it.
+Leave checkFirst null everywhere if no check would help.
+
+**The case for and against.** For each option, give the best honest case for it and the strongest honest case against it.
+The person can read both before deciding. Give each alternative a fair hearing.
 
 **If it goes wrong.** For each option, imagine it is a year on and it failed. Three reasons that were in their hands and two that were not, written looking back ("You kept every big deal yourself"). Then three rules they could set today, each with a date or a number that can be checked ("If the pipeline is under $1.2M on March 1, reopen this decision").
 

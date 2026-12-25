@@ -327,7 +327,21 @@ test('wizard plan: a loosely written answer from the model still makes a sound p
     effects: [{ want: 'w2', effect: 'Helps', why: ' It  frees a day a week. ' }],
     for: 'f',
     against: 'a',
-    hinges: [{ belief: 'b', sure: 's', cost: 'c' }],
+    hinges: [
+      {
+        belief: 'b',
+        sure: 's',
+        cost: 'c',
+        ...(key === 'A'
+          ? {
+              checkFirst: {
+                question: ' Can the lead start? ',
+                why: 'We may need a contractor.',
+              },
+            }
+          : {}),
+      },
+    ],
     wrongMine: ['m1', ' ', 'm2', 'm3', 'm4'],
     wrongLuck: ['l1'],
     rules: ['r1'],
@@ -359,6 +373,7 @@ test('wizard plan: a loosely written answer from the model still makes a sound p
       [plan.category, plan.context, plan.frame, plan.care.suggest, plan.wantsSuggested, plan.close, plan.rank],
       [first.short, first.undo, first.breaks, first.odds, plan.options[1]!.odds, first.effects, first.question],
       first.effectsWhy,
+      first.hinges[0]?.checkFirst,
       [first.outcomes.map((outcome) => outcome.feel), first.wrongMine, first.look, first.hinges[0]?.todo],
     ],
     expected: [
@@ -366,6 +381,7 @@ test('wizard plan: a loosely written answer from the model still makes a sound p
       ['Alpha', 'Easy', null, 1, 4, ['none', 'helps'], 'How likely is the first one?'],
       // One line of why beside each effect, tidied, and empty where Sky gave none.
       ['', 'It frees a day a week.'],
+      { question: 'Can the lead start?', why: 'We may need a contractor.' },
       [['like', 'mixed', 'dislike'], ['m1', 'm2', 'm3'], ['2030-09-01'], null],
     ],
   })

@@ -66,6 +66,13 @@ const WireOption = z.object({
       z.object({
         belief: text('One sentence, stated as the fact the person is assuming'),
         sure: text('What they actually know about it today'),
+        checkFirst: z
+          .object({
+            question: text('One specific question that would test this assumption'),
+            why: text('One sentence about how the answer could change which alternative is viable'),
+          })
+          .nullish()
+          .describe('Only for the one assumption most worth checking across all options, otherwise null'),
         cost: text('What it would take to check, in a few words'),
         todo: maybe('The check as a to-do starting with a verb; null when nothing can be checked now'),
       }),
@@ -257,6 +264,11 @@ function toOption(wire: WireOption, wants: Array<{ key: string }>, today: string
       .map((hinge) => ({
         belief: clean(hinge.belief),
         sure: clean(hinge.sure),
+        ...(hinge.checkFirst && clean(hinge.checkFirst.question) && clean(hinge.checkFirst.why)
+          ? {
+              checkFirst: { question: clean(hinge.checkFirst.question), why: clean(hinge.checkFirst.why) },
+            }
+          : {}),
         cost: clean(hinge.cost),
         todo: clean(hinge.todo) || null,
       }))

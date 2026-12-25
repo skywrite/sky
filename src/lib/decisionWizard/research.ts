@@ -76,7 +76,7 @@ export function checkedQuestion(
     sources,
     option,
     belief,
-    mine: !!inquiry,
+    mine: !!inquiry && !inquiry.fromPlan,
     impact: inquiry?.impact || prose(answer.impact),
     relevance: answer.relevance ? prose(answer.relevance) : null,
     question: prose(answer.question),

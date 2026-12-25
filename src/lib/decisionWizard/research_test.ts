@@ -93,6 +93,8 @@ test('Sky checks the exact quote before presenting a finding and Frontier gets o
       'keep their exact wording, preserve zero, discard unsupported findings and reject invented quotes and options',
     actual: [
       q.belief,
+      q.mine,
+      checkedQuestion(answer, evidence, facts, { ...inquiry, fromPlan: true }).mine,
       q.option,
       q.sources[0]?.file,
       q.probability,
@@ -100,7 +102,7 @@ test('Sky checks the exact quote before presenting a finding and Frontier gets o
       rejected({ ...answer, sources: [{ source: 0, quote: 'a May start date' }] }),
       rejected({ ...answer, option: 3 }),
     ],
-    expected: [inquiry.belief, 1, evidence[0]?.file, 0, false, true, true],
+    expected: [inquiry.belief, true, false, 1, evidence[0]?.file, 0, false, true, true],
   })
   plan.guide = {
     format: 'selection',

@@ -53,6 +53,8 @@ export interface Guidance {
 }
 
 export interface Inquiry {
+  /** Existing suggestion from the framing plan, not a belief supplied by the person. */
+  fromPlan?: boolean
   kind?: CheckKind
   belief: string
   option: number | null
