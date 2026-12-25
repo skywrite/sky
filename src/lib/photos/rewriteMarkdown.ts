@@ -34,27 +34,28 @@ export function rewriteAttachmentReferencesInMarkdown(
 
   const encodedOld = encodeTargetPath(oldFile)
   const encodedNew = encodeTargetPath(newFile)
-  const variants = [...new Set([oldFile, encodedOld])]
+  const needsMdEncode = /[\s()<>]/.test(newFile)
+  // Match longer/encoded form first in a single alternation pass so pass 2 never re-encodes pass 1's replacement.
+  const variants = [...new Set([encodedOld, oldFile])].sort((a, b) => b.length - a.length)
+  const alternation = variants.map(escapeRegExp).join('|')
   let nextBody = body
 
-  for (const variant of variants) {
-    const escaped = escapeRegExp(variant)
-    const replacement = variant === encodedOld && encodedOld !== oldFile ? encodedNew : newFile
+  // Markdown links & images: `](oldFile)`, `](./oldFile)`, `](oldFile "title")`, `](<oldFile>)`
+  const mdTargetRe = new RegExp(`(\\]\\(\\s*(<?)(?:\\.\\/)?)(${alternation})(>?)(?=[\\s)?#]|$)`, 'g')
+  nextBody = nextBody.replace(mdTargetRe, (_m, prefix: string, openAngle: string, matched: string, suffix: string) => {
+    changed = true
+    const useEncoded = (matched === encodedOld && encodedOld !== oldFile) || (!openAngle && needsMdEncode)
+    const replacement = useEncoded ? encodedNew : newFile
+    return `${prefix}${replacement}${suffix}`
+  })
 
-    // Markdown links & images: `](oldFile)`, `](./oldFile)`, `](oldFile "title")`, `](<oldFile>)`
-    const mdTargetRe = new RegExp(`(\\]\\(\\s*<?(?:\\.\\/)?)${escaped}(>?)(?=[\\s)?#]|$)`, 'g')
-    nextBody = nextBody.replace(mdTargetRe, (_m, prefix: string, suffix: string) => {
-      changed = true
-      return `${prefix}${replacement}${suffix}`
-    })
-
-    // HTML img/a/source tags: `src="oldFile"`, `src="./oldFile"`, `href="oldFile"`
-    const htmlAttrRe = new RegExp(`(\\b(?:src|href)=["'](?:\\.\\/)?)${escaped}(?=["'?#])`, 'g')
-    nextBody = nextBody.replace(htmlAttrRe, (_m, prefix: string) => {
-      changed = true
-      return `${prefix}${replacement}`
-    })
-  }
+  // HTML img/a/source tags: `src="oldFile"`, `src="./oldFile"`, `href="oldFile"`
+  const htmlAttrRe = new RegExp(`(\\b(?:src|href)=["'](?:\\.\\/)?)(${alternation})(?=["'?#])`, 'gi')
+  nextBody = nextBody.replace(htmlAttrRe, (_m, prefix: string, matched: string) => {
+    changed = true
+    const replacement = matched === encodedOld && encodedOld !== oldFile ? encodedNew : newFile
+    return `${prefix}${replacement}`
+  })
 
   if (!changed) return { markdown, changed: false }
   return {

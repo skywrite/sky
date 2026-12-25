@@ -3,26 +3,52 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import sharp from 'sharp'
 import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
+import { ROLES, taskProfile } from '#shared/ai/models.ts'
 import { assert, test } from '#test'
+import { MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
-import { describePhoto, resolvePhotoDescriptionModel, suggestMomentTitle } from './describe.ts'
+import { cleanVideoTranscriptExcerpt, describePhoto, formatMomentDateContext, suggestMomentTitle } from './describe.ts'
 import { extractExifTakenFromBuffer } from './exif.ts'
-import { sampleVideoTimestamps } from './preview.ts'
+import { extractVideoAudioExcerpt, parsePeakVolumeDb, sampleVideoTimestamps } from './preview.ts'
 
-test('resolvePhotoDescriptionModel runs Balanced at low effort with room for thinking tokens', () => {
-  const resolved = resolvePhotoDescriptionModel()
+test('photo-description task assignment follows balanced role by default, honors overrides, and resets cleanly', () => {
+  const baseAi = { models: { strong: '', fast: '', transcription: '' } }
+  const registered = MODEL_TASKS.find((task) => task.id === 'photo-description')
+  const defaultProfile = taskProfile('photo-description', baseAi)
+  const defaultEffort = registered && 'effort' in registered ? registered.effort : undefined
+  const roleOverride = taskProfile('photo-description', {
+    ...baseAi,
+    taskAssignments: { 'photo-description': { kind: 'role', value: 'fast' } },
+  })
+  const taskPin = taskProfile('photo-description', {
+    ...baseAi,
+    taskAssignments: { 'photo-description': { kind: 'preset', value: 'default-opus-5.6' } },
+  })
+  const afterReset = taskProfile('photo-description', {
+    ...baseAi,
+    taskAssignments: {},
+  })
+
   assert({
-    given: 'the default photo-description task assignment',
-    should: 'use low effort and a generous maxOutputTokens budget so thinking models never truncate JSON',
+    given: 'synthetic AI config with default role, changed role, pinned preset, and reset',
+    should: 'resolve balanced at low effort by default, follow role/preset overrides, and restore default on reset',
     actual: {
-      maxOutputTokens: resolved.maxOutputTokens,
-      maxRetries: resolved.maxRetries,
-      anthropicEffort: (resolved.providerOptions?.anthropic as Record<string, unknown> | undefined)?.effort,
+      found: Boolean(registered),
+      defaultRole: registered?.role,
+      defaultEffort,
+      defaultProfile,
+      roleOverride,
+      taskPin,
+      afterReset,
     },
     expected: {
-      maxOutputTokens: 2048,
-      maxRetries: 0,
-      anthropicEffort: 'low',
+      found: true,
+      defaultRole: 'balanced',
+      defaultEffort: 'low',
+      defaultProfile: ROLES.balanced,
+      roleOverride: ROLES.fast,
+      taskPin: 'default-opus-5.6',
+      afterReset: ROLES.balanced,
     },
   })
 })
@@ -271,4 +297,140 @@ test('suggestMomentTitle synthesizes one cohesive title for multi-item batches a
       fallback: 'Picnic blanket by the lake',
     },
   })
+})
+
+test('short video audio extraction, transcript cleaning, and transcript-assisted describePhoto enrich captions safely', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'sky-describe-video-audio-test-'))
+  try {
+    const audiblePath = path.join(dir, 'IMG_5100.mp4')
+    const silentPath = path.join(dir, 'IMG_5101.mp4')
+
+    // Audible video (440 Hz tone at audible volume) + silent video (anullsrc)
+    await runFfmpeg(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=160x120:rate=10:duration=2',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=2',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:v',
+        'libx264',
+        '-c:a',
+        'aac',
+        '-shortest',
+        audiblePath,
+      ],
+      { describe: 'generate audible test video' },
+    )
+    await runFfmpeg(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=160x120:rate=10:duration=2',
+        '-f',
+        'lavfi',
+        '-i',
+        'anullsrc=r=16000:cl=mono',
+        '-t',
+        '2',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:v',
+        'libx264',
+        '-c:a',
+        'aac',
+        '-shortest',
+        silentPath,
+      ],
+      { describe: 'generate silent-audio test video' },
+    )
+
+    const audibleExcerpt = await extractVideoAudioExcerpt(audiblePath)
+    const silentExcerpt = await extractVideoAudioExcerpt(silentPath)
+
+    let seenTranscript: string | undefined
+    const enriched = await describePhoto({
+      sourcePath: audiblePath,
+      originalFilename: 'IMG_5100.mp4',
+      datePrefix: '2026-06-14',
+      transcribeAudio: async () => 'Happy birthday Jane, make a wish and blow out the candles!',
+      callModel: async (_jpeg, _signal, _names, ctx) => {
+        seenTranscript = ctx?.transcriptExcerpt
+        return JSON.stringify({
+          sceneSummary: 'Birthday cake candle wish',
+          caption: 'Everyone sings happy birthday while Jane blows out the candles.',
+        })
+      },
+    })
+
+    // Transcription errors degrade cleanly to frames-only description.
+    let fallbackTranscript: string | undefined = 'unexpected'
+    const fallback = await describePhoto({
+      sourcePath: audiblePath,
+      originalFilename: 'IMG_5100.mp4',
+      datePrefix: '2026-06-14',
+      transcribeAudio: async () => {
+        throw new Error('transcription offline')
+      },
+      callModel: async (_jpeg, _signal, _names, ctx) => {
+        fallbackTranscript = ctx?.transcriptExcerpt
+        return JSON.stringify({
+          sceneSummary: 'Singing around dinner table',
+          caption: 'Friends gathered around a lit dinner table.',
+        })
+      },
+    })
+
+    const multiDayLabel = formatMomentDateContext(
+      new PlainDateTime('2026-06-10 18:00'),
+      new PlainDateTime('2026-06-12 09:00'),
+    )
+
+    assert({
+      given: 'audible and silent short clips, phantom Whisper strings, a failing transcriber, and a multi-day span',
+      should:
+        'extract audio for audible clips only, discard silence hallucinations, enrich describePhoto with cleaned transcript, fall back on error, and label multi-day spans accurately',
+      actual: {
+        audibleExtracted: Boolean(audibleExcerpt && audibleExcerpt.audio.byteLength > 100),
+        silentSkipped: silentExcerpt === null,
+        parsedPeak: parsePeakVolumeDb('[Parsed_volumedetect_0] max_volume: -12.4 dB'),
+        cleanedSpeech: cleanVideoTranscriptExcerpt('  Happy birthday   Jane!  '),
+        filteredPhantoms: [
+          cleanVideoTranscriptExcerpt('Thank you.'),
+          cleanVideoTranscriptExcerpt('Thanks for watching!'),
+          cleanVideoTranscriptExcerpt('[music]'),
+          cleanVideoTranscriptExcerpt('...'),
+        ],
+        seenTranscript,
+        enrichedCaption: enriched?.caption,
+        fallbackTranscript,
+        fallbackCaption: fallback?.caption,
+        multiDayLabel,
+      },
+      expected: {
+        audibleExtracted: true,
+        silentSkipped: true,
+        parsedPeak: -12.4,
+        cleanedSpeech: 'Happy birthday Jane!',
+        filteredPhantoms: [null, null, null, null],
+        seenTranscript: 'Happy birthday Jane, make a wish and blow out the candles!',
+        enrichedCaption: 'Everyone sings happy birthday while Jane blows out the candles.',
+        fallbackTranscript: undefined,
+        fallbackCaption: 'Friends gathered around a lit dinner table.',
+        multiDayLabel: 'Wednesday, June 10, 2026 to Friday, June 12, 2026',
+      },
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

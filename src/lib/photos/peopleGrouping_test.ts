@@ -11,6 +11,7 @@ test('resolvePeopleFilenameGrouping keeps individual names for 1-3 people and di
       three: resolvePeopleFilenameGrouping(['Jane Doe', 'Maya Lin', 'Alex Rivera']),
       dupFirst: resolvePeopleFilenameGrouping(['Alex Rivera', 'Alex Doe']),
       ignoresNonPeople: resolvePeopleFilenameGrouping(['projects/Atlas', 'Jane Doe']),
+      hierarchicalPeople: resolvePeopleFilenameGrouping(['people/2024/ja/Jane-Doe.md', 'people/2025/ma/Maya-Lin']),
     },
     expected: {
       one: { kind: 'individuals', names: ['Jane'], segment: 'Jane', count: 1 },
@@ -18,6 +19,7 @@ test('resolvePeopleFilenameGrouping keeps individual names for 1-3 people and di
       three: { kind: 'individuals', names: ['Jane', 'Maya', 'Alex'], segment: 'Jane-Maya-Alex', count: 3 },
       dupFirst: { kind: 'individuals', names: ['Alex-R', 'Alex-D'], segment: 'Alex-R-and-Alex-D', count: 2 },
       ignoresNonPeople: { kind: 'individuals', names: ['Jane'], segment: 'Jane', count: 1 },
+      hierarchicalPeople: { kind: 'individuals', names: ['Jane', 'Maya'], segment: 'Jane-and-Maya', count: 2 },
     },
   })
 })

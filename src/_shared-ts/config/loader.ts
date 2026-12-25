@@ -150,7 +150,7 @@ export const REMINDERS_DEFAULTS: RemindersConfig = { autoRollover: true, expireD
 /** Both checks are on until switched off. Grammar still needs its model's key, and is skipped without one. */
 export const PROOFREAD_DEFAULTS: ProofreadConfig = { spelling: true, grammar: true }
 
-/** Photo naming and local face recognition start off until the owner enables them. */
+/** Local face recognition starts off until opted in; auto-describing generic drops and person first-name renames start on. */
 export const PHOTOS_DEFAULTS: PhotosConfig = {
   faceRecognition: false,
   faceModel: 'buffalo_l',

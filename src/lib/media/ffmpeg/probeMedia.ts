@@ -1,4 +1,5 @@
-import runFfmpeg from './runFfmpeg.ts'
+import * as path from 'node:path'
+import runFfmpeg, { type RunFfmpegOptions } from './runFfmpeg.ts'
 
 export interface MediaInfo {
   /** Demuxer names detected from the contents, independent of the filename. */
@@ -50,7 +51,10 @@ interface FfprobeJson {
  * Throws when ffprobe cannot read the file at all: a path that is not there,
  * or a container it does not understand.
  */
-export default async function probeMedia(filePath: string): Promise<MediaInfo> {
+export default async function probeMedia(
+  filePath: string,
+  options: Pick<RunFfmpegOptions, 'timeout' | 'signal'> = {},
+): Promise<MediaInfo> {
   const stdout = await runFfmpeg(
     'ffprobe',
     [
@@ -58,9 +62,14 @@ export default async function probeMedia(filePath: string): Promise<MediaInfo> {
       'format=format_name,duration:format_tags=creation_time,com.apple.quicktime.creationdate:stream=codec_type:stream_disposition=attached_pic',
       '-of',
       'json',
-      filePath,
+      '-i',
+      path.resolve(filePath),
     ],
-    { describe: `ffprobe could not read ${filePath}` },
+    {
+      describe: `ffprobe could not read ${filePath}`,
+      ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    },
   )
   return mediaInfoFrom(stdout, filePath)
 }

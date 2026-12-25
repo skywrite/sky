@@ -20,7 +20,8 @@ export const CONVERTED_PHOTO_EXTENSIONS = new Set(['.heic', '.heif', '.tif', '.t
 export const VIDEO_EXTENSIONS = new Set(Object.keys(VIDEO_CONTENT_TYPES))
 
 function extOf(file: string): string {
-  return path.posix.extname(file.split(/[?#]/)[0] ?? '').toLowerCase()
+  const clean = /^https?:\/\//i.test(file) ? (file.split(/[?#]/)[0] ?? '') : file
+  return path.posix.extname(clean).toLowerCase()
 }
 
 export function isPhotoFile(file: string): boolean {
@@ -65,7 +66,11 @@ export function isDeviceDefaultFilename(filename: string): boolean {
   const base = path.posix.basename(filename.replaceAll('\\', '/')).trim()
   const ext = path.posix.extname(base)
   if (!ext || !isVisualMediaFile(base)) return false
-  const stem = base.slice(0, -ext.length).trim()
+  // Normalize macOS narrow no-break space (U+202F) and NBSP (U+00A0) used in Ventura+ Screenshots/Screen Recordings.
+  const stem = base
+    .slice(0, -ext.length)
+    .replace(/[\u00a0\u202f]/g, ' ')
+    .trim()
   if (!stem) return false
   const withoutDate = splitDatePrefix(stem).rest
   return DEVICE_DEFAULT_STEMS.some((pattern) => pattern.test(stem) || pattern.test(withoutDate))
@@ -122,13 +127,19 @@ export function buildPhotoFilename(
   return `${cleanDate}${selected.join('-')}${ext}`
 }
 
-/** Extract a clean first name from a People display name or `people/First-Last` ref. */
+/** Extract a clean first name from a People display name or `people/.../First-Last` ref. */
 export function firstNameOf(name: string): string {
-  const trimmed = name.trim()
+  const trimmed = name.trim().replaceAll('\\', '/')
   const hadPeoplePrefix = /^people\//i.test(trimmed)
-  const stripped = trimmed.replace(/^people\//i, '').replace(/\.md$/i, '')
-  // Skip non-person notebook paths such as `projects/...`, `places/...`, `orgs/...`, `groups/...`, `time/...`.
-  if (stripped.includes('/')) return ''
+  let stripped = trimmed.replace(/^people\//i, '').replace(/\.md$/i, '')
+  if (hadPeoplePrefix) {
+    const parts = stripped.split('/').filter(Boolean)
+    if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) return ''
+    stripped = parts.at(-1)!
+  } else if (stripped.includes('/')) {
+    // Skip non-person notebook paths such as `projects/...`, `places/...`, `orgs/...`, `groups/...`, `time/...`.
+    return ''
+  }
   const token = (hadPeoplePrefix ? stripped.split(/[\s,_-]+/)[0] : stripped.split(/[\s,_]+/)[0]) ?? ''
   const clean = slugify(token, { preserveCase: true })
   if (!clean || !/[A-Za-z]/.test(clean)) return ''

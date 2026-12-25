@@ -7,6 +7,7 @@
  * On macOS, falls back to `sips` / `mdls` for HEIC/HEIF files when sharp lacks libheif.
  */
 
+import * as path from 'node:path'
 import sharp from 'sharp'
 import runFfmpeg from '#lib/media/ffmpeg/runFfmpeg.ts'
 import { runCommand } from '#lib/sys/mod.ts'
@@ -33,6 +34,11 @@ export interface ExifPhotoMetadata {
 
 const EXIF_DATETIME_RE = /^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/
 
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+}
+
 /** Parse an EXIF timestamp string (`YYYY:MM:DD HH:MM:SS`) without using JS `Date`. */
 export function parseExifDateTime(raw: string): ExifTakenTimestamp | null {
   const match = EXIF_DATETIME_RE.exec(raw.trim())
@@ -44,7 +50,7 @@ export function parseExifDateTime(raw: string): ExifTakenTimestamp | null {
   const minute = Number(match[5])
   if (year < 1900 || year > 2100) return null
   if (month < 1 || month > 12) return null
-  if (day < 1 || day > 31) return null
+  if (day < 1 || day > daysInMonth(year, month)) return null
   if (hour < 0 || hour > 23) return null
   if (minute < 0 || minute > 59) return null
   const date = `${match[1]}-${match[2]}-${match[3]}`
@@ -178,13 +184,20 @@ function normalizeCoordinates(latitude: number, longitude: number): ExifGpsCoord
   return { latitude: roundCoord(latitude), longitude: roundCoord(longitude) }
 }
 
-function dmsToDecimal(dms: readonly number[], ref: string | undefined, negRef: 'S' | 'W'): number | null {
+function dmsToDecimal(
+  dms: readonly number[],
+  ref: string | undefined,
+  posRef: 'N' | 'E',
+  negRef: 'S' | 'W',
+): number | null {
   if (dms.length !== 3) return null
+  const upper = ref?.trim().toUpperCase()
+  if (upper !== posRef && upper !== negRef) return null
   const [deg, min, sec] = dms as [number, number, number]
   if (deg < 0 || min < 0 || sec < 0) return null
   const decimal = deg + min / 60 + sec / 3600
   if (!Number.isFinite(decimal)) return null
-  return ref?.toUpperCase() === negRef ? -decimal : decimal
+  return upper === negRef ? -decimal : decimal
 }
 
 /**
@@ -240,8 +253,8 @@ export function extractExifMetadataFromBuffer(buf: Uint8Array): ExifPhotoMetadat
     const latDms = gpsIfd.rationals.get(TAG_GPS_LATITUDE)
     const lngDms = gpsIfd.rationals.get(TAG_GPS_LONGITUDE)
     if (latDms && lngDms) {
-      const lat = dmsToDecimal(latDms, gpsIfd.ascii.get(TAG_GPS_LATITUDE_REF), 'S')
-      const lng = dmsToDecimal(lngDms, gpsIfd.ascii.get(TAG_GPS_LONGITUDE_REF), 'W')
+      const lat = dmsToDecimal(latDms, gpsIfd.ascii.get(TAG_GPS_LATITUDE_REF), 'N', 'S')
+      const lng = dmsToDecimal(lngDms, gpsIfd.ascii.get(TAG_GPS_LONGITUDE_REF), 'E', 'W')
       if (lat !== null && lng !== null) location = normalizeCoordinates(lat, lng)
     }
   }
@@ -257,7 +270,7 @@ export function extractExifTakenFromBuffer(buf: Uint8Array): ExifTakenTimestamp 
 async function readCreationViaSips(filePath: string): Promise<ExifTakenTimestamp | null> {
   if (process.platform !== 'darwin') return null
   try {
-    const result = await runCommand('sips', ['-g', 'creation', filePath])
+    const result = await runCommand('sips', ['-g', 'creation', path.resolve(filePath)], { timeout: 15_000 })
     if (!result.success) return null
     const match = /^\s*creation:\s*(.+)$/m.exec(result.stdout)
     return match?.[1] ? parseExifDateTime(match[1]) : null
@@ -269,10 +282,14 @@ async function readCreationViaSips(filePath: string): Promise<ExifTakenTimestamp
 async function readGpsViaMdls(filePath: string): Promise<ExifGpsCoordinates | null> {
   if (process.platform !== 'darwin') return null
   try {
-    const result = await runCommand('mdls', ['-name', 'kMDItemLatitude', '-name', 'kMDItemLongitude', filePath])
+    const result = await runCommand(
+      'mdls',
+      ['-name', 'kMDItemLatitude', '-name', 'kMDItemLongitude', path.resolve(filePath)],
+      { timeout: 15_000 },
+    )
     if (!result.success) return null
-    const latMatch = /kMDItemLatitude\s*=\s*(-?\d+(?:\.\d+)?)/.exec(result.stdout)
-    const lngMatch = /kMDItemLongitude\s*=\s*(-?\d+(?:\.\d+)?)/.exec(result.stdout)
+    const latMatch = /kMDItemLatitude\s*=\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(result.stdout)
+    const lngMatch = /kMDItemLongitude\s*=\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(result.stdout)
     if (!latMatch?.[1] || !lngMatch?.[1]) return null
     return normalizeCoordinates(Number(latMatch[1]), Number(lngMatch[1]))
   } catch {
@@ -364,9 +381,14 @@ export function extractVideoMetadataFromFfprobeJson(stdout: string): ExifPhotoMe
 export async function readVideoCaptureMetadata(filePath: string): Promise<ExifPhotoMetadata> {
   if (!isVideoFile(filePath)) return { taken: null, location: null }
   try {
-    const stdout = await runFfmpeg('ffprobe', ['-show_entries', 'format_tags', '-of', 'json', filePath], {
-      describe: `ffprobe could not read capture tags from ${filePath}`,
-    })
+    const stdout = await runFfmpeg(
+      'ffprobe',
+      ['-show_entries', 'format_tags', '-of', 'json', '-i', path.resolve(filePath)],
+      {
+        describe: `ffprobe could not read capture tags from ${filePath}`,
+        timeout: 15_000,
+      },
+    )
     return extractVideoMetadataFromFfprobeJson(stdout)
   } catch {
     return { taken: null, location: null }

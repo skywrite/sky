@@ -19,12 +19,14 @@ test('mediaTypes classifies photos, HEIC/TIFF conversions, videos, and non-visua
     should: 'classify photos, conversion requirements, videos, and visual media accurately',
     actual: {
       jpg: [isPhotoFile('park.JPG'), needsImageConversion('park.JPG'), isVideoFile('park.JPG')],
+      hashName: [isPhotoFile('Photo #1.jpg'), isVisualMediaFile('Photo #1.jpg'), isPhotoFile('report.jpg#notes.md')],
       heic: [isPhotoFile('IMG_4821.HEIC'), needsImageConversion('IMG_4821.HEIC'), isVisualMediaFile('IMG_4821.HEIC')],
       mov: [isPhotoFile('clip.mov'), isVideoFile('clip.mov'), isVisualMediaFile('clip.mov')],
       pdf: [isPhotoFile('notes.pdf'), isVideoFile('notes.pdf'), isVisualMediaFile('notes.pdf')],
     },
     expected: {
       jpg: [true, false, false],
+      hashName: [true, true, false],
       heic: [true, true, true],
       mov: [false, true, true],
       pdf: [false, false, false],
@@ -46,7 +48,9 @@ test('isDeviceDefaultFilename conservatively detects camera defaults while prese
     'MVI_1234.MOV',
     'DSC01234.JPG',
     'Screenshot 2026-06-14 at 10.12.33 AM.png',
+    'Screenshot 2026-06-14 at 10.12.33\u202fAM.png',
     'Screen Recording 2026-06-14 at 10.12.33 AM.mov',
+    'Screen Recording 2026-06-14 at 10.12.33\u202fPM.mov',
     'CleanShot 2026-06-14 at 14.05.12@2x.png',
     '20260614_184210.jpg',
     'photo.jpg',
@@ -111,7 +115,12 @@ test('buildPersonAwarePhotoFilename and sanitizeAttachmentRename build safe name
     given: 'people names, non-person paths, device defaults, existing named photos, and manual rename inputs',
     should: 'extract first names, replace previous person prefixes cleanly, and validate manual renames safely',
     actual: {
-      firstNames: [firstNameOf('Jane Doe'), firstNameOf('people/Maya-Lin.md'), firstNameOf('projects/Atlas')],
+      firstNames: [
+        firstNameOf('Jane Doe'),
+        firstNameOf('people/Maya-Lin.md'),
+        firstNameOf('people/2024/al/Alex-Rivera.md'),
+        firstNameOf('projects/Atlas'),
+      ],
       segments: [
         formatPeopleNameSegment(['Jane Doe']),
         formatPeopleNameSegment(['Jane Doe', 'Maya Lin']),
@@ -199,7 +208,7 @@ test('buildPersonAwarePhotoFilename and sanitizeAttachmentRename build safe name
       manualTraversal: sanitizeAttachmentRename('../escape.jpg', 'IMG_4821.jpg'),
     },
     expected: {
-      firstNames: ['Jane', 'Maya', ''],
+      firstNames: ['Jane', 'Maya', 'Alex', ''],
       segments: ['Jane', 'Jane-and-Maya', 'Jane-Maya-Alex'],
       naturalSceneWithPerson: '2026-06-14_Jane-at-the-park.jpeg',
       exifOverridesStaleDate: '2026-06-14_14-35_Jane-at-the-park.jpeg',

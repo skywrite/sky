@@ -26,7 +26,8 @@ export function revealCommandFor(absolutePath: string, platform: NodeJS.Platform
     const winPath = absolutePath.replaceAll('/', '\\')
     return { command: 'explorer.exe', args: [`/select,${winPath}`] }
   }
-  const uri = pathToFileURL(absolutePath).href
+  // dbus-send splits array:string values on `,`, so commas in file:// URIs must be percent-encoded.
+  const uri = pathToFileURL(absolutePath).href.replaceAll(',', '%2C')
   return {
     command: 'dbus-send',
     args: [

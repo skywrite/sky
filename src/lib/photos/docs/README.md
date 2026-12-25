@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Photos, Videos, and Local Face Recognition
@@ -49,15 +49,25 @@ while leaving a person's `lastInteraction` date driven by actual conversations a
   OS-specific file reveal (**Show in Finder**, **Show in Explorer**, or **Show in Files**) is shown only inside the full
   viewer and only when browsing directly on the local host (`localhost` / `127.0.0.1` / `::1`).
   Supports EXIF/QuickTime capture prefixes (`YYYY-MM-DD_HH-MM_`), GPS map view with city-level Sky Places tagging,
-  automatic captioning and descriptive naming on dropped photos and short videos (sampled across up to 4 keyframes),
+  automatic captioning and descriptive naming on dropped photos and short videos (sampled across up to 4 keyframes,
+  plus a brief speech transcript excerpt from File Transcription when audible audio is present),
   automatic renaming with identified or tagged people's first names (collapsing 4+ people via Sky Groups, shared
-  surnames, or `Group`), one-click suggested renames, manual renaming, and inline **Undo** while keeping frontmatter
-  `attachments:`, inline Markdown image links, sibling day notes, and the local face store in sync.
-  Confirmed face boxes fade out until hovered on the photo or right-side panel, and background strangers can be
-  ignored locally per photo (`ignored` regions in `LocalFaceStore`).
-- **Settings (`Settings → AI → Models → By Task`):** Registers the `photo-description` task under **Documents** and
-  provides switches for local face recognition, ONNX model pack selection and download, automatic device-default
-  renaming, and clearing local face data.
+  surnames, or `Group`), automatic caption updates on person tagging, one-click suggested renames, manual renaming, and
+  inline **Undo** while keeping frontmatter `attachments:`, inline Markdown image links, sibling day notes, and the
+  local face store in sync.
+  Confirmed face boxes fade out at rest and reveal when mousing near a face, clicking a face card, or hovering a
+  **People & Links** chip; background strangers can be ignored locally per photo (`ignored` regions in
+  `LocalFaceStore`).
+- **Person page (`Recent Photos`):** Person profiles group linked visual media by `Month Year · City` above **Recent
+  Activity** and open the cross-document **MediaViewer** with a **From** card and `sky · <file> · <person>` tab title.
+- **Personal Moments (`/<ymd>/moments/<slug>`):** Multi-photo and short-video drops onto a Day page auto-import into
+  a dedicated Moment document (`actions/moments/<slug>.md`) with isolated attachments under
+  `attachments/YYYY/MM/DD/moments/<slug>/`, synthesized titles, closed-menu `moment-tags` enrichment, tilted photo
+  stacks on the Day page, verified Source Trash with Undo, and hidden duplicate visual thumbnails in the Details rail.
+- **Settings (`Settings → AI → Models → By Task`):** Registers the `photo-description` and `moment-tags` tasks under
+  **Documents** and provides switches for local face recognition, ONNX model pack selection and SHA-256-verified
+  download, automatic device-default renaming, first names in filenames (`firstNamesInFilenames`), and clearing local
+  face data.
 - **People profile (`Face Recognition`):** Displays the local example count for a person and offers **Forget this
   person**, which removes local vectors without modifying document `rel:` tags, captions, filenames, or original files.
 
@@ -208,8 +218,8 @@ Sky detects `darwin/x64` dynamically and degrades gracefully without crashing `s
     `ffmpeg`).
   - Full-screen **MediaViewer** with zoom, video playback, keyboard navigation, and browser tab titles.
   - **Show in Finder** (`open -R`) and **Open original**.
-  - Captions, manual `rel:` people tagging, People backlinks, and AI **Photo Description** / **Suggest caption** (via
-    any configured vision model in **Settings → AI → Models → By Task**).
+  - Captions, manual `rel:` people tagging, People backlinks, and **Photo & video descriptions** / **Suggest caption**
+    (via any configured vision model in **Settings → AI → Models → By Task**).
 - **What is unavailable by default on Intel Mac:**
   - Local ONNX face detection and recognition (`Settings → AI → Models → By Task` and the viewer's Face Recognition
     section display an informative message explaining why local ONNX inference is unavailable on `darwin/x64`).
@@ -226,8 +236,8 @@ Sky detects `darwin/x64` dynamically and degrades gracefully without crashing `s
 - **Thumbnails missing for videos:** Verify `ffmpeg` and `ffprobe` are installed and reachable on `PATH`.
 - **HEIC photo displays a fallback icon on Linux or Windows:** Your `sharp` binary may lack `libheif`; click **Open
   original** or install a `libheif`-enabled `libvips` build.
-- **Model download fails or stalls:** Sky downloads model files atomically via `.partial` files into
-  `~/.sky/models/face/<pack>/`.
+- **Model download fails or stalls:** Sky streams model files into `.partial` files inside
+  `~/.sky/models/face/<pack>/` and verifies SHA-256 digests before moving them into place.
   Re-clicking **Download model** safely resumes any missing file without leaving partial weights behind.
   You can also inspect or delete `~/.sky/models/face/` manually at any time.
 - **Resetting face recognition:** Use **Clear recognition data** in **Settings → AI → Models → By Task**, or **Forget

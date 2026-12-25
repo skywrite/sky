@@ -45,9 +45,9 @@ export interface PhotosConfig {
   faceRecognition: boolean
   /** Local model pack: 'buffalo_l' (Immich default, personal/non-commercial) or 'auraface_v1' (Apache 2.0). */
   faceModel: FaceRecognitionModelId
-  /** Rename newly dropped device-default image filenames using the photo-description AI task (default: false). */
+  /** Rename newly dropped device-default photos/short videos using the photo-description AI task (default: true). */
   autoDescribe: boolean
-  /** Include confirmed first names in auto-generated filenames (default: false). */
+  /** Include confirmed first names in auto-generated filenames (default: true). */
   firstNamesInFilenames: boolean
 }
 

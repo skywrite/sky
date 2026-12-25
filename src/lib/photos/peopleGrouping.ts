@@ -5,6 +5,7 @@
  *   surnames (e.g. "Smith family" or "Smith and Jones families"), falling back to "Group" for mixed crowds.
  */
 
+import * as path from 'node:path'
 import slugify from '#lib/string/slugify.ts'
 import { groupDirectory } from '#shared/models/Group/mod.ts'
 import { groupKey } from '#shared/models/Group/names.ts'
@@ -49,12 +50,21 @@ const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md', 
 export function parsePersonRef(entry: string): ParsedPersonRef | null {
   const trimmed = entry.trim()
   if (!trimmed) return null
-  const hadPeoplePrefix = /^people\//i.test(trimmed)
-  const stripped = trimmed
+  const normalized = trimmed.replaceAll('\\', '/')
+  const hadPeoplePrefix = /^people\//i.test(normalized)
+  let stripped = normalized
     .replace(/^people\//i, '')
     .replace(/\.md$/i, '')
     .trim()
-  if (!stripped || stripped.includes('/')) return null
+  if (!stripped) return null
+  if (hadPeoplePrefix) {
+    // Support hierarchical Sky People paths (`people/2024/ja/Jane-Doe.md`) while rejecting traversal segments.
+    const parts = stripped.split('/').filter(Boolean)
+    if (parts.length === 0 || parts.some((p) => p === '.' || p === '..')) return null
+    stripped = parts.at(-1)!
+  } else if (stripped.includes('/')) {
+    return null
+  }
 
   const normalizedWords = (hadPeoplePrefix ? stripped.replaceAll('-', ' ') : stripped)
     .replaceAll('_', ' ')
@@ -108,10 +118,7 @@ export function photoGroupsFromStore(store?: MarkdownStore | null): PhotoGroupIn
     for (const member of group.members) {
       const name = typeof member.doc.name === 'string' ? member.doc.name : ''
       if (name) memberKeys.add(groupKey(name))
-      const base = member.path
-        .replace(/^people\//i, '')
-        .replace(/\.md$/i, '')
-        .replaceAll('-', ' ')
+      const base = path.basename(member.path, '.md').replaceAll('-', ' ').trim()
       if (base) memberKeys.add(groupKey(base))
     }
     out.push({ name: group.name, memberKeys, memberCount: group.members.length })

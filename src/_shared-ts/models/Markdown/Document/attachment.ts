@@ -86,7 +86,7 @@ export function attachmentsToYaml(attachments: Attachment[]): Record<string, unk
   return attachments.map((a) => {
     const entry: Record<string, unknown> = { file: a.file }
     if (a.rel && a.rel.length > 0) {
-      entry.rel = a.rel.some((name) => name.includes(',')) ? [...a.rel] : a.rel.join(', ')
+      entry.rel = a.rel.some((name) => name.includes(',') || name.includes(';')) ? [...a.rel] : a.rel.join(', ')
     }
     if (a.caption && a.caption.trim() !== '') {
       entry.caption = a.caption.trim()

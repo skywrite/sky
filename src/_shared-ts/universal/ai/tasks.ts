@@ -122,9 +122,9 @@ export const TASK_GROUPS = [
       {
         id: 'photo-description',
         label: 'Photo & video descriptions',
-        description: 'Describe newly dropped photos and short videos for filenames and captions',
+        description: 'Describe newly dropped photos and short videos for filenames, captions, and moment titles',
         instructions:
-          'Use an image-capable model. It receives only resized frames stripped of metadata — never your journal text, filenames, People profiles, or face vectors.',
+          'Use an image-capable model. It receives resized frames stripped of metadata, confirmed first names (for 1–3 people) when naming with people, and a brief speech excerpt from your File Transcription engine for short videos with audio — never your journal text, filenames, surnames, People profiles, or face vectors.',
         role: 'balanced',
         effort: 'low',
       },
@@ -186,6 +186,13 @@ export const TASK_GROUPS = [
         description: 'Setup questions and agent brief',
         instructions: 'Ask follow-up questions and turn your answers into a brief for a new agent.',
         role: 'reasoning',
+      },
+      {
+        id: 'agent-identity',
+        label: 'Agent identity',
+        description: 'Suggest a name and portrait description from the agent brief',
+        instructions: 'Design a fictional adult character for the role. The photo is generated separately at creation.',
+        role: 'fast',
       },
       {
         id: 'agent-coding',

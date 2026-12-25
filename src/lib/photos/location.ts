@@ -87,10 +87,14 @@ export async function resolvePhotoCityLocation(input: {
           ? placesStore.index().find((p) => !p.archived && p.googlePlaceId === found.googlePlaceId)
           : undefined
         const matched = existingByGoogle
-          ? { ref: existingByGoogle.ref, label: placesStore.matchText(existingByGoogle.ref)?.label ?? label }
+          ? {
+              ref: existingByGoogle.ref,
+              label: placesStore.matchText(existingByGoogle.ref)?.label ?? label,
+              needsCreation: false,
+            }
           : placesStore.matchText(label)
 
-        if (matched) {
+        if (matched && !matched.needsCreation) {
           return {
             label: matched.label,
             ref: matched.ref,

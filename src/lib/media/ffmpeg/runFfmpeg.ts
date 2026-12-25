@@ -8,6 +8,10 @@ export interface RunFfmpegOptions {
    * failed" does not say which file or which step.
    */
   describe?: string
+  /** Optional wall-clock timeout in milliseconds before killing the subprocess. */
+  timeout?: number
+  /** Optional abort signal propagated to the subprocess. */
+  signal?: AbortSignal
 }
 
 /**
@@ -40,7 +44,10 @@ export default async function runFfmpeg(
   // stops one forgotten flag from turning a one-line failure into fifteen. Both
   // options are last-wins, so a caller that wants the detail can pass its own
   // `-v` after these.
-  const result = await runCommand(binary, ['-hide_banner', '-v', 'error', ...args])
+  const result = await runCommand(binary, ['-hide_banner', '-v', 'error', ...args], {
+    ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+  })
 
   if (!result.success) {
     throw new Error(`${options.describe ?? `${binary} failed`}: ${result.stderr.trim() || `exited ${result.code}`}`)

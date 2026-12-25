@@ -1,6 +1,6 @@
 ---
 created: 2026-08-11
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Dependencies
@@ -32,7 +32,7 @@ If you never run those commands, you never need the tool.
 
 | Tool | Needed by | Install |
 |---|---|---|
-| **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings, and video poster frames / duration in the web app | `brew install ffmpeg` (`apt install ffmpeg` on Linux, `winget install Gyan.FFmpeg` on Windows) |
+| **ffmpeg** (with ffprobe) | `audio:transcript:create` for new audio and video recordings, plus web app video poster frames, duration/QuickTime capture metadata, multi-frame keyframe and short-clip audio extraction for video descriptions, and `moment:new --from-media` | `brew install ffmpeg` (`apt install ffmpeg` on Linux, `winget install Gyan.FFmpeg` on Windows) |
 | **pandoc** | `summary:doc` on `.pptx` and `.keynote` files | `brew install pandoc` |
 | **agent-slack** | [Slack](#slack) session recovery, drafts and CLI exports | [stablyai/agent-slack](https://github.com/stablyai/agent-slack) |
 | **device-location** | `util:location`, `day:location`, and the location lookup inside `day:start` | [skywrite/DeviceLocation](https://github.com/skywrite/DeviceLocation) |
