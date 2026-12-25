@@ -41,6 +41,7 @@ import {
   repairIncident,
 } from './assignment.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
+import { resumeHold, updateProjectTodos } from './assignmentProgress.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { modelAnswers } from './modelCheck.ts'
@@ -636,6 +637,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const recheckDraft = draft?.state === 'waiting'
       if (recheckDraft && !evidence?.changed.length)
         return nothing(id, now, trigger, 'No new shared evidence for the outstanding question.')
+      if (assigned && trigger !== 'manual' && resumeHold(workstream, now))
+        return nothing(id, now, trigger, 'Waiting for the next planned check.')
       const limit =
         effortLimit(grant, runs, now) ??
         (assigned && trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
@@ -800,6 +803,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         let actionVerification: ActionVerification | undefined
         let actionNeedsRevision = false
         let checkingPartial = false
+        let continuing = false
         let reportGrant: ReportDeliveryGrant | undefined
         let reportSourceVersions: Record<string, string> | undefined
         let reportMissingInputs: string[] = []
@@ -884,56 +888,73 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             // model an additional opportunity to change the VM or to assert that the retry worked.
             generate = async () => outcome.report
           }
+          const assignment = assigned
+            ? await assignmentReview(
+                workstream,
+                previousArtifacts[0],
+                generate,
+                signal,
+                sharedDocuments,
+                guest ? checks : undefined,
+              )
+            : undefined
           const proposal = WorkstreamReviewSchema.parse(
-            assigned
-              ? await assignmentReview(
+            assignment ??
+              (await propose(
+                {
+                  now,
+                  request: request ?? '',
                   workstream,
-                  previousArtifacts[0],
-                  generate,
-                  signal,
-                  sharedDocuments,
-                  guest ? checks : undefined,
-                )
-              : await propose(
-                  {
-                    now,
-                    request: request ?? '',
-                    workstream,
-                    sources: sources.map((source) => reportingSource(source, workstream)),
-                    pinnedProjectDocuments: pinned,
-                    previousArtifacts,
-                    communications,
-                    omittedSources: Math.max(0, workstream.sources.length - sources.length),
-                    authority: { ...grant, mode: grant.mode === 'off' ? 'assist' : grant.mode },
-                    eligibleActivityIds,
-                    communicationPreparation: Boolean(prepareCommunication),
-                    relatedWork: relatedContext(workstream, records),
-                    existingWorkstreams: records
-                      .filter((record) => record.id !== id)
-                      .slice(0, 100)
-                      .map((record) => ({
-                        id: record.id,
-                        title: record.title,
-                        outcome: record.outcome,
-                        parentId: record.parentId,
-                        state: record.state,
-                        relations: record.relations,
-                        activities: record.activities.slice(0, 12).map(({ id, title, outcome, state, result }) => ({
-                          id,
-                          title,
-                          outcome,
-                          state,
-                          result,
-                        })),
-                        omittedActivities: Math.max(0, record.activities.length - 12),
+                  sources: sources.map((source) => reportingSource(source, workstream)),
+                  pinnedProjectDocuments: pinned,
+                  previousArtifacts,
+                  communications,
+                  omittedSources: Math.max(0, workstream.sources.length - sources.length),
+                  authority: { ...grant, mode: grant.mode === 'off' ? 'assist' : grant.mode },
+                  eligibleActivityIds,
+                  communicationPreparation: Boolean(prepareCommunication),
+                  relatedWork: relatedContext(workstream, records),
+                  existingWorkstreams: records
+                    .filter((record) => record.id !== id)
+                    .slice(0, 100)
+                    .map((record) => ({
+                      id: record.id,
+                      title: record.title,
+                      outcome: record.outcome,
+                      parentId: record.parentId,
+                      state: record.state,
+                      relations: record.relations,
+                      activities: record.activities.slice(0, 12).map(({ id, title, outcome, state, result }) => ({
+                        id,
+                        title,
+                        outcome,
+                        state,
+                        result,
                       })),
-                    previousRun: latest ?? null,
-                  },
-                  signal,
-                ),
+                      omittedActivities: Math.max(0, record.activities.length - 12),
+                    })),
+                  previousRun: latest ?? null,
+                },
+                signal,
+              )),
           )
           next = applyReview(workstream, proposal, grant.mode === 'off' ? 'assist' : grant.mode)
-          if (assigned && next.assignment) next.assignment.observedSources = sharedVersions
+          if (assignment && next.assignment) {
+            next.assignment.observedSources = sharedVersions
+            if (assignment.todos) updateProjectTodos(next, assignment.todos)
+            if (assignment.progress) {
+              continuing = true
+              const activity = next.activities.find((a) => a.id === draftActivity)!
+              activity.state = 'ready'
+              activity.waitingFor = ''
+              delete activity.actionVerification
+              next.assignment.progress = {
+                summary: assignment.summary,
+                notes: assignment.progress.notes,
+                resumeAt: later(now, assignment.progress.resumeInMinutes ?? 5),
+              }
+            } else if (!assignment.waitingFor) delete next.assignment.progress
+          }
           summary =
             !assigned && (proposal.decisionAssessments?.length || proposal.artifact || proposal.communication)
               ? 'Reviewed the current work.'
@@ -1111,7 +1132,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                     : `\nThe deliverable needs review: ${actionVerification.reasons.join(' ')}`
             }
           }
-          if (assigned && ((!artifact && !checkingPartial) || proposal.waitingFor)) {
+          if (assigned && !continuing && ((!artifact && !checkingPartial) || proposal.waitingFor)) {
             const activity = next.activities.find((a) => a.id === draftActivity)!
             activity.state = 'waiting'
             activity.waitingFor =
@@ -1233,7 +1254,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         next.sky = {
           ...next.sky,
           lastReviewedAt: now,
-          nextReviewAt: later(now, nextCheckMinutes),
+          nextReviewAt:
+            continuing && next.assignment?.progress ? next.assignment.progress.resumeAt : later(now, nextCheckMinutes),
           lastSummary: summary,
         }
         delete next.sky.error
@@ -1251,7 +1273,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           id: randomUUID(),
           at: now,
           actor: 'sky',
-          kind: artifact ? 'prepared' : 'reviewed',
+          kind: continuing ? 'progress' : artifact ? 'prepared' : 'reviewed',
           summary,
           operationId: run.id,
         })

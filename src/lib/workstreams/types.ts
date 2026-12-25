@@ -63,6 +63,7 @@ export const ActivitySchema = z
     kind: z.enum(['action', 'decision', 'report']).default('action'),
     state: ActivityState.default('ready'),
     executor: z.enum(['human', 'sky']).default('human'),
+    assignmentTodo: z.literal(true).optional(),
     outcome: z.string().default(''),
     notes: z.string().default(''),
     result: z.string().default(''),
@@ -220,6 +221,13 @@ export const WorkstreamSchema = z
         retries: z.number().int().default(0),
         observedSources: z.record(z.string(), z.string()).optional(),
         initiativeSource: z.string().optional(),
+        progress: z
+          .object({
+            summary: z.string().min(1).max(1200),
+            notes: z.string().min(1).max(12000),
+            resumeAt: z.string(),
+          })
+          .optional(),
         repairIncident: z
           .string()
           .regex(/^[a-f0-9]{64}$/)

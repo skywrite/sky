@@ -71,7 +71,7 @@ export async function acceptAssignment(
         title: input.title,
         intent: input.brief,
         due: input.due,
-        outcome: 'Complete the assignment and deliver a private draft or report for the owner to review.',
+        outcome: 'Accomplish the assignment, track progress as needed and provide the verified result for review.',
         assignment: {
           profile,
           ...(input.document && { document: input.document }),
@@ -103,7 +103,7 @@ export async function acceptAssignment(
     SkySchema.parse({
       mode: 'assist',
       instruction:
-        'Work within this assignment. Return a private draft or verified work report. Ask for any missing facts.',
+        'Manage this assignment within its permissions. Continue useful work independently and return a verified result. Ask for decisions when necessary.',
       reviewEveryHours: 1,
       actionPolicies: {
         [draftActivity]: {

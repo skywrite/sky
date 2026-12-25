@@ -2,6 +2,7 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
+import { progress, projectTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import type { WorkstreamStore } from './store.ts'
 import { WorkstreamError, type Activity, type SkyGrant, type Workstream, type WorkstreamRun } from './types.ts'
 
@@ -137,7 +138,7 @@ export function assignmentSources(work: Workstream) {
   }))
 }
 
-/** The model receives the assigned material and can return only a draft or a question. */
+/** Progress stays in this project. Only a final deliverable goes to the independent checker. */
 export async function assignmentReview(
   work: Workstream,
   previous: { id: string; content: string; error?: string; truncated: boolean } | undefined,
@@ -145,13 +146,13 @@ export async function assignmentReview(
   signal: AbortSignal,
   sharedDocuments: SharedSource[] = [],
   checks?: AssignmentChecks,
-): Promise<WorkstreamReview> {
+): Promise<WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos'>> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   if (previous?.error || previous?.truncated)
     throw new WorkstreamError('Restore the last draft or shorten it before requesting changes.')
   const origin = work.assignment?.initiativeSource
   const missing = origin?.startsWith('shared-') && !sharedDocuments.some((doc) => doc.id === origin)
-  const result = missing
+  const result: AssignmentAnswer = missing
     ? {
         draft: '',
         summary: 'The original shared document is unavailable.',
@@ -161,6 +162,9 @@ export async function assignmentReview(
     : await generate(
         {
           ...assignmentContext(work),
+          projectId: work.id,
+          progress: work.assignment?.progress,
+          projectTodos: projectTodos(work).map(({ title, state }) => ({ title, done: state === 'done' })),
           attachedDocument: work.assignment?.document,
           ...(sharedDocuments.length ? { sharedDocuments } : {}),
           title: work.title,
@@ -175,9 +179,15 @@ export async function assignmentReview(
         checks,
       )
   const { draft, question, summary } = result
-  if (!draft && !question)
-    throw new WorkstreamError('The agent returned neither a draft nor a question. Retry this assignment.')
+  if (result.progress && (draft || question || isHealthInvestigation(work)))
+    throw new WorkstreamError('Progress must be saved separately from a draft, decision or health investigation.')
+  if (!draft && !question && !result.progress)
+    throw new WorkstreamError(
+      'The agent stopped without saving progress, a draft or a question. Retry this assignment.',
+    )
   return {
+    progress: result.progress && progress.parse(result.progress),
+    todos: result.todos,
     summary,
     understanding: summary,
     waitingFor: question,

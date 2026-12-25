@@ -70,7 +70,7 @@ export function guestAssignments(projects: Projects) {
       summary =
         activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
           ? activeRun.summary
-          : 'Preparing the draft and checking it against the brief.'
+          : 'Working on the assignment and checking results against the brief.'
     } else if (previous?.phase === 'awaiting_recovery') {
       status = 'queued'
       summary = previous.summary
@@ -82,17 +82,17 @@ export function guestAssignments(projects: Projects) {
           ? 'The project reached its effort limit. Review its limits in Projects.'
           : /times in a row|No model has answered/.test(work.sky.error)
             ? work.sky.error
-            : 'Drafting failed. Check the agent’s Reasoning model connection and project history, then retry.'
+            : 'The assignment stopped. Check the agent’s Reasoning model connection and project history, then retry.'
+    } else if (cutOff(previous)) {
+      status = 'queued'
+      summary =
+        previous!.summary +
+        (previous!.modelAway ? ' Sky continues once it answers again.' : ' Sky continues it at the next project check.')
     } else {
       status = 'queued'
-      summary = cutOff(previous)
-        ? previous!.summary +
-          (previous!.modelAway
-            ? ' Sky continues once it answers again.'
-            : ' Sky continues it at the next project check.')
-        : draft
-          ? 'A revision is queued for the next project check.'
-          : 'Queued in the agent’s notebook.'
+      summary =
+        work.assignment?.progress?.summary ??
+        (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.')
     }
     return {
       id: work.id,
@@ -179,8 +179,9 @@ export function guestAssignments(projects: Projects) {
           summary = input.feedback
         } else {
           assignment.retries++
-          summary = 'Requested another drafting attempt.'
+          summary = 'Requested another attempt.'
         }
+        if (assignment.progress) assignment.progress.resumeAt = at
         delete assignment.approvedDigest
         delete task.actionVerification
         delete work.sky.error

@@ -158,6 +158,145 @@ async function fixture() {
   }
 }
 
+test('An agent checkpoints its own work and continues on schedule across a restart and a new day', async () => {
+  const f = await fixture()
+  const title = 'Compare the catalog'
+  const notes = 'Checked ten items. Recheck the pending change before touching that file.'
+  const summary = 'Ten items checked. One decision outstanding.'
+  const todo = 'Check remaining items'
+  const inputs: ai.WorkstreamAIContext[] = []
+  try {
+    const id = await f.assign(title)
+    const scan = (time: string) =>
+      scanWorkstreams({
+        ...f.runtime(),
+        now: time,
+        draft: async (input) => {
+          inputs.push(input)
+          if (inputs.length === 1)
+            return {
+              draft: '',
+              question: '',
+              summary,
+              progress: { notes, resumeInMinutes: 20 },
+              todos: [
+                { title: todo, done: false },
+                { title, done: true },
+              ],
+            }
+          if (inputs.length === 2)
+            return { draft: '', question: 'Include the sample?', summary: 'Checked all other items.' }
+          return {
+            draft: 'Ready for review.',
+            question: '',
+            summary: 'All checked.',
+            todos: [{ title: todo, done: true }],
+          }
+        },
+        verifyAction: f.execution.verifyAction,
+      })
+    const firstPass = await scan(today + ' 23:50')
+    const before = (await f.store.get(id))!
+    const report = guestAssignments({
+      store: f.store,
+      now: () => '2026-01-13 00:31',
+      wakeAssignments: async () => {},
+      setup: async () => {},
+      planDay: async () => before,
+      run: async () => {
+        throw new Error('Unexpected run')
+      },
+      automation: async () => ({ name: 'workstreams', status: 'active' }),
+    })
+    const selected = await report.details(id)
+    f.changeDay('2026-01-13')
+    const early = await scan('2026-01-13 00:09')
+    assert({
+      given: 'a checkpoint, an attempt to finish the main assignment as a to-do, and a new day',
+      should: 'keep one scheduled assignment, carry its link to Today and leave the owner alone',
+      actual: [
+        firstPass.reviewed,
+        before.artifacts.length,
+        before.activities.map((a) => [a.title, a.state]),
+        selected?.status,
+        selected?.summary,
+        selected?.draft,
+        early.reviewed,
+        inputs.length,
+        (await f.plan()).includes('?activity=draft'),
+        before.assignment?.progress?.resumeAt,
+      ],
+      expected: [
+        1,
+        0,
+        [
+          [title, 'ready'],
+          [todo, 'ready'],
+        ],
+        'queued',
+        summary,
+        '',
+        0,
+        1,
+        true,
+        '2026-01-13 00:10',
+      ],
+    })
+    const secondPass = await scan('2026-01-13 00:10')
+    const waiting = await report.details(id)
+    const paused = await scan('2026-01-13 00:30')
+    assert({
+      given: 'a fresh worker at the chosen time',
+      should: 'resume once with notes and the project list and wait when only the owner can unblock the work',
+      actual: [
+        secondPass.reviewed,
+        inputs.length,
+        inputs[1]?.progress,
+        inputs[1]?.projectTodos,
+        waiting?.status,
+        waiting?.summary,
+        paused.reviewed,
+      ],
+      expected: [
+        1,
+        2,
+        before.assignment?.progress,
+        [{ title: todo, done: false }],
+        'waiting',
+        'Include the sample?',
+        0,
+      ],
+    })
+    await report.submit('atlas', { action: 'revise', id, revision: waiting!.revision, feedback: 'Yes.' })
+    await scan('2026-01-13 00:32')
+    const after = (await f.store.get(id))!
+    assert({
+      given: 'the owner answers a blocking question',
+      should: 'retain the notes and answer for the next turn and send only the verified result to review',
+      actual: [
+        inputs.length,
+        inputs[2]?.progress,
+        inputs[2]?.clarifications,
+        after.assignment?.progress,
+        after.activities[1].state,
+        after.artifacts.length,
+        (await report.details(id))?.status,
+      ],
+      expected: [
+        3,
+        { summary, notes, resumeAt: '2026-01-13 00:31' },
+        [{ question: 'Include the sample?', answer: 'Yes.' }],
+        undefined,
+        'done',
+        1,
+        'review',
+      ],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('a guest prioritizes competing briefs, parks a partial draft, then resumes only the affected work', async () => {
   const f = await fixture()
   try {

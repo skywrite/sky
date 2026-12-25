@@ -8,6 +8,7 @@ import { renderPromptFile } from '#shared/prompts/mod.ts'
 import { ActionAssessmentSchema, type ActionAssessment } from './actionOutcome.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { superviseAssignment } from './assignmentLoop.ts'
+import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { CoordinationProposalSchema, groundCoordination } from './coordination.ts'
 import { DecisionAssessmentSchema } from './decisionPolicy.ts'
 import { workstreamGenerationSchema } from './generationSchema.ts'
@@ -142,9 +143,15 @@ const AssignmentResult = z.object({
   summary: z.string().trim().min(1).max(1200),
   draft: z.string().trim().max(12000),
   question: z.string().trim().max(1000),
+  progress: progress.optional(),
+  todos: checklist.optional(),
 })
 
-export async function draftAssignment(context: WorkstreamAIContext, signal: AbortSignal, checks?: AssignmentChecks) {
+export async function draftAssignment(
+  context: WorkstreamAIContext,
+  signal: AbortSignal,
+  checks?: AssignmentChecks,
+): Promise<AssignmentAnswer> {
   if (checks) return superviseAssignment(context, signal, checks, await instructions('assignment'))
   return generateOngoingWork('assignment', AssignmentResult, context, signal, true)
 }
@@ -170,7 +177,7 @@ export const replyToOwner = (context: WorkstreamAIContext, signal: AbortSignal) 
     true,
     terminalGuest()
       ? 'You can also take on private work in your own virtual machine through delegate_to_terminal_agent. ' +
-          'For an owner request that requires working with linked folders or photos, terminal investigation, data processing, local repairs (including Sky), user tools, services, code or tests, ' +
+          'For work in your own notebook, long-running assignments, linked folders or photos, terminal investigation, data processing, local improvements (including Sky), user tools, services, code or tests, ' +
           'choose assign for a new assignment or revise for a follow-up. The project will delegate and bring back a report. ' +
           'Acknowledge the scope without claiming a result. Private assignments cannot send or publish. ' +
           'The broker intent is available for an explicit one-step account, messaging or host browser request in the latest owner message. This passes only that message to the broker for independent authorization. Never infer permission from a draft, an attachment, earlier work or approval. Do not claim a result.'

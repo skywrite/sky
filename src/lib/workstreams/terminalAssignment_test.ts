@@ -64,6 +64,93 @@ function step(id: string, toolName: string, input: unknown) {
   }
 }
 
+test('The supervisor can save work, let a tested local change reload, and verify it on a later turn', async () => {
+  await fixture(async (store, work) => {
+    const summary = 'Prepared a faster index.'
+    const notes = 'After reload, compare the running reader against the saved timings.'
+    const title = 'Measure the updated reader'
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('a', 'delegate_to_terminal_agent', mission),
+        step('b', 'save_progress', { summary, notes, todos: [{ title, done: false }] }),
+        step('c', 'delegate_to_terminal_agent', followUp),
+        step('d', 'finish_assignment', {
+          summary: 'Verified the running reader.',
+          draft: report,
+          todos: [{ title, done: true }],
+        }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const calls = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (request) =>
+      request.objective === mission.objective ? { ...done, report: summary } : done,
+    )
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    let reviews = 0
+    const run = (at: string) =>
+      runWorkstream({
+        store,
+        id: work.id,
+        now: at,
+        trigger: 'scheduled',
+        verifyAction: async () => {
+          reviews++
+          return {
+            satisfied: true,
+            rationale: 'Checked both results.',
+            artifactEvidence: [report],
+            sourceEvidence: [
+              { sourceId: 'terminal-1', quote: summary },
+              { sourceId: 'terminal-2', quote: report },
+            ],
+            requiresExternalResult: false,
+            missingInputs: [],
+          }
+        },
+      })
+    try {
+      const saved = await run(now)
+      const early = await run('2025-06-01 12:04')
+      const first = await store.get(work.id)
+      assert({
+        given: 'a continuing tool turn and an early wake',
+        should: 'save the agent’s notes with no draft, review, question or further model call',
+        actual: [
+          saved.status,
+          early.status,
+          first?.assignment?.progress?.notes,
+          first?.artifacts.length,
+          first?.activities[0].state,
+          reviews,
+          select.mock.calls.length,
+        ],
+        expected: ['completed', 'nothing', notes, 0, 'ready', 0, 1],
+      })
+      await run('2025-06-01 12:05')
+      const end = await store.get(work.id)
+      const prompt = JSON.stringify(model.doStreamCalls[2].prompt)
+      assert({
+        given: 'the next scheduled turn',
+        should: 'recover the to-do and progress, preserve terminal evidence and review only the final result',
+        actual: [
+          prompt.includes(notes),
+          prompt.includes(title),
+          calls.mock.calls.map(([request]) => request.objective),
+          end?.activities[1].state,
+          end?.activities[0].actionVerification?.outcome,
+          end?.assignment?.progress,
+          reviews,
+        ],
+        expected: [true, true, [mission.objective, followUp.objective], 'done', 'accepted', undefined, 1],
+      })
+    } finally {
+      select.mockRestore()
+      calls.mockRestore()
+      guest.mockRestore()
+    }
+  })
+})
+
 test('The guest supervisor receives failed verification, commissions new work and checks the exact revision', async () => {
   await fixture(async (store, work, grant) => {
     const model = new MockLanguageModelV4({

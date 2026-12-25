@@ -20,6 +20,7 @@ import {
   repairBaseline,
   repairIncident,
 } from './assignment.ts'
+import { resumeHold } from './assignmentProgress.ts'
 import type { WorkstreamScanReport } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { Id, type WorkstreamRecord, type WorkstreamRun } from './types.ts'
@@ -88,7 +89,7 @@ async function inspect(
   const { store, now } = options
   const task = work.activities.find((a) => a.id === draftActivity)
   const grant = await store.getGrant(work.id)
-  const hold = assignmentHold(work, task, grant)
+  const hold = assignmentHold(work, task, grant) ?? resumeHold(work, now)
   if (hold || !task) return hold || 'Missing draft activity.'
   if (task.kind !== 'action' || task.subworkstreamId || !prerequisitesMet(task, records))
     return 'Waiting for a prerequisite in Projects.'

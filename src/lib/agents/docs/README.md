@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Agent setup
@@ -329,7 +329,7 @@ The next scan continues an attempt that was cut off.
 An independent check can request one immediate revision before the agent asks for help.
 
 Today links up to three current priorities under **Most Important**, with actionable work above waiting work.
-The project activity remains the single to-do. Its status follows the draft, and project history records why it ran.
+Today links to the assigned outcome. The agent can organize the supporting work as to-dos inside the project.
 Only replace focus rows the agent wrote and the owner left untouched. Preserve summarized days.
 Reminders stay separate from assignment scheduling.
 
@@ -547,15 +547,23 @@ The coding harness uses its own desktop sign-in and may send that evidence to it
 
 ### Supervising an assignment
 
-For ordinary assignments the guest runs one bounded `ChatEngine` turn with its **Reasoning** model.
+For ordinary assignments the guest runs one bounded `ChatEngine` turn per attempt with its **Reasoning** model.
 [Operational repairs](#operational-health) use a fixed sequence so report generation cannot repeat a repair.
 The project holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
+If more work remains, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
+Projects can resume on the first eligible scan after that delay (five minutes by default).
+The agent can keep working on independent items while an approval is pending.
+A blocking question pauses the assignment and preserves its notes for the answer.
+The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
+
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
 Shared excerpts alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.
+Within the VM the agent can build tools and improve its own Sky installation.
+It must preserve existing permissions, test changes and verify the result after activation.
 
 A terminal mission includes its objective, relevant context, limits and expected evidence.
 Pi calls `finish_mission` with findings, changes, checks and outstanding issues.
