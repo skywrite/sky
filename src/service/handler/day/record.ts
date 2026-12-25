@@ -12,7 +12,6 @@ import { priorityAddressKey, priorityOrderRows, priorityOrderRevision } from '#l
 import type { ReminderExpiry } from '#lib/nbfs/reminderExpiry.ts'
 import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
-import AboutMeDocument from '#shared/models/AboutMe/document/mod.ts'
 import { parseMeetingEntry } from '#shared/models/Day/document/meetings.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
@@ -141,17 +140,6 @@ export interface DayRecordInput {
   ownerNames: string[]
   /** The owner's email addresses, which count only beside their names */
   ownerAddresses?: string[]
-}
-
-/** The owner as me/about.md names them — the same identity summary:day uses. */
-export async function loadOwnerNames(aboutMePath: string | undefined): Promise<string[]> {
-  if (!aboutMePath) return []
-  try {
-    const me = AboutMeDocument.fromMarkdown(await readTextFile(aboutMePath))
-    return [me.fullName, me.firstName]
-  } catch {
-    return []
-  }
 }
 
 // --- the day file's bullets -----------------------------------------------------

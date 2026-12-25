@@ -4,7 +4,8 @@ import type { WorkstreamStorageConfig } from '#lib/workstreams/storagePaths.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
 import { hasDaySummary } from '#shared/nbfs/daySummary.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
-import { Instant, PlainDate, PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { daysBetween } from '#universal/dates/daysBetween.ts'
+import { Instant, PlainDate, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { appendTaskBlock } from './fileTaskItems.ts'
 import { blockRaw, planSection, removeBlock } from './listBlocks.ts'
 import { moveItemMarkdown } from './moveItemMarkdown.ts'
@@ -46,13 +47,6 @@ export interface ReminderRolloverResult {
   expired: number
   deduped: number
   daysCleared: string[]
-}
-
-function daysBetween(from: PlainDate, to: PlainDate): number {
-  const hours = new PlainDateTime({ date: from.ymd, time: '00:00' })
-    .until(new PlainDateTime({ date: to.ymd, time: '00:00' }))
-    .total('hours')
-  return Math.round(hours / 24)
 }
 
 function earlierMetadata(

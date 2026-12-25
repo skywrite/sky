@@ -8,10 +8,10 @@ import { hash, readOptional } from '#lib/outbox/files.ts'
 import { aiModelForTask } from '#shared/ai/models.ts'
 import splitYamlMarkdown from '#shared/models/Markdown/util/splitYamlMarkdown.ts'
 import { dayDir } from '#shared/nbfs/mod.ts'
+import { dueOf } from '#universal/dates/dueOf.ts'
 import type { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { section, textOf } from '../summaryMarkdown.ts'
-import { dueOf } from './when.ts'
 
 /** A row of a day's "Commitments Made", as the daily summary recorded it. */
 export interface Commitment {

@@ -2,10 +2,10 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { aiModelForTask } from '#shared/ai/models.ts'
+import { dueOf } from '#universal/dates/dueOf.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { hold } from '../../activity.ts'
 import { NEED_KINDS } from './types.ts'
-import { dueOf } from './when.ts'
 
 /** A request in its own words, before Sky has worked out what it asks. */
 export interface Ask {

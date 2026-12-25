@@ -1,21 +1,10 @@
-import { PlainDate, type ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { DUE } from '#universal/dates/dueOf.ts'
+import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { weekdayName } from '#universal/dates/whenLabel/mod.ts'
 import { NIGHT_ENDS } from '../day/mod.ts'
 import type { NeedDue } from './types.ts'
 
-const DUE = /^(\d{4}-\d{2}-\d{2})(?: ([01]\d|2[0-3]):([0-5]\d))?$/
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** A real day, with a time of that day or none. Anything else a model wrote is no deadline. */
-export function dueOf(value: string | null | undefined): string | null {
-  const match = DUE.exec(value?.trim() ?? '')
-  if (!match) return null
-  try {
-    return new PlainDate(match[1]!).ymd === match[1] ? match[0] : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * The clock deadlines are read against. A day still open after midnight is today until the night ends.

@@ -1,6 +1,7 @@
 import { assert, test } from '#test'
+import { dueOf } from '#universal/dates/dueOf.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { daytime, dueOf, sayDue } from './when.ts'
+import { daytime, sayDue } from './when.ts'
 
 // A Tuesday
 const now = new ZonedDateTime('2026-01-13 09:41', 'America/Chicago')

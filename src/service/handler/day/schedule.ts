@@ -19,6 +19,7 @@ import {
 import type { CalendarEvent } from '#lib/google/mod.ts'
 import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
+import { loadOwnerNames } from '#shared/models/AboutMe/loadOwnerNames.ts'
 import type PeopleStore from '#shared/models/Store/PeopleStore/mod.ts'
 import { dayDir, fetchNow } from '#shared/nbfs/mod.ts'
 import { PlainDate, PlainDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -26,7 +27,7 @@ import type { PersonScore } from '../../scoring/ScoringStore.ts'
 import type { Store } from '../../store.ts'
 import { createAttendeeNames } from './attendeeNames.ts'
 import isDay from './isDay.ts'
-import { buildDayRecord, loadOwnerNames, type MeetingRow } from './record.ts'
+import { buildDayRecord, type MeetingRow } from './record.ts'
 
 export type ScheduleState = 'past' | 'now' | 'next'
 

@@ -1,16 +1,14 @@
 import * as path from 'node:path'
 import { Hono } from 'hono'
-import { resolveGmailClient } from '#commands/all/google/email/lib/resolveGmailClient.ts'
 import { slackConnection } from '#commands/all/slack/lib/agentSlack.ts'
 import { requestSlackApi } from '#commands/all/slack/lib/slack-api.ts'
 import type { LiveChatAccess } from '#commands/lib/chat/liveChats.ts'
-import { getThread, hasGmailScope, listAccountEmails, listThreads, loadAccountTokens } from '#lib/google/mod.ts'
 import { type MacSenderLookup, openMacSenderLookup } from '#lib/macMessages/mod.ts'
+import { createGmailInboxClient } from '#lib/needsResponse/gmailClient.ts'
 import {
   createDayResolver,
   createNeedsResponseHost,
   createNeedsResponseScreen,
-  type GmailInboxClient,
   type NeedsResponseHost,
   type NeedsResponseRequests,
 } from '#lib/needsResponse/mod.ts'
@@ -19,36 +17,14 @@ import { KeychainSecretsProvider } from '#lib/secrets/KeychainSecretsProvider.ts
 import type { SecretsProvider } from '#lib/secrets/SecretsProvider.ts'
 import { decisionModel } from '#shared/ai/decisions.ts'
 import type * as Config from '#shared/config.ts'
+import { loadOwnerNames } from '#shared/models/AboutMe/loadOwnerNames.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import { fetchNowSync, readDaySync } from '#shared/nbfs/mod.ts'
 import { Instant, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { createScoreLookup } from '../../scoring/contacts.ts'
 import type { Store } from '../../store.ts'
 import { beeperOutboxClient, openBeeperChat, outboxErrorFromBeeper } from '../outbox/beeper.ts'
-import { loadOwnerNames } from './record.ts'
 import { serviceReplies, registerReplies } from './replies.ts'
-
-function createGmailInboxClient(secrets: SecretsProvider): GmailInboxClient {
-  return {
-    listAccounts: async () => {
-      const emails = await listAccountEmails(secrets)
-      const runnable: string[] = []
-      for (const email of emails) {
-        const tokens = await loadAccountTokens(secrets, email)
-        if (tokens && hasGmailScope(tokens)) runnable.push(email)
-      }
-      return runnable
-    },
-    listThreads: async (account, opts) => {
-      const client = await resolveGmailClient({ secrets, requested: account, interactive: false })
-      return listThreads(client, { q: opts.q, limit: opts.limit })
-    },
-    getThread: async (account, threadId, format) => {
-      const client = await resolveGmailClient({ secrets, requested: account, interactive: false })
-      return getThread(client, threadId, { format })
-    },
-  }
-}
 
 export interface ServiceNeedsResponseHost extends NeedsResponseHost {
   connectChats?: (access: LiveChatAccess) => void
