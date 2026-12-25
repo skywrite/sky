@@ -286,8 +286,17 @@ test(
         await page.keyboard.type('call auditors about q1')
         await page.keyboard.press('Enter')
         const goalOrder = () => professional.locator('.sky-wplan-text').allTextContents()
+        const centerGoals = () =>
+          professional.locator('ul').evaluate((list) => {
+            const scroller = list.closest<HTMLElement>('.sky-mi-scroll')
+            if (!scroller) return
+            const sRect = scroller.getBoundingClientRect()
+            const lRect = list.getBoundingClientRect()
+            scroller.scrollTop += lRect.top - sRect.top - (sRect.height - lRect.height) / 2
+          })
         const lonePersonalGrip = await button('Reorder “Walk on five mornings”').count()
         // Goals are sorted within their category by dragging the grip, without toggling their checkbox.
+        await centerGoals()
         const goalGrip = button('Reorder “call auditors about q1”')
         await goalGrip.hover()
         const firstGoal = (await professional.locator('li').first().boundingBox())!
@@ -309,12 +318,14 @@ test(
         const goalsStepped = await goalOrder()
         const gripKeptFocus = await boardGrip.evaluate((el) => el === document.activeElement)
         // With a mouse, a goal's words lift it too; dropping reorders without toggling, and Escape puts it back.
+        await centerGoals()
         const checklistTitle = professional.getByText('Sign off the Atlas checklist')
         const checklistTitleBox = (await checklistTitle.boundingBox())!
         const thirdGoalBox = (await professional.locator('li').nth(2).boundingBox())!
         await page.mouse.move(checklistTitleBox.x + 30, checklistTitleBox.y + checklistTitleBox.height / 2)
         await page.mouse.down()
-        await page.mouse.move(checklistTitleBox.x + 30, thirdGoalBox.y + thirdGoalBox.height - 6, { steps: 8 })
+        await page.mouse.move(checklistTitleBox.x + 30, thirdGoalBox.y + thirdGoalBox.height * 0.65, { steps: 8 })
+        await professional.locator('.sky-wplan-goals[data-sorting]').waitFor()
         await page.mouse.up()
         await page.waitForFunction(
           () =>
