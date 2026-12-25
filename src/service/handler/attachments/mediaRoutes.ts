@@ -398,7 +398,7 @@ export function createMediaRoutes(options: MediaRoutesOptions): Hono {
         ...(etag ? { etag } : {}),
       })
     } catch {
-      return c.json({ message: 'Preview could not be generated for this file.' }, 422)
+      return c.json({ message: 'Preview could not be generated for this file.' }, 404)
     }
   })
 
