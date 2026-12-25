@@ -11,7 +11,7 @@ import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { WorkstreamAIContext } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
-import { WorkstreamError } from './types.ts'
+import { AssignmentPreview, WorkstreamError } from './types.ts'
 
 const draft = z.string().trim().min(1).max(12000)
 const summary = z.string().trim().min(1).max(1200)
@@ -30,6 +30,8 @@ const ask = z.strictObject({
 
 const guidance = `Decide the next useful action against the original brief and success criteria. Use the tools individually.
 Use save_progress when available to continue working, finish_assignment for a complete private draft or work report, or ask_owner for a necessary decision. Plain text cannot finish.
+For long or repeated work use share_progress as soon as you have a representative result, before scaling up.
+Invite one useful correction and continue independent work. A feedback invitation never grants permission.
 Your project persists across turns. Use its to-dos, your Day file, reminders, scripts or other private tools as useful.
 Check saved progress against current evidence. Work around pending decisions when independent work remains.
 Before you run out of steps, save concrete progress, where to resume, and references needed to check outstanding actions.
@@ -39,6 +41,7 @@ When you already have enough information answer directly. Search linked project 
 Use linked_folders for assigned work in folders shared from the owner's Mac. Check the grant before acting.
 Inspect photos with folder.read. A pending change needs owner approval. Check the folder before resuming interrupted work.
 If terminal delegation is available use it for local investigations, permitted read-only public research, computation or technical work.
+For a large batch delegate a representative sample first so you can return useful results promptly.
 For connected repositories, target the requested checkout under ~/code. The owner reviews the diff separately.
 With terminal access you can diagnose and repair your own environment, including testing local Sky fixes,
 installing user tools and managing your own processes. Preserve other work. Require concrete verification.
@@ -75,6 +78,7 @@ export async function superviseAssignment(
     if (used) return { error: 'Observe the first tool result before taking another action.' }
     used = true
     try {
+      await checks.checkCurrent?.()
       return await action()
     } catch (error) {
       // SDK tool errors normally become model input. Interrupt instead of retrying unknown effects.
@@ -144,6 +148,22 @@ export async function superviseAssignment(
     }),
   }
   if (context.initiativeSource !== 'health') {
+    const share = checks.share
+    if (share) {
+      let shared = false
+      tools.share_progress = tool({
+        description:
+          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use once per turn for a meaningful sample or change. Keep working without waiting. Use ask_owner for a blocker.',
+        inputSchema: AssignmentPreview,
+        execute: (preview) =>
+          once(async () => {
+            if (shared) return { error: 'An update is already visible. Continue working or save your progress.' }
+            await share(preview)
+            shared = true
+            return { shared: true, continuing: true }
+          }),
+      })
+    }
     tools.save_progress = tool({
       description:
         'Save a handoff to yourself and end this turn. Put the owner-facing update in summary and practical next steps in notes. Projects resumes after resumeInMinutes (default 5). Leave time for slow dependencies. Never infer an approval.',
@@ -206,6 +226,7 @@ export async function superviseAssignment(
   engine.appendUserMessage(
     JSON.stringify({
       ...context,
+      lastSharedResult: checks.preview,
       successCriteria: checks.criteria,
       artifactIds: checks.artifacts,
       projectReferences: checks.references,

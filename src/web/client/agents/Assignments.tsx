@@ -1,5 +1,5 @@
 import { Button, Textarea } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
   AgentChat,
   AgentMessage,
@@ -9,6 +9,7 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
@@ -46,12 +47,18 @@ const labels = {
 function Status({ item }: { item: AssignmentSummary }) {
   return (
     <span className="sky-assignment-state" data-state={item.status}>
-      {labels[item.status]}
+      {item.status === 'queued' && item.resumeAt ? 'In progress' : labels[item.status]}
     </span>
   )
 }
 
-type Submit = (command: AssignmentCommand) => Promise<boolean>
+function resumeTime(utc: string) {
+  const local = ZonedDateTime.now()
+  const time = new ZonedDateTime(utc, 'UTC').inTimeZone(local.timezone)
+  return time.date === local.date ? time.time : time.date + ' ' + time.time
+}
+
+type Submit = (command: AssignmentCommand | AgentMessage) => Promise<boolean>
 
 function Review({
   item,
@@ -69,11 +76,31 @@ function Review({
   openWork?: (id: string) => void
 }) {
   const [feedback, setFeedback] = useState('')
+  const [guiding, setGuiding] = useState<string>()
+  const attempt = useRef<AgentMessage | null>(null)
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
   const decision = (action: 'cancel' | 'retry' | 'approve') => submit({ id, revision, action })
   const inline = !!openWork && !!item.draft && ['review', 'approved'].includes(status)
-  const canRespond = !openWork && (status === 'review' || status === 'waiting')
+  const canRespond = !openWork && (status === 'review' || status === 'waiting' || !!guiding)
+  const stale = !!guiding && guiding !== item.steeringRevision
+
+  async function respond() {
+    if (stale) return
+    if (guiding) {
+      if (attempt.current?.text !== feedback || attempt.current.replyTo?.revision !== guiding)
+        attempt.current = {
+          text: feedback,
+          requestId: crypto.randomUUID(),
+          replyTo: { id, revision: guiding },
+          asFeedback: true,
+        }
+      if (!(await submit(attempt.current))) return
+      attempt.current = null
+      setGuiding(undefined)
+    } else if (!(await submit({ action: 'revise', id, revision, feedback }))) return
+    setFeedback('')
+  }
   return (
     <article className="sky-assignment-review" data-inline={inline || undefined}>
       <div className="sky-assignment-heading">
@@ -95,6 +122,15 @@ function Review({
       </div>
       <div aria-live="polite">
         <AgentMarkdown text={item.summary} />
+        {item.preview && (item.preview.summary !== item.summary || item.preview.question) && (
+          <div className="sky-assignment-preview">
+            {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
+            {item.preview.question && <AgentMarkdown text={item.preview.question} />}
+          </div>
+        )}
+        {item.resumeAt && (
+          <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
+        )}
       </div>
       {!openWork && (
         <details>
@@ -121,7 +157,9 @@ function Review({
       )}
       {canRespond && (
         <Textarea
-          label={status === 'waiting' ? 'Your answer' : 'Feedback for a revision'}
+          label={
+            guiding ? 'Feedback for the next step' : status === 'waiting' ? 'Your answer' : 'Feedback for a revision'
+          }
           autosize
           minRows={2}
           maxRows={10}
@@ -131,7 +169,20 @@ function Review({
           onChange={(event) => setFeedback(event.currentTarget.value)}
         />
       )}
+      {stale && (
+        <div role="alert">
+          The project changed while you were writing. Check the new result before sending.
+          <Button variant="subtle" onClick={() => setGuiding(item.steeringRevision)}>
+            Use latest version
+          </Button>
+        </div>
+      )}
       <div className="sky-agent-buttons">
+        {!openWork && item.steeringRevision && !guiding && (
+          <Button disabled={busy} onClick={() => setGuiding(item.steeringRevision)}>
+            Give feedback
+          </Button>
+        )}
         {status === 'review' && (
           <Button variant="primary" disabled={busy || !!feedback.trim()} onClick={() => void decision('approve')}>
             Approve draft
@@ -140,12 +191,10 @@ function Review({
         {canRespond && (
           <Button
             variant={status === 'waiting' ? 'primary' : 'default'}
-            disabled={busy || !feedback.trim()}
-            onClick={async () => {
-              if (await submit({ action: 'revise', id, revision, feedback })) setFeedback('')
-            }}
+            disabled={busy || stale || !feedback.trim()}
+            onClick={() => void respond()}
           >
-            {status === 'waiting' ? 'Continue with answer' : 'Request changes'}
+            {guiding ? 'Send feedback' : status === 'waiting' ? 'Continue with answer' : 'Request changes'}
           </Button>
         )}
         {status === 'failed' && (
@@ -276,6 +325,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
         if (!page.turns.some((turn) => turn.requestId === command.requestId))
           throw new Error('No reply was confirmed. Check the conversation before retrying.')
         setChat((current) => latest(current, page))
+        if (view === 'Work' && page.selected?.id === selected) setReport(page)
       } else {
         const data = await request<AssignmentReport>(path + '/assignments', options)
         if (!data.selected) throw new Error('No change was confirmed. Refresh Work before retrying.')

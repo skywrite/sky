@@ -306,6 +306,13 @@ export const WorkstreamSchema = z
   })
   .passthrough()
 
+// A sample is visible during a run. It never becomes a draft, a decision or evidence of completion.
+export const AssignmentPreview = z.strictObject({
+  summary: z.string().trim().min(1).max(1200),
+  question: z.string().trim().min(1).max(400).optional(),
+})
+export type AssignmentPreview = z.infer<typeof AssignmentPreview>
+
 export const RunSchema = z
   .object({
     id: Id,
@@ -315,6 +322,7 @@ export const RunSchema = z
     started: z.string(),
     finished: z.string().optional(),
     summary: z.string().default(''),
+    preview: AssignmentPreview.optional(),
     error: z.string().optional(),
     artifactIds: z.array(Id).default([]),
   })

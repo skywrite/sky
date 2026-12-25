@@ -75,6 +75,12 @@ export const latestFirst = (runs: WorkstreamRun[]) =>
   [...runs].sort((a, b) => Number(b.sequence ?? 0) - Number(a.sequence ?? 0))
 export const lastOwnerAction = (work: Workstream) => work.history.findLast((entry) => entry.actor === 'human')?.id
 
+// Keep the sample across scheduled attempts. An owner response retires its invitation immediately.
+export function lastPreview(work: Workstream, runs: WorkstreamRun[]) {
+  const owner = lastOwnerAction(work)
+  return latestFirst(runs).find((run) => run.preview && run.ownerAction === owner)?.preview
+}
+
 /** Sky continues an assignment by itself, but one that is always cut off would cost a full attempt every time.
  * Retry, an answer or new feedback starts a new count. */
 const attempts = 4
@@ -114,7 +120,7 @@ export function assignmentContext(work: Workstream) {
     heartbeat: work.assignment?.heartbeat,
     initiativeNote: work.assignment?.initiativeNote,
     clarifications: work.history
-      .filter((entry) => entry.kind === 'revise' && entry.inReplyTo)
+      .filter((entry) => (entry.kind === 'revise' || entry.kind === 'steer') && entry.inReplyTo)
       .slice(-8)
       .map((entry) => ({ question: entry.inReplyTo, answer: entry.summary })),
   }

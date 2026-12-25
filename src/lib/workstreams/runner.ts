@@ -36,6 +36,7 @@ import {
   isAssignment,
   isHealthInvestigation,
   lastOwnerAction,
+  lastPreview,
   latestFirst,
   prerequisitesMet,
   repairBaseline,
@@ -774,6 +775,17 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               now,
               signal,
               terminal,
+              preview: lastPreview(workstream, runs),
+              checkCurrent: async () => {
+                if ((await store.get(id))?.revision !== workstream.revision)
+                  throw new WorkstreamError('The assignment changed before the next step.', 409)
+              },
+              share: async (preview) => {
+                // The run owns interim results. Publishing one must not change the project revision
+                // that guards this turn, its terminal session and the independently verified draft.
+                run = { ...run, preview }
+                await store.putRun(run)
+              },
               probe: status ? () => checkRecovery(status) : undefined,
               assess: verifyAction,
               shared: sharedDocuments,
@@ -1408,6 +1420,26 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           current?.history.some((entry) => entry.operationId === run.id) &&
           (run.phase !== 'awaiting_outbox' ||
             current.activities.some((activity) => activity.id === run.communicationActivityId && activity.outboxId))
+        // Owner guidance supersedes the old attempt. Keep its last committed progress and terminal
+        // journal. The workload re-reads the updated inputs before the next step, including after restart.
+        const owner = current?.history.findLast((entry) => entry.actor === 'human')
+        if (
+          assigned &&
+          !applied &&
+          current?.state === 'active' &&
+          owner?.kind === 'steer' &&
+          owner.id !== run.ownerAction
+        ) {
+          run = {
+            ...run,
+            status: 'interrupted',
+            finished: now,
+            summary: 'The owner updated the assignment. Continuing with their feedback.',
+            artifactIds: [],
+          }
+          await store.putRun(run)
+          return run
+        }
         // Neither says that something is wrong with the work. A later scan continues an assignment.
         const modelAway =
           assigned &&

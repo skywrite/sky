@@ -26,6 +26,9 @@ export type AssignmentAnswer = {
 
 export function resumeHold(work: Workstream, now: string) {
   const saved = work.assignment?.progress
+  // A running scheduler can be using the time from before the feedback arrived.
+  if (saved && work.history.findLast((entry) => entry.kind === 'steer' || entry.kind === 'progress')?.kind === 'steer')
+    return
   if (saved && new PlainDateTime(saved.resumeAt).normalize().toString() > new PlainDateTime(now).normalize().toString())
     return saved.summary
 }

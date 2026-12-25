@@ -5,7 +5,13 @@ import type { ActionAssessor } from './ai.ts'
 import { assignmentContext, assignmentSources, repairIncident } from './assignment.ts'
 import type { WorkstreamStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
-import { WorkstreamError, type Activity, type SkyGrant, type WorkstreamRecord } from './types.ts'
+import {
+  WorkstreamError,
+  type Activity,
+  type AssignmentPreview,
+  type SkyGrant,
+  type WorkstreamRecord,
+} from './types.ts'
 
 // Only the caller can register an independent observation. Never execute model-supplied checks.
 export type OutcomeProbe = (draft: string, signal: AbortSignal) => Promise<{ verified: boolean; evidence: string }>
@@ -22,6 +28,9 @@ export function assignmentChecks(options: {
   assess: ActionAssessor
   signal: AbortSignal
   terminal?: AssignmentTerminal
+  preview?: AssignmentPreview
+  share?: (preview: AssignmentPreview) => Promise<void>
+  checkCurrent?: () => Promise<void>
   probe?: OutcomeProbe
   linked?: SharedSource[]
   shared: SharedSource[]
@@ -58,6 +67,9 @@ export function assignmentChecks(options: {
   const reviewKey = (content: string) => hash(JSON.stringify([content, sources()]))
   return {
     terminal,
+    preview: options.preview,
+    share: options.share,
+    checkCurrent: options.checkCurrent,
     canReview: (content: string) => cache.size < 4 || cache.has(reviewKey(content)),
     criteria: policy.successCriteria,
     artifacts: artifacts.map((a) => a.id),

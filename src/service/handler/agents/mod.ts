@@ -41,6 +41,15 @@ import { trashAgent } from './remove.ts'
 import { requestRoutes } from './requests.ts'
 import { builderSessions } from './sessions.ts'
 
+// Older owner installations validate a strict protocol. Only include live feedback controls when requested.
+function omitProgress(report: AssignmentReport) {
+  for (const item of report.items) delete item.resumeAt
+  if (!report.selected) return
+  delete report.selected.steeringRevision
+  delete report.selected.preview
+  delete report.selected.resumeAt
+}
+
 const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
@@ -305,6 +314,7 @@ export function createAgentRoutes(
     // Older owners parse a strict turn schema.
     if (documents) report.acceptsDocuments = true
     else for (const turn of report.turns) delete turn.documentName
+    if (c.req.query('progress') !== '1') omitProgress(report)
     return c.json(AgentChat.parse(report))
   })
   app.get('/:key/chat/:id/image', async (c) => {
@@ -385,6 +395,7 @@ export function createAgentRoutes(
         report.initiative = 'Could not read Heartbeat. Open Automations in the agent’s notebook to inspect it.'
       }
     }
+    if (c.req.query('progress') !== '1') omitProgress(report)
     return c.json(AssignmentReport.parse(report))
   })
   app.get('/:key/portrait', async (c) => {

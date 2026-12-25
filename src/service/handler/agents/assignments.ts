@@ -9,10 +9,19 @@ import type {
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
-import { cutOff, draftActivity, isAssignment, latestFirst } from '#lib/workstreams/assignment.ts'
+import {
+  cutOff,
+  draftActivity,
+  isAssignment,
+  isHealthInvestigation,
+  lastOwnerAction,
+  lastPreview,
+  latestFirst,
+} from '#lib/workstreams/assignment.ts'
+import { resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment, agentProfile } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
-import type { WorkstreamRecord } from '#lib/workstreams/types.ts'
+import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 
 type Projects = Pick<
@@ -39,6 +48,7 @@ export function guestAssignments(projects: Projects) {
     const runs = running && task.state === 'ready' ? await store.runs(work) : []
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
+    const progress = work.assignment?.progress
     let status: AssignmentSummary['status']
     let summary = work.sky.lastSummary || 'Waiting to start.'
     if (work.state === 'canceled') {
@@ -68,9 +78,10 @@ export function guestAssignments(projects: Projects) {
     } else if (activeRun) {
       status = 'working'
       summary =
-        activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
+        progress?.summary ??
+        (activeRun.phase === 'terminal' || activeRun.phase === 'terminal_review'
           ? activeRun.summary
-          : 'Working on the assignment and checking results against the brief.'
+          : 'Working on the assignment and checking results against the brief.')
     } else if (previous?.phase === 'awaiting_recovery') {
       status = 'queued'
       summary = previous.summary
@@ -91,9 +102,27 @@ export function guestAssignments(projects: Projects) {
     } else {
       status = 'queued'
       summary =
-        work.assignment?.progress?.summary ??
+        progress?.summary ??
         (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.')
     }
+    const active = (status === 'queued' || status === 'working') && !isHealthInvestigation(work)
+    const preview = active ? lastPreview(work, runs) : undefined
+    // A progress checkpoint can land while an owner types. Bind steering to the same assignment and
+    // owner input across checkpoints, never to a waiting question, approval or another project.
+    const steeringRevision = active
+      ? hash(
+          JSON.stringify([
+            'steer',
+            work.id,
+            work.assignment?.requestHash,
+            work.intent,
+            task.notes,
+            lastOwnerAction(work),
+            preview?.question ? preview : undefined,
+          ]),
+        )
+      : undefined
+    if (preview && (!progress || activeRun?.preview)) summary = preview.summary
     return {
       id: work.id,
       title: work.title,
@@ -104,6 +133,9 @@ export function guestAssignments(projects: Projects) {
       brief: work.intent,
       feedback: task.notes,
       draft,
+      steeringRevision,
+      preview,
+      resumeAt: status === 'queued' && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
     }
   }
 
@@ -122,7 +154,14 @@ export function guestAssignments(projects: Projects) {
       if (items.length >= 100 && work.id !== selectedId) continue
       const details = await describe(work, running)
       if (work.id === selectedId) selected = details
-      const { brief: _brief, feedback: _feedback, draft: _draft, ...summary } = details
+      const {
+        brief: _brief,
+        feedback: _feedback,
+        draft: _draft,
+        steeringRevision: _steer,
+        preview: _sample,
+        ...summary
+      } = details
       if (items.length < 100) items.push(summary)
     }
     if (selectedId && !selected && !forChat)
@@ -130,18 +169,24 @@ export function guestAssignments(projects: Projects) {
     return { agent, protocol: 1, items, selected }
   }
 
-  async function respond(input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>, turnId?: string) {
+  async function respond(
+    input: Exclude<AssignmentCommand | ChatHandoff, { action: 'assign' }>,
+    turnId?: string,
+    retry = true,
+  ): Promise<{ id: string; wake: boolean }> {
     const work = await store.get(input.id)
     if (!work || !isAssignment(work)) throw new AgentError('This assignment could not be found.')
     if (
       turnId &&
-      input.action === 'revise' &&
-      work.history.some((entry) => entry.id === turnId && entry.kind === 'revise' && entry.summary === input.feedback)
+      (input.action === 'revise' || input.action === 'steer') &&
+      work.history.some(
+        (entry) => entry.id === turnId && entry.kind === input.action && entry.summary === input.feedback,
+      )
     )
       return { id: work.id, wake: false }
     const current = await describe(work, (await projects.automation())?.status === 'active')
-    if (input.revision !== current.revision || ['approved', 'canceled'].includes(current.status))
-      throw new AgentError(changed)
+    const expected = input.action === 'steer' ? current.steeringRevision : current.revision
+    if (input.revision !== expected || ['approved', 'canceled'].includes(current.status)) throw new AgentError(changed)
     const task = work.activities.find((a) => a.id === draftActivity)!
     const assignment = work.assignment!
     const at = now()
@@ -166,6 +211,13 @@ export function guestAssignments(projects: Projects) {
         task.state = 'canceled'
         summary = 'Canceled the assignment.'
         break
+      case 'steer':
+        // Preserve the current objective, grant, saved progress and terminal mission budget.
+        // In particular this is not a human revision authorizing a new terminal mission.
+        if (!turnId || !current.steeringRevision) throw new AgentError(changed)
+        summary = input.feedback
+        wake = true
+        break
       case 'retry':
       case 'revise':
         if (input.action === 'retry' ? current.status !== 'failed' : !['review', 'waiting'].includes(current.status))
@@ -173,9 +225,6 @@ export function guestAssignments(projects: Projects) {
         if (input.action === 'revise') {
           if ('document' in input && input.document) assignment.document = input.document
           delete assignment.awaitingGoAhead
-          task.notes = [task.notes, input.feedback].filter(Boolean).join('\n\n')
-          if (task.notes.length > 24000)
-            throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
           summary = input.feedback
         } else {
           assignment.retries++
@@ -192,6 +241,11 @@ export function guestAssignments(projects: Projects) {
         wake = true
         break
     }
+    if (input.action === 'revise' || input.action === 'steer') {
+      task.notes = [task.notes, input.feedback].filter(Boolean).join('\n\n')
+      if (task.notes.length > 24000)
+        throw new AgentError('Start a fresh brief. This assignment has reached its feedback limit.')
+    }
     work.history.push({
       id: turnId ?? randomUUID(),
       actor: 'human',
@@ -199,9 +253,22 @@ export function guestAssignments(projects: Projects) {
       at,
       summary,
       ...(input.action === 'revise' && current.status === 'waiting' && { inReplyTo: current.summary }),
+      ...(input.action === 'steer' && {
+        inReplyTo: current.preview
+          ? [current.preview.summary, current.preview.question].filter(Boolean).join('\n\n')
+          : current.summary,
+      }),
       activityId: draftActivity,
     })
-    await store.put({ ...work, updated: at }, work.revision)
+    try {
+      await store.put({ ...work, updated: at }, work.revision)
+    } catch (error) {
+      // A checkpoint can win the write race. Recheck the exact target and question under the
+      // assignment lock, never rebase a draft decision or blindly overwrite another change.
+      if (retry && input.action === 'steer' && error instanceof WorkstreamError && error.status === 409)
+        return respond(input, turnId, false)
+      throw error
+    }
     return { id: work.id, wake }
   }
 

@@ -169,7 +169,7 @@ export const assessAssignment: ActionAssessor = (context, signal) =>
   generateOngoingWork('verify-action', ActionAssessmentSchema, context, signal, true)
 
 const ChatResponse = z.strictObject({
-  intent: z.enum(['reply', 'assign', 'revise', 'image', 'edit-image', 'broker']),
+  intent: z.enum(['reply', 'assign', 'steer', 'revise', 'image', 'edit-image', 'broker']),
   imagePrompt: z.string().trim().min(1).max(6000).optional(),
   reply: z.string().trim().min(1).max(6000),
   title: z.string().trim().max(160),

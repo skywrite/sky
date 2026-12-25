@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
+import { AssignmentPreview, Id, WorkstreamSchema } from '#lib/workstreams/types.ts'
 import { agentDocument, documentName } from './document.ts'
 
 // The only data the two installations exchange. No destination, paths, credentials, tools or callbacks.
@@ -19,11 +19,12 @@ const assign = z.strictObject({
   due: WorkstreamSchema.shape.due,
 })
 const revise = z.strictObject({ action: z.literal('revise'), ...review, feedback: note })
+const steer = z.strictObject({ action: z.literal('steer'), ...review, feedback: note })
 
 // Attachments enter the guest through the checked chat channel. A recovered handoff
 // can only create or revise a private draft, never approve one.
 const attachment = { document: agentDocument.optional() }
-export const ChatHandoff = z.discriminatedUnion('action', [assign.extend(attachment), revise.extend(attachment)])
+export const ChatHandoff = z.discriminatedUnion('action', [assign.extend(attachment), revise.extend(attachment), steer])
 export type ChatHandoff = z.infer<typeof ChatHandoff>
 
 export const AssignmentCommand = z.discriminatedUnion('action', [
@@ -41,12 +42,19 @@ const Summary = z.strictObject({
   due: WorkstreamSchema.shape.due,
   status: z.enum(['queued', 'working', 'waiting', 'review', 'approved', 'canceled', 'paused', 'failed']),
   summary: z.string().max(2400),
+  resumeAt: z
+    .string()
+    .regex(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
+    .optional(),
 })
 export type AssignmentSummary = z.infer<typeof Summary>
 const Details = Summary.extend({
   brief: z.string().max(12000),
   feedback: z.string().max(24000),
   draft: z.string().max(24000),
+  // Active feedback is bound to the owner’s instructions. Only draft decisions use the full review revision.
+  steeringRevision: review.revision.optional(),
+  preview: AssignmentPreview.optional(),
 })
 export type AssignmentDetails = z.infer<typeof Details>
 export const AssignmentReport = z.strictObject({
@@ -69,6 +77,7 @@ export const AgentMessage = z.strictObject({
   text: z.string().trim().min(1).max(12000),
   document: agentDocument.optional(),
   replyTo: z.strictObject(review).optional(),
+  asFeedback: z.literal(true).optional(),
 })
 export type AgentMessage = z.infer<typeof AgentMessage>
 

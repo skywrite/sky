@@ -11,6 +11,8 @@ import type { ActivityPage } from '#lib/agents/broker/activity.ts'
 import { createBrokerManager } from '#lib/agents/broker/manager.ts'
 import { createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import * as assets from '#lib/agents/image.ts'
+import * as software from '#lib/agents/software/activity.ts'
+import * as terminal from '#lib/agents/terminal/mod.ts'
 import { pressRelations, waitForGoAhead, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from '#lib/workstreams/runner.ts'
@@ -627,6 +629,257 @@ test(
     }
   },
 )
+
+test(
+  {
+    name: 'Chat presents early results as inert Markdown and takes feedback before draft review',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, say, get, close, execution, calls } = await fixture()
+    const { select } = simulatedModel({ ...conversation[1], reply: 'I’ll start with **two examples**.' })
+    const sample =
+      '**First results**\n\n- **North branch** has an opening date.\n- South branch is pending.\n\n[Source](https://example.org) ![Photo](https://example.org/pixel) <img src="/beacon">'
+    const correction = 'Please group the rest by city.'
+    const followUp = 'Put the opening date first.'
+    execution.draft = async (context) => {
+      calls.push(context)
+      return calls.length === 3
+        ? { draft: answer, summary: 'Updated.', question: '' }
+        : {
+            draft: '',
+            summary: context.feedback ? 'Grouped by city.' : sample,
+            question: '',
+            progress: { notes: 'Internal checkpoint', resumeInMinutes: 30 },
+          }
+    }
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const first = AgentChat.parse(await (await say(message(brief))).json())
+      await get(first.selected!.id)
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1160, height: 850 } })
+      page.setDefaultTimeout(10000)
+      const loads: string[] = []
+      page.on('request', (request) => {
+        if (/example\.org|\/beacon/.test(request.url())) loads.push(request.url())
+      })
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas')
+      const region = page.getByRole('region', { name: 'Chat with Atlas' })
+      await region.getByText('In progress', { exact: true }).waitFor()
+      const list = region.locator('.sky-assignment-review ul')
+      await list.waitFor()
+      await maybeScreenshot(page, 'agent-progress.png')
+      const selection = await list.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const current = window.getSelection()!
+        current.removeAllRanges()
+        current.addRange(range)
+        return current.toString()
+      })
+      await page.waitForResponse((r) => r.url().endsWith('/atlas/chat') && r.request().method() === 'GET')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await maybeScreenshot(page, 'agent-progress-phone.png')
+      assert({
+        given: 'a saved result with image markup and a refresh while the owner is reading',
+        should: 'format text and lists, keep selection, fit a phone and expose no guest links, requests or notes',
+        actual: [
+          await region.locator('.sky-turn strong').innerText(),
+          await list.locator('li').count(),
+          await list.locator('strong').innerText(),
+          await region.locator('.sky-agent-prose :is(a,img)').count(),
+          loads,
+          await region.getByText('Internal checkpoint').count(),
+          (await page.evaluate(() => window.getSelection()?.toString())) === selection && !!selection,
+          await region.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ],
+        expected: ['two examples', 2, 'North branch', 0, [], 0, true, true],
+      })
+      await region.getByRole('button', { name: 'Give feedback' }).click()
+      await page.keyboard.type(correction)
+      await region.getByRole('button', { name: 'Send feedback' }).click()
+      await region.getByText('Grouped by city.').waitFor()
+      const title = await page.title()
+      await region.getByRole('link', { name: 'View work · Library opening' }).click()
+      const work = page.getByRole('region', { name: 'Work with Atlas' })
+      await work.getByRole('button', { name: 'Give feedback' }).click()
+      await work.getByLabel('Feedback for the next step').fill(followUp)
+      await work.getByRole('button', { name: 'Send feedback' }).click()
+      await work.getByRole('button', { name: 'Approve draft' }).waitFor()
+      assert({
+        given: 'the owner directing the next step through Chat and then Work',
+        should: 'continue one project with both corrections and retain final approval',
+        actual: [
+          calls.length,
+          calls[1]?.feedback,
+          calls[2]?.feedback,
+          new Set(calls.map((call) => call.projectId)).size,
+          title,
+          await page.title(),
+        ],
+        expected: [
+          3,
+          correction,
+          correction + '\n\n' + followUp,
+          1,
+          'sky · Chat · Atlas · Agents',
+          'sky · Library opening · Atlas · Agents',
+        ],
+      })
+    } finally {
+      select.mockRestore()
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
+
+test('a sample appears in Chat mid-run and guidance supersedes the old result without approval or a duplicate project', async () => {
+  const { store, say, history, get, close, runs, execution } = await fixture()
+  const ready = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const sample = { summary: 'First entry has two editions.', question: 'Would you like both editions listed?' }
+  const feedback = 'Only the newest edition, with its publication year.'
+  const { model, select } = simulatedModel(conversation[1], conversation[0], { ...conversation[2], intent: 'steer' })
+  const inputs: Record<string, unknown>[] = []
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(software, 'betweenUpdates').mockImplementation(async (run) => run())
+  try {
+    execution.draft = async (context, _signal, checks) => {
+      inputs.push(context)
+      if (context.feedback) return { summary: 'Updated', draft: answer, question: '' }
+      await checks!.share!(sample)
+      ready.resolve()
+      await release.promise
+      return { summary: 'Old draft', draft: 'Outdated draft', question: '' }
+    }
+    const id = AgentChat.parse(await (await say(message(brief))).json()).selected!.id
+    await Promise.race([
+      ready.promise,
+      runs[0].then((run) => {
+        throw new Error(run.error ?? run.summary)
+      }),
+    ])
+    const working = (await history()).selected!
+    const target = { id, revision: working.steeringRevision! }
+    const discussion = AgentChat.parse(await (await say(message('What is the current count?', target))).json())
+    const guide = message(feedback, target)
+    const receipt = AgentChat.parse(await (await say(guide)).json())
+    const retry = await say(guide)
+    const stale = await say({ ...message('Use a different format.', target), asFeedback: true })
+    release.resolve()
+    await Promise.all(runs)
+    const after = (await store.get(id))!
+    assert({
+      given: 'a question, a correction, a delivery retry and a stale correction while the old turn is still running',
+      should: 'publish the sample, retain only the owner correction once and discard the old draft without failing',
+      actual: [
+        working.status,
+        working.preview,
+        discussion.selected?.feedback,
+        discussion.turns.at(-1)?.workId,
+        receipt.turns.at(-1)?.workId,
+        receipt.selected?.feedback,
+        receipt.selected?.preview,
+        retry.status,
+        stale.status,
+        model.doGenerateCalls.length,
+        (await store.list()).length,
+        after.artifacts.length,
+        after.sky.error,
+        after.assignment?.approvedDigest,
+        after.history.filter((e) => e.kind === 'steer').length,
+      ],
+      expected: ['working', sample, '', undefined, id, feedback, undefined, 200, 409, 3, 1, 0, undefined, undefined, 1],
+    })
+    await runWorkstream({ store, id, now, trigger: 'scheduled', ...execution })
+    const review = await get(id)
+    assert({
+      given: 'the next scheduled check',
+      should: 'carry the original sample and exact correction forward, then wait for normal review',
+      actual: [inputs[1]?.feedback, inputs[1]?.clarifications, review.status, review.steeringRevision, review.draft],
+      expected: [
+        feedback,
+        [{ question: sample.summary + '\n\n' + sample.question, answer: feedback }],
+        'review',
+        undefined,
+        answer,
+      ],
+    })
+  } finally {
+    release.resolve()
+    lock.mockRestore()
+    guest.mockRestore()
+    select.mockRestore()
+    await close()
+  }
+})
+
+test('feedback on a sample wakes a scheduled continuation and keeps the private checkpoint', async () => {
+  const { say, get, close, execution, calls, guest } = await fixture()
+  const { model, select } = simulatedModel(conversation[1])
+  const notes = 'Resume from entry four.'
+  const feedback = 'Please shorten the examples.'
+  try {
+    execution.draft = async (context) => {
+      calls.push(context)
+      return context.feedback
+        ? { summary: 'Changed.', draft: answer, question: '' }
+        : { summary: 'Three entries checked.', progress: { notes, resumeInMinutes: 60 }, draft: '', question: '' }
+    }
+    const original = AgentChat.parse(await (await say(message(brief))).json()).selected!
+    const queued = await get(original.id)
+    const legacy = AgentChat.parse(await (await guest.request('http://localhost/agents/_api/_self/chat')).json())
+    const target = { id: original.id, revision: original.steeringRevision! }
+    const guide = { ...message(feedback, target), asFeedback: true }
+    const accepted = await say(guide)
+    const review = await get(original.id)
+    const invalid = await say({ ...message('Approved.', review), asFeedback: true })
+    assert({
+      given:
+        'a feedback message started before a progress checkpoint, and an attempted steering command on a final draft',
+      should: 'bypass the delay and classifier, preserve the checkpoint and never authorize final approval',
+      actual: [
+        queued.status,
+        queued.resumeAt,
+        queued.steeringRevision === target.revision,
+        JSON.stringify(queued).includes(notes),
+        legacy.selected?.steeringRevision,
+        legacy.selected?.resumeAt,
+        accepted.status,
+        calls[1]?.feedback,
+        calls[1]?.progress,
+        model.doGenerateCalls.length,
+        review.status,
+        invalid.status,
+      ],
+      expected: [
+        'queued',
+        today + ' 10:00',
+        true,
+        false,
+        undefined,
+        undefined,
+        200,
+        feedback,
+        { summary: queued.summary, notes, resumeAt: queued.resumeAt },
+        1,
+        'review',
+        409,
+      ],
+    })
+  } finally {
+    select.mockRestore()
+    await close()
+  }
+})
 
 test('a canceled assignment cannot commit a late model result or launch again on a retry', async () => {
   const { store, send, get, close, runs, execution } = await fixture()

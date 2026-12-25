@@ -297,6 +297,58 @@ test('An agent checkpoints its own work and continues on schedule across a resta
   }
 })
 
+test('the active scheduler picks up feedback that arrives after a long checkpoint without a second worker', async () => {
+  const f = await fixture()
+  try {
+    const id = await f.assign(second)
+    const feedback = 'Start with the evening sessions.'
+    const notes = 'Resume from the last confirmed session.'
+    const inputs: ai.WorkstreamAIContext[] = []
+    const report = guestAssignments({
+      store: f.store,
+      now: () => today + ' 08:05',
+      setup: async () => {},
+      automation: async () => ({ name: 'workstreams', status: 'active' }),
+      wakeAssignments: async () => {},
+      planDay: async () => (await f.store.get(id))!,
+      run: async () => {
+        throw new Error('The scheduler owns the run')
+      },
+    })
+    async function guide(text: string) {
+      const revision = (await report.details(id))!.steeringRevision!
+      await report.submit('atlas', { action: 'steer', id, revision, feedback: text }, randomUUID())
+    }
+    f.execution.draft = async (input) => {
+      inputs.push(input)
+      if (inputs.length === 1)
+        return { summary: 'First entry checked.', draft: '', question: '', progress: { notes, resumeInMinutes: 90 } }
+      if (inputs.length === 2) await guide(feedback)
+      return { summary: 'Done.', draft: 'Ready for review. ' + String(input.feedback), question: '' }
+    }
+    await f.scan()
+    await guide('Group by time.')
+    const pass = await f.scan()
+    const result = (await report.details(id))!
+    assert({
+      given: 'a queued correction and another as the scheduler prepares a draft',
+      should: 'replace the stale attempt immediately with the corrected input and commit just one draft',
+      actual: [
+        pass.failed,
+        inputs.length,
+        inputs[2]?.progress,
+        inputs[2]?.feedback,
+        result.status,
+        result.draft.includes(feedback),
+        (await f.store.get(id))?.artifacts.length,
+      ],
+      expected: [0, 3, inputs[1]?.progress, 'Group by time.\n\n' + feedback, 'review', true, 1],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
 test('a guest prioritizes competing briefs, parks a partial draft, then resumes only the affected work', async () => {
   const f = await fixture()
   try {

@@ -112,7 +112,8 @@ export function Conversation({
   const [loading, setLoading] = useState(false)
   const file = useDocument(!!chat.acceptsDocuments)
   const dictation = useEntryDictation({ endpoint: '/agents/_api/dictation' }, visible)
-  const voice = { name: 'message', text: draft, setText: change, limit: 12000 }
+  const [feedback, setFeedback] = useState(false)
+  const voice = { name: 'message', text: draft, setText: change, limit: feedback ? 4000 : 12000 }
   const contract = /\b(contracts?|legal|lawyer|counsel)\b/i.test(role)
   const blockSend = sending || disabled || file.reading || !!file.preview || dictation.active
   const suggestedRequest = contract
@@ -126,14 +127,14 @@ export function Conversation({
   )
   const [target, setTarget] = useState<AgentMessage['replyTo']>()
   const active =
-    selected && ['review', 'waiting'].includes(selected.status)
-      ? { id: selected.id, revision: selected.revision }
+    selected && (selected.steeringRevision || ['review', 'waiting'].includes(selected.status))
+      ? { id: selected.id, revision: selected.steeringRevision ?? selected.revision }
       : undefined
   const stale = !!target && (target.id !== active?.id || target.revision !== active.revision)
   const last = turns.at(-1)?.requestId
   const lastForProject = new Map(turns.filter((turn) => turn.workId).map((turn) => [turn.workId, turn]))
   const latestWork = selected && lastForProject.get(selected.id)
-  const tooLong = draft.trim().length > 12000
+  const tooLong = draft.trim().length > voice.limit
   const nearEnd = useRef(true)
   const anchor = useRef<{ id: string; height: number; top: number } | undefined>(undefined)
   useComposerRoom(zone)
@@ -160,31 +161,39 @@ export function Conversation({
       if (card && card.offsetHeight > el.clientHeight) card.scrollIntoView({ block: 'start' })
       else el.scrollTop = el.scrollHeight
     }
-  }, [visible, selected?.revision])
+  }, [visible, selected?.revision, selected?.preview?.summary, selected?.preview?.question])
 
   function change(text: string) {
     suggested.current = false
-    if (!draft.trim() || !text.trim()) setTarget(text.trim() ? active : undefined)
+    if (!feedback && (!draft.trim() || !text.trim())) setTarget(text.trim() ? active : undefined)
     setDraft(text)
   }
 
   async function submit() {
     const text = (input.current?.content() ?? draft).trim()
-    if (!text || blockSend || text.length > 12000 || stale) return
+    if (!text || blockSend || text.length > voice.limit || stale || (feedback && (!target || file.attached))) return
     const previous = attempt.current
     if (
       !previous ||
       previous.text !== text ||
+      !!previous.asFeedback !== feedback ||
       previous.document !== file.attached ||
       previous.replyTo?.id !== target?.id ||
       previous.replyTo?.revision !== target?.revision
     )
-      attempt.current = { requestId: crypto.randomUUID(), text, replyTo: target, document: file.attached }
+      attempt.current = {
+        requestId: crypto.randomUUID(),
+        text,
+        replyTo: target,
+        document: file.attached,
+        asFeedback: feedback || undefined,
+      }
     setSending(true)
     const sent = await send(attempt.current!)
     if (sent) {
       file.clear()
       setDraft('')
+      setFeedback(false)
       setTarget(undefined)
       attempt.current = null
     }
@@ -258,9 +267,10 @@ export function Conversation({
                     }}
                   />
                 )}
-                {turn === latestWork
+                {turn === latestWork && !selected?.steeringRevision
                   ? children
                   : work &&
+                    work.id !== selected?.id &&
                     lastForProject.get(work.id) === turn && (
                       <a
                         className="sky-agent-work-link"
@@ -273,7 +283,7 @@ export function Conversation({
               </Fragment>
             )
           })}
-          {selected && !latestWork && children}
+          {selected && (!latestWork || selected.steeringRevision) && children}
           {sending && (
             <>
               <Question text={attempt.current!.text} file={attempt.current?.document?.name} />
@@ -288,14 +298,41 @@ export function Conversation({
         {stale ? (
           <div role="alert">
             The work changed while you were writing. Check it before sending.{' '}
-            <Button onClick={() => setTarget(active)}>{active ? 'Use latest version' : 'Continue in chat'}</Button>
+            <Button
+              onClick={() => {
+                setFeedback(false)
+                setTarget(active)
+              }}
+            >
+              {active ? 'Use latest version' : 'Continue in chat'}
+            </Button>
           </div>
         ) : (
           active &&
           (!draft.trim() || target) && (
             <div className="sky-chat-draft-status">
-              {selected?.status === 'review' ? 'Discuss or request changes to ' : 'Reply about '}
+              {selected?.steeringRevision
+                ? feedback
+                  ? 'Feedback for '
+                  : 'Working on '
+                : selected?.status === 'review'
+                  ? 'Discuss or request changes to '
+                  : 'Reply about '}
               {selected?.title}
+              {selected?.steeringRevision && (
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  disabled={blockSend || (!!file.attached && !feedback)}
+                  onClick={() => {
+                    setFeedback(!feedback)
+                    setTarget(!feedback || draft.trim() ? active : undefined)
+                    input.current?.focusEnd()
+                  }}
+                >
+                  {feedback ? 'Back to chat' : 'Give feedback'}
+                </Button>
+              )}
             </div>
           )
         )}
@@ -371,7 +408,7 @@ export function Conversation({
           </Modal>
         )}
         {!dictation.active && dictation.error && <div role="alert">{dictation.error}</div>}
-        {tooLong && <div role="alert">Shorten your message to 12,000 characters.</div>}
+        {tooLong && <div role="alert">Shorten your message to {feedback ? '4,000' : '12,000'} characters.</div>}
         <div className="sky-composer-shell">
           <div className="sky-composer-row">
             <ActionIcon
@@ -379,7 +416,7 @@ export function Conversation({
               aria-label="Attach document"
               title="Attach document"
               onClick={file.pick}
-              disabled={blockSend || !!file.attached}
+              disabled={blockSend || !!file.attached || feedback}
             >
               <Paperclip />
             </ActionIcon>
@@ -395,7 +432,7 @@ export function Conversation({
                     disabled={sending}
                     onText={change}
                     onFiles={(files) => {
-                      if (!blockSend) void file.select(files)
+                      if (!blockSend && !feedback) void file.select(files)
                     }}
                     onSubmit={() => void submit()}
                   />
@@ -411,7 +448,7 @@ export function Conversation({
             )}
             <ActionIcon
               variant="primary"
-              aria-label="Send"
+              aria-label={feedback ? 'Send feedback' : 'Send'}
               loading={sending}
               disabled={blockSend || !draft.trim() || tooLong || stale}
               onClick={() => void submit()}

@@ -17,6 +17,19 @@
   max-width: 100%;
   overflow-x: auto;
 }
+.sky-assignment-preview {
+  margin-top: 14px;
+  padding-left: 14px;
+  border-left: 2px solid var(--sky-accent);
+}
+.sky-assignment-preview > :last-child:not(:first-child) {
+  margin-top: 10px;
+}
+.sky-assignment-resume {
+  color: var(--sky-text-2);
+  font-size: 15px;
+  margin-top: 10px;
+}
 .sky-assignment-heading,
 .sky-assignment-row {
   display: flex;

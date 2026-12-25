@@ -633,6 +633,11 @@ For ordinary assignments the guest runs one bounded `ChatEngine` turn per attemp
 The project holds the brief, grant, feedback and artifacts across runs.
 During the turn Sky can search shared documents and linked project references, inspect prior artifacts,
 commission terminal work, check a draft, ask the owner a question or submit the result for review.
+For long assignments, show a representative result early with `share_progress`.
+One sample per turn can include a question for the owner while independent work continues.
+The sample lives on the run so showing it never changes the project revision or makes a draft eligible for approval.
+The next turn sees the latest sample until the owner responds.
+Use `ask_owner` for a decision that actually blocks progress.
 If more work remains, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
 Projects can resume on the first eligible scan after that delay (five minutes by default).
 The agent can keep working on independent items while an approval is pending.
@@ -742,6 +747,13 @@ agent’s registered port, so the guest cannot supply a URL or a path on the own
 The guest keeps one conversation in `agent-chat.json` beside its project state.
 Its model sees the role, recent messages and the work being discussed.
 Ordinary replies stay in the conversation.
+For an active project, the owner can give direction conversationally or use **Give feedback** in Chat or Work
+to pass the exact text directly to the next step.
+The project records this as feedback, preserving its checkpoint, terminal history and permissions.
+An intervening checkpoint can advance the same work while the owner types.
+A newer owner instruction or a change to review, pause or cancellation invalidates the feedback target.
+If a turn is already running, the next tool or commit check rejects the superseded result.
+The existing scheduler picks up the new instructions. No second worker or new project is needed.
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
 For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
 The guest records the command before applying it so a retry can reuse the same request ID and decision.

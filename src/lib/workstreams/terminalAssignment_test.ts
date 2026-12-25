@@ -82,11 +82,13 @@ test('A change of coding budget preserves earlier mission evidence', async () =>
 test('The supervisor can save work, let a tested local change reload, and verify it on a later turn', async () => {
   await fixture(async (store, work) => {
     const summary = 'Prepared a faster index.'
+    const preview = { summary: 'One chapter loads twice as fast.', question: 'Is search latency important too?' }
     const notes = 'After reload, compare the running reader against the saved timings.'
     const title = 'Measure the updated reader'
     const model = new MockLanguageModelV4({
       doStream: [
         step('a', 'delegate_to_terminal_agent', mission),
+        step('sample', 'share_progress', preview),
         step('b', 'save_progress', { summary, notes, todos: [{ title, done: false }] }),
         step('c', 'delegate_to_terminal_agent', followUp),
         step('d', 'finish_assignment', {
@@ -132,6 +134,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
         should: 'save the agent’s notes with no draft, review, question or further model call',
         actual: [
           saved.status,
+          saved.preview,
           early.status,
           first?.assignment?.progress?.notes,
           first?.artifacts.length,
@@ -139,16 +142,17 @@ test('The supervisor can save work, let a tested local change reload, and verify
           reviews,
           select.mock.calls.length,
         ],
-        expected: ['completed', 'nothing', notes, 0, 'ready', 0, 1],
+        expected: ['completed', preview, 'nothing', notes, 0, 'ready', 0, 1],
       })
       await run('2025-06-01 12:05')
       const end = await store.get(work.id)
-      const prompt = JSON.stringify(model.doStreamCalls[2].prompt)
+      const prompt = JSON.stringify(model.doStreamCalls[3].prompt)
       assert({
         given: 'the next scheduled turn',
         should: 'recover the to-do and progress, preserve terminal evidence and review only the final result',
         actual: [
           prompt.includes(notes),
+          prompt.includes(preview.question),
           prompt.includes(title),
           calls.mock.calls.map(([request]) => request.objective),
           end?.activities[1].state,
@@ -156,7 +160,7 @@ test('The supervisor can save work, let a tested local change reload, and verify
           end?.assignment?.progress,
           reviews,
         ],
-        expected: [true, true, [mission.objective, followUp.objective], 'done', 'accepted', undefined, 1],
+        expected: [true, true, true, [mission.objective, followUp.objective], 'done', 'accepted', undefined, 1],
       })
     } finally {
       select.mockRestore()
