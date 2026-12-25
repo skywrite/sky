@@ -5,7 +5,7 @@ import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 export default class BrokerRequest extends Command {
   static override description: CommandDescription = {
     name: 'broker:request',
-    description: 'Request an authorized folder, messaging or browser action from this agent’s Mac',
+    description: 'Request an authorized folder, messaging, purchasing or browser action from this agent’s Mac',
     params: { request: Arg.string('One quoted JSON object, such as \'{"op":"accounts"}\'') },
   }
   async run({ rawArgs, context }: CommandArgs): Promise<CommandResult> {
