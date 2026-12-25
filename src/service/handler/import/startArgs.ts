@@ -25,7 +25,7 @@ import { documentWorkWhen, isAttachmentNote } from '#commands/all/notes/lib/docu
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { matchedCalendarDuration } from './calendarDuration.ts'
 import type { CalendarMatch, StartFields } from './jobs.ts'
-import type { ReadBack } from './readback.ts'
+import { isMediaMoment, type ReadBack } from './readback.ts'
 
 export interface StartContext {
   /** What was staged: a recording, a transcript, a video's .srt, a notetaker's text, a screenshot, or a dragged text */
@@ -159,6 +159,22 @@ export function startArgs(job: StartContext, fields: StartFields, input: string 
       }
     case 'event':
       return { command: 'event:new', args: { fromVoiceMemo: filePath, category, when, fresh }, rawArgs }
+    case 'moment':
+      if (isMediaMoment(job.source, fields.kind)) {
+        return {
+          command: 'moment:new',
+          args: {
+            fromMedia: filePaths.join(','),
+            ...(fields.summary?.trim() ? { summary: fields.summary.trim() } : {}),
+            ...(fields.body?.trim() ? { body: fields.body.trim() } : {}),
+            ...(fields.tags ? { tags: fields.tags } : {}),
+            category,
+            when,
+          },
+          rawArgs,
+        }
+      }
+      return { command: 'moment:new', args: { fromVoiceMemo: filePath, category, when, fresh }, rawArgs }
     case 'video': {
       // A pair is staged transcript first. A lone recording has no caption input.
       const videoFile = job.source === 'video' ? filePath : filePaths[1]

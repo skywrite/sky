@@ -688,3 +688,64 @@ test('timed manual meetings appear once under Meetings while ordinary arrows sta
     },
   })
 })
+
+test('day record collects moments with who, where, and up to four visual thumbnails', async () => {
+  const base = await makeTempDir({ prefix: 'sky-moments-' })
+  const day = new PlainDate('2026-06-14')
+  const timeDir = path.join(base, 'time')
+  const dir = path.join(timeDir, dayDir(day))
+  const momentsDir = path.join(dir, 'actions', 'moments')
+  await mkdir(momentsDir, { recursive: true })
+  await writeFile(
+    path.join(timeDir, dayFile(day)),
+    `# 2026-06-14
+
+## Personal Complete
+- 15:30 > Moment -> [Kite Afternoon](actions/moments/Kite-Afternoon.md)
+`,
+  )
+  await writeFile(
+    path.join(momentsDir, 'Kite-Afternoon.md'),
+    `---
+summary: Kite Afternoon
+when: 15:30
+type: Moment
+who: Jane Doe, Sam Park
+where: places/US/CA/San-Francisco
+attachments:
+  - file: a.jpg
+  - file: b.jpg
+  - file: c.mov
+  - file: d.jpg
+  - file: e.jpg
+  - file: notes.pdf
+---
+
+# Kite Afternoon
+
+Flew the red kite on the ridge.
+`,
+  )
+  const record = await buildDayRecord({ day, timeDir, dayDirPath: dir, markdownBaseDir: base, ownerNames: [] })
+  assert({
+    given: 'a day with a moment containing five visual attachments and one PDF',
+    should:
+      'populate record.moments with who, where, the first four thumbnails, and total visual count without duplicating in Done',
+    actual: { moments: record.moments, done: record.done },
+    expected: {
+      moments: [
+        {
+          title: 'Kite Afternoon',
+          path: path.join('time', dayDir(day), 'actions/moments/Kite-Afternoon.md'),
+          when: '15:30',
+          summary: 'Kite Afternoon',
+          who: 'Jane Doe, Sam Park',
+          where: 'places/US/CA/San-Francisco',
+          photos: ['a.jpg', 'b.jpg', 'c.mov', 'd.jpg'],
+          photoCount: 5,
+        },
+      ],
+      done: [],
+    },
+  })
+})

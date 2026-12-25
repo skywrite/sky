@@ -18,6 +18,7 @@ import * as path from 'node:path'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import type { AudioConversation } from '#commands/all/message/_lib/savedAudioConversation.ts'
+import type { MomentMediaDeps } from '#commands/all/moment/lib/fromMedia.ts'
 import { documentWorkWhen, isAttachmentNote } from '#commands/all/notes/lib/documentInput.ts'
 import { videoSource } from '#commands/all/video/lib/source.ts'
 import type { RunEvent } from '#commands/lib/core/runCommand.ts'
@@ -46,7 +47,15 @@ import {
   type StartFields,
   summarize,
 } from './jobs.ts'
-import { type ImportSource, KINDS, type ReadBack, readSelection } from './readback.ts'
+import {
+  IMAGE_KINDS,
+  type ImportSource,
+  isMediaMoment,
+  KINDS,
+  PHOTO_KINDS,
+  type ReadBack,
+  readSelection,
+} from './readback.ts'
 import type {
   FailedSourceTrash,
   ImportSourceFilesHost,
@@ -75,7 +84,7 @@ export type { ImportSourceFilesHost, LocatedSourceFile, SourceTrashState } from 
 export type { RunEvent } from '#commands/lib/core/runCommand.ts'
 
 export type RunOutcome =
-  | { ok: true; file: string | null; files?: string[] }
+  | { ok: true; file: string | null; files?: string[]; title?: string }
   | { ok: false; message: string; file?: string | null; files?: string[] }
 
 export interface ImportRoutesOptions {
@@ -131,7 +140,14 @@ export interface ImportRoutesOptions {
    * fields, as one stream of what it reports and asks, ending in how it went.
    * The signal is the person's cancel.
    */
-  run: (job: ImportJob, filePaths: string[], signal: AbortSignal) => AsyncGenerator<RunEvent, RunOutcome, void>
+  run: (
+    job: ImportJob,
+    filePaths: string[],
+    signal: AbortSignal,
+    mediaDeps?: MomentMediaDeps,
+  ) => AsyncGenerator<RunEvent, RunOutcome, void>
+  /** Optional photo/GPS hooks supplied by the HTTP host for media-moment runs. */
+  momentMedia?: MomentMediaDeps
   /** The journal types the dialog offers */
   journalTypes: string[]
 }
@@ -240,6 +256,7 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
   if (!KINDS.includes(kind as StartFields['kind'])) return `kind must be one of ${KINDS.join(', ')}`
   if (!readback.kinds.includes(kind as StartFields['kind'])) return `this file cannot be filed as a ${kind}`
   let when = typeof b.when === 'string' ? b.when.trim() : ''
+  const mediaMoment = isMediaMoment(readback.source, kind)
   if (isAttachmentNote(readback.source, kind)) {
     try {
       when = documentWorkWhen(when).toString()
@@ -249,8 +266,20 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
     if (typeof b.summary !== 'string' || !b.summary.trim() || /[\r\n]/.test(b.summary))
       return 'Enter a title in one line.'
     if (b.tags !== undefined && typeof b.tags !== 'string') return 'Enter tags separated by semicolons.'
+  } else if (mediaMoment) {
+    if (!WHEN.test(when)) return 'when must be YYYY-MM-DD HH:MM'
+    if (b.summary !== undefined && (typeof b.summary !== 'string' || /[\r\n]/.test(b.summary)))
+      return 'Enter a title in one line.'
+    if (b.tags !== undefined && typeof b.tags !== 'string') return 'Enter tags separated by semicolons.'
   } else if (!WHEN.test(when)) return 'when must be YYYY-MM-DD HH:MM'
-  const category = b.category === 'Personal' ? 'Personal' : 'Professional'
+  const category =
+    b.category === 'Personal'
+      ? 'Personal'
+      : b.category === 'Professional'
+        ? 'Professional'
+        : kind === 'moment'
+          ? 'Personal'
+          : 'Professional'
   const journalType = typeof b.journalType === 'string' && b.journalType.trim() ? b.journalType.trim() : null
   let audioSpeakers: Record<string, string> | undefined
   let to: string | undefined
@@ -351,7 +380,13 @@ function parseStart(body: unknown, job: ImportJob): StartFields | string {
           body: typeof b.body === 'string' ? b.body : '',
           ...(typeof b.tags === 'string' && b.tags.trim() ? { tags: TagSet.fromString(b.tags).toString() } : {}),
         }
-      : {}),
+      : mediaMoment
+        ? {
+            ...(typeof b.summary === 'string' && b.summary.trim() ? { summary: b.summary.trim() } : {}),
+            ...(typeof b.body === 'string' && b.body.trim() ? { body: b.body } : {}),
+            ...(typeof b.tags === 'string' && b.tags.trim() ? { tags: TagSet.fromString(b.tags).toString() } : {}),
+          }
+        : {}),
   }
 }
 
@@ -585,17 +620,19 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       files.splice(0, files.length, ...videoPair)
       readbacks.splice(0, readbacks.length, ...orderedReadbacks)
     }
-    if (
+    const allImages = files.length > 1 && readbacks.every((readback) => readback.source === 'image')
+    const mixedVisualMedia =
       files.length > 1 &&
       !audioConversation &&
       !videoPair &&
-      readbacks.some((readback) => readback.source !== 'image')
-    ) {
+      !allImages &&
+      readbacks.every((readback) => readback.source === 'image' || readback.source === 'video')
+    if (files.length > 1 && !audioConversation && !videoPair && !allImages && !mixedVisualMedia) {
       await rm(dir, { recursive: true, force: true })
       return c.json(
         {
           message:
-            'Group images, CAF audio turns, or one video with its matching transcript. Other files need separate imports.',
+            'Group photos and video clips, CAF audio turns, or one video with its matching transcript. Other files need separate imports.',
         },
         400,
       )
@@ -604,8 +641,18 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
     const filePath = path.join(dir, file.name)
     const refused = readbacks.findIndex(
       (readback, index) =>
-        readback.refusal !== null && !(videoPair && index === 1 && /no audio track/i.test(readback.refusal)),
+        readback.refusal !== null &&
+        !(videoPair && index === 1 && /no audio track/i.test(readback.refusal)) &&
+        !(mixedVisualMedia && readback.source === 'video' && /no audio track/i.test(readback.refusal)),
     )
+    const mixedSummary = () => {
+      const photos = readbacks.filter((r) => r.source === 'image').length
+      const videos = readbacks.filter((r) => r.source === 'video').length
+      const parts: string[] = []
+      if (photos > 0) parts.push(`${photos} photo${photos === 1 ? '' : 's'}`)
+      if (videos > 0) parts.push(`${videos} video${videos === 1 ? '' : 's'}`)
+      return parts.join(', ')
+    }
     const readback: ReadBack =
       files.length === 1
         ? readbacks[0]
@@ -616,25 +663,54 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
               kinds: refused < 0 ? ['video'] : [],
               refusal: refused < 0 ? null : `${files[refused].name}: ${readbacks[refused].refusal}`,
             }
-          : {
-              ...readbacks[0],
-              summary: audioConversation ? `${files.length} audio turns → 1 message` : `${files.length} images`,
-              durationMinutes: audioConversation
-                ? readbacks.every((item) => item.durationMinutes !== null)
-                  ? readbacks.reduce((total, item) => total + item.durationMinutes!, 0)
-                  : null
-                : readbacks[0].durationMinutes,
-              kinds: refused < 0 ? (audioConversation ? ['message'] : ['message', 'note']) : [],
-              refusal: refused < 0 ? null : `${files[refused].name}: ${readbacks[refused].refusal}`,
-            }
+          : mixedVisualMedia
+            ? {
+                ...readbacks[0],
+                source: 'media',
+                summary: mixedSummary(),
+                durationMinutes: null,
+                kinds: refused < 0 ? ['moment'] : [],
+                refusal: refused < 0 ? null : `${files[refused].name}: ${readbacks[refused].refusal}`,
+              }
+            : (() => {
+                const photoBatch = !audioConversation && readbacks.every((item) => item.kinds[0] === 'moment')
+                const momentOnly = photoBatch && readbacks.some((item) => item.kinds.length === 1)
+                return {
+                  ...readbacks[0],
+                  summary: audioConversation
+                    ? `${files.length} audio turns → 1 message`
+                    : photoBatch
+                      ? `${files.length} photos`
+                      : `${files.length} images`,
+                  durationMinutes: audioConversation
+                    ? readbacks.every((item) => item.durationMinutes !== null)
+                      ? readbacks.reduce((total, item) => total + item.durationMinutes!, 0)
+                      : null
+                    : readbacks[0].durationMinutes,
+                  kinds:
+                    refused < 0
+                      ? audioConversation
+                        ? ['message']
+                        : momentOnly
+                          ? ['moment']
+                          : photoBatch
+                            ? [...PHOTO_KINDS]
+                            : [...IMAGE_KINDS]
+                      : [],
+                  refusal: refused < 0 ? null : `${files[refused].name}: ${readbacks[refused].refusal}`,
+                }
+              })()
     const captureWhen =
-      readback.source === 'document' || readback.source === 'image'
+      readback.source === 'document' || readback.source === 'image' || readback.source === 'media'
         ? (options.captureWhen?.() ?? new PlainDateTime().toString())
         : undefined
     const proposed = readback.source === 'document' ? captureWhen! : options.suggestWhen(file, readback)
     const suggestedWhen =
       typeof filingDay === 'string'
-        ? readback.source === 'document' || audioConversation
+        ? readback.source === 'document' ||
+          readback.source === 'media' ||
+          readback.kinds[0] === 'moment' ||
+          audioConversation
           ? `${filingDay} ${proposed.slice(11)}`
           : proposed
         : proposed
@@ -709,7 +785,9 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
       line: readback.refusal,
       title:
         files.length > 1 && !audioConversation && !videoPair
-          ? `${files.length} images`
+          ? readback.source === 'media' || readback.kinds[0] === 'moment'
+            ? readback.summary
+            : `${files.length} images`
           : titleOf(file, readback, suggestedWhen),
       result: null,
       error: readback.refusal,
@@ -998,7 +1076,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         fields.category = job.categorySuggestion?.category ?? fields.category
         if (abort.signal.aborted) return { ok: false, message: 'Cancelled.' }
       }
-      const run = options.run(job, store.filePaths(job), abort.signal)
+      const run = options.run(job, store.filePaths(job), abort.signal, options.momentMedia)
       let step = await run.next()
       while (!step.done) {
         if (current()) relay(store, record, step.value)
@@ -1017,6 +1095,7 @@ export function createImportRoutes(options: ImportRoutesOptions): Hono {
         record.job.tick = null
         if (outcome.ok) {
           await withLinks(record.job.id, async () => {
+            if (outcome.title) record.job.title = outcome.title
             record.job.result = outcome.file
               ? { file: outcome.file, ...(outcome.files ? { files: outcome.files } : {}) }
               : null

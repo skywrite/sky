@@ -77,7 +77,7 @@ test(
         ],
         expected: [
           'video',
-          ['video', 'journal'],
+          ['video', 'journal', 'moment'],
           null,
           [],
           'silent.mp4 has no audio track. Drop it together with an SRT, VTT or TXT transcript, or choose a recording with audio.',

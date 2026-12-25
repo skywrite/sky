@@ -844,7 +844,7 @@ test('document and image captures default to current time and retain tags throug
       actual: [job.readback.source, job.readback.kinds, job.day, job.captureWhen, job.suggestedWhen, invalid.status],
       expected: [
         image ? 'image' : 'document',
-        image ? ['message', 'note'] : ['note'],
+        image ? ['message', 'note', 'moment'] : ['note'],
         '2026-01-27',
         '2026-01-29 10:00',
         image ? '2026-01-27 09:31' : '2026-01-27 10:00',
@@ -1042,7 +1042,7 @@ test('a recording is heard and matched to the calendar before it starts', async 
       calendar: snapshot.job.calendar?.title,
     },
     expected: {
-      kinds: 5,
+      kinds: 6,
       title: 'Voice memo 9:31',
       types: ['calendar', 'category', 'listen'],
       listen: 'Sounds like a meeting recap.',

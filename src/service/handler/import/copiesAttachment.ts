@@ -9,7 +9,9 @@ export function copiesToDayAttachments(source: ImportSource, kind: ImportKind): 
     case 'document':
       return kind === 'note'
     case 'video':
-      return kind === 'video' || kind === 'journal'
+      return kind === 'video' || kind === 'journal' || kind === 'moment'
+    case 'media':
+      return kind === 'moment'
     case 'audio':
       return kind === 'journal'
     case 'transcript':
@@ -19,7 +21,7 @@ export function copiesToDayAttachments(source: ImportSource, kind: ImportKind): 
     case 'text':
       return kind === 'meeting' || kind === 'message' || kind === 'video'
     case 'image':
-      return kind === 'message' || kind === 'note'
+      return kind === 'message' || kind === 'note' || kind === 'moment'
     case 'imessage-audio':
     case 'selection':
       return false
@@ -36,7 +38,8 @@ export function copiesToDayAttachments(source: ImportSource, kind: ImportKind): 
  */
 export function canTrashSourceFile(source: ImportSource, kind: ImportKind): boolean {
   if (copiesToDayAttachments(source, kind)) return true
-  if (source === 'audio') return kind === 'meeting' || kind === 'note' || kind === 'message' || kind === 'event'
+  if (source === 'audio')
+    return kind === 'meeting' || kind === 'note' || kind === 'message' || kind === 'event' || kind === 'moment'
   if (source === 'imessage-audio') return kind === 'message'
   return false
 }

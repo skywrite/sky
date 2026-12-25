@@ -146,8 +146,12 @@ export async function verifyFiledAttachments(
     const destination = attachmentDestination(relDoc, userDataDir)
     for (const attachment of doc.attachments) {
       if (verified.size === wanted.size) break
+      const directCandidate =
+        destination.prefix && attachment.file.startsWith(`${destination.prefix}/`)
+          ? path.join(destination.dir, attachment.file.slice(destination.prefix.length + 1))
+          : path.join(destination.dir, attachment.file)
       const candidates = [
-        path.join(destination.dir, attachment.file),
+        directCandidate,
         ...attachmentCandidates(path.posix.join(path.posix.dirname(relDoc), attachment.file), userDataDir, relDoc),
       ]
       for (const candidate of candidates) {

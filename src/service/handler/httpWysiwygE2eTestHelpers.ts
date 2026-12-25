@@ -501,7 +501,9 @@ export async function runWysiwygE2e(
     reminderPriority?: import('./day/mod.ts').DayRoutesOptions['reminderPriority']
     journal?: import('./journal/mod.ts').JournalOptions
     /** Script an import's read-back and run when testing the day import flow */
-    imports?: Partial<ImportRoutesOptions>
+    imports?:
+      | Partial<ImportRoutesOptions>
+      | ((notebookBaseDir: string, userDataDir: string) => Partial<ImportRoutesOptions>)
     /** A real chat host with a scripted model, for browser conversation tests. */
     chat?: (notebookBaseDir: string, userDataDir: string) => ChatRoutesOptions
     settings?: (notebookBaseDir: string) => import('./settings/mod.ts').SettingsRoutesOptions
@@ -561,7 +563,13 @@ export async function runWysiwygE2e(
         markdownStore,
         keep: { searchDirs: [downloads], spotlight: false },
         trashDir: trash,
-        ...(options.day ? dayHosts(notebookBaseDir, userDataDir, options.imports) : {}),
+        ...(options.day
+          ? dayHosts(
+              notebookBaseDir,
+              userDataDir,
+              typeof options.imports === 'function' ? options.imports(notebookBaseDir, userDataDir) : options.imports,
+            )
+          : {}),
         ...(options.people
           ? {
               people: {

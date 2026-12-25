@@ -7,6 +7,7 @@
 
 import * as path from 'node:path'
 import { Hono } from 'hono'
+import type { MomentTagEnricher } from '#commands/all/moment/lib/enrichTags.ts'
 import { checkSummaryFreshness, findOpenPastDays } from '#lib/dayRecovery/mod.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
@@ -22,6 +23,7 @@ import {
 } from '#lib/nbfs/reminderState.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
 import type { DayMoon, NeedsResponseHost } from '#lib/needsResponse/mod.ts'
+import type { TagCount } from '#lib/notebook/enrich/corpus.ts'
 import { readOptional } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
 import { resolveWorkstreamDayItems } from '#lib/workstreams/day.ts'
@@ -45,6 +47,7 @@ import { createDayFilesRoutes, type DayFilesOptions } from './files.ts'
 import isDay from './isDay.ts'
 import { createItemRoutes } from './item.ts'
 import type { ItemRoutesOptions } from './itemContext.ts'
+import { createMomentRoutes } from './moments.ts'
 import { createMostImportantRoutes } from './mostImportant.ts'
 import { createNeedsResponseRoutes } from './needsResponse.ts'
 import { createNoteRoutes } from './notes.ts'
@@ -95,6 +98,10 @@ export interface DayRoutesOptions {
   refreshSummary?: (ymd: string, signal: AbortSignal) => Promise<void>
   todoPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
   reminderPriority?: Pick<DayPriorityOptions, 'rank' | 'context'>
+  /** Live notebook tag vocabulary for Moment tag enrichment. */
+  tagMenu?: () => TagCount[]
+  /** Test seam overriding Moment tag enrichment. */
+  enrichMomentTags?: MomentTagEnricher
 }
 
 /** The day commands the pages run in-process — each exactly as the terminal runs it. */
@@ -549,6 +556,19 @@ export function createDayRoutes(options: DayRoutesOptions): Hono {
       stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
       dayLockDir: options.workstreams?.stateDir,
       clock: () => readClock(options),
+    }),
+  )
+  // A personal moment written or captured on the day's page.
+  app.route(
+    '/',
+    createMomentRoutes({
+      timeDir: options.timeDir,
+      markdownBaseDir: options.markdownBaseDir,
+      stateDir: options.files ? path.join(options.files.userDataDir, 'day-planning') : undefined,
+      dayLockDir: options.workstreams?.stateDir,
+      clock: () => readClock(options),
+      tagMenu: options.tagMenu,
+      enrichTags: options.enrichMomentTags,
     }),
   )
   app.route(

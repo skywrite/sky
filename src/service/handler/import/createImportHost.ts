@@ -21,8 +21,12 @@ import {
   readAudioConversation,
   undoAudioAppend,
 } from '#commands/all/message/_lib/savedAudioConversation.ts'
+import type { MomentMediaDeps } from '#commands/all/moment/lib/fromMedia.ts'
+import MomentNewTask from '#commands/all/moment/new.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
+import type { CommandResult } from '#commands/lib/core/CommandResult.ts'
 import { runCommand, type RunEvent } from '#commands/lib/core/runCommand.ts'
+import { EventOutput } from '#commands/lib/output/EventOutput.ts'
 import { probeMedia, runFfmpeg } from '#lib/media/ffmpeg/mod.ts'
 import { imageSize } from '#lib/media/image/mod.ts'
 import { readAudioHeader } from '#lib/media/readAudioHeader.ts'
@@ -41,6 +45,7 @@ import { currentTimezoneIANA } from '#universal/dates/timezones/mod.ts'
 import type { CalendarMatch, ImportJob, ImportRoutesOptions, Listen, RunOutcome, StagedFile } from './mod.ts'
 import { openJournals } from './openJournals.ts'
 import {
+  isMediaMoment,
   opening,
   type ReadBack,
   readAudio,
@@ -69,6 +74,7 @@ const GUESS: Record<RecordingKind, string> = {
   note: 'Sounds like a note to keep.',
   message: 'Sounds like a message to send.',
   event: 'Sounds like something that happened.',
+  moment: 'Sounds like a personal moment.',
 }
 
 /** One word from a small model: which door the opening words point at. */
@@ -86,7 +92,8 @@ Which of these is it? Answer with exactly one word.
 - journal: personal reflection — feelings, the day, lessons, gratitude
 - note: an idea, a thought, or information to keep
 - message: words dictated to be sent to someone
-- event: something that happened, being logged`,
+- event: something that happened, being logged
+- moment: a personal memory, outing, or family moment to remember`,
   })
   const word = result.text
     .trim()
@@ -103,7 +110,9 @@ function minutesOf(hhmm: string): number {
 /** The notebook's spelling of an instant. */
 function notebookWhen(instant: ZonedDateTime, timeDir: string): string {
   try {
-    return fetchNowSync({ timeDir, now: instant }).plainDateTime.toString()
+    const dt = fetchNowSync({ timeDir, now: instant }).plainDateTime
+    const hours = Number(dt.time.split(':')[0])
+    return Number.isFinite(hours) && hours < 48 ? dt.toString() : instant.plainDateTime.toString()
   } catch {
     return instant.plainDateTime.toString()
   }
@@ -129,6 +138,65 @@ export function filedPaths(
   ]
 }
 
+async function* runMomentFromMedia(
+  context: CommandContext,
+  args: Record<string, unknown>,
+  rawArgs: { _: string[]; when?: string; category?: string },
+  signal: AbortSignal,
+  mediaDeps?: MomentMediaDeps,
+): AsyncGenerator<RunEvent, CommandResult<{ file: string; summary: string }>, void> {
+  const queue: RunEvent[] = []
+  let wake: (() => void) | null = null
+  const push = (event: RunEvent) => {
+    queue.push(event)
+    wake?.()
+    wake = null
+  }
+  const forked = context.fork({
+    output: new EventOutput(push, 'moment:new', 1),
+    signal,
+  })
+  const cmd = new MomentNewTask()
+  let settled = false
+  const pending = cmd.run(
+    {
+      args: {
+        summary: typeof args.summary === 'string' ? args.summary : undefined,
+        fromMedia: typeof args.fromMedia === 'string' ? args.fromMedia : undefined,
+        fromAudio: undefined,
+        when: args.when as PlainDateTime,
+        who: undefined,
+        where: undefined,
+        body: typeof args.body === 'string' ? args.body : undefined,
+        tags: typeof args.tags === 'string' ? args.tags : undefined,
+        category: typeof args.category === 'string' ? args.category : 'Personal Complete',
+        noAutoTag: false,
+        fresh: false,
+      },
+      context: forked,
+      tasks: {} as never,
+      rawArgs,
+    },
+    mediaDeps,
+  )
+  const mark = () => {
+    settled = true
+    wake?.()
+    wake = null
+  }
+  pending.then(mark, mark)
+
+  while (true) {
+    while (queue.length > 0) yield queue.shift()!
+    if (settled) break
+    await new Promise<void>((resolve) => {
+      wake = resolve
+    })
+  }
+  while (queue.length > 0) yield queue.shift()!
+  return await pending
+}
+
 export function createImportHost(config: typeof ConfigModule, env: Record<string, string>): ImportRoutesOptions {
   const secrets = new KeychainSecretsProvider()
 
@@ -138,7 +206,7 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     if (source === 'transcript') return readTranscript(await readTextFile(filePath), name)
     if (source === 'srt') return readSrt(await readTextFile(filePath), name)
     if (source === 'text') return readText(await readTextFile(filePath), name)
-    if (source === 'image') return readImage(size, await imageSize(filePath).catch(() => null))
+    if (source === 'image') return readImage(size, await imageSize(filePath).catch(() => null), name)
     if (source === 'document') return readDocument(name)
     const info = await probeMedia(filePath).catch(() => null)
     const limit = transcriptionUploadLimit(loadSkyConfig().ai.models.transcription)
@@ -265,6 +333,7 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
     job: ImportJob,
     filePaths: string[],
     signal: AbortSignal,
+    mediaDeps?: MomentMediaDeps,
   ): AsyncGenerator<RunEvent, RunOutcome, void> {
     const fields = job.fields
     if (!fields) return { ok: false, message: 'nothing to start with' }
@@ -285,7 +354,11 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
       fields,
       filePaths,
     )
-    const result = yield* runCommand(command, { context: CommandContext.server(config, env), args, rawArgs, signal })
+    const serverContext = CommandContext.server(config, env)
+    const result =
+      command === 'moment:new' && isMediaMoment(job.readback.source, fields.kind)
+        ? yield* runMomentFromMedia(serverContext, args, rawArgs, signal, mediaDeps)
+        : yield* runCommand(command, { context: serverContext, args, rawArgs, signal })
     const files = filedPaths(result.data, PlainDateTime.fromString(fields.when.slice(0, 16)), config)
     const file = files[0] ?? null
     if (!result.ok) return { ok: false, message: result.message ?? `${command} did not finish`, file, files }
@@ -301,7 +374,11 @@ export function createImportHost(config: typeof ConfigModule, env: Record<string
         job.canUndo = true
       }
     }
-    return { ok: true, file, files }
+    const title =
+      typeof (result.data as { summary?: unknown } | undefined)?.summary === 'string'
+        ? (result.data as { summary?: string }).summary?.trim() || undefined
+        : undefined
+    return { ok: true, file, files, ...(title ? { title } : {}) }
   }
 
   return {

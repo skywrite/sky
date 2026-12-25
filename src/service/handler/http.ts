@@ -14,6 +14,7 @@ import { createDictationNames, type DictationNames } from '#lib/dictation/names.
 import type { SlackEmojiStore } from '#lib/emoji/mod.ts'
 import type { MostImportantAI } from '#lib/mostImportant/types.ts'
 import { planningDate } from '#lib/nbfs/taskDestination.ts'
+import { scoredTopicMenu } from '#lib/notebook/enrich/autoTag.ts'
 import { createGrammar } from '#lib/proofread/grammar.ts'
 import { createSpelling } from '#lib/proofread/spelling.ts'
 import { dayReviewConfig, loadSkyConfig, proofreadConfig, remindersConfig } from '#shared/config/loader.ts'
@@ -203,7 +204,10 @@ export interface HttpHandlerOptions {
       | 'downloadFetch'
       | 'reverseGeocode'
     >
-  >
+  > & {
+    suggestTitleCaller?: import('#lib/photos/describe.ts').MomentTitleCaller
+    enrichMomentTags?: import('#commands/all/moment/lib/enrichTags.ts').MomentTagEnricher
+  }
 }
 
 /**
@@ -236,18 +240,29 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     scores: () => scoresFrom(store.getPeopleWithScores(), store.getOrganizationsWithScores(), []),
     owner,
   })
+  const placesStore =
+    options.places && markdownStore
+      ? createPlacesStore(markdownStore, markdownBaseDir, markdownDirs, options.places)
+      : null
+  const photoReverseGeocode = options.media?.reverseGeocode ?? options.places?.maps?.reverseGeocode
+  const momentTagMenu = () => scoredTopicMenu(store.getTagsWithScores())
   const importRoutes = imports
     ? createImportRoutes({
         ...imports,
         links: links.host,
         sourceFiles:
           imports.sourceFiles ?? createImportSourceFilesHost({ markdownBaseDir, userDataDir, keep, trashDir }),
+        momentMedia: imports.momentMedia ?? {
+          placesStore,
+          reverseGeocode: photoReverseGeocode,
+          readPhotosConfig: options.media?.readPhotosConfig,
+          describeCaller: options.media?.describeCaller,
+          suggestTitleCaller: options.media?.suggestTitleCaller,
+          tagMenu: momentTagMenu,
+          enrichTags: options.media?.enrichMomentTags,
+        },
       })
     : null
-  const placesStore =
-    options.places && markdownStore
-      ? createPlacesStore(markdownStore, markdownBaseDir, markdownDirs, options.places)
-      : null
   const peopleOptions = options.people
     ? {
         owner,
@@ -426,6 +441,8 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
         : undefined,
       todoPriority: options.todoPriority,
       reminderPriority: options.reminderPriority,
+      tagMenu: momentTagMenu,
+      enrichMomentTags: options.media?.enrichMomentTags,
     }
     const dayRoutes = createDayRoutes(dayOptions)
     app.route('/day', dayRoutes)
@@ -858,7 +875,6 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
 
   // A file kept beside a document (CLP-16) — pasted into the editor, or added from the rail: the
   // bytes as a copy, or the original moved in when this Mac has it.
-  const photoReverseGeocode = options.media?.reverseGeocode ?? options.places?.maps?.reverseGeocode
   app.route(
     '/',
     createAttachmentRoutes({
@@ -1256,6 +1272,10 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // lives under /day/:ymd/notes and the document API.
   app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/notes/:slug', (c) => {
     return c.html(renderAppHtml(c.req.param('slug') === 'new' ? 'sky · New note' : 'sky · Note'))
+  })
+  // A moment captured on the day — /2026-08-27/moments/<name>, or /moments/new for a blank one.
+  app.get('/:ymd{\\d{4}-\\d{2}-\\d{2}}/moments/:slug', (c) => {
+    return c.html(renderAppHtml(c.req.param('slug') === 'new' ? 'sky · New moment' : 'sky · Moment'))
   })
 
   // The app's icons, at the addresses the shell and the manifest give browsers and phones.

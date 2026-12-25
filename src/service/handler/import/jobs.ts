@@ -187,6 +187,7 @@ export type ImportEventBody =
   | {
       type: 'state'
       state: ImportState
+      title?: string
       line: string | null
       result: { file: string; files?: string[] } | null
       error: string | null
@@ -404,6 +405,7 @@ export class JobStore {
     const event: ImportEventBody = {
       type: 'state',
       state,
+      title: record.job.title,
       line: record.job.line,
       result: record.job.result,
       error: record.job.error,

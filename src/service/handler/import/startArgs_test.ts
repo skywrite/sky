@@ -518,3 +518,31 @@ test('calendarDurationMinutes and matchedCalendarDuration handle normal, overnig
     ],
   })
 })
+
+test('startArgs() — photos, mixed media, and voice memos filed as a Moment', () => {
+  const photos = startArgs(
+    { ...memo, source: 'image' },
+    fields({ kind: 'moment', category: 'Personal', summary: 'Park Picnic', body: 'Sunny afternoon.' }),
+    ['/tmp/a.jpg', '/tmp/b.jpg'],
+  )
+  const mixed = startArgs({ ...memo, source: 'media' }, fields({ kind: 'moment', category: 'Personal' }), [
+    '/tmp/a.jpg',
+    '/tmp/clip.mov',
+  ])
+  const voice = startArgs(memo, fields({ kind: 'moment', category: 'Personal' }), '/tmp/memo.m4a')
+
+  assert({
+    given: 'images, mixed photo+video media, and a voice memo filed as a Moment',
+    should: 'dispatch to moment:new with --from-media for visual files and --from-voice-memo for audio',
+    actual: {
+      photos: [photos.command, photos.args.fromMedia, photos.args.summary, photos.args.category],
+      mixed: [mixed.command, mixed.args.fromMedia, mixed.args.summary, mixed.args.category],
+      voice: [voice.command, voice.args.fromVoiceMemo, voice.args.fromMedia, voice.args.category],
+    },
+    expected: {
+      photos: ['moment:new', '/tmp/a.jpg,/tmp/b.jpg', 'Park Picnic', 'Personal Complete'],
+      mixed: ['moment:new', '/tmp/a.jpg,/tmp/clip.mov', undefined, 'Personal Complete'],
+      voice: ['moment:new', '/tmp/memo.m4a', undefined, 'Personal Complete'],
+    },
+  })
+})

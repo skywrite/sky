@@ -339,7 +339,7 @@ test('readAudio', () => {
     given: 'a recording with a known length',
     should: 'say what it is and offer every kind',
     actual: [readAudio(3_900_000, 252).summary, readAudio(3_900_000, 252).kinds.length],
-    expected: ['Voice memo · 4 min 12 s', 5],
+    expected: ['Voice memo · 4 min 12 s', 6],
   })
   assert({
     given: 'a recording over the request cap',
@@ -361,7 +361,7 @@ test('video recordings default to Video and also offer Journal', () => {
     given: 'a recorded video that will be transcribed from its extracted audio',
     should: 'offer both destinations and show the recording duration',
     actual: [video.source, video.kinds, video.summary, video.durationMinutes, video.refusal],
-    expected: ['video', ['video', 'journal'], 'Video recording · 4 min 12 s', 4.2, null],
+    expected: ['video', ['video', 'journal', 'moment'], 'Video recording · 4 min 12 s', 4.2, null],
   })
 })
 
@@ -400,16 +400,26 @@ test('readImage', () => {
     expected: ['Image · 1170 × 2532', 'Image'],
   })
   assert({
-    given: 'the kinds a screenshot can be',
-    should: 'offer a message or notes',
+    given: 'the kinds an image can be',
+    should: 'offer message, notes, or moment',
     actual: [readImage(254_000, null).kinds, readImage(254_000, null).source, readImage(254_000, null).refusal],
-    expected: [['message', 'note'], 'image', null],
+    expected: [['message', 'note', 'moment'], 'image', null],
   })
   assert({
     given: "an image over the model's cap",
-    should: 'refuse up front',
-    actual: readImage(IMAGE_LIMIT_BYTES + 1.5 * 1024 * 1024, { width: 5120, height: 2880 }).refusal,
-    expected: 'The image is 9 MB, over the 7.5 MB limit. Crop it, or save it as a JPEG.',
+    should: 'refuse screenshots up front while still accepting large camera photos as Moments',
+    actual: [
+      readImage(IMAGE_LIMIT_BYTES + 1.5 * 1024 * 1024, { width: 5120, height: 2880 }).refusal,
+      readImage(254_000, { width: 4032, height: 3024 }, 'IMG_4821.jpg').kinds,
+      readImage(12 * 1024 * 1024, { width: 4032, height: 3024 }, 'IMG_4821.heic').kinds,
+      readImage(12 * 1024 * 1024, { width: 4032, height: 3024 }, 'IMG_4821.heic').refusal,
+    ],
+    expected: [
+      'The image is 9 MB, over the 7.5 MB limit. Crop it, or save it as a JPEG.',
+      ['moment', 'message', 'note'],
+      ['moment'],
+      null,
+    ],
   })
 })
 

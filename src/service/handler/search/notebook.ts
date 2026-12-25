@@ -1,4 +1,5 @@
 import * as path from 'node:path'
+import { momentHrefOf } from '#lib/notebook/momentPage.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
@@ -75,6 +76,7 @@ function kindOf(file: string, fallback: SearchKind): SearchKind {
     [/\/(?:actions\/)?meetings\/|\/(?:[^/]*_)?meeting_/, 'meeting'],
     [/\/(?:actions\/)?videos\/|\/(?:[^/]*_)?video_/, 'video'],
     [/\/(?:actions\/)?messages\/|\/(?:email|slack|message)_/i, 'message'],
+    [/\/(?:actions\/)?moments\//, 'moment'],
     // A day's entries live in its journal/ folder; older notebooks name them journal_<part>.md.
     [/\/journals?\/|\/journal_/, 'journal'],
   ] as const)
@@ -144,7 +146,11 @@ function buildEntry(doc: Document, absolute: string, base: string, fallback: Sea
   built.day = kind === 'day' && date !== undefined
   built.ownHref = built.day
     ? `/${date}`
-    : (meetingHref(relativePath) ?? messageHref(relativePath) ?? chatHref(relativePath) ?? explorerHref(relativePath))
+    : (meetingHref(relativePath) ??
+      messageHref(relativePath) ??
+      momentHrefOf(relativePath) ??
+      chatHref(relativePath) ??
+      explorerHref(relativePath))
   built.entry = {
     doc,
     absolute,

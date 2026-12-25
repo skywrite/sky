@@ -9,6 +9,7 @@ export const SEARCH_KINDS = [
   'chat',
   'message',
   'journal',
+  'moment',
   'note',
   'library',
   'goal',

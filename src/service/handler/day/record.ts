@@ -11,6 +11,7 @@ import gatherDayDocs from '#commands/all/summary/lib/gatherDayDocs.ts'
 import { priorityAddressKey, priorityOrderRows, priorityOrderRevision } from '#lib/nbfs/priorityOrder.ts'
 import type { ReminderExpiry } from '#lib/nbfs/reminderExpiry.ts'
 import { expandTaskNotes } from '#lib/nbfs/taskNotes.ts'
+import { isVisualMediaFile } from '#lib/photos/mediaTypes.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { parseMeetingEntry } from '#shared/models/Day/document/meetings.ts'
 import DayDocument from '#shared/models/Day/document/mod.ts'
@@ -73,6 +74,15 @@ export interface EventRow extends DayDocRow {
   where: string | null
 }
 
+export interface MomentRow extends DayDocRow {
+  who: string | null
+  where: string | null
+  /** Up to 4 visual attachment filenames for compact thumbnail previews on the Day page */
+  photos: string[]
+  /** Total count of visual attachments (photos and videos) */
+  photoCount: number
+}
+
 export interface MessageRow extends DayDocRow {
   from: string | null
   to: string | null
@@ -117,6 +127,7 @@ export interface DayRecord {
   done: DayItem[]
   meetings: MeetingRow[]
   events: EventRow[]
+  moments: MomentRow[]
   videos: VideoRow[]
   messages: {
     /** Threads the owner took part in */
@@ -277,6 +288,7 @@ export async function buildDayRecord(input: DayRecordInput): Promise<DayRecord> 
     done: [],
     meetings: [],
     events: [],
+    moments: [],
     videos: [],
     messages: { involved: [], archive: [] },
     notes: [],
@@ -371,6 +383,15 @@ export async function buildDayRecord(input: DayRecordInput): Promise<DayRecord> 
       else record.meetings.push(meeting)
     } else if (isActionPath('event', entry.path)) {
       record.events.push({ ...row, who: text(entry.doc.yaml['who']), where: text(entry.doc.yaml['where']) })
+    } else if (isActionPath('moment', entry.path)) {
+      const visual = entry.doc.attachments.map((a) => a.file).filter(isVisualMediaFile)
+      record.moments.push({
+        ...row,
+        who: text(entry.doc.yaml['who']),
+        where: text(entry.doc.yaml['where']),
+        photos: visual.slice(0, 4),
+        photoCount: visual.length,
+      })
     } else if (isActionPath('message', entry.path)) {
       const message = messageRow(row, entry.doc, entry.path)
       if (isParticipant(entry.doc, input.ownerNames, input.ownerAddresses)) record.messages.involved.push(message)

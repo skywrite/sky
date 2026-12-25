@@ -20,7 +20,7 @@ import { audioContainerFromHeader } from '#lib/media/audioHeader.ts'
 import { VIDEO_EXTENSIONS } from '#lib/media/video.ts'
 
 /** The kinds a recording may be filed as: every door that takes audio. */
-export type RecordingKind = 'meeting' | 'journal' | 'note' | 'message' | 'event'
+export type RecordingKind = 'meeting' | 'journal' | 'note' | 'message' | 'event' | 'moment'
 /** A video can arrive as a recording or a transcript. */
 export type ImportKind = RecordingKind | 'video'
 /** What arrived: a file, or text dragged onto the day (`selection`). */
@@ -30,14 +30,38 @@ export type ImportSource =
   | 'text'
   | 'audio'
   | 'video'
+  | 'media'
   | 'imessage-audio'
   | 'image'
   | 'selection'
   | 'document'
 
-export const RECORDING_KINDS: RecordingKind[] = ['meeting', 'journal', 'note', 'message', 'event']
-export const VIDEO_KINDS: ImportKind[] = ['video', 'journal']
+export const RECORDING_KINDS: RecordingKind[] = ['meeting', 'journal', 'note', 'message', 'event', 'moment']
+export const VIDEO_KINDS: ImportKind[] = ['video', 'journal', 'moment']
+export const IMAGE_KINDS: ImportKind[] = ['message', 'note', 'moment']
+export const PHOTO_KINDS: ImportKind[] = ['moment', 'message', 'note']
 export const KINDS: ImportKind[] = [...RECORDING_KINDS, 'video']
+
+const CAMERA_PHOTO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.heic', '.heif', '.tif', '.tiff', '.avif'])
+const SCREENSHOT_NAME_RE =
+  /(?:^|[^a-z])(?:screen[-_ ]?shot|clean[-_ ]?shot|chat|slack|imessage|signal|whatsapp)(?:$|[^a-z])/i
+const CAMERA_STEM_RE = /^(?:img|dsc|dscf|dscn|pxl|mvimg|photo|dcim)[-_ ]?\d+/i
+
+/** Whether a dropped image filename looks like a camera photo (defaulting to Moment) rather than a screenshot. */
+export function isLikelyPhotoName(name: string): boolean {
+  const base = path.basename(name)
+  if (SCREENSHOT_NAME_RE.test(base)) return false
+  const ext = path.extname(base).toLowerCase()
+  return CAMERA_PHOTO_EXTENSIONS.has(ext) || CAMERA_STEM_RE.test(base)
+}
+
+/** Max file size for a single photo dropped directly as a Moment (sharp handles local resizing). */
+export const PHOTO_MOMENT_LIMIT_BYTES = 100 * 1024 * 1024
+
+/** Whether this import files photos and/or short video clips as a Moment. */
+export function isMediaMoment(source: string, kind?: string): boolean {
+  return kind === 'moment' && (source === 'image' || source === 'video' || source === 'media')
+}
 
 export const AUDIO_EXTENSIONS = ['.m4a', '.mp3', '.wav', '.aac', '.ogg', '.flac', '.webm', '.mp4', '.caf']
 
@@ -316,17 +340,35 @@ export function readIMessageAudio(
   }
 }
 
-/** An image may hold a conversation or notes: its pixels when the header states them, its size always. */
-export function readImage(sizeBytes: number, pixels: { width: number; height: number } | null): ReadBack {
+/** An image may hold a moment photo, a conversation screenshot, or notes. */
+export function readImage(
+  sizeBytes: number,
+  pixels: { width: number; height: number } | null,
+  name?: string,
+): ReadBack {
+  const photo = Boolean(name && isLikelyPhotoName(name))
   if (sizeBytes > IMAGE_LIMIT_BYTES) {
+    if (photo && sizeBytes <= PHOTO_MOMENT_LIMIT_BYTES) {
+      const size = pixels ? `${pixels.width} × ${pixels.height}` : null
+      return {
+        source: 'image',
+        kinds: ['moment'],
+        summary: ['Photo', size].filter((p): p is string => Boolean(p)).join(' · '),
+        detail: null,
+        durationMinutes: null,
+        clockStartSeconds: null,
+        speakers: [],
+        refusal: null,
+      }
+    }
     const mb = (sizeBytes / 1024 / 1024).toFixed(0)
     return refused('image', `The image is ${mb} MB, over the 7.5 MB limit. Crop it, or save it as a JPEG.`)
   }
   const size = pixels ? `${pixels.width} × ${pixels.height}` : null
   return {
     source: 'image',
-    kinds: ['message', 'note'],
-    summary: ['Image', size].filter((p): p is string => Boolean(p)).join(' · '),
+    kinds: photo ? [...PHOTO_KINDS] : [...IMAGE_KINDS],
+    summary: [photo ? 'Photo' : 'Image', size].filter((p): p is string => Boolean(p)).join(' · '),
     detail: null,
     durationMinutes: null,
     clockStartSeconds: null,
