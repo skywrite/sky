@@ -12,7 +12,7 @@ import { type MediaRenameResult, MediaViewer } from '../attachments/MediaViewer.
 import { useFileDrop } from '../import/import.tsx'
 import { LinksInput } from '../links/links.tsx'
 import { RailToggle } from '../shell/railToggle.tsx'
-import { AttachFiles, useAttachFiles } from './attach.tsx'
+import { AttachFiles, type InitialAttachmentMetadata, useAttachFiles } from './attach.tsx'
 import { type Backlink, fetchBacklinks } from './complete.ts'
 import { homeOf, kindOf, railSectionOf, TYPE_MARKS } from './kinds.ts'
 import {
@@ -192,13 +192,21 @@ export function DocumentRail({
   const isMessageDoc = isMessageDocumentPath(file)
   const canAttach = !state.error && file !== '' && !isMessageDoc
   const fileCount = attachmentEntries.length + chipCount(otherFileRows)
-  const handleAddAttachment = async (name: string, initialRel?: readonly string[]) => {
+  const handleAddAttachment = async (name: string, initial?: InitialAttachmentMetadata) => {
     await state.amend((body) => {
       const added = addAttachment(body, name)
-      if (!initialRel || initialRel.length === 0) return added
-      const existing = readAttachmentEntries(added).find((e) => e.file === name)?.rel ?? []
-      const merged = [...new Set([...existing, ...initialRel])]
-      return updateAttachmentMetadata(added, name, { rel: merged })
+      const existingEntry = readAttachmentEntries(added).find((e) => e.file === name)
+      const nextRel =
+        initial?.rel && initial.rel.length > 0
+          ? [...new Set([...(existingEntry?.rel ?? []), ...initial.rel])]
+          : undefined
+      const nextCaption =
+        initial?.caption?.trim() && !existingEntry?.caption.trim() ? initial.caption.trim() : undefined
+      if (!nextRel && !nextCaption) return added
+      return updateAttachmentMetadata(added, name, {
+        ...(nextRel ? { rel: nextRel } : {}),
+        ...(nextCaption ? { caption: nextCaption } : {}),
+      })
     })
   }
   const handleRemoveAttachment = async (name: string) => {

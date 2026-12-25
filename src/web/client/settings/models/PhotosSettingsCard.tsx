@@ -195,18 +195,20 @@ export function PhotosSettingsCard({
         </Row>
 
         <Row
-          label="Rename device-default photos automatically"
-          sub="When attaching camera files like IMG_4821.HEIC or PXL_….jpg, ask the Photo Description model for a short descriptive filename (YYYY-MM-DD_Summary.ext). Custom filenames are always kept."
+          label="Describe and rename dropped photos and short videos"
+          sub="When attaching camera files like IMG_4821.HEIC, VID_….mp4, or short clips, ask the Photo & video descriptions model for a descriptive filename (YYYY-MM-DD_Summary.ext) and caption. Custom filenames are always kept."
         >
           <OnOff
-            label="Rename device-default photos automatically"
+            label="Describe and rename dropped photos and short videos"
             value={photos.autoDescribe}
             disabled={busyKey !== null}
             onChange={(on) =>
               void updateKey(
                 'photos.autoDescribe',
                 String(on),
-                on ? 'Turned on automatic descriptive photo naming.' : 'Turned off automatic descriptive photo naming.',
+                on
+                  ? 'Turned on automatic photo and video descriptions.'
+                  : 'Turned off automatic photo and video descriptions.',
               )
             }
           />
@@ -214,7 +216,7 @@ export function PhotosSettingsCard({
 
         <Row
           label="Include first names in filenames"
-          sub="Automatically rename photos to include confirmed people’s first names (YYYY-MM-DD_First-Name_Scene.ext) when you identify them or Sky recognizes them, with one-click Undo."
+          sub="Automatically rename photos and videos to include tagged people’s first names (YYYY-MM-DD_First-Name_Scene.ext) when you identify or tag them, with one-click Undo."
         >
           <OnOff
             label="Include first names in filenames"

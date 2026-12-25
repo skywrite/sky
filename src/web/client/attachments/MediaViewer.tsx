@@ -201,6 +201,7 @@ export function MediaViewer({
   const metaRef = useRef(meta)
   metaRef.current = meta
   const justRenamedToRef = useRef<string | null>(null)
+  const justRenamedFileRef = useRef<string | null>(null)
   const skipNextAnalyzeRef = useRef<string | null>(null)
 
   // Keep browser tab title synced while open, restoring the document's latest title on close.
@@ -276,12 +277,16 @@ export function MediaViewer({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [index, item, items, multiple, onSelectFile])
 
-  // Fetch file metadata (dimensions/duration + OS-specific Show in Finder/Explorer/Files + EXIF GPS).
+  // Fetch file metadata (dimensions/duration + OS-specific Show in Finder/Explorer/Files + capture GPS).
   useEffect(() => {
     const fileName = item?.file
     if (!fileName || !activeDocPath) return
     let alive = true
-    setMeta(null)
+    if (justRenamedFileRef.current === fileName) {
+      justRenamedFileRef.current = null
+    } else {
+      setMeta(null)
+    }
     void fetch(attachmentMetaHref(activeDocPath, fileName))
       .then((r) => (r.ok ? (r.json() as Promise<MediaMetaPayload>) : null))
       .then((data) => {
@@ -293,10 +298,10 @@ export function MediaViewer({
     }
   }, [activeDocPath, item?.file])
 
-  // When a photo carries EXIF GPS coordinates, translate lat/long into a city-level Sky Place suggestion.
+  // When a photo or video carries GPS coordinates, translate lat/long into a city-level Sky Place suggestion.
   useEffect(() => {
     const fileName = item?.file
-    if (!fileName || !activeDocPath || !isPhoto || !meta?.exifLocation) {
+    if (!fileName || !activeDocPath || (!isPhoto && !isVideo) || !meta?.exifLocation) {
       setLocationData(null)
       setLocationLoading(false)
       return
@@ -319,7 +324,7 @@ export function MediaViewer({
     return () => {
       alive = false
     }
-  }, [activeDocPath, item?.file, isPhoto, meta?.exifLocation?.latitude, meta?.exifLocation?.longitude])
+  }, [activeDocPath, item?.file, isPhoto, isVideo, meta?.exifLocation?.latitude, meta?.exifLocation?.longitude])
 
   const performRename = useCallback(
     async (
@@ -354,7 +359,7 @@ export function MediaViewer({
           setProblem(data.message ?? 'Could not rename this file.')
           return null
         }
-        if (data.suggestedCaption && !itemRef.current?.caption.trim()) {
+        if (data.suggestedCaption && data.suggestedCaption.trim() !== (itemRef.current?.caption ?? '').trim()) {
           setSuggestedCaption(data.suggestedCaption)
         }
         if (data.unchanged || !data.newFile || data.newFile === targetFile) {
@@ -372,6 +377,7 @@ export function MediaViewer({
             ? `${itemRef.current.docPath}::${renamed.newFile}`
             : renamed.newFile
         justRenamedToRef.current = nextSelectionKey
+        justRenamedFileRef.current = renamed.newFile
         skipNextAnalyzeRef.current = nextSelectionKey
         setRenaming(false)
         setRenameDraft(renamed.newFile)
@@ -536,7 +542,7 @@ export function MediaViewer({
   }
 
   const requestCaptionSuggestion = async () => {
-    if (!item || !isPhoto) return
+    if (!item || (!isPhoto && !isVideo)) return
     setSuggestingCaption(true)
     setProblem('')
     try {
@@ -556,7 +562,7 @@ export function MediaViewer({
   }
 
   const requestFilenameSuggestion = async () => {
-    if (!item || !isPhoto || !canRename) return
+    if (!item || (!isPhoto && !isVideo) || !canRename) return
     setSuggestingName(true)
     setProblem('')
     try {
@@ -572,14 +578,14 @@ export function MediaViewer({
         message?: string
       }
       if (!res.ok || !data.suggestedFilename) {
-        setProblem(data.message ?? 'Could not suggest a filename for this photo.')
+        setProblem(data.message ?? 'Could not suggest a filename for this file.')
         return
       }
       const base = data.suggestedFilename.split('/').pop() ?? data.suggestedFilename
       setRenameDraft(base)
       setRenaming(true)
       if (data.unchanged) setNotice('Current filename already matches the suggestion.')
-      if (data.caption && !item.caption.trim()) setSuggestedCaption(data.caption)
+      if (data.caption && data.caption.trim() !== item.caption.trim()) setSuggestedCaption(data.caption)
     } catch {
       setProblem('Could not reach Sky for a filename suggestion.')
     } finally {
@@ -617,7 +623,7 @@ export function MediaViewer({
   }
 
   const tagPhotoCity = async () => {
-    if (!item || !isPhoto || isMessageMedia || !meta?.exifLocation) return
+    if (!item || (!isPhoto && !isVideo) || isMessageMedia || !meta?.exifLocation) return
     setTaggingLocation(true)
     setProblem('')
     try {
@@ -1096,7 +1102,7 @@ export function MediaViewer({
                     <span>File</span>
                     {canRename && !renaming ? (
                       <span style={{ display: 'inline-flex', gap: 4 }}>
-                        {isPhoto ? (
+                        {isPhoto || isVideo ? (
                           <Button
                             size="compact-xs"
                             variant="primary-quiet"
@@ -1192,7 +1198,16 @@ export function MediaViewer({
                         : ''}
                     </p>
                   ) : meta?.durationSeconds != null ? (
-                    <p className="sky-mv-meta-line">Duration · {formatDuration(meta.durationSeconds)}</p>
+                    <p className="sky-mv-meta-line">
+                      Duration · {formatDuration(meta.durationSeconds)}
+                      {meta.exifDatePrefix
+                        ? ` · Taken ${meta.exifDatePrefix.replace('_', ' ').replace(/-(\d{2})$/, ':$1')}`
+                        : ''}
+                    </p>
+                  ) : meta?.exifDatePrefix ? (
+                    <p className="sky-mv-meta-line">
+                      Taken {meta.exifDatePrefix.replace('_', ' ').replace(/-(\d{2})$/, ':$1')}
+                    </p>
                   ) : null}
                   <div className="sky-mv-file-actions">
                     {meta?.canReveal ? (
@@ -1218,7 +1233,7 @@ export function MediaViewer({
                     <section className="sky-mv-sec">
                       <div className="sky-mv-sec-h">
                         <span>Caption</span>
-                        {isPhoto ? (
+                        {isPhoto || isVideo ? (
                           <Button
                             size="compact-xs"
                             variant="primary-quiet"

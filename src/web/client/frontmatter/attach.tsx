@@ -11,8 +11,13 @@ import { useMediaQuery } from '@mantine/hooks'
 import { type DragEvent, useEffect, useState } from 'react'
 import { type DayFile, readListing } from '../attachments/files.tsx'
 import { type ListedFile, type Locate, type Located, post, sizeLabel, uploadBytes } from '../attachments/keep.ts'
-import { attachmentRenameHref, isPhotoName } from '../attachments/mediaTypes.ts'
+import { attachmentRenameHref, isVisualMediaName } from '../attachments/mediaTypes.ts'
 import type { MediaRenameResult } from '../attachments/MediaViewer.tsx'
+
+export interface InitialAttachmentMetadata {
+  rel?: readonly string[]
+  caption?: string
+}
 
 /** What adding did — the note's words, and what Undo reverses. */
 export interface Attached {
@@ -24,7 +29,9 @@ export interface Attached {
   already: boolean
   namingStatus?: 'preserved' | 'described' | 'fallback'
   namingError?: string
-  /** City-level Sky Place reference resolved from EXIF GPS on drop (e.g. `places/FR/Paris`). */
+  /** Optional plain-text caption generated on drop for visual media. */
+  suggestedCaption?: string
+  /** City-level Sky Place reference resolved from capture GPS on drop (e.g. `places/FR/Paris`). */
   locationRef?: string
   locationLabel?: string
 }
@@ -63,6 +70,7 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
       from: Located
       namingStatus?: 'preserved' | 'described' | 'fallback'
       namingError?: string
+      suggestedCaption?: string
       locationRef?: string
       locationLabel?: string
     }>(api('attach-move', doc), {
@@ -78,6 +86,7 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
       already: false,
       ...(moved.namingStatus ? { namingStatus: moved.namingStatus } : {}),
       ...(moved.namingError ? { namingError: moved.namingError } : {}),
+      ...(moved.suggestedCaption ? { suggestedCaption: moved.suggestedCaption } : {}),
       ...(moved.locationRef ? { locationRef: moved.locationRef } : {}),
       ...(moved.locationLabel ? { locationLabel: moved.locationLabel } : {}),
     }
@@ -87,6 +96,7 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
     file: string
     namingStatus?: 'preserved' | 'described' | 'fallback'
     namingError?: string
+    suggestedCaption?: string
     locationRef?: string
     locationLabel?: string
   }>(url, file, onProgress)
@@ -98,6 +108,7 @@ export async function attachFile(file: File, doc: string, onProgress: (fraction:
     already: false,
     ...(copied.namingStatus ? { namingStatus: copied.namingStatus } : {}),
     ...(copied.namingError ? { namingError: copied.namingError } : {}),
+    ...(copied.suggestedCaption ? { suggestedCaption: copied.suggestedCaption } : {}),
     ...(copied.locationRef ? { locationRef: copied.locationRef } : {}),
     ...(copied.locationLabel ? { locationLabel: copied.locationLabel } : {}),
   }
@@ -297,13 +308,13 @@ export function useAttachFiles({
   onRenamed,
 }: {
   file: string
-  onAdd: (name: string, initialRel?: readonly string[]) => void | Promise<void>
+  onAdd: (name: string, initial?: InitialAttachmentMetadata) => void | Promise<void>
   onRemove: (name: string) => void | Promise<void>
   /** Called once a drop or file-picker bring completes attaching files. */
   onAttached?: (attached: Attached[]) => void
-  /** Flush pending edits before renaming an already-present photo on disk. */
+  /** Flush pending edits before renaming an already-present photo or video on disk. */
   beforeRename?: () => Promise<void>
-  /** Sync frontmatter and document view if an already-present photo was auto-renamed on drop. */
+  /** Sync frontmatter and document view if an already-present photo or video was auto-renamed on drop. */
   onRenamed?: (result: MediaRenameResult) => void
 }): AttachFilesController {
   const [busy, setBusy] = useState<string | null>(null)
@@ -323,16 +334,23 @@ export function useAttachFiles({
     const done: Attached[] = []
     try {
       for (const f of files) {
-        const photo = isPhotoName(f.name)
-        setBusy(photo ? `Adding & naming ${f.name}…` : `Adding ${f.name}…`)
+        const visual = isVisualMediaName(f.name)
+        setBusy(visual ? `Adding & describing ${f.name}…` : `Adding ${f.name}…`)
         let result = await attachFile(f, file, (fraction) =>
           setBusy(`Copying ${f.name} · ${Math.round(fraction * 100)}%`),
         )
-        await onAdd(result.name, result.locationRef ? [result.locationRef] : undefined)
-        // If the photo already sat in this day's attachments folder (for example after being
-        // previously unlisted), still run EXIF prefixing + automatic naming on drop.
-        if (result.already && photo) {
-          setBusy(`Naming ${result.name}…`)
+        const initial: InitialAttachmentMetadata | undefined =
+          result.locationRef || result.suggestedCaption
+            ? {
+                ...(result.locationRef ? { rel: [result.locationRef] } : {}),
+                ...(result.suggestedCaption ? { caption: result.suggestedCaption } : {}),
+              }
+            : undefined
+        await onAdd(result.name, initial)
+        // If the photo or short video already sat in this day's attachments folder (for example after
+        // being previously unlisted), still run capture prefixing + automatic describing on drop.
+        if (result.already && visual) {
+          setBusy(`Describing ${result.name}…`)
           try {
             await beforeRename?.()
             const res = await fetch(attachmentRenameHref(file, result.name), {
@@ -346,15 +364,26 @@ export function useAttachFiles({
                 newFile?: string
                 unchanged?: boolean
                 frontmatter?: string | null
+                suggestedCaption?: string
               }
               if (!data.unchanged && data.newFile && data.newFile !== result.name) {
                 const oldFile = data.oldFile ?? result.name
-                result = { ...result, name: data.newFile, namingStatus: 'described' }
+                result = {
+                  ...result,
+                  name: data.newFile,
+                  namingStatus: 'described',
+                  ...(data.suggestedCaption ? { suggestedCaption: data.suggestedCaption } : {}),
+                }
                 onRenamed?.({ oldFile, newFile: data.newFile, frontmatter: data.frontmatter })
+              } else if (data.suggestedCaption) {
+                result = { ...result, suggestedCaption: data.suggestedCaption }
+              }
+              if (data.suggestedCaption) {
+                await onAdd(result.name, { caption: data.suggestedCaption })
               }
             }
           } catch {
-            // Keep the listed photo as-is if post-list naming could not run.
+            // Keep the listed attachment as-is if post-list describing could not run.
           }
         }
         done.push(result)
@@ -416,7 +445,7 @@ export function AttachFiles({
   /** The names the document lists already */
   listed: string[]
   /** A file is beside the document now: list it */
-  onAdd: (name: string) => void | Promise<void>
+  onAdd: (name: string, initial?: InitialAttachmentMetadata) => void | Promise<void>
   /** A move was undone: unlist it */
   onRemove: (name: string) => void | Promise<void>
   /** Optional shared controller owned by the parent Files section drop target */

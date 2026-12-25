@@ -140,11 +140,12 @@ function parseClientPerson(name: string): { key: string; first: string; surname:
 
 function isGenericStem(stem: string): boolean {
   return (
-    /^(?:img|dsc|dscf|dscn|pxl|mvimg|vid|dji|gopr|sam|p)[_-]?\d{3,}(?:[_-]\d+)*(?:[_-](?:mp|cover|hdr|edit|raw))?$/i.test(
+    /^(?:img|dsc|dscf|dscn|pxl|mvimg|vid|mov|mvi|dji|gopr|gx\d{2}|gh\d{2}|sam|p)[_-]?\d{3,}(?:[_-]\d+)*(?:[_-](?:mp|cover|hdr|edit|raw))?$/i.test(
       stem,
     ) ||
-    /^(?:photo|image|picture|pic|capture|clipboard|pasted(?:[-_ ]image)?)(?:[-_ ]?\d+)?$/i.test(stem) ||
-    /^screenshot/i.test(stem) ||
+    /^(?:photo|image|picture|pic|video|movie|capture|clipboard|pasted(?:[-_ ]image)?)(?:[-_ ]?\d+)?$/i.test(stem) ||
+    /^screen[-_ ]?(?:shot|recording)/i.test(stem) ||
+    /^clean[-_ ]?shot/i.test(stem) ||
     /^\d{8}[_-]\d{6}(?:[_-]\d+)?$/.test(stem) ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stem)
   )
