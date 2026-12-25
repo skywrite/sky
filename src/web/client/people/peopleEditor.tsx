@@ -159,13 +159,14 @@ function DirectProfileEditor({
                 }
               }}
             />
-            {error && (
-              <p role="alert" className="sky-people-error">
-                {error}
-              </p>
-            )}
           </form>
         </div>
+
+        {error && (
+          <p role="alert" className="sky-people-dialog-error">
+            {error}
+          </p>
+        )}
 
         <footer className="sky-people-dialog-footer" data-person={type === 'person'}>
           {discard ? (

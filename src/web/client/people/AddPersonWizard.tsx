@@ -1105,15 +1105,15 @@ export function AddPersonWizard({
                     setAttachedCards([])
                   }}
                 />
-
-                {error && (
-                  <p role="alert" className="sky-people-error">
-                    {error}
-                  </p>
-                )}
               </form>
             )}
           </div>
+
+          {step === 'review' && error && (
+            <p role="alert" className="sky-people-dialog-error">
+              {error}
+            </p>
+          )}
 
           <footer className="sky-people-dialog-footer" data-person={step === 'review'}>
             {discard ? (

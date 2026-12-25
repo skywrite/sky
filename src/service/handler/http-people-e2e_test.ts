@@ -1724,6 +1724,21 @@ test(
         await details.getByText('Ann Marie Bell', { exact: true }).waitFor()
         const annAfter = await readFile(path.join(peopleDir, 'Ann-Bell.md'), 'utf8')
 
+        // A save conflict pins its alert visibly above the dialog footer regardless of scroll position
+        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await legalInput.fill('Ann Marie Bell-Smith')
+        const annFile = path.join(peopleDir, 'Ann-Bell.md')
+        await writeFile(annFile, `${annAfter}\nConcurrent note.\n`)
+        await dialog.getByRole('button', { name: 'Save changes', exact: true }).click()
+        const conflictAlert = dialog.getByRole('alert')
+        await conflictAlert.waitFor()
+        const alertVisibleInDialog = await conflictAlert.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          return rect.height > 0 && rect.bottom <= window.innerHeight
+        })
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+
         // 4. Inverted formal-first profile surfaces the lint hint with one-click fix
         await page.goto(`${base}/people/people/Formal-Bell.md`)
         await page.getByRole('heading', { name: 'William Bell', exact: true }).waitFor()
@@ -1758,6 +1773,7 @@ test(
             mattOrder: mattAfter.includes('- MB\n  - Matthew James Bell\n  - Matt Bell\n  - Dr Bell'),
             annDetails,
             annOrder: annAfter.includes('- Ann Bell\n  - Ann Marie Bell\n  - AB\n  - Dr Ann Bell\n  - Annie'),
+            alertVisibleInDialog,
             formalFixed,
             billOrder: billAfter.includes('- Bill Bell\n  - William Bell'),
             mobileOverflow,
@@ -1771,6 +1787,7 @@ test(
             mattOrder: true,
             annDetails: ['Also known as', 'AB, Dr Ann Bell'],
             annOrder: true,
+            alertVisibleInDialog: true,
             formalFixed: ['Bill Bell', 'William Bell'],
             billOrder: true,
             mobileOverflow: false,

@@ -61,11 +61,16 @@ export function createPeopleRoutes(
   const app = new Hono()
   const cardStaging = createCardStaging(options.stateDir)
   const social = resolveSocialHost(options)
-  const small = bodyLimit({ maxSize: 256 * 1024 })
+  const limit = (maxSize: number) =>
+    bodyLimit({
+      maxSize,
+      onError: (c) => c.json({ message: 'This request is too large to save.' }, 413),
+    })
+  const small = limit(256 * 1024)
   // Updating references lists every file it changes
-  const large = bodyLimit({ maxSize: 4 * 1024 * 1024 })
+  const large = limit(4 * 1024 * 1024)
   // Business card scans accept front and optional back camera photos
-  const cardUpload = bodyLimit({ maxSize: 24 * 1024 * 1024 })
+  const cardUpload = limit(24 * 1024 * 1024)
   app.use('*', (c, next) => {
     if (c.req.path.endsWith('/card/scan')) return cardUpload(c, next)
     if (c.req.path.endsWith('/references') || c.req.path.endsWith('/group/canvas')) return large(c, next)
