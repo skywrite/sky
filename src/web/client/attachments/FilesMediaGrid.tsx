@@ -13,6 +13,7 @@ import {
   isVideoName,
   isVisualMediaName,
 } from './mediaTypes.ts'
+import { useMediaRevisions } from './useMediaRevisions.ts'
 
 function MediaThumbTile({
   docPath,
@@ -36,6 +37,8 @@ function MediaThumbTile({
   const isVideo = isVideoName(entry.file)
   const [thumbFailed, setThumbFailed] = useState(false)
   const [duration, setDuration] = useState<string>('')
+  // A photo cropped or rotated in the viewer keeps its name; this brings its new picture in.
+  useMediaRevisions()
   const thumbSrc = attachmentThumbHref(docPath, entry.file, spanFull ? 720 : 420)
 
   useEffect(() => {

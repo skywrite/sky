@@ -1,0 +1,319 @@
+/* Crop and rotate inside the MediaViewer's stage column: the photo, a crop box on it, one bar under it. */
+
+.sky-pe {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sky-pe-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  overflow: hidden;
+}
+
+.sky-pe-frame {
+  position: relative;
+  flex: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+}
+
+/* Until the photo's size is known it loads out of sight, so the stage never jumps. */
+.sky-pe-frame[data-ready='false'] {
+  position: absolute;
+  visibility: hidden;
+}
+
+.sky-pe-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: block;
+  max-width: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+/* Everything outside the crop box is dimmed by the shadow of a hole the size of the box. */
+.sky-pe-veil {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sky-pe-veil-hole {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(15, 19, 24, 0.6);
+}
+
+/* The same white line with a dark hairline the face boxes use, so it reads on any photo. */
+.sky-pe-crop {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  cursor: move;
+  touch-action: none;
+  outline: none;
+}
+
+.sky-pe-crop:focus-visible {
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 0 0 4px color-mix(in srgb, var(--sky-accent) 70%, transparent);
+}
+
+/* Lines at the thirds, the usual guide for where to put a subject. */
+.sky-pe-crop::before,
+.sky-pe-crop::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.4;
+  transition: opacity 120ms ease;
+}
+
+.sky-pe-crop::before {
+  top: 0;
+  bottom: 0;
+  left: 33.333%;
+  right: 33.333%;
+  border-left: 1px solid #ffffff;
+  border-right: 1px solid #ffffff;
+}
+
+.sky-pe-crop::after {
+  left: 0;
+  right: 0;
+  top: 33.333%;
+  bottom: 33.333%;
+  border-top: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
+}
+
+.sky-pe-crop[data-dragging='true']::before,
+.sky-pe-crop[data-dragging='true']::after {
+  opacity: 0.8;
+}
+
+/* A handle is a generous square to grab, with a small white mark drawn at the box's line. */
+.sky-pe-handle {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.sky-pe-handle::before {
+  content: '';
+  position: absolute;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.sky-pe-handle:focus-visible {
+  background: color-mix(in srgb, var(--sky-accent) 45%, transparent);
+}
+
+/* Edges: a short bar across the middle of each side. */
+.sky-pe-handle[data-handle='n'],
+.sky-pe-handle[data-handle='s'] {
+  left: calc(50% - 16px);
+  cursor: ns-resize;
+}
+
+.sky-pe-handle[data-handle='e'],
+.sky-pe-handle[data-handle='w'] {
+  top: calc(50% - 16px);
+  cursor: ew-resize;
+}
+
+.sky-pe-handle[data-handle='n'] {
+  top: -17px;
+}
+
+.sky-pe-handle[data-handle='s'] {
+  bottom: -17px;
+}
+
+.sky-pe-handle[data-handle='w'] {
+  left: -17px;
+}
+
+.sky-pe-handle[data-handle='e'] {
+  right: -17px;
+}
+
+/* Each mark sits just inside the box's line, so it is drawn on the photo and never on the stage around it. */
+.sky-pe-handle[data-handle='n']::before,
+.sky-pe-handle[data-handle='s']::before {
+  left: 5px;
+  right: 5px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.sky-pe-handle[data-handle='n']::before {
+  top: 15px;
+}
+
+.sky-pe-handle[data-handle='s']::before {
+  top: 13px;
+}
+
+.sky-pe-handle[data-handle='e']::before,
+.sky-pe-handle[data-handle='w']::before {
+  top: 5px;
+  bottom: 5px;
+  width: 4px;
+  border-radius: 2px;
+}
+
+.sky-pe-handle[data-handle='w']::before {
+  left: 15px;
+}
+
+.sky-pe-handle[data-handle='e']::before {
+  left: 13px;
+}
+
+/* Corners: a bracket like a viewfinder's, its elbow on the box's corner. Drawn after the edges so a corner wins where they overlap on a small box. */
+.sky-pe-handle[data-handle='nw'],
+.sky-pe-handle[data-handle='ne'],
+.sky-pe-handle[data-handle='se'],
+.sky-pe-handle[data-handle='sw'] {
+  z-index: 1;
+}
+
+.sky-pe-handle[data-handle='nw'] {
+  left: -17px;
+  top: -17px;
+  cursor: nwse-resize;
+}
+
+.sky-pe-handle[data-handle='ne'] {
+  right: -17px;
+  top: -17px;
+  cursor: nesw-resize;
+}
+
+.sky-pe-handle[data-handle='se'] {
+  right: -17px;
+  bottom: -17px;
+  cursor: nwse-resize;
+}
+
+.sky-pe-handle[data-handle='sw'] {
+  left: -17px;
+  bottom: -17px;
+  cursor: nesw-resize;
+}
+
+.sky-pe-handle[data-handle='nw']::before,
+.sky-pe-handle[data-handle='ne']::before,
+.sky-pe-handle[data-handle='se']::before,
+.sky-pe-handle[data-handle='sw']::before {
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  box-shadow: none;
+  border: 0 solid #ffffff;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.7));
+}
+
+.sky-pe-handle[data-handle='nw']::before {
+  left: 15px;
+  top: 15px;
+  border-left-width: 4px;
+  border-top-width: 4px;
+}
+
+.sky-pe-handle[data-handle='ne']::before {
+  right: 15px;
+  top: 15px;
+  border-right-width: 4px;
+  border-top-width: 4px;
+}
+
+.sky-pe-handle[data-handle='se']::before {
+  right: 15px;
+  bottom: 15px;
+  border-right-width: 4px;
+  border-bottom-width: 4px;
+}
+
+.sky-pe-handle[data-handle='sw']::before {
+  left: 15px;
+  bottom: 15px;
+  border-left-width: 4px;
+  border-bottom-width: 4px;
+}
+
+.sky-pe-failed {
+  max-width: 420px;
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+
+/* The bar under the photo: tools on the left, what the result will be in the middle, the way out on the right. */
+.sky-pe-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 18px;
+  border-top: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  flex-wrap: wrap;
+}
+
+.sky-pe-tools,
+.sky-pe-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sky-pe-readout {
+  flex: 1;
+  min-width: 150px;
+  margin: 0;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--sky-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-pe-readout[data-tone='problem'] {
+  color: var(--sky-action-danger);
+}
+
+@media (max-width: 900px) {
+  .sky-pe-stage {
+    padding: 22px;
+  }
+
+  .sky-pe-bar {
+    justify-content: space-between;
+  }
+
+  .sky-pe-readout {
+    order: 3;
+    flex-basis: 100%;
+  }
+}

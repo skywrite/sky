@@ -1,0 +1,206 @@
+// Crop and rotate in the MediaViewer: the editor takes over the stage, a turn and a dragged corner
+// are saved as one edit, the viewer and the thumbnail behind it show the new picture without a
+// reload, and Undo brings the earlier version back.
+
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import * as path from 'node:path'
+import sharp from 'sharp'
+import { assert, test } from '#test'
+import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+
+const WIDTH = 400
+const HEIGHT = 300
+
+/** Four colored quarters: red and green on top, blue and yellow below. */
+async function quartersJpeg(): Promise<Buffer> {
+  const raw = Buffer.alloc(WIDTH * HEIGHT * 3)
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      const left = x < WIDTH / 2
+      const top = y < HEIGHT / 2
+      raw.set(top ? (left ? [255, 0, 0] : [0, 255, 0]) : left ? [0, 0, 255] : [255, 255, 0], (y * WIDTH + x) * 3)
+    }
+  }
+  return await sharp(raw, { raw: { width: WIDTH, height: HEIGHT, channels: 3 } })
+    .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+    .toBuffer()
+}
+
+/** The size of the photo on disk and the color at its center. */
+async function onDisk(file: string): Promise<string> {
+  const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true })
+  const i = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels
+  const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!]
+  const color = r < 90 && g > 180 && b < 90 ? 'green' : r > 180 && g < 90 && b < 90 ? 'red' : `other(${r},${g},${b})`
+  return `${info.width}x${info.height} ${color}`
+}
+
+const DOC = `---
+when: 2026-06-14
+summary: Kite Afternoon
+attachments:
+  - file: kite.jpg
+    caption: The red kite over the hill.
+---
+
+# Kite Afternoon
+
+We carried the red kite up to the ridge.
+
+![Kite](kite.jpg)
+`
+
+test(
+  { name: 'photo editor — rotate, crop by dragging a corner, save in place, and undo', timeout: 45000 },
+  async (t) => {
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: DOC,
+        tempPrefix: 'sky-photo-edit-e2e-',
+        media: (_notebookBaseDir, userDataDir) => ({
+          skyLocalDir: path.join(userDataDir, 'sky-local'),
+          cacheDir: path.join(userDataDir, 'preview-cache'),
+          platform: 'darwin',
+          readPhotosConfig: () => ({
+            faceRecognition: false,
+            faceModel: 'buffalo_l',
+            autoDescribe: false,
+            firstNamesInFilenames: false,
+          }),
+        }),
+      },
+      async ({ page, origin, file, trash, errors }) => {
+        const photo = path.join(path.dirname(file), 'kite.jpg')
+        const original = await quartersJpeg()
+        await writeFile(photo, original)
+
+        await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(`${origin}/explorer/notes/preview.md`)
+        const thumb = page.locator('.sky-rail .sky-files-media-card[data-file="kite.jpg"] img')
+        await thumb.waitFor()
+        const thumbBefore = await thumb.getAttribute('src')
+        await page.click('.sky-files-media-card[data-file="kite.jpg"] .sky-files-media-name')
+        await page.waitForSelector('.sky-mv-head')
+
+        // 1. Cancel and Escape leave the editor without touching the photo, and the viewer stays open.
+        const edit = page.locator('.sky-mv-head').getByRole('button', { name: 'Edit photo' })
+        await edit.click()
+        await page.locator('.sky-pe-crop').waitFor()
+        const whileEditing = {
+          viewerActionsHidden: await page.locator('.sky-mv-head-actions').isHidden(),
+          detailsHidden: (await page.locator('.sky-mv-details').count()) === 0,
+          saveWaitsForAChange: await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(),
+          hint: (await page.locator('.sky-pe-readout').textContent())?.trim(),
+        }
+        await page.getByRole('button', { name: '↻ Rotate right' }).click()
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await page.locator('.sky-pe-crop').waitFor({ state: 'detached' })
+        await edit.click()
+        await page.locator('.sky-pe-crop').waitFor()
+        await page.keyboard.press('Escape')
+        await page.locator('.sky-pe-crop').waitFor({ state: 'detached' })
+        const afterLeaving = {
+          viewerStillOpen: (await page.locator('.sky-mv-head').count()) === 1,
+          photoUntouched: (await readFile(photo)).equals(original),
+        }
+
+        // 2. One turn to the right, then the top-left corner dragged to the middle: the bottom-right
+        //    quarter of the turned picture is what stays, and that quarter is the green one.
+        await edit.click()
+        await page.locator('.sky-pe-crop').waitFor()
+        await page.getByRole('button', { name: '↻ Rotate right' }).click()
+        const frame = (await page.locator('.sky-pe-frame').boundingBox())!
+        const corner = (await page.locator('.sky-pe-handle[data-handle="nw"]').boundingBox())!
+        // Half the frame's width and height from wherever the handle was grabbed.
+        const grab = { x: corner.x + corner.width / 2, y: corner.y + corner.height / 2 }
+        await page.mouse.move(grab.x, grab.y)
+        await page.mouse.down()
+        await page.mouse.move(grab.x + frame.width / 2, grab.y + frame.height / 2, { steps: 8 })
+        await page.mouse.up()
+        const turnedFrame = frame.height > frame.width
+        const sizeWhileCropping = (await page.locator('.sky-pe-readout').textContent())?.trim()
+
+        // 3. The arrow keys move a handle too: the right edge comes in by a hundredth of the picture.
+        await page.locator('.sky-pe-handle[data-handle="e"]').focus()
+        await page.keyboard.press('ArrowLeft')
+        const sizeAfterArrowKey = (await page.locator('.sky-pe-readout').textContent())?.trim()
+        await page.keyboard.press('ArrowRight')
+
+        await page.getByRole('button', { name: 'Save', exact: true }).click()
+        await page.locator('.sky-mv-status', { hasText: 'Saved. The earlier version is in the Trash.' }).waitFor()
+        const shown = page.locator('.sky-mv-media-wrap img')
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
+          return img?.complete === true && img.naturalWidth === 150
+        })
+        const afterSave = {
+          onDisk: await onDisk(photo),
+          viewerShowsNewPicture: [
+            await shown.evaluate((img: HTMLImageElement) => `${img.naturalWidth}x${img.naturalHeight}`),
+            (await shown.getAttribute('src'))?.includes('v=1'),
+          ],
+          sizeInDetails: (await page.locator('.sky-mv-meta-line').textContent())?.trim(),
+          thumbnailBehindRefreshed: (await thumb.getAttribute('src')) !== thumbBefore,
+          pictureInTheNoteRefreshed: await page
+            .locator('.sky-doc-body img')
+            .evaluate((img: HTMLImageElement) => [img.src.includes('v=1'), img.naturalWidth]),
+          earlierVersionInTrash: (await readFile(path.join(trash, 'kite.jpg'))).equals(original),
+          noteUntouched: (await readFile(file, 'utf8')) === DOC,
+        }
+
+        // 4. Undo sits beside the edit's own notice and brings the earlier version back.
+        await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).click()
+        await page.locator('.sky-mv-status', { hasText: 'The earlier version is back.' }).waitFor()
+        await page.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('.sky-mv-media-wrap img')
+          return img?.complete === true && img.naturalWidth === 400
+        })
+        const afterUndo = {
+          backToOriginal: (await readFile(photo)).equals(original),
+          undoGone: await page.locator('.sky-mv-status').getByRole('button', { name: 'Undo' }).count(),
+          editedVersionKeptInTrash: (await readdir(trash)).length,
+        }
+
+        assert({
+          given: 'the photo viewer, Edit, a turn to the right, a corner dragged to the middle, Save, then Undo',
+          should:
+            'edit in place of the stage, save one edit under the same name, refresh the viewer and the thumbnail, keep the earlier version, and undo cleanly',
+          actual: {
+            whileEditing,
+            afterLeaving,
+            turnedFrame,
+            sizeWhileCropping,
+            sizeAfterArrowKey,
+            afterSave,
+            afterUndo,
+            errors,
+          },
+          expected: {
+            whileEditing: {
+              viewerActionsHidden: true,
+              detailsHidden: true,
+              saveWaitsForAChange: true,
+              hint: 'Drag a corner to crop.',
+            },
+            afterLeaving: { viewerStillOpen: true, photoUntouched: true },
+            turnedFrame: true,
+            sizeWhileCropping: '150 × 200',
+            sizeAfterArrowKey: '147 × 200',
+            afterSave: {
+              onDisk: '150x200 green',
+              viewerShowsNewPicture: ['150x200', true],
+              sizeInDetails: '150 × 200',
+              thumbnailBehindRefreshed: true,
+              pictureInTheNoteRefreshed: [true, 150],
+              earlierVersionInTrash: true,
+              noteUntouched: true,
+            },
+            afterUndo: { backToOriginal: true, undoGone: 0, editedVersionKeptInTrash: 1 },
+            errors: [],
+          },
+        })
+      },
+    )
+  },
+)

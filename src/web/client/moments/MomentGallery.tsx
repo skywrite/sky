@@ -3,6 +3,7 @@ import { Button } from '@mantine/core'
 import { type DragEvent, type MouseEvent, useEffect, useRef, useState } from 'react'
 import { placeHref } from '../../../service/handler/places/types.ts'
 import { attachmentMetaHref, attachmentThumbHref, formatDuration, isVideoName } from '../attachments/mediaTypes.ts'
+import { useMediaRevisions } from '../attachments/useMediaRevisions.ts'
 import type { Resolved } from '../frontmatter/complete.ts'
 import type { AttachmentEntry } from '../frontmatter/model.ts'
 import { hrefOf } from '../frontmatter/rows.tsx'
@@ -30,6 +31,8 @@ function GalleryCard({
   const isVideo = isVideoName(entry.file)
   const [failed, setFailed] = useState(false)
   const [duration, setDuration] = useState('')
+  // A photo cropped or rotated in the viewer keeps its name; this brings its new picture in.
+  useMediaRevisions()
   const thumbSrc = attachmentThumbHref(docPath, entry.file, hero ? 1200 : 640)
 
   useEffect(() => {

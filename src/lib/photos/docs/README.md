@@ -1,6 +1,6 @@
 ---
 created: 2026-12-24
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Photos, Videos, and Local Face Recognition
@@ -9,8 +9,8 @@ Sky treats photos and videos attached to a document as ordinary files beside tha
 and previewed directly under **Files** in the Details rail.
 
 Clicking any thumbnail or filename opens the in-page **MediaViewer**, where you can inspect photos and play videos,
-reveal the file in the OS file manager, edit captions, tag people and links (`rel:`), and run optional local face
-recognition.
+crop and rotate photos, reveal the file in the OS file manager, edit captions, tag people and links (`rel:`), and run
+optional local face recognition.
 
 ## Architecture and Data Model
 
@@ -90,6 +90,36 @@ Sky distinguishes media by how it entered a document (`origin: 'attached' | 'inl
   When the same file is opened in Explorer, **Files** renders compact `From message` rows instead of dragged-photo
   cards, **MediaViewer** opens in read-only mode (no face recognition, caption editor, or rename), and the server
   protects archived filenames (`409` on rename, no `autoDescribe` rename, no auto face tagging).
+
+### Editing a Photo in Place
+
+**Edit** in the MediaViewer crops and rotates a photo.
+The edited picture takes the photo's place under the same name, so `attachments:`, the caption, `rel:` and every
+Markdown link keep working without a rewrite.
+
+- **Nothing is destroyed.**
+  The version an edit replaces moves to the Trash, and **Undo** swaps the two back while the service still remembers
+  the edit (ten minutes, or until it restarts).
+  Keeping every version in a history beside the photo is planned; the note at the top of
+  `service/handler/attachments/photoEdit.ts` says where it plugs in.
+- **One edit, one save.**
+  Everything done in one visit to the editor travels as a single `PhotoEdit`: clockwise quarter turns, then the
+  part to keep as fractions of the turned picture.
+  The photo is re-compressed once however many times it was turned or the crop was moved.
+- **The photo stays itself.**
+  The capture time, GPS position and color profile are kept, and the camera's orientation flag is applied to the
+  pixels and cleared.
+  JPEG, PNG and WebP are saved back in their own format.
+  HEIC, TIFF, GIF and animated pictures are refused with a reason, because Sky cannot write them back unchanged.
+- **Faces follow the photo.**
+  An edit changes the file's digest, which is how the local face store knows a photo.
+  Confirmed examples move to the new digest with their boxes turned and cropped the same way, so the same face is
+  never counted as a second photo of that person.
+  Ignored and rejected regions record only a coarse box key and stay with the earlier version.
+- **Addresses stay the same.**
+  The browser would keep showing the old picture, so each edit bumps a per-photo revision
+  (`web/client/attachments/mediaRevision.ts`) that the address builders add as `v=`.
+- Photos pulled in from messages and symlinked attachments cannot be edited.
 
 ### Host-Local Face Recognition Storage
 

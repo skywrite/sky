@@ -58,6 +58,11 @@
   flex: none;
 }
 
+/* The editor has its own Cancel and Save; the viewer's actions wait, keeping their space. */
+.sky-mv-head-actions[data-editing='true'] {
+  visibility: hidden;
+}
+
 .sky-mv-zoom {
   display: inline-flex;
   align-items: center;

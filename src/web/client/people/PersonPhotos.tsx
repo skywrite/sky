@@ -5,6 +5,7 @@ import type { ProfilePhoto } from '../../../service/handler/people/types.ts'
 import { placeHref } from '../../../service/handler/places/types.ts'
 import { attachmentThumbHref } from '../attachments/mediaTypes.ts'
 import { MediaViewer, type MediaRenameResult, type MediaViewerItem } from '../attachments/MediaViewer.tsx'
+import { useMediaRevisions } from '../attachments/useMediaRevisions.ts'
 import { chatHref } from '../chat/routes.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { type Resolved, resolveNames } from '../frontmatter/complete.ts'
@@ -44,6 +45,8 @@ export function PersonPhotos({
   const [activeId, setActiveId] = useState<string | null>(null)
   const [optimisticRenames, setOptimisticRenames] = useState<Record<string, string>>({})
   const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({})
+  // A photo cropped or rotated in the viewer keeps its name; this brings its new picture in.
+  useMediaRevisions()
   const [resolved, setResolved] = useState<Record<string, Resolved | null>>({})
 
   useEffect(() => {

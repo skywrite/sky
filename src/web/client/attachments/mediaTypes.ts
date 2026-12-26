@@ -1,5 +1,7 @@
 /** Client-side helpers for visual document attachments under Files and the MediaViewer. */
 
+import { mediaRevision } from './mediaRevision.ts'
+
 /** How a media file relates to its document: dragged into `attachments:`, embedded inline-only, or pulled in from a message archive. */
 export type AttachmentOrigin = 'attached' | 'inline' | 'message'
 
@@ -68,18 +70,28 @@ function encodedMediaRoute(prefix: string, docPath: string, attachmentName: stri
   return `${prefix}/${segments}${qs ? `?${qs}` : ''}`
 }
 
+/** `v=<n>` once the photo has been edited in place during this visit, so the browser fetches the new picture. */
+function revisionQuery(docPath: string, attachmentName: string): string {
+  const revision = mediaRevision(docPath, attachmentName)
+  return revision ? `v=${revision}` : ''
+}
+
 export function attachmentFileHref(docPath: string, attachmentName: string): string {
   const dir = docPath.split('/').slice(0, -1)
   const segments = [...dir, ...attachmentName.split('/')]
     .filter((s) => s.length > 0)
     .map(encodeURIComponent)
     .join('/')
-  const context = docPath && attachmentName.includes('/') ? `?document=${encodeURIComponent(docPath)}` : ''
-  return `/docs/_api/file/${segments}${context}`
+  const query = [
+    docPath && attachmentName.includes('/') ? `document=${encodeURIComponent(docPath)}` : '',
+    revisionQuery(docPath, attachmentName),
+  ].filter((part) => part.length > 0)
+  return `/docs/_api/file/${segments}${query.length > 0 ? `?${query.join('&')}` : ''}`
 }
 
 export function attachmentThumbHref(docPath: string, attachmentName: string, width = 480): string {
-  return encodedMediaRoute('/docs/_api/media/thumb', docPath, attachmentName, `w=${width}`)
+  const query = [`w=${width}`, revisionQuery(docPath, attachmentName)].filter((part) => part.length > 0)
+  return encodedMediaRoute('/docs/_api/media/thumb', docPath, attachmentName, query.join('&'))
 }
 
 export function attachmentDisplayHref(docPath: string, attachmentName: string): string {
@@ -111,6 +123,10 @@ export function attachmentRenameHref(docPath: string, attachmentName: string): s
 
 export function attachmentLocationHref(docPath: string, attachmentName: string): string {
   return encodedMediaRoute('/docs/_api/media/location', docPath, attachmentName)
+}
+
+export function attachmentEditHref(docPath: string, attachmentName: string): string {
+  return encodedMediaRoute('/docs/_api/media/edit', docPath, attachmentName)
 }
 
 const CLIENT_NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md', 'esq'])

@@ -1,6 +1,7 @@
 import './MediaViewer.css'
 import { ActionIcon, Button, Modal, Textarea, TextInput } from '@mantine/core'
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PhotoEdit } from '#universal/photos/edit.ts'
 import {
   blankPlace,
   type Coordinates,
@@ -15,9 +16,11 @@ import { hrefOf } from '../frontmatter/rows.tsx'
 import { PlacesMap } from '../places/placesMap.tsx'
 import { inPlace } from '../shell/inPlace.ts'
 import { findNearestFaceRegion, type PersonHoverTarget, regionMatchesPerson } from './faceHover.ts'
+import { bumpMediaRevision } from './mediaRevision.ts'
 import {
   attachmentDescribeHref,
   attachmentDisplayHref,
+  attachmentEditHref,
   attachmentFaceAnalyzeHref,
   attachmentFileHref,
   attachmentLocationHref,
@@ -32,11 +35,17 @@ import {
   isVideoName,
   suggestPersonFilename,
 } from './mediaTypes.ts'
+import { PhotoEditor } from './PhotoEditor.tsx'
+import { useMediaRevisions } from './useMediaRevisions.ts'
 
 interface MediaMetaPayload {
   kind: 'photo' | 'video' | 'other'
   origin?: AttachmentOrigin
   canRename?: boolean
+  /** True when Sky can save a cropped or rotated copy of this photo in its own format */
+  canEdit?: boolean
+  /** Why it cannot, in words for the person */
+  editBlocked?: string
   allowAutoFaceRecognition?: boolean
   width?: number
   height?: number
@@ -105,6 +114,7 @@ interface FaceStatusPayload {
  * Full-screen / modal in-page media viewer for document photos and videos.
  * - Updates browser tab title to `sky · <filename> · <document title>` while open.
  * - Provides Show in Finder / Explorer / Files (OS-specific, local host only) and Open original.
+ * - Crops and rotates photos in place (`PhotoEditor`), with Undo while the saved edit is remembered.
  * - Supports captions (with Suggest caption), `rel` person tagging on photos & videos,
  *   and host-local ONNX face recognition with numbered face overlays.
  */
@@ -168,6 +178,15 @@ export function MediaViewer({
   const [renameDraft, setRenameDraft] = useState('')
   const [renameBusy, setRenameBusy] = useState(false)
   const [suggestingName, setSuggestingName] = useState(false)
+
+  // Crop and rotate: the editor takes over the stage while `editing`; an edit's Undo belongs to its own notice.
+  const [editing, setEditing] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [editProblem, setEditProblem] = useState('')
+  const [undoEdit, setUndoEdit] = useState<{ file: string; token: string; notice: string } | null>(null)
+  const [undoingEdit, setUndoingEdit] = useState(false)
+  // An edited photo keeps its name; its revision makes the addresses below new so the picture reloads.
+  useMediaRevisions()
 
   // Caption editing & suggestion state
   const [captionDraft, setCaptionDraft] = useState('')
@@ -264,6 +283,9 @@ export function MediaViewer({
     setNotice('')
     setProblem('')
     setUndoRename(null)
+    setEditing(false)
+    setEditProblem('')
+    setUndoEdit(null)
     setRenaming(false)
     setRenameDraft(item?.file ? baseNameOf(item.file) : '')
     setSuggestedCaption(null)
@@ -296,7 +318,7 @@ export function MediaViewer({
 
   // Keyboard navigation (← / →) when not typing inside an input/textarea or seeking a focused video.
   useEffect(() => {
-    if (!item || !multiple) return
+    if (!item || !multiple || editing) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       const target = event.target as HTMLElement | null
@@ -311,7 +333,7 @@ export function MediaViewer({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [index, item, items, multiple, onSelectFile])
+  }, [editing, index, item, items, multiple, onSelectFile])
 
   // Fetch file metadata (dimensions/duration + OS-specific Show in Finder/Explorer/Files + capture GPS).
   useEffect(() => {
@@ -1023,6 +1045,117 @@ export function MediaViewer({
     }
   }
 
+  const startEditing = () => {
+    if (!meta) return
+    if (!meta.canEdit) {
+      setProblem(meta.editBlocked ?? 'This photo can’t be cropped or rotated here.')
+      setDetailsOpen(true)
+      return
+    }
+    setEditProblem('')
+    setEditing(true)
+  }
+
+  const cancelEditing = () => {
+    if (savingEdit) return
+    setEditing(false)
+    setEditProblem('')
+  }
+
+  /** The picture changed in place: face boxes describe the old one, so drop them and look again where that is automatic. */
+  const afterPictureChanged = (file: string, size: { width?: number; height?: number }) => {
+    setZoom(1)
+    setMediaFailed(false)
+    setMeta((cur) => (cur && size.width && size.height ? { ...cur, width: size.width, height: size.height } : cur))
+    analyzeSeqRef.current += 1
+    setRegions([])
+    setSelectedRegionId(null)
+    setHoveredRegionId(null)
+    setNearRegionId(null)
+    setPickerRegionId(null)
+    setFacesLoading(false)
+    setFacesError('')
+    if (allowAutoFace && faceStatus?.config.faceRecognition && faceStatus.model.status === 'ready') {
+      void analyzeFaces(file, true)
+    }
+  }
+
+  const saveEdit = async (edit: PhotoEdit) => {
+    if (!item) return
+    const targetDoc = activeDocPath
+    const targetFile = item.file
+    const isStillHere = () =>
+      activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile
+    setSavingEdit(true)
+    setEditProblem('')
+    try {
+      const res = await fetch(attachmentEditHref(targetDoc, targetFile), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(edit),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        width?: number
+        height?: number
+        undo?: string
+        message?: string
+      }
+      if (!res.ok) {
+        if (isStillHere()) setEditProblem(data.message ?? 'Your changes could not be saved. The photo is unchanged.')
+        return
+      }
+      bumpMediaRevision(targetDoc, targetFile)
+      if (!isStillHere()) return
+      const saved = 'Saved. The earlier version is in the Trash.'
+      setEditing(false)
+      setProblem('')
+      setUndoRename(null)
+      setUndoEdit(data.undo ? { file: targetFile, token: data.undo, notice: saved } : null)
+      setNotice(saved)
+      setDetailsOpen(true)
+      afterPictureChanged(targetFile, data)
+    } catch {
+      if (isStillHere()) setEditProblem('Could not reach Sky to save your changes. The photo is unchanged.')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const undoSavedEdit = async () => {
+    if (!undoEdit) return
+    const targetDoc = activeDocPath
+    const targetFile = undoEdit.file
+    const isStillHere = () =>
+      activeTargetRef.current.docPath === targetDoc && activeTargetRef.current.file === targetFile
+    setUndoingEdit(true)
+    setProblem('')
+    try {
+      const res = await fetch('/docs/_api/media/edit-undo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ undo: undoEdit.token }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { width?: number; height?: number; message?: string }
+      if (!res.ok) {
+        if (isStillHere()) {
+          setUndoEdit(null)
+          setNotice('')
+          setProblem(data.message ?? 'That edit could not be undone. The earlier version is still in the Trash.')
+        }
+        return
+      }
+      bumpMediaRevision(targetDoc, targetFile)
+      if (!isStillHere()) return
+      setUndoEdit(null)
+      setNotice('The earlier version is back.')
+      afterPictureChanged(targetFile, data)
+    } catch {
+      if (isStillHere()) setProblem('Could not reach Sky to undo that edit.')
+    } finally {
+      setUndoingEdit(false)
+    }
+  }
+
   const revealLabel = meta?.revealLabel ?? 'Show in Finder'
   const fileHref = item ? attachmentFileHref(activeDocPath, item.file) : ''
   const displaySrc = item ? attachmentDisplayHref(activeDocPath, item.file) : ''
@@ -1040,7 +1173,8 @@ export function MediaViewer({
   return (
     <Modal
       opened={item !== null}
-      onClose={onClose}
+      onClose={editing ? cancelEditing : onClose}
+      closeOnClickOutside={!editing}
       withCloseButton={false}
       size="auto"
       centered
@@ -1060,7 +1194,8 @@ export function MediaViewer({
                 </span>
               ) : null}
             </div>
-            <div className="sky-mv-head-actions">
+            {/* Out of sight and out of reach while editing, but still holding the header's height. */}
+            <div className="sky-mv-head-actions" data-editing={editing ? 'true' : undefined}>
               {isPhoto ? (
                 <span className="sky-mv-zoom">
                   <Button
@@ -1084,6 +1219,11 @@ export function MediaViewer({
                     </Button>
                   ) : null}
                 </span>
+              ) : null}
+              {isPhoto && !isMessageMedia && meta && !mediaFailed ? (
+                <Button size="sm" aria-label="Edit photo" onClick={startEditing}>
+                  Edit
+                </Button>
               ) : null}
               {meta?.canReveal ? (
                 <Button size="sm" className="sky-mv-head-desktop-only" onClick={() => void revealInFileManager()}>
@@ -1116,133 +1256,148 @@ export function MediaViewer({
 
           <div className="sky-mv-body">
             <div className="sky-mv-stage-col">
-              <div
-                className="sky-mv-stage"
-                onMouseMove={(event) => {
-                  if (!isPhoto || overlayRegions.length === 0) return
-                  const img = photoImgRef.current
-                  if (!img) return
-                  const nearest = findNearestFaceRegion(
-                    { x: event.clientX, y: event.clientY },
-                    img.getBoundingClientRect(),
-                    overlayRegions,
-                  )
-                  setNearRegionId((cur) => (cur === nearest ? cur : nearest))
-                }}
-                onMouseLeave={() => {
-                  setNearRegionId(null)
-                  setHoveredRegionId(null)
-                }}
-              >
-                {mediaFailed ? (
-                  <div className="sky-mv-error" role="status">
-                    <p>{item.file} could not be displayed in this browser. Open the original file to inspect it.</p>
-                    <Button
-                      component="a"
-                      variant="primary-quiet"
-                      size="sm"
-                      href={fileHref}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open original
-                    </Button>
-                  </div>
-                ) : isVideo ? (
-                  <video
-                    key={fileHref}
-                    ref={videoRef}
-                    className="sky-mv-video"
-                    controls
-                    preload="metadata"
-                    poster={posterSrc}
-                    src={fileHref}
-                    onError={() => setMediaFailed(true)}
-                  />
-                ) : (
-                  <div className="sky-mv-media-wrap" style={{ transform: `scale(${zoom})` }}>
-                    <img
-                      key={displaySrc}
-                      ref={photoImgRef}
-                      src={displaySrc}
-                      alt={item.caption || item.file}
-                      onError={() => setMediaFailed(true)}
-                    />
-                    {overlayRegions.map((region, idx) => {
-                      const label = region.ignored
-                        ? 'Ignored'
-                        : region.decision.kind === 'auto'
-                          ? region.decision.personName
-                          : region.decision.kind === 'tentative'
-                            ? `${region.decision.personName}?`
-                            : 'Unnamed'
-                      const isConfirmed = Boolean(
-                        region.ignored || (region.decision.kind === 'auto' && !region.pendingAutoTag),
+              {editing ? (
+                <PhotoEditor
+                  key={displaySrc}
+                  src={displaySrc}
+                  alt={item.caption || item.file}
+                  saving={savingEdit}
+                  problem={editProblem}
+                  onCancel={cancelEditing}
+                  onSave={(edit) => void saveEdit(edit)}
+                />
+              ) : (
+                <>
+                  <div
+                    className="sky-mv-stage"
+                    onMouseMove={(event) => {
+                      if (!isPhoto || overlayRegions.length === 0) return
+                      const img = photoImgRef.current
+                      if (!img) return
+                      const nearest = findNearestFaceRegion(
+                        { x: event.clientX, y: event.clientY },
+                        img.getBoundingClientRect(),
+                        overlayRegions,
                       )
-                      const matchesHoveredPerson = regionMatchesPerson(region.decision, hoveredPerson)
-                      const isNearOrHovered = hoveredRegionId === region.regionId || nearRegionId === region.regionId
-                      const isSelected = selectedRegionId === region.regionId
-                      const isRevealed =
-                        !isConfirmed ||
-                        isNearOrHovered ||
-                        isSelected ||
-                        pickerRegionId === region.regionId ||
-                        matchesHoveredPerson
-                      return (
-                        <button
-                          key={region.regionId}
-                          type="button"
-                          className="sky-mv-face-box"
-                          data-kind={region.decision.kind}
-                          data-confirmed={isConfirmed ? 'true' : undefined}
-                          data-revealed={isRevealed ? 'true' : undefined}
-                          data-pill-pos={region.box.y + region.box.h > 0.85 ? 'above' : undefined}
-                          data-selected={isNearOrHovered || matchesHoveredPerson || isSelected ? 'true' : undefined}
-                          style={{
-                            left: `${region.box.x * 100}%`,
-                            top: `${region.box.y * 100}%`,
-                            width: `${region.box.w * 100}%`,
-                            height: `${region.box.h * 100}%`,
-                          }}
-                          aria-label={`Face ${idx + 1}: ${label}`}
-                          onMouseEnter={() => setHoveredRegionId(region.regionId)}
-                          onMouseLeave={() => setHoveredRegionId((cur) => (cur === region.regionId ? null : cur))}
-                          onClick={() => {
-                            setSelectedRegionId(region.regionId)
-                            setDetailsOpen(true)
-                          }}
+                      setNearRegionId((cur) => (cur === nearest ? cur : nearest))
+                    }}
+                    onMouseLeave={() => {
+                      setNearRegionId(null)
+                      setHoveredRegionId(null)
+                    }}
+                  >
+                    {mediaFailed ? (
+                      <div className="sky-mv-error" role="status">
+                        <p>{item.file} could not be displayed in this browser. Open the original file to inspect it.</p>
+                        <Button
+                          component="a"
+                          variant="primary-quiet"
+                          size="sm"
+                          href={fileHref}
+                          target="_blank"
+                          rel="noreferrer"
                         >
-                          <span className="sky-mv-face-pill">
-                            <span className="sky-mv-face-num">{idx + 1}</span>
-                            <span>{label}</span>
-                          </span>
-                        </button>
-                      )
-                    })}
+                          Open original
+                        </Button>
+                      </div>
+                    ) : isVideo ? (
+                      <video
+                        key={fileHref}
+                        ref={videoRef}
+                        className="sky-mv-video"
+                        controls
+                        preload="metadata"
+                        poster={posterSrc}
+                        src={fileHref}
+                        onError={() => setMediaFailed(true)}
+                      />
+                    ) : (
+                      <div className="sky-mv-media-wrap" style={{ transform: `scale(${zoom})` }}>
+                        <img
+                          key={displaySrc}
+                          ref={photoImgRef}
+                          src={displaySrc}
+                          alt={item.caption || item.file}
+                          onError={() => setMediaFailed(true)}
+                        />
+                        {overlayRegions.map((region, idx) => {
+                          const label = region.ignored
+                            ? 'Ignored'
+                            : region.decision.kind === 'auto'
+                              ? region.decision.personName
+                              : region.decision.kind === 'tentative'
+                                ? `${region.decision.personName}?`
+                                : 'Unnamed'
+                          const isConfirmed = Boolean(
+                            region.ignored || (region.decision.kind === 'auto' && !region.pendingAutoTag),
+                          )
+                          const matchesHoveredPerson = regionMatchesPerson(region.decision, hoveredPerson)
+                          const isNearOrHovered =
+                            hoveredRegionId === region.regionId || nearRegionId === region.regionId
+                          const isSelected = selectedRegionId === region.regionId
+                          const isRevealed =
+                            !isConfirmed ||
+                            isNearOrHovered ||
+                            isSelected ||
+                            pickerRegionId === region.regionId ||
+                            matchesHoveredPerson
+                          return (
+                            <button
+                              key={region.regionId}
+                              type="button"
+                              className="sky-mv-face-box"
+                              data-kind={region.decision.kind}
+                              data-confirmed={isConfirmed ? 'true' : undefined}
+                              data-revealed={isRevealed ? 'true' : undefined}
+                              data-pill-pos={region.box.y + region.box.h > 0.85 ? 'above' : undefined}
+                              data-selected={isNearOrHovered || matchesHoveredPerson || isSelected ? 'true' : undefined}
+                              style={{
+                                left: `${region.box.x * 100}%`,
+                                top: `${region.box.y * 100}%`,
+                                width: `${region.box.w * 100}%`,
+                                height: `${region.box.h * 100}%`,
+                              }}
+                              aria-label={`Face ${idx + 1}: ${label}`}
+                              onMouseEnter={() => setHoveredRegionId(region.regionId)}
+                              onMouseLeave={() => setHoveredRegionId((cur) => (cur === region.regionId ? null : cur))}
+                              onClick={() => {
+                                setSelectedRegionId(region.regionId)
+                                setDetailsOpen(true)
+                              }}
+                            >
+                              <span className="sky-mv-face-pill">
+                                <span className="sky-mv-face-num">{idx + 1}</span>
+                                <span>{label}</span>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <footer className="sky-mv-foot">
-                <div className="sky-mv-foot-caption">{item.caption || ''}</div>
-                {multiple ? (
-                  <div className="sky-mv-nav">
-                    <Button size="sm" disabled={index <= 0} onClick={() => onSelectFile(keyOf(items[index - 1]!))}>
-                      Previous
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={index >= items.length - 1}
-                      onClick={() => onSelectFile(keyOf(items[index + 1]!))}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                ) : null}
-              </footer>
+                  <footer className="sky-mv-foot">
+                    <div className="sky-mv-foot-caption">{item.caption || ''}</div>
+                    {multiple ? (
+                      <div className="sky-mv-nav">
+                        <Button size="sm" disabled={index <= 0} onClick={() => onSelectFile(keyOf(items[index - 1]!))}>
+                          Previous
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={index >= items.length - 1}
+                          onClick={() => onSelectFile(keyOf(items[index + 1]!))}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    ) : null}
+                  </footer>
+                </>
+              )}
             </div>
 
-            {detailsOpen ? (
+            {detailsOpen && !editing ? (
               <aside className="sky-mv-details" aria-label="Details">
                 {notice ? (
                   <p className="sky-mv-status" role="status">
@@ -1265,6 +1420,16 @@ export function MediaViewer({
                             { allowUndo: false },
                           )
                         }
+                      >
+                        Undo
+                      </Button>
+                    ) : null}
+                    {undoEdit && undoEdit.file === item.file && undoEdit.notice === notice ? (
+                      <Button
+                        size="compact-xs"
+                        variant="primary-quiet"
+                        loading={undoingEdit}
+                        onClick={() => void undoSavedEdit()}
                       >
                         Undo
                       </Button>
