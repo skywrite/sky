@@ -47,6 +47,12 @@ export const MembershipSchema = z.object({
   member: z.boolean(),
 })
 
+export const AddEmailSchema = z.object({
+  id: z.string().min(1).max(2048),
+  email: z.string().trim().email('Check the email address and try again.'),
+  kind: z.enum(['personal', 'business']).optional(),
+})
+
 export const SaveCanvasSchema = CreateGroupSchema.extend({
   /** The name the editor opened, supplied when renaming a saved group. */
   originalName: text.min(1).optional(),

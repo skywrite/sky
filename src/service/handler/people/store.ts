@@ -17,6 +17,7 @@ import {
   newPersonMarkdown,
   personFileStem,
 } from '#commands/all/person/lib/create.ts'
+import { contactEmails } from '#lib/calendarScheduler/people.ts'
 import { withProcessLock } from '#lib/jobs/files.ts'
 import { linkedInUrl } from '#lib/linkedin/types.ts'
 import { createNumberedFile } from '#lib/nbfs/createNumberedFile.ts'
@@ -48,6 +49,7 @@ import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { changeLinks } from '../links/content.ts'
 import { MarkdownSaveConflictError, readMarkdownContent, saveMarkdownContent } from '../markdown-preview/content.ts'
 import { isPathWithinRoot, isPathWithinRoots } from '../markdown-preview/request.ts'
+import { emailKindFor } from '../vocabulary/emailMatch.ts'
 import { backlinksOf } from '../vocabulary/mod.ts'
 import { canvasState, patchCanvas, storedCanvas, validateCanvas } from './groupCanvas.ts'
 import { suggestGroupConnections, type GroupConnectionsRequest } from './groupConnections.ts'
@@ -1120,6 +1122,42 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     return saved
   }
 
+  /** Append a verified email address to an existing person profile, preserving YAML comments and body. */
+  async function addEmail(
+    id: string,
+    email: string,
+    kind?: 'personal' | 'business',
+  ): Promise<{ id: string; added: boolean; field: 'personal' | 'business' }> {
+    const normalized = email.trim().toLowerCase()
+    const field = kind ?? emailKindFor(normalized)
+    return withProcessLock(lock, async () => {
+      const current = await snapshot('person', id)
+      const previous = fields('person', current.doc)
+      if (contactEmails(current.doc.yaml['email']).includes(normalized)) {
+        return { id, added: false, field }
+      }
+      const nextPersonal = field === 'personal' ? [...previous.emailPersonal, normalized] : previous.emailPersonal
+      const nextBusiness = field === 'business' ? [...previous.emailBusiness, normalized] : previous.emailBusiness
+      const yaml = current.yaml
+      // A legacy scalar or list holds personal contacts. Carry them into the new map even
+      // when only the business field changed. Existing maps keep comments and other keys.
+      const mapped = isMap(yaml.get('email', true))
+      if (!mapped) yaml.delete('email')
+      for (const [key, values, old] of [
+        ['personal', nextPersonal, previous.emailPersonal],
+        ['business', nextBusiness, previous.emailBusiness],
+      ] as const) {
+        if (mapped && same(values, old)) continue
+        if (values.length) yaml.setIn(['email', key], values)
+        else if (yaml.hasIn(['email', key])) yaml.deleteIn(['email', key])
+      }
+      dropEmpty(yaml, 'email')
+      yaml.set('updated', today())
+      await publishProfile(current)
+      return { id, added: true, field }
+    })
+  }
+
   async function addNote(type: ProfileType, id: string, revision: string, text: string): Promise<ProfileDetail> {
     return withProcessLock(lock, async () => {
       const current = await snapshot(type, id)
@@ -1168,6 +1206,7 @@ export function createPeopleStore(store: MarkdownStore, baseDir: string, dirs: s
     save,
     pendingOrganizations: lookups.pending,
     retryOrganization: lookups.retry,
+    addEmail,
     addNote,
     unlinkActivity,
     previewReferences,

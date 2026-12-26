@@ -106,7 +106,7 @@ import {
   type CompletionKind,
   resolveNames,
   scoresFrom,
-  suggest,
+  suggestWithDraft,
   vocabularyOf,
 } from './vocabulary/mod.ts'
 import { createVoiceRoutes, type VoiceRoutesOptions } from './voice/mod.ts'
@@ -843,15 +843,15 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
     return c.json({ resolved: await resolveNames(markdownStore, base, names, source) })
   })
 
-  // Who a name on a chip may mean when the notebook has no one by it — the likeliest by score first.
+  // Who a name or email on a chip may mean when the notebook has no one by it — the likeliest by score first.
   app.get('/docs/_api/suggest', async (c) => {
     if (!markdownStore) return c.json({ items: [] })
-    const items = suggest(
+    const result = suggestWithDraft(
       await vocabularyOf(markdownStore, path.resolve(markdownBaseDir)),
       c.req.query('name') ?? '',
       scoresFrom(store.getPeopleWithScores(), [], []),
     )
-    return c.json({ items })
+    return c.json(result)
   })
 
   // A file beside a document — in the notebook, in the media mirror of the document's directory,

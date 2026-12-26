@@ -5,6 +5,7 @@
  */
 
 import * as path from 'node:path'
+import { contactEmails } from '#lib/calendarScheduler/people.ts'
 import { describePlace } from '#lib/places/describe.ts'
 import { matchScore, normalizeMatchText as plain } from '#lib/string/matchScore.ts'
 import { canvasLinks } from '#shared/models/Canvas/mod.ts'
@@ -12,12 +13,25 @@ import { groupDirectory } from '#shared/models/Group/mod.ts'
 import { groupNames } from '#shared/models/Group/names.ts'
 import type Document from '#shared/models/Markdown/Document/mod.ts'
 import type MarkdownStore from '#shared/models/Markdown/Store/mod.ts'
+import { sitesFromYaml } from '#shared/models/Organization/document/mod.ts'
+import { orgsFromYaml } from '#shared/models/Person/document/mod.ts'
 import openProjectNames from '#shared/nbfs/openProjectNames.ts'
 import parseTimePath from '#shared/nbfs/parseTimePath.ts'
 import type { OrgScore, PersonScore, TagScore } from '../../scoring/ScoringStore.ts'
 import { toNotebookRelativePath } from '../markdown-preview/request.ts'
+import {
+  buildOrgDomains,
+  businessEmailsOf,
+  type EmailOrgSource,
+  type EmailPersonCandidate,
+  type EmailPersonDraft,
+  inferPersonFromEmail,
+  isEmailAddress,
+  matchEmailCandidates,
+} from './emailMatch.ts'
 
 export { matchScore } from '#lib/string/matchScore.ts'
+export type { EmailPersonDraft } from './emailMatch.ts'
 
 export type EntityType = 'person' | 'org' | 'group' | 'project' | 'place' | 'library' | 'day'
 export type CompletionKind = 'people' | 'orgs' | 'projects' | 'places' | 'library' | 'rel' | 'tags' | 'values' | 'keys'
@@ -116,6 +130,10 @@ export function ago(iso: string, today: string): string {
 export interface Vocabulary {
   version: number
   entities: Entity[]
+  /** People profiles with emails and affiliations for email-address suggestions. */
+  emailPeople: EmailPersonCandidate[]
+  /** Email domain → canonical organization name(s), learned from org sites and single-org coworkers. */
+  orgDomains: Map<string, string[]>
   tags: Map<string, number>
   /** dir → key → documents carrying it */
   keys: Map<string, Map<string, number>>
@@ -230,15 +248,25 @@ function stem(path: string): string {
   return name.replace(/\.md$/i, '')
 }
 
+function personOrgs(yaml: Record<string, unknown>): { current: string[]; past: string[] } {
+  const structured = orgsFromYaml(yaml)
+  const legacy = asString(yaml['org'])
+  const current = [...structured.current]
+  if (legacy && !current.some((org) => org.toLowerCase() === legacy.toLowerCase())) current.unshift(legacy)
+  return { current, past: structured.past }
+}
+
 function entityOf(type: EntityType, value: string, path: string, doc: Document, aliases: string[] = []): Entity {
   const yaml = doc.yaml
   let hint: string | undefined
   let brief: string | undefined
   switch (type) {
-    case 'person':
-      hint = [asString(yaml['title']), asString(yaml['org'])].filter((s): s is string => s !== undefined).join(' · ')
-      brief = asString(yaml['org']) ?? asString(yaml['title'])
+    case 'person': {
+      const org = personOrgs(yaml).current[0]
+      hint = [asString(yaml['title']), org].filter((s): s is string => s !== undefined).join(' · ')
+      brief = org ?? asString(yaml['title'])
       break
+    }
     case 'org':
       hint = asString(yaml['sector'])
       break
@@ -250,6 +278,8 @@ function entityOf(type: EntityType, value: string, path: string, doc: Document, 
 
 export function buildVocabulary(store: MarkdownStore, base: string): Vocabulary {
   const entities: Entity[] = []
+  const emailPeople: EmailPersonCandidate[] = []
+  const orgSources: EmailOrgSource[] = []
   const tags = new Map<string, number>()
   const keys = new Map<string, Map<string, number>>()
   const values = new Map<string, Map<string, number>>()
@@ -259,8 +289,31 @@ export function buildVocabulary(store: MarkdownStore, base: string): Vocabulary 
     const display = displayName(doc, names[0] ?? stem(path))
     return entityOf(type, display, toNotebookRelativePath(base, path), doc, aliasesOf(display, doc, names))
   }
-  for (const profile of profilesOf(store.people)) entities.push(named('person', profile))
-  for (const profile of profilesOf(store.orgs)) entities.push(named('org', profile))
+  for (const profile of profilesOf(store.people)) {
+    const entity = named('person', profile)
+    entities.push(entity)
+    const orgs = personOrgs(profile.doc.yaml)
+    emailPeople.push({
+      value: entity.value,
+      aliases: entity.aliases,
+      path: entity.path,
+      brief: entity.brief,
+      emails: contactEmails(profile.doc.yaml['email']),
+      businessEmails: businessEmailsOf(profile.doc.yaml['email']),
+      currentOrgs: orgs.current,
+      pastOrgs: orgs.past,
+    })
+  }
+  for (const profile of profilesOf(store.orgs)) {
+    const entity = named('org', profile)
+    entities.push(entity)
+    orgSources.push({
+      name: entity.value,
+      aliases: entity.aliases,
+      sites: sitesFromYaml(profile.doc.yaml),
+    })
+  }
+  const orgDomains = buildOrgDomains(orgSources, emailPeople)
   for (const group of groupDirectory(store).values()) {
     if (!group.file) continue
     entities.push({
@@ -321,7 +374,7 @@ export function buildVocabulary(store: MarkdownStore, base: string): Vocabulary 
       count(keyValues, value)
     }
   }
-  return { version: store.version, entities, tags, keys, values }
+  return { version: store.version, entities, emailPeople, orgDomains, tags, keys, values }
 }
 
 const cache = new WeakMap<MarkdownStore, Vocabulary>()
@@ -555,15 +608,59 @@ function writes(short: string[], long: string[], loosely: boolean): boolean {
   return true
 }
 
+export interface SuggestionResult {
+  items: Completion[]
+  /** When an unrecognized `first.last@domain` email matches no existing person, a draft to add them. */
+  create?: EmailPersonDraft
+}
+
 /**
- * Who a name the notebook does not know may mean, the likeliest first: the people the name is a
- * shorter way of writing (a first name, a first name and an initial), or the other way round;
- * when no one is, the people it misspells by a slip. The interaction score decides among them: a
- * namesake three times ahead of the next is offered alone, otherwise the top two, by score.
+ * Who a name or email address the notebook does not know may mean, plus (for unmatched
+ * `first.last@domain` emails) a parsed new-person draft.
  */
-export function suggest(vocabulary: Vocabulary, name: string, scores?: Scores): Completion[] {
+export function suggestWithDraft(vocabulary: Vocabulary, name: string, scores?: Scores): SuggestionResult {
+  if (isEmailAddress(name)) {
+    const personStanding = (value: string) => {
+      const hit = scores?.people.get(value.toLowerCase())
+      return { score: hit?.score ?? 0, last: hit?.lastInteraction ?? '' }
+    }
+    const ranked = matchEmailCandidates(name, vocabulary.emailPeople, vocabulary.orgDomains)
+      .map((match) => ({ ...match, ...personStanding(match.candidate.value) }))
+      .sort(
+        (a, b) =>
+          a.tier - b.tier ||
+          b.orgAffinity - a.orgAffinity ||
+          b.score - a.score ||
+          b.last.localeCompare(a.last) ||
+          a.candidate.value.localeCompare(b.candidate.value),
+      )
+    const seen = new Set<string>()
+    const [top, second] = ranked.filter(({ candidate }) => {
+      const key = candidate.value.toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    if (!top) {
+      const create = inferPersonFromEmail(name, vocabulary.orgDomains)
+      return create ? { items: [], create } : { items: [] }
+    }
+    const alone =
+      !second ||
+      top.tier < second.tier ||
+      top.orgAffinity > second.orgAffinity ||
+      (top.score > 0 && top.score >= SCORE_DOMINANCE * second.score)
+    const items = (alone ? [top] : [top, second]).map(({ candidate }) => ({
+      value: candidate.value,
+      type: 'person' as const,
+      path: candidate.path,
+      ...(candidate.brief ? { hint: candidate.brief } : {}),
+    }))
+    return { items }
+  }
+
   const words = wordsOf(name)
-  if (words.length === 0) return []
+  if (words.length === 0) return { items: [] }
   const people = vocabulary.entities.filter((entity) => entity.type === 'person')
   const matching = (loosely: boolean) =>
     people.filter((entity) =>
@@ -583,14 +680,22 @@ export function suggest(vocabulary: Vocabulary, name: string, scores?: Scores): 
     seen.add(key)
     return true
   })
-  if (!top) return []
+  if (!top) return { items: [] }
   const alone = !second || (top.score > 0 && top.score >= SCORE_DOMINANCE * second.score)
-  return (alone ? [top] : [top, second]).map(({ entity }) => ({
+  const items = (alone ? [top] : [top, second]).map(({ entity }) => ({
     value: entity.value,
     type: entity.type,
     path: entity.path,
     ...(entity.brief ? { hint: entity.brief } : {}),
   }))
+  return { items }
+}
+
+/**
+ * Who a name or email the notebook does not know may mean, the likeliest first.
+ */
+export function suggest(vocabulary: Vocabulary, name: string, scores?: Scores): Completion[] {
+  return suggestWithDraft(vocabulary, name, scores).items
 }
 
 // --- linked from: what points at a document ----------------------------------------------------

@@ -15,6 +15,7 @@ import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { createTestHttpApp } from '../httpTestHelpers.ts'
 import { linkCatalog } from '../links/catalog.ts'
 import type { GroupNamesRequest } from './groupNames.ts'
+import { createPeopleRoutes } from './mod.ts'
 import { createPeopleStore } from './store.ts'
 import { blankProfile, profileHref, type PeopleOptions, type ProfileDetail } from './types.ts'
 
@@ -2551,6 +2552,74 @@ test('Saving person profiles preserves preferred, legal, and other name order', 
         created: ['Matt Bell', 'Matthew James Bell', 'MB'],
         renamed: ['Matty Bell', 'Matthew James Bell', 'MB', 'Matt Bell'],
         shortened: ['Liz Clark', 'Elizabeth Clark', 'EC'],
+      },
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Adding an email appends to business or personal while preserving comments, legacy addresses, and deduplicating', async () => {
+  const f = await fixture()
+  try {
+    const noEmail = 'people/Nadia-Sato.md'
+    const existingBusiness = 'people/AM-Dupont.md'
+    const legacyScalar = 'people/Jane-Doe.md'
+    await f.seed(noEmail, '---\nname: Nadia Sato\norgs:\n  current:\n    - Atlas\n---\n\n# Nadia Sato\n\nKeep body.\n')
+    await f.seed(
+      existingBusiness,
+      '---\n# Keep comment\nname: AM Dupont\nemail:\n  personal:\n  business: am.dupont@harbor.eu\n  assistant: helper@harbor.eu\n---\n\n# AM Dupont\n',
+    )
+    await f.seed(legacyScalar, '---\nname: Jane Doe\nemail: jane@example.com\n---\n\n# Jane Doe\n')
+
+    const app = createPeopleRoutes(f.profiles, f.options)
+    const postEmail = (body: unknown) =>
+      app.request('http://localhost/email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', Origin: 'http://localhost' },
+        body: JSON.stringify(body),
+      })
+
+    const addedFirst = await (await postEmail({ id: noEmail, email: 'Nadia.Sa@Atlas.io' })).json()
+    const addedDup = await (await postEmail({ id: noEmail, email: 'nadia.sa@atlas.io' })).json()
+    const addedSecond = await (await postEmail({ id: existingBusiness, email: 'anne-marie.dupont@harbor.eu' })).json()
+    const addedPersonal = await (await postEmail({ id: noEmail, email: 'nadia.sato@gmail.com' })).json()
+    const addedOverLegacy = await (await postEmail({ id: legacyScalar, email: 'jane@atlas.io' })).json()
+    const badEmail = await postEmail({ id: noEmail, email: 'not-an-email' })
+    const missing = await postEmail({ id: 'people/Nobody.md', email: 'nobody@atlas.io' })
+
+    const nadiaDetail = await f.profiles.detail('person', noEmail)
+    const amDetail = await f.profiles.detail('person', existingBusiness)
+    const amRaw = await readFile(path.join(f.root, existingBusiness), 'utf8')
+    const janeDetail = await f.profiles.detail('person', legacyScalar)
+
+    assert({
+      given: 'profiles with no email, a scalar business email plus comments/custom subkey, and a legacy flat email',
+      should:
+        'append normalized business/personal emails, preserve comments and legacy values, deduplicate repeats, index handles immediately, and reject invalid inputs',
+      actual: {
+        responses: [addedFirst, addedDup, addedSecond, addedPersonal, addedOverLegacy],
+        statuses: [badEmail.status, missing.status],
+        nadiaEmails: [nadiaDetail.emailBusiness, nadiaDetail.emailPersonal],
+        amEmails: amDetail.emailBusiness,
+        amPreserved: [amRaw.includes('# Keep comment'), amRaw.includes('assistant: helper@harbor.eu')],
+        janeEmails: [janeDetail.emailPersonal, janeDetail.emailBusiness],
+        indexedByHandle: f.store.people.findByHandle('nadia.sa@atlas.io')?.value.name,
+      },
+      expected: {
+        responses: [
+          { id: noEmail, added: true, field: 'business' },
+          { id: noEmail, added: false, field: 'business' },
+          { id: existingBusiness, added: true, field: 'business' },
+          { id: noEmail, added: true, field: 'personal' },
+          { id: legacyScalar, added: true, field: 'business' },
+        ],
+        statuses: [400, 404],
+        nadiaEmails: [['nadia.sa@atlas.io'], ['nadia.sato@gmail.com']],
+        amEmails: ['am.dupont@harbor.eu', 'anne-marie.dupont@harbor.eu'],
+        amPreserved: [true, true],
+        janeEmails: [['jane@example.com'], ['jane@atlas.io']],
+        indexedByHandle: 'Nadia Sato',
       },
     })
   } finally {

@@ -27,7 +27,7 @@ import { suggestGroupChanges } from './groupAssistant.ts'
 import { GroupConnectionsSchema } from './groupConnections.ts'
 import { GroupNamesSchema } from './groupNames.ts'
 import { GroupTitleSchema } from './groupTitle.ts'
-import { CreateGroupSchema, MembershipSchema, SaveCanvasSchema, SaveProfileSchema } from './schema.ts'
+import { AddEmailSchema, CreateGroupSchema, MembershipSchema, SaveCanvasSchema, SaveProfileSchema } from './schema.ts'
 import type { createPeopleStore } from './store.ts'
 import { ProfileError, type PeopleOptions } from './types.ts'
 
@@ -134,6 +134,10 @@ export function createPeopleRoutes(
     return c.json(await profiles!.detail(kind, id))
   })
   app.post('/profile', async (c) => c.json(await profiles!.save(SaveProfileSchema.parse(await c.req.json()))))
+  app.post('/email', async (c) => {
+    const input = AddEmailSchema.parse(await c.req.json())
+    return c.json(await profiles!.addEmail(input.id, input.email, input.kind))
+  })
   app.get('/organization/pending', async (c) => c.json(await profiles!.pendingOrganizations()))
   app.post('/organization/retry', async (c) => {
     const { name } = z.object({ name: z.string().trim().min(1).max(300) }).parse(await c.req.json())
