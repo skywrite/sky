@@ -66,6 +66,8 @@ function selectionFor(command: AutomationCommand): AutomationSetup['commands'][n
   return { run: command.name, args }
 }
 
+let cachedCatalog: AutomationCommand[] | null = null
+
 /** Search the installed catalog and choose the conditions the scheduler actually supports. */
 export function AutomationBuilder({
   busy,
@@ -79,22 +81,33 @@ export function AutomationBuilder({
   revise?: string
   initialSetup?: AutomationSetup
   onPreview: (setup: AutomationSetup) => void
-  onChange: () => void
+  onChange: (setup?: AutomationSetup) => void
   onBack?: () => void
 }) {
-  const [catalog, setCatalog] = useState<AutomationCommand[] | null>(null)
-  const [setup, setSetup] = useState<AutomationSetup>(initialSetup ?? { commands: [], at: ['07:00'] })
-  const [repeat, setRepeat] = useState('EVERY-DAY')
-  const [clockTime, setClockTime] = useState('07:00')
+  const [catalog, setCatalog] = useState<AutomationCommand[] | null>(() => cachedCatalog)
+  const [setup, setSetup] = useState<AutomationSetup>(() => initialSetup ?? { commands: [], at: ['07:00'] })
+  const [repeat, setRepeat] = useState(() => (initialSetup ? repeatOf(initialSetup) : 'EVERY-DAY'))
+  const [clockTime, setClockTime] = useState(() => (initialSetup ? timeOf(initialSetup).padStart(5, '0') : '07:00'))
+  const [prevInitial, setPrevInitial] = useState<AutomationSetup | undefined>(initialSetup)
   const [problem, setProblem] = useState<string | null>(null)
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(() => Boolean(cachedCatalog && (initialSetup || !revise)))
   const [attempt, setAttempt] = useState(0)
   const commandRef = useRef<HTMLInputElement>(null)
   const [commandsOpen, setCommandsOpen] = useState(false)
 
+  if (initialSetup !== prevInitial) {
+    setPrevInitial(initialSetup)
+    if (initialSetup) {
+      setSetup(initialSetup)
+      setRepeat(repeatOf(initialSetup))
+      setClockTime(timeOf(initialSetup).padStart(5, '0'))
+    }
+  }
+
   useEffect(() => {
     let alive = true
-    setLoaded(false)
+    const needsWait = !cachedCatalog || (!initialSetup && Boolean(revise))
+    if (needsWait) setLoaded(false)
     setProblem(null)
     void Promise.all([
       automationRequest<AutomationCommand[]>('commands'),
@@ -106,8 +119,9 @@ export function AutomationBuilder({
     ])
       .then(([commands, initial]) => {
         if (!alive) return
+        cachedCatalog = commands
         setCatalog(commands)
-        if (initial) {
+        if (initial && !initialSetup) {
           setSetup(initial)
           setRepeat(repeatOf(initial))
           setClockTime(timeOf(initial).padStart(5, '0'))
@@ -115,7 +129,7 @@ export function AutomationBuilder({
         setLoaded(true)
       })
       .catch((error: unknown) => {
-        if (alive) setProblem(error instanceof Error ? error.message : "Couldn't load commands.")
+        if (alive && needsWait) setProblem(error instanceof Error ? error.message : "Couldn't load commands.")
       })
     return () => {
       alive = false
@@ -125,7 +139,7 @@ export function AutomationBuilder({
   const byName = useMemo(() => new Map(catalog?.map((command) => [command.name, command])), [catalog])
   const update = (next: AutomationSetup) => {
     setSetup(next)
-    onChange()
+    onChange(next)
   }
   const choose = (names: string[]) =>
     update({

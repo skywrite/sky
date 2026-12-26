@@ -15,8 +15,14 @@ import Document from '#shared/models/Markdown/Document/mod.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { configureAutomation, setupFromCharter, type AutomationCommand } from './automations/configure.ts'
+import {
+  configureAutomation,
+  proposalFromDraft,
+  setupFromCharter,
+  type AutomationCommand,
+} from './automations/configure.ts'
 import { createAutomationsHost } from './automations/createAutomationsHost.ts'
+import { createAutomationDraftStore } from './automations/drafts.ts'
 import type { AutomationsRoutesOptions } from './automations/mod.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser } from './httpWysiwygE2eTestHelpers.ts'
@@ -189,7 +195,6 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
       const base = `http://127.0.0.1:${address.port}`
       await page.goto(`${base}/automations/new`)
       const describe = page.getByRole('textbox', { name: 'Describe your automation', exact: true })
-      const currentStep = page.locator('.sky-auto-steps [aria-current="step"]')
       const review = page.getByRole('button', { name: 'Review automation', exact: true })
       const back = page.getByRole('button', { name: 'Back', exact: true })
       const screenshots = env.get('SKY_AUTOMATIONS_SCREENSHOTS')
@@ -199,16 +204,16 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
       }
       assert({
         given: 'a new automation',
-        should: 'start with describing it and keep the command form out of the way',
+        should: 'start with the focused prompt, speech dictation mic, and keep the command form out of the way',
         actual: [
           await describe.isVisible(),
+          await page.getByRole('button', { name: 'Dictate description', exact: true }).isVisible(),
           await page.locator('.sky-auto-builder').count(),
-          await currentStep.textContent(),
           await page.getByRole('button', { name: 'Continue', exact: true }).isDisabled(),
         ],
-        expected: [true, 0, '1Describe', true],
+        expected: [true, true, 0, true],
       })
-      await page.getByRole('button', { name: 'Choose commands instead', exact: true }).click()
+      await page.getByRole('button', { name: 'Configure manually', exact: true }).click()
       const picker = page.getByRole('combobox', { name: 'Commands', exact: true })
       await picker.fill('saved notes')
       await page.getByRole('option', { name: /recap:notes/ }).waitFor()
@@ -233,13 +238,12 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
           await page.locator('.sky-auto-command-list').count(),
           await page.locator('.sky-auto-command-list li').count(),
           await page.locator('.sky-auto-spec').first().textContent(),
-          await currentStep.textContent(),
           await page.locator('.sky-auto-builder').isVisible(),
           await describe.isVisible(),
           await readdir(dir),
           requests.length,
         ],
-        expected: [1, 5, 'WhenEvery day at 7:00', '3Review', false, false, ['legacy-recap.md'], 0],
+        expected: [1, 5, 'WhenEvery day at 7:00', false, false, ['legacy-recap.md'], 0],
       })
       assert({
         given: 'continuing from the bottom of a long configuration form',
@@ -254,7 +258,7 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
       await page.getByLabel('Time', { exact: true }).fill('08:15')
       await page.getByLabel('What this is for', { exact: true }).fill('Prepare the mock activity summary.')
       await back.click()
-      await page.getByRole('button', { name: 'Choose commands instead', exact: true }).click()
+      await page.getByRole('button', { name: 'Configure manually', exact: true }).click()
       assert({
         given: 'going back through both earlier steps of a manual setup',
         should: 'preserve commands, timing and context without a model call or a save action',
@@ -274,8 +278,8 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
       assert({
         given: 'invalid settings at the review boundary',
         should: 'stay on Configure with the values available to correct and nothing written',
-        actual: [await currentStep.textContent(), await page.locator('.sky-auto-builder').isVisible(), creates.length],
-        expected: ['2Configure', true, 0],
+        actual: [await page.locator('.sky-auto-builder').isVisible(), creates.length],
+        expected: [true, 0],
       })
       await page.getByLabel('Automation name', { exact: true }).fill('mock-recaps')
       await review.click()
@@ -286,10 +290,10 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         actual: await page.locator('.sky-auto-spec').first().textContent(),
         expected: 'WhenEvery day at 8:15',
       })
-      await page.getByText('Earlier previews', { exact: true }).click()
+      await page.getByText('Earlier proposals', { exact: true }).click()
       const earlier = page.locator('.sky-object-history')
       assert({
-        given: 'the earlier preview opened beside the corrected schedule',
+        given: 'the earlier proposal opened beside the corrected schedule',
         should: 'keep the old schedule readable and only offer to activate the current one',
         actual: [
           (await earlier.innerText()).includes('Every day at 7:00'),
@@ -318,20 +322,20 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         given: 'a failed description request',
         should: 'keep the description ready to retry on its own step',
         actual: [
-          await currentStep.textContent(),
           await describe.inputValue(),
           await page.getByRole('button', { name: 'Turn it on', exact: true }).count(),
         ],
-        expected: ['1Describe', 'Run the previous day’s recaps every morning at 06:30.', 0],
+        expected: ['Run the previous day’s recaps every morning at 06:30.', 0],
       })
-      await page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await page.getByRole('button', { name: 'Try again', exact: true }).click()
+      await page.getByRole('button', { name: 'Customize', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Customize', exact: true }).click()
       await review.waitFor()
       await page.getByText('More Conditions', { exact: true }).click()
       assert({
-        given: 'a described group advancing to Configure',
-        should: 'load every command and shared setting on its own step without writing a file',
+        given: 'a described group advancing to Customize',
+        should: 'load every command and shared setting without writing a file',
         actual: [
-          await currentStep.textContent(),
           await describe.isVisible(),
           await page.locator('.mantine-MultiSelect-pill').allTextContents(),
           await page.getByLabel('Time', { exact: true }).inputValue(),
@@ -343,7 +347,6 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
           files.size,
         ],
         expected: [
-          '2Configure',
           false,
           dayRecaps.map(({ name }) => name),
           '06:30',
@@ -366,7 +369,6 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         expected: 0,
       })
       if (screenshots) {
-        await page.locator('.sky-auto-hero').scrollIntoViewIfNeeded()
         await page.screenshot({ path: path.join(screenshots, 'configure-desktop.png'), fullPage: true })
       }
       await review.click()
@@ -399,25 +401,6 @@ ${revise ? 'The revised recap instructions.' : 'Prepare the previous day’s rec
         expected: ['06:45', 0, true],
       })
       if (screenshots) await page.screenshot({ path: path.join(screenshots, 'configure-mobile.png'), fullPage: true })
-      await back.click()
-      assert({
-        given: 'Back from Configure at phone width',
-        should: 'restore the original description without overflowing the page',
-        actual: [
-          await describe.inputValue(),
-          await page.locator('.sky-auto-builder').isVisible(),
-          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        ],
-        expected: ['Run the previous day’s recaps every morning at 06:30.', false, true],
-      })
-      if (screenshots) await page.screenshot({ path: path.join(screenshots, 'describe-mobile.png'), fullPage: true })
-      await page.getByRole('button', { name: 'Continue', exact: true }).click()
-      assert({
-        given: 'continuing with the same description after going back',
-        should: 'keep the manual edits without another model request',
-        actual: [await page.getByLabel('Time', { exact: true }).inputValue(), requests.length],
-        expected: ['06:45', 1],
-      })
       await review.click()
       await page.getByRole('button', { name: 'Turn it on', exact: true }).waitFor()
       await page.setViewportSize({ width: 1500, height: 1100 })
@@ -682,7 +665,7 @@ test(
       await page.getByRole('button', { name: 'Run now', exact: true }).click()
       await page.getByText(/ran — nothing to do/).waitFor()
       await page
-        .getByRole('button', { name: /Automations/ })
+        .getByRole('link', { name: /Automations/ })
         .first()
         .click()
       await page.waitForURL('**/automations')
@@ -710,6 +693,235 @@ test(
     } finally {
       catalog.mockRestore()
       plan.mockRestore()
+      await browser?.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  {
+    name: 'Phase 1 proof: describe weekday recaps, change time, reload, approve with lost-response retry, and reject stale approval',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 90000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-automations-phase1-'))
+    const dir = path.join(root, 'automations')
+    const stateDir = path.join(root, 'state')
+    await mkdir(dir, { recursive: true })
+    await mkdir(stateDir, { recursive: true })
+
+    const catalog: AutomationCommand[] = ['journal', 'notes'].map((name) => ({
+      name: `recap:${name}`,
+      description: `Recap saved ${name} activity.`,
+      source: 'local',
+      flags: [
+        { name: 'day', kind: 'arg', type: 'plainDate', description: 'Day to recap' },
+        { name: 'no-editor', kind: 'flag', type: 'bool', description: 'Leave editor closed' },
+      ],
+    }))
+
+    const files = new Map<string, string>()
+    const createCalls: string[] = []
+    const drafts = createAutomationDraftStore(stateDir, path.join(root, 'trash'))
+    const buildProposal = (time: string) =>
+      proposalFromDraft(
+        configureAutomation(
+          {
+            name: 'weekday-recaps',
+            commands: catalog.map((cmd) => ({ run: cmd.name, args: { day: 'yesterday', noEditor: true } })),
+            at: [`EVERY-WEEKDAY ${time}`],
+            brief: `Prepare yesterday’s recaps on weekdays at ${time}.`,
+          },
+          { commands: catalog, existingNames: new Set(files.keys()), today: new PlainDate('2025-03-15') },
+        ),
+      )
+
+    const host: AutomationsRoutesOptions = {
+      commands: async () => catalog,
+      configuration: async (name) => (files.has(name) ? setupFromCharter(name, files.get(name)!) : null),
+      preview: async (setup) =>
+        configureAutomation(setup, {
+          commands: catalog,
+          existingNames: new Set(files.keys()),
+          today: new PlainDate('2025-03-15'),
+        }),
+      drafts,
+      setup: async (input) => {
+        const latest = input.answers.at(-1)?.answer ?? input.request
+        const time = /8:15|08:15/.test(latest) ? '08:15' : '07:00'
+        const proposal = buildProposal(time)
+        return {
+          destination: 'automation',
+          understanding: `Run yesterday’s recaps every weekday at ${time}.`,
+          reply: time === '08:15' ? 'Updated the weekday schedule to 8:15.' : 'Prepared weekday recaps for 7:00.',
+          proposal,
+          gaps: [],
+          related: [],
+          question: null,
+          ready: true,
+        }
+      },
+      status: async () => ({
+        dir,
+        charterErrors: [],
+        rows: [...files].map(([name, contents]) => {
+          const automation = Automation.fromMarkdown(contents, name)
+          return {
+            name,
+            kind: automation.kind,
+            run: automation.run,
+            commands: automation.commands,
+            trigger: describeTrigger(automation.trigger),
+            frame: frameOf(automation.trigger),
+            state: automation.status,
+            due: false,
+            brief: automation.brief,
+            unknownKeys: [],
+            file: `${name}.md`,
+            runs: [],
+          }
+        }),
+      }),
+      setStatus: async (name, status) => {
+        if (!files.has(name)) return false
+        const updated = setAutomationStatus(files.get(name)!, status)
+        await writeFile(path.join(dir, `${name}.md`), updated)
+        files.set(name, updated)
+        return true
+      },
+      runNow: async () => ({ outcome: 'nothing' }),
+      draft: async () => buildProposal('07:00'),
+      create: async (name, contents) => {
+        createCalls.push(name)
+        if (files.has(name)) return { kind: 'exists' }
+        await writeFile(path.join(dir, `${name}.md`), contents)
+        files.set(name, contents)
+        return { kind: 'created' }
+      },
+      save: async (name, contents) => {
+        if (!files.has(name)) return { kind: 'missing' }
+        await writeFile(path.join(dir, `${name}.md`), contents)
+        files.set(name, contents)
+        return { kind: 'saved' }
+      },
+    }
+
+    const app = createTestHttpApp([dir], {
+      automations: host,
+      chat: {
+        createSession: async () => {
+          throw new Error('No chat fixture')
+        },
+        timeDir: path.join(root, 'time'),
+      },
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing test address')
+    let browser
+    try {
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+      page.setDefaultTimeout(10000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      const base = `http://127.0.0.1:${address.port}`
+
+      await page.goto(`${base}/automations/new`)
+      const prompt = page.getByRole('textbox', { name: 'Describe your automation', exact: true })
+      const initialHeight = await prompt.evaluate((el) => el.getBoundingClientRect().height)
+      await prompt.fill("Prepare yesterday's recaps every weekday at 7am.")
+      await prompt.press('Shift+Enter')
+      await prompt.type('Keep it quiet when already written.')
+      const grownHeight = await prompt.evaluate((el) => el.getBoundingClientRect().height)
+      assert({
+        given: 'pressing Shift+Enter in the prompt composer',
+        should: 'grow the textarea without submitting',
+        actual: [grownHeight > initialHeight, page.url()],
+        expected: [true, `${base}/automations/new`],
+      })
+
+      // Submit with Enter → promotes to durable draft URL at /automations/new/<id>
+      await prompt.press('Enter')
+      await page.waitForURL(/\/automations\/new\/[0-9a-f-]+$/)
+      await page.getByText('Weekdays at 7:00', { exact: true }).waitFor()
+      const draftId = page.url().split('/').pop()!
+      const beforeList = await drafts.list()
+      const firstRevision = beforeList.find((row) => row.id === draftId)!.revision
+
+      // Change the time conversationally → saves a newer revision at 8:15
+      const reply = page.getByRole('textbox', { name: 'Reply to Sky', exact: true })
+      await reply.fill('Change the time to 8:15 instead.')
+      await reply.press('Enter')
+      await page.getByText('Weekdays at 8:15', { exact: true }).waitFor()
+
+      // Reload the browser and verify the durable draft + corrected schedule survived
+      await page.reload()
+      await page.getByText('Weekdays at 8:15', { exact: true }).waitFor()
+
+      // A stale approval referencing the old 7:00 revision must be rejected with 409
+      const staleResponse = await fetch(`${base}/automations/_api/drafts/${draftId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: firstRevision }),
+      })
+
+      // Simulate a lost response after the server writes the charter on the first click of Turn it on
+      let lostOnce = true
+      await page.route(`**/automations/_api/drafts/${draftId}/approve`, async (route) => {
+        if (lostOnce) {
+          lostOnce = false
+          const real = await route.fetch()
+          if (real.status() !== 200) throw new Error(`Expected 200 before lost response, got ${real.status()}`)
+          await route.abort('failed')
+          return
+        }
+        await route.continue()
+      })
+
+      await page.getByRole('button', { name: 'Turn it on', exact: true }).click()
+      await page.getByRole('alert').waitFor()
+      // Retry approval after the lost response → idempotently returns the same saved routine
+      await page.getByRole('button', { name: 'Turn it on', exact: true }).click()
+      await page.waitForURL('**/automations/weekday-recaps')
+
+      // Post-approval stale attempt still cannot restore 7:00
+      const postStaleResponse = await fetch(`${base}/automations/_api/drafts/${draftId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: firstRevision }),
+      })
+
+      const diskFiles = await readdir(dir)
+      const savedContents = await readFile(path.join(dir, 'weekday-recaps.md'), 'utf8')
+      const saved = Automation.fromMarkdown(savedContents, 'weekday-recaps')
+
+      assert({
+        given: 'describing weekday recaps, changing the time, reloading, approving, and retrying after a lost response',
+        should: 'save exactly one charter at 8:15 and reject stale approvals for 7:00',
+        actual: [
+          staleResponse.status,
+          postStaleResponse.status,
+          diskFiles,
+          createCalls,
+          describeTrigger(saved.trigger),
+          await page.title(),
+          errors,
+        ],
+        expected: [
+          409,
+          409,
+          ['weekday-recaps.md'],
+          ['weekday-recaps'],
+          'EVERY-WEEKDAY 08:15',
+          'sky · Weekday recaps',
+          [],
+        ],
+      })
+    } finally {
       await browser?.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(root, { recursive: true, force: true })

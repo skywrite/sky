@@ -11,13 +11,8 @@ import { AgentHeader } from './agents/AgentHeader.tsx'
 import { AgentsMain } from './agents/AgentsMain.tsx'
 import { agentRouteOf, legacyAgentPath } from './agents/routes.ts'
 import { type Kept, undoKeep } from './attachments/files.tsx'
-import {
-  AutomationDetail,
-  AutomationsMain,
-  AutomationsSideNav,
-  NewAutomation,
-  titleOf as automationTitle,
-} from './automations/automations.tsx'
+import { AutomationDetail, AutomationsMain, AutomationsSideNav, NewAutomation } from './automations/automations.tsx'
+import { automationDetailHref, automationRouteOf, automationsHref, newAutomationHref } from './automations/routes.ts'
 import { ChatMain, threadTitle, useChat } from './chat/chat.tsx'
 import { stageChatDraft } from './chat/chatDraft.ts'
 import { LiveChats } from './chat/LiveChats.tsx'
@@ -288,12 +283,13 @@ function Canvas() {
   // /week is this week, /week/<id> another.
   const weekId = weekIdOf(path)
   const isWeek = weekId !== null
-  // /automations is the overview, /automations/new the create flow,
+  // /automations is the overview, /automations/new[/<draftId>] the create flow,
   // /automations/<name> one charter's page.
-  const isNewAutomation = path === '/automations/new'
-  const automationName =
-    path.startsWith('/automations/') && !isNewAutomation ? decodeURIComponent(path.slice('/automations/'.length)) : null
-  const isAutomations = path === '/automations' || isNewAutomation || automationName !== null
+  const automationRoute = automationRouteOf(path)
+  const isAutomations = automationRoute !== null
+  const isNewAutomation = automationRoute?.view === 'new'
+  const automationDraftId = automationRoute?.view === 'new' ? automationRoute.draftId : null
+  const automationName = automationRoute?.view === 'detail' ? automationRoute.name : null
   // '' is the outbox list, an id one item's page, null any other page.
   const outboxItem = outboxItemOf(path)
   const isOutbox = outboxItem !== null
@@ -431,11 +427,7 @@ function Canvas() {
     momentRoute === null &&
     journalRoute === null &&
     explorerFile === null
-  const destinationTitle = isNewAutomation
-    ? 'New Automation'
-    : automationName
-      ? automationTitle(automationName)
-      : currentDestination?.label
+  const destinationTitle = currentDestination?.label
   const extensionSettings = settingsSection === 'extensions' ? extensionSettingsTitle(path) : undefined
   useEffect(() => {
     // These screens set their own titles from the content they display.
@@ -451,6 +443,7 @@ function Canvas() {
       onDayPage ||
       isWeek ||
       isSchedule ||
+      isAutomations ||
       isOutbox ||
       peopleRoute ||
       placesRoute !== null ||
@@ -496,6 +489,7 @@ function Canvas() {
     connectionPage,
     isClock,
     isSchedule,
+    isAutomations,
     isAudition,
     isStreaks,
     isResponseScore,
@@ -814,10 +808,12 @@ function Canvas() {
             <>
               <div className="sky-side-label">Automations</div>
               <AutomationsSideNav
-                overviewActive={automationName === null && !isNewAutomation}
+                overviewActive={automationRoute.view === 'overview'}
                 activeName={automationName}
-                onOverview={() => navigate('/automations')}
-                onOpen={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
+                activeDraftId={automationDraftId}
+                onOverview={() => navigate(automationsHref())}
+                onOpen={(name) => navigate(automationDetailHref(name))}
+                onOpenDraft={(id) => navigate(newAutomationHref(id))}
               />
             </>
           ) : (
@@ -1007,20 +1003,22 @@ function Canvas() {
           />
         ) : isNewAutomation ? (
           <NewAutomation
+            draftId={automationDraftId}
             initialRequest={typeof history.state?.automationRequest === 'string' ? history.state.automationRequest : ''}
-            back={{ label: 'Automations', onClick: () => navigate('/automations') }}
-            onCreated={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
+            navigate={navigate}
+            onOpenChat={askInNewChat}
           />
         ) : automationName ? (
           <AutomationDetail
             name={automationName}
-            back={{ label: 'Automations', onClick: () => navigate('/automations') }}
+            back={{ label: 'Automations', onClick: () => navigate(automationsHref()) }}
           />
         ) : isAutomations ? (
           <AutomationsMain
             back={{ label: 'Today', onClick: () => navigate('/') }}
-            onOpen={(name) => navigate(`/automations/${encodeURIComponent(name)}`)}
-            onNew={() => navigate('/automations/new')}
+            onOpen={(name) => navigate(automationDetailHref(name))}
+            onNew={() => navigate(newAutomationHref())}
+            onResumeDraft={(id) => navigate(newAutomationHref(id))}
           />
         ) : isMade ? (
           <MadePages

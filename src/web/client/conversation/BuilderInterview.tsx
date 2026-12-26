@@ -36,7 +36,7 @@ export function BuilderInterview({
   disabled,
   children,
 }: {
-  kind: 'agent' | 'project'
+  kind: 'agent' | 'project' | 'automation'
   request: Message
   exchanges: Exchange[]
   question?: Question

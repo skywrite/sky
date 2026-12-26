@@ -64,19 +64,352 @@
   color: var(--sky-dim);
 }
 
-/* the overview row's text is a button: same type, hand cursor, no chrome */
-button.sky-auto-txt {
+/* the overview row's text is a link or button: same type, hand cursor, no chrome */
+button.sky-auto-txt,
+a.sky-auto-row-link {
   border: 0;
   background: none;
   padding: 0;
   font: inherit;
   color: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
-button.sky-auto-txt:hover .sky-auto-name {
+button.sky-auto-txt:hover .sky-auto-name,
+a.sky-auto-row-link:hover .sky-auto-name {
   text-decoration: underline;
+}
+
+.sky-auto-head-back,
+.sky-auto-new-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.sky-auto-head-back {
+  margin-left: -10px;
+  color: var(--sky-text-2);
+  border-radius: var(--mantine-radius-md);
+}
+
+.sky-auto-head-back:hover {
+  background: var(--sky-action-quiet-hover);
+  color: var(--sky-text);
+}
+
+.sky-auto-new-link {
+  background: var(--sky-action-primary);
+  color: var(--sky-action-primary-text);
+  border-radius: var(--sky-action-radius);
+  font-weight: 550;
+}
+
+.sky-auto-new-link:hover {
+  background: var(--sky-action-primary-hover);
+}
+
+/* ============ Spacious prompt stage & conversational draft flow ============ */
+.sky-auto-flow-head {
+  max-width: none;
+  padding: 16px 32px;
+}
+
+.sky-auto-head-link {
+  color: var(--sky-dim);
+  font-size: 15px;
+}
+
+.sky-auto-head-link:hover {
+  color: var(--sky-text);
+}
+
+.sky-auto-center-status {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--sky-dim);
+  font-size: 16px;
+}
+
+.sky-auto-prompt-stage {
+  max-width: 720px;
+  margin: clamp(80px, 20vh, 180px) auto 0;
+  padding: 0 32px 64px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sky-auto-prompt-title {
+  margin: 0 0 28px;
+  font-size: clamp(28px, 3.6vw, 36px);
+  font-weight: 630;
+  letter-spacing: -0.036em;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.sky-auto-composer-shell {
+  border-radius: 20px;
+}
+
+.sky-auto-composer-row {
+  align-items: flex-end;
+  padding: 8px 10px 8px 18px;
+  gap: 6px;
+}
+
+.sky-auto-composer-row .sky-entry-writing {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.sky-auto-composer-row .sky-entry-input {
+  align-items: flex-end;
+}
+
+.sky-auto-composer-input {
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--sky-text);
+  padding: 6px 0;
+}
+
+.sky-auto-composer-input::placeholder {
+  color: var(--sky-dim);
+}
+
+.sky-auto-prompt-error {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--sky-action-danger);
+  font-size: 15px;
+}
+
+.sky-auto-interview {
+  margin-top: 24px;
+  padding-bottom: 24px;
+}
+
+.sky-auto-reply-composer {
+  max-width: 764px;
+  padding-inline: 48px;
+}
+
+.sky-auto-notice {
+  margin-top: 16px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: var(--sky-side);
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--sky-text-2);
+}
+
+.sky-auto-notice[data-tone='warn'] {
+  background: color-mix(in srgb, var(--sky-amber) 8%, var(--sky-bg));
+}
+
+.sky-auto-notice strong {
+  color: var(--sky-text);
+}
+
+.sky-auto-notice p {
+  margin: 6px 0 0;
+}
+
+.sky-auto-notice-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.sky-auto-notice-list li + li {
+  margin-top: 6px;
+}
+
+/* Right-hand calm Draft rail */
+.sky-auto-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sky-auto-rail-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sky-auto-rail-item {
+  padding-top: 14px;
+  border-top: 1px solid var(--sky-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sky-auto-rail-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.sky-auto-rail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sky-auto-rail-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--sky-dim);
+}
+
+.sky-auto-rail-val {
+  font-size: 15.5px;
+  color: var(--sky-text);
+  line-height: 1.45;
+}
+
+.sky-auto-rail-sub {
+  font-size: 14px;
+  color: var(--sky-dim);
+  line-height: 1.45;
+}
+
+.sky-auto-rail-brief {
+  font-size: 15px;
+  color: var(--sky-text-2);
+}
+
+.sky-auto-rail-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sky-auto-rail-actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.sky-auto-rail-actions > button {
+  flex: 1;
+}
+
+.sky-auto-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 6px 2px 0;
+  color: var(--sky-text);
+}
+
+.sky-auto-source-chip[data-excluded='true'] {
+  color: var(--sky-dim);
+  text-decoration: line-through;
+}
+
+.sky-auto-source-chip button {
+  border: 0;
+  background: none;
+  color: var(--sky-dim);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 14px;
+}
+
+.sky-auto-source-add {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sky-auto-source-modes {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sky-auto-source-mode {
+  border: 1px solid var(--sky-border-soft);
+  background: var(--sky-bg);
+  color: var(--sky-text-2);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sky-auto-source-mode[data-active='true'] {
+  border-color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
+.sky-auto-source-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sky-auto-source-row > :first-child {
+  flex: 1;
+}
+
+.sky-auto-history-details summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--sky-dim);
+}
+
+.sky-auto-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.sky-auto-history-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .sky-auto-flow-head {
+    padding: 14px 16px 8px;
+  }
+
+  .sky-auto-prompt-stage {
+    margin-top: clamp(44px, 14vh, 100px);
+    padding: 0 16px 40px;
+  }
+
+  .sky-auto-reply-composer {
+    padding-inline: 16px;
+  }
 }
 
 /* ============ one automation ============ */

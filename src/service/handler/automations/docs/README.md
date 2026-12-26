@@ -1,6 +1,6 @@
 ---
 created: 2026-08-31
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 # Automations — the machine's own jobs, on a page
@@ -19,18 +19,19 @@ Charters may declare `kind: system`; existing charters default to `personal` and
 sidebar foot. The overview renders one report: every charter in the
 notebook `automations/` folder as a row — name, the brief's first line,
 the schedule in words, what the last run amounted to, and an on/off
-switch — plus a block for charters that could not be read, since a
-charter that never fires looks exactly like one that had nothing to do.
+switch — plus any unfinished drafts under **In Progress** and a block for
+charters that could not be read, since a charter that never fires looks
+exactly like one that had nothing to do.
 `/automations/<name>` is one charter's page: the brief in full (rendered
 with the document renderer), the schedule, the run ledger, Run now, the
 same switch — and "Edit automation", with direct command/condition controls
-and the option to describe a change in words. `/automations/new` is a three-step
-wizard: **Describe**, **Configure**, **Review**. Describing fills the command and
-condition controls; **Choose commands instead** opens direct setup. Review
-replaces the form, and **Back** preserves the description and unfinished settings.
-Only the review step offers **Turn it on**. The sidebar
-swaps to the roster, one row a page, with
-＋ New automation at its foot.
+and the option to describe a change in words as a durable revision draft.
+`/automations/new` opens a single-prompt conversational setup surface backed
+by durable draft revisions at `/automations/new/<draftId>`.
+**Configure manually** opens direct command and schedule controls whenever
+needed, and **Turn it on** approves the reviewed revision.
+The sidebar swaps to the roster (with in-progress drafts), one row a page,
+with ＋ New automation at its foot.
 
 Command completion searches names and descriptions from all installed command
 sources, using the same local → global → core precedence as execution. The
@@ -59,32 +60,28 @@ and untouched metadata and comments survive customization. A described revision
 uses its unsaved proposal as the starting point, rather than reloading the older
 file. See [describe, then customize](2026-09-07-describe-then-customize.md).
 
-- `mod.ts` — the wire types and routes. `GET /automations/_api/status`
-  carries every page. `GET …/commands` returns the command catalog without
-  filesystem paths; `GET …/automation/:name/configuration` loads saved settings.
-  `POST …/preview` validates selected commands, arguments and trigger fields and
-  returns one deterministic charter proposal without a model call or write.
-  The writes are as narrow as they sound:
-  `POST …/automation/:name/status {status}` flips the charter's
-  `status:` line (a textual edit via the model's `setAutomationStatus`,
-  so comments, key order and body come through byte for byte, written
-  through a temp file); `POST …/automation/:name/run` is
-  `automations:run` without a stamp — a forced run reports its outcome
-  but never moves the schedule, and never enters the ledger;
-  `POST …/draft {request, revise?}` is `automations:draft` — a model
-  call that returns a complete validated charter and its editable `setup`, and writes nothing;
-  `POST …/create {name, contents}` writes a drafted charter as a new
-  file and never overwrites (409 on collision); `POST
-  …/automation/:name/save {contents}` overwrites one existing charter
-  with an approved revision. Create and save both re-validate through
-  `Automation.fromMarkdown` before touching disk.
-- `commands/all/automations/draft.ts` — the AI authoring path, shared
-  with the CLI (`sky automations:draft "…" [--revise <name>]`). The
-  prompt carries the charter format, the trigger grammar, quiet hours,
-  the real command catalog from the manifest, and the existing names;
-  the draft is validated (`validateCharterDraft`: parseable, no unread
-  keys, every command in the catalog, kebab name, no collision) with one
-  retry that feeds the complaint back — nothing invalid ever leaves.
+- `mod.ts` — the wire types and routes.
+  `GET /automations/_api/status` carries every page.
+  `GET …/commands` returns the command catalog without filesystem paths; `GET …/automation/:name/configuration` loads
+  saved settings.
+  `POST …/preview` validates selected commands, arguments and trigger fields and returns one deterministic charter
+  proposal without a model call or write.
+  `POST …/setup` runs the client-independent conversational setup turn (`lib/automations/setup.ts`), inspecting
+  installed commands, required arguments, available connections and existing routines; it reports unmet requirements
+  explicitly rather than substituting a closest command.
+  `GET/POST …/drafts`, `GET …/drafts/:id`, `POST …/drafts/:id/discard` and `POST …/drafts/:id/approve` persist durable
+  draft revisions (`drafts.ts`), rejecting stale writes and stale approvals with 409, moving discarded drafts to Trash
+  with tombstones that block delayed saves, and making approval retries idempotent after a lost response.
+  The writes are as narrow as they sound: `POST …/automation/:name/status {status}` flips the charter's `status:` line
+  (a textual edit via `setAutomationStatus`, written through a temp file); `POST …/automation/:name/run` is
+  `automations:run` without a stamp; `POST …/draft {request, revise?}` is `automations:draft`; `POST …/create` writes a
+  new charter (409 on collision); `POST …/automation/:name/save` overwrites one existing charter with an approved
+  revision.
+  Preview, setup, create and save share one validation gate (`lib/automations/validate.ts`), enforcing name rules,
+  charter syntax, unknown keys, command existence, flag types and required command arguments identically.
+- `commands/all/automations/draft.ts` — the CLI AI authoring path (`sky automations:draft "…" [--revise <name>]`),
+  configured through the `automation-setup` task in **Settings → AI → Models → By Task**.
+  When no installed command can fulfill the request, it refuses explicitly instead of guessing a closest command.
   Drafting never writes; approving is the separate step.
 - `createAutomationsHost.ts` — production wiring: reads are one
   in-process `automations:status` run per request, so the page and the

@@ -1,30 +1,32 @@
-import { ActionIcon, Button, SegmentedControl, Switch, Textarea } from '@mantine/core'
+import { ActionIcon, Button, Modal, SegmentedControl, Switch, Textarea } from '@mantine/core'
 import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
+import type { AutomationSetup } from '#lib/automations/setupTypes.ts'
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import type { AutomationSetup } from '../../../service/handler/automations/configure.ts'
+import type { AutomationDraftSummary } from '../../../service/handler/automations/drafts.ts'
 import { ObjectHistory } from '../conversation/ObjectHistory.tsx'
 import { renderStatic } from '../editor/wysiwyg/render.ts'
 import { fileHref } from '../explorer/explorer.tsx'
 import { RenderedHtml } from '../lib/renderedHtml.tsx'
+import { inPlace } from '../shell/inPlace.ts'
 import { AutomationBuilder, automationRequest } from './automationBuilder.tsx'
-import { useProposals } from './useProposals.ts'
+import { NewAutomationFlow } from './NewAutomationFlow.tsx'
+import { automationDetailHref, automationsHref, newAutomationHref } from './routes.ts'
+import {
+  AUTOMATIONS_CHANGED,
+  notifyAutomationsChanged,
+  useAutomationDraft,
+  useAutomationDrafts,
+} from './useAutomationDraft.ts'
 import './automations.css'
 
 /**
  * Automations — the machine's own jobs.
  *
- * Three pages over one report. The overview is a row per charter — name, the
- * brief's first line, the schedule in words, what the last run amounted to,
- * and the on/off switch. A charter's own page is its brief in full, its
- * schedule, the run ledger, and "Edit automation". Describe a new automation,
- * then customize its proposed commands and conditions before saving. Direct
- * command selection also supports scheduling several commands together.
- * Charters that could not be read get their own block, because a charter
- * that never fires looks exactly like one that had nothing to do.
- *
- * The charter file stays the source of truth; every page says where it
- * lives, and every write is as narrow as the words on the button.
+ * Overview lists unfinished drafts (In Progress) and declared charters (Running for You).
+ * Creating or revising an automation uses durable drafts backed by the automation setup
+ * service and shared validation gate; approving binds to the reviewed revision so stale
+ * writes cannot restore an older schedule and retries return the same saved routine.
  */
 
 // -----------------------------------------------------------------------------
@@ -69,9 +71,6 @@ export interface AutomationsReport {
   dir: string
 }
 
-/** A write happened; every mounted hook instance re-reads at once. */
-const CHANGED = 'sky-automations-changed'
-
 /** The report, refreshed on focus, once a runner tick, and after any write. */
 export function useAutomations(): { report: AutomationsReport | null; refresh: () => void } {
   const [report, setReport] = useState<AutomationsReport | null>(null)
@@ -84,16 +83,16 @@ export function useAutomations(): { report: AutomationsReport | null; refresh: (
         .catch(() => {})
     void read()
     window.addEventListener('focus', read)
-    window.addEventListener(CHANGED, read)
+    window.addEventListener(AUTOMATIONS_CHANGED, read)
     const timer = setInterval(read, 60_000)
     return () => {
       alive = false
       clearInterval(timer)
       window.removeEventListener('focus', read)
-      window.removeEventListener(CHANGED, read)
+      window.removeEventListener(AUTOMATIONS_CHANGED, read)
     }
   }, [])
-  return { report, refresh: () => window.dispatchEvent(new Event(CHANGED)) }
+  return { report, refresh: notifyAutomationsChanged }
 }
 
 async function postStatus(name: string, status: 'active' | 'paused'): Promise<boolean> {
@@ -132,42 +131,6 @@ export interface DraftWire {
   args?: Record<string, unknown>
   until?: string
 }
-
-type DraftAnswer = { ok: true; draft: DraftWire; setup: AutomationSetup } | { ok: false; message: string }
-
-async function postDraft(request: string, revise?: string): Promise<DraftAnswer> {
-  try {
-    const response = await fetch('/automations/_api/draft', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(revise ? { request, revise } : { request }),
-    })
-    const body = (await response.json().catch(() => ({}))) as DraftWire & { setup: AutomationSetup; message?: string }
-    if (!response.ok) return { ok: false, message: body.message ?? `The service answered ${response.status}.` }
-    return { ok: true, draft: body, setup: body.setup }
-  } catch {
-    return { ok: false, message: "Couldn't reach sky — is the service running?" }
-  }
-}
-
-async function postWrite(url: string, payload: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (response.ok) return { ok: true }
-    const body = (await response.json().catch(() => ({}))) as { message?: string }
-    return { ok: false, message: body.message ?? `The service answered ${response.status}.` }
-  } catch {
-    return { ok: false, message: "Couldn't reach sky — is the service running?" }
-  }
-}
-
-const postCreate = (name: string, contents: string) => postWrite('/automations/_api/create', { name, contents })
-const postSave = (name: string, contents: string) =>
-  postWrite(`/automations/_api/automation/${encodeURIComponent(name)}/save`, { contents })
 
 // -----------------------------------------------------------------------------
 // Words — the wire carries the charter's own grammar; the page speaks person
@@ -319,12 +282,17 @@ function Row({ row, onOpen, refresh }: { row: AutomationRow; onOpen: (name: stri
   // The brief often opens with a markdown heading; its text is the line to show.
   const briefLine = (row.brief.split('\n').find((line) => line.trim()) ?? '').replace(/^#+\s*/, '')
   const lastTone = row.lastRun?.outcome === 'failed' ? 'failed' : undefined
+  const href = automationDetailHref(row.name)
   return (
     <div className="sky-auto-row">
       <span className="sky-run-dot">
         <span className="sky-dot" data-tone={dotTone(row)} />
       </span>
-      <button type="button" className="sky-auto-txt" onClick={() => onOpen(row.name)}>
+      <a
+        href={href}
+        className="sky-auto-txt sky-auto-row-link"
+        onClick={(event) => inPlace(event, () => onOpen(row.name))}
+      >
         <span className="sky-auto-name">
           {titleOf(row.name)}
           {row.kind === 'system' && <span className="sky-count"> · system</span>}
@@ -334,7 +302,7 @@ function Row({ row, onOpen, refresh }: { row: AutomationRow; onOpen: (name: stri
         {row.unknownKeys.length > 0 && (
           <span className="sky-auto-sub sky-auto-warn">nothing reads: {row.unknownKeys.join(', ')}</span>
         )}
-      </button>
+      </a>
       <span className="sky-auto-when">
         {row.state === 'active' ? scheduleWords(row.trigger, row.frame) : row.state}
         <span className="sky-auto-last" data-tone={lastTone}>
@@ -386,31 +354,147 @@ export function AutomationsMain({
   back,
   onOpen,
   onNew,
+  onResumeDraft,
 }: {
   back: { label: string; onClick: () => void }
   onOpen: (name: string) => void
   onNew: () => void
+  onResumeDraft?: (id: string) => void
 }) {
   const { report, refresh } = useAutomations()
+  const { drafts, discardDraft } = useAutomationDrafts()
+  const [discardTarget, setDiscardTarget] = useState<AutomationDraftSummary | null>(null)
+  const [discarding, setDiscarding] = useState(false)
+  const [discardError, setDiscardError] = useState<string | null>(null)
   const rows = report?.rows ?? []
   const on = rows.filter((row) => row.state === 'active').length
   const rest = rows.length - on
+  const newDrafts = drafts.filter((draft) => !draft.revise)
+
+  useEffect(() => {
+    document.title = 'sky · Automations'
+  }, [])
+
+  const confirmDiscard = async () => {
+    if (!discardTarget || discarding) return
+    setDiscarding(true)
+    setDiscardError(null)
+    try {
+      await discardDraft(discardTarget)
+      setDiscardTarget(null)
+    } catch (err) {
+      setDiscardError(err instanceof Error ? err.message : 'Could not discard this draft.')
+    } finally {
+      setDiscarding(false)
+    }
+  }
 
   return (
     <div className="sky-main">
       <header className="sky-head">
-        <Button size="sm" onClick={back.onClick} style={{ marginLeft: -10 }}>
+        <a
+          href="/"
+          className="sky-button sky-auto-head-back"
+          data-variant="secondary"
+          onClick={(event) => inPlace(event, back.onClick)}
+        >
           ‹ {back.label}
-        </Button>
+        </a>
         <span className="sky-title">Automations</span>
         <span className="sky-spacer" style={{ flex: 1 }} />
-        <Button variant="primary" size="sm" onClick={onNew}>
+        <a
+          href={newAutomationHref()}
+          className="sky-button sky-auto-new-link"
+          data-variant="primary"
+          onClick={(event) => inPlace(event, onNew)}
+        >
           New automation
-        </Button>
+        </a>
       </header>
+
+      <Modal
+        opened={discardTarget !== null}
+        centered
+        title={discardTarget ? `Discard “${discardTarget.title}”?` : 'Discard draft?'}
+        onClose={() => !discarding && setDiscardTarget(null)}
+      >
+        <p style={{ marginTop: 0 }}>This moves the unfinished draft to Trash. Running automations stay untouched.</p>
+        {discardError && (
+          <p className="sky-auto-problem" role="alert">
+            {discardError}
+          </p>
+        )}
+        <div className="sky-dialog-actions">
+          <Button onClick={() => setDiscardTarget(null)} disabled={discarding}>
+            Keep draft
+          </Button>
+          <Button variant="danger" loading={discarding} onClick={() => void confirmDiscard()}>
+            Discard
+          </Button>
+        </div>
+      </Modal>
 
       <div className="sky-scroll">
         <div className="sky-col sky-automations">
+          {newDrafts.length > 0 && (
+            <section className="sky-block">
+              <div className="sky-block-head">
+                In Progress
+                <span className="sky-spacer" />
+                <span className="sky-count">
+                  {newDrafts.length} {newDrafts.length === 1 ? 'draft' : 'drafts'} · inactive
+                </span>
+              </div>
+              <div className="sky-block-pad">
+                {newDrafts.map((draft) => {
+                  const href = newAutomationHref(draft.id)
+                  const subtitle = draft.pendingWork
+                    ? draft.pendingWork.label
+                    : draft.gapCount > 0
+                      ? `${draft.gapCount} unmet ${draft.gapCount === 1 ? 'requirement' : 'requirements'} · v${draft.revision}`
+                      : draft.trigger
+                        ? `${draft.trigger} · v${draft.revision}`
+                        : `Draft v${draft.revision} · inactive`
+                  return (
+                    <div key={draft.id} className="sky-auto-row">
+                      <span className="sky-run-dot">
+                        <span className="sky-dot" data-tone="live" />
+                      </span>
+                      <a
+                        href={href}
+                        className="sky-auto-txt sky-auto-row-link"
+                        onClick={(event) => inPlace(event, () => onResumeDraft?.(draft.id))}
+                      >
+                        <span className="sky-auto-name">{draft.title}</span>
+                        <span className="sky-auto-sub">{subtitle}</span>
+                      </a>
+                      <div className="sky-auto-detail-actions">
+                        <a
+                          href={href}
+                          className="sky-showlink"
+                          onClick={(event) => inPlace(event, () => onResumeDraft?.(draft.id))}
+                        >
+                          Resume
+                        </a>
+                        <Button
+                          size="sm"
+                          variant="danger-quiet"
+                          aria-label={`Discard draft “${draft.title}”`}
+                          onClick={() => {
+                            setDiscardError(null)
+                            setDiscardTarget(draft)
+                          }}
+                        >
+                          Discard…
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
           <section className="sky-block">
             <div className="sky-block-head">
               Running for You
@@ -426,7 +510,8 @@ export function AutomationsMain({
                 <div className="sky-auto-empty">…</div>
               ) : rows.length === 0 ? (
                 <div className="sky-auto-empty">
-                  Nothing declared yet. Charters live in {report.dir.replace(/^\/(Users|home)\/[^/]+/, '~')}.
+                  Nothing declared yet. Describe a routine to start — charters live in{' '}
+                  {report.dir.replace(/^\/(Users|home)\/[^/]+/, '~')}.
                 </div>
               ) : (
                 rows.map((row) => (
@@ -454,18 +539,50 @@ export function AutomationsMain({
 }
 
 // -----------------------------------------------------------------------------
-// Proposals — a drafted charter, shown whole before anything is written
+// New automation — exported wrapper for callers & main.tsx
 // -----------------------------------------------------------------------------
+
+export function NewAutomation({
+  draftId = null,
+  initialRequest = '',
+  navigate,
+  onOpenChat,
+}: {
+  draftId?: string | null
+  initialRequest?: string
+  navigate: (to: string, replace?: boolean) => void
+  onOpenChat?: (request: string) => void
+}) {
+  return (
+    <NewAutomationFlow
+      draftId={draftId}
+      initialRequest={initialRequest}
+      navigate={navigate}
+      onOpenChat={onOpenChat}
+      scheduleLabel={scheduleWords}
+      titleOf={titleOf}
+    />
+  )
+}
+
+// -----------------------------------------------------------------------------
+// One automation
+// -----------------------------------------------------------------------------
+
+const RUNS_FOLDED = 10
 
 /** The composer idiom: one line that grows, Enter asks, Shift+Enter breaks. */
 function AskInput({ placeholder, busy, onAsk }: { placeholder: string; busy: boolean; onAsk: (text: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const submit = () => {
     const text = ref.current?.value.trim()
-    if (text && !busy) onAsk(text)
+    if (text && !busy) {
+      onAsk(text)
+      if (ref.current) ref.current.value = ''
+    }
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       submit()
     }
@@ -502,7 +619,6 @@ function ProposalCard({
   onAccept,
   onDiscard,
   onCustomize,
-  onBack,
 }: {
   earlier: DraftWire[]
   draft: DraftWire
@@ -512,7 +628,6 @@ function ProposalCard({
   onAccept: () => void
   onDiscard?: () => void
   onCustomize?: () => void
-  onBack?: () => void
 }) {
   const [fileOpen, setFileOpen] = useState(false)
   const briefHtml = useMemo(() => renderMarkdown(draft.brief), [draft.brief])
@@ -585,12 +700,7 @@ function ProposalCard({
               {error}
             </div>
           )}
-          <div className={`sky-auto-actions${onBack ? ' sky-auto-wizard-actions' : ''}`}>
-            {onBack && (
-              <Button onClick={onBack} disabled={busy}>
-                Back
-              </Button>
-            )}
+          <div className="sky-auto-actions">
             <Button variant="primary" onClick={onAccept} disabled={busy}>
               {busy ? 'Writing…' : accept}
             </Button>
@@ -611,309 +721,75 @@ function ProposalCard({
   )
 }
 
-// -----------------------------------------------------------------------------
-// New automation — describe it, customize the proposal, then turn it on
-// -----------------------------------------------------------------------------
-
-const CREATION_STEPS = [
-  {
-    id: 'describe',
-    label: 'Describe',
-    title: 'What should Sky take care of?',
-    description: 'Tell Sky what to do and when. You can adjust the details before turning it on.',
-  },
-  {
-    id: 'configure',
-    label: 'Configure',
-    title: 'Set up your automation',
-    description: 'Choose what runs and when, then review your automation.',
-  },
-  {
-    id: 'review',
-    label: 'Review',
-    title: 'Ready to turn it on?',
-    description: 'Check the commands and schedule. Go back to make any changes.',
-  },
-] as const
-type CreationStep = (typeof CREATION_STEPS)[number]['id']
-
-export function NewAutomation({
-  back,
-  onCreated,
-  initialRequest = '',
+/** Direct settings and written requests both produce durable revision drafts before saving. */
+function ChangeIt({
+  name,
+  existingDraftId,
+  onSaved,
 }: {
-  back: { label: string; onClick: () => void }
-  onCreated: (name: string) => void
-  initialRequest?: string
+  name: string
+  existingDraftId: string | null
+  onSaved: (note: string) => void
 }) {
-  const [request, setRequest] = useState(initialRequest)
-  const [draftedRequest, setDraftedRequest] = useState('')
-  const [step, setStep] = useState<CreationStep>('describe')
-  const [builderOpened, setBuilderOpened] = useState(false)
-  const [initialSetup, setInitialSetup] = useState<AutomationSetup>()
-  const [drafting, setDrafting] = useState(false)
-  const { draft, earlier, preview: setDraft, discard } = useProposals()
-  const [problem, setProblem] = useState<string | null>(null)
-  const [writing, setWriting] = useState(false)
-  const [writeProblem, setWriteProblem] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  const busy = drafting || writing
-  const stepIndex = CREATION_STEPS.findIndex((entry) => entry.id === step)
-  const currentStep = CREATION_STEPS[stepIndex]!
-
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0
-    headingRef.current?.focus({ preventScroll: true })
-  }, [step])
-
-  const clearPreview = () => {
-    setDraft(null)
-    setWriteProblem(null)
-    setProblem(null)
-  }
-  const goTo = (next: CreationStep) => {
-    if (busy) return
-    clearPreview()
-    setStep(next)
-  }
-  const configure = () => {
-    setBuilderOpened(true)
-    goTo('configure')
-  }
-  const ask = () => {
-    if (!request.trim() || busy) return
-    if (request.trim() === draftedRequest) {
-      configure()
-      return
-    }
-    setDrafting(true)
-    clearPreview()
-    void postDraft(request.trim()).then((answer) => {
-      setDrafting(false)
-      if (answer.ok) {
-        discard()
-        setDraftedRequest(request.trim())
-        setInitialSetup(answer.setup)
-        setBuilderOpened(true)
-        setStep('configure')
-      } else setProblem(answer.message)
-    })
-  }
-  const preview = (setup: AutomationSetup) => {
-    if (busy) return
-    setDrafting(true)
-    clearPreview()
-    void automationRequest<DraftWire>('preview', setup)
-      .then((proposal) => {
-        setDraft(proposal)
-        setStep('review')
-      })
-      .catch((error: unknown) =>
-        setProblem(error instanceof Error ? error.message : 'Could not prepare the automation.'),
-      )
-      .finally(() => setDrafting(false))
-  }
-  const turnOn = () => {
-    if (!draft || writing) return
-    setWriting(true)
-    setWriteProblem(null)
-    void postCreate(draft.name, draft.contents).then((outcome) => {
-      setWriting(false)
-      if (outcome.ok) {
-        window.dispatchEvent(new Event(CHANGED))
-        onCreated(draft.name)
-      } else setWriteProblem(outcome.message)
-    })
-  }
-
-  return (
-    <div className="sky-main">
-      <header className="sky-head sky-auto-detail-head">
-        <Button size="sm" className="sky-auto-back" onClick={back.onClick} disabled={busy}>
-          ‹ {back.label}
-        </Button>
-        <span className="sky-title">New Automation</span>
-      </header>
-      <div className="sky-scroll" ref={scrollRef}>
-        <div className="sky-col sky-automations sky-auto-wizard">
-          <nav aria-label="Automation creation">
-            <ol className="sky-auto-steps">
-              {CREATION_STEPS.map((entry, index) => (
-                <li key={entry.id} aria-current={step === entry.id ? 'step' : undefined}>
-                  {index < stepIndex ? (
-                    <Button size="sm" className="sky-auto-step" disabled={busy} onClick={() => goTo(entry.id)}>
-                      <span className="sky-auto-step-number" aria-hidden="true">
-                        ✓
-                      </span>
-                      {entry.label}
-                    </Button>
-                  ) : (
-                    <span className="sky-auto-step">
-                      <span className="sky-auto-step-number" aria-hidden="true">
-                        {index + 1}
-                      </span>
-                      {entry.label}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </nav>
-          <div>
-            <h2 className="sky-auto-hero" ref={headingRef} tabIndex={-1}>
-              {currentStep.title}
-            </h2>
-            <p className="sky-auto-herosub">{currentStep.description}</p>
-          </div>
-          <div hidden={step !== 'describe'}>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault()
-                ask()
-              }}
-            >
-              <div className="sky-input">
-                <Textarea
-                  variant="unstyled"
-                  classNames={{ root: 'sky-input-root', input: 'sky-input-field' }}
-                  autosize
-                  minRows={3}
-                  maxRows={6}
-                  placeholder="Every weekday at 7…"
-                  aria-label="Describe your automation"
-                  value={request}
-                  onChange={(event) => setRequest(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      ask()
-                    }
-                  }}
-                  disabled={busy}
-                />
-              </div>
-              <div className="sky-auto-actions sky-auto-wizard-actions">
-                <Button size="sm" variant="primary-quiet" onClick={configure} disabled={busy}>
-                  Choose commands instead
-                </Button>
-                <Button type="submit" variant="primary" disabled={busy || !request.trim()}>
-                  {drafting ? 'Preparing…' : 'Continue'}
-                </Button>
-              </div>
-            </form>
-          </div>
-          {/* Keep the builder mounted so Back preserves every unfinished field. */}
-          <div hidden={step !== 'configure'}>
-            {builderOpened && (
-              <AutomationBuilder
-                initialSetup={initialSetup}
-                busy={busy}
-                onPreview={preview}
-                onChange={clearPreview}
-                onBack={() => goTo('describe')}
-              />
-            )}
-          </div>
-          {drafting && (
-            <div className="sky-condensed" role="status">
-              Preparing your automation…
-            </div>
-          )}
-          {problem && (
-            <div className="sky-auto-problem" role="alert">
-              {problem}
-            </div>
-          )}
-          {step === 'review' && draft && (
-            <ProposalCard
-              earlier={earlier}
-              draft={draft}
-              accept="Turn it on"
-              busy={writing}
-              error={writeProblem}
-              onAccept={turnOn}
-              onBack={() => goTo('configure')}
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// -----------------------------------------------------------------------------
-// One automation
-// -----------------------------------------------------------------------------
-
-const RUNS_FOLDED = 10
-
-/** Direct settings and written requests both become a proposal before saving. */
-function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => void }) {
   const [mode, setMode] = useState('commands')
   const [initialSetup, setInitialSetup] = useState<AutomationSetup>()
-  const [drafting, setDrafting] = useState(false)
-  const { draft, earlier, preview: setDraft, discard } = useProposals()
-  const [problem, setProblem] = useState<string | null>(null)
-  const [writing, setWriting] = useState(false)
-  const [writeProblem, setWriteProblem] = useState<string | null>(null)
+  const wasLoadingRef = useRef(false)
+  const resetRef = useRef<() => void>(() => {})
+  const flow = useAutomationDraft({
+    draftId: existingDraftId,
+    revise: name,
+    onApproved: () => {
+      setInitialSetup(undefined)
+      resetRef.current()
+      onSaved('updated — file rewritten')
+    },
+    onDiscarded: () => {
+      setInitialSetup(undefined)
+      resetRef.current()
+      onSaved('unfinished edit discarded — running routine unchanged')
+    },
+  })
+  resetRef.current = flow.reset
+  const { data, revision, loading, thinking, saving, busy, error, approveError } = flow
+
+  useEffect(() => {
+    if (wasLoadingRef.current && !loading && data.setup) {
+      setInitialSetup(data.setup)
+    }
+    wasLoadingRef.current = loading
+  }, [loading, data.setup])
 
   const preview = (setup: AutomationSetup) => {
-    setDrafting(true)
-    setDraft(null)
-    setProblem(null)
-    setWriteProblem(null)
-    void automationRequest<DraftWire>('preview', setup)
-      .then(setDraft)
-      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : 'Could not prepare the changes.'))
-      .finally(() => setDrafting(false))
+    void flow.previewSetup(setup)
   }
 
   const ask = (request: string) => {
-    setDrafting(true)
-    setProblem(null)
-    setDraft(null)
-    setWriteProblem(null)
-    void postDraft(request, name).then((answer) => {
-      setDrafting(false)
-      if (answer.ok) {
-        setDraft(answer.draft)
-        setInitialSetup(answer.setup)
-      } else setProblem(answer.message)
-    })
+    void flow.submitTurn({ text: request })
   }
 
-  const apply = () => {
-    if (!draft) return
-    setWriting(true)
-    setWriteProblem(null)
-    void postSave(name, draft.contents).then((outcome) => {
-      setWriting(false)
-      if (outcome.ok) {
-        discard()
-        onSaved('updated — file rewritten')
-      } else setWriteProblem(outcome.message)
-    })
-  }
+  const proposal = data.proposal
+  const earlier = proposal ? data.proposals.slice(0, -1) : data.proposals
 
   return (
     <section className="sky-block">
-      <div className="sky-block-head">Edit automation</div>
+      <div className="sky-block-head">
+        Edit automation
+        <span className="sky-spacer" />
+        {revision > 0 && <span className="sky-count">Unfinished draft v{revision} · running routine untouched</span>}
+      </div>
       <div className="sky-block-pad">
         <SegmentedControl
           aria-label="Edit automation"
           fullWidth
           classNames={{ label: 'sky-auto-mode-label' }}
           value={mode}
-          disabled={drafting || writing}
+          disabled={busy}
           data={[
             { value: 'commands', label: 'Commands & Conditions' },
             { value: 'describe', label: 'Describe a Change' },
           ]}
           onChange={(value) => {
             setMode(value)
-            setProblem(null)
-            setWriteProblem(null)
           }}
         />
         <div style={{ marginTop: 20 }}>
@@ -922,12 +798,10 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
               <AutomationBuilder
                 revise={name}
                 initialSetup={initialSetup}
-                busy={drafting || writing}
+                busy={busy}
                 onPreview={preview}
                 onChange={() => {
-                  setDraft(null)
-                  setProblem(null)
-                  setWriteProblem(null)
+                  if (data.proposal) flow.update({ proposal: undefined })
                 }}
               />
             </Fragment>
@@ -935,32 +809,51 @@ function ChangeIt({ name, onSaved }: { name: string; onSaved: (note: string) => 
           <div hidden={mode !== 'describe'}>
             <AskInput
               placeholder="Tell sky what to change — “run at 8 instead”, “skip fridays”…"
-              busy={drafting || writing}
+              busy={busy}
               onAsk={ask}
             />
           </div>
         </div>
-        {drafting && (
+        {thinking && (
           <div className="sky-condensed" style={{ marginTop: 10 }}>
-            — sky is rewriting the charter… —
+            — sky is preparing the revision… —
           </div>
         )}
-        {problem && (
+        {data.gaps.length > 0 && !thinking && (
+          <div className="sky-auto-notice" data-tone="warn" style={{ marginTop: 14 }} role="status">
+            <strong>What is missing before this change can apply</strong>
+            <ul className="sky-auto-notice-list">
+              {data.gaps.map((gap, index) => (
+                <li key={`${gap.kind}-${index}`}>
+                  <strong>{gap.summary}:</strong> {gap.detail}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {error && !proposal && (
           <div className="sky-condensed" data-tone="failed" style={{ marginTop: 10 }}>
-            — {problem} —
+            — {error} —
           </div>
         )}
-        {draft && (
+        {proposal && (
           <div style={{ marginTop: 14 }}>
             <ProposalCard
               earlier={earlier}
-              draft={draft}
+              draft={proposal}
               accept="Apply"
-              busy={writing}
-              error={writeProblem}
-              onAccept={apply}
-              onDiscard={discard}
-              onCustomize={mode === 'describe' ? () => setMode('commands') : undefined}
+              busy={busy}
+              error={approveError ?? error}
+              onAccept={() => void flow.approve()}
+              onDiscard={() => void flow.discard()}
+              onCustomize={
+                mode === 'describe'
+                  ? () => {
+                      if (data.setup) setInitialSetup(data.setup)
+                      setMode('commands')
+                    }
+                  : undefined
+              }
             />
           </div>
         )}
@@ -986,11 +879,17 @@ function RunLine({ run }: { run: AutomationLastRun }) {
 export function AutomationDetail({ name, back }: { name: string; back: { label: string; onClick: () => void } }) {
   const editRef = useRef<HTMLDivElement>(null)
   const { report, refresh } = useAutomations()
+  const { drafts } = useAutomationDrafts()
   const row = report?.rows.find((candidate) => candidate.name === name) ?? null
+  const existingEditDraft = drafts.find((candidate) => candidate.revise === name) ?? null
   const [allRuns, setAllRuns] = useState(false)
   const [running, setRunning] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const briefHtml = useMemo(() => (row?.brief ? renderMarkdown(row.brief) : null), [row?.brief])
+
+  useEffect(() => {
+    document.title = `sky · ${titleOf(name)}`
+  }, [name])
 
   // The outcome note stands long enough to read, then steps aside.
   useEffect(() => {
@@ -1019,9 +918,14 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
   return (
     <div className="sky-main">
       <header className="sky-head sky-auto-detail-head">
-        <Button size="sm" onClick={back.onClick} className="sky-auto-back">
+        <a
+          href={automationsHref()}
+          className="sky-button sky-auto-head-back sky-auto-back"
+          data-variant="secondary"
+          onClick={(event) => inPlace(event, back.onClick)}
+        >
           ‹ {back.label}
-        </Button>
+        </a>
         <span className="sky-title">{titleOf(name)}</span>
         <span className="sky-spacer" style={{ flex: 1 }} />
         {row && (
@@ -1099,6 +1003,7 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
                 <Fragment key={name}>
                   <ChangeIt
                     name={name}
+                    existingDraftId={existingEditDraft?.id ?? null}
                     onSaved={(saved) => {
                       setNote(saved)
                       refresh()
@@ -1150,36 +1055,76 @@ export function AutomationDetail({ name, back }: { name: string; back: { label: 
   )
 }
 
-/** The sidebar's automation rows — the overview's roster, one row a page. */
+/** The sidebar's automation rows — the overview's roster and active drafts, rendered as real links. */
 export function AutomationsSideNav({
   activeName,
+  activeDraftId,
   onOverview,
   onOpen,
+  onOpenDraft,
   overviewActive,
 }: {
   activeName: string | null
+  activeDraftId?: string | null
   onOverview: () => void
   onOpen: (name: string) => void
+  onOpenDraft?: (id: string) => void
   overviewActive: boolean
 }) {
   const { report } = useAutomations()
+  const { drafts } = useAutomationDrafts()
+  const newDrafts = drafts.filter((draft) => !draft.revise)
+
   return (
     <>
-      <button type="button" className="sky-thread" data-active={overviewActive} onClick={onOverview}>
+      <a
+        href={automationsHref()}
+        className="sky-thread"
+        data-active={overviewActive}
+        aria-current={overviewActive ? 'page' : undefined}
+        onClick={(event) => inPlace(event, onOverview)}
+      >
         <span>Overview</span>
-      </button>
-      {(report?.rows ?? []).map((row) => (
-        <button
-          key={row.name}
-          type="button"
-          className="sky-thread"
-          data-active={row.name === activeName}
-          onClick={() => onOpen(row.name)}
-        >
-          <span>{titleOf(row.name)}</span>
-          <span className="sky-meta">{sidebarMeta(row)}</span>
-        </button>
-      ))}
+      </a>
+      {(report?.rows ?? []).map((row) => {
+        const active = row.name === activeName
+        return (
+          <a
+            key={row.name}
+            href={automationDetailHref(row.name)}
+            className="sky-thread"
+            data-active={active}
+            aria-current={active ? 'page' : undefined}
+            onClick={(event) => inPlace(event, () => onOpen(row.name))}
+          >
+            <span>{titleOf(row.name)}</span>
+            <span className="sky-meta">{sidebarMeta(row)}</span>
+          </a>
+        )
+      })}
+      {newDrafts.length > 0 && (
+        <>
+          <div className="sky-side-label">In Progress</div>
+          {newDrafts.map((draft) => {
+            const active = draft.id === activeDraftId
+            return (
+              <a
+                key={draft.id}
+                href={newAutomationHref(draft.id)}
+                className="sky-thread"
+                data-active={active}
+                aria-current={active ? 'page' : undefined}
+                onClick={(event) => inPlace(event, () => onOpenDraft?.(draft.id))}
+              >
+                <span>{draft.title}</span>
+                <span className="sky-meta">v{draft.revision}</span>
+              </a>
+            )
+          })}
+        </>
+      )}
     </>
   )
 }
+
+export { automationRequest }
