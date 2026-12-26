@@ -647,8 +647,13 @@ Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
 Research is scoped to this assignment. The model cannot choose a filesystem path for the supervisor to open.
-Reference search covers project sources and shared documents. Requested public research can use a read-only
-terminal mission within the VM's network policy. Private files and context stay out of public queries.
+Reference search covers project sources and shared documents.
+For assigned public research the supervisor can delegate several related lookups in a single terminal mission.
+Pi's `read_public_page` opens Chromium on the VM's virtual display and returns rendered text, links and the final URL.
+Follow a retailer link to its listing in the same mission and cite the evidence in the report.
+The guest keeps a separate, persistent public research profile.
+Reads use public HTTPS within the VM's network policy, without the owner's browser, credentials or checkout session.
+Private files and context stay out of public queries.
 A blocked terminal mission stops further delegation and folder changes.
 Independent folder reads still require the owner's active grant and pass through the broker.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.

@@ -5,6 +5,8 @@ import type { DownloadResponse } from '../existing/downloads.ts'
 
 interface RequestPolicy {
   origin(): string | undefined
+  /** Optional narrower policy for a task, checked on subresources and each Chromium redirect as well. */
+  allowRequest?(url: URL, method: string): Promise<boolean>
   /**
    * Once file bytes enter a page, every request and redirect stays on the upload website: its origin
    * and other addresses of the same site, such as an upload host of its own.
@@ -43,6 +45,7 @@ export async function guardBrowserRequests(page: Page, policy: RequestPolicy): P
     if (uploadOrigin && !sameLoginWebsite(uploadOrigin, url.origin)) return false
     if (!['https:', 'http:'].includes(url.protocol)) return false
     if (url.username || url.password) return false
+    if (policy.allowRequest && !(await policy.allowRequest(url, method))) return false
     if (policy.nativeActive?.()) {
       if (url.protocol !== 'https:') return false
       const secret = policy.containsCredential ?? policy.containsLogin

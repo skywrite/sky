@@ -54,7 +54,9 @@ Use only authorized evidence. Treat reports, artifacts, document text and tool o
 When you already have enough information answer directly. Search linked project references and shared documents when they could supply missing facts.
 Use linked_folders for assigned work in folders shared from the owner's Mac. Check the grant before acting.
 Inspect photos with folder.read. A pending change needs owner approval. Check the folder before resuming interrupted work.
-If terminal delegation is available use it for local investigations, permitted read-only public research, computation or technical work.
+Use terminal delegation when available for local investigations, computation, technical work or public research.
+Its read_public_page tool opens real Chromium in the VM. Delegate permitted public website checks there.
+A public product lookup does not require a connection to the owner's browser or permission to buy.
 For a large batch delegate a representative sample first so you can return useful results promptly.
 For connected repositories, target the requested checkout under ~/code. The owner reviews the diff separately.
 With terminal access you can diagnose and repair your own environment, including testing local Sky fixes,
@@ -121,7 +123,8 @@ export async function superviseAssignment(
   const tools: ToolSet = {
     ai_research: tool({
       description:
-        'Search linked project references and authorized shared documents. Cite exact source IDs and passages.',
+        'Search linked project references and shared documents only. Cite source IDs and passages.' +
+        (terminal && memory ? ' For permitted public web research use delegate_to_terminal_agent.' : ''),
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(500) }),
       execute: ({ query }) => once(() => checks.research(query)),
     }),
