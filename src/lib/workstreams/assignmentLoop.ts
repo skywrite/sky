@@ -120,11 +120,11 @@ export async function superviseAssignment(
       throw error
     }
   }
-  async function evaluate(content: string) {
-    if (!checks.canReview(content))
+  async function evaluate(content: string, candidate?: z.infer<typeof finish>) {
+    if (!checks.canReview(content, candidate?.todos, candidate?.summary))
       return { accepted: false, feedback: 'Review budget exhausted. Save progress or ask for a needed decision.' }
     lastDraft = content
-    const checked = await checks.verify(content)
+    const checked = await checks.verify(content, candidate?.todos, candidate?.summary)
     active.throwIfAborted()
     const accepted = checked.outcome === 'accepted'
     feedback = [checked.rationale, ...checked.reasons].join('\n').slice(0, 4000)
@@ -167,7 +167,7 @@ export async function superviseAssignment(
       inputSchema: finish,
       execute: (input) =>
         once(async () => {
-          const review = await evaluate(input.draft)
+          const review = await evaluate(input.draft, input)
           if (review.accepted) answer = { ...input, question: '' }
           return review
         }),
@@ -179,7 +179,7 @@ export async function superviseAssignment(
       execute: (input) =>
         once(async () => {
           const { scope, reason, ...result } = input
-          if (scope === 'item') {
+          if (scope === 'item' || checks.hasReady(result.todos)) {
             if (context.initiativeSource === 'health')
               return { error: 'Report the investigation or identify what blocks the entire investigation.' }
             answer = { ...result, progress: { notes: reason } }
@@ -218,6 +218,10 @@ export async function superviseAssignment(
             return {
               error: 'This reference is not pending. Check the status and continue or save progress without it.',
             }
+          if (saved.waitForAction && checks.hasReady(todos)) {
+            delete saved.waitForAction
+            delete saved.resumeInMinutes
+          }
           answer = { draft: '', question: '', summary, progress: saved, todos }
           return { continuing: true }
         }),

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { agentDocument } from '#lib/agents/document.ts'
 import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { ActionPolicySchema, ActionVerificationSchema } from './actionOutcome.ts'
+import { ActionPolicySchema, ActionVerificationSchema, RequiredEffect } from './actionOutcome.ts'
 import type { WorkstreamColor } from './colors.ts'
 import { CoordinationProposalSchema } from './coordination.ts'
 import {
@@ -65,6 +65,8 @@ export const ActivitySchema = z
     state: ActivityState.default('ready'),
     executor: z.enum(['human', 'sky']).default('human'),
     assignmentTodo: z.literal(true).optional(),
+    assignmentEffect: RequiredEffect.optional(),
+    assignmentWait: z.string().max(160).optional(),
     outcome: z.string().default(''),
     notes: z.string().default(''),
     result: z.string().default(''),

@@ -653,8 +653,9 @@ A structured response with both progress and a question follows the same rule.
 For other continuing work, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
 An autonomous assignment with a new checkpoint can continue in the same scan, after other ready assignments.
 An unchanged checkpoint waits until the next scan. A delay defers the attempt until the first eligible scan.
-If only a broker decision remains, save its reference in `waitForAction`. Projects checks that reference on
-the existing schedule and spends no model attempt while the action is still pending.
+Attach dependencies to individual to-dos. Ready items prevent a question or broker wait from pausing the batch.
+If only broker decisions remain, save a pending reference in `waitForAction`. Projects checks pending references
+on the existing schedule and resumes when any of them changes, without model calls while they are unchanged.
 New owner input supersedes the wait.
 Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
@@ -702,7 +703,10 @@ Missions started from chat are not continued, so their sessions stay in memory.
 
 A separate call to the agent’s **Reasoning** model checks the exact draft against the brief, owner feedback
 and cited evidence.
-The executor checks quotes and source versions. The assessment is only as reliable as the supplied observations.
+The executor checks quotes, source versions, remaining to-dos and matching receipts for required external outcomes.
+The assessment sees the outcome of every mission, including older incomplete checks and authorized skips.
+A temporary verification outage saves the candidate for another check with backoff.
+The next attempt can verify it directly when the instructions, grant and evidence are still current.
 A caller with an independent check can also test the proposed result and return that evidence to Sky.
 A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
 For autonomous work, a successful check can close the project only if both the saved policy and the independent

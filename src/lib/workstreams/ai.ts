@@ -14,7 +14,7 @@ import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { aiModel, ASTRA_PROFILE, getProfile, resolveProfile } from '#shared/ai/models.ts'
 import { readPromptFile } from '#shared/prompts/load.ts'
 import { renderPromptFile } from '#shared/prompts/mod.ts'
-import { ActionAssessmentSchema, type ActionAssessment } from './actionOutcome.ts'
+import { ActionAssessmentSchema, executionProofs, type ActionAssessment } from './actionOutcome.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { superviseAssignment } from './assignmentLoop.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
@@ -168,7 +168,9 @@ export async function draftAssignment(
 export const assessAssignment: ActionAssessor = (context, signal) =>
   generateOngoingWork(
     'verify-action',
-    context.autoComplete ? ActionAssessmentSchema.extend({ requiresOwnerReview: z.boolean() }) : ActionAssessmentSchema,
+    context.autoComplete
+      ? ActionAssessmentSchema.extend({ requiresOwnerReview: z.boolean(), executions: executionProofs })
+      : ActionAssessmentSchema,
     context,
     signal,
     true,

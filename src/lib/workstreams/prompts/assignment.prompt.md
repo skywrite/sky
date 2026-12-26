@@ -56,6 +56,9 @@ Use save_progress when available. In structured output return progress with note
 (0 to 10080). Omit the delay when you have useful work ready. A question or partial draft alongside progress is an optional update and work continues.
 Omit progress only for a complete result or when no authorized step remains.
 Use todos only to add or update your own project to-dos by exact title. This never completes the assignment.
+Attach blockedBy only to the affected item, using its pending reference or "owner" for an unanswered question.
+Track each external outcome with its exact effect operation and receipt target. Never substitute a proposal
+for a requested purchase. Clear each dependency and verify each outcome before marking its item done.
 When done, produce the complete deliverable or verified report in draft, in Markdown. Summarize for the owner.
 For product reviews from linked photos use a single Markdown table, one product per row.
 Put it in report for share_progress and in draft for ask_owner or a finished result.

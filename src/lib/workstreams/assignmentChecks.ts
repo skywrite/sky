@@ -1,9 +1,13 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import type { SharedSource, SharedPassage } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
+import { temporary, waitedEnough } from '#shared/models/Chat/ChatEngine/streamRetry.ts'
 import { verifyActionArtifact, type ActionVerification } from './actionOutcome.ts'
 import type { ActionAssessor } from './ai.ts'
 import { assignmentContext, assignmentSources, repairIncident } from './assignment.ts'
 import type { AssignmentActions } from './assignmentActions.ts'
+import { plannedTodos, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
+import { executionGaps } from './assignmentProof.ts'
 import type { WorkstreamStore } from './store.ts'
 import type { AssignmentTerminal } from './terminalAssignment.ts'
 import {
@@ -34,6 +38,7 @@ export function assignmentChecks(options: {
   preview?: AssignmentPreview
   share?: (preview: AssignmentPreview) => Promise<void>
   checkCurrent?: () => Promise<void>
+  interrupted?: (answer: Pick<AssignmentAnswer, 'summary' | 'draft' | 'todos'>) => void
   probe?: OutcomeProbe
   linked?: SharedSource[]
   shared: SharedSource[]
@@ -74,7 +79,9 @@ export function assignmentChecks(options: {
       ...(options.actions?.evidence() ?? []),
     ]
   }
-  const reviewKey = (content: string) => hash(JSON.stringify([content, sources()]))
+  type Todos = AssignmentAnswer['todos']
+  const reviewKey = (content: string, todos?: Todos, summary?: string) =>
+    hash(JSON.stringify([content, todos, work.assignment?.autonomous ? summary : undefined, sources()]))
   return {
     terminal,
     steps: options.steps,
@@ -82,7 +89,10 @@ export function assignmentChecks(options: {
     preview: options.preview,
     share: options.share,
     checkCurrent: options.checkCurrent,
-    canReview: (content: string) => cache.size < (options.steps ?? 4) || cache.has(reviewKey(content)),
+    hasReady: (todos?: Todos) =>
+      !!work.assignment?.autonomous && readyTodos(work, todos, options.actions?.pending).length > 0,
+    canReview: (content: string, todos?: Todos, summary?: string) =>
+      cache.size < (options.steps ?? 4) || cache.has(reviewKey(content, todos, summary)),
     criteria: policy.successCriteria,
     artifacts: artifacts.map((a) => a.id),
     references: linked.map(({ id, title }) => ({ id, title })),
@@ -131,12 +141,13 @@ export function assignmentChecks(options: {
           throw new WorkstreamError('The research sources changed. Retry the assignment with the latest evidence.', 409)
       }
     },
-    async verify(content: string) {
+    async verify(content: string, todos?: Todos, summary?: string) {
       signal.throwIfAborted()
       const journal = await terminal?.recover()
       await options.actions?.recover()
       const evidence = sources()
-      const key = reviewKey(content)
+      const projectTodos = plannedTodos(work, todos)
+      const key = reviewKey(content, todos, summary)
       const previous = cache.get(key)
       if (previous) return previous
       const observation = await options.probe?.(content, signal)
@@ -152,9 +163,8 @@ export function assignmentChecks(options: {
           ...(preferred ? [preferred] : []),
         ]),
       ]
-      let assessment
-      try {
-        assessment = await assess(
+      const assessDraft = () =>
+        assess(
           {
             now,
             activity: { title: activity.title, outcome: activity.outcome, notes: activity.notes },
@@ -162,12 +172,29 @@ export function assignmentChecks(options: {
             requiredSourceIds,
             artifact: { title: work.title, content },
             sources: evidence,
+            summary,
+            projectTodos,
+            progress: work.assignment?.progress,
+            missions: terminal?.coverage(),
+            receipts: options.actions?.receipts(),
             ...assignmentContext(work),
           },
           signal,
         )
-      } catch {
+      let assessment
+      try {
+        try {
+          assessment = await assessDraft()
+        } catch (error) {
+          if (!temporary(error) || waitedEnough(error)) throw error
+          await delay(400, undefined, { signal })
+          await options.checkCurrent?.()
+          assessment = await assessDraft()
+        }
+      } catch (error) {
+        if ((temporary(error) || signal.aborted) && summary) options.interrupted?.({ draft: content, summary, todos })
         signal.throwIfAborted()
+        if (temporary(error) || error instanceof WorkstreamError) throw error
         throw new WorkstreamError(
           'The independent draft check failed. Check the Reasoning model in the agent’s settings and retry.',
         )
@@ -182,6 +209,31 @@ export function assignmentChecks(options: {
         now,
         policyRevision: grant.revision,
       })
+      const unfinished = projectTodos.filter((t) => !t.done)
+      if (unfinished.length) {
+        checked.outcome = 'needs_review'
+        checked.reasons.push(
+          'Finish the remaining project to-dos. ' +
+            unfinished
+              .slice(0, 3)
+              .map((t) => t.title)
+              .join(', '),
+        )
+      }
+      if (work.assignment?.autonomous) {
+        const gaps = executionGaps(
+          work.intent + '\n' + activity.notes,
+          content + '\n' + (summary ?? ''),
+          assessment,
+          options.actions?.receipts() ?? [],
+          projectTodos.flatMap((t) => (t.effect ? [t.effect] : [])),
+        )
+        if (gaps.length) {
+          checked.outcome = 'needs_review'
+          checked.requiresExternalResult = true
+          checked.reasons.push(...gaps.slice(0, 5))
+        }
+      }
       const outstanding = options.actions?.outstanding() ?? []
       if (outstanding.length) {
         checked.outcome = 'needs_review'
@@ -214,12 +266,46 @@ export function assignmentChecks(options: {
         checked.outcome = 'needs_review'
         checked.reasons.push(observation.evidence)
       }
-      if (latest && !last) {
+      if (journal?.missions.some((m) => !m.result)) {
         checked.outcome = 'needs_review'
         checked.reasons.push('An interrupted mission has no result. Check for partial changes before continuing.')
       }
-      // A real rehearsal can settle a partial investigation. A refusal or failed run still stops completion.
-      if (last && last.outcome !== 'completed' && !(last.outcome === 'partial' && observation?.verified)) {
+      // Judge every objective in an autonomous batch. Preserve sequential checks for legacy and repair work.
+      if (terminal?.autonomous) {
+        const all = terminal.evidence(true)
+        const instructions = [work.intent, activity.notes].join('\n')
+        for (const mission of all.filter((m) => m.outcome !== 'completed')) {
+          const settled = assessment.resolvedMissions?.some((r) => {
+            if (r.id !== mission.id) return false
+            if (r.by === 'owner')
+              return instructions
+                .split(/[.?!\n]/)
+                .some(
+                  (sentence) =>
+                    sentence.includes(r.quote) &&
+                    /\b(skip|omit|ignore|set aside)\b/i.test(r.quote) &&
+                    !/\b(?:not|never|don't)\b/i.test(sentence),
+                )
+            return all.some((m) => m.id === r.by && m.outcome === 'completed' && m.content.includes(r.quote))
+          })
+          const permitted =
+            mission.outcome === 'blocked' &&
+            instructions
+              .split(/[.?!\n]/)
+              .some(
+                (sentence) =>
+                  /\b(?:skip|omit|set aside)\b.{0,80}\b(?:unavailable|blocked|missing|inaccessible)\b/i.test(
+                    sentence,
+                  ) && !/\b(?:not|never|don't)\b/i.test(sentence),
+              )
+          if (!settled && !permitted && !observation?.verified) {
+            checked.outcome = 'needs_review'
+            checked.reasons.push(
+              mission.id + ' is ' + mission.outcome + '. Cite the resolving check or an owner-authorized exception.',
+            )
+          }
+        }
+      } else if (last && last.outcome !== 'completed' && !(last.outcome === 'partial' && observation?.verified)) {
         checked.outcome = 'needs_review'
         checked.reasons.push('Terminal work is ' + last.outcome + '. ' + last.outstanding.join(' '))
       }

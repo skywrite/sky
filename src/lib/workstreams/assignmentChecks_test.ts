@@ -1,6 +1,9 @@
+import { delegatedWork, verifiedCompletion } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
+import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
+import { runWorkstream } from './runner.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
 
 test('A draft check follows the exact proposed artifact and the current evidence', async () => {
@@ -192,4 +195,192 @@ test('Shared reading distinguishes excerpts, gaps, partial extraction and revoke
       expected: [undefined, true, false, 'AAAABBBBCCCC', true, undefined, true],
     })
   })
+})
+
+const automaticProfile = ['Research the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+const optimistic = (content: string) => ({
+  satisfied: true,
+  rationale: 'All requested items are covered.',
+  artifactEvidence: [content],
+  sourceEvidence: [],
+  requiresExternalResult: false,
+  requiresOwnerReview: false,
+  missingInputs: [],
+})
+
+test('A positive assessment cannot replace item receipts or close an unfinished checklist', async () => {
+  await withAssignment(
+    'Review the catalog.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      const grant = await store.getGrant(id)
+      const signal = AbortSignal.timeout(5000)
+      const actions = assignmentActions(store, work, async (input) => {
+        const status = (input as { op: string }).op === 'purchasing.status'
+        return { ok: true, state: status ? 'confirmed' : 'proposed', reference: 'order-ref', message: 'Order update.' }
+      })
+      let checkTarget = ''
+      let operation: 'purchase' | 'proposal' = 'proposal'
+      const checks = assignmentChecks({
+        work,
+        activity: work.activities[0],
+        grant,
+        now,
+        signal,
+        runId: 'test',
+        actions,
+        shared: [],
+        artifacts: [],
+        search: async () => [],
+        assess: async ({ artifact }) => ({
+          ...optimistic((artifact as { content: string }).content),
+          executions: checkTarget ? [{ operation, actionId: 'action-1', target: checkTarget }] : [],
+          sourceEvidence: actions.receipts().length ? [{ sourceId: 'action-history', quote: 'order-ref' }] : [],
+        }),
+      })
+      const missing = await checks.verify('I sent the report.')
+      const proposed = await actions.purchase(
+        {
+          action: 'propose',
+          url: 'https://example.org/lamp',
+          seller: 'Example',
+          product: 'Lamp',
+          quantity: 1,
+          currency: 'USD',
+          itemCents: 100,
+        },
+        signal,
+      )
+      checkTarget = actions.receipts()[0].target
+      const proposalOnly = await checks.verify('I submitted a purchase proposal for your review.', [
+        { title: 'Propose the lamp', done: true, effect: { operation: 'proposal', target: checkTarget } },
+      ])
+      assert({
+        given: 'a submitted purchase proposal for review',
+        should: 'confirm the proposal on its own receipt without requiring a merchant order or a form submission',
+        actual: proposalOnly.outcome,
+        expected: 'accepted',
+      })
+      operation = 'purchase'
+      const purchase = 'I bought the lamp.'
+      const premature = await checks.verify(purchase)
+      await actions.request({ op: 'purchasing.status', orderRef: proposed.reference! }, signal)
+      checkTarget = 'Wrong item'
+      const unrelated = await checks.verify('I purchased the lamp.')
+      checkTarget = actions.receipts()[0].target
+      const unfinished = await checks.verify(purchase, [{ title: 'Inspect the second item', done: false }])
+      const extra = await checks.verify(purchase, [
+        { title: 'Buy the second item', done: true, effect: { operation: 'purchase', target: 'Other lamp' } },
+      ])
+      const verified = await checks.verify(purchase, [{ title: 'Inspect the second item', done: true }])
+      assert({
+        given: 'a fabricated send, a proposal, a different purchase, a ready to-do and the verified item',
+        should: 'accept only the exact confirmed and finished result',
+        actual: [missing, premature, unrelated, unfinished, extra, verified].map((v) => v.outcome),
+        expected: ['needs_review', 'needs_review', 'needs_review', 'needs_review', 'needs_review', 'accepted'],
+      })
+    },
+    undefined,
+    automaticProfile,
+  )
+})
+
+test('All missions reach the verifier and permitted skips are independent of the order of checks', async () => {
+  for (const skipped of [1, 10]) {
+    await withAssignment(
+      'Review ten items. Skip unavailable items.',
+      async (store, id) => {
+        const work = (await store.get(id))!
+        const grant = await store.getGrant(id)
+        const signal = AbortSignal.timeout(5000)
+        const terminal = assignmentTerminal(
+          store,
+          work,
+          grant.revision,
+          async ({ objective }) => ({
+            outcome: objective === 'Check ' + skipped ? 'blocked' : 'completed',
+            report: 'Read ' + objective,
+            evidence: [objective],
+            checks: ['Checked.'],
+            changes: [],
+            outstanding: [],
+          }),
+          false,
+          10,
+          true,
+        )
+        for (let i = 1; i <= 10; i++) await terminal.delegate({ objective: 'Check ' + i }, signal)
+        let seen = 0
+        const draft = 'Nine reviewed and one unavailable.'
+        const checks = assignmentChecks({
+          work,
+          activity: work.activities[0],
+          grant,
+          now,
+          signal,
+          runId: 'test',
+          terminal,
+          shared: [],
+          artifacts: [],
+          search: async () => [],
+          assess: async ({ missions }) => {
+            seen = (missions as unknown[]).length
+            return {
+              ...optimistic(draft),
+              sourceEvidence: terminal.evidence().map((e) => ({ sourceId: e.id, quote: 'Read' })),
+            }
+          },
+        })
+        const result = await checks.verify(draft)
+        assert({
+          given: 'a permitted skip at position ' + skipped,
+          should: 'cover all ten missions including earlier results',
+          actual: [seen, result.outcome],
+          expected: [10, 'accepted'],
+        })
+      },
+      undefined,
+      automaticProfile,
+    )
+  }
+})
+
+test('A temporary verification outage resumes the candidate after backoff without regenerating the draft', async () => {
+  await withAssignment(
+    'Check all lamps.',
+    async (store, id) => {
+      let drafts = 0
+      let checks = 0
+      const run = (at: string) =>
+        runWorkstream({
+          store,
+          id,
+          trigger: 'scheduled',
+          now: at,
+          draft: async () => {
+            drafts++
+            return { draft: 'Checked.', summary: 'Done.', question: '' }
+          },
+          verifyAction: async () => {
+            if (++checks <= 2) throw Object.assign(new Error('Unavailable'), { isRetryable: true })
+            return optimistic('Checked.')
+          },
+        })
+      const first = await run(now)
+      const during = await run('2025-06-01 12:01')
+      const nextDay = (await store.get(id))!
+      const activity = nextDay.activities[0]
+      activity.participation.push({ day: '2025-06-02', title: activity.title, state: activity.state })
+      await store.put(nextDay, nextDay.revision)
+      const after = await run('2025-06-02 08:00')
+      assert({
+        given: 'two temporary failures, a check during backoff and a recovered provider after day rollover',
+        should: 'retry only verification',
+        actual: [first.status, during.status, after.status, drafts, checks, (await store.get(id))?.state],
+        expected: ['interrupted', 'nothing', 'completed', 1, 3, 'completed'],
+      })
+    },
+    undefined,
+    automaticProfile,
+  )
 })

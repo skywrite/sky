@@ -7,6 +7,23 @@ export const ActionPolicySchema = z.object({
   activityTitle: z.string().optional(),
 })
 
+export const RequiredEffect = z.strictObject({
+  operation: z.enum([
+    'purchase',
+    'proposal',
+    'send',
+    'submit',
+    'folder.move',
+    'folder.create',
+    'folder.mkdir',
+    'folder.modify',
+    'folder.trash',
+  ]),
+  target: z.string().min(1).max(2400),
+})
+export type RequiredEffect = z.infer<typeof RequiredEffect>
+export const executionProofs = z.array(RequiredEffect.extend({ actionId: z.string().max(80) })).max(1000)
+
 export const ActionAssessmentSchema = z.object({
   satisfied: z.boolean(),
   rationale: z.string().min(1).max(4000),
@@ -15,6 +32,8 @@ export const ActionAssessmentSchema = z.object({
   missingInputs: z.array(z.string().min(1).max(1000)).max(10),
   requiresExternalResult: z.boolean(),
   requiresOwnerReview: z.boolean().optional(),
+  executions: executionProofs.optional(),
+  resolvedMissions: z.array(z.object({ id: z.string(), by: z.string(), quote: z.string().min(1).max(500) })).optional(),
 })
 
 export const ActionVerificationSchema = ActionAssessmentSchema.extend({

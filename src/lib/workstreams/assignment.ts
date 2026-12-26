@@ -2,7 +2,7 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
-import { progress, projectTodos, type AssignmentAnswer } from './assignmentProgress.ts'
+import { plannedTodos, progress, readyTodos, type AssignmentAnswer } from './assignmentProgress.ts'
 import type { WorkstreamStore } from './store.ts'
 import {
   AssignmentPreview,
@@ -182,7 +182,7 @@ export async function assignmentReview(
           ...assignmentContext(work),
           projectId: work.id,
           progress: work.assignment?.progress,
-          projectTodos: projectTodos(work).map(({ title, state }) => ({ title, done: state === 'done' })),
+          projectTodos: plannedTodos(work),
           attachedDocument: work.assignment?.document,
           ...(sharedDocuments.length ? { sharedDocuments } : {}),
           title: work.title,
@@ -197,6 +197,14 @@ export async function assignmentReview(
         checks,
       )
   const { summary } = result
+  if (work.assignment?.autonomous && readyTodos(work, result.todos, checks?.actions?.pending).length) {
+    if (result.question && !result.progress)
+      result.progress = { notes: 'Keep this question open. Continue the ready project to-dos.' }
+    if (result.progress?.waitForAction) {
+      delete result.progress.waitForAction
+      delete result.progress.resumeInMinutes
+    }
+  }
   if (result.progress && isHealthInvestigation(work))
     throw new WorkstreamError('Health investigations cannot save assignment progress.')
   // A question with a next step is a checkpoint. Its partial report can never enter the

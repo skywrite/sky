@@ -1071,6 +1071,7 @@ test('A denied lookup and an order awaiting approval leave the next item runnabl
             verifyAction: async () => ({
               satisfied: true,
               rationale: 'Checked the results.',
+              resolvedMissions: [{ id: 'terminal-1', by: 'terminal-2', quote: report }],
               artifactEvidence: [report],
               sourceEvidence: [
                 { sourceId: 'terminal-1', quote: 'Unavailable.' },
@@ -1201,6 +1202,83 @@ test('An interrupted external effect is never replayed on restart', async () => 
         should: 'preserve the reservation without storing the message body',
         actual: [attempts, retry.ok, retry.state, saved.includes(send.text)],
         expected: [1, false, 'unconfirmed', false],
+      })
+    },
+    undefined,
+    autonomousProfile,
+  )
+})
+
+test('A wait on one action observes the other outstanding references and does not stop a ready to-do', async () => {
+  await withAssignment(
+    'Review both lamps.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      const queried: string[] = []
+      const actions = assignmentActions(store, work, async (input) => {
+        const op = input as { op: string; orderRef?: string; listing?: { product: string } }
+        if (op.orderRef) queried.push(op.orderRef)
+        return {
+          ok: true,
+          state: op.orderRef === 'Second' ? 'confirmed' : 'proposed',
+          reference: op.orderRef ?? op.listing?.product,
+          message: 'Updated.',
+        }
+      })
+      const signal = AbortSignal.timeout(5000)
+      for (const product of ['First', 'Second'])
+        await actions.purchase(
+          {
+            action: 'buy',
+            url: 'https://example.org/' + product,
+            product,
+            seller: 'Example',
+            currency: 'USD',
+            itemCents: 100,
+            quantity: 1,
+          },
+          signal,
+        )
+      const waiting = await actions.stillWaiting('First', signal)
+      const task = { title: 'Inspect next item', done: false }
+      await runWorkstream({
+        store,
+        id,
+        now,
+        trigger: 'manual',
+        draft: async () => ({
+          summary: 'First item needs help.',
+          question: 'Choose a finish?',
+          draft: 'First item.',
+          todos: [task],
+        }),
+      })
+      const active = await store.get(id)
+      await runWorkstream({
+        store,
+        id,
+        now,
+        trigger: 'manual',
+        draft: async () => ({
+          summary: 'First pending.',
+          question: '',
+          draft: '',
+          progress: { notes: 'Review the second lamp.', waitForAction: 'First', resumeInMinutes: 60 },
+        }),
+      })
+      const next = await store.get(id)
+      assert({
+        given: 'the second action cleared and one question still needs an answer',
+        should: 'resume, retain the question and avoid a project-wide delay',
+        actual: [
+          waiting,
+          queried,
+          active?.activities[0].state,
+          (await workDetails(store, id))?.preview?.question,
+          next?.assignment?.progress?.waitForAction,
+          next?.assignment?.progress?.resumeAt,
+        ],
+        expected: [false, ['First', 'Second'], 'ready', 'Choose a finish?', undefined, now],
       })
     },
     undefined,

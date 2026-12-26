@@ -44,7 +44,7 @@ import {
 } from './assignment.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
-import { resumeHold, updateProjectTodos } from './assignmentProgress.ts'
+import { readyTodos, resumeHold, updateProjectTodos, verificationCandidate } from './assignmentProgress.ts'
 import { applyDecisionEvaluation, evaluateDecision } from './decisionPolicy.ts'
 import type { createReportDelivery, ReportDeliveryGrant } from './delivery.ts'
 import { modelAnswers } from './modelCheck.ts'
@@ -656,7 +656,11 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         cutOff(previous) &&
         previous.ownerAction === lastOwnerAction(workstream)
       ) {
-        if (!(await modelIsBack(store, previous, now)))
+        if (
+          previous.verificationCandidate
+            ? !due(previous.nextModelCheck as string | undefined, now)
+            : !(await modelIsBack(store, previous, now))
+        )
           return nothing(id, now, trigger, 'Waiting for a model to answer again.')
         if (workstream.sky.error === noModel) {
           await attention(store, id, now)
@@ -671,17 +675,26 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const previousArtifacts = await artifactsFor(store, workstream)
       const communications = readCommunications ? await readCommunications(id) : []
       const records = await store.list()
-      const inputFingerprint = fingerprint(
-        workstream,
-        sources,
-        grant,
-        records,
-        now,
-        previousArtifacts,
-        communications,
-        sharedVersions,
-        pinned && hash(JSON.stringify(pinned)),
-      )
+      const fingerprintFor = (record: WorkstreamRecord) =>
+        fingerprint(
+          record,
+          sources,
+          grant,
+          records,
+          now,
+          previousArtifacts,
+          communications,
+          sharedVersions,
+          pinned && hash(JSON.stringify(pinned)),
+        )
+      const inputFingerprint = fingerprintFor(workstream)
+      // Scheduling the same activity on a new day adds participation, but does not change the draft.
+      // Only the verification retry may ignore those entries. The commit still checks the full current input.
+      const verificationFingerprint = () =>
+        fingerprintFor({
+          ...workstream,
+          activities: workstream.activities.map((a) => (a.id === draftActivity ? { ...a, participation: [] } : a)),
+        })
       const stateFile = path.join(store.stateDir, `${id}.review.json`)
       const saved = await readOptional(stateFile)
       const checkpoint = saved ? CheckpointSchema.parse(JSON.parse(saved)) : null
@@ -721,6 +734,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const waitingOn = workstream.assignment?.progress?.waitForAction
       if (
         waitingOn &&
+        !readyTodos(workstream, undefined, actions?.pending).length &&
         actions &&
         trigger !== 'manual' &&
         !evidence?.changed.length &&
@@ -794,6 +808,16 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               steps: autonomous ? limits?.steps : undefined,
               actions,
               preview: lastPreview(workstream, runs),
+              interrupted: (candidate) => {
+                const attempts = Number(previous?.verificationAttempts ?? 0) + 1
+                run = {
+                  ...run,
+                  verificationCandidate: candidate,
+                  verificationFingerprint: verificationFingerprint(),
+                  verificationAttempts: attempts,
+                  nextModelCheck: later(now, Math.min(60, 5 * 2 ** (attempts - 1))),
+                }
+              },
               checkCurrent: async () => {
                 if (
                   (await store.get(id))?.revision !== workstream.revision ||
@@ -906,6 +930,24 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           if (assigned && !eligibleActivityIds.includes(draftActivity))
             throw new WorkstreamError('The assigned draft is blocked by a prerequisite.')
           let generate = options.draft ?? draftAssignment
+          if (
+            assigned &&
+            checks &&
+            !incident &&
+            cutOff(previous) &&
+            previous?.verificationCandidate &&
+            previous.verificationFingerprint === verificationFingerprint() &&
+            previous.ownerAction === lastOwnerAction(workstream) &&
+            previous.grantRevision === grant.revision
+          ) {
+            const saved = verificationCandidate.safeParse(previous.verificationCandidate)
+            if (saved.success) {
+              const candidate = saved.data
+              const result = await checks.verify(candidate.draft, candidate.todos, candidate.summary)
+              if (result.outcome === 'accepted') generate = async () => ({ ...candidate, question: '' })
+              else await terminal?.remember(candidate.draft, result.reasons.join(' '))
+            }
+          }
           if (incident) {
             if (!status || !terminal || !draft)
               throw new WorkstreamError('A repair requires a managed VM and an active project grant.')
@@ -1115,7 +1157,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             if ((artifact || checkingPartial) && activity && policy && !(assigned && proposal.waitingFor)) {
               if (assigned) {
                 if (!checks) throw new WorkstreamError('The assignment has no active review policy.')
-                actionVerification = await checks.verify(content)
+                actionVerification = await checks.verify(content, assignment?.todos, assignment?.summary)
                 finishVerified =
                   autonomous &&
                   !!workstream.assignment?.autoComplete &&

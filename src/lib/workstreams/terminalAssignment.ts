@@ -23,7 +23,7 @@ const receipt = z.strictObject({
       result: terminalResult.optional(),
     }),
   ),
-  revision: z.object({ draft: z.string().max(12000), feedback: z.string().max(4000) }).optional(),
+  revision: z.object({ draft: z.string().max(24000), feedback: z.string().max(4000) }).optional(),
 })
 type Receipt = z.infer<typeof receipt>
 const legacy = z.strictObject({ key: z.string(), attempt, report: z.string().trim().min(1).max(24000).optional() })
@@ -123,9 +123,23 @@ export function assignmentTerminal(
     autonomous,
     remaining,
     recover,
+    coverage() {
+      return data.missions.map(({ mission, result }, i) => ({
+        id: 'terminal-' + (i + 1),
+        objective: mission.objective.slice(0, 240),
+        outcome: result?.outcome ?? 'interrupted',
+        observed: result?.report.slice(0, 200),
+        outstanding: result?.outstanding.join(' ').slice(0, 300),
+      }))
+    },
     history() {
       if (!autonomous) return data
-      return { ...data, missions: data.missions.slice(-8), earlierMissions: Math.max(0, data.missions.length - 8) }
+      return {
+        ...data,
+        coverage: this.coverage().slice(0, -8),
+        missions: data.missions.slice(-8),
+        earlierMissions: Math.max(0, data.missions.length - 8),
+      }
     },
     pauseReason,
     async remember(draft: string, feedback: string) {
