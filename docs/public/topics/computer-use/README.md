@@ -1,6 +1,6 @@
 ---
 created: 2026-12-18
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Computer use in Sky
@@ -443,6 +443,13 @@ Keep real desktop input out of routine tests.
 | [Worker leases](../../../../src/lib/browser/signIn/run_test.ts) and [recovery](../../../../src/lib/browser/signIn/recovery_test.ts) | A restart preserves the session and invalidates live grants. A second chat cannot reuse approval. |
 | [Download checks](../../../../src/lib/browser/task/downloads_test.ts) and [trace](../../../../src/lib/browser/task/trace_test.ts) | A click with no file cannot complete a download. Diagnostics omit sensitive data. |
 | [Procedures](../../../../src/lib/computerUse/procedures_test.ts) | Changed inputs, expired previews, failed checks and revoked grants stop dependent steps. |
+
+Test [browser progress](../../../../src/lib/browser/task/runTask_test.ts) by pressing Down Arrow repeatedly.
+Moving the selection from B2 through B6 counts as progress.
+When the selection stays on B2, Sky must detect the stall even if a spinner or an unrelated animation keeps moving.
+
+Compare the old and new completion checks on the same recorded result, starting with supported downloads.
+Use the fixture's independent record to investigate each disagreement without repeating the action.
 
 Inject failures before and after reservation, dispatch, evidence collection and return to the caller.
 Test simultaneous requests, disk exhaustion, replaced files, missing records and conflicting receipts.
