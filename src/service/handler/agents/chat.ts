@@ -4,6 +4,7 @@ import { AgentTurn, ChatHandoff, type AgentChat, type AgentMessage } from '#lib/
 import { agentDocument } from '#lib/agents/document.ts'
 import { AgentError } from '#lib/agents/host.ts'
 import { imageJob, imageId, imageStatus, readImage, reserveImage } from '#lib/agents/image.ts'
+import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { atomicWrite, hash, readOptional, withLock } from '#lib/outbox/files.ts'
 import { OutboxError } from '#lib/outbox/types.ts'
@@ -125,6 +126,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     }
     const profile = await work.profile()
     const sharedDocuments = await store.sharedSources(text)
+    const lessons = formatLessonsPrompt(await readAgentLessons(store.notebookRoot).catch(() => []))
     const result = await replyToOwner(
       {
         profile,
@@ -153,6 +155,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
           ...(replyTo && { brief: selected.brief, feedback: selected.feedback, draft: selected.draft }),
         },
         ...(sharedDocuments.length ? { sharedDocuments } : {}),
+        ...(lessons ? { lessons } : {}),
         message: text,
       },
       AbortSignal.timeout(60_000),
@@ -209,7 +212,7 @@ export function guestChat(projects: WorkstreamsRoutesOptions) {
     }
     if (result.intent === 'steer' || (result.intent === 'revise' && canSteer)) return steer(result.reply)
     if (result.intent === 'revise') {
-      if (!selected || !replyTo || !['review', 'waiting'].includes(selected.status))
+      if (!selected || !replyTo || !['review', 'waiting', 'completed'].includes(selected.status))
         throw new AgentError('No draft is waiting for this reply. Open Work to check its status.')
       if (text.length > 4000) throw new AgentError('Shorten your feedback to 4,000 characters and resend.')
       if (selected.status === 'waiting') turn.question = selected.summary

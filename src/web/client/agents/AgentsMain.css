@@ -105,6 +105,10 @@
   flex-wrap: wrap;
   gap: 4px 17px;
 }
+.sky-agent-remote-hint {
+  font-size: 15px;
+  color: var(--sky-dim);
+}
 .sky-agent-row,
 .sky-agent-back {
   font: inherit;

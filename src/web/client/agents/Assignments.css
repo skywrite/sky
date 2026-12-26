@@ -25,10 +25,62 @@
 .sky-assignment-preview > :last-child:not(:first-child) {
   margin-top: 10px;
 }
-.sky-assignment-resume {
+.sky-assignment-resume,
+.sky-assignment-meta,
+.sky-assignment-remote-hint {
   color: var(--sky-text-2);
   font-size: 15px;
   margin-top: 10px;
+}
+.sky-assignment-todos,
+.sky-assignment-verification {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--sky-border-soft);
+  border-radius: var(--sky-card-radius);
+  background: var(--sky-side);
+}
+.sky-assignment-todos h4,
+.sky-assignment-verification h4 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sky-text);
+}
+.sky-assignment-todos ul,
+.sky-assignment-verification ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
+.sky-assignment-todos li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.sky-assignment-todos li[data-done] {
+  color: var(--sky-dim);
+}
+.sky-assignment-todos li[data-done] > span:first-child {
+  color: var(--mantine-color-teal-7);
+}
+.sky-assignment-todos li[data-blocked] > span:first-child {
+  color: var(--mantine-color-orange-7);
+}
+.sky-assignment-todos small {
+  color: var(--sky-dim);
+}
+.sky-assignment-verification {
+  border-color: color-mix(in srgb, var(--mantine-color-orange-7) 35%, var(--sky-border-soft));
+}
+.sky-assignment-verification ul {
+  list-style: disc;
+  padding-left: 18px;
 }
 .sky-assignment-heading,
 .sky-assignment-row {

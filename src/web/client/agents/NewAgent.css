@@ -639,6 +639,12 @@
 .builder-review .builder-confirm [role='alert'] {
   margin: 0 0 12px;
 }
+.builder-review .builder-defaults {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--sky-text-2);
+}
 @media (max-height: 790px) {
   .builder-intro {
     margin-top: clamp(16px, 4vh, 34px);

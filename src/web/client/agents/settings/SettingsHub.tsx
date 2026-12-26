@@ -29,7 +29,7 @@ const ROWS: readonly HubRow[] = [
     id: 'identity',
     group: 'General',
     title: 'Identity & Brief',
-    description: 'Name, portrait, role, time zone, and starting brief',
+    description: 'Name, portrait, role, time zone, starting brief, and lessons',
     icon: 'user',
     tone: 'blue',
   },

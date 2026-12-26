@@ -2,6 +2,7 @@ import type { AssignmentReport } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
 import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
+import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -67,7 +68,17 @@ export function createAgentWork(host: AgentsHost, ask: AgentAsk = createAgentAsk
             says: `Sky couldn’t check all requests from ${agent.name}. It will retry when connected.`,
             href: `/agents/${agent.key}`,
           })
-        return agentRows(agent, await ask(agent), now, requests)
+        const [work, software] = await Promise.all([
+          ask(agent),
+          host.software
+            ? Promise.race([
+                host.software.profile(agent.key).catch(() => null),
+                new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
+              ])
+            : null,
+        ])
+        const softwareReviews = software ? pendingReviews(software.history) : []
+        return agentRows(agent, work, now, requests, softwareReviews)
       }),
     )
     return rows.flat()
@@ -85,6 +96,7 @@ export function agentRows(
   work: AgentWork | null,
   now: ZonedDateTime,
   requests: PendingRequest[] = [],
+  softwareReviews: SoftwareEntry[] = [],
 ): Need[] {
   const { key, name, registration } = agent
   const line = (template: string) =>
@@ -159,33 +171,75 @@ export function agentRows(
           },
     )
   }
-  for (const { id, revision, status, title, due } of work?.assignments?.items ?? []) {
-    if (status !== 'review' && status !== 'waiting' && status !== 'failed') continue
-    rows.push({
-      ...own,
-      id: `assignment:${key}:${id}`,
-      version: revision,
-      kind: STATUS[status].kind,
-      line: line(STATUS[status].says(title)),
-      ...dueFields(due, now),
-      urgent: pressing(due, now),
-      type: 'assignment',
-      work: id,
-      status,
-      href: `/agents/${key}/work/${encodeURIComponent(id)}`,
-    })
+  for (const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation } of work?.assignments?.items ??
+    []) {
+    const href = `/agents/${key}/work/${encodeURIComponent(id)}`
+    if (status === 'review' || status === 'waiting' || status === 'failed') {
+      const waitingApproach = status === 'waiting' && Boolean(awaitingGoAhead)
+      rows.push({
+        ...own,
+        id: `assignment:${key}:${id}`,
+        version: waitingApproach ? `${revision}:approach` : revision,
+        kind: waitingApproach ? 'review' : STATUS[status].kind,
+        line: line(
+          waitingApproach ? `{agent} wants to confirm the approach for “${title}”.` : STATUS[status].says(title),
+        ),
+        ...dueFields(due, now),
+        urgent: pressing(due, now),
+        type: 'assignment',
+        work: id,
+        status,
+        href,
+      })
+    } else if (hasOpenInvitation && (status === 'working' || status === 'queued' || status === 'completed')) {
+      rows.push({
+        id: `invitation:${key}:${id}`,
+        version: revision,
+        kind: 'review',
+        via: 'agents',
+        line: line(`{agent} shared a progress update on “${title}” for your feedback.`),
+        urgent: false,
+        type: 'page',
+        href,
+      })
+    }
   }
-  const update = agent.maintenance?.find(({ state }) => state === 'decision')
-  if (update)
+  for (const item of softwareReviews) {
+    const what =
+      item.kind === 'install'
+        ? item.packages.length
+          ? `install ${item.packages.slice(0, 3).join(', ')}${item.packages.length > 3 ? ` and ${item.packages.length - 3} more` : ''}`
+          : 'install Ubuntu packages'
+        : item.kind === 'weekly'
+          ? 'install system updates'
+          : 'install security updates'
     rows.push({
-      id: `update:${key}:${update.id}`,
-      version: update.id,
-      kind: 'direction',
+      id: `software:${key}:${item.id}`,
+      version: item.id,
+      kind: 'review',
       via: 'agents',
-      line: line('{agent} needs your answer to finish its update.'),
+      line: line(`{agent} needs your approval to ${what}.`),
       urgent: false,
       type: 'page',
       href: `/agents/${key}/settings/software`,
     })
+  }
+  for (const update of agent.maintenance ?? []) {
+    if (update.state !== 'decision' && update.state !== 'blocked') continue
+    rows.push({
+      id: `update:${key}:${update.id}`,
+      version: update.state === 'decision' ? update.id : `${update.id}:blocked`,
+      kind: 'direction',
+      via: 'agents',
+      line: line(
+        update.state === 'decision'
+          ? '{agent} needs your answer to finish its update.'
+          : '{agent} needs your attention on a blocked maintenance issue.',
+      ),
+      urgent: false,
+      type: 'page',
+      href: `/agents/${key}/settings/software`,
+    })
+  }
   return rows
 }

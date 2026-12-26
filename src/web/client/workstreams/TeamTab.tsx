@@ -1,10 +1,11 @@
 import { Button, NativeSelect, Textarea, TextInput } from '@mantine/core'
 import { useEffect, useState } from 'react'
-import type { AssignmentReport } from '#lib/agents/assignments.ts'
+import type { AssignmentDetails, AssignmentReport } from '#lib/agents/assignments.ts'
 import type { Activity, Workstream, WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { request as agentRequest } from '../agents/request.ts'
 import { agentWorkHref, newAgentHref } from '../agents/routes.ts'
 import { request, type Recipients, errorText, sharing } from '../collections/api.ts'
+import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { complete, useWorkstreamDetail } from './WorkstreamDetailContext.ts'
 
 type Member = NonNullable<Workstream['team']>[number]
@@ -155,13 +156,88 @@ export function TeamTab({ patch }: { patch: Patch }) {
   )
 }
 
+const delegatedStatusLabels: Record<AssignmentDetails['status'], string> = {
+  queued: 'Queued',
+  working: 'Working',
+  waiting: 'Needs input',
+  review: 'Ready for review',
+  completed: 'Completed',
+  approved: 'Approved',
+  canceled: 'Canceled',
+  paused: 'Paused',
+  failed: 'Needs attention',
+}
+
+function DelegatedAssignment({
+  task,
+  navigate,
+}: {
+  task: Task & { workId: string }
+  navigate: (path: string) => void
+}) {
+  const [details, setDetails] = useState<AssignmentDetails | null>(null)
+  const [offline, setOffline] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: number
+    async function load() {
+      try {
+        const report = await agentRequest<AssignmentReport>(
+          '/' + encodeURIComponent(task.key) + '/assignments?id=' + encodeURIComponent(task.workId),
+          { signal: controller.signal },
+        )
+        if (controller.signal.aborted) return
+        setDetails(report.selected ?? null)
+        setOffline(!report.selected)
+      } catch {
+        if (!controller.signal.aborted) {
+          setDetails(null)
+          setOffline(true)
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, 15000)
+    }
+    void load()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [task.key, task.workId])
+
+  const statusLabel = details
+    ? details.status === 'queued' && details.resumeAt
+      ? 'In progress'
+      : details.status === 'waiting' && details.awaitingGoAhead
+        ? 'Needs approach approval'
+        : delegatedStatusLabels[details.status]
+    : offline
+      ? 'Offline'
+      : 'Checking status…'
+
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="skc-pair">
+        <span className="sky-assignment-state" data-state={details?.status ?? (offline ? 'paused' : 'queued')}>
+          {task.name} · {statusLabel}
+        </span>
+        <Button onClick={() => navigate(agentWorkHref(task.key, task.workId))}>Review {task.name}’s work ↗</Button>
+      </div>
+      {details?.summary && <p className="sky-workstream-hint">{plainText(lexInline(details.summary))}</p>}
+      {offline && (
+        <p className="sky-workstream-hint">
+          {task.name} is offline or unreachable. Start the agent to view live progress.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Assignment({ activity, patch, team }: { activity: Activity; patch: Patch; team: Member[] }) {
   const { item, busy, navigate, act } = useWorkstreamDetail()
   const task = activity.agentTask
   const [draft, edit] = useState<Task>()
   const review = task ?? draft
-  if (task?.workId)
-    return <Button onClick={() => navigate(agentWorkHref(task.key, task.workId!))}>Review {task.name}’s work ↗</Button>
+  if (task?.workId) return <DelegatedAssignment task={{ ...task, workId: task.workId }} navigate={navigate} />
   if (!review) {
     if (!team.length) return null
     if (activity.executor === 'sky' || activity.state !== 'ready')

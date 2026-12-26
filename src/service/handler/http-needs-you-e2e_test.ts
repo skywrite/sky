@@ -1,10 +1,18 @@
-import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import * as path from 'node:path'
+import { serve } from '@hono/node-server'
+import type { AssignmentCommand, AssignmentDetails, AssignmentReport } from '#lib/agents/assignments.ts'
+import type { OwnerCommand, Report as BrokerReport } from '#lib/agents/broker/protocol.ts'
+import type { AgentsHost } from '#lib/agents/host.ts'
+import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { replyDay, replyFixture } from '#lib/needsResponse/replyTestHelpers.ts'
 import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
-import { runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
+import { createTestHttpApp } from './httpTestHelpers.ts'
+import { launchSharedBrowser, runWysiwygE2e } from './httpWysiwygE2eTestHelpers.ts'
 
 test(
   {
@@ -165,6 +173,322 @@ test(
       )
     } finally {
       await f.dispose()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Needs You settles agent approach holds, review product tables, folder changes, and outbound sends',
+    timeout: 60000,
+  },
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sky-ny-agent-dialogs-'))
+    const dayPath = path.join(root, 'time', dayFile(replyDay))
+    await mkdir(path.dirname(dayPath), { recursive: true })
+    await writeFile(dayPath, '---\nstarted: 08:00\ntz: UTC\n---\n\n## Professional Todos\n\n- Check Atlas\n')
+
+    const rev1 = '1'.repeat(64)
+    const rev2 = '2'.repeat(64)
+    const rev3 = '3'.repeat(64)
+    const folderReqId = randomUUID()
+    const sendReqId = randomUUID()
+    const folderId = randomUUID()
+    const accountId = randomUUID()
+    const registration = 'reg-atlas-1'
+
+    const productTable = [
+      '| Product | Folder | Photo | Seller | Price | Match | Concerns | Recommendation |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| Atlas lamp | `Samples` | `desk/lamp.jpg` | Example Studio | $45 | Confirmed | Cord length | Research further. |',
+    ].join('\n')
+
+    const assignments = new Map<string, AssignmentDetails>([
+      [
+        'approach-1',
+        {
+          id: 'approach-1',
+          revision: rev1,
+          title: 'Launch plan',
+          status: 'waiting',
+          summary: 'Proposed approach for “Launch plan”. Choose “Approve approach” to start.',
+          brief: 'Draft the launch plan.',
+          feedback: '',
+          draft: '',
+          awaitingGoAhead: true,
+        },
+      ],
+      [
+        'approach-2',
+        {
+          id: 'approach-2',
+          revision: rev2,
+          title: 'Press list',
+          status: 'waiting',
+          summary: 'Proposed approach for “Press list”. Choose “Approve approach” to start.',
+          brief: 'Compile the press list.',
+          feedback: '',
+          draft: '',
+          awaitingGoAhead: true,
+        },
+      ],
+      [
+        'product-review-1',
+        {
+          id: 'product-review-1',
+          revision: rev3,
+          title: 'Lamp options',
+          status: 'review',
+          summary: 'The product table meets the agreed criteria.',
+          brief: 'Compare desk lamps.',
+          feedback: '',
+          draft: productTable,
+        },
+      ],
+    ])
+    const assignmentCommands: AssignmentCommand[] = []
+    const guestServer = serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async (req) => {
+        const url = new URL(req.url)
+        if (url.searchParams.get('check') === '1') {
+          return Response.json({ protocol: 1, agent: 'atlas', items: [] })
+        }
+        if (req.method === 'POST') {
+          const cmd = (await req.json()) as AssignmentCommand
+          assignmentCommands.push(cmd)
+          if (cmd.action === 'revise') {
+            const current = assignments.get(cmd.id)!
+            assignments.set(cmd.id, {
+              ...current,
+              revision: 'a'.repeat(64),
+              summary: 'Revised approach — ' + cmd.feedback,
+              awaitingGoAhead: true,
+            })
+          } else if (cmd.action === 'approveApproach') {
+            const current = assignments.get(cmd.id)!
+            assignments.set(cmd.id, {
+              ...current,
+              revision: 'b'.repeat(64),
+              status: 'working',
+              summary: 'Working on it now.',
+              awaitingGoAhead: undefined,
+            })
+          }
+          const report: AssignmentReport = {
+            protocol: 1,
+            agent: 'atlas',
+            items: [...assignments.values()].map(({ brief: _b, feedback: _f, draft: _d, ...summary }) => summary),
+            selected: 'id' in cmd ? assignments.get(cmd.id) : undefined,
+          }
+          return Response.json(report)
+        }
+        const selectedId = url.searchParams.get('id')
+        const report: AssignmentReport = {
+          protocol: 1,
+          agent: 'atlas',
+          items: [...assignments.values()].map(({ brief: _b, feedback: _f, draft: _d, ...summary }) => summary),
+          ...(selectedId && assignments.has(selectedId) ? { selected: assignments.get(selectedId) } : {}),
+        }
+        return Response.json(report)
+      },
+    })
+
+    const guestAddress = guestServer.address()
+    if (!guestAddress || typeof guestAddress === 'string') throw new Error('No guest test address')
+
+    let pending: BrokerReport['pending'] = [
+      {
+        id: folderReqId,
+        at: 1_700_000_000_000,
+        version: 'v1',
+        sender: 'Catalog',
+        folderScope: 'Writable subfolder',
+        request: {
+          op: 'folder.modify',
+          folder: folderId,
+          path: 'notes.md',
+          version: 'f'.repeat(32),
+          content: 'Updated synthetic notes.',
+        },
+      },
+      {
+        id: sendReqId,
+        at: 1_700_000_001_000,
+        version: 'v2',
+        sender: 'atlas@example.com',
+        request: {
+          op: 'send',
+          account: accountId,
+          target: 'jane@example.com',
+          subject: 'Lamp quote',
+          text: 'Here is the synthetic quote.',
+        },
+      },
+    ]
+    const brokerReviews: OwnerCommand[] = []
+    const brokerReport = (): BrokerReport => ({
+      settings: {
+        paused: false,
+        requestsPerHour: 60,
+        network: 'observe',
+        destinations: [],
+        monitor: false,
+        browserSites: [],
+        publish: 'review',
+        signup: 'review',
+        publishAt: [],
+        signupAt: [],
+        auditor: false,
+      },
+      version: 1,
+      accounts: [],
+      grants: [],
+      pending,
+      activity: [],
+      connected: true,
+      network: false,
+      findings: [],
+    })
+
+    const agent: AgentSummary = {
+      ...pressRelations,
+      key: 'atlas',
+      name: 'Atlas',
+      registration,
+      port: guestAddress.port,
+      timezone: 'UTC',
+      status: 'running',
+      message: 'Ready',
+    }
+    const agents = {
+      identity: () => undefined,
+      requireOwner: () => {},
+      list: async () => ({ agents: [agent], available: true, timezone: 'UTC' }),
+      assignmentPort: async (key: string) => {
+        if (key !== 'atlas') throw new Error('Unknown agent')
+        return guestAddress.port
+      },
+      broker: {
+        profile: async (_key: string, command?: OwnerCommand) => {
+          if (command) {
+            brokerReviews.push(command)
+            if (command.action === 'review') pending = pending.filter((entry) => entry.id !== command.id)
+          }
+          return brokerReport()
+        },
+        prepare: () => undefined,
+        beginWork: async () => async () => {},
+      },
+    } as unknown as AgentsHost
+
+    const app = createTestHttpApp([path.join(root, 'time')], {
+      agents,
+      now: () => new ZonedDateTime({ date: replyDay.ymd, time: '10:24', timezone: 'UTC' }),
+    })
+    const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No app test address')
+      const origin = 'http://127.0.0.1:' + address.port
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
+      page.setDefaultTimeout(8000)
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
+
+      await page.goto(origin + '/needs-you')
+      const row = (text: string) => page.locator('.sky-ny-row').filter({ hasText: text })
+      const dialog = page.locator('.mantine-Modal-content')
+
+      // 1. awaitingGoAhead: Request changes keeps approach on hold on Needs You until explicitly approved.
+      await row('Launch plan').waitFor()
+      await row('Launch plan').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByRole('button', { name: 'Approve approach', exact: true }).waitFor()
+      const approachEffect = await dialog.locator('.sky-ny-effect').innerText()
+      const inlineAnswerBoxes = await dialog.getByLabel('Your answer').count()
+      await dialog.getByRole('button', { name: 'Request changes', exact: true }).click()
+      const reviseEffect = await dialog.locator('.sky-ny-effect').innerText()
+      await dialog.locator('textarea').fill('Start with the top three venues.')
+      await dialog.getByRole('button', { name: 'Send back to Atlas', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      // The updated revision stays open on Needs You on hold until approved.
+      await row('Launch plan').getByRole('button', { name: 'Review' }).waitFor()
+      await row('Launch plan').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByText('Revised approach — Start with the top three venues.').waitFor()
+      await dialog.getByRole('button', { name: 'Approve approach', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      const approvedLaunchSettled = await page.locator('.sky-ny-done').filter({ hasText: 'Launch plan' }).innerText()
+
+      // 2. awaitingGoAhead: Direct Approve approach sends approveApproach.
+      await row('Press list').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByRole('button', { name: 'Approve approach', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await page.locator('.sky-ny-done').filter({ hasText: 'Press list' }).waitFor()
+
+      // 3. review-state product photo table directs cleanly to Work's ProductReview.
+      await row('Lamp options').getByRole('button', { name: 'Review' }).click()
+      const reviewInWorkHref = await dialog
+        .getByRole('link', { name: 'Review in Work', exact: true })
+        .getAttribute('href')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+
+      // 4. FolderDialog: approves pending folder modification via broker.
+      await row('Catalog').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByText('Updated synthetic notes.').waitFor()
+      await dialog.getByRole('button', { name: 'Approve once', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await page.locator('.sky-ny-done').filter({ hasText: 'Catalog' }).waitFor()
+
+      // 5. SendDialog: approves pending outbound send via broker.
+      await row('jane@example.com').getByRole('button', { name: 'Review' }).click()
+      await dialog.getByText('Here is the synthetic quote.').waitFor()
+      await dialog.getByRole('button', { name: 'Approve and send', exact: true }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await page.locator('.sky-ny-done').filter({ hasText: 'jane@example.com' }).waitFor()
+
+      assert({
+        given: 'Needs You dialogs for awaitingGoAhead, review product tables, folder changes, and outbound sends',
+        should:
+          'submit the exact guarded commands, keep revised approaches on hold until approved, link product reviews to Work, and leave no errors',
+        actual: {
+          approachEffect,
+          inlineAnswerBoxes,
+          reviseEffect,
+          approvedLaunchSettled,
+          reviewInWorkHref,
+          assignmentCommands,
+          brokerReviews,
+          errors,
+        },
+        expected: {
+          approachEffect: 'Starts work using this approach. Separate action approvals still apply.',
+          inlineAnswerBoxes: 0,
+          reviseEffect: 'Updates the proposed approach and keeps it on hold until you approve.',
+          approvedLaunchSettled: 'You approved Atlas’s approach for “Launch plan”.\nOpen',
+          reviewInWorkHref: '/agents/atlas/work/product-review-1',
+          assignmentCommands: [
+            { action: 'revise', id: 'approach-1', revision: rev1, feedback: 'Start with the top three venues.' },
+            { action: 'approveApproach', id: 'approach-1', revision: 'a'.repeat(64) },
+            { action: 'approveApproach', id: 'approach-2', revision: rev2 },
+          ],
+          brokerReviews: [
+            { action: 'review', id: folderReqId, approve: true, registration },
+            { action: 'review', id: sendReqId, approve: true, registration },
+          ],
+          errors: [],
+        },
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      if ('closeAllConnections' in guestServer) guestServer.closeAllConnections()
+      await new Promise<void>((resolve) => guestServer.close(() => resolve()))
+      await rm(root, { recursive: true, force: true })
     }
   },
 )

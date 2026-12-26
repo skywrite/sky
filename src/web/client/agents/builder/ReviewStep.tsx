@@ -28,6 +28,32 @@ export interface ReviewPhoto {
   change: (file: File | null) => Promise<void>
 }
 
+export function activeDefaultsSummary(draft: Draft): string {
+  const mode =
+    draft.finalReview === undefined
+      ? 'Private drafts'
+      : draft.suggest
+        ? draft.checkFirst
+          ? 'Autonomous (checks approach first)'
+          : 'Autonomous'
+        : draft.checkFirst
+          ? 'On request (checks approach first)'
+          : 'On request'
+  const completion = draft.finalReview === false ? 'Auto-completes verified work' : 'Requires final review'
+  const checkout = draft.automaticPurchases ? 'Automatic checkout rules on' : ''
+  let models = 'Separate AI connections'
+  if (draft.shared) {
+    const req = draft.requests.trim()
+    const img = draft.images.trim()
+    const price = draft.openRouterPrice?.trim()
+    const caps = [req && `${req} req/day`, img && `${img} img/day`, price && `OpenRouter ≤ $${price}/1M`].filter(
+      Boolean,
+    )
+    models = caps.length ? `Uses your AI connections (${caps.join(', ')})` : 'Uses your AI connections (no daily limit)'
+  }
+  return [mode, completion, checkout, models].filter(Boolean).join(' · ')
+}
+
 export function ReviewStep({
   draft,
   change,
@@ -425,6 +451,9 @@ export function ReviewStep({
           <p role="alert">Install SmolVM on this computer to create {name}. You can save the brief now.</p>
         )}
         {error && <p role="alert">{error}</p>}
+        <p className="builder-defaults" aria-live="polite">
+          {activeDefaultsSummary(draft)}
+        </p>
         <div className="builder-pair">
           <small>
             {draft.photoRevision && 'Sky will use your uploaded photo. '}

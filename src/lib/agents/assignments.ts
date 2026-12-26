@@ -47,6 +47,12 @@ export const AssignmentCommand = z.discriminatedUnion('action', [
 ])
 export type AssignmentCommand = z.infer<typeof AssignmentCommand>
 
+const AssignmentTodo = z.strictObject({
+  title: z.string().max(240),
+  done: z.boolean(),
+  blockedBy: z.string().max(160).optional(),
+})
+
 const Summary = z.strictObject({
   ...review,
   title: z.string().max(200),
@@ -57,6 +63,8 @@ const Summary = z.strictObject({
     .string()
     .regex(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
     .optional(),
+  awaitingGoAhead: z.boolean().optional(),
+  hasOpenInvitation: z.boolean().optional(),
 })
 export type AssignmentSummary = z.infer<typeof Summary>
 const Details = Summary.extend({
@@ -67,13 +75,16 @@ const Details = Summary.extend({
   steeringRevision: review.revision.optional(),
   preview: AssignmentPreview.optional(),
   products: ProductList.optional(),
-  awaitingGoAhead: z.boolean().optional(),
   policy: WorkPolicy.optional(),
   availablePolicy: WorkPolicy.optional(),
   invitations: z.array(z.strictObject({ revision: review.revision, summary: z.string().max(160) })).optional(),
   choices: z
     .array(z.strictObject({ index: z.number().int().nonnegative(), choice: z.enum(['pass', 'research']) }))
     .optional(),
+  todos: z.array(AssignmentTodo).max(32).optional(),
+  attemptCount: z.number().int().nonnegative().max(10000).optional(),
+  runStartedAt: z.string().max(40).optional(),
+  verificationReasons: z.array(z.string().max(1000)).max(20).optional(),
 })
 export type AssignmentDetails = z.infer<typeof Details>
 export const AssignmentReport = z.strictObject({

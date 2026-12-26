@@ -20,6 +20,7 @@ import {
 } from '#lib/agents/host.ts'
 import { Access } from '#lib/agents/inference/manager.ts'
 import { interviewRequest } from '#lib/agents/interview.ts'
+import { lessonCommand } from '#lib/agents/lessons.ts'
 import { updateAnswer, updateReview } from '#lib/agents/maintenance/review.ts'
 import type { Idea } from '#lib/agents/outcomes.ts'
 import { productReport, productReview } from '#lib/agents/productReview.ts'
@@ -46,7 +47,21 @@ import { requestRoutes } from './requests.ts'
 import { builderSessions } from './sessions.ts'
 
 // Older owner installations validate a strict protocol. Only include live feedback controls when requested.
-function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+export function compatibleProgress(report: AssignmentReport, query: Record<string, string>) {
+  if (query.visibility !== '1') {
+    for (const item of report.items) {
+      delete item.awaitingGoAhead
+      delete item.hasOpenInvitation
+    }
+    if (report.selected) {
+      const selected = report.selected
+      delete selected.hasOpenInvitation
+      delete selected.todos
+      delete selected.attemptCount
+      delete selected.runStartedAt
+      delete selected.verificationReasons
+    }
+  }
   if (query.decisions !== '1' && report.selected) {
     const selected = report.selected
     delete selected.policy
@@ -80,6 +95,10 @@ function compatibleProgress(report: AssignmentReport, query: Record<string, stri
   delete report.selected.resumeAt
 }
 
+// Programmatic POST /agents/_api/ callers keep safe explicit-opt-in defaults:
+// - Omitting `setup.workPolicy` leaves the agent on the legacy/private-draft policy derived from its brief
+//   (no autonomous execution, auto-completion, or automatic checkout unless explicitly requested).
+// - Omitting `setup.models` keeps shared host AI connections disabled (separate connections only).
 const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
@@ -165,6 +184,22 @@ export function createAgentRoutes(
     if (!c.req.header('content-type')?.startsWith('application/json') || !edit.success)
       return c.json({ message: 'Check the folder name and permissions. No access changed.' }, 400)
     return c.json(await host.workspace.folders(key, edit.data))
+  })
+  app.on(['GET', 'POST'], '/:key/lessons', ownerOnly, standardLimit, async (c) => {
+    if (!host.workspace) return c.notFound()
+    const key = c.req.param('key')
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.method === 'GET') return c.json(await host.workspace.lessons(key))
+    const origin = c.req.header('origin')
+    if (
+      !c.req.header('content-type')?.startsWith('application/json') ||
+      (origin && origin !== new URL(c.req.url).origin)
+    )
+      return c.json({ message: 'Submit changes from the owner’s Sky.' }, 403)
+    const parsed = lessonCommand.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success)
+      return c.json({ message: 'Enter a lesson up to 400 characters and refresh before saving.' }, 400)
+    return c.json(await host.workspace.lessons(key, parsed.data))
   })
   const sessions = builderSessions(sessionDir)
   app.use('/builder/*', ownerOnly, async (c, next) => {
@@ -492,6 +527,8 @@ export function createAgentRoutes(
         400,
       )
     }
+    // Keep raw API creation explicit-opt-in: `setup?.workPolicy` and `setup?.models` are applied
+    // only when explicitly passed (unlike the web builder UI, which discloses and sends its defaults).
     const { setup, session, ...brief } = parsed.data
     if (setup?.models && !host.inference)
       return c.json(

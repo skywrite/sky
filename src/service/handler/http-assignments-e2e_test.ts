@@ -15,6 +15,9 @@ import * as assets from '#lib/agents/image.ts'
 import * as software from '#lib/agents/software/activity.ts'
 import * as terminal from '#lib/agents/terminal/mod.ts'
 import { pressRelations, waitForGoAhead, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
+import { hash } from '#lib/outbox/files.ts'
+import { draftActivity } from '#lib/workstreams/assignment.ts'
+import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from '#lib/workstreams/runner.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
@@ -2155,3 +2158,143 @@ test('a request for an image renders once and returns only the agent’s private
     await close()
   }
 })
+
+test(
+  {
+    name: 'Work renders progress todos, verification feedback, broker errors, and Ask for changes on completed work',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, store, host, execution, send, get, close } = await fixture()
+    host.broker = {
+      profile: async () => {
+        throw new Error('Broker channel disconnected.')
+      },
+      prepare: () => undefined,
+      beginWork: async () => async () => {},
+    } as unknown as AgentsHost['broker']
+    execution.draft = async (context) =>
+      context.feedback
+        ? { summary: 'Updated with your changes.', draft: 'Updated draft text.', question: '' }
+        : { summary: 'Draft prepared.', draft: 'Initial verified result.', question: '' }
+    execution.verifyAction = async (context) => ({
+      satisfied: true,
+      rationale: 'Verified against the brief.',
+      artifactEvidence: [(context.artifact as { content: string }).content.trim()],
+      sourceEvidence: [],
+      missingInputs: [],
+      requiresExternalResult: false,
+    })
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+
+      // Create an assignment and mark it auto-completed (unapproved) with todos + verification feedback.
+      const accepted = AssignmentReport.parse(
+        await (await send({ ...handoff(), title: 'Catalog summary' })).json(),
+      ).selected!
+      const beforeComplete = await get(accepted.id)
+      const work = (await store.get(accepted.id))!
+      const task = work.activities.find((a) => a.id === draftActivity)!
+      task.state = 'done'
+      work.state = 'completed'
+      work.assignment!.completedDigest = hash(beforeComplete.draft)
+      updateProjectTodos(work, [
+        { title: 'Inspect catalog', done: false },
+        { title: 'Compare prices', done: false, blockedBy: 'owner' },
+      ])
+      updateProjectTodos(work, [{ title: 'Inspect catalog', done: true }])
+      await store.put(work, work.revision)
+
+      // Create a second waiting assignment with verification feedback reasons.
+      execution.draft = async () => ({ summary: 'Need confirmation.', draft: '', question: 'Confirm shipping date?' })
+      const waitingRes = AssignmentReport.parse(
+        await (await send({ ...handoff(), title: 'Shipping brief' })).json(),
+      ).selected!
+      await get(waitingRes.id)
+      const waitingWork = (await store.get(waitingRes.id))!
+      const waitingTask = waitingWork.activities.find((a) => a.id === draftActivity)!
+      waitingTask.actionVerification = {
+        satisfied: false,
+        rationale: 'Missing source evidence.',
+        artifactEvidence: [],
+        sourceEvidence: [],
+        missingInputs: ['Confirm carrier window.'],
+        requiresExternalResult: false,
+        outcome: 'needs_review',
+        reasons: ['Confirm carrier window.'],
+        runId: 'run-v1',
+        checkedAt: now,
+        policyRevision: 'p1',
+        sourceVersions: {},
+      }
+      await store.put(waitingWork, waitingWork.revision)
+
+      // Restore draft generator for reopening completed work.
+      execution.draft = async () => ({
+        summary: 'Updated after review.',
+        draft: 'Revised verified result.',
+        question: '',
+        todos: [{ title: 'Compare prices', done: true }],
+      })
+
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1240, height: 900 } })
+      page.setDefaultTimeout(8000)
+
+      // 1. Work list displays BrokerPanel problem alert even with 0 pending items.
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/work')
+      await page.getByRole('region', { name: 'Pending Approvals' }).getByRole('alert').waitFor()
+      const brokerAlert = await page.getByRole('region', { name: 'Pending Approvals' }).getByRole('alert').innerText()
+
+      // 2. Waiting assignment shows Verification Feedback and attempt count.
+      await page.getByRole('link', { name: /Shipping brief/ }).click()
+      await page.getByRole('region', { name: 'Verification Feedback' }).getByText('Confirm carrier window.').waitFor()
+      const attemptVisible = await page.getByText(/1 attempt/).isVisible()
+
+      // 3. Auto-completed assignment shows Progress Checklist and Ask for changes, and reopens cleanly.
+      await page.getByRole('link', { name: '‹ All work' }).click()
+      await page.getByRole('link', { name: /Catalog summary/ }).click()
+      const checklist = page.getByRole('region', { name: 'Progress Checklist' })
+      await checklist.getByText('Progress · 1 of 2 done').waitFor()
+      await checklist.getByText(/Waiting on your reply/).waitFor()
+      await page.getByRole('button', { name: 'Ask for changes', exact: true }).click()
+      await page.getByLabel('Feedback for a revision').fill('Include delivery lead times.')
+      await page.getByRole('button', { name: 'Request changes', exact: true }).click()
+      await page.getByRole('button', { name: 'Approve draft', exact: true }).waitFor()
+      const revised = await get(accepted.id)
+
+      // 4. Approve the draft and confirm Ask for changes is NOT available on approved work.
+      await page.getByRole('button', { name: 'Approve draft', exact: true }).click()
+      await page.getByText('Approved Draft', { exact: true }).waitFor()
+      const askChangesOnApproved = await page.getByRole('button', { name: 'Ask for changes', exact: true }).count()
+
+      assert({
+        given: 'a broker load error, verification reasons, todos, and completed -> revised -> approved work',
+        should: 'render broker error, checklist, verification feedback, reopen completed work, and lock approved work',
+        actual: {
+          brokerAlert: brokerAlert.length > 0,
+          attemptVisible,
+          revisedStatus: revised.status,
+          revisedDraft: revised.draft.trim(),
+          askChangesOnApproved,
+        },
+        expected: {
+          brokerAlert: true,
+          attemptVisible: true,
+          revisedStatus: 'review',
+          revisedDraft: 'Revised verified result.',
+          askChangesOnApproved: 0,
+        },
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)

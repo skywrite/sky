@@ -87,7 +87,7 @@ function BrokerApprovals({ agent }: { agent: AgentSummary }) {
     }
   }
 
-  if (!report?.pending.length && !error && !notice) return null
+  if (!report?.pending.length && !error && !problem && !notice) return null
 
   return (
     <section className="sky-agent-info sky-broker" aria-label="Pending Approvals">

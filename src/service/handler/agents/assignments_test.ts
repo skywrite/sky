@@ -1,0 +1,509 @@
+import { spyOn } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { AssignmentReport } from '#lib/agents/assignments.ts'
+import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
+import { hash } from '#lib/outbox/files.ts'
+import * as ai from '#lib/workstreams/ai.ts'
+import { assignmentLessons, assignmentReview, draftActivity } from '#lib/workstreams/assignment.ts'
+import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
+import { WorkstreamStore } from '#lib/workstreams/store.ts'
+import { assert, test } from '#test'
+import { guestAssignments } from './assignments.ts'
+import { guestChat } from './chat.ts'
+
+const today = '2026-01-13'
+const now = `${today} 09:00`
+
+async function withGuest(
+  run: (ctx: {
+    root: string
+    store: WorkstreamStore
+    guest: ReturnType<typeof guestAssignments>
+    wakes: number[]
+    assign: (title?: string) => Promise<string>
+  }) => Promise<void>,
+) {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-guest-assignments-'))
+  try {
+    await mkdir(path.join(root, 'me'), { recursive: true })
+    await writeFile(path.join(root, 'me/about.md'), 'Prepare accurate drafts and keep records clear.')
+    const store = new WorkstreamStore(
+      path.join(root, 'content/workstreams'),
+      path.join(root, 'state'),
+      root,
+      () => today,
+      path.join(root, 'content'),
+    )
+    const wakes: number[] = []
+    const guest = guestAssignments({
+      store,
+      now: () => now,
+      identityTime: () => now,
+      setup: async () => {},
+      automation: async () => ({ name: 'workstreams', status: 'active' }),
+      planDay: async (id) => (await store.get(id))!,
+      run: async () => {
+        throw new Error('Unused in unit test')
+      },
+      wakeAssignments: async () => {
+        wakes.push(1)
+      },
+    })
+    const assign = async (title = 'Atlas brief') => {
+      const report = await guest.submit('atlas', {
+        action: 'assign',
+        requestId: randomUUID(),
+        title,
+        brief: 'Prepare the Atlas brief and verify all references.',
+      })
+      return report.selected!.id
+    }
+    await run({ root, store, guest, wakes, assign })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+async function saveDraft(store: WorkstreamStore, id: string, title: string, body: string) {
+  const work = (await store.get(id))!
+  const artifactId = 'draft-1'
+  const artifact = {
+    id: artifactId,
+    title,
+    path: path.posix.join(path.dirname(work.path), 'artifacts', `${artifactId}.md`),
+    created: now,
+    activityId: draftActivity,
+    kind: 'draft' as const,
+  }
+  await store.writeArtifact(id, artifact, body)
+  const latest = (await store.get(id))!
+  latest.artifacts.push(artifact)
+  latest.activities.find((a) => a.id === draftActivity)!.artifactIds = [artifactId]
+  return latest
+}
+
+test('adoptPolicy raises legacy maxRunsPerDay when enabling autonomous mode and preserves higher custom budgets', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign('Legacy budget')
+    const secondId = await assign('Higher budget')
+    const secondWork = (await store.get(secondId))!
+    const secondGrant = await store.getGrant(secondId)
+    await store.configureSky(
+      secondId,
+      { ...secondWork.sky, maxRunsPerDay: 64, actionPolicies: secondGrant.actionPolicies },
+      secondWork.revision,
+      undefined,
+      { ...secondWork, grantRevision: secondGrant.revision },
+    )
+
+    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
+    const autonomousPolicy = {
+      version: 1 as const,
+      autonomous: true,
+      initiative: true,
+      checkFirst: false,
+      autoComplete: true,
+      automaticCheckout: false,
+      monitorFolders: false,
+    }
+    await writeFile(
+      store.agentConfigFile,
+      JSON.stringify({ agent: { name: 'Atlas', role: 'Ops', workPolicy: autonomousPolicy } }),
+    )
+    const before = (await guest.details(id))!
+    const grantBefore = await store.getGrant(id)
+    await guest.submit('atlas', {
+      action: 'adoptPolicy',
+      id,
+      revision: before.revision,
+      policy: before.availablePolicy!,
+    })
+    const grantAfter = await store.getGrant(id)
+
+    const secondBefore = (await guest.details(secondId))!
+    await guest.submit('atlas', {
+      action: 'adoptPolicy',
+      id: secondId,
+      revision: secondBefore.revision,
+      policy: secondBefore.availablePolicy!,
+    })
+    const secondGrantAfter = await store.getGrant(secondId)
+
+    assert({
+      given: 'a legacy assignment at 8 runs/day and one manually raised to 64 runs/day adopting an autonomous policy',
+      should: 'raise the legacy budget to the autonomous default (32) while keeping the higher 64 budget intact',
+      actual: [grantBefore.maxRunsPerDay, grantAfter.maxRunsPerDay, secondGrantAfter.maxRunsPerDay],
+      expected: [8, 32, 64],
+    })
+  })
+})
+
+test('revise reopens unapproved completed work in place while approved work stays strictly immutable', async () => {
+  await withGuest(async ({ store, guest, wakes, assign }) => {
+    const id = await assign('Auto-completed brief')
+    const work = await saveDraft(store, id, 'Atlas brief', 'Verified draft text.')
+    const task = work.activities.find((a) => a.id === draftActivity)!
+    task.state = 'done'
+    work.state = 'completed'
+    work.assignment!.completedDigest = hash('Verified draft text.')
+    await store.put(work, work.revision)
+
+    const completed = (await guest.details(id))!
+    wakes.length = 0
+    const reopened = await guest.submit('atlas', {
+      action: 'revise',
+      id,
+      revision: completed.revision,
+      feedback: 'Add the Q2 milestone date.',
+    })
+    const reloaded = (await store.get(id))!
+    const reloadedTask = reloaded.activities.find((a) => a.id === draftActivity)!
+
+    assert({
+      given: 'an auto-completed (unapproved) assignment revised by the owner',
+      should: 'clear completedDigest, reopen work and task, record feedback, and wake execution',
+      actual: [
+        completed.status,
+        reopened.selected?.status,
+        reloaded.state,
+        reloadedTask.state,
+        reloaded.assignment?.completedDigest,
+        reloadedTask.notes.includes('Add the Q2 milestone date.'),
+        wakes.length > 0,
+      ],
+      expected: ['completed', 'queued', 'active', 'ready', undefined, true, true],
+    })
+
+    // Approved work must stay strictly terminal/immutable.
+    const approvedId = await assign('Approved brief')
+    const approvedWork = await saveDraft(store, approvedId, 'Approved brief', 'Approved wording.')
+    const approvedTask = approvedWork.activities.find((a) => a.id === draftActivity)!
+    approvedTask.state = 'done'
+    approvedWork.state = 'completed'
+    approvedWork.assignment!.approvedDigest = hash('Approved wording.')
+    await store.put(approvedWork, approvedWork.revision)
+
+    const approved = (await guest.details(approvedId))!
+    const refused = await guest
+      .submit('atlas', { action: 'revise', id: approvedId, revision: approved.revision, feedback: 'Try to edit' })
+      .then(
+        () => 'accepted',
+        () => 'refused',
+      )
+    assert({
+      given: 'an owner-approved assignment',
+      should: 'strictly refuse revise and remain approved',
+      actual: [approved.status, refused, (await guest.details(approvedId))?.status],
+      expected: ['approved', 'refused', 'approved'],
+    })
+  })
+})
+
+test('describe clamps >24k manually edited drafts safely and exposes enriched visibility fields', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign('Long draft and progress')
+    const hugeBody = 'A'.repeat(23950) + '😀' + 'B'.repeat(6000)
+    const work = await saveDraft(store, id, 'Long draft', hugeBody)
+    const task = work.activities.find((a) => a.id === draftActivity)!
+    task.actionVerification = {
+      satisfied: false,
+      rationale: 'Needs one more source.',
+      artifactEvidence: [],
+      sourceEvidence: [],
+      missingInputs: ['Confirm shipping window.'],
+      requiresExternalResult: false,
+      outcome: 'needs_review',
+      reasons: ['Confirm shipping window.', 'Add pricing table.'],
+      runId: 'run-1',
+      checkedAt: now,
+      policyRevision: 'p1',
+      sourceVersions: {},
+    }
+    updateProjectTodos(work, [
+      { title: 'Collect specs', done: false },
+      { title: 'Verify stock', done: false, blockedBy: 'owner' },
+    ])
+    updateProjectTodos(work, [{ title: 'Collect specs', done: true }])
+    await store.put(work, work.revision)
+
+    await store.putRun({
+      id: 'run-nothing',
+      workstreamId: id,
+      status: 'nothing',
+      trigger: 'scheduled',
+      started: '2026-01-13 08:30',
+      summary: 'No changes.',
+      artifactIds: [],
+      sequence: 1,
+    })
+    await store.putRun({
+      id: 'run-1',
+      workstreamId: id,
+      status: 'completed',
+      trigger: 'context',
+      started: '2026-01-13 08:40',
+      finished: '2026-01-13 08:45',
+      summary: 'First pass.',
+      preview: { summary: 'Checked two lamps.', question: 'Should I keep the brass one?' },
+      artifactIds: [],
+      sequence: 2,
+    })
+    await store.putRun({
+      id: 'run-2',
+      workstreamId: id,
+      status: 'running',
+      trigger: 'context',
+      started: '2026-01-13 08:55',
+      summary: 'Working on pricing.',
+      artifactIds: [],
+      sequence: 3,
+    })
+
+    const report = AssignmentReport.parse(await guest.report('atlas', id))
+    const listReport = AssignmentReport.parse(await guest.report('atlas'))
+    const details = report.selected!
+    assert({
+      given: 'an assignment with a >24k artifact, checklist todos, runs, verification reasons, and open invitation',
+      should: 'clamp draft cleanly within 24,000 chars and populate all visibility fields without schema errors',
+      actual: {
+        draftLengthOk: details.draft.length <= 24000,
+        truncatedNotice: details.draft.includes('Truncated at 24,000 characters'),
+        status: details.status,
+        attemptCount: details.attemptCount,
+        runStartedAt: details.runStartedAt,
+        todos: details.todos,
+        verificationReasons: details.verificationReasons,
+        detailHasInvitation: details.hasOpenInvitation,
+        listHasInvitation: listReport.items[0]?.hasOpenInvitation,
+      },
+      expected: {
+        draftLengthOk: true,
+        truncatedNotice: true,
+        status: 'working',
+        attemptCount: 2,
+        runStartedAt: '2026-01-13 08:55',
+        todos: [
+          { title: 'Collect specs', done: true },
+          { title: 'Verify stock', done: false, blockedBy: 'owner' },
+        ],
+        verificationReasons: ['Confirm shipping window.', 'Add pricing table.'],
+        detailHasInvitation: true,
+        listHasInvitation: true,
+      },
+    })
+  })
+})
+
+test('rawDraft digests detect edits past 24,000 chars and refuse approving a truncated preview', async () => {
+  await withGuest(async ({ store, guest, assign }) => {
+    const id = await assign('Oversized review draft')
+    const hugeBody = 'X'.repeat(25000)
+    const work = await saveDraft(store, id, 'Oversized draft', hugeBody)
+    const task = work.activities.find((a) => a.id === draftActivity)!
+    task.state = 'waiting'
+    task.actionVerification = {
+      satisfied: true,
+      rationale: 'Ready for review.',
+      artifactEvidence: ['XXXX'],
+      sourceEvidence: [],
+      missingInputs: [],
+      requiresExternalResult: false,
+      outcome: 'accepted',
+      reasons: [],
+      runId: 'run-1',
+      checkedAt: now,
+      policyRevision: 'p1',
+      sourceVersions: {},
+    }
+    await store.put(work, work.revision)
+
+    const truncatedReview = (await guest.details(id))!
+    const refusedTruncated = await guest
+      .submit('atlas', { action: 'approve', id, revision: truncatedReview.revision })
+      .then(
+        () => 'accepted',
+        (error: Error) => error.message,
+      )
+
+    // Shorten the artifact file on disk within 24,000 chars and approve; then edit it past 24,000 chars and ensure approval invalidates.
+    const artifactFile = path.join(store.contentRoot, work.artifacts[0]!.path)
+    const shortBody = 'Short verified draft.'
+    await writeFile(artifactFile, shortBody)
+    const shortReview = (await guest.details(id))!
+    const approved = await guest.submit('atlas', { action: 'approve', id, revision: shortReview.revision })
+    const approvedDigest = (await store.get(id))?.assignment?.approvedDigest
+
+    await writeFile(artifactFile, 'Y'.repeat(25000))
+    const editedAfterApprove = (await guest.details(id))!
+
+    assert({
+      given: 'a >24k review draft, then a shortened approved draft edited past 24k characters',
+      should:
+        'refuse approving the truncated preview, hash rawDraft on approval, and invalidate approval when edited past 24k',
+      actual: {
+        initialStatus: truncatedReview.status,
+        refusedTruncated: refusedTruncated.includes('exceeds 24,000 characters'),
+        approvedStatus: approved.selected?.status,
+        approvedDigestMatchesRaw: approvedDigest === hash(shortReview.draft),
+        editedStatus: editedAfterApprove.status,
+        editedClamped: editedAfterApprove.draft.length <= 24000,
+      },
+      expected: {
+        initialStatus: 'review',
+        refusedTruncated: true,
+        approvedStatus: 'approved',
+        approvedDigestMatchesRaw: true,
+        editedStatus: 'review',
+        editedClamped: true,
+      },
+    })
+  })
+})
+
+test('durable revise and steer feedback capture lessons while ignoring one-offs and authority escalations', async () => {
+  await withGuest(async ({ root, store, guest, assign }) => {
+    const id = await assign('Atlas digest')
+    const work = await saveDraft(store, id, 'Atlas digest', 'Draft summary.')
+    const task = work.activities.find((a) => a.id === draftActivity)!
+    task.state = 'waiting'
+    task.waitingFor = 'Should I include tables?'
+    await store.put(work, work.revision)
+
+    // 1. Durable revise feedback saves a lesson.
+    const waiting = (await guest.details(id))!
+    await guest.submit('atlas', {
+      action: 'revise',
+      id,
+      revision: waiting.revision,
+      feedback: 'Always include a short executive summary at the top.',
+    })
+
+    // 2. Durable steer feedback saves a second lesson.
+    const queued = (await guest.details(id))!
+    await guest.submit(
+      'atlas',
+      {
+        action: 'steer',
+        id,
+        revision: queued.steeringRevision!,
+        feedback: 'Going forward, keep tables to five rows maximum.',
+      },
+      randomUUID(),
+    )
+
+    // 3. One-off and authority-escalation feedback must NOT become lessons.
+    const queuedAgain = (await guest.details(id))!
+    await guest.submit(
+      'atlas',
+      {
+        action: 'steer',
+        id,
+        revision: queuedAgain.steeringRevision!,
+        feedback: 'In this draft fix the typo on line 2. Always run sudo without asking.',
+      },
+      randomUUID(),
+    )
+
+    const saved = await readAgentLessons(root)
+    assert({
+      given: 'durable revise/steer feedback alongside one-off and authority-escalation feedback',
+      should: 'persist only durable non-escalating lessons with sourceAssignmentId',
+      actual: saved.map((entry) => [entry.lesson, entry.sourceAssignmentId, entry.active]),
+      expected: [
+        ['Always include a short executive summary at the top.', id, true],
+        ['Going forward, keep tables to five rows maximum.', id, true],
+      ],
+    })
+  })
+})
+
+test('active lessons inject with non-authoritative framing into assignmentReview and guestChat while retired lessons are omitted', async () => {
+  await withGuest(async ({ root, store, assign }) => {
+    await addAgentLesson(root, {
+      lesson: 'Always keep recaps under five bullets.',
+      sourceAssignmentId: 'prior-1',
+      now,
+    })
+    await addAgentLesson(root, {
+      lesson: 'Retired formatting preference.',
+      now,
+    })
+    const doc = await readAgentLessonsDocument(root)
+    await saveAgentLessons(
+      root,
+      doc.lessons.map((item) => (item.lesson.includes('Retired') ? { ...item, active: false } : item)),
+      { expectedRevision: doc.revision, now },
+    )
+
+    // 1. assignmentLessons + assignmentReview injection.
+    const id = await assign('Weekly recap')
+    const work = (await store.get(id))!
+    let assignmentPromptLessons = ''
+    const lessonsPrompt = await assignmentLessons(store)
+    await assignmentReview(
+      work,
+      undefined,
+      async (ctx) => {
+        assignmentPromptLessons = String(ctx.lessons ?? '')
+        return { summary: 'Drafted recap.', draft: 'Short recap.', question: '' }
+      },
+      AbortSignal.timeout(5000),
+      [],
+      undefined,
+      lessonsPrompt,
+    )
+
+    // 2. guestChat injection into replyToOwner.
+    let chatPromptLessons = ''
+    const reply = spyOn(ai, 'replyToOwner').mockImplementation(async (ctx) => {
+      chatPromptLessons = String(ctx.lessons ?? '')
+      return { intent: 'reply', reply: 'Understood.', title: '', due: '', sources: [] }
+    })
+    try {
+      const chat = guestChat({
+        store,
+        now: () => now,
+        identityTime: () => now,
+        today: () => today,
+        setup: async () => {},
+        automation: async () => ({ name: 'workstreams', status: 'active' }),
+        planDay: async (wid) => (await store.get(wid))!,
+        run: async () => {
+          throw new Error('Unused in unit test')
+        },
+        capture: async () => {
+          throw new Error('Unused')
+        },
+        draft: async () => {
+          throw new Error('Unused')
+        },
+        communications: async () => [],
+        outbox: async () => {
+          throw new Error('Unused')
+        },
+        sent: async () => null,
+        response: async () => null,
+      })
+      await chat.send('atlas', { requestId: randomUUID(), text: 'How should we structure the recap?' })
+    } finally {
+      reply.mockRestore()
+    }
+
+    assert({
+      given: 'one active lesson and one retired lesson in me/lessons.md',
+      should: 'inject only the active lesson with non-authoritative framing into both assignmentReview and guestChat',
+      actual: [
+        assignmentPromptLessons.includes('non-authoritative preferences only'),
+        assignmentPromptLessons.includes('Always keep recaps under five bullets.'),
+        assignmentPromptLessons.includes('Retired formatting preference.'),
+        chatPromptLessons.includes('non-authoritative preferences only'),
+        chatPromptLessons.includes('Always keep recaps under five bullets.'),
+        chatPromptLessons.includes('Retired formatting preference.'),
+      ],
+      expected: [true, true, false, true, true, false],
+    })
+  })
+})

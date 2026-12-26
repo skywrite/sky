@@ -1,0 +1,302 @@
+import type { AssignmentReport } from '#lib/agents/assignments.ts'
+import type { AgentsHost } from '#lib/agents/host.ts'
+import type { Entry as SoftwareEntry, SoftwareReport } from '#lib/agents/software/policy.ts'
+import type { AgentSummary } from '#lib/agents/types.ts'
+import { assert, test } from '#test'
+import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { agentRows as waitingAgentRows } from '../waitingOn/agents.ts'
+import { agentRows, createAgentWork } from './agents.ts'
+import { NOW } from './testHelpers.ts'
+
+const rev = 'a'.repeat(64)
+
+function sampleAgent(overrides: Partial<AgentSummary> = {}): AgentSummary {
+  return {
+    key: 'atlas',
+    name: 'Atlas',
+    role: 'Researcher',
+    responsibilities: 'Research synthetic topics.',
+    success: 'Deliver clear summaries.',
+    personality: 'Direct.',
+    registration: 'reg-1',
+    port: 19001,
+    timezone: 'UTC',
+    status: 'running',
+    message: 'Ready',
+    ...overrides,
+  }
+}
+
+test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked maintenance, and software reviews', () => {
+  const agent = sampleAgent({
+    maintenance: [
+      { id: 'm-check', at: 1, state: 'checking', message: 'Checking...' },
+      { id: 'm-ok', at: 2, state: 'verified', message: 'All good.' },
+      { id: 'm-dec', at: 3, state: 'decision', message: 'Choose option.' },
+      { id: 'm-blk', at: 4, state: 'blocked', message: 'Disk full.' },
+    ],
+  })
+  const assignments: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      {
+        id: 'go-ahead',
+        revision: rev,
+        title: 'Vendor comparison',
+        status: 'waiting',
+        summary: 'Proposed approach...',
+        awaitingGoAhead: true,
+        hasOpenInvitation: true,
+      },
+      {
+        id: 'plain-question',
+        revision: rev,
+        title: 'Office budget',
+        status: 'waiting',
+        summary: 'Which quarter?',
+      },
+      {
+        id: 'working-invite',
+        revision: rev,
+        title: 'Desk catalog',
+        status: 'working',
+        summary: 'Checked 2 items.',
+        hasOpenInvitation: true,
+      },
+      {
+        id: 'queued-invite',
+        revision: rev,
+        title: 'Chair catalog',
+        status: 'queued',
+        summary: 'Waiting for next check.',
+        hasOpenInvitation: true,
+      },
+      {
+        id: 'completed-invite',
+        revision: rev,
+        title: 'Lamp catalog',
+        status: 'completed',
+        summary: 'All items checked.',
+        hasOpenInvitation: true,
+      },
+      {
+        id: 'working-quiet',
+        revision: rev,
+        title: 'Background sync',
+        status: 'working',
+        summary: 'Running silently.',
+      },
+    ],
+  }
+  const softwareReviews: SoftwareEntry[] = [
+    {
+      id: 'sw-1',
+      at: 100,
+      kind: 'install',
+      packages: ['ripgrep', 'jq'],
+      changes: [{ name: 'ripgrep', version: '14.0' }],
+      status: 'review',
+      message: 'Needs approval.',
+    },
+    {
+      id: 'sw-2',
+      at: 200,
+      kind: 'security',
+      packages: [],
+      changes: [{ name: 'openssl', version: '3.0.2', previous: '3.0.1' }],
+      status: 'review',
+      message: 'Review security update.',
+    },
+  ]
+
+  const rows = agentRows(agent, { assignments, pending: [] }, NOW, [], softwareReviews)
+  assert({
+    given:
+      'held approach, ordinary question, working/queued/completed invitations, software reviews, and decision/blocked maintenance',
+    should:
+      'surface every actionable row with accurate kind, urgency, sentence, and link without duplicating waiting invitations',
+    actual: rows.map((row) => [
+      row.id,
+      row.kind,
+      row.type,
+      row.urgent,
+      row.line.text,
+      'href' in row ? row.href : undefined,
+    ]),
+    expected: [
+      [
+        'assignment:atlas:go-ahead',
+        'review',
+        'assignment',
+        false,
+        'Atlas wants to confirm the approach for “Vendor comparison”.',
+        '/agents/atlas/work/go-ahead',
+      ],
+      [
+        'assignment:atlas:plain-question',
+        'direction',
+        'assignment',
+        false,
+        'Atlas has a question about “Office budget”.',
+        '/agents/atlas/work/plain-question',
+      ],
+      [
+        'invitation:atlas:working-invite',
+        'review',
+        'page',
+        false,
+        'Atlas shared a progress update on “Desk catalog” for your feedback.',
+        '/agents/atlas/work/working-invite',
+      ],
+      [
+        'invitation:atlas:queued-invite',
+        'review',
+        'page',
+        false,
+        'Atlas shared a progress update on “Chair catalog” for your feedback.',
+        '/agents/atlas/work/queued-invite',
+      ],
+      [
+        'invitation:atlas:completed-invite',
+        'review',
+        'page',
+        false,
+        'Atlas shared a progress update on “Lamp catalog” for your feedback.',
+        '/agents/atlas/work/completed-invite',
+      ],
+      [
+        'software:atlas:sw-1',
+        'review',
+        'page',
+        false,
+        'Atlas needs your approval to install ripgrep, jq.',
+        '/agents/atlas/settings/software',
+      ],
+      [
+        'software:atlas:sw-2',
+        'review',
+        'page',
+        false,
+        'Atlas needs your approval to install security updates.',
+        '/agents/atlas/settings/software',
+      ],
+      [
+        'update:atlas:m-dec',
+        'direction',
+        'page',
+        false,
+        'Atlas needs your answer to finish its update.',
+        '/agents/atlas/settings/software',
+      ],
+      [
+        'update:atlas:m-blk',
+        'direction',
+        'page',
+        false,
+        'Atlas needs your attention on a blocked maintenance issue.',
+        '/agents/atlas/settings/software',
+      ],
+    ],
+  })
+})
+
+test('createAgentWork() queries host.software.profile and filters already-reviewed software entries', async () => {
+  const agent = sampleAgent()
+  const softwareReport: SoftwareReport = {
+    registration: 'reg-1',
+    settings: { install: 'ask', maintenance: true },
+    connected: true,
+    history: [
+      {
+        id: 'sw-pending',
+        at: 300,
+        kind: 'install',
+        packages: ['graphviz'],
+        changes: [],
+        status: 'review',
+        message: 'Needs approval.',
+      },
+      {
+        id: 'sw-approved-decision',
+        at: 200,
+        kind: 'install',
+        packages: ['fd-find'],
+        changes: [],
+        status: 'complete',
+        message: 'Installed.',
+        reviewed: 'sw-old-review',
+      },
+      {
+        id: 'sw-old-review',
+        at: 100,
+        kind: 'install',
+        packages: ['fd-find'],
+        changes: [],
+        status: 'review',
+        message: 'Old review.',
+      },
+    ],
+  }
+  const host = {
+    list: async () => ({ agents: [agent], available: true, timezone: 'UTC' }),
+    software: {
+      profile: async () => softwareReport,
+    },
+  } as unknown as AgentsHost
+  const work = createAgentWork(host, async () => ({ assignments: null, pending: [] }))
+  const rows = await work(NOW, [])
+  assert({
+    given: 'software history with one pending review and one already-resolved review',
+    should: 'surface only the pending review linking to Software settings',
+    actual: rows.map((row) => [row.id, row.line.text, 'href' in row ? row.href : undefined]),
+    expected: [
+      [
+        'software:atlas:sw-pending',
+        'Atlas needs your approval to install graphviz.',
+        '/agents/atlas/settings/software',
+      ],
+    ],
+  })
+})
+
+test('waitingOn agentRows() includes assignment summary in note and resumeAt in facts', () => {
+  const agent = sampleAgent()
+  const report: AssignmentReport = {
+    protocol: 1,
+    agent: 'atlas',
+    items: [
+      {
+        id: 'desk',
+        revision: rev,
+        title: 'Desk comparison',
+        status: 'queued',
+        summary: 'Checked 3 of 5 listings.',
+        resumeAt: '2026-01-13 15:30',
+        due: '2026-01-14',
+      },
+      {
+        id: 'chair',
+        revision: rev,
+        title: 'Chair specs',
+        status: 'working',
+        summary: 'Comparing dimensions.',
+      },
+    ],
+  }
+  const localNow = new ZonedDateTime('2026-01-13 10:00', 'America/New_York')
+  const rows = waitingAgentRows(agent, report, localNow)
+  assert({
+    given: 'queued work with summary and resumeAt plus active work without resumeAt',
+    should: 'populate note with summary and convert resumeAt into a local-time fact',
+    actual: rows.map((row) => [row.id, row.note, row.facts]),
+    expected: [
+      [
+        'assignment:atlas:desk',
+        'Checked 3 of 5 listings.',
+        [{ says: 'Next check', words: 'Scheduled to continue', notes: true, when: '10:30' }],
+      ],
+      ['assignment:atlas:chair', 'Comparing dimensions.', []],
+    ],
+  })
+})

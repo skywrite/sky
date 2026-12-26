@@ -29,20 +29,25 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
     void load()
   }, [load])
 
-  const products = details?.status === 'waiting' && productReview(details.draft)
-  if (products && (asksForProductChoices(details.summary) || asksForWebAccess(details.summary)))
+  const products = details && ['waiting', 'review'].includes(details.status) && productReview(details.draft)
+  if (
+    products &&
+    (details.status === 'review' || asksForProductChoices(details.summary) || asksForWebAccess(details.summary))
+  )
     return (
       <Sheet need={need} close={close} navigate={navigate}>
         <p className="sky-ny-notes">
           Review {products.length === 1 ? 'the product photo' : 'the ' + products.length + ' product photos'} one at a
           time.{' '}
-          {asksForWebAccess(details.summary)
+          {details.status === 'waiting' && asksForWebAccess(details.summary)
             ? 'A reply cannot change website access. You can leave the lookup open and continue other items in Work.'
             : 'Choose what ' + name + ' should research or pass on.'}
         </p>
         <Actions navigate={navigate} acts={[{ label: 'Review in Work', href, primary: true }, tomorrow(props)]} />
       </Sheet>
     )
+
+  const awaitingGoAhead = details?.status === 'waiting' && Boolean(details.awaitingGoAhead)
 
   // The version shown is the version approved. If the work moved on meanwhile, the agent refuses.
   const submit = async (command: Pick<AssignmentCommand, 'action'> & { feedback?: string }, says: string) => {
@@ -73,14 +78,38 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
         run: (feedback) => submit({ action: 'revise', feedback }, `${name} has your changes for “${details?.title}”.`),
       },
     ],
-    waiting: [
-      {
-        label: 'Send answer',
-        effect: `${name} goes on as soon as it has your answer.`,
-        primary: true,
-        run: () => submit({ action: 'revise', feedback: answer.trim() }, `${name} has your answer and goes on.`),
-      },
-    ],
+    waiting: awaitingGoAhead
+      ? [
+          {
+            label: 'Approve approach',
+            effect: 'Starts work using this approach. Separate action approvals still apply.',
+            primary: true,
+            run: () =>
+              submit({ action: 'approveApproach' }, `You approved ${name}’s approach for “${details?.title}”.`),
+          },
+          {
+            label: 'Request changes',
+            step: {
+              label: 'What should change in the approach?',
+              placeholder: 'Focus on the top three options first',
+              send: `Send back to ${name}`,
+              effect: 'Updates the proposed approach and keeps it on hold until you approve.',
+            },
+            run: (feedback) =>
+              submit(
+                { action: 'revise', feedback },
+                `${name} updated the proposed approach for “${details?.title}”. It stays on hold until you approve.`,
+              ),
+          },
+        ]
+      : [
+          {
+            label: 'Send answer',
+            effect: `${name} goes on as soon as it has your answer.`,
+            primary: true,
+            run: () => submit({ action: 'revise', feedback: answer.trim() }, `${name} has your answer and goes on.`),
+          },
+        ],
     failed: [
       {
         label: 'Try again',
@@ -112,7 +141,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
           <DraftText text={details.draft} />
         </article>
       )}
-      {details?.status === 'waiting' && (
+      {details?.status === 'waiting' && !awaitingGoAhead && (
         <Textarea
           className="sky-ny-draft"
           label="Your answer"
@@ -126,7 +155,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
       )}
       <Actions
         navigate={navigate}
-        ready={details?.status !== 'waiting' || answer.trim() !== ''}
+        ready={details?.status !== 'waiting' || awaitingGoAhead || answer.trim() !== ''}
         acts={[
           ...(details ? (ways[details.status] ?? []) : problem ? [{ label: 'Try again', run: load }] : []),
           { label: 'Open in Work', href },

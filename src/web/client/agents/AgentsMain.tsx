@@ -123,6 +123,11 @@ function AgentPage({
                 Restarted at {clock(a.timezone).format(a.restarted)}
               </span>
             )}
+            {ready && !hostBrowser && (
+              <span className="sky-agent-remote-hint" title="Guest notebook links bind to 127.0.0.1 on the host Mac.">
+                Notebook links require local access on the host Mac
+              </span>
+            )}
             {a.portraitPending && <span role="status">Creating photo…</span>}
           </div>
         </div>

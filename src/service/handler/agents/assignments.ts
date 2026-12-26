@@ -8,7 +8,8 @@ import type {
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
 import { AgentError } from '#lib/agents/host.ts'
-import { configuredPolicy } from '#lib/agents/managedGuest.ts'
+import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
+import { assignmentLimits, configuredPolicy } from '#lib/agents/managedGuest.ts'
 import { legacyPolicy, policySummary } from '#lib/agents/types.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
@@ -20,7 +21,7 @@ import {
   openPreviews,
   latestFirst,
 } from '#lib/workstreams/assignment.ts'
-import { resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+import { plannedTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
@@ -31,6 +32,17 @@ type Projects = Pick<
   'store' | 'run' | 'setup' | 'automation' | 'planDay' | 'identityTime' | 'now' | 'wakeAssignments'
 >
 const changed = 'The assignment changed. Reload it and review the latest draft before deciding.'
+const maxDraftChars = 24000
+const truncationNotice =
+  '\n\n… (Truncated at 24,000 characters. Open this project in the agent’s notebook to view the full file.)'
+
+function clampDraft(text: string): string {
+  if (text.length <= maxDraftChars) return text
+  let cut = maxDraftChars - truncationNotice.length
+  const code = text.charCodeAt(cut - 1)
+  if (code >= 0xd800 && code <= 0xdbff) cut--
+  return text.slice(0, cut) + truncationNotice
+}
 
 /** Runs only inside the receiving Sky. Personal Sky never reads this notebook or its project records. */
 export function guestAssignments(projects: Projects) {
@@ -44,16 +56,19 @@ export function guestAssignments(projects: Projects) {
     const task = work.activities.find((a) => a.id === draftActivity)
     if (!isAssignment(work) || !task) throw new AgentError('Assignment unavailable. Check the agent’s Projects page.')
     const draftId = task.artifactIds.at(-1)
-    const draft = draftId
+    const rawDraft = draftId
       ? await store.readArtifact(work, draftId).then(
           (file) => file.content,
           () => '',
         )
       : ''
+    const draft = clampDraft(rawDraft)
     const approved = work.assignment?.approvedDigest
     const completed = work.assignment?.completedDigest
-    const revision = hash(JSON.stringify([work.revision, draftId, draft]))
-    const runs = detailed || (running && task.state === 'ready') ? await store.runs(work) : []
+    const revision = hash(JSON.stringify([work.revision, draftId, rawDraft]))
+    const needsRuns =
+      detailed || (running && task.state === 'ready') || (work.state === 'completed' && Boolean(completed) && !approved)
+    const runs = needsRuns ? await store.runs(work) : []
     const activeRun = runs.find((run) => run.status === 'running')
     const previous = latestFirst(runs).at(0)
     const progress = work.assignment?.progress
@@ -62,21 +77,21 @@ export function guestAssignments(projects: Projects) {
     if (work.state === 'canceled') {
       status = 'canceled'
       summary = 'Canceled by the owner.'
-    } else if (draftId && !draft.trim()) {
+    } else if (draftId && !rawDraft.trim()) {
       status = 'paused'
       summary = 'The latest draft is missing or unreadable. Restore it in the agent’s project before continuing.'
     } else if (work.state === 'paused' || (await store.getGrant(work.id)).mode === 'off') {
       status = 'paused'
       summary = 'The project or Sky’s responsibility is paused. Review it in the agent’s Projects page.'
-    } else if (approved && approved === hash(draft) && work.state === 'completed') {
+    } else if (approved && approved === hash(rawDraft) && work.state === 'completed') {
       status = 'approved'
       summary = 'Approved by the owner. Nothing was published.'
-    } else if (completed && completed === hash(draft) && work.state === 'completed') {
+    } else if (completed && completed === hash(rawDraft) && work.state === 'completed') {
       status = 'completed'
-    } else if (completed && draft) {
+    } else if (completed && rawDraft) {
       status = 'review'
       summary = 'This result changed after verification. Review the new wording.'
-    } else if (approved && draft) {
+    } else if (approved && rawDraft) {
       status = 'review'
       summary = 'This draft changed after approval. Review the new wording.'
     } else if (task.state === 'waiting') {
@@ -122,13 +137,13 @@ export function guestAssignments(projects: Projects) {
         (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.')
     }
     const active = (status === 'queued' || status === 'working') && !isHealthInvestigation(work)
-    const invitations =
-      detailed &&
+    const openInvitations =
       !isHealthInvestigation(work) &&
       !work.assignment?.awaitingGoAhead &&
       ['working', 'queued', 'waiting', 'review', 'completed'].includes(status)
         ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report)
         : []
+    const invitations = detailed ? openInvitations : []
     const invitation =
       sample === 'final' ? undefined : (invitations.find((i) => i.revision === sample) ?? invitations[0])
     const preview =
@@ -160,6 +175,20 @@ export function guestAssignments(projects: Projects) {
           )
         : undefined)
     if (active && preview && (!progress || activeRun?.preview)) summary = preview.summary
+    const todoList = detailed
+      ? plannedTodos(work)
+          .slice(0, 32)
+          .map(({ title, done, blockedBy }) => ({
+            title: title.slice(0, 240),
+            done,
+            ...(blockedBy && { blockedBy: blockedBy.slice(0, 160) }),
+          }))
+      : []
+    const attemptedCount = detailed ? runs.filter((run) => run.status !== 'nothing').length : 0
+    const verificationReasons =
+      detailed && task.actionVerification?.reasons.length
+        ? task.actionVerification.reasons.slice(0, 20).map((reason) => reason.slice(0, 1000))
+        : undefined
     return {
       id: work.id,
       title: work.title,
@@ -174,7 +203,8 @@ export function guestAssignments(projects: Projects) {
       preview,
       policy,
       availablePolicy: available && JSON.stringify(available) !== JSON.stringify(policy) ? available : undefined,
-      awaitingGoAhead: work.assignment?.awaitingGoAhead,
+      awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
+      hasOpenInvitation: openInvitations.length > 0 ? true : undefined,
       invitations: invitations.length
         ? invitations.map((i) => ({ revision: i.revision, summary: i.preview.summary.slice(0, 160) }))
         : undefined,
@@ -183,6 +213,10 @@ export function guestAssignments(projects: Projects) {
         ? work.history.flatMap((h) => (h.invitation === invitation.revision && h.selection ? [h.selection] : []))
         : undefined,
       resumeAt: status === 'queued' && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
+      todos: todoList.length ? todoList : undefined,
+      attemptCount: attemptedCount > 0 ? attemptedCount : undefined,
+      runStartedAt: detailed && activeRun ? activeRun.started.slice(0, 40) : undefined,
+      verificationReasons,
     }
   }
 
@@ -212,12 +246,15 @@ export function guestAssignments(projects: Projects) {
         draft: _draft,
         steeringRevision: _steer,
         preview: _sample,
-        awaitingGoAhead: _hold,
         policy: _policy,
         availablePolicy: _available,
         invitations: _invitations,
         products: _products,
         choices: _choices,
+        todos: _todos,
+        attemptCount: _attemptCount,
+        runStartedAt: _runStartedAt,
+        verificationReasons: _verificationReasons,
         ...summary
       } = details
       if (items.length < 100) items.push(summary)
@@ -253,7 +290,7 @@ export function guestAssignments(projects: Projects) {
     if (
       input.revision !== expected ||
       ['approved', 'canceled'].includes(current.status) ||
-      (current.status === 'completed' && !invitation)
+      (current.status === 'completed' && !invitation && input.action !== 'revise')
     )
       throw new AgentError(changed)
     const task = work.activities.find((a) => a.id === draftActivity)!
@@ -281,6 +318,9 @@ export function guestAssignments(projects: Projects) {
           task.state = 'waiting'
           task.waitingFor = proposedApproach(work.intent)
         }
+        const maxRunsPerDay = policy.autonomous
+          ? Math.max(grant.maxRunsPerDay, assignmentLimits(true, store.agentConfigFile).runsPerDay)
+          : grant.maxRunsPerDay
         work.history.push({ id: randomUUID(), actor: 'human', kind: input.action, at, summary: policySummary(policy) })
         await store.configureSky(
           work.id,
@@ -289,7 +329,7 @@ export function guestAssignments(projects: Projects) {
             mode: policy.autonomous ? 'drive' : 'assist',
             actionPolicies: grant.actionPolicies,
             decisionPolicies: grant.decisionPolicies,
-            maxRunsPerDay: grant.maxRunsPerDay,
+            maxRunsPerDay,
             maxRunsTotal: grant.maxRunsTotal,
           },
           work.revision,
@@ -311,20 +351,28 @@ export function guestAssignments(projects: Projects) {
         if (!invitation) throw new AgentError(changed)
         summary = 'Dismissed the request for feedback.'
         break
-      case 'approve':
+      case 'approve': {
         if (current.status !== 'review' || !current.draft) throw new AgentError(changed)
+        const draftId = task.artifactIds.at(-1)
+        const rawDraft = draftId
+          ? await store.readArtifact(work, draftId).then(
+              (file) => file.content,
+              () => '',
+            )
+          : ''
+        if (!rawDraft.trim()) throw new AgentError(changed)
+        if (rawDraft.length > maxDraftChars)
+          throw new AgentError(
+            'This draft exceeds 24,000 characters and was truncated in the preview. Review and shorten it in the agent’s notebook before approving.',
+          )
         delete assignment.completedDigest
-        assignment.approvedDigest = hash(current.draft)
+        assignment.approvedDigest = hash(rawDraft)
         task.state = 'done'
         task.waitingFor = ''
         work.state = 'completed'
-        summary =
-          'Approved draft ' +
-          task.artifactIds.at(-1) +
-          ' (' +
-          assignment.approvedDigest +
-          '). No publication authorized.'
+        summary = 'Approved draft ' + draftId + ' (' + assignment.approvedDigest + '). No publication authorized.'
         break
+      }
       case 'cancel':
         work.state = 'canceled'
         task.state = 'canceled'
@@ -369,7 +417,11 @@ export function guestAssignments(projects: Projects) {
         break
       case 'retry':
       case 'revise':
-        if (input.action === 'retry' ? current.status !== 'failed' : !['review', 'waiting'].includes(current.status))
+        if (
+          input.action === 'retry'
+            ? current.status !== 'failed'
+            : !['review', 'waiting', 'completed'].includes(current.status)
+        )
           throw new AgentError(changed)
         if (input.action === 'revise') {
           if ('document' in input && input.document) assignment.document = input.document
@@ -419,6 +471,18 @@ export function guestAssignments(projects: Projects) {
       if (retry && sampleCommand && error instanceof WorkstreamError && error.status === 409)
         return respond(input, turnId, false)
       throw error
+    }
+    if (input.action === 'revise' || input.action === 'steer') {
+      const lesson = extractDurableFeedback(input.feedback)
+      if (lesson) {
+        await addAgentLesson(store.notebookRoot, {
+          lesson,
+          sourceAssignmentId: /^[a-zA-Z0-9_.-]{1,120}$/.test(work.id) ? work.id : undefined,
+          now: at,
+        }).catch(() => {
+          // Best-effort learning capture: never block or fail the owner's revise or steer action.
+        })
+      }
     }
     return { id: work.id, wake }
   }

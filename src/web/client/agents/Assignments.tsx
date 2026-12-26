@@ -10,7 +10,7 @@ import type {
 } from '#lib/agents/assignments.ts'
 import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
 import { policySummary, selfKey, type AgentSummary } from '#lib/agents/types.ts'
-import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
+import { epochMillisecondsNow, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
 import { inPlace } from '../shell/inPlace.ts'
@@ -62,10 +62,25 @@ function resumeTime(utc: string) {
   return time.date === local.date ? time.time : time.date + ' ' + time.time
 }
 
+function elapsedSince(utc: string) {
+  try {
+    const started = new ZonedDateTime(utc, 'UTC').epochMilliseconds
+    const minutes = Math.max(0, Math.floor((epochMillisecondsNow() - started) / 60_000))
+    if (minutes < 1) return 'started just now'
+    if (minutes < 60) return `running ${minutes} min`
+    const hours = Math.floor(minutes / 60)
+    const rem = minutes % 60
+    return rem ? `running ${hours}h ${rem}m` : `running ${hours}h`
+  } catch {
+    return ''
+  }
+}
+
 type Submit = (command: AssignmentCommand | AgentMessage) => Promise<boolean>
 
 function Review({
   item,
+  agentName,
   submit,
   busy,
   notebook,
@@ -74,6 +89,7 @@ function Review({
   openWork,
 }: {
   item: AssignmentDetails
+  agentName: string
   submit: Submit
   busy: boolean
   notebook?: string
@@ -83,12 +99,14 @@ function Review({
 }) {
   const [feedback, setFeedback] = useState('')
   const [guiding, setGuiding] = useState<string>()
+  const [revising, setRevising] = useState(false)
   const attempt = useRef<AgentMessage | null>(null)
   const [canceling, setCanceling] = useState(false)
   const { id, revision, status } = item
   const decision = (action: 'cancel' | 'retry' | 'approve' | 'approveApproach') => submit({ id, revision, action })
   const inline = !!openWork && !!item.draft && ['review', 'completed', 'approved'].includes(status)
-  const canRespond = !openWork && (status === 'review' || status === 'waiting' || !!guiding)
+  const canRespond =
+    !openWork && (status === 'review' || status === 'waiting' || (status === 'completed' && revising) || !!guiding)
   const stale = !!guiding && guiding !== item.steeringRevision
 
   async function respond() {
@@ -105,6 +123,7 @@ function Review({
       attempt.current = null
       setGuiding(undefined)
     } else if (!(await submit({ action: 'revise', id, revision, feedback }))) return
+    setRevising(false)
     setFeedback('')
   }
   const report = (
@@ -193,6 +212,47 @@ function Review({
         {item.resumeAt && (
           <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
         )}
+        {(item.attemptCount !== undefined || item.runStartedAt) && (
+          <p className="sky-assignment-meta">
+            {item.attemptCount !== undefined &&
+              (item.attemptCount === 1 ? '1 attempt' : `${item.attemptCount} attempts`)}
+            {item.attemptCount !== undefined && item.runStartedAt && elapsedSince(item.runStartedAt) && ' · '}
+            {item.runStartedAt && elapsedSince(item.runStartedAt)}
+          </p>
+        )}
+        {!openWork && item.todos && item.todos.length > 0 && (
+          <section className="sky-assignment-todos" aria-label="Progress Checklist">
+            <h4>
+              Progress · {item.todos.filter((t) => t.done).length} of {item.todos.length} done
+            </h4>
+            <ul>
+              {item.todos.map((todo, idx) => (
+                <li key={idx} data-done={todo.done || undefined} data-blocked={todo.blockedBy ? true : undefined}>
+                  <span aria-hidden="true">{todo.done ? '✓' : todo.blockedBy ? '⏸' : '○'}</span>
+                  <span>
+                    {todo.title}
+                    {!todo.done && todo.blockedBy && (
+                      <small> · Waiting on {todo.blockedBy === 'owner' ? 'your reply' : todo.blockedBy}</small>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {!openWork &&
+          item.verificationReasons &&
+          item.verificationReasons.length > 0 &&
+          !['approved', 'completed'].includes(status) && (
+            <section className="sky-assignment-verification" aria-label="Verification Feedback">
+              <h4>Verification Feedback</h4>
+              <ul>
+                {item.verificationReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            </section>
+          )}
       </div>
       {compact ? (
         <details>
@@ -226,8 +286,19 @@ function Review({
       )}
       <div className="sky-agent-buttons">
         {!openWork && item.steeringRevision && !guiding && (
-          <Button disabled={busy} onClick={() => setGuiding(item.steeringRevision)}>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              setRevising(false)
+              setGuiding(item.steeringRevision)
+            }}
+          >
             Give feedback
+          </Button>
+        )}
+        {!openWork && status === 'completed' && !revising && !guiding && (
+          <Button disabled={busy} onClick={() => setRevising(true)}>
+            Ask for changes
           </Button>
         )}
         {item.awaitingGoAhead && status === 'waiting' && (
@@ -245,19 +316,33 @@ function Review({
           </Button>
         )}
         {canRespond && (
-          <Button
-            variant={status === 'waiting' ? 'primary' : 'default'}
-            disabled={busy || stale || !feedback.trim()}
-            onClick={() => void respond()}
-          >
-            {guiding
-              ? 'Send feedback'
-              : item.awaitingGoAhead
-                ? 'Revise approach'
-                : status === 'waiting'
-                  ? 'Continue with answer'
-                  : 'Request changes'}
-          </Button>
+          <>
+            <Button
+              variant={status === 'waiting' ? 'primary' : 'default'}
+              disabled={busy || stale || !feedback.trim()}
+              onClick={() => void respond()}
+            >
+              {guiding
+                ? 'Send feedback'
+                : item.awaitingGoAhead
+                  ? 'Revise approach'
+                  : status === 'waiting'
+                    ? 'Continue with answer'
+                    : 'Request changes'}
+            </Button>
+            {status === 'completed' && revising && !guiding && (
+              <Button
+                variant="subtle"
+                disabled={busy}
+                onClick={() => {
+                  setRevising(false)
+                  setFeedback('')
+                }}
+              >
+                Cancel
+              </Button>
+            )}
+          </>
         )}
         {status === 'failed' && (
           <Button disabled={busy} onClick={() => void decision('retry')}>
@@ -296,6 +381,12 @@ function Review({
           {inline
             ? 'Only this draft. Nothing will be sent.'
             : 'Approves this version only. Nothing will be sent or published.'}
+        </p>
+      )}
+      {!openWork && !notebook && (
+        <p className="sky-assignment-remote-hint">
+          Direct links to {agentName}’s notebook require local access on the host Mac. Full progress, verification
+          details and draft controls remain available here.
         </p>
       )}
     </article>
@@ -455,7 +546,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const compact =
     !!products && !choosing && !webAccess && active?.status !== 'approved' && active?.status !== 'completed'
   const review = active && (
-    <Review key={active.id} item={active} submit={submit} busy={disabled} notebook={notebook} compact={compact} />
+    <Review
+      key={active.id}
+      item={active}
+      agentName={agent.name}
+      submit={submit}
+      busy={disabled}
+      notebook={notebook}
+      compact={compact}
+    />
   )
   const attention = (view === 'Chat' ? chat : report)?.items.filter((item) =>
     ['review', 'waiting', 'failed'].includes(item.status),
@@ -504,6 +603,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             <Review
               key={chat.selected.id}
               item={chat.selected}
+              agentName={agent.name}
               workHref={workHref}
               openWork={open}
               submit={submit}

@@ -173,7 +173,7 @@ export function ModelsSettings({
                     <span>Relay status</span>
                     <strong>{status.enabled ? (status.connected ? 'Connected' : 'Waiting') : 'Off'}</strong>
                   </div>
-                  <div className="sky-as-usage-meta">Resets daily ({agent.timezone})</div>
+                  <div className="sky-as-usage-meta">Resets daily (host local day)</div>
                 </div>
               </div>
 

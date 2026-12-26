@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server'
 import { readOnly, type LinkedFolder } from '#lib/agents/folders/protocol.ts'
 import { AgentError, createAgentsHost, type AgentsHost } from '#lib/agents/host.ts'
 import type { InterviewReply, InterviewRequest } from '#lib/agents/interview.ts'
+import { addAgentLesson, applyAgentLessonCommand, readAgentLessonsDocument } from '#lib/agents/lessons.ts'
 import { plans } from '#lib/agents/resources.ts'
 import type { SoftwareReport } from '#lib/agents/software/policy.ts'
 import { agentKey, pressRelations, waitForRequest, type AgentSummary } from '#lib/agents/types.ts'
@@ -491,8 +492,21 @@ test(
     const actions: string[] = []
     const example = { files: 150, bytes: 4500000, types: ['jpg'] }
     let links: LinkedFolder[] = []
+    const lessonsBase = path.join(root, 'agent-lessons-home')
+    await mkdir(lessonsBase, { recursive: true })
+    await addAgentLesson(lessonsBase, {
+      lesson: 'Always keep summaries concise.',
+      sourceAssignmentId: 'atlas-1',
+      now: '2026-01-13 09:00',
+    })
     agents.workspace = {
       reportPhoto: async () => undefined,
+      async lessons(key, command) {
+        if (key !== row.key) throw new AgentError('Wrong agent')
+        if (!command) return readAgentLessonsDocument(lessonsBase)
+        if (command.registration !== row.registration) throw new AgentError('Wrong registration')
+        return applyAgentLessonCommand(lessonsBase, command, '2026-01-13 09:05')
+      },
       async pickFolder() {
         return {
           id: 'c87d2cb1-3292-42de-823c-db92920e6d7d',
@@ -588,6 +602,30 @@ test(
         should: 'save those choices while leaving checkout subject to review',
         actual: [row.workPolicy?.autonomous, row.workPolicy?.checkFirst, row.workPolicy?.automaticCheckout],
         expected: [true, true, false],
+      })
+      const lessonsBlock = page.locator('[aria-label="Lessons Learned"]')
+      await lessonsBlock.getByText('Always keep summaries concise.').waitFor()
+      await lessonsBlock.getByRole('button', { name: 'Edit', exact: true }).click()
+      await lessonsBlock.getByLabel('Edit lesson').fill('Always lead with three bullets.')
+      await lessonsBlock.getByRole('button', { name: 'Save', exact: true }).click()
+      await lessonsBlock.getByText('Always lead with three bullets.').waitFor()
+      await lessonsBlock.getByRole('button', { name: 'Retire', exact: true }).click()
+      await lessonsBlock.getByText('Retired', { exact: true }).waitFor()
+      await lessonsBlock.getByRole('button', { name: 'Restore', exact: true }).click()
+      await lessonsBlock.getByRole('button', { name: 'Retire', exact: true }).waitFor()
+      await lessonsBlock.getByRole('button', { name: 'Add lesson', exact: true }).click()
+      await lessonsBlock.getByLabel('New preference').fill('Prefer tables for price comparisons.')
+      await lessonsBlock.getByRole('button', { name: 'Save lesson', exact: true }).click()
+      await lessonsBlock.getByText('Prefer tables for price comparisons.').waitFor()
+      const persistedLessons = (await readAgentLessonsDocument(lessonsBase)).lessons
+      assert({
+        given: 'owner view, edit, retire, restore, and add actions in Settings -> Identity & Brief -> Lessons Learned',
+        should: 'persist every lesson change cleanly to me/lessons.md',
+        actual: persistedLessons.map((entry) => [entry.lesson, entry.active]),
+        expected: [
+          ['Always lead with three bullets.', true],
+          ['Prefer tables for price comparisons.', true],
+        ],
       })
       await page.getByRole('link', { name: /All Settings/ }).click()
       await page.getByRole('link', { name: /Machine & Work Limits/ }).click()
