@@ -14,7 +14,7 @@ import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
 import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { AgentIdentity } from '#shared/config/types.ts'
-import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
+import { PlainDateTime, ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
@@ -75,6 +75,34 @@ const missingHeartbeat =
   'Heartbeat is missing. Check Automations in the agent’s notebook or create an automation that runs agent:heartbeat.'
 const paused = 'Heartbeat is paused. Resume it in the agent’s Automations to check for new work.'
 const expired = 'Heartbeat has ended. Edit its end date in the agent’s Automations to resume checks.'
+
+/** Read the same checkpoint and limits the planner uses. Never turn a status read into a planning call. */
+export async function heartbeatPlanning(store: WorkstreamStore, agent: AgentIdentity, job: Heartbeat) {
+  const profile = await agentProfile(store)
+  const policy = workPolicy(profile, store.agentConfigFile)
+  const limits = budgets(profile, store)
+  const review = await checkpoint(store.stateDir)
+  const today = review?.day === store.today() ? review : undefined
+  const current = review?.scope === scopeOf(agent, profile, job, store) ? review : undefined
+  const next = current?.nextDuty
+  return {
+    initiative: policy.initiative && !job.brief.includes(waitForRequest),
+    checkFirst: needsApproval(profile, job.brief, store),
+    monitorFolders: policy.monitorFolders,
+    checks: today?.checks ?? 0,
+    starts: today?.starts ?? 0,
+    checkLimit: limits.checksPerDay,
+    startLimit: limits.startsPerDay,
+    lastReview: current?.summary ? { utc: current.checkedAt, summary: current.summary.slice(0, 800) } : undefined,
+    retryUTC: current?.retryAt ?? current?.pendingHealth?.retryAt,
+    nextDutyUTC: next
+      ? new ZonedDateTime(next, job.timeZone === 'local' ? undefined : (job.timeZone ?? 'UTC'))
+          .toUTC()
+          .normalize()
+          .plainDateTime.toString()
+      : undefined,
+  }
+}
 
 /** Read-only status for Work. Opening the page never runs a check or changes a schedule. */
 export async function initiativeStatus(

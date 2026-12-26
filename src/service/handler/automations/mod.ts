@@ -113,7 +113,7 @@ export interface AutomationsRoutesOptions {
    * stamp, so a forced run never moves the schedule. Null when no charter has
    * that name; a run that failed is a report, not an error.
    */
-  runNow: (name: string) => Promise<RunNowReport | null>
+  runNow: (name: string, expectedRevision?: string) => Promise<RunNowReport | null>
   /**
    * Draft a charter from a plain-words request — automations:draft, a model
    * call away. With `revise`, rewrites that existing charter instead. Throws
@@ -127,7 +127,7 @@ export interface AutomationsRoutesOptions {
   /** Write a drafted charter as a new file; never overwrites */
   create: (name: string, contents: string, operationId?: string) => Promise<CreateOutcome>
   /** Overwrite one existing charter with revised contents */
-  save: (name: string, contents: string, operationId?: string) => Promise<SaveOutcome>
+  save: (name: string, contents: string, operationId?: string, expectedRevision?: string) => Promise<SaveOutcome>
 }
 
 function handleDraftError(err: unknown): { status: 400 | 404 | 409 | 500 | 503; message: string } {

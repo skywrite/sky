@@ -33,12 +33,14 @@ import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
 import { hold } from '../../activity.ts'
 import { trashFile } from '../attachments/keep.ts'
+import type { AutomationsRoutesOptions } from '../automations/mod.ts'
 import { createDictationRoutes } from '../day/dictation.ts'
 import type { WorkstreamsRoutesOptions } from '../workstreams/mod.ts'
 import { guestAssignments } from './assignments.ts'
 import { agentRequest, chatRequest, chatImage, updateRequest } from './bridge.ts'
 import { guestChat } from './chat.ts'
 import { previewDocument } from './document.ts'
+import { heartbeatRoutes } from './heartbeat.ts'
 import { trashAgent } from './remove.ts'
 import { requestRoutes } from './requests.ts'
 import { builderSessions } from './sessions.ts'
@@ -100,6 +102,7 @@ export function createAgentRoutes(
   projects?: WorkstreamsRoutesOptions,
   ideas: () => Idea[] = () => [],
   dictation?: DictationNames,
+  automations?: AutomationsRoutesOptions,
 ) {
   const app = new Hono()
   app.onError((error, c) => {
@@ -178,6 +181,7 @@ export function createAgentRoutes(
   app.on('POST', ['/dictation', '/dictation/names'], ownerOnly)
   app.route('/', createDictationRoutes(null, undefined, dictation))
   app.route('/', requestRoutes(host, ownerOnly))
+  app.route('/', heartbeatRoutes(host, projects, automations))
   app.on(['GET', 'POST'], '/:key/repositories', ownerOnly, async (c) => {
     if (!host.workspace) return c.notFound()
     c.header('Cache-Control', 'no-store')

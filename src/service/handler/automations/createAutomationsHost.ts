@@ -2,6 +2,8 @@ import * as path from 'node:path'
 import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
+import { commandOutcome } from '#lib/automations/commandOutcome.ts'
+import { invokeAutomation } from '#lib/automations/invoke.ts'
 import { runAutomationSetup } from '#lib/automations/setup.ts'
 import type { AvailableConnection, ExistingAutomationSummary } from '#lib/automations/setupTypes.ts'
 import { validateAutomationCharter, type CommandParamSpec } from '#lib/automations/validate.ts'
@@ -13,7 +15,7 @@ import { exists, outputFile, readTextFile, rename } from '#shared/fs/mod.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'
-import { describeTrigger, frameOf } from '#shared/models/Automation/trigger.ts'
+import { describeTrigger, frameOf, resolveNow } from '#shared/models/Automation/trigger.ts'
 import { instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
 import { defaultTrashDir } from '../attachments/keep.ts'
 import { automationCommands, configureAutomation, setupFromCharter } from './configure.ts'
@@ -187,7 +189,23 @@ export function createAutomationsHost(
         return true
       }),
 
-    runNow: async (name): Promise<RunNowReport | null> => {
+    runNow: async (name, expectedRevision): Promise<RunNowReport | null> => {
+      // For a single-command control, invoke the reviewed snapshot. A later edit must
+      // never turn a Heartbeat check into a run of unrelated commands.
+      if (expectedRevision) {
+        const entry = (await load()).byName.get(name)
+        if (!entry) return null
+        const contents = await readTextFile(entry.path)
+        if (hash(contents) !== expectedRevision) return null
+        const automation = Automation.fromMarkdown(contents, name)
+        if (automation.commands.length !== 1) return null
+        const { run, args } = automation.commands[0]!
+        const context = CommandContext.server(config, env)
+        const now = resolveNow(automation.trigger, context.systemNow)
+        return commandOutcome(
+          await invokeAutomation(new CommandService(context), run, args, { name, manual: true, now }),
+        )
+      }
       const result = await service().run('automations:run', { name, stamp: false })
       // A run that failed still reports — fail-with-data is the command saying
       // "I ran it and it broke", while fail-without-data means no such charter.
@@ -236,7 +254,7 @@ export function createAutomationsHost(
         return { kind: 'created' }
       }),
 
-    save: (name, contents, operationId) =>
+    save: (name, contents, operationId, expectedRevision) =>
       write(async (): Promise<SaveOutcome> => {
         const contentsHash = hash(contents)
         if (operationId) {
@@ -249,6 +267,11 @@ export function createAutomationsHost(
         const { byName } = await load()
         const entry = byName.get(name)
         if (!entry) return { kind: 'missing' }
+        if (expectedRevision && hash(await readTextFile(entry.path)) !== expectedRevision)
+          return {
+            kind: 'invalid',
+            message: 'This automation changed. Reload it and review the current settings before saving.',
+          }
 
         const checked = await validateCharter(name, contents, true)
         if (!checked.ok) return { kind: 'invalid', message: checked.message }

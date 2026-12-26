@@ -7,12 +7,20 @@ import { updateReview, type UpdateAnswer } from '#lib/agents/maintenance/review.
 import { selfKey } from '#lib/agents/types.ts'
 import { pendingReport, reviewReport, receiptReport, type Decision } from '#lib/involvement/protocol.ts'
 
-async function readReport<T extends { agent: string }>(
+export async function readReport<T extends { agent: string }>(
   response: Response,
   key: string,
   schema: z.ZodType<T>,
   limit = 1_000_000,
 ) {
+  const value = await readGuestJson(response, limit)
+  const result = schema.safeParse(value)
+  if (!result.success || result.data.agent !== key)
+    throw new AgentError('The VM did not confirm the expected agent identity. Check the agent setup before retrying.')
+  return result.data
+}
+
+export async function readGuestJson(response: Response, limit: number): Promise<unknown> {
   if (!response.body || !response.headers.get('content-type')?.startsWith('application/json')) {
     throw new AgentError('The agent does not support this request yet. Update Sky in its notebook and retry.')
   }
@@ -34,10 +42,7 @@ async function readReport<T extends { agent: string }>(
     if (response.status === 409 && typeof value?.message === 'string') throw new AgentError(value.message.slice(0, 400))
     throw new AgentError('Could not reach the agent. Check its Sky version and project settings.')
   }
-  const result = schema.safeParse(value)
-  if (!result.success || result.data.agent !== key)
-    throw new AgentError('The VM did not confirm the expected agent identity. Check the agent setup before retrying.')
-  return result.data
+  return value
 }
 
 /** The background host check already holds the registration lock and has verified the VM mappings. */
