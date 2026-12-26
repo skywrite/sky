@@ -16,6 +16,7 @@ import { hash } from '#lib/outbox/files.ts'
 import { installation } from '#lib/upgrade/state.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import { assignmentEvidence, draftActivity } from '#lib/workstreams/assignment.ts'
+import { updateProjectTodos } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment } from '#lib/workstreams/handoff.ts'
 import { runWorkstream, scanWorkstreams } from '#lib/workstreams/runner.ts'
 import { createWorkstreamsRuntime } from '#lib/workstreams/runtime.ts'
@@ -183,6 +184,186 @@ async function waitingProject(f: Awaited<ReturnType<typeof fixture>>, title: str
   return f.store.put(work, work.revision)
 }
 
+test('A guest update resumes an accepted lookup once without changing authority or starting another project', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    const question = 'Can I get permission to open websites so I can check the listed price?'
+    const old = await waitingProject(f, 'Atlas research', question)
+    delete old.assignment!.workPolicy
+    old.assignment!.profile += '\n\n### Initiative\n\nSuggest new work within this role. ' + waitForGoAhead
+    await f.store.put(old, old.revision)
+    const grant = await f.store.getGrant(old.id)
+    // Request-only disables discovery, not follow-up for an already accepted assignment.
+    await writeFile(f.profile, waitForRequest)
+    let wakes = 0
+    let browser: string | null | undefined = null
+    const tick = (time: string) =>
+      runHeartbeat(f.local, day + ' ' + time, undefined, f.runtime().store, {
+        probeResource: async (kind) => (kind === 'publicPage' ? browser : undefined),
+        wakeProjects: async () => {
+          wakes++
+        },
+      })
+    const missing = await tick('08:05')
+    const before = (await f.store.get(old.id))!
+    const replay = await migrateAgentState(f.runtime().store)
+    const same = (await f.store.get(old.id))!
+    browser = 'browser-v1'
+    const charter = await readFile(f.projects, 'utf8')
+    await writeFile(f.projects, charter.replace('status: active', 'status: paused'))
+    await tick('08:10')
+    const paused = (await f.store.get(old.id))!
+    await writeFile(f.projects, charter)
+    const resumed = await tick('08:15')
+    const ready = (await f.store.get(old.id))!
+    let previous: unknown
+    await runWorkstream({
+      store: f.store,
+      id: old.id,
+      now: day + ' 08:16',
+      trigger: 'scheduled',
+      draft: async (context) => {
+        previous = context.outstandingQuestion
+        return { draft: '', summary: 'Browser not working yet.', question, resource: 'publicPage' }
+      },
+    })
+    const retried = await tick('08:20')
+    browser = undefined
+    const unreachable = await tick('08:25')
+    browser = 'browser-v1'
+    await tick('08:30')
+    const unchanged = (await f.store.get(old.id))!
+    assert({
+      given: 'a missing browser, an unchanged resource and an unavailable probe',
+      should: 'explain why no work started and direct the owner to a relevant next step',
+      actual: [
+        missing.outcome,
+        missing.message.includes(old.title),
+        missing.message.includes('Software & Updates'),
+        retried.message.includes('Review the question in Work'),
+        unreachable.message.includes('will check again'),
+      ],
+      expected: ['nothing', true, true, true, true],
+    })
+    assert({
+      given: 'a pre-policy private assignment, a paused schedule, a retry and a temporarily unreachable probe',
+      should: 'migrate once, keep the old question, respect pause and retry only once for the installed browser',
+      actual: [
+        before.assignment?.workPolicy?.autonomous,
+        before.assignment?.workPolicy?.checkFirst,
+        before.assignment?.resourceWait?.kind,
+        replay,
+        same.revision === before.revision,
+        paused.revision === before.revision,
+        resumed.outcome,
+        resumed.message.includes(old.title),
+        ready.activities[0].state,
+        previous,
+        unchanged.activities[0].state,
+        wakes,
+        plan.mock.calls.length,
+        (await f.store.list()).length,
+        (await f.store.getGrant(old.id)).revision === grant.revision,
+        await readFile(f.profile, 'utf8'),
+      ],
+      expected: [
+        false,
+        true,
+        'publicPage',
+        0,
+        true,
+        true,
+        'acted',
+        true,
+        'ready',
+        question,
+        'waiting',
+        1,
+        0,
+        1,
+        true,
+        waitForRequest,
+      ],
+    })
+    browser = null
+    await tick('08:35')
+    browser = 'browser-v1'
+    await tick('08:40')
+    assert({ given: 'a confirmed removal and reinstall', should: 'allow a new attempt', actual: wakes, expected: 2 })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Resource recovery keeps real holds and unrelated owner questions on the original project', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    await writeFile(f.profile, responsibility + '\n\n### Approvals\n\n' + delegatedWork)
+    const folder = 'Please link the folder containing the source files.'
+    const eligible = await waitingProject(f, 'Atlas inventory', folder)
+    const independent = await waitingProject(f, 'Atlas batch', 'Which of the two samples do you prefer?')
+    updateProjectTodos(independent, [{ title: 'Check remaining samples', done: false }])
+    await f.store.put(independent, independent.revision)
+    const held = await waitingProject(f, 'Start approval', folder)
+    held.assignment!.awaitingGoAhead = true
+    await f.store.put(held, held.revision)
+    const broker = await waitingProject(f, 'Receipt pending', folder)
+    broker.assignment!.progress = {
+      summary: 'Order pending',
+      notes: 'Check receipt.',
+      resumeAt: day + ' 08:00',
+      waitForAction: 'order-1',
+    }
+    await f.store.put(broker, broker.revision)
+    const suspended = await waitingProject(f, 'Paused project', folder)
+    await f.store.put({ ...suspended, state: 'paused' }, suspended.revision)
+    const off = await waitingProject(f, 'Revoked', folder)
+    await f.store.configureSky(off.id, { ...off.sky, mode: 'off' }, off.revision)
+    const untrusted = await waitingProject(f, 'Untrusted source', folder)
+    untrusted.assignment!.initiativeSource = 'msg-incoming'
+    await f.store.put(untrusted, untrusted.revision)
+    const decision = await waitingProject(
+      f,
+      'Owner decision',
+      'May I have permission to open websites to buy the listed product?',
+    )
+    const ordinary = await waitingProject(f, 'Missing fact', 'Which size do you need?')
+    let wakes = 0
+    let probes = 0
+    const result = await runHeartbeat(f.local, day + ' 09:00', undefined, f.store, {
+      probeResource: async () => {
+        probes++
+        return 'folder-v2'
+      },
+      wakeProjects: async () => {
+        wakes++
+      },
+    })
+    const records = await f.store.list()
+    const waiting = [held, broker, suspended, off, untrusted, decision, ordinary]
+    assert({
+      given: 'independent work and one accessible folder alongside genuine holds',
+      should: 'coalesce the eligible work into a single wake and preserve all other questions',
+      actual: [
+        result.outcome,
+        probes,
+        wakes,
+        records.length,
+        ...[eligible, independent, ...waiting].map(
+          (work) => records.find((w) => w.id === work.id)?.activities[0].state,
+        ),
+      ],
+      expected: ['acted', 1, 1, 9, 'ready', 'ready', ...waiting.map(() => 'waiting')],
+    })
+  } finally {
+    plan.mockRestore()
+    await f.close()
+  }
+})
+
 test('Agent state upgrades replay after interruption without repeating earlier edits or overwriting newer data', async () => {
   const f = await fixture()
   try {
@@ -217,6 +398,35 @@ test('Agent state upgrades replay after interruption without repeating earlier e
       expected: [true, [0, 1], true, ['linkedFolder', 'linkedFolder'], '{"version":999,"future":true}'],
     })
   } finally {
+    await f.close()
+  }
+})
+
+test('An owner pause during a resource probe wins over the old recovery decision', async () => {
+  const f = await fixture()
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  try {
+    const work = await waitingProject(f, 'Atlas pricing', 'Can I have browser access for public research?')
+    let wakes = 0
+    await runHeartbeat(f.local, day + ' 09:00', undefined, f.store, {
+      probeResource: async () => {
+        const latest = (await f.store.get(work.id))!
+        await f.store.put({ ...latest, state: 'paused' }, latest.revision)
+        return 'available'
+      },
+      wakeProjects: async () => {
+        wakes++
+      },
+    })
+    const saved = (await f.store.get(work.id))!
+    assert({
+      given: 'a pause while the guest checks the browser',
+      should: 'leave the assignment paused and skip the wake',
+      actual: [saved.state, saved.activities[0].state, wakes],
+      expected: ['paused', 'waiting', 0],
+    })
+  } finally {
+    plan.mockRestore()
     await f.close()
   }
 })

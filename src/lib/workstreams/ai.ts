@@ -34,7 +34,7 @@ import { checklist, progress, type AssignmentAnswer } from './assignmentProgress
 import { CoordinationProposalSchema, groundCoordination } from './coordination.ts'
 import { DecisionAssessmentSchema } from './decisionPolicy.ts'
 import { workstreamGenerationSchema } from './generationSchema.ts'
-import { Id, RelationshipKind, WorkstreamError, WorkstreamSchema } from './types.ts'
+import { AssignmentResource, Id, RelationshipKind, WorkstreamError, WorkstreamSchema } from './types.ts'
 
 const ActivityProposalSchema = z.object({
   title: z.string().min(1).max(240),
@@ -165,6 +165,7 @@ const AssignmentResult = z.object({
   summary: z.string().trim().min(1).max(1200),
   draft: z.string().trim().max(24000),
   question: z.string().trim().max(1000),
+  resource: AssignmentResource.optional(),
   progress: progress.optional(),
   todos: checklist.optional(),
 })

@@ -47,6 +47,15 @@ export function createWorkstreamStore(config: typeof Config, storage = createWor
   return store
 }
 
+export async function projectAutomation(config: typeof Config, store: WorkstreamStore) {
+  await store.initialize()
+  const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [path.join(store.stateDir, 'automations')])
+  const job = [...byName.values()].find(({ automation }) => automation.run === 'workstreams:scan')?.automation
+  return job
+    ? { name: job.name, status: job.isRunnable(PlainDate.today()) ? ('active' as const) : ('paused' as const) }
+    : null
+}
+
 export function createWorkstreamsRuntime(config: typeof Config): {
   store: WorkstreamStore
   agentWorkload: () => AgentWorkload | undefined
@@ -57,12 +66,7 @@ export function createWorkstreamsRuntime(config: typeof Config): {
 } {
   const storage = createWorkstreamStorage(config)
   const store = createWorkstreamStore(config, storage)
-  const automation = async () => {
-    await store.initialize()
-    const { byName } = await loadAutomationDir(config.DIR_AUTOMATIONS, [storage.automationsDir])
-    const job = [...byName.values()].find(({ automation }) => automation.run === 'workstreams:scan')?.automation
-    return job ? { name: job.name, status: job.status } : null
-  }
+  const automation = () => projectAutomation(config, store)
   const outbox = createOutboxRuntime(config)
   const communications = createWorkstreamOutbox({ workstreams: store, ...outbox, now: workstreamNow })
   const reportDelivery = createReportDelivery({

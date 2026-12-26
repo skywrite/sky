@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { hash } from '#lib/outbox/files.ts'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { RequiredEffect } from './actionOutcome.ts'
-import { ActivitySchema, type Workstream } from './types.ts'
+import { ActivitySchema, type AssignmentResource, type Workstream } from './types.ts'
 
 export const progress = z.strictObject({
   notes: z.string().trim().min(1).max(12000),
@@ -51,6 +51,7 @@ export type AssignmentAnswer = {
   summary: string
   draft: string
   question: string
+  resource?: AssignmentResource
   progress?: z.infer<typeof progress>
   todos?: z.infer<typeof checklist>
 }

@@ -1,6 +1,6 @@
 ---
 created: 2026-12-17
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Agent setup
@@ -112,6 +112,13 @@ committed source and migrates a staging copy of the notebook using **Migration r
 Each update also migrates the agent's notebook, starting from the build that created it.
 Turn off **Allow notebook changes** in the agent's **About Sky** to update only the app. Restarts preserve that choice.
 For an agent created before this default, turn on both switches there.
+
+The guest stores active assignments outside the notebook.
+After boot, before the scheduled pass, it runs the ordered steps in `migrations.ts` against its own Projects state.
+A direct Heartbeat check can also catch up before the first scheduled pass.
+Each write checks the project revision. If interrupted, the guest replays unfinished steps from its last checkpoint.
+These steps preserve the permissions of accepted work. They never copy new registration defaults into existing grants.
+The notebook updater owns changes to the written profile.
 
 ## Sharing model access
 
@@ -228,6 +235,14 @@ Each has its own schedule, pause switch and run history.
 A handoff sets up Projects if needed and preserves any pause.
 Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves new work queued.
 **Run now** runs one check even while paused, preserving the schedule and its history.
+
+Before planning new work, an active Heartbeat checks for ready to-dos and missing resources on accepted assignments.
+It checks the guest browser installation and readable folder grants only when relevant.
+It leaves the question in project history and queues one recheck per observed resource version.
+An unavailable probe supplies no evidence of a change. A confirmed removal followed by restoration allows another try.
+An approach hold, a pending broker action or an owner review keeps its own release condition.
+In a managed guest the immediate handoff starts one bounded Projects job so Heartbeat can finish during a long attempt.
+The regular Projects schedule remains responsible for recovery after a failed handoff.
 
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
 and when a saved standing duty comes due. Hourly instructions also work without a planner-supplied due time.

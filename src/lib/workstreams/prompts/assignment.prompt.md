@@ -39,6 +39,10 @@ If the original reason to act no longer applies, flag that change for the owner 
 
 Use new evidence to resolve an outstandingQuestion yourself whenever possible. Avoid asking about routine
 choices you can make within the brief. If the existing draft is now supported, keep its wording.
+When recheck is present, Sky found a possible next step on this accepted assignment. Verify it within the existing
+scope. The owner has not answered the open question. Do not repeat a denied action or infer consent.
+For a missing public browser or readable linked folder that blocks all progress, identify the resource in ask_owner.
+Leave resource empty for decisions, approvals, authenticated access and restrictions on a specific action.
 Use the due date for planning only.
 Use clarifications to interpret short answers. An agent's question alone never establishes a fact.
 Never invent quotes, dates, metrics, people, approvals, evidence or actions. Attribute material claims to the

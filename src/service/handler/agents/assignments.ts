@@ -10,6 +10,7 @@ import type {
 import { AgentError } from '#lib/agents/host.ts'
 import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
 import { assignmentLimits, configuredPolicy } from '#lib/agents/managedGuest.ts'
+import { probeGuestResource, reconsiderQuestion, recoverableQuestion } from '#lib/agents/recovery.ts'
 import { policySummary } from '#lib/agents/types.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
@@ -133,9 +134,12 @@ export function guestAssignments(projects: Projects) {
         (previous!.modelAway ? ' Sky continues once it answers again.' : ' Sky continues it at the next project check.')
     } else {
       status = 'queued'
+      const last = work.history.at(-1)
       summary =
-        progress?.summary ??
-        (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.')
+        last?.kind === 'recheck'
+          ? last.summary
+          : (progress?.summary ??
+            (draft ? 'A revision is queued for the next project check.' : 'Queued in the agent’s notebook.'))
     }
     const active = (status === 'queued' || status === 'working') && !isHealthInvestigation(work)
     const openInvitations =
@@ -295,7 +299,8 @@ export function guestAssignments(projects: Projects) {
     const at = now()
     let summary: string
     let wake = false
-    if (assignment.progress && input.action !== 'dismiss') delete assignment.progress.waitForAction
+    if (assignment.progress && input.action !== 'dismiss' && input.action !== 'adoptPolicy')
+      delete assignment.progress.waitForAction
     let selection: { index: number; choice: 'research' | 'pass' } | undefined
     let resolved = false
     let reply = current.preview
@@ -310,20 +315,23 @@ export function guestAssignments(projects: Projects) {
         assignment.workPolicy = policy
         assignment.autonomous = policy.autonomous
         assignment.autoComplete = policy.autonomous && policy.autoComplete
-        if (policy.checkFirst && !current.policy?.checkFirst && task.state === 'ready') {
+        if (policy.checkFirst && !current.policy?.checkFirst && (task.state === 'ready' || recoverableQuestion(work))) {
           assignment.awaitingGoAhead = true
           task.state = 'waiting'
-          task.waitingFor = proposedApproach(work.intent)
+          task.waitingFor = proposedApproach(work.intent, task.waitingFor)
         }
         const maxRunsPerDay = policy.autonomous
           ? Math.max(grant.maxRunsPerDay, assignmentLimits(true, store.agentConfigFile).runsPerDay)
           : grant.maxRunsPerDay
         work.history.push({ id: randomUUID(), actor: 'human', kind: input.action, at, summary: policySummary(policy) })
+        const mode = policy.autonomous ? 'drive' : 'assist'
+        if (task.state === 'waiting' && (await projects.automation())?.status === 'active')
+          await reconsiderQuestion(work, { ...grant, mode }, at, probeGuestResource)
         await store.configureSky(
           work.id,
           {
             ...work.sky,
-            mode: policy.autonomous ? 'drive' : 'assist',
+            mode,
             actionPolicies: grant.actionPolicies,
             decisionPolicies: grant.decisionPolicies,
             maxRunsPerDay,
@@ -443,6 +451,7 @@ export function guestAssignments(projects: Projects) {
         wake = true
         break
     }
+    if (wake) delete assignment.resourceWait
     if (input.action === 'revise' || input.action === 'steer' || input.action === 'choose') {
       task.notes = [task.notes, summary].filter(Boolean).join('\n\n')
       if (task.notes.length > 24000)

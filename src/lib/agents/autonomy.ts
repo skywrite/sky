@@ -14,7 +14,7 @@ import {
 } from '#lib/workstreams/assignment.ts'
 import { planWorkstreamDay } from '#lib/workstreams/day.ts'
 import { acceptAssignment, agentProfile, type AssignmentHost } from '#lib/workstreams/handoff.ts'
-import { createWorkstreamStore } from '#lib/workstreams/runtime.ts'
+import { createWorkstreamStore, projectAutomation } from '#lib/workstreams/runtime.ts'
 import { setupWorkstreams } from '#lib/workstreams/setup.ts'
 import type { WorkstreamStore } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
@@ -30,6 +30,8 @@ import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { formatLessonsPrompt, readAgentLessons, type AgentLesson } from './lessons.ts'
 import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
 import { assignmentLimits, workPolicy } from './managedGuest.ts'
+import { migrateAgentState } from './migrations.ts'
+import { probeGuestResource, recoverAssignments, type ResourceProbe } from './recovery.ts'
 import { terminalGuest } from './terminal/mod.ts'
 import { checkApproach, waitForGoAhead, waitForRequest } from './types.ts'
 
@@ -150,6 +152,8 @@ export type InitiativeHost = AssignmentHost & {
   messages?: (seen: Record<string, string>) => Promise<DeliveredMessage[]>
   lessons?: () => Promise<AgentLesson[]>
   wakeProjects?: () => Promise<unknown>
+  projectsActive?: () => Promise<boolean>
+  probeResource?: ResourceProbe
   folderVersion?: () => Promise<string | undefined>
   notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
@@ -676,14 +680,63 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
   if (!job) return quiet(missingHeartbeat)
   if (!host.invocation?.manual && job.status !== 'active') return quiet(job.status === 'paused' ? paused : expired)
   await host.store.initialize()
-  return withLock(
-    path.join(host.store.stateDir, 'initiative.lock'),
-    () => reviewInitiative(host, agent, job, now),
-    false,
-  ).catch((error: unknown) => {
+  let wake = false
+  try {
+    return await withLock(
+      path.join(host.store.stateDir, 'initiative.lock'),
+      async () => {
+        // Follow-up on accepted work is independent of permission and budget to start new projects.
+        const active = async () => {
+          const current = host.identity()
+          return (
+            current?.name === agent.name &&
+            current.role === agent.role &&
+            (await host.heartbeat())?.revision === job.revision &&
+            !!(await host.projectsActive?.())
+          )
+        }
+        // A CLI check can run before the service's first scheduled pass.
+        const migrated = await migrateAgentState(host.store).catch(() => undefined)
+        const { queued, blocked } =
+          job.status === 'active' && host.projectsActive
+            ? await recoverAssignments(host.store, now, active, host.probeResource ?? probeGuestResource)
+            : { queued: [], blocked: [] }
+        wake = queued.length > 0
+        const result = await reviewInitiative(
+          {
+            ...host,
+            wakeProjects:
+              host.wakeProjects &&
+              (async () => {
+                wake = true
+              }),
+          },
+          agent,
+          job,
+          now,
+        )
+        if (!queued.length && !blocked.length && migrated !== undefined) return result
+        const message = [
+          migrated === undefined && 'Could not update all saved assignments. Check Projects. Sky will retry.',
+          ...queued.slice(0, 2),
+          queued.length > 2 && 'Also queued ' + (queued.length - 2) + ' more.',
+          blocked[0],
+          blocked.length > 1 && blocked.length - 1 + ' more waiting in Work.',
+          (result.outcome === 'acted' || (!queued.length && !blocked.length)) && result.message,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .slice(0, 1200)
+        return { ...result, outcome: queued.length ? ('acted' as const) : result.outcome, message }
+      },
+      false,
+    )
+  } catch (error) {
     if (error instanceof OutboxError && error.status === 409) return quiet('A Heartbeat check is already running.')
     throw error
-  })
+  } finally {
+    if (wake) await wakeProjects(host)
+  }
 }
 
 /** Heartbeat owns discovery. A successful handoff installs Projects if needed and leaves drafting to it. */
@@ -692,7 +745,7 @@ export function runHeartbeat(
   now: string,
   invocation?: AutomationInvocation,
   store = createWorkstreamStore(config),
-  options?: { wakeProjects?: () => Promise<unknown> },
+  options?: { wakeProjects?: () => Promise<unknown>; probeResource?: ResourceProbe },
 ) {
   return scanInitiative(
     {
@@ -709,6 +762,8 @@ export function runHeartbeat(
       messages: (seen) => changedMessages(config.DIR_BASE, seen),
       lessons: () => readAgentLessons(config.DIR_BASE).catch(() => []),
       wakeProjects: options?.wakeProjects,
+      projectsActive: async () => (await projectAutomation(config, store))?.status === 'active',
+      probeResource: options?.probeResource,
       folderVersion: async () => {
         if (!terminalGuest()) return
         const result = await requestBroker({ op: 'folders', changes: true }, AbortSignal.timeout(15000))

@@ -17,7 +17,7 @@ import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import { agentTaskModel, type WorkstreamAIContext } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
-import { AssignmentPreview, WorkstreamError } from './types.ts'
+import { AssignmentPreview, AssignmentResource, WorkstreamError } from './types.ts'
 
 const draft = z.string().trim().min(1).max(24000)
 const summary = z.string().trim().min(1).max(1200)
@@ -31,6 +31,9 @@ const ask = z.strictObject({
   summary,
   draft: z.string().trim().max(24000),
   question: z.string().trim().min(1).max(1000),
+  resource: AssignmentResource.optional().describe(
+    'Only for a missing public research browser or readable linked folder. Omit for owner decisions, sign-in, denied actions and approvals.',
+  ),
   scope: z
     .enum(['item', 'assignment'])
     .describe(

@@ -41,6 +41,21 @@ export function isHealthInvestigation(work: Workstream) {
   )
 }
 
+/** A source can trigger a private draft without authorizing the guest terminal. */
+export function canCommissionMission(work: Workstream) {
+  const source = work.assignment?.initiativeSource
+  return (
+    source === undefined ||
+    source === 'profile' ||
+    source === 'heartbeat' ||
+    work.history.some(
+      (entry) =>
+        entry.actor === 'human' &&
+        (entry.kind === 'approveApproach' || (entry.kind === 'revise' && !entry.proposalOnly)),
+    )
+  )
+}
+
 // A pre-existing read-only investigation stays read-only after an update.
 export function repairIncident(work: Workstream) {
   const id = work.assignment?.repairIncident
@@ -241,8 +256,12 @@ export async function assignmentReview(
   sharedDocuments: SharedSource[] = [],
   checks?: AssignmentChecks,
   lessons = '',
-): Promise<WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos'> & { preview?: AssignmentPreview }> {
+): Promise<
+  WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos' | 'resource'> & { preview?: AssignmentPreview }
+> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
+  const last = work.history.at(-1)
+  const recheck = last?.kind === 'recheck' && last.actor === 'sky' ? last : undefined
   if (previous?.error || previous?.truncated)
     throw new WorkstreamError('Restore the last draft or shorten it before requesting changes.')
   const origin = work.assignment?.initiativeSource
@@ -269,7 +288,8 @@ export async function assignmentReview(
           brief: work.intent,
           due: work.due,
           feedback: activity.notes,
-          outstandingQuestion: activity.waitingFor || undefined,
+          outstandingQuestion: activity.waitingFor || recheck?.inReplyTo,
+          recheck: recheck?.summary,
           previousDraft: previous?.content,
           qualityCheck: activity.actionVerification?.rationale,
           ...(lessons ? { lessons } : {}),
@@ -307,6 +327,7 @@ export async function assignmentReview(
     summary,
     understanding: summary,
     waitingFor: question,
+    resource: question ? result.resource : undefined,
     unknowns: question ? [question.slice(0, 800)] : [],
     artifact: draft ? { title: work.title, body: draft, activityId: draftActivity } : null,
     communication: null,

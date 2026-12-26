@@ -30,6 +30,7 @@ import {
   assignmentLessons,
   assignmentReview,
   awaitingEvidence,
+  canCommissionMission,
   continueLimit,
   cutOff,
   draftActivity,
@@ -742,17 +743,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       const guest = assigned && terminalGuest()
       const autonomous = !!workstream.assignment?.autonomous && grant.mode === 'drive'
       const limits = guest ? assignmentLimits(autonomous, store.agentConfigFile) : undefined
-      const delegated =
-        guest &&
-        !!grant.actionPolicies[draftActivity] &&
-        (preferred === undefined ||
-          preferred === 'profile' ||
-          preferred === 'heartbeat' ||
-          workstream.history.some(
-            (entry) =>
-              entry.actor === 'human' &&
-              (entry.kind === 'approveApproach' || (entry.kind === 'revise' && !entry.proposalOnly)),
-          ))
+      const delegated = guest && !!grant.actionPolicies[draftActivity] && canCommissionMission(workstream)
       const actions =
         autonomous && delegated && preferred !== 'health' ? assignmentActions(store, workstream) : undefined
       await actions?.reconcile(AbortSignal.timeout(15000))
@@ -1070,6 +1061,10 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           next = applyReview(workstream, proposal, grant.mode === 'off' ? 'assist' : grant.mode)
           if (assignment && next.assignment) {
             next.assignment.observedSources = sharedVersions
+            const previousWait = workstream.assignment?.resourceWait
+            if (!assignment.resource) delete next.assignment.resourceWait
+            else if (previousWait?.kind !== assignment.resource)
+              next.assignment.resourceWait = { kind: assignment.resource }
             if (assignment.todos) updateProjectTodos(next, assignment.todos)
             if (assignment.progress) {
               continuing = true

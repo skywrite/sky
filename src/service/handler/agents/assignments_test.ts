@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { AssignmentReport } from '#lib/agents/assignments.ts'
 import { addAgentLesson, readAgentLessons, readAgentLessonsDocument, saveAgentLessons } from '#lib/agents/lessons.ts'
+import * as recovery from '#lib/agents/recovery.ts'
 import { hash } from '#lib/outbox/files.ts'
 import * as ai from '#lib/workstreams/ai.ts'
 import { assignmentLessons, assignmentReview, draftActivity } from '#lib/workstreams/assignment.ts'
@@ -137,6 +138,99 @@ test('adoptPolicy raises legacy maxRunsPerDay when enabling autonomous mode and 
       should: 'raise the legacy budget to the autonomous default (32) while keeping the higher 64 budget intact',
       actual: [grantBefore.maxRunsPerDay, grantAfter.maxRunsPerDay, secondGrantAfter.maxRunsPerDay],
       expected: [8, 32, 64],
+    })
+  })
+})
+
+test('Applying delegated work rechecks a linked folder but preserves a pending action and owner holds', async () => {
+  await withGuest(async ({ store, guest, wakes, assign }) => {
+    const ids: string[] = []
+    for (const title of ['Linked folder', 'Order receipt', 'Start approval', 'Owner preference']) {
+      const id = await assign(title)
+      ids.push(id)
+      const work = (await store.get(id))!
+      work.activities[0].state = 'waiting'
+      work.activities[0].waitingFor = title === 'Owner preference' ? 'Which color?' : 'Please link the folder.'
+      const assignment = work.assignment!
+      if (title !== 'Owner preference') assignment.resourceWait = { kind: 'linkedFolder' }
+      if (title === 'Order receipt')
+        assignment.progress = {
+          summary: 'Order pending',
+          notes: 'Check receipt.',
+          resumeAt: now,
+          waitForAction: 'order-1',
+        }
+      if (title === 'Start approval') assignment.awaitingGoAhead = true
+      await store.put(work, work.revision)
+    }
+    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
+    const workPolicy = {
+      version: 1,
+      autonomous: true,
+      initiative: true,
+      checkFirst: false,
+      autoComplete: false,
+      automaticCheckout: false,
+      monitorFolders: false,
+    }
+    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Research', workPolicy } }))
+    const probe = spyOn(recovery, 'probeGuestResource').mockResolvedValue('folder-version')
+    try {
+      wakes.length = 0
+      for (const id of ids) {
+        const current = (await guest.details(id))!
+        await guest.submit('atlas', {
+          action: 'adoptPolicy',
+          id,
+          revision: current.revision,
+          policy: current.availablePolicy!,
+        })
+      }
+      const records = await Promise.all(ids.map((id) => store.get(id)))
+      assert({
+        given: 'an owner adopting an updated policy on four existing assignments',
+        should: 'wake only newly actionable work without answering a question or dropping an action reference',
+        actual: [
+          probe.mock.calls.length,
+          wakes.length,
+          records.map((w) => w!.activities[0].state),
+          records[1]?.assignment?.progress?.waitForAction,
+          records[2]?.assignment?.awaitingGoAhead,
+          records[0]?.history.at(-1)?.actor,
+        ],
+        expected: [1, 1, ['ready', 'waiting', 'waiting', 'waiting'], 'order-1', true, 'sky'],
+      })
+    } finally {
+      probe.mockRestore()
+    }
+  })
+})
+
+test('A newly required approach hold takes priority over ready supporting to-dos', async () => {
+  await withGuest(async ({ store, guest, wakes, assign }) => {
+    const id = await assign('Research batch')
+    const work = (await store.get(id))!
+    work.activities[0].state = 'waiting'
+    work.activities[0].waitingFor = 'Which sample?'
+    updateProjectTodos(work, [{ title: 'Read remaining samples', done: false }])
+    await store.put(work, work.revision)
+    store.agentConfigFile = path.join(store.stateDir, 'agent-config.jsonc')
+    const workPolicy = { ...work.assignment!.workPolicy, autonomous: true, checkFirst: true }
+    await writeFile(store.agentConfigFile, JSON.stringify({ agent: { name: 'Atlas', role: 'Research', workPolicy } }))
+    const current = (await guest.details(id))!
+    wakes.length = 0
+    await guest.submit('atlas', {
+      action: 'adoptPolicy',
+      id,
+      revision: current.revision,
+      policy: current.availablePolicy!,
+    })
+    const saved = (await guest.details(id))!
+    assert({
+      given: 'an owner adding approach approval while enabling delegated work',
+      should: 'retain the original question in the proposal and wait for approval',
+      actual: [saved.awaitingGoAhead, saved.status, saved.summary.includes('Which sample?'), wakes.length],
+      expected: [true, 'waiting', true, 0],
     })
   })
 })
