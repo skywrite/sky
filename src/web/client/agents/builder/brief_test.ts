@@ -3,7 +3,7 @@ import { readOnly } from '#lib/agents/folders/protocol.ts'
 import { agentBrief, profile } from '#lib/agents/host.ts'
 import { interviewReply, interviewRequest, nextReply, type InterviewReply } from '#lib/agents/interview.ts'
 import { examples, sampleIdeas, topics } from '#lib/agents/outcomes.ts'
-import { checkApproach, waitForGoAhead, waitForRequest } from '#lib/agents/types.ts'
+import { assignmentPolicy, checkApproach, waitForGoAhead, waitForRequest } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
 import { answer, blank, build, choose, interviewInput, manualBrief, type Draft, type Turn } from './brief.ts'
 import { migrate } from './draft.ts'
@@ -155,7 +155,7 @@ test('review separates model suggestions and explicit controls', () => {
   })
 })
 
-test('taking initiative keeps final review and any specific approval in the brief', () => {
+test('initiative, final review and individual approvals are independent', () => {
   const d = { ...blank(), outcome: description, turns: [{ reply: proposal, selected: [], text: '' }] }
   const automatic = build(d, report).brief.responsibilities
   const proposalFirst = build({ ...d, checkFirst: true }, report).brief.responsibilities
@@ -165,14 +165,30 @@ test('taking initiative keeps final review and any specific approval in the brie
     should: 'allow independent starts only by default, retaining the owner’s action-specific approvals',
     actual: [
       automatic.includes('Start and continue useful work'),
-      automatic.includes('Bring me the result for final review.'),
+      assignmentPolicy(automatic),
+      assignmentPolicy(proposalFirst),
+      assignmentPolicy(build({ ...d, automaticPurchases: true }, report).brief.responsibilities),
+      assignmentPolicy(build({ ...d, finalReview: true }, report).brief.responsibilities),
+      assignmentPolicy(build({ ...d, finalReview: undefined }, report).brief.responsibilities),
       proposalFirst.includes(checkApproach),
       proposalFirst.includes('Start and continue useful work'),
       manual.includes(waitForRequest),
       manual.includes('Start and continue useful work'),
       [automatic, proposalFirst, manual].every((text) => text.includes(proposal.brief.approach)),
     ],
-    expected: [true, true, true, false, true, false, true],
+    expected: [
+      true,
+      { autonomous: true, autoComplete: true, automaticCheckout: false },
+      { autonomous: true, autoComplete: true, automaticCheckout: false },
+      { autonomous: true, autoComplete: true, automaticCheckout: true },
+      { autonomous: true, autoComplete: false, automaticCheckout: false },
+      { autonomous: false, autoComplete: false, automaticCheckout: false },
+      true,
+      false,
+      true,
+      false,
+      true,
+    ],
   })
 })
 

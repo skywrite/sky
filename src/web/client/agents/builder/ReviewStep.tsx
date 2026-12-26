@@ -204,6 +204,7 @@ export function ReviewStep({
         Your Approval
         <span>
           {draft.checkFirst ? 'Check the approach with me before drafting. ' : ''}
+          {draft.finalReview !== false ? 'Review the final result. ' : 'Finish verified work independently. '}
           {approval || 'Set review expectations'}
         </span>
       </button>
@@ -349,8 +350,20 @@ export function ReviewStep({
             <Checkbox
               label="Check the approach before drafting"
               checked={draft.checkFirst}
-              description="You’ll still review the final result. Sending, publishing and purchases require separate permission."
+              description="Ask before starting work. You can decide separately whether to review the result."
               onChange={(e) => update({ checkFirst: e.currentTarget.checked })}
+            />
+            <Checkbox
+              label="Require final review"
+              checked={draft.finalReview !== false}
+              description="Keep verified results open for your review. Permissions and approvals for each action always apply."
+              onChange={(e) => update({ finalReview: e.currentTarget.checked })}
+            />
+            <Checkbox
+              label="Use automatic checkout rules"
+              checked={!!draft.automaticPurchases}
+              description="For assigned purchases, let Money apply your automatic checkout rules. Leave off to request review for every order. Set spending permissions separately in Money."
+              onChange={(e) => update({ automaticPurchases: e.currentTarget.checked })}
             />
             <Checkbox
               label="Use my AI connections"

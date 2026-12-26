@@ -70,6 +70,8 @@ const draft = z.strictObject({
   shared: z.boolean(),
   suggest: z.boolean(),
   checkFirst: z.boolean(),
+  finalReview: z.boolean().optional(),
+  automaticPurchases: z.boolean().optional(),
 })
 export type Draft = z.infer<typeof draft>
 export const snapshot = z.strictObject({

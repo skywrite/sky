@@ -206,7 +206,11 @@ The ordinary Automations scheduler runs `agent:heartbeat`. No open chat or prior
 
 **Settings → About Me** defines the role and review expectations.
 New briefs default to **Take initiative**. Heartbeat can start work within the role and existing permissions.
-**Check the approach before drafting** requires a proposal first. Final review and action approvals remain separate.
+**Check the approach before drafting** requires a proposal first.
+**Require final review** keeps the result open for the owner even after verification.
+Turning it off leaves requests for review in the role, brief and owner feedback in force.
+The builder records these choices in the profile's Approvals section. An assignment snapshots the policy at handoff.
+Earlier profiles and assignments retain their review requirement and private scope.
 Turning initiative off skips planning and still follows up on accepted work.
 In **Automations → Heartbeat**, edit the schedule and describe what to look for within that role.
 For example, “When a shared brief confirms a launch date, prepare a private announcement for my review.”
@@ -219,14 +223,16 @@ A handoff sets up Projects if needed and preserves any pause.
 Pausing Heartbeat leaves existing assignments running. Pausing Projects leaves new work queued.
 **Run now** runs one check even while paused, preserving the schedule and its history.
 
-Heartbeat runs every five minutes by default. An interval checks standing duties once per notebook day
-and skips the model on idle checks. If you schedule specific times, each firing reviews duties due then.
+Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
+and skips the model on idle checks. After starting work for an autonomous agent, it looks for the next duty on
+the next check until nothing else is due. If you schedule specific times, each firing reviews duties due then.
 Heartbeat considers up to six changed document excerpts and sixteen open notebook items per check.
 It reads the agent’s own Day lists and standing commitments, skipping completed items and project links.
 An item can come back for consideration on a later day or at a specific time, including later today.
 Changes to active projects prompt a fresh look at duties so the agent can see what’s already covered.
-The agent can make up to eight planning checks and start three assignments per day.
-Project work and verification have their own limits.
+New autonomous agents allow 48 planning calls and 12 new assignments per notebook day by default.
+Existing profiles retain their previous defaults of eight and three. Configure both under **Machine & Work Limits**.
+Changing a limit preserves the day's counters. Project work and verification have separate limits.
 All model requests count toward shared usage when enabled.
 
 A scheduled duty needs a passage from the role or the Heartbeat instructions.
@@ -642,7 +648,11 @@ For an item, the agent supplies the next independent step. Projects saves it as 
 and any partial report as a sample. Only a question that blocks the whole assignment puts it on hold.
 A structured response with both progress and a question follows the same rule.
 For other continuing work, `save_progress` records a summary for Work, notes for the next turn and an optional delay.
-Projects can resume on the first eligible scan after that delay (five minutes by default).
+An autonomous assignment with a new checkpoint can continue in the same scan, after other ready assignments.
+An unchanged checkpoint waits until the next scan. A delay defers the attempt until the first eligible scan.
+If only a broker decision remains, save its reference in `waitForAction`. Projects checks that reference on
+the existing schedule and spends no model attempt while the action is still pending.
+New owner input supersedes the wait.
 Neither kind of progress grants approval for a pending action.
 The agent can update its own supporting to-dos in the same write. Only the assigned outcome goes through verification.
 
@@ -654,8 +664,8 @@ Follow a retailer link to its listing in the same mission and cite the evidence 
 The guest keeps a separate, persistent public research profile.
 Reads use public HTTPS within the VM's network policy, without the owner's browser, credentials or checkout session.
 Private files and context stay out of public queries.
-A blocked terminal mission stops further delegation and folder changes.
-Independent folder reads still require the owner's active grant and pass through the broker.
+For autonomous work a denial applies to that objective. The supervisor can continue independent missions and
+folder operations within their grants. It must never use a different tool to work around the denial.
 The terminal is available for owner assignments and verified duties from **About Me** or **Heartbeat**.
 Shared excerpts and notebook items alone cannot launch a terminal job.
 A human revision can authorize further work on an assignment that began as a suggestion.
@@ -665,14 +675,14 @@ It must preserve existing permissions, test changes and verify the result after 
 A terminal mission includes its objective, relevant context, limits and expected evidence.
 Pi calls `finish_mission` with findings, changes, checks and outstanding issues.
 Only a completed result backed by tool activity, evidence and checks qualifies as a successful tool result.
-Plain prose is partial. A restriction stops further terminal delegation.
+Plain prose is partial. A restriction stops the affected action.
 Each additional mission should settle a specific gap that could change the answer.
 The project saves a pending mission before starting Pi and its result before asking Sky to continue.
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
-A crash, a restart, the 20-minute limit or a model out of reach cuts an attempt off.
-The next project check continues the mission. After four in a row Sky stops and asks for **Retry**.
-After a model went away, Sky first asks it for one word and starts an attempt only once it answers, so an outage uses up
-neither those four nor the day's limit.
+A crash, restart, time limit or unavailable model can cut an attempt short.
+The next project check continues the mission within the daily budget.
+Older briefs still stop for **Retry** after four consecutive interruptions.
+After a model went away, Sky asks it for one word and starts an attempt only once it answers.
 It asks after 5, 10, 20 and 40 minutes and then every hour, because each question counts toward the shared request limit.
 After an hour the owner gets a notice, since an account that has run out looks like any other outage.
 Any other failure waits for **Retry** right away.
@@ -692,11 +702,31 @@ and cited evidence.
 The executor checks quotes and source versions. The assessment is only as reliable as the supplied observations.
 A caller with an independent check can also test the proposed result and return that evidence to Sky.
 A rejection goes back to the same turn. Sky can revise, gather missing evidence or pause for the owner.
-A successful check makes the draft eligible for owner review. It never approves or sends anything.
-Standard allows 12 steps, three research queries and four distinct assessments within 20 minutes.
-Its four terminal missions are per owner brief, including across restarts.
-Each attempt reads the guest’s latest work limits. Increasing the mission budget also increases supervisor steps.
-Time limits apply per attempt. Lowering the mission budget preserves completed evidence.
+For autonomous work, a successful check can close the project only if both the saved policy and the independent
+checker permit completion without final review. Work labels the result **Completed**.
+The verified content hash is separate from an owner approval. Editing either result requires fresh review.
+
+Standard defaults to 40 supervisor steps and four terminal missions per 20-minute attempt on autonomous assignments.
+The guest reads the attempt limits on each run. The project snapshots its daily budget at handoff
+(32 attempts by default). Its owner can adjust this limit in Projects.
+The journal retains evidence across attempts and restarts. The supervisor sees the latest eight terminal reports
+and can read earlier reports by their stable IDs.
+
+### Acting through the host
+
+For autonomous owner assignments and verified standing duties the project can request account and host browser
+operations through `agent_broker` and purchases through `buy_item`. The Mac still checks each grant.
+The terminal returns evidence to the supervisor and must never perform these actions directly.
+A send or submission can request stricter review. The agent cannot approve its own request.
+Purchase proposals go to Money for review. **Use automatic checkout rules** also permits delegated checkout
+when the brief and the owner's current Money rules allow it.
+A proposed order is evidence of a request only. A purchase needs a confirmed order.
+
+The project reserves each exact effect before dispatch. Its journal keeps the request fingerprint, action,
+target, reference and outcome without copying message bodies, forms or credentials.
+Repeated requests recover the reservation. A lost acknowledgement requires reconciliation before further action.
+Check a queued action with `review.status` or an order with `purchasing.status` using its saved reference.
+An approval alone cannot prove execution.
 
 ### Evaluating delegation
 
@@ -775,7 +805,7 @@ The existing scheduler picks up the new instructions. No second worker or new pr
 For a new draft, the guest copies the relevant owner messages verbatim into the brief.
 For a revision it applies the owner's exact feedback to the referenced project and checks the version again.
 The guest records the command before applying it so a retry can reuse the same request ID and decision.
-Chat can initiate private assignments, supply feedback and create private images.
+Chat can initiate assignments, supply feedback and create private images.
 Only explicit controls can approve, cancel or retry work.
 
 The assignment protocol owns the commitment.
@@ -788,7 +818,7 @@ Closing the chat leaves accepted work running.
 An independent check can return a draft for revision.
 Questions and drafts appear in Chat and Work. Answering a question or requesting changes resumes the same project.
 Approval records the exact draft content hash and closes the project. A later edit needs fresh review.
-Approval never authorizes sending or publication. This runner has no delivery or Outbox tools.
+Approving a result never authorizes sending or publication. Each external action requires its own grant.
 
 ## Ownership and recovery
 

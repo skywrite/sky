@@ -4,7 +4,11 @@ import { guidance, topicFor } from '#lib/agents/outcomes.ts'
 import { planSchema } from '#lib/agents/resources.ts'
 import {
   agentName,
+  automaticPurchases,
   checkApproach,
+  delegatedWork,
+  finalReview,
+  verifiedCompletion,
   waitForRequest,
   type AgentBrief,
   type AgentSetup,
@@ -27,6 +31,7 @@ export function blank(ids: string[] = []): Draft {
     portrait: true,
     suggest: true,
     checkFirst: false,
+    finalReview: false,
   }
 }
 
@@ -65,7 +70,10 @@ export function manualBrief(d: Draft): Proposal {
     responsibilities:
       d.outcome.length > 1000 ? d.outcome : guide.responsibilities.map((text) => '- ' + text).join('\n'),
     success: guide.success.map((text) => '- ' + text).join('\n'),
-    approach: guide.review,
+    approach:
+      d.finalReview === undefined
+        ? guide.review
+        : 'Use granted access within the brief. Ask for decisions only when needed and continue independent work.',
     personality: guide.voice?.[0] ?? 'Be direct and concise. Explain decisions in plain language and flag uncertainty.',
   }
   if (!last || !answer(last)) return brief
@@ -91,7 +99,12 @@ export function build(d: Draft, report: AgentsReport) {
     : d.checkFirst
       ? 'Identify useful work within this role and propose the approach for my review.'
       : 'Start and continue useful work within this role and your existing permissions. Ask when blocked or when a specific action needs my approval.'
-  const review = d.checkFirst ? checkApproach : 'Bring me the result for final review.'
+  const review = [
+    ...(d.finalReview === undefined ? [] : [delegatedWork]),
+    ...(d.checkFirst ? [checkApproach] : []),
+    ...(d.automaticPurchases ? [automaticPurchases] : []),
+    d.finalReview === false ? verifiedCompletion : finalReview,
+  ].join('\n\n')
   const responsibilities = [
     fields.responsibilities.trim(),
     '### How to work',
