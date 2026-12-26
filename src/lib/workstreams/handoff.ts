@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentDocument } from '#lib/agents/document.ts'
-import { assignmentLimits } from '#lib/agents/managedGuest.ts'
-import { assignmentPolicy, checkApproach } from '#lib/agents/types.ts'
+import { assignmentLimits, workPolicy } from '#lib/agents/managedGuest.ts'
 import { hash, readOptional } from '#lib/outbox/files.ts'
 import { assignmentPrefix, draftActivity } from './assignment.ts'
 import { workstreamIdentityTime } from './identities.ts'
@@ -54,11 +53,11 @@ export async function acceptAssignment(
   // A response lost after acceptance must never reactivate a revoked grant.
   if (existing && (await store.getGrant(existing.id)).revision !== hash('')) return { id: existing.id, wake: false }
   const profile = existing?.assignment?.profile ?? initiative?.profile ?? (await agentProfile(store))
-  const policy = assignmentPolicy(profile)
+  const policy = existing?.assignment?.workPolicy ?? workPolicy(profile, store.agentConfigFile)
   const autonomous = existing
     ? !!existing.assignment?.autonomous
     : policy.autonomous && initiative?.sourceId !== 'health'
-  const askFirst = initiative?.askFirst || (autonomous && profile.includes(checkApproach))
+  const askFirst = initiative?.askFirst || policy.checkFirst
   await host.setup?.()
   const at = (host.now ?? workstreamNow)()
   const task = ActivitySchema.parse({
@@ -86,6 +85,7 @@ export async function acceptAssignment(
         outcome: 'Accomplish the assignment, track progress as needed and provide the verified result.',
         assignment: {
           profile,
+          workPolicy: { ...policy, autonomous, checkFirst: askFirst },
           ...(autonomous && { autonomous, autoComplete: policy.autoComplete }),
           ...(input.document && { document: input.document }),
           requestHash,

@@ -72,6 +72,7 @@ const draft = z.strictObject({
   checkFirst: z.boolean(),
   finalReview: z.boolean().optional(),
   automaticPurchases: z.boolean().optional(),
+  monitorFolders: z.boolean().optional(),
 })
 export type Draft = z.infer<typeof draft>
 export const snapshot = z.strictObject({

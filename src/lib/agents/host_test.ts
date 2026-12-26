@@ -116,11 +116,20 @@ test('one private notebook per agent with a durable start and stop target', asyn
 test('A display change keeps registration and guest routing, saves work limits and respects later guest edits', async () => {
   const { host, config, operations, close, runtime } = await fixture()
   try {
+    const workPolicy = {
+      version: 1 as const,
+      autonomous: true,
+      checkFirst: false,
+      initiative: true,
+      monitorFolders: true,
+      automaticCheckout: false,
+      autoComplete: true,
+    }
     const heavy = plans['Heavy Coding']
     const model = 'default-openrouter-deepseek-v4.1-flash-1214'
     const { key } = await host.create(
       { ...pressRelations, name: 'Atlas' },
-      { plan: heavy, codingModel: model, useForReasoning: true },
+      { plan: heavy, codingModel: model, useForReasoning: true, workPolicy },
     )
     const origin = (await host.list()).agents[0]!
     const roots = config.agentRoots(key)
@@ -152,6 +161,12 @@ test('A display change keeps registration and guest routing, saves work limits a
     await installIdentity(next.agent, configPath, about)
     const read = await about.read()
     const guest = readSkyConfigFile(configPath)!.parsed
+    assert({
+      given: 'explicit work settings, a name change and a new plan',
+      should: 'install and retain the same policy on the host and guest',
+      actual: [origin.workPolicy, saved.workPolicy, guest.agent?.workPolicy],
+      expected: [workPolicy, workPolicy, workPolicy],
+    })
     assert({
       given: 'a new Heavy Coding guest renamed after editing its own settings',
       should: 'reuse the same machine and folder, apply edits once, and preserve personal guidance',

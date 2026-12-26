@@ -11,6 +11,16 @@ import { identityInput, withIdentity } from './identity.ts'
 import { missingAccess, resourceNeeds } from './resources.ts'
 
 const report = { available: true, timezone: 'UTC', agents: [] }
+const policy = {
+  version: 1,
+  initiative: true,
+  checkFirst: false,
+  autoComplete: true,
+  autonomous: true,
+  automaticCheckout: false,
+  monitorFolders: false,
+}
+const manualPolicy = { ...policy, initiative: false, checkFirst: true }
 const description = 'Help manage our research library.'
 const proposal: InterviewReply = {
   brief: {
@@ -132,11 +142,11 @@ test('review separates model suggestions and explicit controls', () => {
     ],
     expected: [
       'Atlas',
-      { portrait: true, models: {} },
+      { portrait: true, models: {}, workPolicy: policy },
       undefined,
       false,
       false,
-      { models: { dailyRequests: 12, dailyImages: 0 } },
+      { models: { dailyRequests: 12, dailyImages: 0 }, workPolicy: manualPolicy },
       { ids: ['atlas'], mode: 'review', recordings: false },
       true,
       true,
@@ -151,7 +161,7 @@ test('review separates model suggestions and explicit controls', () => {
     given: 'a model sharing opt-out, an empty limit and a brief that mentions sharing',
     should: 'omit model access and ignore unused limits',
     actual: [separate.setup, separate.issue],
-    expected: [{}, ''],
+    expected: [{ workPolicy: manualPolicy }, ''],
   })
 })
 
@@ -166,6 +176,7 @@ test('initiative, final review and individual approvals are independent', () => 
     actual: [
       automatic.includes('Start and continue useful work'),
       assignmentPolicy(automatic),
+      assignmentPolicy(automatic.replace('### Approvals\n\n', '### Approvals\n').replaceAll('\n', '\r\n')),
       assignmentPolicy(proposalFirst),
       assignmentPolicy(build({ ...d, automaticPurchases: true }, report).brief.responsibilities),
       assignmentPolicy(build({ ...d, finalReview: true }, report).brief.responsibilities),
@@ -178,6 +189,7 @@ test('initiative, final review and individual approvals are independent', () => 
     ],
     expected: [
       true,
+      { autonomous: true, autoComplete: true, automaticCheckout: false },
       { autonomous: true, autoComplete: true, automaticCheckout: false },
       { autonomous: true, autoComplete: true, automaticCheckout: false },
       { autonomous: true, autoComplete: true, automaticCheckout: true },
@@ -391,7 +403,7 @@ test('private examples and manual review work without a provider', () => {
       given: examples[topic].title,
       should: 'still yield a valid editable brief, with no shared resources',
       actual: [agentBrief.safeParse(p.brief).success, profile(p.brief).length <= 16000, p.issue, p.access, p.setup],
-      expected: [true, true, '', undefined, { portrait: true, appearance: d.identity?.appearance }],
+      expected: [true, true, '', undefined, { portrait: true, appearance: d.identity?.appearance, workPolicy: policy }],
     })
   }
   assert({

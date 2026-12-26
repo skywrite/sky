@@ -27,6 +27,7 @@ import { repositoryAction } from '#lib/agents/repositories.ts'
 import { planSchema } from '#lib/agents/resources.ts'
 import { softwareCommand } from '#lib/agents/software/policy.ts'
 import { agentKey, selfKey } from '#lib/agents/types.ts'
+import { WorkPolicy } from '#lib/agents/workPolicy.ts'
 import type { DictationNames } from '#lib/dictation/names.ts'
 import { Id, WorkstreamError } from '#lib/workstreams/types.ts'
 import { logAIError } from '#shared/ai/errorLog.ts'
@@ -71,6 +72,7 @@ const creation = agentBrief.extend({
   session: sessionRef.optional(),
   setup: z
     .strictObject({
+      workPolicy: WorkPolicy.optional(),
       folders: selections.optional(),
       plan: planSchema.optional(),
       codingModel: z.string().min(1).max(160).optional(),

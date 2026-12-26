@@ -74,6 +74,7 @@ export interface PodcastConfig {
 
 /** The identity this Sky represents. It grants no access or permission to act. */
 export interface AgentIdentity {
+  workPolicy?: import('#lib/agents/workPolicy.ts').WorkPolicy
   folder?: string
   work?: {
     minutes: number

@@ -25,7 +25,7 @@ export async function installIdentity(
     edits.push({ path: ['ai', 'taskAssignments', 'agent-coding'], value: { kind: 'preset', value: next.codingModel } })
     if (next.useForReasoning) edits.push({ path: ['ai', 'roles', 'reasoning'], value: next.codingModel })
   }
-  for (const key of ['name', 'role', 'folder', 'work', 'codingModel', 'hidePortrait'] as const)
+  for (const key of ['name', 'role', 'folder', 'work', 'workPolicy', 'codingModel', 'hidePortrait'] as const)
     if (JSON.stringify(current?.[key]) !== JSON.stringify(next[key]))
       edits.push({ path: ['agent', key], value: next[key] })
   if (edits.length) setConfigValues(edits, configPath)

@@ -40,7 +40,7 @@ export function assignmentActions(
 ) {
   const file = join(store.stateDir, work.id + '.actions.json')
   const brief = work.assignment!.requestHash
-  const automatic = assignmentPolicy(work.assignment!.profile).automaticCheckout
+  const automatic = (work.assignment!.workPolicy ?? assignmentPolicy(work.assignment!.profile)).automaticCheckout
   let entries: Entry[] = []
   let loaded = false
   const save = () => atomicWrite(file, JSON.stringify({ brief, entries }), { sync: true })

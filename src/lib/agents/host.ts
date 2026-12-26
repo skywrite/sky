@@ -60,6 +60,7 @@ import {
   type AgentSummary,
   type NotebookAgent,
 } from './types.ts'
+import { WorkPolicy } from './workPolicy.ts'
 
 export const agentBrief = z.strictObject({
   outcome: z.string().trim().min(1).max(1000).optional(),
@@ -76,6 +77,7 @@ export const agentBrief = z.strictObject({
 })
 const keyPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const preferences = agentBrief.pick({ name: true, role: true }).extend({
+  workPolicy: WorkPolicy.optional(),
   revision: z.number().int().nonnegative(),
   plan: planSchema.optional(),
   hidePortrait: z.boolean().optional(),
@@ -85,6 +87,7 @@ export const profileVersion = z.strictObject({
   revision: z.number().int().nonnegative(),
 })
 export const profileEdit = z.discriminatedUnion('action', [
+  profileVersion.extend({ action: z.literal('workPolicy'), workPolicy: WorkPolicy }),
   profileVersion.extend({ action: z.literal('resources'), plan: planSchema }),
   profileVersion.extend({
     action: z.literal('identity'),
@@ -117,6 +120,7 @@ async function codingModels() {
 }
 
 const recordSchema = agentBrief.extend({
+  workPolicy: WorkPolicy.optional(),
   codingModel: z.string().optional(),
   useForReasoning: z.boolean().optional(),
   plan: planSchema.optional(),
@@ -295,6 +299,7 @@ export function createAgentsHost(
       ...(agentKey(record.name) !== record.key && { folder: record.key }),
       ...(record.hidePortrait && { hidePortrait: true }),
       ...(record.plan && { work: record.plan.work }),
+      ...(record.workPolicy && { workPolicy: record.workPolicy }),
       ...(record.codingModel && { codingModel: record.codingModel }),
       ...(record.useForReasoning && { useForReasoning: true }),
     }
@@ -547,10 +552,12 @@ export function createAgentsHost(
             name: record.name,
             role: record.role,
             plan: record.plan,
+            workPolicy: record.workPolicy,
             revision: input.revision + 1,
             hidePortrait: record.hidePortrait,
           })
-          if (input.action === 'resources') {
+          if (input.action === 'workPolicy') next.workPolicy = input.workPolicy
+          else if (input.action === 'resources') {
             const actual = current && actualResources(current)
             if (current && !actual)
               throw new AgentError('Could not read the current disk sizes. Check SmolVM before resizing.')
@@ -669,6 +676,7 @@ export function createAgentsHost(
           const portrait = !photo && setup?.portrait && (await portraitAvailable().catch(() => false))
           const record = {
             ...brief,
+            ...(setup?.workPolicy && { workPolicy: WorkPolicy.parse(setup.workPolicy) }),
             ...(plan && { plan }),
             ...(setup?.codingModel && { codingModel: setup.codingModel }),
             ...(setup?.codingModel && setup.useForReasoning && { useForReasoning: true }),

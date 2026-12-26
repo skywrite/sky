@@ -538,7 +538,8 @@ test(
       async edit(key, input) {
         if (input.registration !== row.registration || key !== row.key || input.revision !== (row.revision ?? 0))
           throw new AgentError('Wrong registration')
-        if (input.action === 'resources') row.plan = input.plan
+        if (input.action === 'workPolicy') row.workPolicy = input.workPolicy
+        else if (input.action === 'resources') row.plan = input.plan
         else {
           row.name = input.name
           row.role = input.role
@@ -577,6 +578,17 @@ test(
       await maybeScreenshot(page, 'edit-identity.png')
       await button('Save profile').click()
       await page.getByRole('heading', { name: 'Nova', exact: true }).waitFor()
+      await button('Review settings').click()
+      await page.getByLabel('Carry out assignments with granted tools').check()
+      await page.getByLabel('Approve the approach before work starts').check()
+      await button('Save these settings').click()
+      await page.getByText(/New assignments — Delegated work · Confirm approach/).waitFor()
+      assert({
+        given: 'the owner chooses delegated work with a start hold',
+        should: 'save those choices while leaving checkout subject to review',
+        actual: [row.workPolicy?.autonomous, row.workPolicy?.checkFirst, row.workPolicy?.automaticCheckout],
+        expected: [true, true, false],
+      })
       await page.getByRole('link', { name: /All Settings/ }).click()
       await page.getByRole('link', { name: /Machine & Work Limits/ }).click()
       await page.getByRole('button', { name: /Heavy Coding/ }).click()
@@ -616,7 +628,7 @@ test(
         should: 'send one restart, show progress and resume live usage on the same screen',
         actual: [controls, locked, machineFits, await nextStart.count(), await page.title()],
         expected: [
-          [['atlas', 'restart', { registration: 'atlas', revision: 2 }]],
+          [['atlas', 'restart', { registration: 'atlas', revision: 3 }]],
           true,
           true,
           0,
@@ -1758,6 +1770,15 @@ test(
         should: 'request one portrait without enabling model access',
         actual: created,
         expected: {
+          workPolicy: {
+            version: 1,
+            autonomous: true,
+            autoComplete: true,
+            initiative: false,
+            checkFirst: false,
+            automaticCheckout: false,
+            monitorFolders: false,
+          },
           portrait: true,
           appearance,
           plan: plans['Heavy Coding'],

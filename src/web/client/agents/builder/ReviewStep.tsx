@@ -348,6 +348,13 @@ export function ReviewStep({
               onChange={(e) => update({ suggest: e.currentTarget.checked })}
             />
             <Checkbox
+              label="Watch linked folders"
+              checked={!!draft.monitorFolders}
+              disabled={!draft.suggest}
+              description="Heartbeat checks for changes to readable folders that include future files. Describe the work to do in the brief."
+              onChange={(e) => update({ monitorFolders: e.currentTarget.checked })}
+            />
+            <Checkbox
               label="Check the approach before drafting"
               checked={draft.checkFirst}
               description="Ask before starting work. You can decide separately whether to review the result."
@@ -362,7 +369,7 @@ export function ReviewStep({
             <Checkbox
               label="Use automatic checkout rules"
               checked={!!draft.automaticPurchases}
-              description="For assigned purchases, let Money apply your automatic checkout rules. Leave off to request review for every order. Set spending permissions separately in Money."
+              description="Let Money apply automatic checkout rules in Work and Chat. Leave off to request review for every order. Set spending permissions separately in Money."
               onChange={(e) => update({ automaticPurchases: e.currentTarget.checked })}
             />
             <Checkbox

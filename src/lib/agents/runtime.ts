@@ -226,8 +226,8 @@ export function smolvm(binary: string, dir: string) {
       ]
       // Pass data as an argument, never as part of the shell program or a new mount.
       if (agent) {
-        const { name, role, folder, work, codingModel, useForReasoning, hidePortrait } = agent
-        args.push(JSON.stringify({ name, role, folder, work, codingModel, useForReasoning, hidePortrait }))
+        const { name, role, folder, work, workPolicy, codingModel, useForReasoning, hidePortrait } = agent
+        args.push(JSON.stringify({ name, role, folder, work, workPolicy, codingModel, useForReasoning, hidePortrait }))
       } else if (extra) args.push(extra)
       await command(args, 1_100_000)
     },

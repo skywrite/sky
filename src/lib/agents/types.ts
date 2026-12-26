@@ -1,6 +1,7 @@
 import type { AgentIdentity } from '#shared/config/types.ts'
 import type { Selection as FolderSelection } from './folders/protocol.ts'
 import type { AgentPlan, Resources } from './resources.ts'
+import type { WorkPolicy } from './workPolicy.ts'
 
 /** Both the creation form and the guest's initial profile use this brief. */
 export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
@@ -12,6 +13,7 @@ export interface AgentBrief extends Pick<AgentIdentity, 'name' | 'role'> {
 
 /** Explicit host actions. Never infer a grant from a written answer. */
 export interface AgentSetup {
+  workPolicy?: WorkPolicy
   folders?: FolderSelection[]
   plan?: AgentPlan
   codingModel?: string
@@ -43,14 +45,41 @@ export const delegatedWork = 'Use granted tools to carry out assigned work. Foll
 
 // Only new profiles opt into delegated execution. This policy never supplies a resource grant.
 export function assignmentPolicy(profile: string) {
-  const sections = profile.replaceAll('\r\n', '\n').split(/^### Approvals\n\n/m)
-  const approvals = sections.length === 2 ? sections[1].split('\n## ')[0].trim().split('\n\n') : []
+  const sections = profile.split(/^### +Approvals[ \t]*\r?$/m)
+  const approvals =
+    sections.length === 2
+      ? sections[1]
+          .split(/^#{1,3} /m)[0]
+          .trim()
+          .split(/\n+/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : []
   const delegated = approvals[0] === delegatedWork && !profile.includes(waitForGoAhead)
   return {
     autonomous: delegated,
     automaticCheckout: delegated && approvals.includes(automaticPurchases),
     autoComplete: delegated && approvals.at(-1) === verifiedCompletion && !profile.includes(finalReview),
   }
+}
+
+export function legacyPolicy(profile: string): WorkPolicy {
+  return {
+    version: 1,
+    ...assignmentPolicy(profile),
+    initiative: !profile.includes(waitForRequest),
+    checkFirst: profile.includes(checkApproach) || profile.includes(waitForGoAhead),
+    monitorFolders: false,
+  }
+}
+
+export function policySummary(p: WorkPolicy) {
+  return [
+    p.autonomous ? 'Delegated work' : 'Private drafts',
+    p.checkFirst ? 'Confirm approach' : 'Start on assignment',
+    p.autonomous && p.autoComplete ? 'Finish after verification' : 'Final review',
+    p.autonomous && p.automaticCheckout ? 'Checkout within Money limits' : 'Review every order',
+  ].join(' · ')
 }
 
 export const pressRelations: AgentBrief = {
@@ -81,6 +110,7 @@ export interface AgentNotice {
   workId?: string
 }
 export interface AgentSummary extends AgentBrief {
+  workPolicy?: WorkPolicy
   maintenance?: MaintenanceItem[]
   /** A confirmation for one registration must never apply to a replacement with the same key. */
   registration: string

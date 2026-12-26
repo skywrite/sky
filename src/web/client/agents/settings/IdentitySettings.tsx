@@ -4,6 +4,7 @@ import { renderStatic } from '../../editor/wysiwyg/render.ts'
 import { RenderedHtml } from '../../lib/renderedHtml.tsx'
 import { EditIdentity } from '../EditIdentity.tsx'
 import { portrait } from '../pictures.ts'
+import { WorkPolicySettings } from './WorkPolicySettings.tsx'
 
 export function IdentitySettings({
   agent,
@@ -80,6 +81,15 @@ export function IdentitySettings({
           </div>
         </div>
       </div>
+
+      {!pending && (
+        <WorkPolicySettings
+          key={agent.registration + '-' + agent.revision}
+          agent={agent}
+          refresh={refresh}
+          onSaved={onToast}
+        />
+      )}
 
       <div className="sky-as-block">
         <div className="sky-as-block-head">

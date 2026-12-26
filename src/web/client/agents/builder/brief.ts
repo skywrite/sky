@@ -123,6 +123,17 @@ export function build(d: Draft, report: AgentsReport) {
     personality: fields.personality.trim(),
   }
   const setup: AgentSetup = {
+    ...(d.finalReview !== undefined && {
+      workPolicy: {
+        version: 1,
+        autonomous: true,
+        initiative: !!d.suggest,
+        checkFirst: !!d.checkFirst,
+        autoComplete: !d.finalReview,
+        automaticCheckout: !!d.automaticPurchases,
+        monitorFolders: !!d.monitorFolders,
+      },
+    }),
     ...(d.folders?.length && { folders: d.folders }),
     ...(d.plan && { plan: d.plan }),
     ...(d.codingModel && { codingModel: d.codingModel }),
