@@ -1,6 +1,7 @@
 import { Textarea } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
 import type { AssignmentCommand, AssignmentDetails, AssignmentReport } from '#lib/agents/assignments.ts'
+import { asksForProductChoices, asksForWebAccess, productReview } from '#lib/agents/productReview.ts'
 import { DraftText } from '../agents/Assignments.tsx'
 import { request } from '../agents/request.ts'
 import { type Act, Actions } from './Actions.tsx'
@@ -27,6 +28,21 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
   useEffect(() => {
     void load()
   }, [load])
+
+  const products = details?.status === 'waiting' && productReview(details.draft)
+  if (products && (asksForProductChoices(details.summary) || asksForWebAccess(details.summary)))
+    return (
+      <Sheet need={need} close={close} navigate={navigate}>
+        <p className="sky-ny-notes">
+          Review {products.length === 1 ? 'the product photo' : 'the ' + products.length + ' product photos'} one at a
+          time.{' '}
+          {asksForWebAccess(details.summary)
+            ? 'A reply cannot change website access. You can leave the lookup open and continue other items in Work.'
+            : 'Choose what ' + name + ' should research or pass on.'}
+        </p>
+        <Actions navigate={navigate} acts={[{ label: 'Review in Work', href, primary: true }, tomorrow(props)]} />
+      </Sheet>
+    )
 
   // The version shown is the version approved. If the work moved on meanwhile, the agent refuses.
   const submit = async (command: Pick<AssignmentCommand, 'action'> & { feedback?: string }, says: string) => {
@@ -90,7 +106,7 @@ export function AssignmentDialog(props: DialogProps<'assignment'>) {
         ) : (
           <p className="sky-ny-notes">{details.summary}</p>
         ))}
-      {details?.draft && (
+      {details?.draft && !products && (
         <article className="sky-ny-paper">
           {/* As it was written, like on the agent's own page: what an agent wrote must never load or link anything. */}
           <DraftText text={details.draft} />

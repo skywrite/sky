@@ -1,5 +1,5 @@
 import { Button, Textarea } from '@mantine/core'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentChat,
   AgentMessage,
@@ -8,7 +8,8 @@ import type {
   AssignmentReport,
   AssignmentSummary,
 } from '#lib/agents/assignments.ts'
-import type { AgentSummary } from '#lib/agents/types.ts'
+import { asksForProductChoices, asksForWebAccess, productReport, productReview } from '#lib/agents/productReview.ts'
+import { selfKey, type AgentSummary } from '#lib/agents/types.ts'
 import { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { sharing } from '../collections/api.ts'
 import { lexInline, plainText } from '../editor/wysiwyg/lexer.ts'
@@ -18,6 +19,7 @@ import { BrokerPanel } from './BrokerPanel.tsx'
 import { Conversation } from './Conversation.tsx'
 import { ImagePreview } from './ImagePreview.tsx'
 import { chatPicture } from './pictures.ts'
+import { ProductReview } from './ProductReview.tsx'
 import { request } from './request.ts'
 import { agentHref, agentSettingsHref, agentWorkHref, type AgentTab } from './routes.ts'
 import './Assignments.css'
@@ -65,6 +67,7 @@ function Review({
   submit,
   busy,
   notebook,
+  compact,
   workHref,
   openWork,
 }: {
@@ -72,6 +75,7 @@ function Review({
   submit: Submit
   busy: boolean
   notebook?: string
+  compact?: boolean
   workHref?: (id: string) => string
   openWork?: (id: string) => void
 }) {
@@ -101,37 +105,8 @@ function Review({
     } else if (!(await submit({ action: 'revise', id, revision, feedback }))) return
     setFeedback('')
   }
-  return (
-    <article className="sky-assignment-review" data-inline={inline || undefined}>
-      <div className="sky-assignment-heading">
-        <h3>
-          {openWork && workHref ? (
-            <a
-              className="sky-agent-work-link"
-              href={workHref(id)}
-              onClick={(event) => inPlace(event, () => openWork(id))}
-              aria-label={'View work · ' + item.title}
-            >
-              {item.title} ›
-            </a>
-          ) : (
-            item.title
-          )}
-        </h3>
-        <Status item={item} />
-      </div>
-      <div aria-live="polite">
-        <AgentMarkdown text={item.summary} />
-        {item.preview && (item.preview.summary !== item.summary || item.preview.question) && (
-          <div className="sky-assignment-preview">
-            {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
-            {item.preview.question && <AgentMarkdown text={item.preview.question} />}
-          </div>
-        )}
-        {item.resumeAt && (
-          <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
-        )}
-      </div>
+  const report = (
+    <>
       {!openWork && (
         <details>
           <summary>Brief{item.due && ' · Due ' + item.due}</summary>
@@ -159,6 +134,49 @@ function Review({
             <DraftText text={item.draft} />
           </div>
         </div>
+      )}
+    </>
+  )
+  return (
+    <article className="sky-assignment-review" data-compact={compact || undefined} data-inline={inline || undefined}>
+      {!compact && (
+        <div className="sky-assignment-heading">
+          <h3>
+            {openWork && workHref ? (
+              <a
+                className="sky-agent-work-link"
+                href={workHref(id)}
+                onClick={(event) => inPlace(event, () => openWork(id))}
+                aria-label={'View work · ' + item.title}
+              >
+                {item.title} ›
+              </a>
+            ) : (
+              item.title
+            )}
+          </h3>
+          <Status item={item} />
+        </div>
+      )}
+      <div aria-live="polite">
+        <AgentMarkdown text={item.summary} />
+        {item.preview && (item.preview.summary !== item.summary || item.preview.question) && (
+          <div className="sky-assignment-preview">
+            {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
+            {item.preview.question && <AgentMarkdown text={item.preview.question} />}
+          </div>
+        )}
+        {item.resumeAt && (
+          <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
+        )}
+      </div>
+      {compact ? (
+        <details>
+          <summary>Full report and assignment details</summary>
+          {report}
+        </details>
+      ) : (
+        report
       )}
       {canRespond && (
         <Textarea
@@ -271,7 +289,19 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
   const [refresh, refreshNow] = useState(0)
   const path = '/' + agent.key
   const active = report?.selected?.id === selected ? report.selected : undefined
-  const title = selected ? active?.title || 'Assignment' : view
+  const [productTitle, setProductTitle] = useState('')
+  const photoReport =
+    view === 'Work' &&
+    agent.key !== selfKey &&
+    active &&
+    ['waiting', 'review', 'approved', 'working', 'queued'].includes(active.status)
+      ? productReport(active)
+      : undefined
+  const draft = photoReport?.text ?? ''
+  const products = useMemo(() => productReview(draft), [draft])
+  const title = selected
+    ? (products && productTitle ? productTitle + ' · ' : '') + (active?.title || 'Assignment')
+    : view
   const workHref = (id: string) => agentWorkHref(agent.key, id)
   const open = (id: string) => navigate(workHref(id))
   useEffect(() => {
@@ -367,6 +397,15 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
     }
   }
   const disabled = busy || !ready || !!loadError
+  const webAccess = active?.status === 'waiting' && asksForWebAccess(active.summary)
+  const choosing =
+    active?.status === 'review' ||
+    (active?.status === 'waiting' && !webAccess && asksForProductChoices(active.summary)) ||
+    (!!photoReport?.preview && asksForProductChoices(active?.preview?.question ?? ''))
+  const compact = !!products && !choosing && !webAccess && active?.status !== 'approved'
+  const review = active && (
+    <Review key={active.id} item={active} submit={submit} busy={disabled} notebook={notebook} compact={compact} />
+  )
   const attention = (view === 'Chat' ? chat : report)?.items.filter((item) =>
     ['review', 'waiting', 'failed'].includes(item.status),
   ).length
@@ -440,10 +479,40 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             >
               ‹ All work
             </a>
-            {active ? (
-              <Review key={active.id} item={active} submit={submit} busy={disabled} notebook={notebook} />
+            {active && products ? (
+              <>
+                <Status item={active} />
+                {photoReport?.preview && choosing && (
+                  <AgentMarkdown className="sky-product-progress" text={active.summary} />
+                )}
+                <ProductReview
+                  key={photoReport?.revision}
+                  agent={agent}
+                  item={active}
+                  products={products}
+                  canChoose={choosing}
+                  webAccess={webAccess}
+                  busy={disabled}
+                  submit={submit}
+                  onTitle={setProductTitle}
+                />
+                {compact ? (
+                  review
+                ) : (
+                  <details className="sky-product-report">
+                    <summary>
+                      {active.status === 'review'
+                        ? 'Review and approve the full draft'
+                        : webAccess
+                          ? 'View the request, reply or read the full report'
+                          : 'Full report and assignment details'}
+                    </summary>
+                    {review}
+                  </details>
+                )}
+              </>
             ) : (
-              !loadError && <p role="status">Loading assignment…</p>
+              (review ?? (!loadError && <p role="status">Loading assignment…</p>))
             )}
           </>
         ) : !report ? (

@@ -4,7 +4,7 @@ import type { Picture } from './pictures.ts'
 import './ImagePreview.css'
 
 interface Props {
-  picture: Picture
+  picture: Omit<Picture, 'download'> & { download?: string }
   children: ReactNode
   className: string
   label?: string
@@ -38,9 +38,11 @@ export function ImagePreview({ picture, children, className, label }: Props) {
         ) : (
           <div className="sky-agent-image-preview">
             <img src={src} alt={title} onError={() => setFailed(true)} />
-            <Button component="a" variant="primary" href={src} download={download}>
-              Download PNG
-            </Button>
+            {download && (
+              <Button component="a" variant="primary" href={src} download={download}>
+                Download PNG
+              </Button>
+            )}
           </div>
         )}
       </Modal>

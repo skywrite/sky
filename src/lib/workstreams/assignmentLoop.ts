@@ -176,7 +176,7 @@ export async function superviseAssignment(
       let shared = false
       tools.share_progress = tool({
         description:
-          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use once per turn for a meaningful sample or change. Keep working without waiting. Use ask_owner for a blocker.',
+          'Show the owner one early result and optionally ask for feedback in Chat and Work. Use once per turn for a meaningful sample or change. Include the table in report for linked photos. Keep working without waiting.',
         inputSchema: AssignmentPreview,
         execute: (preview) =>
           once(async () => {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { serve } from '@hono/node-server'
 import { MockLanguageModelV4 } from 'ai/test'
+import sharp from 'sharp'
 import { AgentChat, AssignmentReport } from '#lib/agents/assignments.ts'
 import { scanInitiative } from '#lib/agents/autonomy.ts'
 import type { ActivityPage } from '#lib/agents/broker/activity.ts'
@@ -252,6 +253,287 @@ test('Only the owner can fetch a photo by revision and product row', async () =>
     await close()
   }
 })
+
+test(
+  {
+    name: 'Work shows one product photo at a time and sends on the final choice for the displayed revision',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, host, execution, send, get, close } = await fixture()
+    const jpeg = await sharp({ create: { width: 190, height: 400, channels: 3, background: '#dceadd' } })
+      .jpeg()
+      .toBuffer()
+    const photos: string[] = []
+    host.workspace!.reportPhoto = async (key, folder, file) => {
+      photos.push([key, folder, file].join('/'))
+      return file === 'desk/green.png' ? jpeg : undefined
+    }
+    execution.draft = async (context) =>
+      context.feedback
+        ? { summary: 'Updated.', draft: answer, question: '' }
+        : { summary: 'Two results.', draft: photoReport, question: 'Which items should I research?' }
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const accepted = AssignmentReport.parse(
+        await (await send({ ...handoff(), title: 'Desk supplies' })).json(),
+      ).selected!
+      const { id, revision } = await get(accepted.id)
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1220, height: 850 } })
+      page.setDefaultTimeout(8000)
+      const posts: unknown[] = []
+      const loads: string[] = []
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().endsWith(endpoint)) posts.push(request.postDataJSON())
+        if (/example\.org|\/beacon|desk\//.test(request.url())) loads.push(request.url())
+      })
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/work/' + encodeURIComponent(id))
+      const card = page.getByRole('region', { name: 'Product Review' })
+      const button = (name: string) => card.getByRole('button', { name, exact: true })
+      await card.getByRole('heading', { name: 'Atlas lamp' }).waitFor()
+      await card.getByRole('img').evaluate((image: HTMLImageElement) => image.decode())
+      await maybeScreenshot(page, 'agent-product.png')
+      assert({
+        given: 'the direct link to a product report',
+        should: 'open only its first linked photo with no background submission or guest URL loads',
+        actual: [await page.title(), await card.getByRole('heading').count(), photos, posts, loads],
+        expected: ['sky · Atlas lamp · Desk supplies · Atlas · Agents', 1, ['atlas/Samples/desk/green.png'], [], []],
+      })
+      await button('Enlarge photo of Atlas lamp').click()
+      await page.getByRole('dialog').getByRole('img', { name: 'Atlas lamp' }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await button('Next').click()
+      await card.getByText(/Couldn’t open/).waitFor()
+      await button('Previous').click()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await card.getByRole('img').evaluate((image: HTMLImageElement) => image.decode())
+      await maybeScreenshot(page, 'agent-product-phone.png')
+      const fits = await card.evaluate((el) => el.scrollWidth <= el.clientWidth)
+      await button('Research further').click()
+      await card.getByRole('heading', { name: 'Oak stand' }).waitFor()
+      await page.goto('http://127.0.0.1:' + address.port + '/needs-you/' + encodeURIComponent('assignment:atlas:' + id))
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('link', { name: 'Review in Work' }).click()
+      await card.getByRole('heading', { name: 'Oak stand' }).waitFor()
+      await page.getByRole('link', { name: '‹ All work' }).click()
+      await page.getByRole('link', { name: /Desk supplies/ }).waitFor()
+      await page.goBack()
+      await card.getByRole('heading', { name: 'Oak stand' }).waitFor()
+      await page.goForward()
+      await page.getByRole('link', { name: /Desk supplies/ }).waitFor()
+      await page.goBack()
+      await card.getByRole('heading', { name: 'Oak stand' }).waitFor()
+      await button('Finish early').waitFor()
+      await button('Previous').click()
+      await button('Undo').click()
+      await button('Research further').click()
+      await card.getByText(/Couldn’t open/).waitFor()
+      assert({
+        given: 'a phone, history navigation, a missing photo and a corrected first choice',
+        should: 'fit the screen and preserve the first choice while showing the second product',
+        actual: [fits, await page.title(), posts.length, loads],
+        expected: [true, 'sky · Oak stand · Desk supplies · Atlas · Agents', 0, []],
+      })
+      await page.route('**' + endpoint, (route) => route.abort(), { times: 1 })
+      await button('Pass').click()
+      await card.getByText('Delivery unconfirmed.').waitFor()
+      await button('Try again').last().click()
+      await page.getByRole('button', { name: 'Approve draft' }).waitFor()
+      assert({
+        given: 'a tap on the last undecided product and a connection failure',
+        should: 'retry the exact answer for the same revision without a confirmation screen or an approval',
+        actual: [posts.length, JSON.stringify(posts[0]) === JSON.stringify(posts[1]), posts[1]],
+        expected: [
+          2,
+          true,
+          {
+            action: 'revise',
+            id,
+            revision,
+            feedback:
+              'My choices for the product table in your last report, counting data rows from 1.\nResearch further — rows 1.\nPass — rows 2.\nAsk me before any purchase.',
+          },
+        ],
+      })
+      execution.draft = async (context) => ({
+        summary: 'Desk options',
+        draft: photoReport,
+        question: context.feedback ? 'How wide is the desk?' : 'Which products should I research further?',
+      })
+      const next = AssignmentReport.parse(await (await send({ ...handoff(), title: 'Desk options' })).json()).selected!
+      const second = await get(next.id)
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/work/' + encodeURIComponent(next.id))
+      await button('Pass').click()
+      await button('Finish early').click()
+      await page.getByText('How wide is the desk?', { exact: true }).waitFor()
+      await page.getByLabel('Your answer').waitFor()
+      await maybeScreenshot(page, 'agent-product-question.png')
+      assert({
+        given: 'an early finish followed by a different question about the same items',
+        should: 'leave undecided rows alone and show the photos without asking for the same choices again',
+        actual: [posts.length, posts[2], await button('Pass').count(), await card.getByRole('heading').innerText()],
+        expected: [
+          3,
+          {
+            action: 'revise',
+            id: next.id,
+            revision: second.revision,
+            feedback:
+              'My choices for the product table in your last report, counting data rows from 1.\nPass — rows 1.\nLeave the other products undecided.\nAsk me before any purchase.',
+          },
+          0,
+          'Atlas lamp',
+        ],
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
+
+test(
+  {
+    name: 'Work shows optional product feedback during a batch and can leave a lookup open on an older report',
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+    timeout: 60000,
+  },
+  async () => {
+    const { owner, guest, host, execution, send, get, close, store } = await fixture()
+    const jpeg = await sharp({ create: { width: 260, height: 430, channels: 3, background: '#e8eef5' } })
+      .jpeg()
+      .toBuffer()
+    host.workspace!.reportPhoto = async () => jpeg
+    const access = 'Could I have permission to open websites to confirm the lamp price?'
+    const summary = 'Two items checked. I’m continuing with the rest of the catalog.'
+    const notes = 'Check the chair next.'
+    const inputs: Record<string, unknown>[] = []
+    execution.draft = async (context) => {
+      inputs.push(context)
+      if (inputs.length === 1)
+        return {
+          summary,
+          question: 'Which products should I research further?',
+          draft: photoReport,
+          progress: { notes },
+        }
+      if (inputs.length === 2) return { summary: 'Lookup paused.', draft: photoReport, question: access }
+      return { summary: 'Continuing with the catalog.', draft: '', question: '', progress: { notes } }
+    }
+    const server = serve({ fetch: owner.fetch, hostname: '127.0.0.1', port: 0 })
+    let browser
+    try {
+      const initial = AssignmentReport.parse(
+        await (await send({ ...handoff(), title: 'Research the catalog' })).json(),
+      ).selected!
+      const { id } = initial
+      const sample = await get(id)
+      const old = AssignmentReport.parse(
+        await (
+          await guest.request('http://localhost/agents/_api/_self/assignments?progress=1&id=' + encodeURIComponent(id))
+        ).json(),
+      )
+      const photo = (revision: string) =>
+        owner.request(
+          'http://localhost' + endpoint + '/photo?id=' + encodeURIComponent(id) + '&index=0&revision=' + revision,
+        )
+      assert({
+        given: 'a partial report before any draft exists',
+        should: 'keep the raw table off older owners, bind photos to the feedback version and preserve the schedule',
+        actual: [
+          sample.status,
+          sample.resumeAt,
+          sample.draft,
+          sample.preview?.report,
+          old.selected?.preview?.report,
+          (await photo(sample.revision)).status,
+          (await photo(sample.steeringRevision!)).status,
+        ],
+        expected: ['queued', today + ' 09:05', '', photoReport, undefined, 404, 200],
+      })
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('No test address')
+      browser = await launchSharedBrowser()
+      const page = await browser.newPage({ viewport: { width: 1240, height: 920 } })
+      page.setDefaultTimeout(8000)
+      const sent: { asFeedback?: boolean; replyTo?: { revision: string }; action?: string }[] = []
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && [chat, endpoint].some((path) => request.url().endsWith(path)))
+          sent.push(request.postDataJSON())
+      })
+      await page.goto('http://127.0.0.1:' + address.port + '/agents/atlas/work/' + encodeURIComponent(id))
+      const card = page.getByRole('region', { name: 'Product Review' })
+      await card.getByRole('img').evaluate((image: HTMLImageElement) => image.decode())
+      await card.getByText(/Optional feedback/).waitFor()
+      await maybeScreenshot(page, 'agent-product-progress.png')
+      await card.getByRole('button', { name: 'Research further' }).click()
+      await card.getByRole('button', { name: 'Pass', exact: true }).click()
+      await card.getByText('Atlas asked for web access.').waitFor()
+      const latest = await get(id)
+      assert({
+        given: 'the last choice on a live sample and a follow-up about web access',
+        should: 'send feedback once with the original rows, retire that invitation, and expose no access approval',
+        actual: [
+          sent.length,
+          sent[0].asFeedback,
+          sent[0].replyTo?.revision,
+          (await photo(sample.steeringRevision!)).status,
+          (inputs[1].clarifications as { question: string }[])[0].question,
+          inputs[1].progress,
+          latest.status,
+          await page.getByRole('textbox', { name: 'Your answer' }).count(),
+          await page.getByRole('button', { name: 'Approve draft' }).count(),
+          await page.getByRole('link', { name: 'Software & Updates' }).getAttribute('href'),
+        ],
+        expected: [
+          1,
+          true,
+          sample.steeringRevision,
+          404,
+          [summary, photoReport, sample.preview?.question].join('\n\n'),
+          { summary, notes, resumeAt: today + ' 09:05' },
+          'waiting',
+          0,
+          0,
+          '/agents/atlas/settings/software',
+        ],
+      })
+      await maybeScreenshot(page, 'agent-product-web.png')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole('button', { name: 'Continue other items' }).scrollIntoViewIfNeeded()
+      await maybeScreenshot(page, 'agent-product-web-phone.png')
+      await page.getByRole('button', { name: 'Continue other items' }).click()
+      await page.getByText('Continuing with the catalog.', { exact: true }).waitFor()
+      const continued = await get(id)
+      assert({
+        given: 'the owner deliberately leaves a question open on a paused project',
+        should: 'resume only the same project with a scoped revision and preserve prior decisions',
+        actual: [
+          sent.length,
+          sent[1].action,
+          continued.status,
+          continued.feedback.startsWith(latest.feedback),
+          continued.feedback.includes('no new access or purchase approval'),
+          (await store.get(id))?.assignment?.approvedDigest,
+        ],
+        expected: [2, 'revise', 'queued', true, true, undefined],
+      })
+    } finally {
+      await browser?.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await close()
+    }
+  },
+)
 
 test('The maintenance bridge checks identity and revision before sending the owner’s answer', async () => {
   const target = 'a'.repeat(40)

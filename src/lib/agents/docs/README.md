@@ -738,7 +738,16 @@ Approval applies to the displayed draft, including any proposed redlines.
 Use [Collections](../../../service/handler/collections/docs/README.md) to share selected documents with an agent.
 Chat and private drafts can use excerpts of those documents and their attached transcripts once they sync.
 Chat and Work render guest Markdown with raw HTML, links and image references kept inert.
-Only the separate, checked image endpoint can supply pictures.
+Only the checked image endpoints can supply pictures.
+
+For photo-based product reports, Work shows one row at a time and keeps the full report available.
+The owner requests a photo by assignment, revision and row. The host resolves the current sample or draft
+and checks the linked folder grant under the registration lock before returning a JPEG.
+A sample can change mid-run. Its feedback revision covers the table, so an answer stays bound to the displayed rows
+even when the project continues. Only owners requesting report support receive the extra preview field.
+Choices stay in the current tab until the last decision or **Finish early**.
+The resulting answer references row numbers from that exact revision so guest text cannot become owner instructions.
+It requests further work and grants no purchase approval.
 
 Ask the agent for a private illustration in Chat, then request edits to its last finished image.
 Each new render starts one [detached job](../../jobs/docs/README.md) in the guest.
