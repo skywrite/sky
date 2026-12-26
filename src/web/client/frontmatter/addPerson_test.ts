@@ -1,6 +1,13 @@
 import { spyOn } from 'bun:test'
 import { assert, test } from '#test'
-import { addPerson, AddPersonError, canAddPerson } from './addPerson.ts'
+import {
+  addEmailToPerson,
+  addPerson,
+  AddPersonError,
+  addPersonFromEmail,
+  canAddPerson,
+  isEmailChip,
+} from './addPerson.ts'
 import { resolveNames } from './complete.ts'
 
 /** The service answering every request one way, and what it was asked. */
@@ -19,11 +26,66 @@ function answering(status: number, body: unknown) {
 test({ name: 'add person - a name can be added, an address cannot' }, () => {
   assert({
     given: 'a full name, a first name, an address, a name with an address, and blanks',
-    should: 'offer to add the names alone',
-    actual: ['Jane Doe', 'Jane', 'jane@example.com', 'Jane Doe <jane@example.com>', '  '].map(canAddPerson),
-    expected: [true, true, false, false, false],
+    should: 'offer to add the names alone and identify bare email addresses separately',
+    actual: {
+      canAdd: ['Jane Doe', 'Jane', 'jane@example.com', 'Jane Doe <jane@example.com>', '  '].map(canAddPerson),
+      isEmail: ['Jane Doe', 'jane@example.com', 'Jane Doe <jane@example.com>', '  '].map(isEmailChip),
+    },
+    expected: {
+      canAdd: [true, true, false, false, false],
+      isEmail: [false, true, false, false],
+    },
   })
 })
+
+test(
+  {
+    name: 'add person from email - posts name, email, and org to /people/_api/profile and saves confirmed emails to /people/_api/email',
+  },
+  async () => {
+    const service = answering(200, { id: 'people/2026/cl/Claire-Bernard.md' })
+    try {
+      const added = await addPersonFromEmail({
+        name: 'Claire Bernard',
+        email: 'claire.bernard@harbor.eu',
+        emailKind: 'business',
+        org: 'Harbor',
+      })
+      await addEmailToPerson('people/Nadia-Sato.md', 'nadia.sa@atlas.io')
+      const [createdReq, emailReq] = service.asked.splice(0)
+      assert({
+        given: 'an inferred person draft from a work email and a confirmed email for an existing profile',
+        should: 'create the profile with work email and org, and post the confirmed email to /people/_api/email',
+        actual: {
+          createdUrl: createdReq?.url,
+          createdBody: {
+            name: createdReq?.body.name,
+            emailBusiness: createdReq?.body.emailBusiness,
+            emailPersonal: createdReq?.body.emailPersonal,
+            current: createdReq?.body.current,
+          },
+          added,
+          emailUrl: emailReq?.url,
+          emailBody: emailReq?.body,
+        },
+        expected: {
+          createdUrl: '/people/_api/profile',
+          createdBody: {
+            name: 'Claire Bernard',
+            emailBusiness: ['claire.bernard@harbor.eu'],
+            emailPersonal: [],
+            current: [{ name: 'Harbor' }],
+          },
+          added: { type: 'person', path: 'people/2026/cl/Claire-Bernard.md' },
+          emailUrl: '/people/_api/email',
+          emailBody: { id: 'people/Nadia-Sato.md', email: 'nadia.sa@atlas.io' },
+        },
+      })
+    } finally {
+      service.restore()
+    }
+  },
+)
 
 test(
   { name: 'add person - one request makes the person from the name alone, and primes resolution cache' },

@@ -27,6 +27,7 @@ const KINDS: Record<string, RowKind> = {
   from: 'people',
   to: 'people',
   cc: 'people',
+  bcc: 'people',
   org: 'orgs',
   where: 'places',
   location: 'places',

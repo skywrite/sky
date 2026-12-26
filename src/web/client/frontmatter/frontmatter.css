@@ -234,6 +234,11 @@
   outline-offset: 1px;
 }
 
+.sky-prop-meant-pick:disabled {
+  color: var(--sky-dim);
+  cursor: default;
+}
+
 .sky-prop-text,
 .sky-prop-long {
   display: inline-flex;

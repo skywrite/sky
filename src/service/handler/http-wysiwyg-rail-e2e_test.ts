@@ -789,3 +789,150 @@ test(
     )
   },
 )
+
+test(
+  {
+    name: 'rail — email chips suggest existing people (saving the email on confirm) and offer Add for unmatched first.last addresses',
+    timeout: 45000,
+  },
+  async (t) => {
+    const emailDoc = [
+      '---',
+      'from: Jane Doe',
+      'to: claire.bernard@harbor.eu',
+      'cc: anne-marie.dupont@harbor.eu, nadia.sa@atlas.io, elena@atlas.io, daniel.b@atlas.io, sam@example.com',
+      'when: 2026-08-05 12:46',
+      'medium: Email',
+      'subject: Harbor review',
+      '---',
+      '',
+      '# Harbor review',
+      '',
+    ].join('\n')
+
+    await runWysiwygE2e(
+      t,
+      {
+        initialMarkdown: emailDoc,
+        tempPrefix: 'wysiwyg-rail-email-suggest-',
+        files: {
+          ...PEOPLE,
+          'orgs/Atlas.md': '---\nname: Atlas\nsites:\n  - https://atlas.com\n  - https://atlas.io\n---\n',
+          'orgs/Harbor.md': '---\nname: Harbor\nsite: https://www.harbor.com\n---\n',
+          'people/AM-Dupont.md':
+            '---\nname:\n  - AM Dupont\n  - Anne-Marie Dupont\norg: Harbor\nemail:\n  business: am.dupont@harbor.eu\n---\n\n# AM Dupont\n',
+          'people/Nadia-Sato.md':
+            '---\nname: Nadia Sato\norgs:\n  current:\n    - Atlas\nemail:\n  personal:\n  business:\n---\n\n# Nadia Sato\n',
+          'people/Elena-Silva.md': '---\nname:\n  - Eléna Silva\n  - Elena Silva\norg: Atlas\n---\n\n# Eléna Silva\n',
+          'people/Elena-Cruz.md': '---\nname: Elena Cruz\norgs:\n  past:\n    - Atlas\n---\n\n# Elena Cruz\n',
+          'people/Daniel-Brooks.md':
+            '---\nname: Daniel Brooks\norg: Atlas\nemail:\n  business:\n    - daniel@atlas.com\n---\n\n# Daniel Brooks\n',
+        },
+        store: true,
+        people: true,
+        now: new ZonedDateTime('2026-08-05 12:46', 'America/Chicago'),
+      },
+      async ({ page, origin, file, errors }) => {
+        const notebook = path.dirname(path.dirname(file))
+        await page.setViewportSize({ width: 1400, height: 900 })
+        await page.goto(`${origin}/explorer/notes/preview.md`)
+
+        const to = '.sky-identity .sky-prop[data-key="to"]'
+        const cc = '.sky-identity .sky-prop[data-key="cc"]'
+        await page.locator(`${to} .sky-prop-meant`).waitFor()
+        await page.locator(`${cc} .sky-prop-meant`).nth(3).waitFor()
+
+        const initialLines = {
+          to: await page.locator(`${to} .sky-prop-meant`).allTextContents(),
+          cc: await page.locator(`${cc} .sky-prop-meant`).allTextContents(),
+        }
+
+        // Confirming an email suggestion saves the email on the profile and replaces the chip (with 503 recovery).
+        await page.route('**/people/_api/email', (route) =>
+          route.fulfill({ status: 503, json: { message: 'Your notebook is still loading. Try again in a moment.' } }),
+        )
+        await page
+          .getByRole('button', { name: 'Change nadia.sa@atlas.io to Nadia Sato and save email', exact: true })
+          .click()
+        const emailRefused = await page.locator(`${cc} .sky-prop-problem`).textContent()
+        await page.unroute('**/people/_api/email')
+
+        await waitForSaveResponse(page, '/docs/_api/content/', () =>
+          page
+            .getByRole('button', { name: 'Change nadia.sa@atlas.io to Nadia Sato and save email', exact: true })
+            .click(),
+        )
+        await page.locator(`${cc} a.sky-prop-chip.link`, { hasText: 'Nadia Sato' }).waitFor()
+
+        // Confirming an unmatched first.last@org email creates the profile with email + org and replaces the chip.
+        await waitForSaveResponse(page, '/docs/_api/content/', () =>
+          page.getByRole('button', { name: 'Add Claire Bernard to People', exact: true }).click(),
+        )
+        await page.locator(`${to} a.sky-prop-chip.link`, { hasText: 'Claire Bernard' }).waitFor()
+
+        // Confirming in edit mode saves the email to the profile and autosaves the replaced chip.
+        await openEditor(page, origin, 'notes/preview.md')
+        await page.waitForSelector('.sky-identity:not([data-readonly])')
+        await page
+          .getByRole('button', { name: 'Change anne-marie.dupont@harbor.eu to AM Dupont and save email', exact: true })
+          .click()
+        await page.locator(`${cc} .mantine-Pill-root`, { hasText: 'AM Dupont' }).waitFor()
+        await waitForAutosave(page)
+
+        const nadiaFile = await readMarkdownFromDisk(path.join(notebook, 'people/Nadia-Sato.md'))
+        const amFile = await readMarkdownFromDisk(path.join(notebook, 'people/AM-Dupont.md'))
+        const claireFile = await readMarkdownFromDisk(path.join(notebook, 'people/2026/cl/Claire-Bernard.md'))
+        const savedDoc = await readMarkdownFromDisk(file)
+
+        assert({
+          given:
+            'an email document with unrecognized work addresses matching existing people by alias, partial surname, first name + current org, surname initial, plus an unmatched first.last address and a bare unclaimed address',
+          should:
+            'suggest each matching person, recover from a 503 email save error, append confirmed emails to profiles, create the new person with email and org, and replace chips in reading and editing modes',
+          actual: {
+            initialLines,
+            emailRefused,
+            nadiaHasEmail: nadiaFile.includes('nadia.sa@atlas.io'),
+            amHasBothEmails: amFile.includes('am.dupont@harbor.eu') && amFile.includes('anne-marie.dupont@harbor.eu'),
+            claireProfile: {
+              hasEmail: claireFile.includes('claire.bernard@harbor.eu'),
+              hasOrg: claireFile.includes('Harbor'),
+            },
+            docReplaced: {
+              toClaire: savedDoc.includes('to: Claire Bernard'),
+              ccAM: savedDoc.includes('AM Dupont'),
+              ccNadia: savedDoc.includes('Nadia Sato'),
+              keepsUnmatchedBare: savedDoc.includes('sam@example.com'),
+            },
+            errors,
+          },
+          expected: {
+            initialLines: {
+              to: ['Add Claire Bernard (Harbor)?'],
+              cc: [
+                'anne-marie.dupont@harbor.eu: did you mean AM Dupont (Harbor)?',
+                'nadia.sa@atlas.io: did you mean Nadia Sato (Atlas)?',
+                'elena@atlas.io: did you mean Eléna Silva (Atlas)?',
+                'daniel.b@atlas.io: did you mean Daniel Brooks (Atlas)?',
+              ],
+            },
+            emailRefused:
+              'nadia.sa@atlas.io was not saved to Nadia Sato. Your notebook is still loading. Try again in a moment.',
+            nadiaHasEmail: true,
+            amHasBothEmails: true,
+            claireProfile: { hasEmail: true, hasOrg: true },
+            docReplaced: {
+              toClaire: true,
+              ccAM: true,
+              ccNadia: true,
+              keepsUnmatchedBare: true,
+            },
+            errors: [
+              'console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+            ],
+          },
+        })
+      },
+    )
+  },
+)

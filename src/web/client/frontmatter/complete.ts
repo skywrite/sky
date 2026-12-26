@@ -17,6 +17,18 @@ export interface Completion {
 
 export type CompletionKind = 'people' | 'orgs' | 'projects' | 'places' | 'library' | 'rel' | 'tags' | 'values' | 'keys'
 
+export interface EmailPersonDraft {
+  name: string
+  email: string
+  emailKind: 'business' | 'personal'
+  org?: string
+}
+
+export interface SuggestionResult {
+  items: Completion[]
+  create?: EmailPersonDraft
+}
+
 export interface Resolved {
   type: EntityType
   path: string
@@ -33,6 +45,7 @@ interface Cached<T> {
 }
 
 const completions = new Map<string, Cached<Promise<Completion[]>>>()
+const suggestions = new Map<string, Cached<Promise<SuggestionResult>>>()
 const resolutions = new Map<string, Cached<Resolved | null>>()
 
 function recall<T>(cache: Map<string, Cached<T>>, key: string): T | undefined {
@@ -65,9 +78,30 @@ export async function fetchCompletions(
   return items(`/docs/_api/complete?${params.toString()}`)
 }
 
+/** Who a name or email the notebook does not know may mean, plus a new-person draft for unmatched `first.last@domain` addresses. */
+export async function fetchSuggestionResult(name: string): Promise<SuggestionResult> {
+  const url = `/docs/_api/suggest?${new URLSearchParams({ name }).toString()}`
+  const cached = recall(suggestions, url)
+  if (cached) return cached
+  const request = fetch(url)
+    .then(async (r): Promise<SuggestionResult> => {
+      if (!r.ok) return { items: [] }
+      const body = (await r.json()) as { items?: Completion[]; create?: EmailPersonDraft }
+      return { items: body.items ?? [], ...(body.create ? { create: body.create } : {}) }
+    })
+    .catch((): SuggestionResult => ({ items: [] }))
+  remember(suggestions, url, request)
+  return request
+}
+
 /** Who a name the notebook does not know may mean, the likeliest first; none when no one comes close. */
 export async function fetchSuggestions(name: string): Promise<Completion[]> {
-  return items(`/docs/_api/suggest?${new URLSearchParams({ name }).toString()}`)
+  return (await fetchSuggestionResult(name)).items
+}
+
+/** Drop cached suggestions after a profile or email is saved so later lookups see fresh data. */
+export function clearSuggestionCache(): void {
+  suggestions.clear()
 }
 
 function items(url: string): Promise<Completion[]> {

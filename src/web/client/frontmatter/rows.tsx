@@ -10,9 +10,25 @@ import { chatHref } from '../chat/routes.ts'
 import { LinksInput } from '../links/links.tsx'
 import { momentHrefOf } from '../moments/routes.ts'
 import { LocationPicker } from '../places/LocationPicker.tsx'
-import { addPerson, AddPersonError, canAddPerson } from './addPerson.ts'
+import {
+  addEmailToPerson,
+  addPerson,
+  AddPersonError,
+  addPersonFromEmail,
+  canAddPerson,
+  isEmailChip,
+} from './addPerson.ts'
 import { ChipsInput } from './ChipsInput.tsx'
-import { type Completion, fetchCompletions, fetchSuggestions, type Resolved, serves, timeZones } from './complete.ts'
+import {
+  type Completion,
+  type EmailPersonDraft,
+  fetchCompletions,
+  fetchSuggestionResult,
+  type Resolved,
+  serves,
+  type SuggestionResult,
+  timeZones,
+} from './complete.ts'
 import { CHIP_KINDS, ENTITY_KINDS, type RowKind, suggestedKeys, TYPE_MARKS } from './kinds.ts'
 import { readFrontmatter, removeKey, type Row, swapChip, writeChildValue, writeValue } from './model.ts'
 import { isSlackChannel, type SlackRecipients } from './slackRecipients.ts'
@@ -171,38 +187,69 @@ function AddPerson({
   )
 }
 
-/** Who a name the notebook does not know may mean, asked of the service once per name. */
-function useSuggestions(name: string): Completion[] {
-  const [answer, setAnswer] = useState<{ name: string; people: Completion[] }>({ name: '', people: [] })
+const NO_SUGGESTIONS: SuggestionResult = { items: [] }
+
+/** Who a name or email the notebook does not know may mean, asked of the service once per value. */
+function useSuggestions(name: string): SuggestionResult {
+  const [answer, setAnswer] = useState<{ name: string; result: SuggestionResult }>({
+    name: '',
+    result: NO_SUGGESTIONS,
+  })
   useEffect(() => {
     let alive = true
-    void fetchSuggestions(name).then((people) => {
-      if (alive) setAnswer({ name, people })
+    void fetchSuggestionResult(name).then((result) => {
+      if (alive) setAnswer({ name, result })
     })
     return () => {
       alive = false
     }
   }, [name])
-  return answer.name === name ? answer.people : NO_COMPLETIONS
+  return answer.name === name ? answer.result : NO_SUGGESTIONS
 }
 
 /**
- * Under a row whose chip names no one the notebook knows: the person the name likely means, by
- * score — or the top two when the score cannot tell them apart. A press puts the person in its
- * place; Add on the chip still makes someone new.
+ * Under a row whose chip names no one the notebook knows: the person the name or email likely
+ * means, or (for an unmatched `first.last@domain` email) a one-click prompt to add them.
  */
 function DidYouMean({
   name,
   named,
   onPick,
+  onCreate,
 }: {
   name: string
   /** Say which chip the line is about — the row has more than one it could be */
   named: boolean
-  onPick: (person: Completion) => void
+  onPick: (person: Completion) => Promise<void>
+  onCreate?: (draft: EmailPersonDraft) => Promise<void>
 }) {
-  const people = useSuggestions(name)
-  if (people.length === 0) return null
+  const { items: people, create } = useSuggestions(name)
+  const [busy, setBusy] = useState(false)
+  const email = isEmailChip(name)
+  if (people.length === 0 && (!create || !onCreate)) return null
+  if (people.length === 0 && create && onCreate) {
+    const label = `Add ${create.name} to People`
+    const title = `Add ${create.name}${create.org ? ` (${create.org})` : ''} to People with ${create.email}`
+    return (
+      <p className="sky-prop-meant">
+        {named ? `${name}: add ` : 'Add '}
+        <button
+          type="button"
+          className="sky-prop-meant-pick"
+          title={title}
+          aria-label={label}
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void onCreate(create).finally(() => setBusy(false))
+          }}
+        >
+          {create.name}
+        </button>
+        {create.org ? ` (${create.org})` : null}?
+      </p>
+    )
+  }
   return (
     <p className="sky-prop-meant">
       {named ? `${name}: did you mean ` : 'Did you mean '}
@@ -212,9 +259,19 @@ function DidYouMean({
           <button
             type="button"
             className="sky-prop-meant-pick"
-            title={`Change ${name} to ${person.value}`}
-            aria-label={`Change ${name} to ${person.value}`}
-            onClick={() => onPick(person)}
+            title={
+              email
+                ? `Change ${name} to ${person.value} and save email to profile`
+                : `Change ${name} to ${person.value}`
+            }
+            aria-label={
+              email ? `Change ${name} to ${person.value} and save email` : `Change ${name} to ${person.value}`
+            }
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              void onPick(person).finally(() => setBusy(false))
+            }}
           >
             {person.value}
           </button>
@@ -346,30 +403,79 @@ export function ChipsRow({
         onChange={onPlace}
       />
     )
-  // A name no profile has: the chip offers to add the person, the row who the name may mean.
-  const unknown = (chip: string) =>
-    onResolved !== undefined && row.kind === 'people' && resolvedChip(chip) === null && canAddPerson(chip)
+  // A name no profile has: the chip offers to add the person, the row who the name or email may mean.
+  const unresolvedPerson = (chip: string) =>
+    onResolved !== undefined && row.kind === 'people' && resolvedChip(chip) === null
+  const addableName = (chip: string) => unresolvedPerson(chip) && canAddPerson(chip)
+  const suggestable = (chip: string) => unresolvedPerson(chip) && (canAddPerson(chip) || isEmailChip(chip))
   const addFor = (chip: string) =>
-    onResolved && unknown(chip) ? (
+    onResolved && addableName(chip) ? (
       <AddPerson name={chip} onAdded={(hit) => onResolved(chip, hit)} onProblem={setProblem} />
     ) : null
-  const take = (chip: string, person: Completion) => {
+  const take = async (chip: string, person: Completion) => {
     if (!onSwap || !person.path) return
     setProblem(null)
+    const email = isEmailChip(chip)
+    if (email) {
+      try {
+        await addEmailToPerson(person.path, chip)
+      } catch (error: unknown) {
+        setProblem({
+          name: chip,
+          text: `${chip} was not saved to ${person.value}. ${error instanceof Error ? error.message : 'The request could not be completed.'}`,
+          exists: false,
+        })
+        return
+      }
+    }
     // The chip links as soon as it reads the person's name.
     onResolved?.(person.value, { type: 'person', path: person.path })
-    onSwap(chip, person.value).catch((error: unknown) =>
+    try {
+      await onSwap(chip, person.value)
+    } catch (error: unknown) {
       setProblem({
         name: chip,
-        text: `${chip} was not changed to ${person.value}. ${error instanceof Error ? error.message : 'The request could not be completed.'}`,
+        text: email
+          ? `${chip} was saved to ${person.value}, but could not be replaced here. ${error instanceof Error ? error.message : 'The request could not be completed.'}`
+          : `${chip} was not changed to ${person.value}. ${error instanceof Error ? error.message : 'The request could not be completed.'}`,
         exists: false,
-      }),
-    )
+      })
+    }
   }
-  const unknownChips = onSwap ? chips.filter(unknown) : []
+  const createFromEmail = async (chip: string, draft: EmailPersonDraft) => {
+    if (!onSwap || !onResolved) return
+    setProblem(null)
+    let hit: Resolved
+    try {
+      hit = await addPersonFromEmail(draft)
+    } catch (error: unknown) {
+      setProblem({
+        name: chip,
+        text: `${draft.name} was not added. ${error instanceof Error ? error.message : 'The request could not be completed.'}`,
+        exists: error instanceof AddPersonError && error.exists,
+      })
+      return
+    }
+    onResolved(draft.name, hit)
+    try {
+      await onSwap(chip, draft.name)
+    } catch (error: unknown) {
+      setProblem({
+        name: chip,
+        text: `${draft.name} was added to People, but ${chip} could not be replaced here. ${error instanceof Error ? error.message : 'The request could not be completed.'}`,
+        exists: false,
+      })
+    }
+  }
+  const unknownChips = onSwap ? chips.filter(suggestable) : []
   const meant = unknownChips.map((chip) => (
     <Fragment key={chip}>
-      <DidYouMean name={chip} named={unknownChips.length > 1} onPick={(person) => take(chip, person)} />
+      <DidYouMean
+        name={chip}
+        named={unknownChips.length > 1}
+        onPick={(person) => take(chip, person)}
+        onCreate={isEmailChip(chip) ? (draft) => createFromEmail(chip, draft) : undefined}
+      />
     </Fragment>
   ))
   // Said while the name is still on the row; removing its chip takes the sentence with it.
