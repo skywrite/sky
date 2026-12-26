@@ -1,6 +1,18 @@
 import { Database } from 'bun:sqlite'
 import { spyOn } from 'bun:test'
-import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -1574,6 +1586,206 @@ test('A start works again after another program took the old process number of t
       ],
     })
   } finally {
+    await close()
+  }
+})
+
+test('provisioning invokes onHealthy and host proactively connects shared inference once a VM becomes healthy', async () => {
+  const { config, runtime, operations, close } = await fixture()
+  const healthyHooks: string[] = []
+  const preparedChats: [string, boolean][] = []
+  const healthyOps: string[] = []
+  let finishBoot: (() => void) | undefined
+  const bootComplete = new Promise<void>((resolve) => {
+    finishBoot = resolve
+  })
+  const host = createAgentsHost(
+    config,
+    {
+      ...runtime,
+      lifecycle: () => ({
+        status: async () => null,
+        start: async (input: Operation) => {
+          operations.push(input)
+          return { status: 'running' as const, id: 'boot-' + operations.length, input, owner: 1 }
+        },
+        wait: async () => bootComplete,
+      }),
+      onHealthy: (key) => {
+        healthyHooks.push(key)
+      },
+    },
+    async () => true,
+  ) as ReturnType<typeof createAgentsHost> & {
+    inference?: { prepareChat: (key: string, sending: boolean) => Promise<void> }
+  }
+  host.inference = {
+    prepareChat: async (key, sending) => {
+      preparedChats.push([key, sending])
+    },
+  }
+  try {
+    const { key } = await host.create({ ...pressRelations, name: 'Atlas' })
+    const op = operations[0]!
+    const { roots, port } = op
+    await writeJson(installFile(roots), 4)
+    await writeJson(browserFile(roots), 'ready')
+    await provision(op, {
+      ...runtime,
+      machine: () => ({
+        inspect: async () => ({
+          name: vmName,
+          state: 'running',
+          port_mappings: [{ host: port, guest: guestPort }],
+          shared_folders: [
+            { host: roots.DIR_BASE, guest: '/home/sky/Sky', mode: 'rw' },
+            { host: roots.DIR_USER_DATA, guest: '/home/sky/Sky-Data', mode: 'rw' },
+          ],
+        }),
+        command: async () => '',
+        install: async () => {},
+      }),
+      health: async () => 'running',
+      skyImage: async () => '',
+      launch: async () => {},
+      start: async () => {},
+      onHealthy: (operation) => {
+        healthyOps.push(operation.agent.name)
+      },
+    })
+    const beforeBootResolves = [healthyHooks.length, preparedChats.length]
+    finishBoot!()
+    await delay(20)
+    await host.control(key, 'stop')
+    await delay(20)
+    assert({
+      given: 'a provisioning run confirming guest /health and a host waiting on the lifecycle job',
+      should:
+        'invoke provision onHealthy immediately and proactively connect host shared inference only on start, not stop',
+      actual: [healthyOps, beforeBootResolves, healthyHooks, preparedChats],
+      expected: [['Atlas'], [0, 0], [key], [[key, false]]],
+    })
+  } finally {
+    await close()
+  }
+})
+
+test('SmolVM CLI smoke check verifies create, inspect, guest.sh install args, health handoff, and tampered-mount rejection', async () => {
+  const { host, operations, close } = await fixture()
+  const shimDir = await realpath(await mkdtemp(path.join(tmpdir(), 'sky-smolvm-shim-')))
+  try {
+    await host.create({ ...pressRelations, name: 'Atlas' })
+    const op = operations[0]!
+    const stateFile = path.join(shimDir, 'vm-state.json')
+    const logFile = path.join(shimDir, 'invocations.jsonl')
+    const shim = path.join(shimDir, 'smolvm')
+    const script = `#!/usr/bin/env bun
+import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
+const args = process.argv.slice(2)
+const statePath = ${JSON.stringify(stateFile)}
+const logPath = ${JSON.stringify(logFile)}
+const stateIdx = args.indexOf('--state-dir')
+const sub = args.slice(stateIdx >= 0 ? stateIdx + 2 : 0)
+appendFileSync(logPath, JSON.stringify({ stateDir: stateIdx >= 0 ? args[stateIdx + 1] : null, sub }) + '\\n')
+if (sub[0] !== 'machine') process.exit(1)
+const action = sub[1]
+if (action === 'ls') {
+  console.log(existsSync(statePath) ? readFileSync(statePath, 'utf8') : '[]')
+} else if (action === 'create') {
+  const volumes = []
+  const ports = []
+  for (let i = 2; i < sub.length; i++) {
+    if (sub[i] === '--volume') {
+      const [h, g, m] = sub[++i].split(':')
+      volumes.push({ host: h, guest: g, mode: m })
+    } else if (sub[i] === '--port') {
+      const [h, g] = sub[++i].split(':')
+      ports.push({ host: Number(h), guest: Number(g) })
+    }
+  }
+  const machine = {
+    name: ${JSON.stringify(vmName)},
+    state: 'created',
+    cpus: 2,
+    memory_mib: 2048,
+    storage_gb: 20,
+    overlay_gb: 10,
+    port_mappings: ports,
+    shared_folders: volumes,
+  }
+  writeFileSync(statePath, JSON.stringify([machine]))
+} else if (action === 'start') {
+  const list = JSON.parse(readFileSync(statePath, 'utf8'))
+  list[0].state = 'running'
+  writeFileSync(statePath, JSON.stringify(list))
+} else if (action === 'exec') {
+  // Accept guest.sh installs and sky-boot detach invocations cleanly.
+} else {
+  process.exit(1)
+}
+`
+    await writeFile(shim, script, { mode: 0o755 })
+    await chmod(shim, 0o755)
+
+    let healthyAgent = ''
+    await provision(op, {
+      findSmolvm: async () => shim,
+      machine: machines.machine,
+      skyImage: async () => '/mock/sky.smolmachine',
+      start: async (binary, roots) => {
+        await machines.machine(binary, roots).command(['start', '--name', vmName])
+      },
+      health: async () => 'running',
+      launch: async () => {},
+      onHealthy: (operation) => {
+        healthyAgent = operation.agent.name
+      },
+    })
+
+    const entries = (await readFile(logFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { stateDir: string; sub: string[] })
+    const createCall = entries.find((entry) => entry.sub[1] === 'create')!
+    const identityCall = entries.find((entry) => entry.sub[1] === 'exec' && entry.sub.includes('identity'))!
+    const identityPayload = JSON.parse(identityCall.sub.at(-1)!) as { name: string; role: string }
+    const marker = JSON.parse(await readFile(installFile(op.roots), 'utf8')) as number
+
+    // Tamper the reported shared_folders in shim state and confirm checkMachine fails closed.
+    const tampered = JSON.parse(await readFile(stateFile, 'utf8')) as MachineInfo[]
+    tampered[0]!.shared_folders.push({ host: '/tmp/unauthorized', guest: '/mnt/extra', mode: 'rw' })
+    await writeFile(stateFile, JSON.stringify(tampered))
+    const tamperedError = await failure(() =>
+      provision(op, {
+        findSmolvm: async () => shim,
+        machine: machines.machine,
+        skyImage: async () => '/mock/sky.smolmachine',
+        start: async () => {},
+        health: async () => 'running',
+        launch: async () => {},
+      }),
+    )
+
+    assert({
+      given: 'a deterministic SmolVM CLI shim running through machines.machine and provision',
+      should:
+        'pass isolated mount/port/block-private flags, execute guest.sh with identity JSON, reach marker 4 + onHealthy, and reject tampered mounts',
+      actual: [
+        createCall.stateDir === machines.stateDir(op.roots),
+        createCall.sub.includes('--block-private'),
+        createCall.sub.includes('--no-workspace'),
+        createCall.sub.includes(`${op.port}:${guestPort}`),
+        identityCall.sub.some((arg) => arg.includes('/usr/local/bin/sky-boot') || arg.includes('umask')),
+        identityPayload.name,
+        identityPayload.role,
+        marker,
+        healthyAgent,
+        tamperedError.includes('workspace folders have changed'),
+      ],
+      expected: [true, true, true, true, true, 'Atlas', pressRelations.role, 4, 'Atlas', true],
+    })
+  } finally {
+    await rm(shimDir, { recursive: true, force: true })
     await close()
   }
 })

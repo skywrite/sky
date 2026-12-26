@@ -17,6 +17,7 @@ import type { FolderCommand } from './folders/protocol.ts'
 import type { Heartbeat } from './heartbeat.ts'
 import { warmImage } from './images.ts'
 import type { AgentInference } from './inference/manager.ts'
+import type { LessonCommand } from './lessons.ts'
 import { maintenanceNotices, type ReadMaintenance, type Reachability } from './maintenance/notices.ts'
 import type { MaintenanceReport } from './maintenance/report.ts'
 import type { UpdateAnswer, UpdateReview } from './maintenance/review.ts'
@@ -201,11 +202,20 @@ async function canGeneratePortrait() {
   return hasKey(new KeychainSecretsProvider(), OPENAI_SECRET)
 }
 
+export type AgentsHostRuntime = {
+  findSmolvm: typeof findSmolvm
+  lifecycle: typeof lifecycle
+  machine: typeof machine
+  health: typeof health
+  onHealthy?: (key: string) => Promise<void> | void
+}
+
 export function createAgentsHost(
   config: HostConfig,
-  runtime = { findSmolvm, lifecycle, machine, health },
+  runtime: AgentsHostRuntime = { findSmolvm, lifecycle, machine, health },
   portraitAvailable = canGeneratePortrait,
 ) {
+  let hostRef: { inference?: AgentInference } | undefined
   const directory = path.join(config.DIR_SKY_LOCAL, AGENTS_FOLDER)
   const maintenance = maintenanceNotices()
   // Provisioning can happen after startup. Once identified, a guest cannot become a host
@@ -333,6 +343,21 @@ export function createAgentsHost(
     })
     if (active.input.action !== action)
       throw new AgentError('An operation is already in progress. Wait for it to finish.')
+    if (action !== 'stop' && (hostRef?.inference || runtime.onHealthy)) {
+      // Once provisioning confirms /health is up, connect shared inference immediately
+      // instead of waiting for the periodic scan on first boot.
+      void job
+        .wait(active.id)
+        .then(async () => {
+          try {
+            await runtime.onHealthy?.(record.key)
+          } catch {
+            // Leave provisioning success intact if an optional hook fails.
+          }
+          await hostRef?.inference?.prepareChat(record.key, false)
+        })
+        .catch(() => {})
+    }
     return active.id
   }
   /** Recover a crashed VM or honor a live, idle guest watchdog's one-shot request. */
@@ -502,6 +527,16 @@ export function createAgentsHost(
         manageFolders(config.DIR_SKY_LOCAL, config.agentRoots(key), record.registration, command),
       )
     },
+    async lessons(key: string, command?: LessonCommand) {
+      const { applyAgentLessonCommand, readAgentLessonsDocument } = await import('./lessons.ts')
+      return withAgent(key, async (record) => {
+        const roots = config.agentRoots(key)
+        if (!command) return readAgentLessonsDocument(roots.DIR_BASE)
+        if (record.registration !== command.registration)
+          throw new AgentError('This agent has changed. Refresh settings before editing lessons.')
+        return applyAgentLessonCommand(roots.DIR_BASE, command)
+      })
+    },
     async reportPhoto(key: string, folder: string, path: string) {
       const { reportPhoto } = await import('./folders/owner.ts')
       return withAgent(key, (record) =>
@@ -596,7 +631,7 @@ export function createAgentsHost(
       })
     },
   }
-  return {
+  const host = {
     workspace,
     identity,
     notices: () => {
@@ -741,6 +776,7 @@ export function createAgentsHost(
       for (const key of keys)
         await withAgent(key, async (record) => {
           const state = await restart(record, binary, now)
+          if (state === 'online') void hostRef?.inference?.prepareChat(record.key, false).catch(() => {})
           if (!state || !pull) return
           const roots = config.agentRoots(key)
           await maintenance.refresh(record, roots.DIR_SKY_LOCAL, now, state, async () => {
@@ -814,6 +850,8 @@ export function createAgentsHost(
       })
     },
   }
+  hostRef = host as { inference?: AgentInference }
+  return host
 }
 export type AgentsHost = Omit<ReturnType<typeof createAgentsHost>, 'workspace' | 'notices'> & {
   involvement?: Involvement

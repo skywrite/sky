@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { readJson } from '#lib/jobs/files.ts'
@@ -48,13 +48,100 @@ const sourceId = (row: Delivery) => 'shared-' + row.id.slice(0, 16)
 const deliveries = async (stateDir: string) =>
   receivedDocument.array().parse((await readJson(receivedIndex(stateDir))) ?? [])
 
+interface CachedManagedText {
+  mtimeNs: bigint
+  ctimeNs: bigint
+  size: bigint
+  ino: bigint
+  sha256: string
+  text: string
+  bytes: number
+}
+
+const MAX_CACHE_ENTRIES = 128
+const MAX_CACHE_BYTES = 16 * 1024 * 1024
+const managedCache = new Map<string, CachedManagedText>()
+let managedCacheBytes = 0
+let cacheHits = 0
+let cacheMisses = 0
+
+function evictManagedCache(key: string): void {
+  const existing = managedCache.get(key)
+  if (!existing) return
+  managedCache.delete(key)
+  managedCacheBytes -= existing.bytes
+}
+
+function storeManagedCache(key: string, entry: CachedManagedText): void {
+  evictManagedCache(key)
+  if (entry.bytes > MAX_CACHE_BYTES) return
+  while (
+    managedCache.size >= MAX_CACHE_ENTRIES ||
+    (managedCacheBytes + entry.bytes > MAX_CACHE_BYTES && managedCache.size > 0)
+  ) {
+    const oldest = managedCache.keys().next().value
+    if (oldest === undefined) break
+    evictManagedCache(oldest)
+  }
+  managedCache.set(key, entry)
+  managedCacheBytes += entry.bytes
+}
+
+export function clearCollectionSourcesCache(): void {
+  managedCache.clear()
+  managedCacheBytes = 0
+  cacheHits = 0
+  cacheMisses = 0
+}
+
+export function collectionSourcesCacheStats(): { hits: number; misses: number; entries: number } {
+  return { hits: cacheHits, misses: cacheMisses, entries: managedCache.size }
+}
+
 // Consult only managed, unchanged deliveries in this guest. A local edit, a pasted link or a file
 // placed beside a delivery never becomes evidence from the owner.
 async function managedText(root: string, row: Delivery) {
   const file = path.join(root, 'library', 'Shared', row.file)
-  if ((await realpath(file).catch(() => null)) !== file) return
+  const resolved = await realpath(file).catch(() => null)
+  if (resolved !== file) {
+    evictManagedCache(file)
+    return
+  }
+  const info = await stat(file, { bigint: true }).catch(() => null)
+  if (!info || !info.isFile()) {
+    evictManagedCache(resolved)
+    return
+  }
+  const cached = managedCache.get(resolved)
+  if (
+    cached &&
+    cached.size === info.size &&
+    cached.mtimeNs === info.mtimeNs &&
+    cached.ctimeNs === info.ctimeNs &&
+    cached.ino === info.ino
+  ) {
+    managedCache.delete(resolved)
+    managedCache.set(resolved, cached)
+    cacheHits += 1
+    return cached.text && cached.sha256 === row.fingerprint ? cached.text : undefined
+  }
+  cacheMisses += 1
   const contents = await readFile(file, 'utf8').catch(() => null)
-  if (contents && createHash('sha256').update(contents).digest('hex') === row.fingerprint) return contents
+  if (contents === null) {
+    evictManagedCache(resolved)
+    return
+  }
+  const sha256 = createHash('sha256').update(contents).digest('hex')
+  storeManagedCache(resolved, {
+    mtimeNs: info.mtimeNs,
+    ctimeNs: info.ctimeNs,
+    size: info.size,
+    ino: info.ino,
+    sha256,
+    text: contents,
+    bytes: Buffer.byteLength(contents, 'utf8'),
+  })
+  if (contents && sha256 === row.fingerprint) return contents
 }
 
 // The receiver appends each delivery or update. Examine the newest first, then drain older changes.
