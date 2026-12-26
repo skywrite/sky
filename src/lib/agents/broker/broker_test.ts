@@ -1,25 +1,34 @@
 import { spyOn } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createMoneyStore } from '#lib/money/store.ts'
+import BrowserTaskCommand, { AGENT_BROWSER_TASK_BLOCKED } from '#commands/all/browser/task.ts'
+import CommandContext from '#commands/lib/core/CommandContext.ts'
+import CommandService from '#commands/lib/core/CommandService.ts'
+import * as appConfig from '#config'
+import { createMoneyStore, MoneyError } from '#lib/money/store.ts'
+import { runCommand } from '#lib/sys/command.ts'
 import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
+import { createChatHost } from '#service/handler/chat/createSession.ts'
 import { moneyRows } from '#service/handler/needsYou/money.ts'
+import * as configLoader from '#shared/config/loader.ts'
 import { assert, test } from '#test'
 import { withAssignment } from '../../../test/assignmentTrial.ts'
 import { createAgentsHost } from '../host.ts'
 import { machine } from '../runtime.ts'
+import { connect } from '../software/channel.ts'
 import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
 import { delegatedWork, pressRelations, verifiedCompletion } from '../types.ts'
 import { activityQuery } from './activity.ts'
 import { audit, sample } from './auditor.ts'
-import { webDecision } from './browser.ts'
-import { deliver } from './delivery.ts'
-import { broker } from './dispatch.ts'
+import { isDiscoverableFormField, webDecision } from './browser.ts'
+import { chatBrokerInstructions } from './chat.ts'
+import { deliver, nextDeliveryDelay, startDelivery } from './delivery.ts'
+import { broker, scrubHostPaths } from './dispatch.ts'
 import { createBrokerManager } from './manager.ts'
 import { beatFile } from './monitor.ts'
-import { destination, permits, prelude } from './network.ts'
+import { createHostResolver, destination, permits, prelude, resolveAllowedHosts } from './network.ts'
 import { action, ownerCommand, type Account, type Permissions } from './protocol.ts'
 import { session, type Session } from './providers.ts'
 import { defaults, logEvent, policy, recent, savePolicy, saveRegistry } from './state.ts'
@@ -336,12 +345,21 @@ test('A failed write is never retried and connection limits persist', async () =
       ],
       expected: ['unconfirmed', 1, 0, false],
     })
-    const next = await broker(f.host, f.b, f.open).request({ op: 'accounts' })
+    const next = await broker(f.host, f.b, f.open).request({ op: 'read', account: f.agent.id, target })
+    const discovery = await broker(f.host, f.b, f.open).request({ op: 'accounts' })
     assert({
       given: 'a timeout after dispatch and a new process',
-      should: 'keep the result uncertain without leaking diagnostics or retrying',
-      actual: [attempts, failed.ok, failed.message.includes('private detail'), next.message.includes('limit')],
-      expected: [1, false, false, true],
+      should:
+        'keep the result uncertain without leaking diagnostics, report retryAfterSeconds, and keep polls available',
+      actual: [
+        attempts,
+        failed.ok,
+        failed.message.includes('private detail'),
+        next.message.includes('limit'),
+        (next.retryAfterSeconds ?? 0) > 0 && (next.retryAfterSeconds ?? 0) <= 3600,
+        discovery.ok,
+      ],
+      expected: [1, false, false, true, true, true],
     })
   } finally {
     await f.close()
@@ -379,9 +397,30 @@ test('Gateway authorization uses only the destination and the authenticated laun
       permits(policy, { ...flow, port: 80 }),
       permits(policy, { ...flow, ip: '203.0.113.8' }),
       destination('example.com'),
+      destination('api.example.com:443'),
+      destination('Example.com'),
+      destination('*.example.com'),
+      destination('localhost'),
+      destination('printer.local'),
       destination('127.0.0.1:0'),
     ],
-    expected: [undefined, true, 'example.com', false, true, false, false, false, false, false],
+    expected: [
+      undefined,
+      true,
+      'example.com',
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ],
   })
 })
 test('Browser actions need a named site and distinct allowed form destination', () => {
@@ -1013,4 +1052,619 @@ test('A raw buy obeys the same review choice and a disabled grant does not poiso
   } finally {
     await f.close()
   }
+})
+
+test('Read-only broker polls do not exhaust requestsPerHour and rate limits return retryAfterSeconds', async () => {
+  const f = await setup()
+  try {
+    const money = createMoneyStore({ dataDir: join(f.owner, 'money') })
+    await money.saveAgentGrant(f.b.key, { level: 'propose' })
+    const state = await policy(f.local, f.b.registration)
+    state.settings.requestsPerHour = 2
+    await savePolicy(f.local, state)
+    await f.grant({ ...access, send: 'review' })
+    const worker = broker(f.host, f.b, f.open, undefined, money)
+    const proposed = await worker.request({
+      op: 'purchasing.propose',
+      requestId: 'order-poll-check',
+      listing: {
+        url: 'https://example.org/lamp',
+        seller: 'Example',
+        product: 'Lamp',
+        quantity: 1,
+        observedPrice: { minor: 500, currency: 'USD' },
+      },
+    })
+    const pendingSend = await worker.request({ op: 'send', account: f.agent.id, target, text: 'Draft note' })
+    const limited = await worker.request({ op: 'read', account: f.agent.id, target })
+    // Even after exhausting requestsPerHour (2), read-only discovery/status polls remain served by their own bucket.
+    const polls = await Promise.all([
+      worker.request({ op: 'accounts' }),
+      worker.request({ op: 'folders', changes: true }),
+      worker.request({ op: 'review.status', reference: pendingSend.reference }),
+      worker.request({ op: 'purchasing.status', orderRef: proposed.reference }),
+      worker.request({ op: 'purchasing.capabilities' }),
+    ])
+    assert({
+      given: 'an active quota of 2 exhausted by propose + send followed by discovery/status polls',
+      should: 'deny the next active read with retryAfterSeconds while serving read-only polls without draining quota',
+      actual: [
+        proposed.ok,
+        !pendingSend.ok && Boolean(pendingSend.reference),
+        limited.ok,
+        limited.state,
+        (limited.retryAfterSeconds ?? 0) >= 1 && (limited.retryAfterSeconds ?? 0) <= 3600,
+        polls.map((r) => r.ok),
+      ],
+      expected: [true, true, false, 'denied', true, [true, true, true, true, true]],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Purchasing broker errors scrub accidental host filesystem paths', async () => {
+  const f = await setup()
+  try {
+    const fakeMoney = {
+      getAgentGrant: async () => {
+        throw new MoneyError(
+          'Launch failed at /Applications/Brave Browser.app/Contents/MacOS/Brave Browser using /Users/jane/Library/Application Support/sky',
+        )
+      },
+      read: async () => ({
+        id: 'ord-1',
+        revision: 1,
+        state: 'blocked',
+        reasonCode: 'checkout_error',
+        reasonMessage: 'Browser profile missing at /Users/jane/.sky/browser and /opt/homebrew/bin/chrome',
+        source: { kind: 'agent', agentKey: f.b.key, label: f.b.key },
+        item: { product: 'Lamp', seller: 'Example', quantity: 1 },
+        pricing: { currency: 'USD', totalMinor: 1000 },
+        delivery: { status: 'pending' },
+        merchant: { receiptStatus: 'unverified' },
+      }),
+    }
+    const worker = broker(f.host, f.b, f.open, undefined, fakeMoney as never)
+    const caps = await worker.request({ op: 'purchasing.capabilities' })
+    const status = await worker.request({ op: 'purchasing.status', orderRef: 'ord-1' })
+    const scrubbed = scrubHostPaths('Failed at file:///Users/jane/Sky/file.txt and /Applications/Foo Bar.app/bin/run')
+    assert({
+      given: 'purchasing errors and order reason messages containing macOS host paths',
+      should: 'strip all host paths before returning messages to the guest',
+      actual: [
+        caps.ok,
+        caps.message.includes('/Applications/'),
+        caps.message.includes('/Users/'),
+        status.ok,
+        status.message.includes('/Users/'),
+        status.message.includes('/opt/homebrew/'),
+        scrubbed.includes('/Users/') || scrubbed.includes('/Applications/'),
+      ],
+      expected: [false, false, false, true, false, false, false],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Delivery polling backs off exponentially with zero deliverable accounts and honors retryAfterSeconds', async () => {
+  const scheduled: { fn: () => void; ms: number }[] = []
+  const calls: string[] = []
+  let mode: 'empty' | 'limited' | 'active' = 'empty'
+  const account = {
+    ...access,
+    deliver: true,
+    personal: false,
+    label: 'Atlas',
+    id: randomUUID(),
+    provider: 'slack' as const,
+  }
+  const handle = startDelivery({
+    base: '/tmp/unused-delivery-base',
+    initialDelayMs: 1000,
+    activeIntervalMs: 180_000,
+    maxIdleIntervalMs: 1_800_000,
+    schedule: (fn, ms) => {
+      scheduled.push({ fn, ms })
+      return { unref() {} } as unknown as ReturnType<typeof setTimeout>
+    },
+    call: async (input) => {
+      const op = (input as { op: string }).op
+      calls.push(op)
+      if (mode === 'empty') return { ok: true, message: 'ok', accounts: [{ ...account, deliver: false }] }
+      if (mode === 'limited') return { ok: false, message: 'limit', retryAfterSeconds: 900 }
+      if (op === 'accounts') return { ok: true, message: 'ok', accounts: [account] }
+      return { ok: true, message: 'ok', messages: [] }
+    },
+  })
+  try {
+    const flush = async () => {
+      const next = scheduled.at(-1)!
+      next.fn()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await flush() // empty #1 -> 360_000
+    await flush() // empty #2 -> 720_000
+    await flush() // empty #3 -> 1_440_000
+    await flush() // empty #4 -> 1_800_000 (capped)
+    mode = 'limited'
+    await flush() // limited -> max(1_800_000, 900_000) = 1_800_000
+    mode = 'active'
+    await flush() // active -> resets to 180_000 and reads
+    assert({
+      given: 'zero deliverable accounts, a rate limit, and then an active deliverable grant',
+      should: 'skip read calls and back off up to 30 minutes while idle, then reset on active delivery',
+      actual: [
+        scheduled.map((s) => s.ms),
+        calls,
+        nextDeliveryDelay({ routes: 1, idleStreak: 0, retryAfterSeconds: 400 }),
+      ],
+      expected: [
+        [1000, 360_000, 720_000, 1_440_000, 1_800_000, 1_800_000, 180_000],
+        ['accounts', 'accounts', 'accounts', 'accounts', 'accounts', 'accounts', 'read'],
+        400_000,
+      ],
+    })
+  } finally {
+    handle.stop()
+  }
+})
+
+test('Hostname-aware egress restrict verifies host DNS and blocks spoofed SNI, private rebinding, and Host smuggling', async () => {
+  const lookups: string[] = []
+  let clock = 10_000
+  const resolveHost = createHostResolver(
+    async (host) => {
+      lookups.push(host)
+      if (host === 'api.example.com') {
+        return [
+          { address: '93.184.216.34', family: 4 },
+          { address: '127.0.0.1', family: 4 }, // private rebinding answer must be stripped
+        ]
+      }
+      return []
+    },
+    () => clock,
+  )
+  const settings = {
+    ...defaults,
+    network: 'restrict' as const,
+    destinations: ['203.0.113.7:443', 'api.example.com:443'],
+  }
+  const goodFlow = { machine: 'm1', ip: '93.184.216.34', port: 443, host: 'API.EXAMPLE.COM' }
+  const spoofedIpFlow = { machine: 'm1', ip: '93.184.216.99', port: 443, host: 'api.example.com' }
+  const privateRebindFlow = { machine: 'm1', ip: '127.0.0.1', port: 443, host: 'api.example.com' }
+  const wrongPortFlow = { machine: 'm1', ip: '93.184.216.34', port: 80, host: 'api.example.com' }
+  const unlistedHostFlow = { machine: 'm1', ip: '93.184.216.34', port: 443, host: 'other.example.org' }
+  const noHintFlow = { machine: 'm1', ip: '93.184.216.34', port: 443 }
+  const ipv4Flow = { machine: 'm1', ip: '203.0.113.7', port: 443 }
+
+  const goodResolved = await resolveAllowedHosts(settings, goodFlow, resolveHost)
+  const spoofedResolved = await resolveAllowedHosts(settings, spoofedIpFlow, resolveHost)
+  const rebindResolved = await resolveAllowedHosts(settings, privateRebindFlow, resolveHost)
+  const wrongPortResolved = await resolveAllowedHosts(settings, wrongPortFlow, resolveHost)
+  const unlistedResolved = await resolveAllowedHosts(settings, unlistedHostFlow, resolveHost)
+  const ipv4Resolved = await resolveAllowedHosts(settings, ipv4Flow, resolveHost)
+
+  // Verify HTTP Host-header smuggling produces no hostHint in prelude()
+  const secret = Buffer.alloc(32, 9)
+  const hdr = Buffer.alloc(81)
+  hdr.write('SMOLMEG2')
+  secret.copy(hdr, 8)
+  hdr[72] = 4
+  hdr.writeUInt16BE(80, 73)
+  hdr.set([93, 184, 216, 34], 75)
+  const smuggled = Buffer.from('GET / HTTP/1.1\r\nHost: api.example.com\r\nHost: evil.example.org\r\n\r\n')
+  hdr.writeUInt16BE(smuggled.length, 79)
+  const smuggledFlow = prelude(Buffer.concat([hdr, smuggled]), secret)
+
+  clock += 61_000
+  await resolveAllowedHosts(settings, goodFlow, resolveHost)
+
+  assert({
+    given: 'exact IPv4 and lowercase hostname allowlist rules with host DNS verification',
+    should:
+      'permit verified public IP + SNI/Host matches, fail closed on spoofing/rebinding/smuggling, and avoid unlisted DNS lookups',
+    actual: {
+      goodAllowed: permits(settings, goodFlow, goodResolved),
+      noDnsWithoutResolver: permits(settings, goodFlow),
+      spoofedDenied: permits(settings, spoofedIpFlow, spoofedResolved),
+      rebindDenied: permits(settings, privateRebindFlow, rebindResolved),
+      wrongPortDenied: permits(settings, wrongPortFlow, wrongPortResolved),
+      unlistedDenied: permits(settings, unlistedHostFlow, unlistedResolved),
+      noHintDenied: permits(settings, noHintFlow, goodResolved),
+      ipv4AllowedWithoutDns: permits(settings, ipv4Flow, ipv4Resolved),
+      smuggledHostIgnored: smuggledFlow?.host,
+      dnsLookups: lookups,
+    },
+    expected: {
+      goodAllowed: true,
+      noDnsWithoutResolver: false,
+      spoofedDenied: false,
+      rebindDenied: false,
+      wrongPortDenied: false,
+      unlistedDenied: false,
+      noHintDenied: false,
+      ipv4AllowedWithoutDns: true,
+      smuggledHostIgnored: undefined,
+      dnsLookups: ['api.example.com', 'api.example.com'],
+    },
+  })
+})
+
+test('Guest relay serializes concurrent broker requests in a bounded FIFO queue and passes >64 KB folder writes', async () => {
+  const { default: process } = await import('node:process')
+  const home = await mkdtemp('/tmp/sky-relay-q-')
+  const shim = join(home, 'relay')
+  const socket = join(home, '.sky/broker.sock')
+  await mkdir(join(home, '.sky'))
+  await writeFile(
+    shim,
+    '#!/bin/sh\nfor script do :; done\nexport HOME="' +
+      home +
+      '"\nexec "' +
+      process.execPath +
+      '" --no-env-file -e "$script"\n',
+    { mode: 0o700 },
+  )
+  let ready = false
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  let firstStarted!: () => void
+  const firstEntered = new Promise<void>((resolve) => {
+    firstStarted = resolve
+  })
+  const order: number[] = []
+  let maxBodyLen = 0
+  const roots = { DIR_BASE: join(home, 'notes'), DIR_USER_DATA: join(home, 'data'), DIR_SKY_LOCAL: join(home, 'local') }
+  const channel = await connect(
+    shim,
+    roots,
+    async (body) => {
+      const req = body as { seq?: number; content?: string }
+      if (typeof req.content === 'string') maxBodyLen = Math.max(maxBodyLen, req.content.length)
+      if (req.seq === 0) {
+        firstStarted()
+        await firstGate
+      }
+      if (typeof req.seq === 'number') order.push(req.seq)
+      return { ok: true, seq: req.seq, length: req.content?.length ?? 0 }
+    },
+    () => {},
+    () => {
+      ready = true
+    },
+    'broker',
+  )
+  try {
+    for (let i = 0; i < 120 && !ready; i++) await new Promise((resolve) => setTimeout(resolve, 25))
+    const send = (payload: object) =>
+      fetch('http://localhost/request', {
+        unix: socket,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      } as RequestInit & { unix: string })
+
+    // 1 active + 8 queued = 9 accepted in FIFO order; 10th concurrent request gets HTTP 409
+    const first = send({ seq: 0 })
+    await firstEntered
+    const queued = Array.from({ length: 8 }, (_, idx) => send({ seq: idx + 1 }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const overflow = await send({ seq: 99 })
+    releaseFirst()
+    const responses = await Promise.all([first, ...queued])
+    const statuses = responses.map((r) => r.status)
+
+    // Large >64 KB folder write (120 KB content) passes cleanly through guestRelay + channel
+    const largeRes = await send({
+      op: 'folder.create',
+      folder: randomUUID(),
+      path: 'large.md',
+      content: 'X'.repeat(120_000),
+    })
+    const largeBody = (await largeRes.json()) as { ok: boolean; length: number }
+
+    assert({
+      given: '10 concurrent broker requests and a 120 KB folder.create payload',
+      should:
+        'serialize 1 active + 8 queued in FIFO order, return 409 only on overflow, and transmit >64 KB frames cleanly',
+      actual: [statuses.every((s) => s === 200), order, overflow.status, largeRes.status, largeBody.ok, maxBodyLen],
+      expected: [true, [0, 1, 2, 3, 4, 5, 6, 7, 8], 409, 200, true, 120_000],
+    })
+  } finally {
+    channel.stop()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Gmail read returns both inbound and outbound thread messages and extracts nested multipart text/plain', async () => {
+  const queries: string[] = []
+  const mocked = spyOn(globalThis, 'fetch').mockImplementation((async (url: unknown) => {
+    const parsed = new URL(String(url))
+    if (parsed.pathname === '/token') return Response.json({ access_token: 'sample', expires_in: 3600 })
+    if (parsed.pathname.endsWith('/userinfo'))
+      return Response.json({ sub: 'sample-account', email: 'atlas@example.com', email_verified: true })
+    if (parsed.pathname.endsWith('/profile')) return Response.json({ emailAddress: 'atlas@example.com' })
+    if (parsed.pathname.endsWith('/messages')) {
+      queries.push(parsed.searchParams.get('q') ?? '')
+      return Response.json({
+        messages: [{ id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }],
+      })
+    }
+    const id = parsed.pathname.split('/').at(-1)
+    if (id === '1') {
+      // Nested multipart/mixed -> multipart/alternative -> text/plain inbound from correspondent
+      return Response.json({
+        id: '1',
+        threadId: 't1',
+        snippet: 'Truncated snippet',
+        payload: {
+          mimeType: 'multipart/mixed',
+          headers: [
+            { name: 'From', value: 'Jane Doe <jane@example.com>' },
+            { name: 'To', value: 'Atlas <atlas@example.com>' },
+            { name: 'Subject', value: 'Launch brief' },
+          ],
+          parts: [
+            {
+              mimeType: 'multipart/alternative',
+              parts: [
+                {
+                  mimeType: 'text/plain; charset=UTF-8',
+                  body: { data: Buffer.from('Full nested inbound message body.').toString('base64url') },
+                },
+                {
+                  mimeType: 'text/html',
+                  body: { data: Buffer.from('<p>HTML</p>').toString('base64url') },
+                },
+              ],
+            },
+            { mimeType: 'application/pdf', body: {} },
+          ],
+        },
+      })
+    }
+    if (id === '2') {
+      // Agent's own outbound reply to correspondent (fallback to snippet when no text/plain)
+      return Response.json({
+        id: '2',
+        threadId: 't1',
+        snippet: 'Sent reply snippet',
+        payload: {
+          mimeType: 'text/html',
+          headers: [
+            { name: 'From', value: 'atlas@example.com' },
+            { name: 'To', value: 'jane@example.com' },
+            { name: 'Subject', value: 'Re: Launch brief' },
+          ],
+          body: { data: Buffer.from('<p>Sent reply</p>').toString('base64url') },
+        },
+      })
+    }
+    if (id === '3') {
+      // Multi-party CC leak involving third party — must be excluded
+      return Response.json({
+        id: '3',
+        threadId: 't1',
+        snippet: 'Private third-party thread',
+        payload: {
+          mimeType: 'text/plain',
+          headers: [
+            { name: 'From', value: 'atlas@example.com' },
+            { name: 'To', value: 'jane@example.com' },
+            { name: 'Cc', value: 'confidential@other.example.org' },
+          ],
+          body: { data: Buffer.from('Secret').toString('base64url') },
+        },
+      })
+    }
+    if (id === '5') {
+      // Group/undisclosed-recipients header must fail closed on this message without crashing read()
+      return Response.json({
+        id: '5',
+        threadId: 't1',
+        snippet: 'Group list',
+        payload: {
+          mimeType: 'text/plain',
+          headers: [
+            { name: 'From', value: 'jane@example.com' },
+            { name: 'To', value: 'undisclosed-recipients:;' },
+          ],
+          body: { data: Buffer.from('List').toString('base64url') },
+        },
+      })
+    }
+    // Unrelated third-party sender to correspondent — must be excluded
+    return Response.json({
+      id: '4',
+      threadId: 't1',
+      snippet: 'Stranger',
+      payload: {
+        mimeType: 'text/plain',
+        headers: [
+          { name: 'From', value: 'stranger@other.example.org' },
+          { name: 'To', value: 'jane@example.com' },
+        ],
+        body: { data: Buffer.from('Unrelated').toString('base64url') },
+      },
+    })
+  }) as typeof fetch)
+  try {
+    const gmail = await session({
+      provider: 'gmail',
+      client: { clientId: 'example', clientSecret: 'example' },
+      refresh: 'sample',
+    })
+    const messages = await gmail.read({ op: 'read', account: randomUUID(), target: 'jane@example.com' })
+    assert({
+      given: 'an inbound nested multipart email, a sent reply, a third-party CC email, and a stranger email',
+      should:
+        'query both from and to, return inbound and outbound with recursive text/plain extraction, and filter out third parties',
+      actual: [queries, messages.map((m) => ({ id: m.id, from: m.from, text: m.text }))],
+      expected: [
+        ['(from:jane@example.com OR to:jane@example.com)'],
+        [
+          { id: '1', from: 'jane@example.com', text: 'Full nested inbound message body.' },
+          { id: '2', from: 'atlas@example.com', text: 'Sent reply snippet' },
+        ],
+      ],
+    })
+  } finally {
+    mocked.mockRestore()
+  }
+})
+
+test('Browser form discovery matches submit types, broker chat omits purchasing, and browser_task is gated in agent mode', async () => {
+  const spy = spyOn(configLoader, 'readSkyConfigFile').mockReturnValue({
+    text: '{}',
+    parsed: { agent: { name: 'Atlas', role: 'Press relations' } },
+  })
+  const dir = await mkdtemp(join(tmpdir(), 'sky-browser-gate-'))
+  try {
+    const context = CommandContext.test(appConfig)
+    const tasks = new CommandService(context)
+    const blocked = await new BrowserTaskCommand().run({
+      context,
+      tasks,
+      args: { objective: 'Open example.com', uploadFile: undefined, uploadOrigin: undefined, downloadCheck: undefined },
+      rawArgs: { _: [] },
+    })
+
+    // Verify web chat createSession omits browser_task in agent mode and retains it in personal mode
+    const agentConfig = {
+      ...appConfig,
+      HEADLESS: true,
+      DIR_SKY_LOCAL: join(dir, 'agent-local'),
+      DIR_STATE: join(dir, 'state'),
+      DIR_STATE_AI_CHATS: join(dir, 'chats'),
+      DIR_USER_DATA: join(dir, 'data'),
+      DIR_BASE: join(dir, 'notes'),
+      DIR_TIME: join(dir, 'notes', 'time'),
+      DIR_AI_MEMORY: join(dir, 'notes', 'ai', 'memory'),
+      FILE_AI_FILE_GRANTS: join(dir, 'state', 'grants.json'),
+    }
+    const stubPlan = {
+      plan: null,
+      tools: () => ({}),
+      begin: async () => {},
+      wait: async () => false,
+      pause: async () => {},
+      nativeSignIn: async <T>(fn: () => Promise<T>) => fn(),
+      nativeComputer: async () => ({ success: false, outcome: 'blocked', report: '' }),
+      computerReview: async () => false,
+      browserRun: async () => {},
+      verifiedOutput: () => undefined,
+    } as never
+    const chatHost = createChatHost(agentConfig, {})
+    const hooks = {
+      context: { conversation: [] },
+      writingDrafts: { list: () => [], link: () => {}, focus: () => undefined },
+      legalReview: { id: () => undefined, set: () => {} },
+      onExternalFiles: () => {},
+      onAttachments: () => {},
+      onImages: () => {},
+      onReadDocuments: () => {},
+      onCreatedDocuments: () => {},
+      attachmentReads: () => [],
+    }
+    const agentSession = await chatHost.createSession(
+      'chat-agent',
+      () => {},
+      {},
+      async () => ({ approved: false, reason: '' }),
+      undefined,
+      () => [],
+      stubPlan,
+    )
+    const agentTools = await (
+      agentSession as unknown as {
+        opts: { tools: (h: unknown) => Promise<{ tools: Record<string, unknown> }> }
+      }
+    ).opts.tools(hooks)
+    spy.mockReturnValue({ text: '{}', parsed: {} })
+    const personalSession = await chatHost.createSession(
+      'chat-personal',
+      () => {},
+      {},
+      async () => ({ approved: false, reason: '' }),
+      undefined,
+      () => [],
+      stubPlan,
+    )
+    const personalTools = await (
+      personalSession as unknown as {
+        opts: { tools: (h: unknown) => Promise<{ tools: Record<string, unknown> }> }
+      }
+    ).opts.tools(hooks)
+
+    assert({
+      given: 'host browser form inputs, broker chat instructions, and browser_task in agent vs personal mode',
+      should:
+        'discover email/url/search inputs, keep purchasing out of broker/chat.ts, and gate browser_task only in agent mode',
+      actual: {
+        discoverable: ['text', 'email', 'url', 'search'].map((t) => isDiscoverableFormField('input', t)),
+        textarea: isDiscoverableFormField('textarea'),
+        rejectedInputs: ['password', 'hidden', 'file', 'checkbox'].map((t) => isDiscoverableFormField('input', t)),
+        chatHasPurchasing: chatBrokerInstructions.includes('purchasing.'),
+        cmdStatus: blocked.status,
+        cmdOutcome: (blocked.data as { outcome?: string })?.outcome,
+        cmdMessage: blocked.message === AGENT_BROWSER_TASK_BLOCKED,
+        cmdMentionsAlternatives:
+          blocked.message?.includes('read_public_page') && blocked.message?.includes('agent_broker'),
+        agentHasBrowserTask: 'browser_task' in agentTools.tools,
+        personalHasBrowserTask: 'browser_task' in personalTools.tools,
+      },
+      expected: {
+        discoverable: [true, true, true, true],
+        textarea: true,
+        rejectedInputs: [false, false, false, false],
+        chatHasPurchasing: false,
+        cmdStatus: 'fail',
+        cmdOutcome: 'blocked',
+        cmdMessage: true,
+        cmdMentionsAlternatives: true,
+        agentHasBrowserTask: false,
+        personalHasBrowserTask: true,
+      },
+    })
+  } finally {
+    spy.mockRestore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('guest.sh installs ripgrep and fd-find with fd symlink, hardens permissions, and passes bash syntax check', async () => {
+  const scriptPath = new URL('../guest.sh', import.meta.url).pathname
+  const script = await readFile(scriptPath, 'utf8')
+  const syntax = await runCommand('/bin/bash', ['-n', scriptPath])
+  assert({
+    given: 'the Ubuntu guest setup script',
+    should: 'install ripgrep and fd-find with fd symlink, lock down /home/sky and .sky permissions, and pass bash -n',
+    actual: {
+      validSyntax: syntax.success,
+      hasRipgrep: /\bripgrep\b/.test(script),
+      hasFdFind: /\bfd-find\b/.test(script),
+      hasFdSymlink: script.includes('ln -s /usr/bin/fdfind /usr/local/bin/fd'),
+      locksHome: script.includes('chmod 700 "$HOME"'),
+      locksSkyDir: script.includes('chmod 700 "$HOME/.sky"'),
+      locksConfig: script.includes('chmod 600 "$HOME/.sky/config.jsonc"'),
+      setsServiceUmask: script.includes('umask=077'),
+      preservesBootFiles: script.includes('/etc/sky-agent.conf') && script.includes('/usr/local/bin/sky-boot'),
+    },
+    expected: {
+      validSyntax: true,
+      hasRipgrep: true,
+      hasFdFind: true,
+      hasFdSymlink: true,
+      locksHome: true,
+      locksSkyDir: true,
+      locksConfig: true,
+      setsServiceUmask: true,
+      preservesBootFiles: true,
+    },
+  })
 })

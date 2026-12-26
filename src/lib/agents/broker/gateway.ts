@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { isProcessAlive, readJson, writeJson } from '#lib/jobs/files.ts'
-import { decider, decision } from './network.ts'
+import { createHostResolver, decider, decision, resolveAllowedHosts } from './network.ts'
 import { directory, logEvent, now, policy } from './state.ts'
 
 // Detached from service reloads. Only the lifecycle worker can supply this
@@ -18,6 +18,8 @@ input.once('line', async (line) => {
   let started = false
   let window = 0,
     count = 0
+  // Hostname allowlist entries corroborate TLS SNI / HTTP Host prelude hints against host DNS.
+  const resolveHost = createHostResolver()
   const server = decider(Buffer.from(token, 'hex'), async (flow) => {
     if (!machine) machine = flow.machine
     if (machine !== flow.machine || (await stat(local)).ino !== inode) return false
@@ -39,7 +41,8 @@ input.once('line', async (line) => {
       return false
     }
     const { settings, version } = await policy(local, registration, true)
-    const { allowed, facts } = decision(settings, flow, version)
+    const resolvedHosts = await resolveAllowedHosts(settings, flow, resolveHost)
+    const { allowed, facts } = decision(settings, flow, version, resolvedHosts)
     await logEvent(
       local,
       'network',

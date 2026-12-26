@@ -8,6 +8,17 @@ import { AgentError } from '../host.ts'
 import type { Action, ActivityFacts, Preferences, Result } from './protocol.ts'
 import { directory, logEvent } from './state.ts'
 
+export const DISCOVERABLE_FORM_INPUT_TYPES = ['text', 'email', 'url', 'search'] as const
+
+export function isDiscoverableFormField(tagName: string, inputType?: string): boolean {
+  const tag = tagName.toLowerCase()
+  if (tag === 'textarea') return true
+  if (tag !== 'input') return false
+  return DISCOVERABLE_FORM_INPUT_TYPES.includes(
+    (inputType?.toLowerCase() || 'text') as (typeof DISCOVERABLE_FORM_INPUT_TYPES)[number],
+  )
+}
+
 export type WebRequest = Extract<Action, { op: 'browse' | 'submit' }> | { op: 'login'; url: string }
 export function webAddress(value: string, settings: Preferences) {
   let url: URL
@@ -208,21 +219,25 @@ export async function browser(
       }
       const content = await page.locator('body').innerText()
       await check()
-      const forms = await page.locator('form').evaluateAll((nodes) =>
-        nodes.slice(0, 12).map((node, form) => {
-          const f = node as HTMLFormElement
-          return {
-            form,
-            destination: f.action.split(/[?#]/)[0],
-            method: f.method,
-            fields: [...f.elements]
-              .filter(
-                (el) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === 'text'),
-              )
-              .slice(0, 20)
-              .map((e) => e.getAttribute('name')),
-          }
-        }),
+      const forms = await page.locator('form').evaluateAll(
+        (nodes, allowedTypes) =>
+          nodes.slice(0, 12).map((node, form) => {
+            const f = node as HTMLFormElement
+            return {
+              form,
+              destination: f.action.split(/[?#]/)[0],
+              method: f.method,
+              fields: [...f.elements]
+                .filter(
+                  (el) =>
+                    el instanceof HTMLTextAreaElement ||
+                    (el instanceof HTMLInputElement && allowedTypes.includes(el.type)),
+                )
+                .slice(0, 20)
+                .map((e) => e.getAttribute('name')),
+            }
+          }),
+        [...DISCOVERABLE_FORM_INPUT_TYPES] as string[],
       )
       return {
         ok: true,

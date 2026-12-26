@@ -77,7 +77,7 @@ const folder = z.uuid()
 const file = { folder, path: relative, version: z.string().regex(/^[a-f0-9]{32}$/) }
 const content = z
   .string()
-  .max(8000)
+  .max(240_000)
   .refine((value) => !value.includes('\0'))
 export const folderChange = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('folder.create'), folder, path: relative, content }),

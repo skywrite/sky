@@ -211,7 +211,7 @@ export function createBrokerManager(
         if (command.version !== state.version) throw new AgentError(changed)
         const settings = command.settings
         if (settings.destinations.some((v) => !destination(v)))
-          throw new AgentError('Enter exact IPv4 addresses, optionally followed by a port.')
+          throw new AgentError('Enter exact IPv4 addresses or lowercase hostnames, optionally followed by a port.')
         for (const site of settings.browserSites) webAddress('https://' + site + '/', settings)
         for (const value of [...settings.publishAt, ...settings.signupAt]) {
           const endpoint = webAddress(value, settings)

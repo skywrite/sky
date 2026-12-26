@@ -89,16 +89,54 @@ async function slack(token: string): Promise<Session> {
     },
   }
 }
-const part = z.object({ mimeType: z.string(), body: z.object({ data: z.string().optional() }).optional() })
+type GmailPart = {
+  mimeType: string
+  body?: { data?: string }
+  parts?: GmailPart[]
+}
+const gmailPart: z.ZodType<GmailPart> = z.lazy(() =>
+  z.object({
+    mimeType: z.string(),
+    body: z.object({ data: z.string().optional() }).optional(),
+    parts: z.array(gmailPart).optional(),
+  }),
+)
 const gmailItem = z.object({
   id: z.string(),
   threadId: z.string(),
   snippet: z.string().optional(),
-  payload: part.extend({
+  payload: z.object({
+    mimeType: z.string(),
+    body: z.object({ data: z.string().optional() }).optional(),
     headers: z.array(z.object({ name: z.string(), value: z.string() })),
-    parts: z.array(part).optional(),
+    parts: z.array(gmailPart).optional(),
   }),
 })
+
+function extractPlainText(node: GmailPart, depth = 0): string | undefined {
+  if (depth > 12) return undefined
+  const mime = node.mimeType.toLowerCase()
+  if ((mime === 'text/plain' || mime.startsWith('text/plain;')) && node.body?.data) {
+    return Buffer.from(node.body.data, 'base64url').toString('utf8')
+  }
+  for (const child of node.parts ?? []) {
+    const found = extractPlainText(child, depth + 1)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
+function safeRecipients(value: string | undefined): string[] | undefined {
+  if (!value?.trim()) return []
+  try {
+    return parseRecipients(value)
+      .map((r) => r.address?.toLowerCase())
+      .filter((a): a is string => Boolean(a))
+  } catch {
+    return undefined
+  }
+}
+
 async function gmail(secret: Extract<Secret, { provider: 'gmail' }>): Promise<Session> {
   const token = (
     await refreshAccessToken({
@@ -117,27 +155,39 @@ async function gmail(secret: Extract<Secret, { provider: 'gmail' }>): Promise<Se
   const api = (path: string, body?: unknown) => call(GMAIL_API_URL + path, token, body)
   const { emailAddress } = z.object({ emailAddress: z.email() }).parse(await api('/profile'))
   if (emailAddress.toLowerCase() !== identity.email.toLowerCase()) throw new Error('Mailbox mismatch')
+  const selfLower = emailAddress.toLowerCase()
   async function original(id: string, target: string) {
     if (!/^[a-f0-9]{1,40}$/i.test(id)) throw new Error('Invalid message ID')
     const item = gmailItem.parse(await api('/messages/' + id + '?format=full'))
     const header = (key: string) => item.payload.headers.find((h) => h.name.toLowerCase() === key)?.value
-    const sender = parseRecipients(header('from'))
-    if (sender.length !== 1 || sender[0].address?.toLowerCase() !== target.toLowerCase()) return
-    const data = [item.payload, ...(item.payload.parts ?? [])].find((p) => p.mimeType === 'text/plain')?.body?.data
+    const senders = safeRecipients(header('from'))
+    if (!senders || senders.length !== 1) return
+    const senderAddr = senders[0]
+    const targetLower = target.toLowerCase()
+    const allowed = new Set([targetLower, selfLower])
+    const toAddrs = safeRecipients(header('to'))
+    const ccAddrs = safeRecipients(header('cc'))
+    const bccAddrs = safeRecipients(header('bcc'))
+    if (!toAddrs || !ccAddrs || !bccAddrs) return
+    const participantsValid = [...toAddrs, ...ccAddrs, ...bccAddrs].every((addr) => allowed.has(addr))
+    const isInbound = senderAddr === targetLower && participantsValid
+    const isOutbound = senderAddr === selfLower && toAddrs.includes(targetLower) && participantsValid
+    if (!isInbound && !isOutbound) return
+    const text = extractPlainText(item.payload) ?? item.snippet ?? ''
     return {
       id: item.id,
-      from: target,
+      from: isInbound ? target : emailAddress,
       thread: item.threadId,
       subject: header('subject'),
       messageID: header('message-id'),
-      text: data ? Buffer.from(data, 'base64url').toString() : (item.snippet ?? ''),
+      text,
     }
   }
   return {
     identity: identity.sub,
     label: emailAddress,
     async read({ target, thread }) {
-      const params = new URLSearchParams({ q: 'from:' + target, maxResults: '10' })
+      const params = new URLSearchParams({ q: '(from:' + target + ' OR to:' + target + ')', maxResults: '15' })
       const ids = z
         .object({ messages: z.array(z.object({ id: z.string() })).optional() })
         .parse(await api('/messages?' + params))

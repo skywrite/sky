@@ -38,6 +38,28 @@ import {
   type Policy,
 } from './state.ts'
 
+const POLL_REQUESTS_PER_HOUR = 1200
+
+function isReadOnlyPoll(input: Action): boolean {
+  return (
+    input.op === 'accounts' ||
+    (input.op === 'folders' && input.changes === true) ||
+    input.op === 'review.status' ||
+    input.op === 'purchasing.status' ||
+    input.op === 'purchasing.capabilities'
+  )
+}
+
+/** Defensively strip macOS/host filesystem paths before returning purchasing diagnostics to the guest. */
+export function scrubHostPaths(text: string): string {
+  return text
+    .replace(/(?:file:\/\/)?\/Applications\/[^\n\r"'`,;:\]}]*?\.app(?:\/[^\s"'`,;:)\]}]*)?/gi, '[host path]')
+    .replace(
+      /(?:file:\/\/)?\/(?:Users|Applications|Library|System|Volumes|private\/var|opt\/homebrew)\/[^\s"'`,;:)\]}]+/gi,
+      '[host path]',
+    )
+}
+
 function messagePermission(grant: Grant, op: 'send' | 'read' | 'draft' | 'openDraft') {
   return op === 'send' ? grant.send : grant[op === 'openDraft' ? 'draft' : op] ? 'allow' : 'off'
 }
@@ -143,6 +165,7 @@ export function broker(
       detail = 'Invalid broker request',
       reference: string | undefined
     let limit = false
+    let retryAfterSeconds: number | undefined
     let folderStarted = false
     let noEffect = false
     let orderReference: string | undefined
@@ -193,30 +216,48 @@ export function broker(
             },
           )
           if (!review.approve) return { result: { ok: true, message: 'Declined.' } }
-        } else {
-          state.requests = state.requests.filter((t) => now() - t < 3600000)
-          if (state.requests.length >= state.settings.requestsPerHour) {
-            if (!state.limitedUntil || state.limitedUntil <= now()) {
-              await logEvent(
-                local,
-                'policy',
-                'denied',
-                'Hourly broker limit reached. Further requests blocked until capacity returns.',
-                undefined,
-                { ...facts, permission: 'rate limit', evidence: 'confirmed' },
-              )
-              state.limitedUntil = state.requests[0] + 3600000
-              await savePolicy(local, state)
-            }
-            limit = true
-            throw new AgentError('Hourly broker limit reached. Wait before trying again.')
-          }
-          state.requests.push(now())
-          await savePolicy(local, state)
         }
-        const envelope = turnRequest.safeParse(body)
-        if (envelope.success) facts.turn = envelope.data.turn
-        const parsed = action.safeParse(approved?.request ?? (envelope.success ? envelope.data.request : body))
+        const envelope = review ? undefined : turnRequest.safeParse(body)
+        if (envelope?.success) facts.turn = envelope.data.turn
+        const parsed = action.safeParse(approved?.request ?? (envelope?.success ? envelope.data.request : body))
+        if (!review) {
+          const current = now()
+          if (parsed.success && isReadOnlyPoll(parsed.data)) {
+            const polls = (state.pollRequests ?? []).filter((t) => current - t < 3600000)
+            const pollLimit = Math.max(POLL_REQUESTS_PER_HOUR, state.settings.requestsPerHour)
+            if (polls.length >= pollLimit) {
+              const resetAt = (polls[0] ?? current) + 3600000
+              retryAfterSeconds = Math.max(1, Math.ceil((resetAt - current) / 1000))
+              limit = true
+              throw new AgentError('Hourly broker poll limit reached. Wait before trying again.')
+            }
+            polls.push(current)
+            state.pollRequests = polls
+            await savePolicy(local, state)
+          } else {
+            state.requests = state.requests.filter((t) => current - t < 3600000)
+            if (state.requests.length >= state.settings.requestsPerHour) {
+              const resetAt = (state.requests[0] ?? current) + 3600000
+              retryAfterSeconds = Math.max(1, Math.ceil((resetAt - current) / 1000))
+              if (!state.limitedUntil || state.limitedUntil <= current) {
+                await logEvent(
+                  local,
+                  'policy',
+                  'denied',
+                  'Hourly broker limit reached. Further requests blocked until capacity returns.',
+                  undefined,
+                  { ...facts, permission: 'rate limit', evidence: 'confirmed' },
+                )
+                state.limitedUntil = resetAt
+                await savePolicy(local, state)
+              }
+              limit = true
+              throw new AgentError('Hourly broker limit reached. Wait before trying again.')
+            }
+            state.requests.push(current)
+            await savePolicy(local, state)
+          }
+        }
         if (!parsed.success) throw new AgentError('Invalid broker request.')
         // Apply the owner's checkout preference even for raw broker requests and older guests.
         if (!automatic && parsed.data.op === 'purchasing.purchase')
@@ -393,7 +434,7 @@ export function broker(
               message:
                 !prepared.automatic && authority.canPropose
                   ? 'The owner reviews every order in Money.'
-                  : authority.limitingRule,
+                  : scrubHostPaths(authority.limitingRule),
               capabilities: {
                 level: grant.level,
                 canPropose: authority.canPropose,
@@ -444,7 +485,7 @@ export function broker(
                 reference: existing.id,
                 state: 'blocked',
                 reason: 'propose_only',
-                message: authority.limitingRule,
+                message: scrubHostPaths(authority.limitingRule),
               }
             } else {
               const quoted = await money.quoteOrder(existing.id, {
@@ -484,7 +525,7 @@ export function broker(
                   ? 'Order confirmed by merchant.'
                   : updated.state === 'needs_review'
                     ? 'Waiting for owner review in Needs You and Money.'
-                    : (updated.reasonMessage ?? `Order state is ${updated.state}.`),
+                    : scrubHostPaths(updated.reasonMessage ?? `Order state is ${updated.state}.`),
               order: scopedOrderView(updated),
             }
           } else if (input.op === 'purchasing.buy') {
@@ -545,7 +586,7 @@ export function broker(
                     ? `Order confirmed${updated.merchant.orderNumber ? ` (#${updated.merchant.orderNumber})` : ''}.`
                     : updated.state === 'needs_review'
                       ? 'Waiting for owner review in Needs You and Money.'
-                      : (updated.reasonMessage ?? `Order state is ${updated.state}.`),
+                      : scrubHostPaths(updated.reasonMessage ?? `Order state is ${updated.state}.`),
                 order: scopedOrderView(updated),
               }
             }
@@ -559,7 +600,7 @@ export function broker(
               reference: existing.id,
               state: existing.state,
               reason: existing.reasonCode,
-              message: existing.reasonMessage ?? `Order is ${existing.state}.`,
+              message: scrubHostPaths(existing.reasonMessage ?? `Order is ${existing.state}.`),
               order: scopedOrderView(existing),
             }
           } else {
@@ -592,7 +633,7 @@ export function broker(
         } catch (err) {
           if (err instanceof MoneyError) {
             if (err.code === 'propose_disabled' && !orderReference) noEffect = true
-            throw new AgentError(err.message)
+            throw new AgentError(scrubHostPaths(err.message))
           }
           throw err
         }
@@ -677,7 +718,12 @@ export function broker(
       if (orderReference) return { ok: false, message, state: 'unconfirmed', reference: orderReference }
       const denied =
         !reference && (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
-      return { ok: false, message, ...(denied && { state: 'denied' }) }
+      return {
+        ok: false,
+        message,
+        ...(denied && { state: 'denied' }),
+        ...(retryAfterSeconds !== undefined && { retryAfterSeconds }),
+      }
     }
   }
   return { request, review: (id: string, approve: boolean) => request(null, { id, approve }) }

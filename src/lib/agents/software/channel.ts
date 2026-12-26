@@ -40,7 +40,7 @@ export async function connect<T>(
   // operation, registration, path, owner permissions or job identifier.
   child.stdout.on('data', (chunk: Buffer) => {
     if (stopped) return
-    if (active || chunk.length + buffer.length > (capability === 'software' ? 8192 : 65536)) return stop()
+    if (active || chunk.length + buffer.length > (capability === 'software' ? 8192 : 1_200_000)) return stop()
     buffer = Buffer.concat([buffer, chunk])
     const end = buffer.indexOf(10)
     if (end < 0) return

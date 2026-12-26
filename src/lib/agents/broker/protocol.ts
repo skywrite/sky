@@ -23,7 +23,7 @@ export const preferences = z.strictObject({
   paused: z.boolean(),
   requestsPerHour: z.number().int().min(1).max(3600),
   network: z.enum(['observe', 'restrict', 'block']),
-  destinations: z.array(z.string().trim().max(60)).max(100),
+  destinations: z.array(z.string().trim().max(259)).max(100),
   monitor: z.boolean(),
   browserSites: z
     .array(
@@ -204,6 +204,7 @@ export type Result = {
   reference?: string
   state?: string
   reason?: string
+  retryAfterSeconds?: number
   capabilities?: Record<string, unknown>
   order?: Record<string, unknown>
 }

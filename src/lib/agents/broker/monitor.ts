@@ -68,8 +68,14 @@ export function processSample(row: string, network: Activity[], at: number) {
     facts,
   }
 }
-export async function monitor(binding: Binding, done: () => void) {
+export async function monitor(
+  binding: Binding,
+  done: () => void,
+  options?: { heartbeatTimeoutMs?: number; heartbeatCheckMs?: number },
+) {
   const local = localOf(binding)
+  const heartbeatTimeoutMs = options?.heartbeatTimeoutMs ?? 15000
+  const heartbeatCheckMs = options?.heartbeatCheckMs ?? 5000
   const script = await readFile(new URL('./monitor.pl', import.meta.url), 'utf8')
   const proc = spawn(
     binding.binary,
@@ -115,8 +121,8 @@ export async function monitor(binding: Binding, done: () => void) {
     stop()
   }
   const timer = setInterval(() => {
-    if (now() - last > 15000) fault()
-  }, 5000)
+    if (now() - last > heartbeatTimeoutMs) fault()
+  }, heartbeatCheckMs)
   proc.on('error', fault)
   proc.once('exit', fault)
   proc.stderr.resume()

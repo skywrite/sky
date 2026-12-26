@@ -41,6 +41,7 @@ export type Policy = {
   folders?: FolderGrant[]
   pending: Review[]
   requests: number[]
+  pollRequests?: number[]
   limitedUntil?: number
 }
 

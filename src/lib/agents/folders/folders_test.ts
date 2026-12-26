@@ -138,19 +138,23 @@ test(
         if (inspected === 0) {
           const output = brokerOutput()
           const summary = output.remember('photo', read)
-          const content = output.toModelOutput({ toolCallId: 'photo', output: summary })
+          const content = output.toModelOutput({ toolCallId: 'photo', input: { request: input }, output: summary })
           const pixels = await sharp(Buffer.from(read.image.data, 'base64')).raw().toBuffer()
           assert({
             given: 'the first PNG',
-            should: 'send actual photo pixels to the model while keeping bytes out of tool history',
+            should:
+              'send actual photo pixels to the model with linked-folder sourcePath while keeping bytes out of tool history',
             actual: [
               pixels[0] > 220,
               pixels[2] < 50,
               content.type,
               content.type === 'content' && content.value[1]?.type,
+              content.type === 'content' &&
+                content.value[1]?.type === 'file' &&
+                content.value[1].providerOptions?.sky?.sourcePath,
               'image' in summary,
             ],
-            expected: [true, true, 'content', 'file', false],
+            expected: [true, true, 'content', 'file', `linked-folder:${id}/${row.path}`, false],
           })
         }
         const moved = await client.request({ ...input, op: 'folder.move', destination: 'processed/' + row.path })
@@ -548,6 +552,62 @@ test(
           corrected.ok,
         ],
         expected: [64, true, false, 'not_started', true],
+      })
+    } finally {
+      await f.close()
+    }
+  },
+)
+
+test(
+  { name: 'Linked folders accept UTF-8 text writes up to 240,000 chars and reject oversized payloads', ignore },
+  async () => {
+    const f = await fixture()
+    try {
+      const selection = await f.pick()
+      await f.host.create(f.brief, {
+        folders: [{ ...selection, access: { ...readOnly, create: 'allow', modify: 'allow' } }],
+      })
+      const { request } = await f.connect()
+      const large = 'A'.repeat(120_000)
+      const maximum = 'B'.repeat(240_000)
+      const tooLarge = 'C'.repeat(240_001)
+      const created = await request({ op: 'folder.create', folder: selection.id, path: 'report.md', content: large })
+      const listed = await request({ op: 'folder.list', folder: selection.id })
+      const version = listed.entries?.find((entry) => entry.path === 'report.md')?.version
+      const modified = await request({
+        op: 'folder.modify',
+        folder: selection.id,
+        path: 'report.md',
+        version,
+        content: maximum,
+      })
+      const listedAfter = await request({ op: 'folder.list', folder: selection.id })
+      const nextVersion = listedAfter.entries?.find((entry) => entry.path === 'report.md')?.version
+      const readBack = await request({
+        op: 'folder.read',
+        folder: selection.id,
+        path: 'report.md',
+        version: nextVersion,
+      })
+      const rejectedCreate = await request({
+        op: 'folder.create',
+        folder: selection.id,
+        path: 'oversized.md',
+        content: tooLarge,
+      })
+      const rejectedModify = await request({
+        op: 'folder.modify',
+        folder: selection.id,
+        path: 'report.md',
+        version: nextVersion,
+        content: tooLarge,
+      })
+      assert({
+        given: 'text writes of 120,000, 240,000, and 240,001 characters',
+        should: 'allow creates and modifies up to 240,000 chars, read them back cleanly, and reject anything larger',
+        actual: [created.ok, modified.ok, readBack.ok, readBack.content?.length, rejectedCreate.ok, rejectedModify.ok],
+        expected: [true, true, true, 240_000, false, false],
       })
     } finally {
       await f.close()

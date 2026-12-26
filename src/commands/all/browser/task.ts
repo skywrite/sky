@@ -23,7 +23,7 @@ import { decisionModel } from '#shared/ai/decisions.ts'
 import { hasKey } from '#shared/ai/keychainAuthFetch.ts'
 import { OPENAI_SECRET } from '#shared/ai/llm/openaiProvider.ts'
 import { aiModelByProfile, getProfile, resolveProfile, roleProfile } from '#shared/ai/models.ts'
-import { readSkyConfigFile } from '#shared/config/loader.ts'
+import { agentIdentity, readSkyConfigFile } from '#shared/config/loader.ts'
 import type { ChatEngineEvent, TurnCut } from '#shared/models/Chat/ChatEngine/mod.ts'
 import type { Attachment } from '#shared/models/Markdown/Document/attachment.ts'
 import { createSaveFileTool, SAVE_FILE_TOOL } from './lib/saveFileTool.ts'
@@ -110,6 +110,9 @@ function toolLine(name: string, input: unknown): string {
   }
 }
 
+export const AGENT_BROWSER_TASK_BLOCKED =
+  'browser:task is unavailable in agent mode. Use read_public_page (via delegate_to_terminal_agent) for public web research, or agent_broker (browse/submit) for approved host browser sites.'
+
 export default class BrowserTaskCommand extends Command {
   static override description: CommandDescription = {
     name: 'browser:task',
@@ -131,6 +134,12 @@ export default class BrowserTaskCommand extends Command {
   }
 
   private async executeTask({ context, args }: CommandArgs<Params>): Promise<CommandResult> {
+    if (agentIdentity(readSkyConfigFile()?.parsed.agent)) {
+      return CommandResult.fail(AGENT_BROWSER_TASK_BLOCKED, {
+        outcome: 'blocked',
+        report: AGENT_BROWSER_TASK_BLOCKED,
+      })
+    }
     const { output, prompt } = context
     const now = context.notebookNow
     const objective = args.objective.trim()
