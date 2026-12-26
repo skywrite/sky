@@ -216,11 +216,14 @@ test(
           expected: true,
         })
         await maybeScreenshot(page, 'sky-journal-desktop.png', { fullPage: true })
-        await page.getByRole('button', { name: /Your Reflections/ }).click()
-        await page.getByRole('button', { name: /Perspective Ready/ }).click()
-        await page.getByRole('heading', { name: QUESTION, exact: true }).waitFor()
+        await button('Your Reflections').click()
+        const reflections = page.getByRole('dialog', { name: 'Your Reflections', exact: true })
+        await reflections.getByRole('button', { name: /Perspective Ready/ }).click()
+        await reflections.waitFor({ state: 'hidden' })
+        await prompt(QUESTION)
         await button('Why Sky asked').click()
-        const quote = page.locator('.sky-journal-source blockquote')
+        const sources = page.getByRole('dialog', { name: 'Why Sky asked', exact: true })
+        const quote = sources.locator('blockquote')
         await quote.waitFor()
         assert({
           given: 'an observation with evidence',
@@ -229,7 +232,7 @@ test(
           expected: 'Try a small experiment.\n\nLearn before expanding.',
         })
         await page.keyboard.press('Escape')
-        await page.getByRole('dialog').waitFor({ state: 'hidden' })
+        await sources.waitFor({ state: 'hidden' })
         await page.setViewportSize({ width: 390, height: 844 })
         await waitForSettle(page)
         await maybeScreenshot(page, 'sky-journal-mobile.png', { fullPage: true })
