@@ -1,14 +1,22 @@
 import { spyOn } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as entities from '#commands/all/ai/context/_entityContext.ts'
 import { renderChatSystemPrompt } from '#commands/lib/chat/systemPrompt.ts'
-import { draftAssignment, planInitiative, replyToOwner } from '#lib/workstreams/ai.ts'
+import { agentTaskModel, assessAssignment, draftAssignment, planInitiative, replyToOwner } from '#lib/workstreams/ai.ts'
+import type { AssignmentChecks } from '#lib/workstreams/assignmentChecks.ts'
+import { superviseAssignment } from '#lib/workstreams/assignmentLoop.ts'
+import { modelAnswers, probeModel } from '#lib/workstreams/modelCheck.ts'
 import * as models from '#shared/ai/models.ts'
 import * as config from '#shared/config/loader.ts'
+import type { SkyConfig } from '#shared/config/types.ts'
+import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
 import * as memory from '#shared/models/Memory/mod.ts'
 import * as prompts from '#shared/prompts/load.ts'
 import { assert, test } from '#test'
+import { MODEL_TASKS } from '#universal/ai/tasks.ts'
 import { withAgentAutonomy } from './autonomyPrompt.ts'
 import * as broker from './broker/client.ts'
 import { readOnly } from './folders/protocol.ts'
@@ -122,17 +130,20 @@ test('Standing guidance follows the installation identity and the current prompt
     settings.mockReturnValue({ text: '{}', parsed: { agent } })
     const first = await chat()
     text = 'Updated guidance.'
+    const updated = await chat()
+    const autonomyPrefix = first.slice(0, first.indexOf(owner))
     assert({
       given: 'an existing agent and a new version of its standing instructions',
       should: 'keep the task prompt, omit metadata and pick up the next version without provisioning again',
       actual: [
         first.includes('Never run as root'),
         first.includes('local copy of Sky'),
-        /Linux|Ubuntu|macOS|created:/.test(first.slice(0, -owner.length)),
-        first.endsWith(owner),
-        await chat(),
+        /Linux|Ubuntu|macOS|created:/.test(autonomyPrefix),
+        first.includes(owner),
+        updated.startsWith('Updated guidance.\n\n' + owner),
+        updated.includes('delegate_to_terminal_agent'),
       ],
-      expected: [true, true, false, true, 'Updated guidance.\n\n' + owner],
+      expected: [true, true, false, true, true, true],
     })
   } finally {
     memories.mockRestore()
@@ -140,6 +151,53 @@ test('Standing guidance follows the installation identity and the current prompt
     people.mockRestore()
     reads.mockRestore()
     settings.mockRestore()
+  }
+})
+
+test('Direct guest chat labels About Me as the agent profile, trims Native Mac tasks and describes guest VM tools', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'sky-agent-chat-prompt-'))
+  const aboutMe = path.join(root, 'me', 'about.md')
+  const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue(null)
+  const people = spyOn(entities, 'gatherPeopleEntities').mockResolvedValue([])
+  const groups = spyOn(entities, 'gatherGroupEntities').mockResolvedValue([])
+  const memories = spyOn(memory, 'loadMemories').mockResolvedValue([])
+  try {
+    await mkdir(path.dirname(aboutMe), { recursive: true })
+    await writeFile(aboutMe, 'Atlas prepares weekly library digests.')
+    const render = async () =>
+      (await renderChatSystemPrompt({ config: { FILE_ABOUT_ME: aboutMe }, memoryDir: '', clock: {} })).prompt
+
+    const personal = await render()
+    settings.mockReturnValue({ text: '{}', parsed: { agent } })
+    const guest = await render()
+
+    assert({
+      given: 'a notebook with me/about.md rendered in personal mode versus agent mode',
+      should:
+        'label About Me as the agent profile in agent mode, strip Native Mac tasks, describe guest VM tools and keep personal chat unchanged',
+      actual: [
+        personal.includes('## About the person you are helping'),
+        personal.includes('## Native Mac tasks'),
+        personal.includes('## Guest VM tools'),
+        guest.includes('## About the person you are helping'),
+        guest.includes('## Your agent profile (About Me)'),
+        guest.includes('This is your own role, responsibilities, and operating guidance.'),
+        guest.includes('Atlas prepares weekly library digests.'),
+        guest.includes('## Native Mac tasks'),
+        guest.includes('delegate_to_terminal_agent'),
+        guest.includes('agent_broker'),
+        guest.includes('buy_item'),
+        guest.includes('install_packages'),
+        guest.includes('computer_task') && guest.includes('unavailable'),
+      ],
+      expected: [true, true, false, false, true, true, true, false, true, true, true, true, true],
+    })
+  } finally {
+    memories.mockRestore()
+    groups.mockRestore()
+    people.mockRestore()
+    settings.mockRestore()
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -183,6 +241,228 @@ test('Agent Chat, Heartbeat and assignments receive autonomy as system instructi
     })
   } finally {
     select.mockRestore()
+    settings.mockRestore()
+  }
+})
+
+test('Agent AI tasks register in By Task, resolve runtime overrides, cache prompts and use a lightweight liveness probe', async () => {
+  const ids = ['agent-heartbeat', 'agent-chat', 'agent-supervise', 'agent-verify', 'broker-auditor'] as const
+  const registered = ids.map((id) => MODEL_TASKS.find((t) => t.id === id)?.role)
+  const aiConfig: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { reasoning: 'default-opus-5.6', balanced: 'default-sonnet-5.6' },
+    profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
+    taskAssignments: {
+      'agent-heartbeat': { kind: 'preset', value: 'atlas' },
+      'agent-verify': { kind: 'role', value: 'balanced' },
+      'broker-auditor': { kind: 'preset', value: 'atlas' },
+    },
+  }
+  const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { ai: aiConfig } })
+  try {
+    const modelId = (m: models.ResolvedModel['model']) => (typeof m === 'string' ? m : m.modelId)
+    const heartbeatPinned = modelId(agentTaskModel('agent-heartbeat').model)
+    const verifyBalanced = modelId(agentTaskModel('agent-verify').model)
+    const auditorPinned = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
+    const chatDefault = modelId(agentTaskModel('agent-chat').model)
+    const opusProbe = probeModel()
+    aiConfig.roles!.reasoning = 'atlas'
+    const localProbe = probeModel()
+    aiConfig.roles!.reasoning = 'default-cerebras-qwen-3.8'
+    const cerebrasProbe = probeModel()
+    aiConfig.roles!.reasoning = 'default-opus-5.6'
+    aiConfig.taskAssignments = {}
+    const heartbeatReset = modelId(agentTaskModel('agent-heartbeat').model)
+    const auditorReset = modelId(models.aiModelFor({ task: 'broker-auditor' }).model)
+
+    const usage = {
+      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    }
+    const probeCallModel = new MockLanguageModelV4({
+      doGenerate: {
+        content: [{ type: 'text', text: 'OK' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage,
+        warnings: [],
+      },
+    })
+    const cacheModel = new MockLanguageModelV4({
+      provider: 'openai.responses',
+      doGenerate: [
+        {
+          content: [{ type: 'tool-call', toolName: 'list_linked_folders', toolCallId: 'f1', input: '{}' }],
+          finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+          usage,
+          warnings: [],
+        },
+        {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ intent: 'reply', reply: 'Done.', title: '', due: '', sources: [] }),
+            },
+          ],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage,
+          warnings: [],
+        },
+        {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                satisfied: true,
+                rationale: 'Verified.',
+                artifactEvidence: ['Sample'],
+                sourceEvidence: [],
+                requiresExternalResult: false,
+                missingInputs: [],
+              }),
+            },
+          ],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage,
+          warnings: [],
+        },
+      ],
+    })
+    const select = spyOn(models, 'aiModel')
+      .mockReturnValueOnce({ model: probeCallModel })
+      .mockReturnValue({ model: cacheModel })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const request = spyOn(broker, 'requestBroker').mockResolvedValue({ ok: true, message: '', folders: [] })
+    try {
+      const answered = await modelAnswers()
+      await replyToOwner({ message: 'Check folders' }, AbortSignal.timeout(5000))
+      await assessAssignment({ artifact: 'Sample' }, AbortSignal.timeout(5000))
+      const step0 = cacheModel.doGenerateCalls[0]!.prompt
+      const step1 = cacheModel.doGenerateCalls[1]!.prompt
+      const verifyCall = cacheModel.doGenerateCalls[2]!.prompt
+      const step0Sys = step0.find((m) => m.role === 'system')
+      const step1Last = step1.at(-1)
+      const verifySys = verifyCall.find((m) => m.role === 'system')
+      assert({
+        given: 'registered agent tasks, lightweight outage probe, and cached reply/verify calls',
+        should:
+          'resolve task pins/roles/resets, cap probe tokens and effort safely, and attach Anthropic/OpenAI prompt cache breakpoints',
+        actual: [
+          registered,
+          heartbeatPinned,
+          verifyBalanced,
+          auditorPinned,
+          chatDefault,
+          heartbeatReset,
+          auditorReset,
+          opusProbe.maxOutputTokens,
+          opusProbe.providerOptions?.anthropic?.effort,
+          localProbe.maxOutputTokens,
+          localProbe.providerOptions,
+          cerebrasProbe.providerOptions?.openai?.reasoningEffort,
+          answered,
+          probeCallModel.doGenerateCalls[0]?.maxOutputTokens,
+          Boolean(step0Sys?.providerOptions?.anthropic?.cacheControl),
+          Boolean(step0Sys?.providerOptions?.openai?.promptCacheBreakpoint),
+          Boolean(step1Last?.providerOptions?.anthropic?.cacheControl),
+          Boolean(verifySys?.providerOptions?.anthropic?.cacheControl),
+          Boolean(verifySys?.providerOptions?.openai?.promptCacheBreakpoint),
+        ],
+        expected: [
+          ['reasoning', 'reasoning', 'reasoning', 'reasoning', 'reasoning'],
+          'sample-local',
+          'claude-sonnet-5-6',
+          'sample-local',
+          'claude-opus-5-6',
+          'claude-opus-5-6',
+          'claude-opus-5-6',
+          16,
+          'low',
+          16,
+          undefined,
+          'none',
+          true,
+          16,
+          true,
+          true,
+          true,
+          true,
+          true,
+        ],
+      })
+    } finally {
+      request.mockRestore()
+      guest.mockRestore()
+      select.mockRestore()
+    }
+  } finally {
+    settings.mockRestore()
+  }
+})
+
+test('superviseAssignment resolves agent-supervise overrides and restores default when reset', async () => {
+  const aiConfig: SkyConfig['ai'] = {
+    models: { strong: '', fast: '', transcription: '' },
+    roles: { reasoning: 'default-opus-5.6', balanced: 'default-sonnet-5.6' },
+    profiles: { atlas: { provider: 'ollama', model: 'sample-local' } },
+    taskAssignments: {},
+  }
+  const settings = spyOn(config, 'readSkyConfigFile').mockReturnValue({ text: '{}', parsed: { ai: aiConfig } })
+  const seenModels: string[] = []
+  const runTurn = spyOn(ChatEngine.prototype, 'runTurn').mockImplementation(async function (this: ChatEngine) {
+    const resolved = (this as unknown as { model: models.ResolvedModel }).model
+    seenModels.push(typeof resolved.model === 'string' ? resolved.model : resolved.model.modelId)
+    return {
+      text: 'Continue on the next turn.',
+      sourceUrls: [],
+      toolRecords: [],
+      usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+      stopped: false,
+      approvalRoundsExhausted: false,
+      cutShort: 'steps' as const,
+    }
+  })
+  const checks = {
+    steps: 4,
+    criteria: 'Verify the draft.',
+    artifacts: [],
+    references: [],
+    hasReady: () => false,
+    canReview: () => true,
+    read: () => undefined,
+    passage: async () => undefined,
+    research: async () => [],
+    assertFresh: async () => {},
+    verify: async () => ({
+      satisfied: true,
+      rationale: 'Verified.',
+      artifactEvidence: [],
+      sourceEvidence: [],
+      missingInputs: [],
+      requiresExternalResult: false,
+      outcome: 'accepted' as const,
+      reasons: [],
+      runId: 'r1',
+      checkedAt: '2026-01-13 09:00',
+      policyRevision: 'p1',
+      sourceVersions: {},
+    }),
+  } as unknown as AssignmentChecks
+  try {
+    await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
+    aiConfig.taskAssignments = { 'agent-supervise': { kind: 'preset', value: 'atlas' } }
+    await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
+    aiConfig.taskAssignments = { 'agent-supervise': { kind: 'role', value: 'balanced' } }
+    await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
+    aiConfig.taskAssignments = {}
+    await superviseAssignment({}, AbortSignal.timeout(5000), checks, 'Supervise.')
+    assert({
+      given: 'superviseAssignment across default, preset pin, role override, and reset for agent-supervise',
+      should: 'switch ChatEngine to the configured task model and restore reasoning default on reset',
+      actual: seenModels,
+      expected: ['claude-opus-5-6', 'sample-local', 'claude-sonnet-5-6', 'claude-opus-5-6'],
+    })
+  } finally {
+    runTurn.mockRestore()
     settings.mockRestore()
   }
 })

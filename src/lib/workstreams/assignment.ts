@@ -1,4 +1,6 @@
 import type { SharedSource } from '#lib/agents/collectionSources.ts'
+import { recentMessages } from '#lib/agents/deliveredMessages.ts'
+import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { productReview } from '#lib/agents/productReview.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
@@ -68,12 +70,13 @@ export function prerequisitesMet(activity: Activity, records: Workstream[]) {
 }
 
 /** Use the same limits and evidence gates for selection and under the project run lock. */
-export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], now: string) {
+export function effortLimit(grant: SkyGrant, runs: WorkstreamRun[], today: string) {
+  const day = today.slice(0, 10)
   const attempted = runs.filter((run) => run.status !== 'nothing')
   if (grant.maxRunsTotal !== undefined && attempted.length >= grant.maxRunsTotal)
     return 'Sky has reached the configured lifetime effort limit. Review its responsibility and limits to continue.'
-  if (attempted.filter((run) => run.started.slice(0, 10) === now.slice(0, 10)).length >= grant.maxRunsPerDay)
-    return 'Sky has reached today’s effort limit. Scheduled work can continue after the daily limit resets at 00:00 UTC.'
+  if (attempted.filter((run) => (run.day ?? run.started.slice(0, 10)) === day).length >= grant.maxRunsPerDay)
+    return 'Sky has reached today’s effort limit. Scheduled work can continue tomorrow after the daily limit resets.'
 }
 
 /** A crash, a restart, the time limit or a model out of reach ended this attempt. One that failed has an error, which
@@ -145,13 +148,25 @@ export function assignmentHold(work: Workstream, draft: Activity | undefined, gr
 
 export async function assignmentEvidence(store: WorkstreamStore, work: Workstream, draft: Activity) {
   if (isHealthInvestigation(work)) return { documents: [], versions: {}, changed: [] }
-  const documents = await store.sharedSources(
-    [work.title, work.intent, draft.notes].join(' '),
-    work.assignment?.initiativeSource,
-  )
+  const preferred = work.assignment?.initiativeSource
+  const [shared, messages] = await Promise.all([
+    store.sharedSources([work.title, work.intent, draft.notes].join(' '), preferred),
+    recentMessages(
+      store.notebookRoot,
+      [work.title, work.intent, draft.notes, draft.waitingFor].filter(Boolean).join(' '),
+      { preferred: preferred?.startsWith('msg-') ? preferred : undefined },
+    ),
+  ])
+  const documents = [...shared, ...messages]
   const versions = Object.fromEntries(documents.map((s) => [s.id, s.version]))
   const changed = documents.filter((s) => work.assignment?.observedSources?.[s.id] !== s.version)
   return { documents, versions, changed }
+}
+
+/** Read owner preferences for assignment prompting. Never throws or grants authority. */
+export async function assignmentLessons(store: WorkstreamStore): Promise<string> {
+  const lessons = await readAgentLessons(store.notebookRoot).catch(() => [])
+  return formatLessonsPrompt(lessons)
 }
 
 // A short answer needs the question it answered. Keep agent-authored questions out of the cited sources.
@@ -213,12 +228,15 @@ export async function assignmentReview(
   signal: AbortSignal,
   sharedDocuments: SharedSource[] = [],
   checks?: AssignmentChecks,
+  lessons = '',
 ): Promise<WorkstreamReview & Pick<AssignmentAnswer, 'progress' | 'todos'> & { preview?: AssignmentPreview }> {
   const activity = work.activities.find((a) => a.id === draftActivity)!
   if (previous?.error || previous?.truncated)
     throw new WorkstreamError('Restore the last draft or shorten it before requesting changes.')
   const origin = work.assignment?.initiativeSource
   const missing = origin?.startsWith('shared-') && !sharedDocuments.some((doc) => doc.id === origin)
+  const collectionDocuments = sharedDocuments.filter((doc) => !doc.id.startsWith('msg-'))
+  const incomingMessages = sharedDocuments.filter((doc) => doc.id.startsWith('msg-'))
   const result: AssignmentAnswer = missing
     ? {
         draft: '',
@@ -233,7 +251,8 @@ export async function assignmentReview(
           progress: work.assignment?.progress,
           projectTodos: plannedTodos(work),
           attachedDocument: work.assignment?.document,
-          ...(sharedDocuments.length ? { sharedDocuments } : {}),
+          ...(collectionDocuments.length ? { sharedDocuments: collectionDocuments } : {}),
+          ...(incomingMessages.length ? { incomingMessages } : {}),
           title: work.title,
           brief: work.intent,
           due: work.due,
@@ -241,6 +260,7 @@ export async function assignmentReview(
           outstandingQuestion: activity.waitingFor || undefined,
           previousDraft: previous?.content,
           qualityCheck: activity.actionVerification?.rationale,
+          ...(lessons ? { lessons } : {}),
         },
         signal,
         checks,

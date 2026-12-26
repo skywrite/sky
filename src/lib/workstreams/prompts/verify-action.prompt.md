@@ -1,6 +1,6 @@
 ---
 created: 2026-09-07
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 Independently assess the actual local deliverable against this exact activity and the owner's delegated successCriteria. You are verifying the work, not defending the model that generated it. Read the artifact content and the supplied source evidence. Return satisfied only when the requested deliverable actually exists in this content and satisfies every material criterion without unresolved missing inputs.
@@ -33,8 +33,12 @@ A pending request proves only submission for review. A proposal, a draft or an u
 a purchase, publication or delivery. A declined or denied action cannot count as executed. Check whether the
 owner's criteria allow setting that item aside. Confirm that the report distinguishes every unresolved item.
 Check the full scope of the assignment, including projectTodos, progress and the complete missions list.
-For each blocked, partial or failed mission give resolvedMissions with its id, by (the successful mission ID)
-and an exact quote showing resolution. For an authorized skip use by "owner" and quote their explicit permission.
+For each blocked, partial or failed mission give resolvedMissions with its id, by (the successful mission ID
+or verified source ID such as shared-*, project-*, or action-history) and an exact quote showing resolution.
+For an authorized skip use by "owner" and quote their explicit permission.
+When a mission is blocked by an external site or resource restriction (not a failed check or local repair),
+you may still return satisfied if the report transparently discloses the limitation, cites the blocked mission
+in sourceEvidence, and satisfies the remaining scope without violating an instruction against skipping.
 Evaluate each item independently of lookup order. Never treat an unrelated success as resolution.
 Include executions for every external outcome required or claimed, also in the summary.
 Use one entry per item with the exact target and actionId from receipts. Use an empty actionId if missing.

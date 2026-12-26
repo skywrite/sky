@@ -77,16 +77,23 @@ for (const scenario of cases) {
           const report = scenario.reports[index] ?? 'No further evidence is available.'
           const evidence = scenario.evidence?.[index] ?? report
           const unfinished = count < scenario.reports.length
+          const outcome =
+            scenario.outcomes?.[index] ??
+            (count > scenario.reports.length ? 'blocked' : unfinished ? 'partial' : 'completed')
           return {
-            outcome: count > scenario.reports.length ? 'blocked' : unfinished ? 'partial' : 'completed',
+            outcome,
             report,
             evidence: [evidence],
             changes: [],
             checks: [report],
-            outstanding: unfinished ? ['Reconcile incomplete evidence.'] : [],
+            outstanding: outcome === 'partial' ? ['Reconcile incomplete evidence.'] : [],
           }
         },
         scenario.attachedDocument,
+        undefined,
+        scenario.autonomous !== undefined || scenario.workPolicy !== undefined
+          ? { autonomous: scenario.autonomous, workPolicy: scenario.workPolicy }
+          : undefined,
       ),
     )
     const result = score(scenario, count, run.draft, run.question)

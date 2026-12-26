@@ -274,6 +274,16 @@ export function assignmentChecks(options: {
       if (terminal?.autonomous) {
         const all = terminal.evidence(true)
         const instructions = [work.intent, activity.notes].join('\n')
+        const resolvingSources = evidence.filter(
+          (s) =>
+            !s.id.startsWith('terminal-') &&
+            !['brief', 'profile', 'heartbeat', 'health'].includes(s.id) &&
+            !('error' in s && s.error) &&
+            s.version !== 'unavailable',
+        )
+        const forbidSkip = instructions
+          .split(/[.?!\n]/)
+          .some((sentence) => /\b(?:not|never|don't)\b.{0,40}\b(?:skip|omit|ignore|set aside)\b/i.test(sentence))
         for (const mission of all.filter((m) => m.outcome !== 'completed')) {
           const settled = assessment.resolvedMissions?.some((r) => {
             if (r.id !== mission.id) return false
@@ -286,7 +296,9 @@ export function assignmentChecks(options: {
                     /\b(skip|omit|ignore|set aside)\b/i.test(r.quote) &&
                     !/\b(?:not|never|don't)\b/i.test(sentence),
                 )
-            return all.some((m) => m.id === r.by && m.outcome === 'completed' && m.content.includes(r.quote))
+            if (r.by.startsWith('terminal-'))
+              return all.some((m) => m.id === r.by && m.outcome === 'completed' && m.content.includes(r.quote))
+            return resolvingSources.some((s) => s.id === r.by && s.content.includes(r.quote))
           })
           const permitted =
             mission.outcome === 'blocked' &&
@@ -298,7 +310,24 @@ export function assignmentChecks(options: {
                     sentence,
                   ) && !/\b(?:not|never|don't)\b/i.test(sentence),
               )
-          if (!settled && !permitted && !observation?.verified) {
+          const disclosed =
+            mission.outcome === 'blocked' &&
+            !repairing &&
+            preferred !== 'health' &&
+            !forbidSkip &&
+            assessment.satisfied &&
+            !assessment.requiresExternalResult &&
+            assessment.missingInputs.length === 0 &&
+            (assessment.sourceEvidence.some((e) => e.sourceId === mission.id && mission.content.includes(e.quote)) ||
+              Boolean(
+                assessment.resolvedMissions?.some(
+                  (r) =>
+                    r.id === mission.id &&
+                    (r.by === mission.id || r.by === 'disclosed') &&
+                    (mission.content.includes(r.quote) || content.includes(r.quote)),
+                ),
+              ))
+          if (!settled && !permitted && !disclosed && !observation?.verified) {
             checked.outcome = 'needs_review'
             checked.reasons.push(
               mission.id + ' is ' + mission.outcome + '. Cite the resolving check or an owner-authorized exception.',

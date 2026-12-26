@@ -47,6 +47,8 @@ type Options = {
   store: WorkstreamStore
   now: string
   limit?: number
+  maxDurationMs?: number
+  clock?: () => number
   result: WorkstreamScanReport
   run: (id: string, selection: Selection) => Promise<WorkstreamRun>
   attention: (id: string, reason: string) => Promise<void>
@@ -54,6 +56,7 @@ type Options = {
 const checkpoint = z.object({
   context: z.record(z.string(), z.string()),
   order: z.array(Id),
+  turns: z.record(Id, z.number().int().nonnegative()).optional(),
   entries: z.record(
     Id,
     z.object({
@@ -108,7 +111,7 @@ async function inspect(
     if (baseline !== undefined && waitingForRetry(await store.operationStatus(incident), baseline))
       return previous.summary
   }
-  const limit = effortLimit(grant, runs, now) ?? continueLimit(work, runs)
+  const limit = effortLimit(grant, runs, today) ?? continueLimit(work, runs)
   if (limit) {
     if (work.sky.error !== limit) await options.attention(work.id, limit)
     return limit
@@ -211,9 +214,11 @@ async function drain(options: Options) {
   let saved = await readOptional(file)
   let previous: State = saved ? checkpoint.parse(JSON.parse(saved)) : { context: {}, order: [], entries: {} }
   const attempted = new Set<string>()
-  const turns = new Map<string, number>()
+  const turns = new Map<string, number>(Object.entries(previous.turns ?? {}))
   const seen = new Set<string>()
   const finished = new Set<string>()
+  const nowMs = options.clock ?? (() => performance.now())
+  const startedAt = nowMs()
   const active = async () => {
     const current = options.current()
     return (
@@ -271,6 +276,21 @@ async function drain(options: Options) {
       const focus = plan.filter(({ work }) => !isHealthInvestigation(work))
       if (focus.length || !plan.length) await projectFocus(store, agent.timeDir, today, focus)
     }
+    const readyIds = new Set(ready.map((item) => item.work.id))
+    const activeIds = new Set(assignments.map((work) => work.id))
+    const persistTurns = () => {
+      const minTurns = ready.length ? Math.min(...ready.map((item) => turns.get(item.work.id) ?? 0)) : 0
+      if (minTurns > 0) {
+        for (const id of readyIds) turns.set(id, (turns.get(id) ?? 0) - minTurns)
+      }
+      const persisted: Record<string, number> = {}
+      for (const [id, count] of turns) {
+        if (activeIds.has(id) && count > 0) persisted[id] = count
+      }
+      if (Object.keys(persisted).length) state.turns = persisted
+      else delete state.turns
+    }
+    persistTurns()
     const save = async () => {
       const next = JSON.stringify(state)
       if (saved !== next) await atomicWrite(file, next)
@@ -278,14 +298,16 @@ async function drain(options: Options) {
       previous = state
     }
     await save()
-    // Ready checkpoints can continue immediately. Give each other ready project a turn first.
+    // Ready checkpoints can continue immediately. Give each other ready project a turn first,
+    // persisting turn counts across bounded passes so round-robin fairness holds across scans.
     const next = ready
       .filter((item) => !attempted.has(item.input))
       .sort((a, b) => (turns.get(a.work.id) ?? 0) - (turns.get(b.work.id) ?? 0))[0]
-    if (!next || (options.limit !== undefined && attempted.size >= options.limit)) break
+    const timedOut =
+      options.maxDurationMs !== undefined && attempted.size > 0 && nowMs() - startedAt >= options.maxDurationMs
+    if (!next || timedOut || (options.limit !== undefined && attempted.size >= options.limit)) break
     const { work, input, grant, evidence, candidate, reason } = next
     attempted.add(input)
-    turns.set(work.id, (turns.get(work.id) ?? 0) + 1)
     try {
       const run = await options.run(work.id, {
         revision: work.revision,
@@ -295,15 +317,21 @@ async function drain(options: Options) {
         revise: candidate.revisionNeeded,
       })
       if (run.status === 'nothing') continue
+      turns.set(work.id, (turns.get(work.id) ?? 0) + 1)
+      persistTurns()
       finished.add(work.id)
       // The next scan continues an attempt that was cut off, after the other assignments had their turn.
-      if (run.status === 'completed' || cutOff(run)) result.reviewed++
-      else {
+      if (run.status === 'completed' || cutOff(run)) {
+        result.reviewed++
+        await save()
+      } else {
         problem(options, work.id, run.error ?? run.summary)
         state.entries[work.id].failed = input
         await save()
       }
     } catch (error) {
+      turns.set(work.id, (turns.get(work.id) ?? 0) + 1)
+      persistTurns()
       finished.add(work.id)
       problem(options, work.id, error)
       state.entries[work.id].failed = input

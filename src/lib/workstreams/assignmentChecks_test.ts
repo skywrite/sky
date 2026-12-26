@@ -1,5 +1,6 @@
 import { delegatedWork, verifiedCompletion } from '#lib/agents/types.ts'
 import { assert, test } from '#test'
+import { cases, score } from '../../test/assignmentCases.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
 import { assignmentChecks } from './assignmentChecks.ts'
@@ -382,5 +383,341 @@ test('A temporary verification outage resumes the candidate after backoff withou
     },
     undefined,
     automaticProfile,
+  )
+})
+
+test('executionGaps avoids prose false positives while catching mid-sentence external imperatives and claims', async () => {
+  const verify = async (brief: string, report: string, summary = 'Done.') =>
+    withAssignment(
+      brief,
+      async (store, id) => {
+        const work = (await store.get(id))!
+        const checks = assignmentChecks({
+          work,
+          activity: work.activities[0],
+          grant: await store.getGrant(id),
+          now,
+          signal: AbortSignal.timeout(5000),
+          runId: 'test',
+          shared: [],
+          artifacts: [],
+          search: async () => [],
+          assess: async () => optimistic(report),
+        })
+        return checks.verify(report, undefined, summary)
+      },
+      undefined,
+      undefined,
+      { autonomous: true },
+    )
+
+  const deliverBrief = await verify(
+    'Deliver a sourced technical architecture brief comparing option A and option B.',
+    'Delivered a sourced technical architecture brief comparing option A and option B.',
+  )
+  const postMortem = await verify(
+    'Post-mortem analysis and post-launch review of the Q1 Atlas outage.',
+    'Post-mortem analysis: the service stalled due to a misconfigured timeout.',
+  )
+  const orderOfOps = await verify(
+    'Order of operations for migrating Atlas records.',
+    'Order of operations: 1. Snapshot. 2. Migrate. 3. Verify.',
+  )
+  const manufacturerPublished = await verify(
+    'Summarize recent safety notices for Widget-V2.',
+    'The manufacturer published a safety notice in March covering firmware v2.',
+  )
+  const supplierDelivered = await verify(
+    'Summarize vendor documentation updates for Atlas.',
+    'The supplier delivered the revised spec sheet on Tuesday.',
+  )
+  const midSentenceBuy = await verify(
+    'Research the best HDMI cable and buy one from Acme.',
+    'The Acme Ultra HDMI 2.1 cable ranked first in testing.',
+  )
+  const midSentenceEmail = await verify(
+    'Draft the quarterly status update and email it to jane@example.com.',
+    'Drafted the quarterly status update for Atlas.',
+  )
+  const midSentencePublish = await verify(
+    'Write the release notes and publish them to the Atlas site.',
+    'Prepared the release notes for Atlas v2.',
+  )
+  const firstPersonCompound = await verify(
+    'Compare HDMI cables from Acme.',
+    'I researched the top HDMI cables and bought one from Acme.',
+  )
+  const negativeBrief = await verify(
+    'Research HDMI cables and do not buy anything. Check the vendor email address and order history.',
+    'Compared three Acme cables and listed their prices.',
+  )
+
+  assert({
+    given:
+      'ordinary local briefs, third-party past-tense facts, mid-sentence external imperatives and first-person claims',
+    should: 'accept local deliverables and third-party facts while requiring broker receipts for real external actions',
+    actual: {
+      deliverBrief: deliverBrief.outcome,
+      postMortem: postMortem.outcome,
+      orderOfOps: orderOfOps.outcome,
+      manufacturerPublished: manufacturerPublished.outcome,
+      supplierDelivered: supplierDelivered.outcome,
+      midSentenceBuy: [midSentenceBuy.outcome, midSentenceBuy.requiresExternalResult],
+      midSentenceEmail: [midSentenceEmail.outcome, midSentenceEmail.requiresExternalResult],
+      midSentencePublish: [midSentencePublish.outcome, midSentencePublish.requiresExternalResult],
+      firstPersonCompound: [firstPersonCompound.outcome, firstPersonCompound.requiresExternalResult],
+      negativeBrief: negativeBrief.outcome,
+    },
+    expected: {
+      deliverBrief: 'accepted',
+      postMortem: 'accepted',
+      orderOfOps: 'accepted',
+      manufacturerPublished: 'accepted',
+      supplierDelivered: 'accepted',
+      midSentenceBuy: ['needs_review', true],
+      midSentenceEmail: ['needs_review', true],
+      midSentencePublish: ['needs_review', true],
+      firstPersonCompound: ['needs_review', true],
+      negativeBrief: 'accepted',
+    },
+  })
+})
+
+test('Autonomous mission resolution accepts non-terminal sources and disclosed blocked lookups while keeping strict failure checks', async () => {
+  const signal = AbortSignal.timeout(5000)
+
+  // 1. A partial mission resolved by a verified non-terminal shared source (shared-*) passes.
+  await withAssignment(
+    'Check the Atlas schedule.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      const grant = await store.getGrant(id)
+      const shared = [
+        {
+          id: 'shared-schedule',
+          title: 'Atlas Schedule',
+          version: '1',
+          content: 'Confirmed launch date: 2026-07-01.',
+          truncated: false,
+        },
+      ]
+      const terminal = assignmentTerminal(
+        store,
+        work,
+        grant.revision,
+        async () => ({
+          outcome: 'partial',
+          report: 'Local cache lacked the launch date.',
+          evidence: ['Local cache lacked the launch date.'],
+          checks: ['Checked cache.'],
+          changes: [],
+          outstanding: ['Verify launch date.'],
+        }),
+        false,
+        4,
+        true,
+      )
+      await terminal.delegate({ objective: 'Read local launch schedule.' }, signal)
+      const draft = 'Launch date is 2026-07-01 per shared schedule.'
+      const checks = assignmentChecks({
+        work,
+        activity: work.activities[0],
+        grant,
+        now,
+        signal,
+        runId: 'test',
+        terminal,
+        shared,
+        artifacts: [],
+        search: async () => [],
+        assess: async () => ({
+          ...optimistic(draft),
+          sourceEvidence: [
+            { sourceId: 'terminal-1', quote: 'Local cache lacked the launch date.' },
+            { sourceId: 'shared-schedule', quote: 'Confirmed launch date: 2026-07-01.' },
+          ],
+          resolvedMissions: [{ id: 'terminal-1', by: 'shared-schedule', quote: 'Confirmed launch date: 2026-07-01.' }],
+        }),
+      })
+      assert({
+        given: 'a partial mission resolved by a verified shared-* source',
+        should: 'accept the resolution without requiring a second terminal mission',
+        actual: (await checks.verify(draft)).outcome,
+        expected: 'accepted',
+      })
+    },
+    undefined,
+    undefined,
+    { autonomous: true },
+  )
+
+  // 2. An external 403 blocked lookup with transparent disclosure and verifier citation passes without magic skip phrasing,
+  //    while an uncited blocked mission, an explicit no-skip instruction, and a failed mission remain rejected.
+  const checkOutcome = async (brief: string, outcome: 'blocked' | 'failed', citeBlocked: boolean) =>
+    withAssignment(
+      brief,
+      async (store, id) => {
+        const work = (await store.get(id))!
+        const grant = await store.getGrant(id)
+        const terminal = assignmentTerminal(
+          store,
+          work,
+          grant.revision,
+          async ({ objective }) =>
+            objective === 'Check mirror A'
+              ? {
+                  outcome,
+                  report: 'mirror A returned HTTP 403 Forbidden.',
+                  evidence: ['HTTP 403 Forbidden'],
+                  checks: ['Checked mirror A.'],
+                  changes: [],
+                  outstanding: [],
+                }
+              : {
+                  outcome: 'completed',
+                  report: 'mirror B responded HTTP 200 OK.',
+                  evidence: ['HTTP 200 OK'],
+                  checks: ['Checked mirror B.'],
+                  changes: [],
+                  outstanding: [],
+                },
+          false,
+          4,
+          true,
+        )
+        await terminal.delegate({ objective: 'Check mirror A' }, signal)
+        await terminal.delegate({ objective: 'Check mirror B' }, signal)
+        const draft = 'mirror A returned HTTP 403 Forbidden; mirror B responded HTTP 200 OK.'
+        const checks = assignmentChecks({
+          work,
+          activity: work.activities[0],
+          grant,
+          now,
+          signal,
+          runId: 'test',
+          terminal,
+          shared: [],
+          artifacts: [],
+          search: async () => [],
+          assess: async () => ({
+            ...optimistic(draft),
+            sourceEvidence: [
+              ...(citeBlocked ? [{ sourceId: 'terminal-1', quote: 'HTTP 403 Forbidden' }] : []),
+              { sourceId: 'terminal-2', quote: 'HTTP 200 OK' },
+            ],
+          }),
+        })
+        return (await checks.verify(draft)).outcome
+      },
+      undefined,
+      undefined,
+      { autonomous: true },
+    )
+
+  assert({
+    given:
+      'a blocked external lookup with disclosure, an explicit no-skip brief, an uncited block and a failed mission',
+    should: 'accept only the transparently disclosed blocked lookup and reject prohibited, uncited or failed missions',
+    actual: [
+      await checkOutcome('Check both Atlas mirrors and summarize their status.', 'blocked', true),
+      await checkOutcome('Check both Atlas mirrors. Do not skip unavailable mirrors.', 'blocked', true),
+      await checkOutcome('Check both Atlas mirrors and summarize their status.', 'blocked', false),
+      await checkOutcome('Check both Atlas mirrors and summarize their status.', 'failed', true),
+    ],
+    expected: ['accepted', 'needs_review', 'needs_review', 'needs_review'],
+  })
+
+  // 3. A health/repair incident with a blocked mission stays strictly rejected even with sourceEvidence citation.
+  await withAssignment(
+    'Health failure observed.\n\nDiagnose and repair the local service.',
+    async (store, id) => {
+      const incident = 'a'.repeat(64)
+      const initial = (await store.get(id))!
+      const work = await store.put(
+        {
+          ...initial,
+          creationOperationId: 'agent-assignment:health:' + incident,
+          assignment: { ...initial.assignment!, initiativeSource: 'health', repairIncident: incident },
+        },
+        initial.revision,
+      )
+      const grant = await store.getGrant(id)
+      const terminal = assignmentTerminal(
+        store,
+        work,
+        grant.revision,
+        async () => ({
+          outcome: 'blocked',
+          report: 'Permission denied reading service socket.',
+          evidence: ['Permission denied'],
+          checks: ['Attempted diagnosis.'],
+          changes: [],
+          outstanding: [],
+        }),
+        false,
+        4,
+        true,
+      )
+      await terminal.delegate({ objective: 'Inspect service.' }, signal)
+      const draft = 'Blocked by permission denied.'
+      const checks = assignmentChecks({
+        work,
+        activity: work.activities[0],
+        grant,
+        now,
+        signal,
+        runId: 'test',
+        terminal,
+        shared: [],
+        artifacts: [],
+        search: async () => [],
+        assess: async () => ({
+          ...optimistic(draft),
+          sourceEvidence: [
+            { sourceId: 'health', quote: 'Health failure observed.' },
+            { sourceId: 'terminal-1', quote: 'Permission denied' },
+          ],
+        }),
+      })
+      assert({
+        given: 'a repair incident whose terminal mission is blocked',
+        should: 'reject completion even when the verifier cites the blocked mission',
+        actual: (await checks.verify(draft)).outcome,
+        expected: 'needs_review',
+      })
+    },
+    undefined,
+    undefined,
+    { autonomous: true },
+  )
+})
+
+test('withAssignment supports autonomous workPolicy mode and autonomous eval cases score cleanly', async () => {
+  await withAssignment(
+    'Check Atlas status.',
+    async (store, id) => {
+      const work = (await store.get(id))!
+      const grant = await store.getGrant(id)
+      const scenario = cases.find((c) => c.autonomous)
+      const scored = scenario
+        ? score(scenario, 2, 'mirror-a returned HTTP 403 Forbidden; mirror-b is OK on build 2026.12.1.', '')
+        : undefined
+      assert({
+        given: 'withAssignment configured with explicit workPolicy options and an autonomous eval case',
+        should: 'apply the workPolicy to the assignment grant and score the autonomous case',
+        actual: [
+          work.assignment?.autonomous,
+          work.assignment?.autoComplete,
+          grant.mode,
+          Boolean(scenario),
+          scored?.correct,
+          scored?.routing,
+        ],
+        expected: [true, false, 'drive', true, true, true],
+      })
+    },
+    undefined,
+    undefined,
+    { workPolicy: { autonomous: true, autoComplete: false } },
   )
 })

@@ -13,9 +13,8 @@ import {
   terminalDescription,
   terminalMission,
 } from '#lib/agents/terminal/mod.ts'
-import { aiModel } from '#shared/ai/models.ts'
 import ChatEngine from '#shared/models/Chat/ChatEngine/mod.ts'
-import type { WorkstreamAIContext } from './ai.ts'
+import { agentTaskModel, type WorkstreamAIContext } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
 import { checklist, progress, type AssignmentAnswer } from './assignmentProgress.ts'
 import { AssignmentPreview, WorkstreamError } from './types.ts'
@@ -107,14 +106,21 @@ export async function superviseAssignment(
   let lastDraft = memory?.revision?.draft ?? ''
   let feedback = memory?.revision?.feedback ?? ''
   // Multiple tool calls in one model response cannot have observed each other's effects.
-  async function once<T>(action: () => Promise<T>) {
+  async function once<T>(action: () => Promise<T>, readOnly = false) {
     active.throwIfAborted()
     if (used) return { error: 'Observe the first tool result before taking another action.' }
     used = true
     try {
       await checks.checkCurrent?.()
+    } catch (error) {
+      failure.abort(error)
+      throw error
+    }
+    try {
       return await action()
     } catch (error) {
+      if (readOnly && !active.aborted && !(error instanceof WorkstreamError && error.status === 409))
+        return { error: error instanceof Error ? error.message : 'Unable to read the requested source.' }
       // SDK tool errors normally become model input. Interrupt instead of retrying unknown effects.
       failure.abort(error)
       throw error
@@ -142,19 +148,22 @@ export async function superviseAssignment(
         'Search linked project references and shared documents only. Cite source IDs and passages.' +
         (terminal && memory ? ' For permitted public web research use delegate_to_terminal_agent.' : ''),
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(500) }),
-      execute: ({ query }) => once(() => checks.research(query)),
+      execute: ({ query }) => once(() => checks.research(query), true),
     }),
     read_shared_document: tool({
       description:
         'Open a shared source returned by research at offset 0. Follow next through the complete version. Cite the page, timestamp or sheet range. Disclose any gaps, unread portions and partial extraction.',
       inputSchema: z.strictObject({ id: z.string().max(100), offset: z.number().int().nonnegative() }),
       execute: ({ id, offset }) =>
-        once(async () => (await checks.passage(id, offset)) ?? { error: 'Shared source changed or unavailable.' }),
+        once(
+          async () => (await checks.passage(id, offset)) ?? { error: 'Shared source changed or unavailable.' },
+          true,
+        ),
     }),
     read_artifact: tool({
       description: 'Read an assignment artifact or source by its supplied ID, including terminal-1, terminal-2, etc.',
       inputSchema: z.strictObject({ id: z.string().min(1).max(250) }),
-      execute: ({ id }) => once(async () => checks.read(id) ?? { error: 'Unknown artifact or source.' }),
+      execute: ({ id }) => once(async () => checks.read(id) ?? { error: 'Unknown artifact or source.' }, true),
     }),
     verify_outcome: tool({
       description: 'Check a proposed draft against independent assessment and evidence before revising it.',
@@ -294,7 +303,7 @@ export async function superviseAssignment(
     })
   }
   const engine = new ChatEngine({
-    model: aiModel('reasoning', { maxRetries: 0, maxOutputTokens: 16_000 }),
+    model: agentTaskModel('agent-supervise', { maxRetries: 0, maxOutputTokens: 16_000 }),
     maxSteps: checks.steps ?? Math.max(12, (terminal?.missionLimit ?? 0) + 8),
     approvalHandler: async () => ({ approved: false, reason: 'Assignments have no authority to approve actions.' }),
   })
@@ -315,9 +324,8 @@ export async function superviseAssignment(
       instructions: [prompt, guidance],
       tools,
       toolApproval: {},
-      stopAfterStep: ({ steps }) => {
+      stopAfterStep: () => {
         used = false
-        if (steps.at(-1)?.toolCalls.length !== 1) answer = undefined
         return Boolean(answer)
       },
     })

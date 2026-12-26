@@ -340,6 +340,7 @@ export const RunSchema = z
     status: z.enum(['running', 'completed', 'failed', 'interrupted', 'nothing']),
     trigger: z.enum(['manual', 'scheduled', 'context']),
     started: z.string(),
+    day: WorkDate.optional(),
     finished: z.string().optional(),
     summary: z.string().default(''),
     preview: AssignmentPreview.optional(),

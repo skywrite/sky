@@ -20,6 +20,7 @@ const receipt = z.strictObject({
     z.strictObject({
       mission: terminalMission,
       attempt,
+      revision: z.string().optional(),
       result: terminalResult.optional(),
     }),
   ),
@@ -50,10 +51,14 @@ export function assignmentTerminal(
   resume = false,
   missionLimit = plans.Standard.work.missions,
   autonomous = false,
+  onProgress?: (status: string) => void,
 ) {
   const { requestHash, retries } = work.assignment!
   const revision = work.history.findLast((entry) => entry.kind === 'revise' && entry.actor === 'human')?.id
-  const key = hash(JSON.stringify([work.id, requestHash, revision]))
+  const key = autonomous
+    ? hash(JSON.stringify([work.id, requestHash]))
+    : hash(JSON.stringify([work.id, requestHash, revision]))
+  const legacyKey = autonomous ? hash(JSON.stringify([work.id, requestHash, undefined])) : undefined
   const file = join(store.stateDir, work.id + '.terminal.json')
   const data: Receipt = { key, missions: [] }
   let start = 0
@@ -89,7 +94,7 @@ export function assignmentTerminal(
           }
         } else {
           const parsed = receipt.parse(saved)
-          if (parsed.key === key) Object.assign(data, parsed)
+          if (parsed.key === key || (legacyKey && parsed.key === legacyKey)) Object.assign(data, parsed, { key })
         }
       }
       if (autonomous) {
@@ -184,7 +189,10 @@ export function assignmentTerminal(
         const { missions } = await recover()
         active.throwIfAborted()
         const last = missions.at(-1)
-        const existing = missions.find((m) => normalize(m.mission.objective) === normalize(mission.objective))
+        const existing = missions.find(
+          (m) =>
+            normalize(m.mission.objective) === normalize(mission.objective) && (!autonomous || m.revision === revision),
+        )
         if (existing?.result) return existing.result
         const reason = pauseReason()
         if (reason) throw new WorkstreamError(reason)
@@ -192,12 +200,28 @@ export function assignmentTerminal(
           throw new WorkstreamError('Resume the unfinished terminal mission before starting a different one.')
         if (last && !last.result) missions.pop() // cut off, or retried by the owner
         const job = key + '-' + missions.length // the same place in the journal, so this continues its work
-        const entry: Receipt['missions'][number] = { mission: terminalMission.parse(mission), attempt: retries }
+        const entry: Receipt['missions'][number] = {
+          mission: terminalMission.parse(mission),
+          attempt: retries,
+          ...(autonomous && revision !== undefined ? { revision } : {}),
+        }
         missions.push(entry)
         await save()
         active.throwIfAborted()
         watch = setInterval(() => void check().catch((error) => revoked.abort(error)), 1000)
-        const result = terminalResult.parse(await run(entry.mission, active, undefined, job))
+        const missionLabel = `Mission ${missions.length - start}/${missionLimit}`
+        const reportProgress = onProgress
+          ? (text: string) => {
+              const clean = text.replace(/\s+/g, ' ').trim()
+              if (!clean) return
+              try {
+                onProgress(`${missionLabel} · ${clean}`.slice(0, 200))
+              } catch {
+                // Progress callbacks must never interrupt terminal execution.
+              }
+            }
+          : undefined
+        const result = terminalResult.parse(await run(entry.mission, active, reportProgress, job))
         active.throwIfAborted()
         await check()
         entry.result = result

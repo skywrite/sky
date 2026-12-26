@@ -17,6 +17,7 @@ import { assert, test } from '#test'
 import { PlainDateTime } from '#universal/dates/nbdt/mod.ts'
 import { now, withAssignment } from '../../test/assignmentTrial.ts'
 import { assignmentActions } from './assignmentActions.ts'
+import { assignmentChecks } from './assignmentChecks.ts'
 import { runWorkstream } from './runner.ts'
 import type { WorkstreamStore } from './store.ts'
 import { assignmentTerminal } from './terminalAssignment.ts'
@@ -51,11 +52,20 @@ async function fixture(check: (store: WorkstreamStore, work: WorkstreamRecord, g
 }
 
 function step(id: string, toolName: string, input: unknown) {
+  return multiStep([{ id, toolName, input }])
+}
+
+function multiStep(calls: { id: string; toolName: string; input: unknown }[]) {
   return {
     stream: simulateReadableStream<LanguageModelV4StreamPart>({
       chunks: [
         { type: 'stream-start', warnings: [] },
-        { type: 'tool-call', toolCallId: id, toolName, input: JSON.stringify(input) },
+        ...calls.map(({ id, toolName, input }) => ({
+          type: 'tool-call' as const,
+          toolCallId: id,
+          toolName,
+          input: JSON.stringify(input),
+        })),
         {
           type: 'finish',
           finishReason: { unified: 'tool-calls', raw: undefined },
@@ -1425,4 +1435,288 @@ test('A wait on one action observes the other outstanding references and does no
     undefined,
     autonomousProfile,
   )
+})
+
+test('Autonomous terminal journal persists prior mission reports across revise while scoping dedup to each revision', async () => {
+  await withAssignment(
+    'Check the Atlas build and verify compatibility.',
+    async (store, id) => {
+      const initial = (await store.get(id))!
+      const grant = (await store.getGrant(id)).revision
+      const signal = AbortSignal.timeout(5000)
+      let calls = 0
+      const harness = async () => ({ ...done, report: 'Result #' + ++calls })
+
+      const beforeRevise = assignmentTerminal(store, initial, grant, harness, false, 4, true)
+      const first = await beforeRevise.delegate(mission, signal)
+      const cachedSameRev = await beforeRevise.delegate(mission, signal)
+
+      // Owner answers ask_owner via revise.
+      const revised = await store.put(
+        {
+          ...initial,
+          history: [
+            ...initial.history,
+            { id: 'rev-1', actor: 'human', kind: 'revise', at: now, summary: 'Recheck with the v2 flag.' },
+          ],
+        },
+        initial.revision,
+      )
+      const afterRevise = assignmentTerminal(store, revised, grant, harness, false, 4, true)
+      const recoveredCount = (await afterRevise.recover()).missions.length
+      const preservedIds = afterRevise.evidence(true).map((e) => e.id)
+      const checks = assignmentChecks({
+        work: revised,
+        activity: revised.activities[0],
+        grant: await store.getGrant(id),
+        now,
+        runId: 'test',
+        signal,
+        terminal: afterRevise,
+        shared: [],
+        artifacts: [],
+        search: async () => [],
+        assess: async () => {
+          throw new Error('Unused')
+        },
+      })
+      const readablePrior = checks.read('terminal-1')?.content
+      const rechecked = await afterRevise.delegate(mission, signal)
+      const cachedNewRev = await afterRevise.delegate(mission, signal)
+      const finalIds = afterRevise.evidence(true).map((e) => e.id)
+
+      assert({
+        given: 'an autonomous assignment revised by the owner after an earlier mission',
+        should:
+          'keep terminal-1 readable across revise while allowing the same objective to re-run once under the new revision',
+        actual: [
+          first.report,
+          cachedSameRev.report,
+          recoveredCount,
+          preservedIds,
+          Boolean(readablePrior?.includes('Result #1')),
+          rechecked.report,
+          cachedNewRev.report,
+          finalIds,
+          calls,
+        ],
+        expected: [
+          'Result #1',
+          'Result #1',
+          1,
+          ['terminal-1'],
+          true,
+          'Result #2',
+          'Result #2',
+          ['terminal-1', 'terminal-2'],
+          2,
+        ],
+      })
+    },
+    undefined,
+    autonomousProfile,
+  )
+})
+
+test('Live Pi progress callbacks update run.summary cleanly without disrupting commit', async () => {
+  await fixture(async (store, work, grant) => {
+    const statuses: string[] = []
+    const worker = assignmentTerminal(
+      store,
+      work,
+      grant,
+      async (_mission, _signal, progress) => {
+        progress?.('Pi · 1 · bash')
+        progress?.('Pi · 2 · read_public_page')
+        return done
+      },
+      false,
+      4,
+      false,
+      (status) => statuses.push(status),
+    )
+    const signal = AbortSignal.timeout(5000)
+    await worker.delegate(mission, signal)
+    await worker.delegate(followUp, signal)
+    assert({
+      given: 'a terminal harness emitting Pi progress events across two missions',
+      should: 'forward formatted mission-numbered progress statuses to onProgress',
+      actual: statuses,
+      expected: [
+        'Mission 1/4 · Pi · 1 · bash',
+        'Mission 1/4 · Pi · 2 · read_public_page',
+        'Mission 2/4 · Pi · 1 · bash',
+        'Mission 2/4 · Pi · 2 · read_public_page',
+      ],
+    })
+  })
+
+  await fixture(async (store, work) => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('a', 'delegate_to_terminal_agent', mission),
+        step('b', 'finish_assignment', { summary: 'Done.', draft: report }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    let observedSummary: string | undefined
+    const run = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(async (_req, _sig, progress) => {
+      progress?.('Pi · 1 · bash')
+      progress?.('Pi · 2 · read')
+      // Give the async putRun write a moment to persist before finishing.
+      for (let i = 0; i < 20; i++) {
+        const current = (await store.runs(work))[0]
+        if (current?.summary.includes('Pi · 1 · bash')) {
+          observedSummary = current.summary
+          break
+        }
+        await Bun.sleep(10)
+      }
+      return done
+    })
+    try {
+      const result = await runWorkstream({
+        store,
+        id: work.id,
+        now,
+        trigger: 'context',
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: 'Verified.',
+          artifactEvidence: [report],
+          sourceEvidence: [{ sourceId: 'terminal-1', quote: report }],
+          missingInputs: [],
+          requiresExternalResult: false,
+        }),
+      })
+      assert({
+        given: 'a running terminal mission emitting back-to-back Pi tool updates',
+        should: 'persist the throttled Pi status on the active run and still commit cleanly',
+        actual: [result.status, observedSummary],
+        expected: ['completed', 'Mission 1/4 · Pi · 1 · bash'],
+      })
+    } finally {
+      run.mockRestore()
+      select.mockRestore()
+      guest.mockRestore()
+    }
+  })
+})
+
+test('Dual tool calls preserve tool #1 answer and transient read-only tool errors return to the model without aborting', async () => {
+  // 1. Model emits finish_assignment + read_artifact in a single step: tool #1's verified answer survives.
+  await fixture(async (store, work) => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        multiStep([
+          { id: 'finish', toolName: 'finish_assignment', input: { summary: 'Done.', draft: report } },
+          { id: 'extra', toolName: 'read_artifact', input: { id: 'brief' } },
+        ]),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      const result = await runWorkstream({
+        store,
+        id: work.id,
+        now,
+        trigger: 'context',
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: 'Verified.',
+          artifactEvidence: [report],
+          sourceEvidence: [],
+          missingInputs: [],
+          requiresExternalResult: false,
+        }),
+      })
+      const saved = (await store.get(work.id))!
+      assert({
+        given: 'a model step emitting finish_assignment alongside a rejected second tool call',
+        should: 'keep the verified answer from tool #1 instead of wiping it',
+        actual: [result.status, saved.artifacts.length, saved.activities[0].actionVerification?.outcome],
+        expected: ['completed', 1, 'accepted'],
+      })
+    } finally {
+      select.mockRestore()
+      guest.mockRestore()
+    }
+  })
+
+  // 2. Transient read-only tool error returns { error } to the model so the next step recovers;
+  //    a mutating tool error still hard-aborts the turn.
+  await fixture(async (store, work) => {
+    let searches = 0
+    store.sharedSources = async (query) => {
+      if (query === 'flaky query' && ++searches === 1) throw new Error('Transient read failure')
+      return []
+    }
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('read-err', 'ai_research', { query: 'flaky query' }),
+        step('done', 'finish_assignment', { summary: 'Recovered.', draft: report }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    try {
+      const result = await runWorkstream({
+        store,
+        id: work.id,
+        now,
+        trigger: 'context',
+        verifyAction: async () => ({
+          satisfied: true,
+          rationale: 'Verified.',
+          artifactEvidence: [report],
+          sourceEvidence: [],
+          missingInputs: [],
+          requiresExternalResult: false,
+        }),
+      })
+      const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt)
+      assert({
+        given: 'ai_research throwing a transient error on step 1',
+        should: 'return the error to the model and allow recovery on step 2',
+        actual: [result.status, searches, secondPrompt.includes('Transient read failure')],
+        expected: ['completed', 1, true],
+      })
+    } finally {
+      select.mockRestore()
+      guest.mockRestore()
+    }
+  })
+
+  // 3. A mutating/external tool throwing an error still hard-aborts the turn so unknown effects never retry.
+  await fixture(async (store, work) => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step('mutate-err', 'delegate_to_terminal_agent', mission),
+        step('should-not-run', 'finish_assignment', { summary: 'Ignored.', draft: report }),
+      ],
+    })
+    const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+    const select = spyOn(models, 'aiModel').mockReturnValue({ model })
+    const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new Error('Fatal terminal error'))
+    try {
+      const result = await runWorkstream({
+        store,
+        id: work.id,
+        now,
+        trigger: 'context',
+      })
+      assert({
+        given: 'delegate_to_terminal_agent throwing an error',
+        should: 'abort the turn immediately without letting the model continue to step 2',
+        actual: [result.status, model.doStreamCalls.length],
+        expected: ['failed', 1],
+      })
+    } finally {
+      delegate.mockRestore()
+      select.mockRestore()
+      guest.mockRestore()
+    }
+  })
 })

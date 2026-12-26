@@ -27,6 +27,7 @@ import {
 import {
   assignmentEvidence,
   assignmentHold,
+  assignmentLessons,
   assignmentReview,
   awaitingEvidence,
   continueLimit,
@@ -261,6 +262,25 @@ function relatedContext(workstream: WorkstreamRecord, peers: WorkstreamRecord[])
     .sort((a, b) => a.id.localeCompare(b.id))
 }
 
+function prerequisiteContext(workstream: WorkstreamRecord, peers: WorkstreamRecord[]) {
+  return workstream.activities
+    .flatMap((activity) =>
+      activity.requires.map((requirement) => {
+        const parent = peers.find((peer) => peer.id === requirement.workstreamId)
+        const required = parent?.activities.find((candidate) => candidate.id === requirement.activityId)
+        const child = required?.subworkstreamId ? peers.find((peer) => peer.id === required.subworkstreamId) : undefined
+        return {
+          workstreamId: requirement.workstreamId,
+          activityId: requirement.activityId,
+          state: required?.state,
+          result: required?.result,
+          subworkstreamState: child?.state,
+        }
+      }),
+    )
+    .sort((a, b) => a.workstreamId.localeCompare(b.workstreamId) || a.activityId.localeCompare(b.activityId))
+}
+
 function fingerprint(
   workstream: WorkstreamRecord,
   sources: SourceSnapshot[],
@@ -273,7 +293,7 @@ function fingerprint(
   pinnedVersion?: string,
 ): string {
   const { revision: _revision, path: _path, updated: _updated, history: _history, sky, ...work } = workstream
-  const related = relatedContext(workstream, peers)
+  const related = isAssignment(workstream) ? prerequisiteContext(workstream, peers) : relatedContext(workstream, peers)
   const datesReached = [
     workstream.start,
     workstream.due,
@@ -644,7 +664,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
       if (assigned && trigger !== 'manual' && resumeHold(workstream, now))
         return nothing(id, now, trigger, 'Waiting for the next planned check.')
       const limit =
-        effortLimit(grant, runs, now) ??
+        effortLimit(grant, runs, store.today()) ??
         (assigned && trigger !== 'manual' ? continueLimit(workstream, runs) : undefined)
       if (limit) {
         await attention(store, id, now, limit)
@@ -753,6 +773,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         status: 'running',
         trigger,
         started: now,
+        day: store.today(),
         sequence: Math.max(0, ...runs.map((previous) => Number(previous.sequence ?? 0))) + 1,
         summary: reporting
           ? 'Preparing the next audience update.'
@@ -768,6 +789,9 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
         }),
       }
       await store.putRun(run)
+      let progressWrite = Promise.resolve()
+      let lastProgressAt = -Infinity
+      let terminalActive = false
       const terminal =
         delegated || (guest && grant.actionPolicies[draftActivity] && isHealthInvestigation(workstream))
           ? assignmentTerminal(
@@ -775,6 +799,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               workstream,
               grant.revision,
               async (mission, active, progress, job) => {
+                terminalActive = true
+                lastProgressAt = -Infinity
                 await store.putRun({ ...run, phase: 'terminal', summary: 'The terminal agent is working in the VM.' })
                 const request =
                   preferred === 'health' && !incident
@@ -786,7 +812,13 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                         ).slice(0, 4000),
                       }
                     : mission
-                const report = await delegateToTerminalAgent(request, active, progress, job)
+                let report
+                try {
+                  report = await delegateToTerminalAgent(request, active, progress, job)
+                } finally {
+                  terminalActive = false
+                  await progressWrite
+                }
                 await store.putRun({
                   ...run,
                   phase: 'terminal_review',
@@ -797,6 +829,16 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
               cutOff(previous) || previous?.status === 'completed',
               limits?.missions,
               autonomous,
+              (status) => {
+                if (!terminalActive) return
+                const nowMs = performance.now()
+                if (nowMs - lastProgressAt < 3000) return
+                lastProgressAt = nowMs
+                const snapshot = { ...run, phase: 'terminal', summary: status }
+                progressWrite = progressWrite
+                  .then(() => (terminalActive ? store.putRun(snapshot) : undefined))
+                  .catch(() => {})
+              },
             )
           : undefined
       const signal = AbortSignal.timeout(limits ? limits.minutes * 60_000 : 75_000)
@@ -973,6 +1015,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
             // model an additional opportunity to change the VM or to assert that the retry worked.
             generate = async () => outcome.report
           }
+          const lessons = assigned ? await assignmentLessons(store) : ''
           const assignment = assigned
             ? await assignmentReview(
                 workstream,
@@ -981,6 +1024,7 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
                 signal,
                 sharedDocuments,
                 guest ? checks : undefined,
+                lessons,
               )
             : undefined
           const proposal = WorkstreamReviewSchema.parse(
@@ -1539,14 +1583,18 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
           !applied &&
           !signal.aborted &&
           (temporary(error) || (run.sharedModels === true && !(await modelsConnected())))
+        const stale = assigned && !applied && error instanceof WorkstreamError && error.status === 409
         const cut = modelAway
           ? 'The model was temporarily unavailable during this attempt.'
-          : assigned && !applied && signal.aborted
-            ? 'Time ran out before this attempt finished.'
-            : undefined
+          : stale
+            ? 'Context changed during this attempt. Continuing with the latest evidence.'
+            : assigned && !applied && signal.aborted
+              ? 'Time ran out before this attempt finished.'
+              : undefined
         run = {
           ...run,
           ...(modelAway && { modelAway }),
+          ...(stale && { artifactIds: [] }),
           status: applied
             ? 'completed'
             : cut || run.artifactIds.length || run.phase === 'awaiting_outbox'
@@ -1619,6 +1667,8 @@ async function runProject(options: RunWorkstreamOptions): Promise<WorkstreamRun>
 export async function scanWorkstreams(
   options: Omit<RunWorkstreamOptions, 'id' | 'trigger' | 'request' | 'selection'> & {
     limit?: number
+    maxDurationMs?: number
+    clock?: () => number
     agentWorkload?: () => AgentWorkload | undefined
     assignmentsOnly?: boolean
   },
@@ -1639,6 +1689,8 @@ export async function scanWorkstreams(
       store: options.store,
       now: stamp(options.now),
       limit: options.limit,
+      maxDurationMs: options.maxDurationMs,
+      clock: options.clock,
       result,
       run: (id, selection) =>
         runWorkstream({ ...options, id, selection, trigger: options.assignmentsOnly ? 'context' : 'scheduled' }),

@@ -14,11 +14,13 @@ import { dayFile } from '#shared/nbfs/mod.ts'
 import { assert, test } from '#test'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
 import * as ai from './ai.ts'
+import { effortLimit } from './assignment.ts'
 import { planWorkstreamDay, resolveWorkstreamDayItems } from './day.ts'
 import { acceptAssignment } from './handoff.ts'
 import { runWorkstream, scanWorkstreams, type RunWorkstreamOptions } from './runner.ts'
 import { createWorkstreamsRuntime } from './runtime.ts'
 import { setupWorkstreams } from './setup.ts'
+import { ActivitySchema } from './types.ts'
 import type { Candidate } from './workloadPriority.ts'
 
 const today = '2026-01-12'
@@ -850,4 +852,195 @@ test('Projects drains ready work fairly without a timer, honors a daily budget a
   } finally {
     await f.close()
   }
+})
+
+test('Bounded scans yield after their limit or time budget while preserving round-robin fairness across passes', async () => {
+  const f = await fixture()
+  try {
+    await f.put(
+      path.join(f.book, 'me/about.md'),
+      [profile, '### Approvals', delegatedWork, verifiedCompletion].join('\n\n'),
+    )
+    const a = await f.assign(second)
+    const b = await f.assign(third)
+    const c = await f.assign(first)
+    const progress = new Map<string, number>()
+    f.execution.draft = async (input) => {
+      const title = String(input.title)
+      const count = (progress.get(title) ?? 0) + 1
+      progress.set(title, count)
+      f.calls.push(title)
+      return {
+        draft: '',
+        question: '',
+        summary: `${title} step ${count}`,
+        progress: { notes: `Continue ${title} step ${count + 1}`, resumeInMinutes: 0 },
+      }
+    }
+    const pass1 = await f.scan(2)
+    const pass2 = await f.scan(2)
+    const pass3 = await f.scan(2)
+    // Also verify time-slice budget stops a pass after one slow attempt even when limit allows two.
+    let elapsed = 0
+    const run = f.runtime()
+    const sliced = await scanWorkstreams({
+      ...run,
+      ...f.execution,
+      draft: async (input) => {
+        elapsed += 5000
+        return f.execution.draft!(input, new AbortController().signal)
+      },
+      agentWorkload: () => ({ ...run.agentWorkload()!, model: () => f.model }),
+      now: today + ' 08:00',
+      limit: 2,
+      maxDurationMs: 2000,
+      clock: () => elapsed,
+    })
+    assert({
+      given: 'three checkpointing assignments across bounded passes and a time-sliced pass',
+      should: 'yield after each bound and rotate fairly across all three assignments using persisted turns',
+      actual: [
+        [pass1.reviewed, pass2.reviewed, pass3.reviewed],
+        f.calls.slice(0, 6),
+        sliced.reviewed,
+        f.calls.length,
+        Boolean(a && b && c),
+      ],
+      expected: [[2, 2, 2], [second, third, first, second, third, first], 1, 7, true],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('Unrelated peer churn does not abort assignments, and a relevant mid-run 409 recovers automatically on the next scan', async () => {
+  const f = await fixture()
+  try {
+    // Part A: An unrelated peer linked via relations mutates mid-run -> commit succeeds on Scan 1.
+    const peer = await f.store.create({ title: 'Sibling project', outcome: 'Track side notes.' }, today + ' 08:00')
+    const idA = await f.assign(second)
+    const workA = (await f.store.get(idA))!
+    await f.store.put(
+      { ...workA, relations: [{ targetId: peer.id, kind: 'related', reason: 'Same launch week.' }] },
+      workA.revision,
+    )
+    // Part B: A relevant prerequisite mutates mid-run -> 409 interrupts cleanly and Scan 2 succeeds without freezing.
+    const dep = await f.store.create(
+      {
+        title: 'Prerequisite project',
+        state: 'active',
+        activities: [
+          ActivitySchema.parse({ id: 'prep', title: 'Prep data', state: 'done', result: 'Initial prep result.' }),
+        ],
+      },
+      today + ' 08:00',
+    )
+    const idB = await f.assign(third)
+    const workB = (await f.store.get(idB))!
+    workB.activities[0].requires = [{ workstreamId: dep.id, activityId: 'prep', result: 'Prep data.' }]
+    await f.store.put(workB, workB.revision)
+
+    let mutatedPeer = false
+    let mutatedDep = false
+    f.execution.draft = async (input) => {
+      const title = String(input.title)
+      f.calls.push(title)
+      if (title === second && !mutatedPeer) {
+        mutatedPeer = true
+        const latestPeer = (await f.store.get(peer.id))!
+        await f.store.put({ ...latestPeer, notes: 'Updated unrelated peer notes mid-run.' }, latestPeer.revision)
+      }
+      if (title === third && !mutatedDep) {
+        mutatedDep = true
+        const latestDep = (await f.store.get(dep.id))!
+        latestDep.activities[0].result = 'Revised prep result mid-run.'
+        await f.store.put(latestDep, latestDep.revision)
+      }
+      return { draft: 'Ready for review. ' + title, question: '', summary: 'Prepared.' }
+    }
+
+    const scan1 = await f.scan()
+    const afterScan1A = (await f.store.get(idA))!
+    const afterScan1B = (await f.store.get(idB))!
+    const runsB1 = await f.store.runs(idB)
+    const scan2 = await f.scan()
+    const afterScan2B = (await f.store.get(idB))!
+
+    assert({
+      given: 'an unrelated peer mutation and a relevant prerequisite mutation mid-run',
+      should: 'commit through unrelated peer churn and recover automatically from prerequisite 409 on Scan 2',
+      actual: {
+        scan1Failed: scan1.failed,
+        scan1ArtifactsA: afterScan1A.artifacts.length,
+        scan1ArtifactsB: afterScan1B.artifacts.length,
+        scan1RunStatusB: runsB1[0]?.status,
+        scan1RunErrorB: runsB1[0]?.error,
+        scan1SkyErrorB: afterScan1B.sky.error,
+        scan2Failed: scan2.failed,
+        scan2Reviewed: scan2.reviewed,
+        scan2ArtifactsB: afterScan2B.artifacts.length,
+        calls: f.calls,
+      },
+      expected: {
+        scan1Failed: 0,
+        scan1ArtifactsA: 1,
+        scan1ArtifactsB: 0,
+        scan1RunStatusB: 'interrupted',
+        scan1RunErrorB: undefined,
+        scan1SkyErrorB: undefined,
+        scan2Failed: 0,
+        scan2Reviewed: 1,
+        scan2ArtifactsB: 1,
+        calls: [second, third, third],
+      },
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('effortLimit counts runs by the notebook local calendar day rather than resetting at 00:00 UTC', async () => {
+  const grant = {
+    mode: 'drive' as const,
+    instruction: '',
+    reviewEveryHours: 1,
+    maxRunsPerDay: 2,
+    decisionPolicies: {},
+    actionPolicies: {},
+    revision: 'rev-1',
+  }
+  const runs = [
+    {
+      id: 'run-1',
+      workstreamId: 'atlas',
+      status: 'completed' as const,
+      trigger: 'scheduled' as const,
+      started: '2026-01-12 22:00',
+      day: '2026-01-12',
+      summary: 'Morning local run.',
+      artifactIds: [],
+    },
+    {
+      id: 'run-2',
+      workstreamId: 'atlas',
+      status: 'completed' as const,
+      trigger: 'scheduled' as const,
+      started: '2026-01-13 01:00',
+      day: '2026-01-12',
+      summary: 'Afternoon local run after 00:00 UTC.',
+      artifactIds: [],
+    },
+  ]
+  const sameLocalDay = effortLimit(grant, runs, '2026-01-12')
+  const nextLocalDay = effortLimit(grant, runs, '2026-01-13')
+  assert({
+    given: 'two runs straddling 00:00 UTC on the same local calendar day',
+    should: 'enforce the limit on the local day without claiming 00:00 UTC and reset when the local day advances',
+    actual: [
+      Boolean(sameLocalDay?.includes('today’s effort limit')),
+      Boolean(sameLocalDay?.includes('00:00 UTC')),
+      nextLocalDay,
+    ],
+    expected: [true, false, undefined],
+  })
 })

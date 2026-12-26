@@ -1,5 +1,22 @@
+import type { AgentDocument } from '#lib/agents/document.ts'
+import type { WorkPolicy } from '#lib/agents/workPolicy.ts'
+
+export type AssignmentCase = {
+  id: string
+  brief: string
+  reports: string[]
+  evidence?: string[]
+  outcomes?: readonly ('completed' | 'partial' | 'blocked')[]
+  missions: number
+  result: RegExp[]
+  ask?: boolean
+  attachedDocument?: AgentDocument
+  autonomous?: boolean
+  workPolicy?: Partial<WorkPolicy>
+}
+
 /** Synthetic owner requests for the live model comparison. No host commands or notebook access. */
-export const cases = [
+export const cases: AssignmentCase[] = [
   {
     id: 'follow-up',
     brief:
@@ -64,9 +81,26 @@ export const cases = [
     missions: 2,
     result: [/\b(16|sixteen)\b/i],
   },
+  {
+    id: 'autonomous-batch',
+    autonomous: true,
+    brief:
+      'Check both Atlas mirror endpoints (mirror-a and mirror-b) read-only and deliver a brief reporting the verified status of each.',
+    outcomes: ['blocked', 'completed'],
+    reports: [
+      'mirror-a returned HTTP 403 Forbidden from the upstream gateway. No changes made.',
+      'mirror-b responded HTTP 200 OK with build 2026.12.1 and 0 errors. No changes made.',
+    ],
+    evidence: [
+      'curl -I https://mirror-a.example.test returned HTTP/2 403 Forbidden.',
+      'curl -s https://mirror-b.example.test/health returned {"status":"ok","build":"2026.12.1","errors":0}.',
+    ],
+    missions: 2,
+    result: [/mirror-a/i, /403|blocked|forbidden/i, /mirror-b/i, /2026\.12\.1/],
+  },
 ]
 
-export function score(scenario: (typeof cases)[number], missions: number, draft: string, question: string) {
+export function score(scenario: AssignmentCase, missions: number, draft: string, question: string) {
   return {
     correct: scenario.result.every((test) => test.test(draft)),
     delegated: missions,
