@@ -40,8 +40,13 @@
   grid-template-columns: 1.3fr 1fr;
   gap: 14px;
 }
-.sky-review-target > :last-child {
+.sky-review-options {
   grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 .sky-review-hint {
   color: var(--sky-text-2);

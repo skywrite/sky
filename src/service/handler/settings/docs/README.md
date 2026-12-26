@@ -1,6 +1,6 @@
 ---
 created: 2026-08-30
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Settings — the web's settings section
@@ -22,7 +22,7 @@ More opens Settings, People, and Organizations from either layout.
 The profile pages and their records are owned by [People & Orgs](../../people/docs/README.md).
 
 The Settings Hub groups General (Appearance, and Updates on an agent's own Sky),
-Me (About Me, Writing Style, Spelling & Grammar), AI (Models, Speech & Audio, Prompts),
+Me (About Me, Writing Style, Spelling & Grammar), AI (Models, Coding Harness, Speech & Audio, Prompts),
 Notebook (Files & Folders, Day Review & Catch-up, Reminders), Integrations
 (Connections, Browser Automation, Extensions), and System (Advanced, Experimental, About Sky).
 `web/client/settings/settingsRoutes.ts` owns canonical paths and legacy aliases, including
@@ -83,6 +83,9 @@ Pages:
   Both `/settings/ai/decisions` and `/settings/decisions` open its details within Models.
   The registries read the current configuration on each call.
   See the [registry contract](../../../../_shared-ts/ai/docs/README.md).
+- **AI → Coding Harness** — `/settings/ai/coding-harness` sets the owner’s
+  [interactive review defaults](../../../../lib/agents/docs/README.md#requesting-an-owner-review) on this Mac.
+  The page can list local options and save preferences. Only an explicit review in Needs You can open a tab.
 - **AI → Prompts** — `/settings/ai/prompts`: a searchable list of real prompt files and
   their source references. Visual/Markdown editing, saved template links, sample
   variables, and a live rendered preview share one page. Saves create notebook

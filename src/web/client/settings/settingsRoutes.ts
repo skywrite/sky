@@ -36,6 +36,12 @@ export const SETTINGS_PAGES = {
     group: 'AI',
     description: 'Choose which models Sky uses for conversations, tasks, tools, and background decisions.',
   },
+  'coding-harness': {
+    label: 'Coding Harness',
+    href: '/settings/ai/coding-harness',
+    group: 'AI',
+    description: 'Choose how to review code changes that agents send to Needs You.',
+  },
   speech: {
     label: 'Speech & Audio',
     href: '/settings/ai/speech',

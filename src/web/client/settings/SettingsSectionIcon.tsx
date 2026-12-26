@@ -34,6 +34,12 @@ const SECTION_SHAPES: Record<SettingsSection, JSX.Element> = {
     </>
   ),
   models: <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5" />,
+  'coding-harness': (
+    <>
+      <rect x="2.5" y="4" width="19" height="16" rx="3" />
+      <path d="m6.5 9 3 3-3 3M12 15h5" />
+    </>
+  ),
   speech: (
     <>
       <path d="M4 10v4m4-7v10m4-12v14m4-10v6m4-4v2" />

@@ -273,7 +273,7 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
 
 test(
   {
-    name: 'Needs You opens an agent proposal in a chosen Herdr Space and can return to the same review',
+    name: 'Coding Harness defaults reach Needs You and an agent proposal can return to the same Herdr review',
     timeout: 60000,
     ignore: env.get('SKY_BROWSER_TESTS') !== '1',
   },
@@ -290,13 +290,83 @@ test(
           const page = await browser.newPage({ viewport: { width: 1280, height: 960 } })
           page.setDefaultTimeout(8000)
           const button = (name: string) => page.getByRole('button', { name, exact: true })
-          await page.goto('http://127.0.0.1:' + address.port + '/needs-you')
+          const origin = 'http://127.0.0.1:' + address.port
+          await page.goto(origin + '/settings')
+          await page.getByRole('link', { name: /^Coding Harness/ }).click()
+          const harness = page.getByLabel('Coding harness', { exact: true })
+          const space = page.getByLabel('Herdr Space', { exact: true })
+          const background = page.getByRole('switch', { name: 'Open in the background' })
+          await harness.selectOption('claude')
+          await space.selectOption('s3')
+          await background.click()
+          await page.route(
+            '**/settings/_api/coding-harness',
+            (route) => route.fulfill({ status: 409, json: { message: 'Reopen the Space and refresh.' } }),
+            { times: 1 },
+          )
+          await button('Save defaults').click()
+          await page.getByText('Reopen the Space and refresh.').waitFor()
+          await button('Refresh').click()
+          await button('Save defaults').click()
+          await page.getByText('Defaults saved on this Mac.').waitFor()
+          await page.goBack()
+          await page.waitForFunction(() => document.title === 'sky · Settings')
+          await page.goForward()
+          await page.waitForFunction(() => document.title === 'sky · Coding Harness')
+          await page.reload()
+          await button('Reset defaults').waitFor()
+          await maybeScreenshot(page, 'coding-harness.png', { animations: 'disabled' })
+          await page.setViewportSize({ width: 390, height: 844 })
+          await page.locator('.sky-bar').waitFor()
+          await maybeScreenshot(page, 'coding-harness-phone.png', { animations: 'disabled' })
+          assert({
+            given: 'a saved harness, local Space and background choice after navigation and a direct load',
+            should: 'restore the defaults without opening a tab and fit the phone layout',
+            actual: [
+              new URL(page.url()).pathname,
+              await page.title(),
+              await harness.inputValue(),
+              await space.inputValue(),
+              await background.isChecked(),
+              await space.locator('option').allTextContents(),
+              commands.length,
+              await page.locator('.sky-set').evaluate((el) => el.scrollWidth <= el.clientWidth),
+            ],
+            expected: [
+              '/settings/ai/coding-harness',
+              'sky · Coding Harness',
+              'claude',
+              's3',
+              true,
+              ['Ask each time', 'Reviews', 'Development'],
+              0,
+              true,
+            ],
+          })
+          await page.setViewportSize({ width: 1280, height: 960 })
+          await page.goto(origin + '/needs-you')
           await page.getByRole('heading', { name: 'From Agents' }).waitFor()
           await button('Review').click()
           await page.getByText(brief.problem).waitFor()
           const title = await page.title()
-          await page.getByLabel('Herdr Space').selectOption('s2')
-          await page.getByLabel('Open in the background').check()
+          await page.getByRole('link', { name: 'Review defaults' }).click()
+          await page.waitForFunction(() => document.title === 'sky · Coding Harness')
+          await page.goBack()
+          await page.getByText(brief.problem).waitFor()
+          await button('Review in Claude Code').waitFor()
+          assert({
+            given: 'the next review in Needs You',
+            should: 'use all three saved choices and wait for the owner to launch',
+            actual: [
+              await harness.inputValue(),
+              await space.inputValue(),
+              await page.getByLabel('Open in the background').isChecked(),
+              commands.length,
+            ],
+            expected: ['claude', 's3', true, 0],
+          })
+          await harness.selectOption('codex')
+          await space.selectOption('s2')
           await maybeScreenshot(page, 'proposal.png', { animations: 'disabled' })
           await page.locator('.sky-review-patch summary').click()
           await page.getByLabel('Proposed changes').filter({ hasText: 'ready = true' }).waitFor()
@@ -328,6 +398,23 @@ test(
           })
           await button('Keep local').click()
           await page.getByText('The fix stays with Atlas.').waitFor()
+          await page.goto(origin + '/settings/ai/coding-harness')
+          await button('Reset defaults').waitFor()
+          const retained = [await harness.inputValue(), await space.inputValue(), await background.isChecked()]
+          await button('Reset defaults').click()
+          await page.getByText('Defaults reset.', { exact: false }).waitFor()
+          assert({
+            given: 'a one-off override, then a return to using the last review',
+            should: 'keep explicit defaults until reset, then follow the last successful launch',
+            actual: [
+              retained,
+              await harness.inputValue(),
+              await space.inputValue(),
+              await background.isChecked(),
+              JSON.parse(commands[0][2]).focus,
+            ],
+            expected: [['claude', 's3', true], 'codex', 's2', false, false],
+          })
         } finally {
           await browser?.close()
           await new Promise<void>((resolve) => server.close(() => resolve()))

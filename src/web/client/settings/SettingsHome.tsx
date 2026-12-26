@@ -29,6 +29,7 @@ const SECTION_TONE: Record<SettingsSection, BadgeTone> = {
   'writing-voice': 'violet',
   'spelling-grammar': 'mint',
   models: 'blue',
+  'coding-harness': 'mint',
   speech: 'violet',
   prompts: 'orange',
   'files-folders': 'blue',
@@ -76,6 +77,8 @@ function rowSummary(
         isListValue: true,
       }
     }
+    case 'coding-harness':
+      return { primary: 'Herdr Desktop', secondary: 'Codex, Claude Code, Pi' }
     case 'about-me':
       return {
         primary: (data.memoryNotes ?? 0) > 0 ? plural(data.memoryNotes, 'memory', 'memories') : 'Profile & bio',

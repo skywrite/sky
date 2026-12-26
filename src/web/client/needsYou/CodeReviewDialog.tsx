@@ -1,8 +1,17 @@
 import { Checkbox, NativeSelect } from '@mantine/core'
 import { useCallback, useEffect, useState } from 'react'
-import { harnessNames, type CodingHarness, type Session } from '#lib/coding/desktop.ts'
+import {
+  harnessNames,
+  reviewSelection,
+  type CodingHarness,
+  type ReviewDefaults,
+  type Session,
+} from '#lib/coding/desktop.ts'
 import type { ReviewAction, ReviewDetails } from '#lib/involvement/owner.ts'
 import type { Decision, ReviewCheck } from '#lib/involvement/protocol.ts'
+import { reviewChoices } from '../lib/reviewChoices.ts'
+import { settingsHref } from '../settings/settingsRoutes.ts'
+import { inPlace } from '../shell/inPlace.ts'
 import { Actions, type Act } from './Actions.tsx'
 import { ask } from './api.ts'
 import { type DialogProps, tomorrow } from './dialog.ts'
@@ -16,14 +25,13 @@ const assessmentText: Record<ReviewCheck, string> = {
   present: 'These changes appear to be in the current commit already. Check before integrating.',
   conflict: 'This patch needs changes before it will apply to the current commit.',
 }
+const settings = settingsHref('coding-harness')
 
 export function CodeReviewDialog(props: DialogProps<'code-review'>) {
   const { need, close, navigate, settled } = props
   const url = `/agents/_api/${encodeURIComponent(need.agent)}/requests/${need.version}`
   const [details, setDetails] = useState<ReviewDetails>()
-  const [space, setSpace] = useState('')
-  const [harness, setHarness] = useState<CodingHarness>('codex')
-  const [background, setBackground] = useState(false)
+  const [draft, setDraft] = useState<ReviewDefaults>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const load = useCallback(async () => {
@@ -32,22 +40,13 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
     try {
       const result = await ask<ReviewDetails & { registration: string }>(url)
       if (result.registration !== need.registration) throw new Error('This agent has changed. Reopen Needs You.')
-      const { desktop } = result
-      if (desktop) {
-        const preferred = desktop.preferred
-        setSpace(desktop.spaces.find((item) => item.id === preferred?.space)?.id ?? '')
-        setHarness(
-          preferred && desktop.harnesses.includes(preferred.harness)
-            ? preferred.harness
-            : (desktop.harnesses[0] ?? 'codex'),
-        )
-      }
       setDetails(result)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not open this proposal.')
     }
   }, [url, need.registration])
   useEffect(() => {
+    setDraft(undefined)
     void load()
   }, [load])
 
@@ -59,14 +58,11 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
   }
   const acts: Act[] = []
   const { brief, assessment, desktop, session } = details ?? {}
-  const choices = desktop && desktop.spaces.length > 0 && desktop.harnesses.length > 0
+  const selected = draft ?? (desktop && reviewSelection(desktop))
+  const choices = desktop && selected && reviewChoices(desktop, selected)
+  const canChoose = !session && assessment && desktop && desktop.harnesses.length > 0 && desktop.spaces.length > 0
   const desktopProblem =
-    details?.desktopProblem ??
-    (desktop && !choices
-      ? !desktop.spaces.length
-        ? 'Create a local Space in Herdr, then refresh.'
-        : 'Install a coding harness on this Mac, then refresh.'
-      : undefined)
+    details?.desktopProblem ?? (session ? desktop?.spaceProblem : (choices?.spaceProblem ?? choices?.harnessProblem))
   if (details) {
     if (session && desktop)
       acts.push({
@@ -81,12 +77,14 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           } else setNotice('Selected the review in Herdr.')
         },
       })
-    else if (!session && assessment && choices)
+    else if (canChoose && selected && choices?.available) {
+      const { harness, space, background } = selected
       acts.push({
         label: 'Review in ' + harnessNames[harness],
         primary: true,
         effect: `Shares the proposal and diff with ${harnessNames[harness]} for review in a new Herdr tab.`,
         run: async () => {
+          if (!space) return
           const result = await act({
             action: 'open',
             head: assessment.head,
@@ -101,6 +99,7 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           setNotice(background ? 'Review tab opened in the background.' : 'Review tab opened in Herdr.')
         },
       })
+    }
     acts.push(
       {
         label: 'Ask for changes',
@@ -177,28 +176,34 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
               {details.problem}
             </p>
           )}
-          {desktop && choices && !session && assessment && (
+          {canChoose && selected && choices && (
             <div className="sky-review-target">
               <NativeSelect
                 label="Herdr Space"
-                value={space}
-                onChange={(event) => setSpace(event.currentTarget.value)}
-                data={[
-                  { value: '', label: 'Choose a local Space' },
-                  ...desktop.spaces.map(({ id, name }) => ({ value: id, label: name })),
-                ]}
+                value={selected.space ?? ''}
+                onChange={(event) => setDraft({ ...selected, space: event.currentTarget.value || null })}
+                data={[{ value: '', label: 'Choose a local Space' }, ...choices.spaces]}
               />
               <NativeSelect
                 label="Coding harness"
-                value={harness}
-                onChange={(event) => setHarness(event.currentTarget.value as CodingHarness)}
-                data={desktop.harnesses.map((value) => ({ value, label: harnessNames[value] }))}
+                value={selected.harness}
+                onChange={(event) => setDraft({ ...selected, harness: event.currentTarget.value as CodingHarness })}
+                data={choices.harnesses}
               />
-              <Checkbox
-                label="Open in the background"
-                checked={background}
-                onChange={(event) => setBackground(event.currentTarget.checked)}
-              />
+              <div className="sky-review-options">
+                <Checkbox
+                  label="Open in the background"
+                  checked={selected.background}
+                  onChange={(event) => setDraft({ ...selected, background: event.currentTarget.checked })}
+                />
+                <a
+                  className="sky-ny-link"
+                  href={settings}
+                  onClick={(event) => inPlace(event, () => navigate(settings))}
+                >
+                  Review defaults
+                </a>
+              </div>
             </div>
           )}
           {desktopProblem && <p className="sky-ny-suggests">{desktopProblem}</p>}
@@ -208,7 +213,7 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           </p>
         </>
       )}
-      <Actions navigate={navigate} ready={!!session || !!space} acts={[...acts, tomorrow(props)]} />
+      <Actions navigate={navigate} ready={!!session || !!selected?.space} acts={[...acts, tomorrow(props)]} />
     </Sheet>
   )
 }

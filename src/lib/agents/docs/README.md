@@ -658,8 +658,12 @@ Opening it reconstructs the text diff in a temporary bare repository and checks 
 The agent reports its own tests. Sky never runs the submitted code during this check.
 **Keep local** and **Mark incorporated** record the owner’s decision. Neither applies a patch or publishes anything.
 
-On the owner’s Mac, choose a local Herdr Desktop Space and coding harness in the review.
-Sky remembers the last successful destination on that computer.
+On the owner’s Mac, **Settings → AI → Coding Harness** sets the harness, local Herdr Desktop Space and
+background preference for new reviews. **Ask each time** leaves the Space open for each review.
+Sky keeps these defaults in `~/.sky/coding/review-defaults.json` so a one-off choice in Needs You leaves them intact.
+Before setup or after **Reset defaults**, Sky uses the last successful harness and Space from
+`~/.sky/coding/destination.json` and opens reviews in the foreground.
+Terminal assignments inside an agent’s VM continue to use Pi.
 The [launcher](../../coding/herdr.ts) passes a fixed review prompt pointing to the saved evidence.
 The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
 **Continue in Herdr** selects the recorded terminal. Closing the tab ends it, so a new review requires another click.

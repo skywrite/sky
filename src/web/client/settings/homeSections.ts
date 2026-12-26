@@ -14,7 +14,7 @@ export const HOME_SECTIONS: ReadonlyArray<{
   { heading: 'General', pages: ['appearance'] },
   { heading: null, pages: ['updates'], agent: true },
   { heading: 'Me', pages: ['about-me', 'writing-voice', 'spelling-grammar'] },
-  { heading: 'AI', pages: ['models', 'speech', 'prompts'] },
+  { heading: 'AI', pages: ['models', 'coding-harness', 'speech', 'prompts'] },
   { heading: 'Notebook', pages: ['files-folders', 'day-review', 'reminders'] },
   { heading: 'Integrations', pages: ['connections', 'payments', 'browser-automation', 'extensions'] },
   { heading: 'System', pages: ['advanced', 'experimental', 'about'], quiet: true },

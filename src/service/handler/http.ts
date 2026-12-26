@@ -34,6 +34,7 @@ import {
   OFFLINE_WORKER,
   renderAppHtml as renderShell,
 } from '../../web/bundle.ts'
+import { SETTINGS_PAGES, settingsSectionOf } from '../../web/client/settings/settingsRoutes.ts'
 import { API_HEADER, API_VERSION, BUILD_HEADER, SUPPORTED_QUEUES } from '../../web/protocol.ts'
 import { parseDocumentPageRequests, readDocumentPages } from '../context/document.ts'
 import { resolveContext } from '../context/mod.ts'
@@ -1086,12 +1087,14 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   // Settings: the app's preferences, one section per page — /settings/voice, /settings/appearance, ….
   // Its data lives under /settings/_api/….
   app.get('/settings', (c) => {
-    return c.html(renderAppHtml('sky'))
+    return c.html(renderAppHtml('sky · Settings'))
   })
   app.get('/settings/*', (c) => {
     // A data path with no settings host stays a 404, not a page.
-    if (c.req.path.startsWith('/settings/_api/')) return c.json(jsend.fail({ message: 'Not found.' }), 404)
-    return c.html(renderAppHtml('sky'))
+    if (c.req.path === '/settings/_api' || c.req.path.startsWith('/settings/_api/'))
+      return c.json(jsend.fail({ message: 'Not found.' }), 404)
+    const section = c.req.path === '/settings/' ? null : settingsSectionOf(c.req.path)
+    return c.html(renderAppHtml('sky · ' + (section ? SETTINGS_PAGES[section].label : 'Settings')))
   })
 
   // /projects is every project; /projects/<id> opens one beside them.

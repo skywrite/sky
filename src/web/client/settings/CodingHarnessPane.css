@@ -1,0 +1,11 @@
+.sky-coding .mantine-NativeSelect-root {
+  width: 16rem;
+  max-width: 100%;
+}
+
+@media (max-width: 650px) {
+  .sky-coding .sky-set-ctl:has(select),
+  .sky-coding .mantine-NativeSelect-root {
+    width: 100%;
+  }
+}

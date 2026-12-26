@@ -27,6 +27,7 @@ import { WritingVoicePane } from '../writing/writingVoice.tsx'
 import { AboutPane } from './AboutPane.tsx'
 import { AdvancedPane } from './AdvancedPane.tsx'
 import { AppearancePane } from './AppearancePane.tsx'
+import { CodingHarnessPane } from './CodingHarnessPane.tsx'
 import { ConnectionIcon } from './ConnectionIcon.tsx'
 import { ModelIcon } from './models/ModelIcon.tsx'
 import { ModelsPane } from './models/ModelsPane.tsx'
@@ -564,6 +565,8 @@ export function SettingsMain({
             )
           ) : section === 'models' ? (
             <ModelsPane data={data} path={path} navigate={navigate} reload={reload} loadError={Boolean(note)} />
+          ) : section === 'coding-harness' ? (
+            <CodingHarnessPane agent={!!agent} />
           ) : section === 'about-me' ? (
             <AboutMePane memoryNotes={data?.memoryNotes ?? 0} />
           ) : section === 'about' ? (
