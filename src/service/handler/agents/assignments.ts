@@ -10,9 +10,10 @@ import type {
 import { AgentError } from '#lib/agents/host.ts'
 import { addAgentLesson, extractDurableFeedback } from '#lib/agents/lessons.ts'
 import { assignmentLimits, configuredPolicy } from '#lib/agents/managedGuest.ts'
-import { legacyPolicy, policySummary } from '#lib/agents/types.ts'
+import { policySummary } from '#lib/agents/types.ts'
 import { hash, withLock } from '#lib/outbox/files.ts'
 import {
+  assignmentPolicySnapshot,
   cutOff,
   draftActivity,
   isAssignment,
@@ -148,11 +149,7 @@ export function guestAssignments(projects: Projects) {
       sample === 'final' ? undefined : (invitations.find((i) => i.revision === sample) ?? invitations[0])
     const preview =
       invitation?.preview ?? (active && !invitations.length ? openPreviews(work, runs)[0]?.preview : undefined)
-    const policy = work.assignment!.workPolicy ?? {
-      ...legacyPolicy(work.assignment!.profile),
-      autonomous: !!work.assignment!.autonomous,
-      autoComplete: !!work.assignment!.autoComplete,
-    }
+    const policy = assignmentPolicySnapshot(work.assignment!)
     const available =
       detailed && work.state === 'active' && !isHealthInvestigation(work) && status !== 'paused'
         ? configuredPolicy(store.agentConfigFile)

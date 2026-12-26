@@ -2,6 +2,7 @@ import type { SharedSource } from '#lib/agents/collectionSources.ts'
 import { recentMessages } from '#lib/agents/deliveredMessages.ts'
 import { formatLessonsPrompt, readAgentLessons } from '#lib/agents/lessons.ts'
 import { productReview } from '#lib/agents/productReview.ts'
+import { legacyPolicy } from '#lib/agents/types.ts'
 import { hash } from '#lib/outbox/files.ts'
 import type { draftAssignment, WorkstreamReview } from './ai.ts'
 import type { AssignmentChecks } from './assignmentChecks.ts'
@@ -21,6 +22,17 @@ export const assignmentPrefix = 'agent-assignment:'
 export const draftActivity = 'draft'
 export function isAssignment(work: Workstream) {
   return Boolean(work.assignment && work.creationOperationId?.startsWith(assignmentPrefix))
+}
+
+// Freeze only what the assignment already had. Today's registration applies to new work.
+export function assignmentPolicySnapshot(assignment: NonNullable<Workstream['assignment']>) {
+  return (
+    assignment.workPolicy ?? {
+      ...legacyPolicy(assignment.profile),
+      autonomous: !!assignment.autonomous,
+      autoComplete: !!assignment.autoComplete,
+    }
+  )
 }
 
 export function isHealthInvestigation(work: Workstream) {

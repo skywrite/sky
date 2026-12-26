@@ -14,6 +14,7 @@ import { operationalIssues, operationalMonitor } from '#lib/agents/maintenance/h
 import { recoveryIssues } from '#lib/agents/maintenance/recovery.ts'
 import { guestReport } from '#lib/agents/maintenance/report.ts'
 import { reviewUpdate } from '#lib/agents/maintenance/review.ts'
+import { migrateAgentState } from '#lib/agents/migrations.ts'
 import { createAgentSoftware } from '#lib/agents/software/manager.ts'
 import { terminalGuest } from '#lib/agents/terminal/mod.ts'
 import { automationPassInput, createAutomationProcess } from '#lib/automations/process.ts'
@@ -354,6 +355,7 @@ export default async function run() {
     let heartbeatSleeping = false
     const automationProcess = createAutomationProcess(config, env.toObject())
     const installHeartbeat = agentHeartbeatSetup(config, agents.identity)
+    let agentStateReady = false
     const ensureAgentHeartbeat = () =>
       installHeartbeat().catch((error) =>
         logAutomations.warn('Could not install the agent’s Heartbeat automation. {message}', {
@@ -817,6 +819,18 @@ export default async function run() {
         let started
         try {
           await ensureAgentHeartbeat()
+          // Wait for successful boot and upgrade admission. Agent state has its own
+          // version even when Heartbeat is paused or notebook migration is disabled.
+          if (!agentStateReady && agents.identity()) {
+            try {
+              await migrateAgentState(workstreams.store)
+              agentStateReady = true
+            } catch (error) {
+              logAutomations.warn('Agent state update will retry. {message}', {
+                message: error instanceof Error ? error.message : String(error),
+              })
+            }
+          }
           started = await automationProcess.start(automationPassInput(new ZonedDateTime()))
         } catch (error) {
           await guestMonitor?.automation(automationJob, true)

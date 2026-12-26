@@ -34,6 +34,7 @@ import { createAgentsHost } from './host.ts'
 import { addAgentLesson, readAgentLessonsDocument, saveAgentLessons } from './lessons.ts'
 import { operationalIssues, operationalMonitor } from './maintenance/health.ts'
 import { guestReport } from './maintenance/report.ts'
+import { migrateAgentState } from './migrations.ts'
 import { projectWake, wakeAgentProjects } from './projectWake.ts'
 import * as activity from './software/activity.ts'
 import * as terminal from './terminal/mod.ts'
@@ -161,6 +162,61 @@ test('the scheduler runs an agent’s first role check before any journal day or
     })
   } finally {
     plan.mockRestore()
+    await f.close()
+  }
+})
+
+async function waitingProject(f: Awaited<ReturnType<typeof fixture>>, title: string, question: string) {
+  const { id } = await acceptAssignment(
+    {
+      store: f.store,
+      planDay: async (id) => (await f.store.get(id))!,
+      setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+      now: () => day + ' 08:00',
+    },
+    { requestId: title, title, brief: 'Compare prices for the Atlas collection.' },
+  )
+  const work = (await f.store.get(id))!
+  const task = work.activities.find((a) => a.id === draftActivity)!
+  task.state = 'waiting'
+  task.waitingFor = question
+  return f.store.put(work, work.revision)
+}
+
+test('Agent state upgrades replay after interruption without repeating earlier edits or overwriting newer data', async () => {
+  const f = await fixture()
+  try {
+    for (const title of ['Price list', 'Inventory']) {
+      const work = await waitingProject(f, title, 'Please link the folder for this research.')
+      delete work.assignment!.workPolicy
+      await f.store.put(work, work.revision)
+    }
+    const put = f.store.put.bind(f.store)
+    const writes = spyOn(f.store, 'put').mockImplementationOnce(put).mockRejectedValueOnce(new Error('Interrupted'))
+    const interrupted = await migrateAgentState(f.store).then(
+      () => false,
+      () => true,
+    )
+    writes.mockRestore()
+    const first = (await f.store.list()).find((work) => work.assignment?.workPolicy)!
+    const retries = await Promise.all([migrateAgentState(f.runtime().store), migrateAgentState(f.runtime().store)])
+    const records = await f.store.list()
+    const file = path.join(f.store.stateDir, 'agent-migrations.json')
+    await writeFile(file, '{"version":999,"future":true}')
+    await migrateAgentState(f.runtime().store)
+    assert({
+      given: 'a failure between project writes, two concurrent retries and a newer runtime checkpoint',
+      should: 'finish the remaining record exactly once and leave a future checkpoint untouched',
+      actual: [
+        interrupted,
+        retries.sort(),
+        first.revision === (await f.store.get(first.id))?.revision,
+        records.map((w) => w.assignment?.resourceWait?.kind),
+        await readFile(file, 'utf8'),
+      ],
+      expected: [true, [0, 1], true, ['linkedFolder', 'linkedFolder'], '{"version":999,"future":true}'],
+    })
+  } finally {
     await f.close()
   }
 })

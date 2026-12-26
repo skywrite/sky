@@ -58,6 +58,9 @@ export const DecisionBasis = z.object({
     )
     .max(100),
 })
+export const AssignmentResource = z.enum(['publicPage', 'linkedFolder'])
+export type AssignmentResource = z.infer<typeof AssignmentResource>
+
 export const ActivitySchema = z
   .object({
     id: Id,
@@ -229,6 +232,12 @@ export const WorkstreamSchema = z
         requestHash: z.string(),
         retries: z.number().int().default(0),
         observedSources: z.record(z.string(), z.string()).optional(),
+        resourceWait: z
+          .object({
+            kind: AssignmentResource,
+            checked: z.string().optional(),
+          })
+          .optional(),
         initiativeSource: z.string().optional(),
         initiativeNote: z.string().max(600).optional(),
         progress: z
