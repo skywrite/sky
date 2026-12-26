@@ -26,6 +26,7 @@ import {
   accountFacts,
   changed,
   directory,
+  history,
   localOf,
   logEvent,
   now,
@@ -73,7 +74,7 @@ function scopedOrderView(order: PurchaseOrder) {
   }
 }
 
-function authorize(state: Policy, accounts: Account[], input: Exclude<Action, FolderAction>) {
+function authorize(state: Policy, accounts: Account[], input: Exclude<Action, FolderAction | { op: 'review.status' }>) {
   if (state.settings.paused) throw new AgentError('Broker access is paused.')
   if (input.op === 'accounts')
     return { mode: 'allow', version: '', sender: '', detail: 'List granted accounts', account: undefined }
@@ -209,6 +210,35 @@ export function broker(
         const parsed = action.safeParse(approved?.request ?? (envelope.success ? envelope.data.request : body))
         if (!parsed.success) throw new AgentError('Invalid broker request.')
         const input = parsed.data
+        // Only expose the state of this registration's exact one-shot review. Approval itself is
+        // not delivery. The host must have recorded a confirmed effect before we report success.
+        if (input.op === 'review.status') {
+          if (state.settings.paused) throw new AgentError('Broker access is paused.')
+          const reference = input.reference
+          if (state.pending.some((p) => p.id === reference))
+            return { result: { ok: true, reference, state: 'pending', message: 'Still waiting for owner approval.' } }
+          for await (const event of history(local)) {
+            // A second click can be denied after the first one already completed.
+            if (event.approval !== reference || event.operation === 'review') continue
+            if (event.status === 'complete' && event.evidence === 'confirmed')
+              return {
+                result: { ok: true, reference, state: 'completed', message: 'The broker confirmed the action.' },
+              }
+            if (event.operation === 'decline' || event.status === 'denied')
+              return {
+                result: { ok: true, reference, state: 'denied', message: 'The action was declined or access changed.' },
+              }
+            break
+          }
+          return {
+            result: {
+              ok: false,
+              reference,
+              state: 'unconfirmed',
+              message: 'No confirmed result. Check Activity before taking further action.',
+            },
+          }
+        }
         if (input.op === 'folders' || 'folder' in input) {
           source = 'work'
           detail = input.op + ('path' in input ? ' · ' + input.path : '')
@@ -258,7 +288,11 @@ export function broker(
             },
           }
         }
-        if (auth.mode === 'review' && !approved && (input.op === 'send' || input.op === 'submit')) {
+        if (
+          !approved &&
+          (input.op === 'send' || input.op === 'submit') &&
+          (auth.mode === 'review' || input.requireReview)
+        ) {
           const pending = state.pending.find(
             (p) => JSON.stringify(p.request) === JSON.stringify(input) && p.version === auth.version,
           )
@@ -329,6 +363,10 @@ export function broker(
                 quantity: input.listing.quantity,
                 observedPrice: input.listing.observedPrice,
               },
+              shippingMinor: input.shippingMinor,
+              taxMinor: input.taxMinor,
+              addressId: input.deliveryAddressId,
+              recipientLabel: input.recipientLabel,
             })
             result = {
               ok: true,
@@ -559,7 +597,10 @@ export function broker(
             evidence: reference ? 'unconfirmed' : 'confirmed',
           }),
         ).catch(() => {})
-      return { ok: false, message }
+      // Once an effect may have started, a missing acknowledgement is never evidence of a refusal.
+      const denied =
+        !reference && (!facts.operation?.startsWith('folder.') || !facts.grant || facts.permission === 'off')
+      return { ok: false, message, ...(denied && { state: 'denied' }) }
     }
   }
   return { request, review: (id: string, approve: boolean) => request(null, { id, approve }) }

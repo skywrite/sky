@@ -35,8 +35,23 @@ export const agentName = /^[a-zA-Z0-9][a-zA-Z0-9 -]*$/
 // Keep the built-in review boundaries recognizable in the editable About Me profile.
 export const waitForRequest = 'Wait for an explicit request. Follow through on accepted work and ask if blocked.'
 export const waitForGoAhead = 'Wait for my go-ahead.'
-export const checkApproach =
-  'Confirm the approach with me before drafting. Bring the result back for a separate review.'
+export const checkApproach = 'Confirm the approach with me before drafting.'
+export const finalReview = 'Bring me the result for final review.'
+export const verifiedCompletion = 'Finish independently after verification unless I request final review.'
+export const automaticPurchases = 'Use automatic checkout only for authorized purchases within my Money rules.'
+export const delegatedWork = 'Use granted tools to carry out assigned work. Follow my approval rules for each action.'
+
+// Only new profiles opt into delegated execution. This policy never supplies a resource grant.
+export function assignmentPolicy(profile: string) {
+  const sections = profile.replaceAll('\r\n', '\n').split(/^### Approvals\n\n/m)
+  const approvals = sections.length === 2 ? sections[1].split('\n## ')[0].trim().split('\n\n') : []
+  const delegated = approvals[0] === delegatedWork && !profile.includes(waitForGoAhead)
+  return {
+    autonomous: delegated,
+    automaticCheckout: delegated && approvals.includes(automaticPurchases),
+    autoComplete: delegated && approvals.at(-1) === verifiedCompletion && !profile.includes(finalReview),
+  }
+}
 
 export const pressRelations: AgentBrief = {
   name: 'Eleanor',

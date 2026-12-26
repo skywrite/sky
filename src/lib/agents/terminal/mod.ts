@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { delegation } from '#lib/coding/harness.ts'
 import { brokerDescription, folderDescription, requestBroker } from '../broker/client.ts'
 import { brokerOutput } from '../broker/output.ts'
-import { action } from '../broker/protocol.ts'
+import { action, type Action } from '../broker/protocol.ts'
 import { managedGuest } from '../managedGuest.ts'
 import { betweenUpdates } from '../software/activity.ts'
 import { installDescription, requestPackages } from '../software/client.ts'
@@ -66,7 +66,7 @@ export async function installPackages(input: unknown, signal?: AbortSignal) {
 export const buyItemSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('limits') }),
   z.strictObject({
-    action: z.literal('buy'),
+    action: z.enum(['propose', 'buy']),
     url: z
       .url({ protocol: /^https$/ })
       .max(2048)
@@ -106,9 +106,32 @@ export const buyItemSchema = z.discriminatedUnion('action', [
 
 export type BuyItemInput = z.infer<typeof buyItemSchema>
 
+export function purchaseRequest(input: BuyItemInput, requestId: string, automatic: boolean): Action {
+  if (input.action === 'limits') return { op: 'purchasing.capabilities' }
+  if (input.action === 'status') return { op: 'purchasing.status', orderRef: input.orderRef }
+  if (input.action === 'receipt') return { op: 'purchasing.receipt', orderRef: input.orderRef }
+  const listing = {
+    url: input.url,
+    seller: input.seller,
+    product: input.product,
+    ...(input.variant ? { variant: input.variant } : {}),
+    quantity: input.quantity,
+    observedPrice: { currency: input.currency, minor: input.itemCents },
+  }
+  return {
+    op: automatic && input.action === 'buy' ? 'purchasing.buy' : 'purchasing.propose',
+    requestId,
+    listing,
+    ...(input.shippingCents !== undefined ? { shippingMinor: input.shippingCents } : {}),
+    ...(input.taxCents !== undefined ? { taxMinor: input.taxCents } : {}),
+    ...(input.recipientLabel ? { recipientLabel: input.recipientLabel } : {}),
+  }
+}
+
 export const buyItemDescription =
   'Request approval for a purchase, buy items within your limits, or check purchasing permissions through the owner’s private Money broker and Privacy.com single-use cards. ' +
   'Use action="limits" first to inspect your approval mode, remaining budget, and allowed stores. ' +
+  'Use action="propose" for review without checkout whenever approval is requested. ' +
   'Use action="buy" with the exact HTTPS product/checkout URL, store, item name, and price in integer cents: ' +
   'if your rules allow automatic checkout for this purchase, Sky issues a single-use Privacy card and completes virtual-browser checkout; ' +
   'otherwise (when set to Approve every purchase or outside your automatic rules) Sky queues an approval request in Needs You and Money without charging anything. ' +
@@ -129,33 +152,8 @@ export function createTerminalTools(progress?: (text: string) => void): ToolSet 
       description: buyItemDescription,
       inputSchema: buyItemSchema,
       execute: (input: BuyItemInput, options) => {
-        if (input.action === 'limits') {
-          return requestBroker({ op: 'purchasing.capabilities' }, options.abortSignal)
-        }
-        if (input.action === 'status') {
-          return requestBroker({ op: 'purchasing.status', orderRef: input.orderRef }, options.abortSignal)
-        }
-        if (input.action === 'receipt') {
-          return requestBroker({ op: 'purchasing.receipt', orderRef: input.orderRef }, options.abortSignal)
-        }
-        return requestBroker(
-          {
-            op: 'purchasing.buy',
-            requestId: input.requestId ?? `buy-${randomUUID().slice(0, 12)}`,
-            listing: {
-              url: input.url,
-              seller: input.seller,
-              product: input.product,
-              ...(input.variant ? { variant: input.variant } : {}),
-              quantity: input.quantity,
-              observedPrice: { currency: input.currency, minor: input.itemCents },
-            },
-            ...(input.shippingCents !== undefined ? { shippingMinor: input.shippingCents } : {}),
-            ...(input.taxCents !== undefined ? { taxMinor: input.taxCents } : {}),
-            ...(input.recipientLabel ? { recipientLabel: input.recipientLabel } : {}),
-          },
-          options.abortSignal,
-        )
+        const id = ('requestId' in input && input.requestId) || `buy-${randomUUID().slice(0, 12)}`
+        return requestBroker(purchaseRequest(input, id, true), options.abortSignal)
       },
     }),
     install_packages: tool({

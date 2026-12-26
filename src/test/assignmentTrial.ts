@@ -16,12 +16,13 @@ export async function withAssignment<T>(
   brief: string,
   run: (store: WorkstreamStore, id: string) => Promise<T>,
   document?: AgentDocument,
+  about = profile,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'sky-assignment-trial-'))
   const store = new WorkstreamStore(join(root, 'projects'), join(root, 'state'), root, () => '2025-06-01')
   try {
     await mkdir(join(root, 'me'))
-    await writeFile(join(root, 'me/about.md'), profile)
+    await writeFile(join(root, 'me/about.md'), about)
     const host = guestAssignments({
       store,
       now: () => now,

@@ -28,7 +28,8 @@ export async function requestBroker(
   try {
     const response = await fetch('http://localhost/request', options)
     if (response.ok) return (await response.json()) as Result
-    if (response.status === 409) return { ok: false, message: 'The agent broker is busy. This action was not started.' }
+    if (response.status === 409)
+      return { ok: false, state: 'not_started', message: 'The agent broker is busy. This action was not started.' }
   } catch {
     signal?.throwIfAborted()
   }

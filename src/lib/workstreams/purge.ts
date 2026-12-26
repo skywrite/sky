@@ -103,6 +103,7 @@ export async function planWorkstreamPurge(
   await add('state', path.join(stateDir, 'permissions', `${work.id}.json`))
   await add('state', path.join(stateDir, `${work.id}.review.json`))
   await add('state', path.join(stateDir, `${work.id}.terminal.json`))
+  await add('state', path.join(stateDir, `${work.id}.actions.json`))
   const permissions = path.join(stateDir, 'permissions')
   await workstreamFile(stateDir, path.join(permissions, 'probe'))
   for (const entry of await readdir(permissions, { withFileTypes: true })) {

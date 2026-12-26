@@ -340,6 +340,8 @@ test('permanent deletion removes owned content and authority but retains only re
       JSON.stringify({ workstreamId: work.id, reportingId: 'team', mode: 'send', target: 'Synthetic target' }),
     )
     await writeFile(path.join(f.store.stateDir, `${work.id}.review.json`), '{}')
+    const actions = path.join(f.store.stateDir, `${work.id}.actions.json`)
+    await writeFile(actions, '{"entries":[]}')
     const active = await status(() => f.store.purge(work.id, work.revision))
     const receipt = await f.store.delete(work.id, work.revision, NOW)
     const wrong = await status(() => f.store.purge(work.id, 'wrong-deletion'))
@@ -380,6 +382,7 @@ test('permanent deletion removes owned content and authority but retains only re
         await readOptional(path.join(folder, 'runs', 'review.md')),
         await readOptional(path.join(folder, 'deliveries', 'report.md')),
         await readOptional(grantFile),
+        await readOptional(actions),
         (await restarted.getGrant(work.id)).mode,
         next.id === `${work.id}-2`,
         Object.keys((await readWorkstreamPurges(f.root, f.store.dir))[0]).sort(),
@@ -391,6 +394,7 @@ test('permanent deletion removes owned content and authority but retains only re
         { id: work.id, revision: receipt.revision },
         { items: [], deleted: [], errors: [] },
         [409, 409, 409, 404],
+        undefined,
         undefined,
         undefined,
         undefined,

@@ -3,11 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createMoneyStore } from '#lib/money/store.ts'
+import { assignmentActions } from '#lib/workstreams/assignmentActions.ts'
+import { moneyRows } from '#service/handler/needsYou/money.ts'
 import { assert, test } from '#test'
+import { withAssignment } from '../../../test/assignmentTrial.ts'
 import { createAgentsHost } from '../host.ts'
 import { machine } from '../runtime.ts'
 import { beginInstallation, entry, reconcile, record } from '../software/state.ts'
-import { pressRelations } from '../types.ts'
+import { delegatedWork, pressRelations, verifiedCompletion } from '../types.ts'
 import { activityQuery } from './activity.ts'
 import { audit, sample } from './auditor.ts'
 import { webDecision } from './browser.ts'
@@ -138,10 +142,19 @@ test('Account scope, hosted approval and one-time delivery survive a worker rest
     ])
     const review = await worker.request(body)
     const duplicate = await worker.request(body)
+    const status = { op: 'review.status', reference: review.reference }
+    const pending = await worker.request(status)
     body.text = 'Changed later'
     const next = broker(f.host, f.b, f.open)
     const decisions = await Promise.all([next.review(review.reference!, true), next.review(review.reference!, true)])
     const history = await recent(f.local)
+    const resolved = await next.request(status)
+    assert({
+      given: 'a queued send, a broker restart and one confirmed provider response',
+      should: 'return only the review state without resending or exposing the message',
+      actual: [pending.state, resolved.state, resolved.content, resolved.messages, f.events.length],
+      expected: ['pending', 'completed', undefined, undefined, 1],
+    })
     const messages = await worker.request({ op: 'read', account: f.agent.id, target, query: 'second' })
     const draft = await worker.request({ ...body, op: 'draft' })
     const reopened = await next.request({ op: 'openDraft', target, account: f.agent.id, reference: draft.reference })
@@ -850,6 +863,77 @@ test('Activity pages remain stable while new events arrive', async () => {
       ],
       expected: [80, 6, 86, undefined],
     })
+  } finally {
+    await f.close()
+  }
+})
+
+test('An assignment can require one extra review without weakening the underlying account grant', async () => {
+  const f = await setup()
+  try {
+    await f.grant({ ...access, send: 'allow' })
+    const worker = broker(f.host, f.b, f.open)
+    const request = { op: 'send', account: f.agent.id, target, text: 'Catalog ready.', requireReview: true }
+    const queued = await worker.request(request)
+    const rejected = await worker.request({ ...request, requireReview: false })
+    await worker.review(queued.reference!, false)
+    const declined = await worker.request({ op: 'review.status', reference: queued.reference })
+    const wrong = await worker.request({ ...request, target: 'C9876543' })
+    assert({
+      given: 'an allowed send with an extra owner review, a decline, and an ungranted target',
+      should: 'keep the review one-way and refuse to expand the target grant',
+      actual: [queued.ok, !!queued.reference, rejected.ok, declined.state, wrong.ok, !!wrong.reference, f.events],
+      expected: [false, true, false, 'denied', false, false, []],
+    })
+  } finally {
+    await f.close()
+  }
+})
+
+test('The assignment journal, host grant and Needs You share one exact proposal without checkout', async () => {
+  const f = await setup()
+  try {
+    const money = createMoneyStore({ dataDir: join(f.owner, 'money') })
+    await money.saveAgentGrant(f.b.key, { level: 'propose' })
+    const host = broker(f.host, f.b, f.open, undefined, money)
+    const profile = ['Review the catalog.', '### Approvals', delegatedWork, verifiedCompletion].join('\n\n')
+    await withAssignment(
+      'Request approval for a lamp.',
+      async (store, id) => {
+        const work = (await store.get(id))!
+        const resume = () => assignmentActions(store, work, async (input) => host.request(input))
+        const order = {
+          action: 'buy' as const,
+          product: 'Reading lamp',
+          seller: 'Example',
+          url: 'https://example.org/lamp',
+          currency: 'USD',
+          quantity: 1,
+          itemCents: 1500,
+          shippingCents: 200,
+          taxCents: 100,
+        }
+        const signal = AbortSignal.timeout(5000)
+        const result = await resume().purchase(order, signal)
+        const duplicate = await resume().purchase({ ...order, requestId: 'another' }, signal)
+        const rows = await moneyRows(money)
+        const orders = await money.read((state) => state.orders)
+        assert({
+          given: 'a saved propose-only grant, a verified item with delivery costs and a retry',
+          should: 'surface exactly one review of the full amount without a payment attempt',
+          actual: [
+            result.ok,
+            result.state,
+            duplicate.reference === result.reference,
+            rows.map((r) => r.id),
+            orders.map((o) => [o.pricing.totalMinor, o.attempts.length]),
+          ],
+          expected: [true, 'proposed', true, ['money:order:' + result.reference], [[1800, 0]]],
+        })
+      },
+      undefined,
+      profile,
+    )
   } finally {
     await f.close()
   }

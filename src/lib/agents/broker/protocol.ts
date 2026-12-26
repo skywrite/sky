@@ -51,6 +51,7 @@ const compose = { ...address, text, subject: line.optional(), replyTo: line.opti
 const url = z.url({ protocol: /^https$/ }).max(2048)
 const form = z.strictObject({
   op: z.literal('submit'),
+  requireReview: z.literal(true).optional(),
   purpose: z.enum(['publish', 'signup']),
   url,
   destination: url,
@@ -60,7 +61,7 @@ const form = z.strictObject({
     .max(12),
   form: z.number().int().min(0).max(50),
 })
-const send = z.strictObject({ op: z.literal('send'), ...compose })
+const send = z.strictObject({ op: z.literal('send'), requireReview: z.literal(true).optional(), ...compose })
 const requestId = z
   .string()
   .trim()
@@ -83,8 +84,14 @@ const listing = z.strictObject({
   quantity: z.number().int().min(1).max(20).default(1),
   observedPrice: price,
 })
-export const action = z.discriminatedUnion('op', [
-  ...folderAction.options,
+const delivery = {
+  deliveryAddressId: orderRef.optional(),
+  recipientLabel: line.optional(),
+  shippingMinor: z.number().int().min(0).max(10_000_000).optional(),
+  taxMinor: z.number().int().min(0).max(10_000_000).optional(),
+}
+export const accountAction = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('review.status'), reference: id }),
   z.strictObject({ op: z.literal('accounts') }),
   z.strictObject({ op: z.literal('read'), ...address, query: line.optional(), thread: line.optional() }),
   z.strictObject({ op: z.literal('draft'), ...compose }),
@@ -92,31 +99,20 @@ export const action = z.discriminatedUnion('op', [
   send,
   z.strictObject({ op: z.literal('browse'), url }),
   form,
+])
+export const action = z.discriminatedUnion('op', [
+  ...folderAction.options,
+  ...accountAction.options,
   z.strictObject({ op: z.literal('purchasing.capabilities') }),
-  z.strictObject({ op: z.literal('purchasing.propose'), requestId, listing }),
-  z.strictObject({
-    op: z.literal('purchasing.quote'),
-    orderRef,
-    deliveryAddressId: orderRef.optional(),
-    recipientLabel: line.optional(),
-    shippingMinor: z.number().int().min(0).max(10_000_000).optional(),
-    taxMinor: z.number().int().min(0).max(10_000_000).optional(),
-  }),
+  z.strictObject({ op: z.literal('purchasing.propose'), requestId, listing, ...delivery }),
+  z.strictObject({ op: z.literal('purchasing.quote'), orderRef, ...delivery }),
   z.strictObject({
     op: z.literal('purchasing.purchase'),
     requestId,
     orderRef,
     quoteRevision: z.number().int().min(1),
   }),
-  z.strictObject({
-    op: z.literal('purchasing.buy'),
-    requestId,
-    listing,
-    deliveryAddressId: orderRef.optional(),
-    recipientLabel: line.optional(),
-    shippingMinor: z.number().int().min(0).max(10_000_000).optional(),
-    taxMinor: z.number().int().min(0).max(10_000_000).optional(),
-  }),
+  z.strictObject({ op: z.literal('purchasing.buy'), requestId, listing, ...delivery }),
   z.strictObject({ op: z.literal('purchasing.status'), orderRef }),
   z.strictObject({ op: z.literal('purchasing.receipt'), orderRef }),
 ])
