@@ -170,6 +170,19 @@ export const TASK_GROUPS = [
     ],
   },
   {
+    label: 'Automations',
+    tasks: [
+      {
+        id: 'automation-setup',
+        label: 'Automation setup',
+        description: 'Turn plain-language requests into validated automation proposals and follow-up questions',
+        instructions:
+          'Check installed commands, required arguments, available connections, and existing routines. Propose a validated charter or explain unmet requirements directly.',
+        role: 'reasoning',
+      },
+    ],
+  },
+  {
     label: 'Agents',
     tasks: [
       {

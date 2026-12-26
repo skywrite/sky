@@ -2,15 +2,22 @@ import * as path from 'node:path'
 import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import CommandContext from '#commands/lib/core/CommandContext.ts'
 import CommandService from '#commands/lib/core/CommandService.ts'
-import { withLock } from '#lib/outbox/files.ts'
+import { runAutomationSetup } from '#lib/automations/setup.ts'
+import type { AvailableConnection, ExistingAutomationSummary } from '#lib/automations/setupTypes.ts'
+import { validateAutomationCharter, type CommandParamSpec } from '#lib/automations/validate.ts'
+import { readJson, writeJson } from '#lib/jobs/files.ts'
+import { hash, withLock } from '#lib/outbox/files.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
 import type * as ConfigModule from '#shared/config.ts'
 import { exists, outputFile, readTextFile, rename } from '#shared/fs/mod.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import Automation from '#shared/models/Automation/mod.ts'
 import { setAutomationStatus } from '#shared/models/Automation/setStatus.ts'
-import { PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { describeTrigger, frameOf } from '#shared/models/Automation/trigger.ts'
+import { instantNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { defaultTrashDir } from '../attachments/keep.ts'
 import { automationCommands, configureAutomation, setupFromCharter } from './configure.ts'
+import { createAutomationDraftStore } from './drafts.ts'
 import type {
   AutomationsReport,
   AutomationsRoutesOptions,
@@ -20,22 +27,84 @@ import type {
   SaveOutcome,
 } from './mod.ts'
 
+export interface AutomationsHostOptions {
+  connections?: () => Promise<AvailableConnection[]>
+  trashDir?: string
+}
+
+interface OperationReceipt {
+  kind: 'create' | 'save'
+  name: string
+  contentsHash: string
+  at: string
+}
+
 /**
  * The automations page over the real notebook: reads are one in-process
  * automations:status run per request, so the page and the CLI can never
- * disagree; the two writes are as narrow as they sound — a textual status:
- * flip in the charter, and automations:run without a stamp.
+ * disagree; preview, conversational setup, creation, and edits all share
+ * the same command, argument, schedule, and permission validation gate.
  */
-
 export function createAutomationsHost(
   config: typeof ConfigModule,
   env: Record<string, string>,
+  hostOptions?: AutomationsHostOptions,
 ): AutomationsRoutesOptions {
   const service = () => new CommandService(CommandContext.server(config, env))
   const { automationsDir: managedDir, stateDir } = workstreamStoragePaths(config)
   const load = () => loadAutomationDir(config.DIR_AUTOMATIONS, [managedDir])
   // Migration and charter edits must agree on the current file before a rename can publish a late notebook copy.
   const write = <T>(action: () => Promise<T>) => withLock(path.join(stateDir, 'storage.lock'), action)
+  const drafts = createAutomationDraftStore(stateDir, hostOptions?.trashDir ?? defaultTrashDir(stateDir))
+
+  const opFile = (operationId: string) => path.join(stateDir, 'automation-ops', `${hash(operationId)}.json`)
+  const readOp = async (operationId: string): Promise<OperationReceipt | null> => {
+    const raw = await readJson(opFile(operationId))
+    if (!raw || typeof raw !== 'object') return null
+    return raw as OperationReceipt
+  }
+  const writeOp = (operationId: string, receipt: OperationReceipt) => writeJson(opFile(operationId), receipt)
+
+  const getCommandParams = async (run: string): Promise<Record<string, CommandParamSpec> | undefined> => {
+    try {
+      const command = await service().get(run)
+      return command.description.params as Record<string, CommandParamSpec> | undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const validateCharter = async (name: string, contents: string, revising: boolean) => {
+    const [{ byName }, manifest] = await Promise.all([load(), getManifest()])
+    return validateAutomationCharter(name, contents, {
+      commands: automationCommands(manifest),
+      existingNames: new Set(byName.keys()),
+      revising,
+      getCommandParams,
+    })
+  }
+
+  const existingSummaries = async (): Promise<ExistingAutomationSummary[]> => {
+    const { byName } = await load()
+    const rows: ExistingAutomationSummary[] = []
+    for (const [name, entry] of byName) {
+      try {
+        const automation = Automation.fromMarkdown(await readTextFile(entry.path), name)
+        rows.push({
+          name,
+          run: automation.run,
+          commands: automation.commands,
+          trigger: describeTrigger(automation.trigger),
+          frame: frameOf(automation.trigger),
+          state: automation.status,
+          brief: automation.brief,
+        })
+      } catch {
+        // Unreadable charters are surfaced separately on the status report.
+      }
+    }
+    return rows.sort((a, b) => a.name.localeCompare(b.name))
+  }
 
   return {
     commands: async () => automationCommands(await getManifest()),
@@ -47,25 +116,47 @@ export function createAutomationsHost(
     },
 
     preview: async (setup) => {
-      const { byName } = await load()
+      const [{ byName }, manifest] = await Promise.all([load(), getManifest()])
+      const commands = automationCommands(manifest)
       const entry = setup.revise ? byName.get(setup.revise) : undefined
       const draft = configureAutomation(setup, {
-        commands: automationCommands(await getManifest()),
+        commands,
         existingNames: new Set(byName.keys()),
         today: PlainDate.today(),
         current: entry ? { name: setup.revise!, contents: await readTextFile(entry.path) } : undefined,
       })
-      const automation = Automation.fromMarkdown(draft.contents, draft.name)
-      for (const step of automation.commands) {
-        const command = await service().get(step.run)
-        for (const [name, param] of Object.entries(command.description.params ?? {})) {
-          if (!param.optional && param.default === undefined && step.args[name] === undefined) {
-            throw new Error(`${step.run} needs an argument: ${name}.`)
-          }
-        }
-      }
+      const checked = await validateAutomationCharter(draft.name, draft.contents, {
+        commands,
+        existingNames: new Set(byName.keys()),
+        revising: Boolean(setup.revise),
+        getCommandParams,
+      })
+      if (!checked.ok) throw new Error(checked.message)
       return draft
     },
+
+    setup: async (input, signal) => {
+      const ctx = CommandContext.server(config, env)
+      return runAutomationSetup(
+        input,
+        {
+          today: PlainDate.today(),
+          nowTime: ctx.systemNow.time,
+          commands: async () => automationCommands(await getManifest()),
+          getCommandParams,
+          existingAutomations: existingSummaries,
+          connections: hostOptions?.connections,
+          readCharter: async (name) => {
+            const { byName } = await load()
+            const entry = byName.get(name)
+            return entry ? readTextFile(entry.path) : null
+          },
+        },
+        signal,
+      )
+    },
+
+    drafts,
 
     status: async (): Promise<AutomationsReport> => {
       const result = await service().run('automations:status', { verbose: false })
@@ -113,45 +204,61 @@ export function createAutomationsHost(
       return result.data
     },
 
-    create: (name, contents) =>
+    create: (name, contents, operationId) =>
       write(async (): Promise<CreateOutcome> => {
-        let automation: Automation
-        try {
-          automation = Automation.fromMarkdown(contents, name)
-        } catch (err) {
-          return { kind: 'invalid', message: err instanceof Error ? err.message : String(err) }
+        const contentsHash = hash(contents)
+        if (operationId) {
+          const prev = await readOp(operationId)
+          if (prev && prev.kind === 'create' && prev.name === name && prev.contentsHash === contentsHash) {
+            return { kind: 'created' }
+          }
         }
-        if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-          return { kind: 'invalid', message: `name "${name}" is not kebab-case` }
-        }
+
+        const { byName, errors } = await load()
+        const fileCheck = byName.has(name) || errors.some((error) => path.basename(error.path, '.md') === name)
+        if (fileCheck) return { kind: 'exists' }
+
+        const checked = await validateCharter(name, contents, false)
+        if (!checked.ok) return { kind: 'invalid', message: checked.message }
+
         const file = path.join(
-          automation.run === 'workstreams:scan' ? managedDir : config.DIR_AUTOMATIONS,
+          checked.automation.run === 'workstreams:scan' ? managedDir : config.DIR_AUTOMATIONS,
           `${name}.md`,
         )
-        const { byName, errors } = await load()
-        if (byName.has(name) || (await exists(file))) return { kind: 'exists' }
-        if (errors.some((error) => path.basename(error.path, '.md') === name)) return { kind: 'exists' }
+        if (await exists(file)) return { kind: 'exists' }
 
         const temp = `${file}.tmp`
         await outputFile(temp, contents)
         await rename(temp, file)
+        if (operationId) {
+          await writeOp(operationId, { kind: 'create', name, contentsHash, at: instantNow() })
+        }
         return { kind: 'created' }
       }),
 
-    save: (name, contents) =>
+    save: (name, contents, operationId) =>
       write(async (): Promise<SaveOutcome> => {
+        const contentsHash = hash(contents)
+        if (operationId) {
+          const prev = await readOp(operationId)
+          if (prev && prev.kind === 'save' && prev.name === name && prev.contentsHash === contentsHash) {
+            return { kind: 'saved' }
+          }
+        }
+
         const { byName } = await load()
         const entry = byName.get(name)
         if (!entry) return { kind: 'missing' }
-        try {
-          Automation.fromMarkdown(contents, name)
-        } catch (err) {
-          return { kind: 'invalid', message: err instanceof Error ? err.message : String(err) }
-        }
+
+        const checked = await validateCharter(name, contents, true)
+        if (!checked.ok) return { kind: 'invalid', message: checked.message }
 
         const temp = `${entry.path}.tmp`
         await outputFile(temp, contents)
         await rename(temp, entry.path)
+        if (operationId) {
+          await writeOp(operationId, { kind: 'save', name, contentsHash, at: instantNow() })
+        }
         return { kind: 'saved' }
       }),
   }

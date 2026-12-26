@@ -572,9 +572,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
       ),
     )
 
-  // The automations page's data: the status report. The page itself is /automations, below.
+  // The automations page's data: the status report, drafts, setup, and dictation. The page itself is /automations, below.
   if (automations) {
-    app.route('/automations/_api', createAutomationRoutes(automations))
+    app.route('/automations/_api', createAutomationRoutes(automations, dictation))
   }
   if (options.outbox) app.route('/outbox/_api', createOutboxRoutes(options.outbox))
   if (options.extensions) app.route('/extensions/_api', createExtensionRoutes(options.extensions))
@@ -1204,7 +1204,9 @@ export function createHttpApp(options: HttpHandlerOptions): Hono {
   )
   app.get('/automations/*', (c) => {
     // A data path with no automations host stays a 404, not a page.
-    if (c.req.path.startsWith('/automations/_api/')) return c.json(jsend.fail({ message: 'Not found.' }), 404)
+    if (c.req.path === '/automations/_api' || c.req.path.startsWith('/automations/_api/')) {
+      return c.json(jsend.fail({ message: 'Not found.' }), 404)
+    }
     return c.html(renderAppHtml('sky'))
   })
 

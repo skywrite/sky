@@ -5,7 +5,8 @@ import { getManifest } from '#commands/all/cli/_commandsManifest.ts'
 import { Arg, Command, CommandResult, Flag } from '#commands/mod.ts'
 import type { CommandArgs, CommandDescription, InferParams } from '#commands/mod.ts'
 import { workstreamStoragePaths } from '#lib/workstreams/storagePaths.ts'
-import { aiModel } from '#shared/ai/models.ts'
+import { getProfile, resolveProfile, taskProfile } from '#shared/ai/models.ts'
+import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { readTextFile } from '#shared/fs/mod.ts'
 import { loadAutomationDir } from '#shared/models/Automation/loadAutomationDir.ts'
 import Automation, { type AutomationCommandStep } from '#shared/models/Automation/mod.ts'
@@ -49,7 +50,11 @@ declare module '#commands/lib/core/CommandTypesRegistry.ts' {
 
 const DraftSchema = z.object({
   name: z.string().describe('kebab-case charter file name, without .md'),
-  contents: z.string().describe('the complete charter file: frontmatter and the brief body'),
+  contents: z.string().describe('the complete charter file: frontmatter and the brief body, or empty when unmet'),
+  unmet: z
+    .string()
+    .optional()
+    .describe('plain-language explanation of what is missing when no installed command can fulfill the request'),
 })
 
 /**
@@ -171,15 +176,21 @@ export default class AutomationsDraftTask extends Command {
     for (let attempt = 0; attempt < 2 && problem; attempt++) {
       let object: z.infer<typeof DraftSchema>
       try {
-        const result = await generateText({
-          ...aiModel('balanced'),
-          output: Output.object({ schema: DraftSchema }),
-          instructions: systemPrompt,
-          prompt,
-        })
+        const result = await runWithUsageSource('automations:draft', () =>
+          generateText({
+            ...resolveProfile(getProfile(taskProfile('automation-setup'))),
+            output: Output.object({ schema: DraftSchema }),
+            instructions: systemPrompt,
+            prompt,
+          }),
+        )
         object = result.output
       } catch (err) {
         return CommandResult.error(err as Error, 'The draft model call failed')
+      }
+
+      if (object.unmet?.trim() && !object.contents.trim()) {
+        return CommandResult.fail(object.unmet.trim())
       }
 
       name = revise ?? object.name

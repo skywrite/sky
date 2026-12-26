@@ -1,6 +1,15 @@
 import { Hono } from 'hono'
+import { z } from 'zod'
+import {
+  AutomationSetupRequestSchema,
+  type AutomationSetupRequest,
+  type AutomationSetupResponse,
+} from '#lib/automations/setupTypes.ts'
+import type { DictationNames } from '#lib/dictation/names.ts'
 import type { AutomationCommandStep } from '#shared/models/Automation/mod.ts'
+import { createDictationRoutes } from '../day/dictation.ts'
 import { AutomationSetupSchema, setupFromDraft, type AutomationCommand, type AutomationSetup } from './configure.ts'
+import { AutomationDraftError, AutomationDraftSchema, type AutomationDraftStore } from './drafts.ts'
 
 /**
  * Automations — the machine's own jobs, read for the page at /automations.
@@ -9,8 +18,9 @@ import { AutomationSetupSchema, setupFromDraft, type AutomationCommand, type Aut
  * folder with its trigger, state and last run, plus the charters that could
  * not be read. It is the same picture `automations:status` prints, and the
  * production host builds it by running that command in-process, so the CLI
- * and the page can never disagree. Command selection and written requests
- * produce previews; create/save make the reviewed charters real.
+ * and the page can never disagree. Command selection and conversational setup
+ * produce durable draft proposals; revision-bound approval makes the reviewed
+ * charter real.
  */
 
 /** Whether a run changed anything — `nothing` is a result, not a failure */
@@ -110,14 +120,26 @@ export interface AutomationsRoutesOptions {
    * with a person-readable message when the draft cannot be produced.
    */
   draft: (request: string, revise?: string) => Promise<DraftReport>
+  /** Client-independent conversational setup turn backed by ChatEngine. */
+  setup?: (input: AutomationSetupRequest, signal?: AbortSignal) => Promise<AutomationSetupResponse>
+  /** Durable draft storage, revision checks, discard tombstones, and revision-bound approval. */
+  drafts?: AutomationDraftStore
   /** Write a drafted charter as a new file; never overwrites */
-  create: (name: string, contents: string) => Promise<CreateOutcome>
+  create: (name: string, contents: string, operationId?: string) => Promise<CreateOutcome>
   /** Overwrite one existing charter with revised contents */
-  save: (name: string, contents: string) => Promise<SaveOutcome>
+  save: (name: string, contents: string, operationId?: string) => Promise<SaveOutcome>
 }
 
-export function createAutomationRoutes(options: AutomationsRoutesOptions): Hono {
+function handleDraftError(err: unknown): { status: 400 | 404 | 409 | 500 | 503; message: string } {
+  if (err instanceof AutomationDraftError) return { status: err.status, message: err.message }
+  if (err instanceof z.ZodError) return { status: 400, message: err.issues.map((issue) => issue.message).join('; ') }
+  return { status: 500, message: err instanceof Error ? err.message : String(err) }
+}
+
+export function createAutomationRoutes(options: AutomationsRoutesOptions, dictation?: DictationNames): Hono {
   const app = new Hono()
+
+  app.route('/', createDictationRoutes(null, undefined, dictation))
 
   app.get('/automation/:name/file', async (c) => {
     try {
@@ -152,6 +174,98 @@ export function createAutomationRoutes(options: AutomationsRoutesOptions): Hono 
       return c.json(await options.preview(parsed.data))
     } catch (err) {
       return c.json({ message: err instanceof Error ? err.message : String(err) }, 400)
+    }
+  })
+
+  app.post('/setup', async (c) => {
+    if (!options.setup) return c.json({ message: 'Conversational setup is unavailable on this host.' }, 501)
+    const parsed = AutomationSetupRequestSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    try {
+      return c.json(await options.setup(parsed.data, c.req.raw.signal))
+    } catch (err) {
+      return c.json({ message: err instanceof Error ? err.message : String(err) }, 502)
+    }
+  })
+
+  app.get('/drafts', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts) return c.json([])
+    try {
+      return c.json(await options.drafts.list())
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
+    }
+  })
+
+  app.get('/drafts/:id', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts) return c.json({ empty: true })
+    try {
+      return c.json(await options.drafts.get(c.req.param('id')))
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
+    }
+  })
+
+  app.post('/drafts', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts) return c.json({ message: 'Durable drafts are unavailable on this host.' }, 501)
+    const parsed = z
+      .object({ revision: z.number().int().nonnegative(), data: AutomationDraftSchema })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    try {
+      return c.json(await options.drafts.save(parsed.data.data, parsed.data.revision))
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
+    }
+  })
+
+  app.post('/drafts/:id/discard', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts) return c.json({ message: 'Durable drafts are unavailable on this host.' }, 501)
+    const parsed = z
+      .object({ revision: z.number().int().nonnegative() })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    try {
+      return c.json(await options.drafts.discard(c.req.param('id'), parsed.data.revision))
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
+    }
+  })
+
+  app.post('/drafts/:id/approve', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    if (!options.drafts) return c.json({ message: 'Durable drafts are unavailable on this host.' }, 501)
+    const parsed = z.object({ revision: z.number().int().positive() }).safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ message: parsed.error.issues.map((issue) => issue.message).join('; ') }, 400)
+    const id = c.req.param('id')
+    try {
+      const result = await options.drafts.approve(id, parsed.data.revision, async (draft, proposal) => {
+        const operationId = `draft:${id}:r${parsed.data.revision}`
+        if (draft.revise) {
+          const outcome = await options.save(draft.revise, proposal.contents, operationId)
+          if (outcome.kind === 'missing') throw new AutomationDraftError(`No automation named "${draft.revise}".`, 404)
+          if (outcome.kind === 'invalid') throw new AutomationDraftError(outcome.message, 400)
+          return { name: draft.revise, revised: true }
+        }
+        const outcome = await options.create(proposal.name, proposal.contents, operationId)
+        if (outcome.kind === 'exists') {
+          throw new AutomationDraftError(`A charter named "${proposal.name}" already exists.`, 409)
+        }
+        if (outcome.kind === 'invalid') throw new AutomationDraftError(outcome.message, 400)
+        return { name: proposal.name, revised: false }
+      })
+      return c.json(result)
+    } catch (err) {
+      const failure = handleDraftError(err)
+      return c.json({ message: failure.message }, failure.status)
     }
   })
 
@@ -212,12 +326,18 @@ export function createAutomationRoutes(options: AutomationsRoutesOptions): Hono 
   })
 
   app.post('/create', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { name?: unknown; contents?: unknown } | null
+    const body = (await c.req.json().catch(() => null)) as {
+      name?: unknown
+      contents?: unknown
+      operationId?: unknown
+    } | null
     const name = typeof body?.name === 'string' ? body.name : ''
     const contents = typeof body?.contents === 'string' ? body.contents : ''
+    const operationId =
+      typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim() : undefined
     if (!name || !contents) return c.json({ message: 'Missing required fields: name, contents' }, 400)
     try {
-      const outcome = await options.create(name, contents)
+      const outcome = await options.create(name, contents, operationId)
       if (outcome.kind === 'exists') return c.json({ message: `A charter named "${name}" already exists.` }, 409)
       if (outcome.kind === 'invalid') return c.json({ message: outcome.message }, 400)
       return c.json({ ok: true })
@@ -228,11 +348,13 @@ export function createAutomationRoutes(options: AutomationsRoutesOptions): Hono 
 
   app.post('/automation/:name/save', async (c) => {
     const name = c.req.param('name')
-    const body = (await c.req.json().catch(() => null)) as { contents?: unknown } | null
+    const body = (await c.req.json().catch(() => null)) as { contents?: unknown; operationId?: unknown } | null
     const contents = typeof body?.contents === 'string' ? body.contents : ''
+    const operationId =
+      typeof body?.operationId === 'string' && body.operationId.trim() ? body.operationId.trim() : undefined
     if (!contents) return c.json({ message: 'Missing required field: contents' }, 400)
     try {
-      const outcome = await options.save(name, contents)
+      const outcome = await options.save(name, contents, operationId)
       if (outcome.kind === 'missing') return c.json({ message: `No automation named "${name}".` }, 404)
       if (outcome.kind === 'invalid') return c.json({ message: outcome.message }, 400)
       return c.json({ ok: true })

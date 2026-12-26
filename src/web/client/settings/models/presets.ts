@@ -21,6 +21,7 @@ export const taskIcon: Record<TaskId, ModelIconName> = {
   'group-title': 'layers',
   'group-connections': 'decision',
   'agent-builder': 'chat',
+  'automation-setup': 'clock',
   'agent-identity': 'notes',
   'agent-coding': 'laptop',
   'migration-review': 'search',

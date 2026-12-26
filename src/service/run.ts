@@ -47,6 +47,7 @@ import { Instant, instantNow, PlainDate, ZonedDateTime } from '#universal/dates/
 import { hold } from './activity.ts'
 import { guestScheduler, startGuestScheduler, workerProgress, type ScheduleCheck } from './guestScheduler.ts'
 import { involvementPeer, maintenanceRequest } from './handler/agents/bridge.ts'
+import { summarizeAvailableConnections } from './handler/automations/connections.ts'
 import { createAutomationsHost } from './handler/automations/createAutomationsHost.ts'
 import { createChatHost } from './handler/chat/createSession.ts'
 import { createClockHost } from './handler/clock/createClockHost.ts'
@@ -242,6 +243,7 @@ const money = createMoneyStore({
   dataDir: path.join(config.DIR_USER_DATA, 'money'),
   privacy: createPrivacyConnectionHost(new KeychainSecretsProvider()),
 })
+const settings = createSettingsHost(money)
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,
@@ -259,7 +261,7 @@ const server = createServer({
   tailnet: tailnetIdentity(),
   chat: createChatHost(config, env.toObject()),
   voice: createVoiceHost(config, env.toObject(), { needsResponse }),
-  settings: createSettingsHost(money),
+  settings,
   places: {
     placesDir: config.DIR_PLACES,
     stateDir: config.DIR_STATE,
@@ -281,7 +283,9 @@ const server = createServer({
   meetings: createMeetingsHost(config, () => server.markdownStore, store),
   agents,
   money,
-  automations: createAutomationsHost(config, env.toObject()),
+  automations: createAutomationsHost(config, env.toObject(), {
+    connections: () => summarizeAvailableConnections(settings.connections),
+  }),
   outbox: createOutboxHost(config, env.toObject()),
   extensions: createExtensionsHost(config, env.toObject(), () => reload.request('extensions reloaded')),
   workstreams,

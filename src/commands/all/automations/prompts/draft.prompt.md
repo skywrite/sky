@@ -74,8 +74,9 @@ What a good outcome looks like.
 Two or three short paragraphs in the owner's voice: why this matters, and what a good
 outcome looks like. Plain sentences, one thought per line. State only what the named
 command actually does — never promise judgment, drafting, or approvals the command
-does not have. If the request asks for more than the catalog can do, still write the
-closest honest charter and say the limit plainly in the brief.
+does not have. Never substitute an unrelated command just to return a charter when the
+catalog cannot satisfy the request; instead return `unmet` explaining clearly what is
+missing while leaving `contents` empty.
 
 ## Scheduling judgment
 
