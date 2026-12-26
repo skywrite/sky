@@ -7,6 +7,7 @@ import {
   type ReviewDefaults,
   type Session,
 } from '#lib/coding/desktop.ts'
+import { wasApplied } from '#lib/involvement/application.ts'
 import type { ReviewAction } from '#lib/involvement/owner.ts'
 import type { Decision, ReviewCheck } from '#lib/involvement/protocol.ts'
 import { reviewChoices } from '../lib/reviewChoices.ts'
@@ -44,20 +45,26 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
   }
   const acts: Act[] = []
   const { brief, assessment, desktop, session, discussion } = details ?? {}
+  const applied = wasApplied(discussion?.application)
+  const ready = discussion?.final?.recommendation === 'ready'
+  const awaitingApproval = ready && !discussion.application
+  const canResume = !discussion?.final || (ready && !applied)
   const selected = draft ?? (desktop && reviewSelection(desktop))
   const choices = desktop && selected && reviewChoices(desktop, selected)
   const canChoose =
-    !session && !discussion?.final && assessment && desktop && desktop.harnesses.length > 0 && desktop.spaces.length > 0
+    !session && canResume && assessment && desktop && desktop.harnesses.length > 0 && desktop.spaces.length > 0
   const desktopProblem =
     details?.desktopProblem ?? (session ? desktop?.spaceProblem : (choices?.spaceProblem ?? choices?.harnessProblem))
   if (details) {
     if (session && desktop) {
-      const legacy = session.destination.harness === 'codex' && !discussion && assessment
+      const legacy = session.destination.harness === 'codex' && !session.approval && canResume && assessment
       if (legacy)
         acts.push({
-          label: 'Start discussion in Codex',
+          label: discussion ? 'Resume in a new Codex tab' : 'Start discussion in Codex',
           primary: true,
-          effect: `The existing tab can’t reach ${need.name}. Open a new Herdr tab where Codex can ask for revisions and tests directly. The original tab stays open.`,
+          effect: discussion
+            ? 'This tab predates in-chat approval. Continue the same review in a new tab. The original tab stays open.'
+            : `Open a new Herdr tab where Codex can work with ${need.name} and ask for your approval. The original tab stays open.`,
           run: async () => {
             await act({
               action: 'open',
@@ -72,8 +79,11 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
         })
       acts.push({
         label: 'Continue in Herdr',
-        primary: !legacy && !discussion?.final,
-        effect: notice || 'Return to the existing ' + harnessNames[session.destination.harness] + ' review.',
+        primary: !legacy && (!discussion?.final || awaitingApproval),
+        effect:
+          awaitingApproval && session.approval
+            ? 'Choose Allow in Codex to apply this diff and run checks. Changes stay uncommitted.'
+            : notice || 'Return to the existing ' + harnessNames[session.destination.harness] + ' review.',
         run: async () => {
           const result = await act({ action: 'continue' })
           if (result.closed) {
@@ -89,7 +99,7 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
         primary: true,
         effect:
           harness === 'codex'
-            ? `Opens a Herdr tab. Codex can ask ${need.name} to revise and test the change in the agent’s VM, then propose final fixes here.`
+            ? `Codex works with ${need.name} in Herdr and asks you there before applying the reviewed fix.`
             : `Shares the proposal and diff with ${harnessNames[harness]} for review in a new Herdr tab.`,
         run: async () => {
           if (!space) return
@@ -105,26 +115,27 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
         },
       })
     }
-    acts.push(
-      {
-        label: 'Ask for changes',
-        step: {
-          label: 'What should change?',
-          placeholder: 'Add a test that reproduces the failure',
-          send: 'Send to ' + need.name,
-          effect: 'Sky delivers your feedback when the agent connects. A revised proposal will come back for review.',
-        },
-        run: (feedback) => decide({ action: 'changes', feedback }, 'Requested changes from ' + need.name + '.'),
+    acts.push({
+      label: 'Ask for changes',
+      step: {
+        label: 'What should change?',
+        placeholder: 'Add a test that reproduces the failure',
+        send: 'Send to ' + need.name,
+        effect: 'Sky delivers your feedback when the agent connects. A revised proposal will come back for review.',
       },
-      {
+      run: (feedback) => decide({ action: 'changes', feedback }, 'Requested changes from ' + need.name + '.'),
+    })
+    if (!applied)
+      acts.push({
         label: 'Keep local',
         run: () => decide({ action: 'local' }, 'The fix stays with ' + need.name + '.'),
-      },
-      {
-        label: 'Mark incorporated',
-        run: () => decide({ action: 'incorporated' }, 'You marked the change as incorporated.'),
-      },
-    )
+      })
+    acts.push({
+      label: 'Mark incorporated',
+      primary: discussion?.application?.status === 'verified',
+      effect: 'Tells ' + need.name + ' you incorporated the change. Leaves your working copy as is.',
+      run: () => decide({ action: 'incorporated' }, 'You marked the change as incorporated.'),
+    })
   }
 
   return (
@@ -228,15 +239,16 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           )}
           {desktopProblem && <p className="sky-ny-suggests">{desktopProblem}</p>}
           {notice && !session && <p role="status">{notice}</p>}
-          <p className="sky-review-hint">
-            {discussion
-              ? `Your decision ends the review and goes back to ${need.name}.`
-              : `Decisions go back to ${need.name} on the next connection.`}{' '}
-            No code is applied here.
-          </p>
+          {!applied && (
+            <p className="sky-review-hint">Feedback here goes to {need.name} and leaves your files unchanged.</p>
+          )}
         </>
       )}
-      <Actions navigate={navigate} ready={!!session || !!selected?.space} acts={[...acts, tomorrow(props)]} />
+      <Actions
+        navigate={navigate}
+        ready={applied || !!session || !!selected?.space}
+        acts={[...acts, tomorrow(props)]}
+      />
     </Sheet>
   )
 }

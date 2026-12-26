@@ -6,7 +6,7 @@ import { Block, OnOff, refusalOf, Row, UNREACHABLE } from './settingsBlocks.tsx'
 import './CodingHarnessPane.css'
 
 const modes: Record<CodingHarness, string> = {
-  codex: 'Codex opens in a read-only sandbox.',
+  codex: 'Codex reviews with your agent. Only your approval in Herdr lets Sky apply and check the reviewed diff.',
   claude: 'Claude Code opens in plan mode.',
   pi: 'Pi can read and search files during the review.',
 }

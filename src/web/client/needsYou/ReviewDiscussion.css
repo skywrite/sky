@@ -15,6 +15,10 @@
   margin: 0;
   white-space: pre-wrap;
 }
+.sky-review-discussion .sky-review-result {
+  margin-bottom: 12px;
+  color: var(--sky-text-2);
+}
 .sky-review-discussion summary,
 .sky-review-evidence summary {
   cursor: pointer;

@@ -6,7 +6,11 @@ export function isAgentRequest(need: Need) {
 }
 
 export function waitingOnOwner(need: Need) {
-  return (need.type === 'assignment' && need.status === 'waiting') || (need.type === 'page' && need.blocked)
+  return (
+    (need.type === 'assignment' && need.status === 'waiting') ||
+    (need.type === 'page' && need.blocked) ||
+    (need.type === 'code-review' && need.stage === 'approval')
+  )
 }
 
 /** A request can need an answer without stopping the agent or having a deadline. */

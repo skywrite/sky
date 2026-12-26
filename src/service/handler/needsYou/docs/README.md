@@ -11,9 +11,9 @@ Its count sits under Today in the sidebar, and in the sheet behind the day's dat
 [Waiting On](../../../../lib/waitingOn/docs/README.md) is its counterpart: what others owe the owner.
 
 Agent requests stay visible above the folded list.
-**Waiting on You** comes first for work blocked on the owner, followed by urgent items.
-**From Agents** holds the remaining requests, including [code reviews](../../../../lib/agents/docs/README.md#requesting-an-owner-review)
-and questions the agent can keep working through.
+**Waiting on You** comes first for work blocked on the owner, including
+[code reviews awaiting approval](../../../../lib/agents/docs/README.md#requesting-an-owner-review), followed by urgent items.
+**From Agents** holds the remaining requests and questions the agent can keep working through.
 Each request appears once.
 An agent's **Work** tab uses the same report, scoped to that agent, so a decision made in either place settles the same request.
 

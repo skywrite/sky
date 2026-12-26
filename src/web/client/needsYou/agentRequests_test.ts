@@ -33,14 +33,23 @@ test('Agent requests share one place with their deadline or hold and belong to t
     { ...page, id: 'purchase', registration: undefined, via: 'Money', href: '/money/purchases/sample' },
     { ...page, id: 'urgent', urgent: true },
     { ...page, id: 'regular', agent: undefined, via: 'decisions' },
+    {
+      ...base,
+      id: 'approval',
+      type: 'code-review',
+      projectName: 'Sky',
+      reviewing: true,
+      proposal: 'two',
+      stage: 'approval',
+    },
   ]
   assert({
     given: 'a dated hold, an in-progress question, an agent purchase and two other registrations',
     should: 'keep each request in exactly one section and surface only this agent’s requests in priority order',
     actual: [items.map(groupOf), requestsFor(agent, items).map((r) => r.id)],
     expected: [
-      ['agents', 'agents', 'waiting', 'waiting', 'agents', 'agents', 'agents', 'urgent', 'later'],
-      ['ask', 'maintenance', 'urgent', 'proposal', 'purchase', 'question'],
+      ['agents', 'agents', 'waiting', 'waiting', 'agents', 'agents', 'agents', 'urgent', 'later', 'waiting'],
+      ['ask', 'maintenance', 'approval', 'urgent', 'proposal', 'purchase', 'question'],
     ],
   })
 })

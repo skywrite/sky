@@ -751,11 +751,19 @@ test(
           await discussion.getByText(recommendation.summary).waitFor()
           await maybeScreenshot(page, 'review-final-phone.png', { animations: 'disabled' })
           const fits = await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
-          await button('Keep local').click()
-          await page.getByText('The fix stays with Atlas.').waitFor()
+          await note(install.code, source, 'export const ready = false\n')
+          await session.approve(async () => 'decline')
+          await discussion.getByText('You declined the change').waitFor()
+          await page.getByText(/Choose Allow in Codex/).waitFor({ state: 'detached' })
+          await maybeScreenshot(page, 'review-declined-phone.png', { animations: 'disabled' })
+          await session.approve(async () => 'accept')
+          await discussion.getByText('Applied locally · checks passed').waitFor()
+          await maybeScreenshot(page, 'review-verified-phone.png', { animations: 'disabled' })
+          await button('Mark incorporated').click()
+          await page.getByText('You marked the change as incorporated.').waitFor()
           assert({
             given: 'the final recommendation on a phone',
-            should: 'show the same decision, preserve the layout and leave execution to the owner',
+            should: 'show the terminal approval result live, preserve the layout and let the owner settle separately',
             actual: [fits, await owner.pending(agent), commands.length],
             expected: [true, [], 1],
           })

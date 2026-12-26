@@ -27,8 +27,14 @@ export function useReviewDetails(url: string, registration: string) {
 
   // Only watch an open discussion. Keep the displayed diff, selection and any
   // unfinished owner feedback intact while the reviewer waits for the guest.
+  const thread = details?.discussion
   const watching =
-    !!details?.discussion && !details.discussion.final && details.session?.destination.harness === 'codex'
+    !!thread &&
+    details?.session?.destination.harness === 'codex' &&
+    (!thread.final ||
+      (thread.final.recommendation === 'ready' &&
+        thread.application?.status !== 'verified' &&
+        thread.application?.status !== 'failed'))
   const seen = details?.seen
   const problem = details?.discussion?.problem
   useEffect(() => {
