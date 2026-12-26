@@ -39,7 +39,7 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
     withProcessLock(file + '.lock', async () => {
       const settings = await access()
       if (!settings.enabled) return { denied: 'off' }
-      if (!tokenCheck) {
+      if (tokenCheck !== true) {
         const entry = await counts()
         if (settings.dailyRequests !== undefined && entry.requests >= settings.dailyRequests) {
           return { denied: 'daily-requests', limit: settings.dailyRequests }
@@ -47,6 +47,7 @@ export function ledger(dir: string, today = () => PlainDate.today().ymd) {
         if (image && settings.dailyImages !== undefined && entry.images >= settings.dailyImages) {
           return { denied: 'daily-images', limit: settings.dailyImages }
         }
+        if (tokenCheck === 'probe') return true
         entry.requests++
         if (image) entry.images++
         const name = provider + '/' + model

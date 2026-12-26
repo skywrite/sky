@@ -214,10 +214,18 @@ test('Model use is reserved atomically, unlimited by default, ignores token chec
     const simultaneous = await Promise.all([image(), image()])
     const allowed = await chat()
     const exhausted = await chat()
+    const atCapacity = await account.reserve('anthropic', '', false, 'probe')
     const tokenWhileCapped = await tokens()
     const next = ledger(dir, () => day)
     const saved = await next.counts()
     day = '2026-01-04'
+    const reset = await next.reserve('anthropic', '', false, 'probe')
+    assert({
+      given: 'a recovery probe at the daily limit and another after reset',
+      should: 'enforce the host limit without charging for the probe',
+      actual: [atCapacity, reset, (await next.counts()).requests],
+      expected: [{ denied: 'daily-requests', limit: 2 }, true, 0],
+    })
     const fresh = await image()
     // Clearing optional limits restores unlimited access.
     await next.save({ enabled: true })
@@ -276,4 +284,79 @@ test('Model use is reserved atomically, unlimited by default, ignores token chec
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('Shared models distinguish local tool data from provider operations at the same depth', async () => {
+  const address = 'https://example.org/catalog'
+  const input = { url: address, attachments: [{ file_id: 'inline' }], tools: ['sample'], nested: { container: {} } }
+  const history = { type: 'tool_use', name: 'read_public_page', id: 'toolu_sample', input }
+  const body = (content: unknown[], role = 'assistant') => ({
+    model: 'claude-opus-5-6',
+    tools: [
+      { name: 'read_public_page', input_schema: { type: 'object', properties: { attachments: { type: 'array' } } } },
+    ],
+    messages: [{ role, content }],
+  })
+  let charged = 0
+  const submit = (request: Call) =>
+    forward(
+      request,
+      new AbortController().signal,
+      async () => {
+        charged++
+        return true
+      },
+      (async (_url, options) => new Response(String(options?.body))) as typeof fetch,
+      async () => 'mock',
+    )
+  const ok = await submit(call(messages, body([history])))
+  const gemini = await submit(
+    call('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent', {
+      contents: [
+        { role: 'model', parts: [{ functionCall: { name: 'lookup', args: input } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'lookup', response: input } }] },
+      ],
+    }),
+  )
+  const image = { type: 'image', source: { type: 'url', url: address } }
+  const denied = await submit(call(messages, body([history, image])))
+  const diagnostic = (await denied.json()) as { error: { field: string; rule: string; retryable: boolean } }
+  const fake = await submit(call(messages, body([history], 'user')))
+  const extra = await submit(call(messages, body([{ ...history, source: image.source }])))
+  const hosted = await submit(call(messages, body([{ ...history, type: 'server_tool_use' }])))
+  const secret = await submit(call(messages, body([{ 'private-key-name': { url: address } }])))
+  assert({
+    given: 'a complete inline tool call, lookalikes and a URL in a sibling image reference',
+    should: 'pass local data, deny resource access before charging, and disclose only the schema location',
+    actual: [
+      ok.status,
+      (await ok.text()).includes(JSON.stringify(input)),
+      gemini.status,
+      charged,
+      denied.status,
+      diagnostic.error.rule,
+      diagnostic.error.field,
+      diagnostic.error.retryable,
+      JSON.stringify(diagnostic).includes(address),
+      fake.status,
+      extra.status,
+      hosted.status,
+      (await secret.text()).includes('private-key-name'),
+    ],
+    expected: [
+      200,
+      true,
+      200,
+      2,
+      403,
+      'external_reference',
+      'messages[0].content[1].source.url',
+      false,
+      false,
+      403,
+      403,
+      403,
+      false,
+    ],
+  })
 })

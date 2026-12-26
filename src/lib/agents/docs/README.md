@@ -149,6 +149,14 @@ It rejects arbitrary destinations, redirects, saved response references, hosted 
 Live voice and account management require separate access.
 The host sees the request and response in transit, and forwards the request to the chosen provider.
 
+Validate references where the provider can act on them.
+For example, an HTTPS image source can ask the provider to fetch a resource.
+The same URL in the input of a local tool call records an action in the VM.
+The relay recognizes those data fields by provider, position and message type.
+Keep checking adjacent content blocks, hosted tools and account references.
+The relay supplies a diagnostic in the error body and a host-generated header so SDK error formatting cannot erase it.
+Only stable rules, known schema names and positions enter the diagnostic. Never forward provider errors or field values.
+
 Shared model access is unlimited by default, with optional daily request and image limits per agent that reset on the
 host’s calendar day.
 Token checks do not count toward those limits; retries do.

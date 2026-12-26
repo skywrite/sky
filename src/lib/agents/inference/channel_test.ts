@@ -10,10 +10,11 @@ import OpenAI from 'openai'
 import { renderImages } from '#commands/all/ai/image/lib/render.ts'
 import { createModelFetch } from '#shared/ai/llm/modelFetch.ts'
 import * as transport from '#shared/ai/sharedInference.ts'
-import { modelsConnected, sharedFetch } from '#shared/ai/sharedInference.ts'
+import { modelsConnected, sharedFetch, sharedModelReady } from '#shared/ai/sharedInference.ts'
 import { assert, test } from '#test'
 import { serveChannel } from './channel.ts'
 import { forward } from './policy.ts'
+import { failure, readFailure } from './rejection.ts'
 
 test('The VM relay transports concurrent native streams, multipart image edits and cancellation', async () => {
   // A short socket name fits the Unix path limit even with a long system temp directory.
@@ -58,6 +59,12 @@ test('The VM relay transports concurrent native streams, multipart image edits a
   )
   try {
     for (let i = 0; i < 100 && !channel.ready(); i++) await delay(20)
+    assert({
+      given: 'a host relay with inline tool support',
+      should: 'answer a recovery check without calling a provider',
+      actual: [await sharedModelReady(false, join(home, '.sky/inference.sock')), calls],
+      expected: [true, 0],
+    })
     const client = new OpenAI({ apiKey: 'guest-secret', fetch: guest, maxRetries: 0 })
     const message = (text: string, signal?: AbortSignal) =>
       guest('https://api.anthropic.com/v1/messages', {
@@ -97,6 +104,21 @@ test('The VM relay transports concurrent native streams, multipart image edits a
       actual: cancelled,
       expected: true,
     })
+    const batch = new AbortController()
+    const waiting = Array.from({ length: 6 }, () => message('interrupt', batch.signal).catch(() => null))
+    try {
+      for (let i = 0; i < 100 && calls < 9; i++) await delay(10)
+      const busy = await message('overflow', AbortSignal.timeout(2000))
+      assert({
+        given: 'six outstanding requests and a seventh call',
+        should: 'return a retryable diagnostic without charging or closing the channel',
+        actual: [busy.status, readFailure(busy.headers), calls, channel.ready()],
+        expected: [429, failure('busy', 'request', 429), 9, true],
+      })
+    } finally {
+      batch.abort()
+      await Promise.all(waiting)
+    }
   } finally {
     channel.stop()
     await rm(home, { recursive: true, force: true })

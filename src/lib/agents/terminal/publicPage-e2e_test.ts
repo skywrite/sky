@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { assert, test } from '#test'
 import { piCall } from '#test/pi.ts'
+import { forward } from '../inference/policy.ts'
 import * as terminal from './mod.ts'
 import { piSession } from './pi.ts'
 import * as browser from './publicPage.ts'
@@ -115,12 +116,21 @@ test(
         outstanding: [],
       }
       const network = async (url: string, init: RequestInit) => {
-        const body = await new Request(url, init).text()
-        submitted.push(body)
-        if (submitted.length === 1) return piCall('toolu_home', 'read_public_page', { url: home })
-        if (submitted.length === 2)
-          return piCall('toolu_desk', 'read_public_page', { url: listing, waitForText: 'in stock' })
-        return piCall('toolu_report', 'finish_mission', outcome)
+        const request = new Request(url, init)
+        const data = Buffer.from(await request.arrayBuffer()).toString('base64')
+        return forward(
+          { id: 1, url, type: request.headers.get('content-type') ?? '', beta: '', data },
+          request.signal,
+          async () => true,
+          (async (_endpoint, options) => {
+            submitted.push(String(options?.body))
+            if (submitted.length === 1) return piCall('toolu_home', 'read_public_page', { url: home })
+            if (submitted.length === 2)
+              return piCall('toolu_desk', 'read_public_page', { url: listing, waitForText: 'in stock' })
+            return piCall('toolu_report', 'finish_mission', outcome)
+          }) as typeof fetch,
+          async () => 'mock',
+        )
       }
       const report = await piSession(
         { provider: 'anthropic', model: 'claude-opus-5-5', network },

@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
+import type { ModelFailure } from './rejection.ts'
 
 const unix = join(homedir(), '.sky/inference.sock')
 const pending = new Map<
@@ -18,6 +19,27 @@ let next = 0
 const send = (message: unknown) => process.stdout.write(JSON.stringify(message) + '\n')
 if (lstatSync(unix, { throwIfNoEntry: false })?.isSocket()) unlinkSync(unix)
 
+// This standalone relay cannot import runtime helpers. Match the host error format
+// even when no request could be sent over the channel.
+function refuse(busy: boolean) {
+  const problem: ModelFailure = {
+    code: 'MODEL_REQUEST_REJECTED',
+    component: 'parent.inference',
+    rule: busy ? 'busy' : 'endpoint',
+    field: busy ? 'request' : 'endpoint',
+    status: busy ? 429 : 400,
+    retryable: busy,
+  }
+  const message = busy ? 'The shared model connection is busy. Retry shortly.' : 'Supply a shared model endpoint.'
+  return Response.json(
+    { error: { ...problem, message } },
+    {
+      status: problem.status,
+      headers: { 'x-sky-model-failure': JSON.stringify(problem) },
+    },
+  )
+}
+
 const server = Bun.serve({
   unix,
   maxRequestBodySize: 24 * 1024 * 1024,
@@ -25,9 +47,12 @@ const server = Bun.serve({
     listener.timeout(request, 0)
     if (request.method !== 'POST') return new Response('Use POST.', { status: 405 })
     const url = request.headers.get('x-sky-endpoint')
-    if (!url || pending.size >= 6) return new Response('The shared model connection is busy.', { status: 429 })
+    if (!url) return refuse(false)
+    if (pending.size >= 6) return refuse(true)
     const data = Buffer.from(await request.arrayBuffer()).toString('base64')
     request.signal.throwIfAborted()
+    // Other uploads can finish while this body is read. A seventh frame would close the whole channel.
+    if (pending.size >= 6) return refuse(true)
     const id = ++next
     const cancel = () => {
       if (pending.delete(id)) send({ id, cancel: true })

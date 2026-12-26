@@ -49,6 +49,20 @@ export function sharedFetch(unix: string): typeof fetch {
   }) as typeof fetch
 }
 const relay = sharedFetch(socket)
+/** The host tests local tool input and remaining quota without signing a provider request.
+ * Older relays refuse this operation. Never fall back to the guest's ordinary network. */
+export async function sharedModelReady(image = false, unix = socket): Promise<boolean> {
+  try {
+    const result = await sharedFetch(unix)(image ? 'sky:check-images' : 'sky:check-model', {
+      method: 'POST',
+      signal: AbortSignal.timeout(3000),
+    })
+    return result.ok && ((await result.json()) as { ready?: boolean }).ready === true
+  } catch {
+    return false
+  }
+}
+
 export function modelTransport(): typeof fetch {
   return sharingModels() ? relay : fetch
 }

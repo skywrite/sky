@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { guestRelay } from '../relay.ts'
 import type { Roots } from '../runtime.ts'
 import { callSchema, forward, type Call, type Reserve } from './policy.ts'
+import { failure, rejected } from './rejection.ts'
 
 /** One bounded channel per VM. A guest cannot choose the principal charged for a request. */
 export async function connect(
@@ -77,8 +78,16 @@ export function serveChannel(
       }
       send({ id, end: true })
     } catch {
-      if (!started) send({ id, status: 502, end: true })
-      else send({ id, error: true })
+      if (!started) {
+        const response = rejected(failure('unavailable', 'request', 502))
+        send({
+          id,
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+          data: Buffer.from(await response.text()).toString('base64'),
+          end: true,
+        })
+      } else send({ id, error: true })
     } finally {
       controller.abort()
       active.delete(id)
