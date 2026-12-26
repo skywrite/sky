@@ -116,7 +116,7 @@ export function herdrDesktop(local: string, code: string, deps = { installed, ru
       if (!target) throw new DesktopError('That local Space is no longer open. Refresh and choose another Space.')
       const argv = await command(harness)
       if (!argv) throw new DesktopError('That coding harness is unavailable. Refresh and choose an installed harness.')
-      if (harness === 'codex' && handoff.discussion) argv.push(...discussionArgs(handoff.discussion))
+      if (harness === 'codex' && handoff.discussion) argv.push(...discussionArgs(handoff.discussion, argv[0]))
       // The label includes a review reference, so an uncertain launch cannot silently open a second tab.
       if (target.tabs.some((t) => t.name === handoff.name))
         throw new DesktopError('A tab with this review name already exists. Check it in Herdr before opening another.')

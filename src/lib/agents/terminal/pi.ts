@@ -232,7 +232,8 @@ export async function runPiReview(cwd: string, brief: string, revise: boolean, s
 }
 
 const reviewInstructions = [
-  'You are the proposing Sky agent answering a coding reviewer. Your proposed patch is already applied in this disposable private checkout.',
+  'You are the agent named in the proposer field. Sky is the project. Answer Codex in the first person about your proposed fix.',
+  'Your proposed patch is already applied in this disposable private checkout.',
   'Read the local project guidance and inspect the source. Address the technical findings, correct disagreements with evidence and mention any missing tests.',
   'Change files here only for a revision request. In that case make the smallest useful fix and run isolated tests on synthetic data. Install frozen dependencies if needed.',
   'Do not change the running installation, create a separate proposal, commit, publish, use real accounts, spend money, or access unrelated files.',

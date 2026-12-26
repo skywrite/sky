@@ -684,18 +684,18 @@ Sky keeps these defaults in `~/.sky/coding/review-defaults.json` so a one-off ch
 Before setup or after **Reset defaults**, Sky uses the last successful harness and Space from
 `~/.sky/coding/destination.json` and opens reviews in the foreground.
 Terminal assignments inside an agent’s VM continue to use Pi.
-The [launcher](../../coding/herdr.ts) passes a fixed review prompt.
+The [launcher](../../coding/herdr.ts) names the proposing agent and identifies the person in the tab as the owner.
 The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
 **Continue in Herdr** selects the recorded terminal.
 Opening a replacement requires another click and revokes the previous terminal’s access to the discussion.
 
 **Review in Codex** connects that interactive tab to the proposing agent.
-An existing standalone Codex tab can start a discussion in a new tab.
+Reviews opened before in-chat approval can resume in a new tab with the same evidence and discussion.
 Claude Code and Pi continue to review the saved evidence independently.
-Only the owner’s launch supplies the [stdio MCP server](../../coding/reviewMcp.ts) and permission to use its
-four tools for that registration and proposal. No global Codex settings change.
+Only the owner’s launch supplies the [stdio MCP server](../../coding/reviewMcp.ts) for that registration and proposal.
+No global Codex settings change.
 The [reviewer](../../involvement/reviewer.ts) can read the diff, ask a question or request a revision,
-wait for a reply and deliver a recommendation. The human decides whether to integrate anything.
+wait for a reply, deliver a recommendation and ask for approval in the same terminal.
 
 The HTTP request to the guest carries only a proposal digest and a delivery ID.
 The agent collects the outstanding question from its private broker.
@@ -706,8 +706,17 @@ The running repair and the owner’s checkout stay separate from the proposed ch
 
 A revision during discussion is a new evidence snapshot on the same request.
 Codex must read the new diff before recommending it.
-The recommendation returns to **Needs You** and **Work**, even if the original request was set aside.
+The recommendation and local check results return to **Needs You** and **Work**, even if the request was set aside.
 An owner decision identifies the conversation and diff the person saw, so newer evidence requires another look.
+
+The Codex session stays read-only. Calling `request_approval` only opens a native confirmation.
+Only **Allow** on that question authorizes Sky to apply the exact reviewed revision and run the project checks.
+Neither model can pass an approval argument. Closing the tab or declining leaves the checkout untouched.
+Sky rechecks the registration, launch, open request, evidence, commit and affected paths after the owner answers.
+It uses a disposable Git index to preserve staged work, moves removals to Trash and leaves the change uncommitted.
+The checks run under `codex sandbox` with read-only access because a proposal can change the check scripts themselves.
+Sky records the write before checking, so a failed check cannot cause the patch to be applied twice.
+**Mark incorporated** still records the owner's separate decision about the contribution.
 
 ### Repository access
 

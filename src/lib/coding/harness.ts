@@ -45,26 +45,27 @@ export async function reviewCommand(
 
 /** This override belongs to just the interactive process started by the owner.
  * Neither the evidence nor anything supplied by the guest becomes an argument. */
-export function discussionArgs(link: NonNullable<Handoff['discussion']>) {
+export function discussionArgs(link: NonNullable<Handoff['discussion']>, codex: string) {
   const file = fileURLToPath(new URL('./reviewMcp.ts', import.meta.url))
-  const args = ['--no-env-file', file, link.agent, link.registration, link.version, link.launch]
-  // The owner's click authorizes this conversation. Leave Codex's normal
-  // approvals in place for the shell, files and all other servers and tools.
+  const args = ['--no-env-file', file, link.agent, link.registration, link.version, link.launch, codex]
+  // Opening a review lets Codex ask the owner. Only the answer to a separate
+  // MCP elicitation can authorize the write. Keep the shell read-only.
   const allowed = [
     'read_proposal',
     'discuss_with_agent',
     'wait_for_agent',
     'propose_final_fixes',
+    'request_approval',
   ] satisfies ReviewTool[]
   const server = [
     'command=' + JSON.stringify(process.execPath),
     'args=' + JSON.stringify(args),
     'required=true',
-    'tool_timeout_sec=150',
+    'tool_timeout_sec=600',
     'enabled_tools=' + JSON.stringify(allowed),
     'tools={' + allowed.map((name) => name + '={approval_mode="approve"}').join(', ') + '}',
   ].join(', ')
-  return ['-c', 'mcp_servers.sky_review={' + server + '}']
+  return ['-c', 'mcp_servers.sky_review={' + server + '}', '-c', 'approvals_reviewer="user"']
 }
 
 export function delegation(name: CodingHarness) {

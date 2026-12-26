@@ -473,7 +473,7 @@ test('A proposing agent answers the reviewer with the selected model and the too
         seen[0]?.tools,
         seen[2]?.tools,
         seen[1]?.body.includes('serviceReady()'),
-        seen[0]?.body.includes('proposing Sky agent'),
+        seen[0]?.body.includes('agent named in the proposer field. Sky is the project.'),
       ],
       expected: [
         recorded,

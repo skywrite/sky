@@ -9,10 +9,10 @@ import { checkoutReviewer } from '#lib/agents/terminal/review.ts'
 import { pressRelations, type AgentSummary } from '#lib/agents/types.ts'
 import { herdrDesktop } from '#lib/coding/herdr.ts'
 import { collectMessage } from '#lib/involvement/collect.ts'
-import type { ReviewWorker } from '#lib/involvement/discussion.ts'
+import type { ConfirmReview, ReviewWorker } from '#lib/involvement/discussion.ts'
 import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement, proposalStore } from '#lib/involvement/owner.ts'
-import { reviewer } from '#lib/involvement/reviewer.ts'
+import { reviewer, type ReviewerOptions } from '#lib/involvement/reviewer.ts'
 import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
 import { writeJson } from '#lib/jobs/files.ts'
 import { advance, fixture, note } from '#lib/upgrade/fixtures.ts'
@@ -21,6 +21,7 @@ import { loadSkyConfig } from '#shared/config/loader.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { involvementPeer } from './agents/bridge.ts'
+import { trashFile } from './attachments/keep.ts'
 import { createTestHttpApp } from './httpTestHelpers.ts'
 import { launchSharedBrowser, maybeScreenshot } from './httpWysiwygE2eTestHelpers.ts'
 import type { Need, NeedsYouReport } from './needsYou/types.ts'
@@ -138,6 +139,7 @@ async function setup(code: string, root: string, base: string, work?: ReviewWork
   const agent: AgentSummary = {
     ...pressRelations,
     name: 'Atlas',
+    role: 'Engineer',
     key: 'atlas',
     registration: 'record',
     port: address.port,
@@ -198,7 +200,11 @@ async function setup(code: string, root: string, base: string, work?: ReviewWork
 
 type ReviewFixture = Awaited<ReturnType<typeof setup>>
 
-async function reviewerFor({ agent, version, local, agents, code }: ReviewFixture, launch?: string) {
+async function reviewerFor(
+  { agent, version, local, agents, code }: ReviewFixture,
+  launch?: string,
+  check: ReviewerOptions['check'] = async () => undefined,
+) {
   const record = await proposalStore(local, agent.registration).load(version)
   const link = { agent: agent.key, registration: agent.registration, version, launch: launch ?? record.entry.launch! }
   const call = reviewer({
@@ -206,6 +212,8 @@ async function reviewerFor({ agent, version, local, agents, code }: ReviewFixtur
     host: agents,
     local,
     project: skyProject(code),
+    trash: (file) => trashFile(file, join(local, 'trash')),
+    check,
     waitMs: 0,
     exchange: (port, key, original, id) => involvementPeer(port, key).discuss(original, id),
   })
@@ -222,6 +230,7 @@ async function reviewerFor({ agent, version, local, agents, code }: ReviewFixtur
       }
     },
     report: (round: number) => call('propose_final_fixes', { round, ...recommendation }, signal),
+    approve: (confirm?: ConfirmReview, args: unknown = {}) => call('request_approval', args, signal, confirm),
   }
 }
 
@@ -264,6 +273,235 @@ function syntheticReviewer(code: string) {
   })
   return { work, calls }
 }
+
+type ReviewSession = Awaited<ReturnType<typeof reviewerFor>>
+const original = 'export const ready = false\n'
+
+async function readyReview(
+  run: (ctx: ReviewFixture, session: ReviewSession, base: string) => Promise<void>,
+  check?: ReviewerOptions['check'],
+) {
+  await fixture(
+    async ({ install, base }) => {
+      const ctx = await setup(install.code, install.home, base, syntheticReviewer(install.code).work)
+      try {
+        await note(ctx.code, source, original)
+        await ctx.owner.act(ctx.agent, ctx.version, { action: 'open', destination: where, focus: true, head: base })
+        const session = await reviewerFor(ctx, undefined, check)
+        await session.read()
+        await session.ask(0, question)
+        await session.wait()
+        await session.ask(1, revision, 'revision')
+        await session.wait()
+        await session.read()
+        await session.report(2)
+        await run(ctx, session, base)
+      } finally {
+        await ctx.close()
+      }
+    },
+    { [source]: original, 'src/other.ts': 'export {}\n' },
+  )
+}
+
+test(
+  { name: 'A terminal approval is specific to the reviewed revision and never stages changes', timeout: 30000 },
+  async () => {
+    const checks: string[] = []
+    await readyReview(
+      async ({ owner, agent, version, code, queue }, session, base) => {
+        const read = await session.read()
+        if (!('proposer' in read && 'project' in read && 'revision' in read && typeof read.revision === 'string'))
+          throw new Error('Expected the current review.')
+        const stage = async () => (await owner.pending(agent))[0].stage
+        const before = await owner.progress(agent, version)
+        const other = 'src/other.ts'
+        await note(code, other, 'export const local = 1\n')
+        await gitText(code, 'add', '--', other)
+        await note(code, other, 'export const local = 2\n')
+        const index = await gitText(code, 'write-tree')
+        const prompts: string[] = []
+        const accept: ConfirmReview = async (message) => {
+          prompts.push(message)
+          return 'accept'
+        }
+        const refused = await rejected(session.approve(accept, { approved: true, command: 'other' }))
+        const missing = await rejected(session.approve())
+        await session.approve(async () => 'decline')
+        const denied = await stage()
+        await session.approve(async () => 'cancel')
+        assert({
+          given: 'a completed recommendation, forged input, no transport, a refusal and a canceled prompt',
+          should: 'name the registered agent and keep all files unchanged until the owner approves',
+          actual: [
+            read.proposer,
+            read.project,
+            refused,
+            missing,
+            denied,
+            await stage(),
+            prompts.length,
+            checks.length,
+            await readFile(join(code, source), 'utf8'),
+            await gitText(code, 'ls-files', '--others', '--exclude-standard'),
+          ],
+          expected: [
+            { name: 'Atlas', role: 'Engineer' },
+            'Sky',
+            true,
+            true,
+            'declined',
+            'canceled',
+            0,
+            0,
+            original,
+            '',
+          ],
+        })
+        let duplicate = false
+        const applied = await session.approve(async (message, signal) => {
+          duplicate = await rejected(session.approve(accept))
+          return accept(message, signal)
+        })
+        const repeat = await session.approve(accept)
+        const stale = await rejected(
+          owner.act(agent, version, { action: 'decide', decision: { action: 'local' }, seen: before.seen }),
+        )
+        assert({
+          given: 'one approval after a revision, a duplicate call and an older Needs You decision',
+          should: 'apply and verify once, preserve unrelated edits and the entire index, and leave the request open',
+          actual: [
+            duplicate,
+            prompts.length,
+            prompts[0].includes('Atlas'),
+            prompts[0].includes(read.revision.slice(0, 12)),
+            prompts[0].includes(source),
+            prompts[0].includes('src/start_test.ts'),
+            prompts[0].includes('dev:check'),
+            applied,
+            repeat,
+            await stage(),
+            checks,
+            await gitText(code, 'write-tree'),
+            await gitText(code, 'rev-parse', 'HEAD'),
+            await readFile(join(code, other), 'utf8'),
+            await readFile(join(code, source), 'utf8'),
+            await readFile(join(code, 'src/start_test.ts'), 'utf8'),
+            stale,
+            await queue.pending(),
+          ],
+          expected: [
+            true,
+            1,
+            true,
+            true,
+            true,
+            true,
+            true,
+            { applied: true, application: { head: base, revision: read.revision, status: 'verified' } },
+            applied,
+            'verified',
+            ['export const ready = await serviceReady()\n'],
+            index,
+            base,
+            'export const local = 2\n',
+            'export const ready = await serviceReady()\n',
+            'await testSlowStart()\n',
+            true,
+            [version],
+          ],
+        })
+      },
+      async (folder) => {
+        checks.push(await readFile(join(folder, source), 'utf8'))
+        return undefined
+      },
+    )
+  },
+)
+
+test({ name: 'Approval expires on local edits, a new commit or a closed request', timeout: 30000 }, async () => {
+  await readyReview(async ({ owner, agent, version, code }, session, base) => {
+    const outcome = async () => (await owner.progress(agent, version)).discussion?.application
+    await session.approve(async () => {
+      await note(code, source, 'local work\n')
+      return 'accept'
+    })
+    const overlap = await outcome()
+    const kept = await readFile(join(code, source), 'utf8')
+    await note(code, source, original)
+    await session.approve(async () => {
+      const next = await advance(code, { [source]: original, 'src/other.ts': 'export {}\n' }, 'New head', base)
+      await gitText(code, 'update-ref', 'HEAD', next)
+      return 'accept'
+    })
+    const moved = await outcome()
+    await session.read()
+    const closed = await rejected(
+      session.approve(async () => {
+        const { seen } = await owner.progress(agent, version)
+        await owner.act(agent, version, { action: 'decide', decision: { action: 'local' }, seen })
+        return 'accept'
+      }),
+    )
+    assert({
+      given: 'a file, commit or review that changes while the owner is considering the diff',
+      should: 'preserve the local edit, invalidate each approval and never add the other file',
+      actual: [
+        overlap?.status,
+        overlap?.detail?.includes(source),
+        kept,
+        moved?.status,
+        moved?.detail?.includes('checkout changed'),
+        closed,
+        await gitText(code, 'status', '--porcelain'),
+      ],
+      expected: ['blocked', true, 'local work\n', 'blocked', true, true, ''],
+    })
+  })
+})
+
+test(
+  {
+    name: 'An older discussion can resume once, preserving the latest diff and reporting failed checks',
+    timeout: 30000,
+  },
+  async () => {
+    await readyReview(async (ctx, prior, base) => {
+      const { owner, agent, version, code, local, tabs } = ctx
+      const stored = await proposalStore(local, agent.registration).load(version)
+      delete stored.entry.session!.approval
+      tabs[0].name = tabs[0].name.replace('Review & Approval', 'Discussion')
+      await stored.save()
+      const accept: ConfirmReview = async () => 'accept'
+      const unsupported = await rejected(prior.approve(accept))
+      const start = { action: 'open', destination: where, focus: true, head: base, upgradeSession: true } as const
+      await owner.act(agent, version, start)
+      await owner.act(agent, version, start)
+      const old = await rejected(prior.approve(accept))
+      const fresh = await reviewerFor(ctx, undefined, async () => 'Type checking failed.')
+      const unread = await rejected(fresh.approve(accept))
+      await fresh.read()
+      await fresh.approve(accept)
+      const { discussion } = await owner.progress(agent, version)
+      assert({
+        given: 'a recommendation from an old tab and failed verification in the new one',
+        should: 'require a fresh read, retire the old capability and distinguish applied changes from passing checks',
+        actual: [
+          unsupported,
+          old,
+          unread,
+          tabs.length,
+          discussion?.rounds.length,
+          discussion?.application?.status,
+          await gitText(code, 'diff', '--cached', '--name-only'),
+          await readFile(join(code, source), 'utf8'),
+        ],
+        expected: [true, true, true, 2, 2, 'failed', '', 'export const ready = await serviceReady()\n'],
+      })
+    })
+  },
+)
 
 test(
   { name: 'A review stays scoped to one registration, terminal, proposal and verified revision', timeout: 30000 },
@@ -377,7 +615,7 @@ test(
               returned?.prompt?.context,
               JSON.stringify(returned).includes(recommendation.fixes),
             ],
-            expected: [200, 0, final.seen, 'Codex recommendation ready', false],
+            expected: [200, 0, final.seen, 'Ready for your approval in Codex', false],
           })
           assert({
             given: 'a new test in a disposable checkout, a stale decision and a replacement terminal',
@@ -409,7 +647,7 @@ test(
               [source, 'src/start_test.ts'],
               2,
               recommendation.fixes,
-              'final',
+              'approval',
               [version],
               [question, revision],
               'export const ready = true\n',
@@ -508,7 +746,7 @@ test(
           })
           await page.setViewportSize({ width: 390, height: 844 })
           await page.goto(origin + '/needs-you')
-          await page.getByText('Codex recommendation ready', { exact: false }).waitFor()
+          await page.getByText('Ready for your approval in Codex', { exact: false }).waitFor()
           await button('Review').click()
           await discussion.getByText(recommendation.summary).waitFor()
           await maybeScreenshot(page, 'review-final-phone.png', { animations: 'disabled' })
@@ -662,8 +900,12 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
             action.argv[4].includes(version),
             action.argv[4].match(/approval_mode="approve"/g)?.length,
             action.argv[4].includes('approval_policy'),
+            action.argv.slice(5),
             action.task.includes('discuss_with_agent'),
             action.task.includes('propose_final_fixes'),
+            action.task.includes('request_approval'),
+            action.task.includes('Atlas'),
+            action.task.includes('I am the owner'),
             action.task.includes(brief.change),
             saved.desktop?.preferred,
           ],
@@ -677,8 +919,12 @@ test('A guest proposes a change, an offline review opens only on the owner’s a
             ['/bin/codex', '--sandbox', 'read-only', '-c'],
             true,
             true,
-            4,
+            5,
             false,
+            ['-c', 'approvals_reviewer="user"'],
+            true,
+            true,
+            true,
             true,
             true,
             false,

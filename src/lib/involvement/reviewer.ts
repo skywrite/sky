@@ -1,21 +1,25 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import type { Handoff } from '#lib/coding/desktop.ts'
-import { writeJson } from '#lib/jobs/files.ts'
+import { withProcessLockAt, writeJson } from '#lib/jobs/files.ts'
+import { DIR_SKY_LOCAL } from '#shared/config/roots.ts'
 import { epochMillisecondsNow } from '#universal/dates/nbdt/mod.ts'
+import { wasApplied, type Application } from './application.ts'
 import {
   contextRounds,
   response,
   reviewStage,
   reviewTools,
+  type ConfirmReview,
   type Discussion,
   type ReviewReply,
   type ReviewTool,
 } from './discussion.ts'
 import { proposalStore, ReviewError } from './owner.ts'
 import { revisionOf, type ReviewProject } from './protocol.ts'
-import { checkReviewText } from './sky.ts'
+import { checkReviewText, reviewCheckout } from './sky.ts'
 
 export type ReviewLink = NonNullable<Handoff['discussion']>
 
@@ -24,6 +28,9 @@ export interface ReviewerOptions {
   local: string
   link: ReviewLink
   project: ReviewProject
+  trash: (file: string) => Promise<string>
+  /** A fixed description of the failed check, or undefined when all passed. */
+  check: (folder: string, signal: AbortSignal) => Promise<string | undefined>
   exchange: (
     port: number,
     agent: string,
@@ -40,18 +47,19 @@ function describe(thread: Discussion) {
     problem: thread.problem,
     lastReply: thread.rounds.at(-1)?.answer,
     final: thread.final,
+    application: thread.application,
   }
 }
 
 function verifyRound(thread: Discussion, round: number) {
   if (thread.final)
-    throw new ReviewError('The recommendation has already been delivered. Leave the decision to the owner.')
+    throw new ReviewError('The recommendation has already been delivered. Read the current review to continue.')
   if (round !== thread.rounds.length) throw new ReviewError('Read the current review before replying.')
 }
 
 // One instance per manually opened reviewer. Holding the VM lock during a model
 // turn would stop the owner from canceling or even viewing the discussion.
-export function reviewer({ host, local, link, project, exchange, waitMs = 90_000 }: ReviewerOptions) {
+export function reviewer({ host, local, link, project, check, trash, exchange, waitMs = 90_000 }: ReviewerOptions) {
   const { agent, registration, version, launch } = link
   const store = proposalStore(local, registration)
   // A round number alone doesn't distinguish an outstanding request from the
@@ -61,15 +69,17 @@ export function reviewer({ host, local, link, project, exchange, waitMs = 90_000
   function verifyRead({ revision, item }: State) {
     if (read?.revision !== revision || read.through < item.review.patch.length)
       throw new ReviewError('Read the entire current diff with read_proposal before continuing.')
+    return read
   }
-  function locked<T>(run: (state: State, thread: Discussion) => Promise<T>) {
+  type Proposer = { name: string; role: string }
+  function locked<T>(run: (state: State, thread: Discussion, proposer: Proposer) => Promise<T>) {
     return host.withAgent(agent, async (current) => {
       if (current.registration !== registration) throw new ReviewError('The original agent has been replaced.')
       const state = await store.load(version)
       const { entry } = state
       if (entry.launch !== launch || !entry.discussion || entry.session?.destination.harness !== 'codex')
         throw new ReviewError('This review is no longer connected. Reopen it from Sky.')
-      return run(state, entry.discussion)
+      return run(state, entry.discussion, { name: current.name, role: current.role })
     })
   }
   async function wait(signal: AbortSignal) {
@@ -153,11 +163,121 @@ export function reviewer({ host, local, link, project, exchange, waitMs = 90_000
           : undefined,
     }))
   }
-  return async (tool: ReviewTool, args: unknown, signal: AbortSignal) => {
+  async function requestApproval(signal: AbortSignal, confirm: ConfirmReview) {
+    const plan = await locked(async (state, thread, proposer) => {
+      if (!state.entry.session?.approval || thread.final?.recommendation !== 'ready')
+        throw new ReviewError('A ready recommendation in an approval-enabled Codex tab is required.')
+      if (thread.application && wasApplied(thread.application)) return { result: thread.application }
+      const { head } = verifyRead(state)
+      const { item, revision } = state
+      try {
+        const files = await reviewCheckout(project.folder, item, head, 'inspect')
+        return { head, revision, files, item, name: proposer.name, before: JSON.stringify(thread) }
+      } catch (error) {
+        return { result: await blocked(state, thread, head, error) }
+      }
+    })
+    if (plan.result) return plan.result
+    const { files, revision, head, name } = plan
+    const message = [
+      'Apply ' + name + '’s reviewed fix to your local Sky checkout?',
+      '“' + plan.item.review.title + '”',
+      'Run bun run dev:check in a read-only sandbox. Leave changes unstaged and uncommitted.',
+      'Revision ' + revision.slice(0, 12) + ' on ' + head.slice(0, 9),
+      ...files,
+    ].join('\n')
+    // Release the registration lock while the owner reads the recommendation.
+    // Approval is consumed here, never saved for a later run or another revision.
+    const choice = await confirm(message, signal)
     signal.throwIfAborted()
+    const result = await locked(async (state, thread) => {
+      if (revision !== state.revision || JSON.stringify(thread) !== plan.before || read?.head !== head)
+        throw new ReviewError('The review changed during approval. Read the proposal again.')
+      if (choice !== 'accept') {
+        thread.application = { head, revision, status: choice === 'decline' ? 'declined' : 'canceled' }
+      } else {
+        try {
+          await withProcessLockAt(join(DIR_SKY_LOCAL, 'locks', 'review-sky'), () =>
+            reviewCheckout(project.folder, state.item, head, { signal, trash }),
+          )
+        } catch (error) {
+          return blocked(state, thread, head, error)
+        }
+        thread.application = { head, revision, status: 'applied' }
+      }
+      try {
+        await state.save()
+      } catch {
+        if (thread.application.status !== 'applied')
+          throw new ReviewError('No changes were applied. Couldn’t save your response in Sky.')
+        // The write succeeded. Finish the checks and retry recording the
+        // outcome below, even if the intermediate status could not be saved.
+      }
+      return thread.application
+    })
+    if (result.status !== 'applied') return result
+    // Record the successful write before starting checks. A failed or interrupted
+    // check must never cause an approved patch to be applied a second time.
+    let detail = await check(project.folder, signal).catch(
+      () => 'Couldn’t start the checks. Verify the Codex installation.',
+    )
+    if (!detail) {
+      try {
+        await reviewCheckout(project.folder, plan.item, head, 'verify')
+      } catch {
+        detail = 'The checkout no longer matches the approved revision. Review the current diff before continuing.'
+      }
+    }
+    const checked: Application = detail
+      ? { head, revision, status: 'failed', detail }
+      : { head, revision, status: 'verified' }
+    try {
+      await locked(async (state, thread) => {
+        if (
+          state.revision === revision &&
+          (thread.application?.status === 'applied' || JSON.stringify(thread) === plan.before)
+        ) {
+          thread.application = checked
+          await state.save()
+        }
+      })
+    } catch {
+      // The owner can settle the request during validation. A closed or
+      // replaced review cannot receive updates, but the terminal still can.
+      checked.detail = [checked.detail, 'Changes were applied locally. Couldn’t update the saved review in Sky.']
+        .filter(Boolean)
+        .join(' ')
+    }
+    return checked
+  }
+  async function blocked(state: State, thread: Discussion, head: string, error: unknown) {
+    const detail =
+      error instanceof ReviewError
+        ? error.message
+        : 'Could not verify the checkout. Inspect the current revision and local edits before retrying.'
+    const result: Application = { head, revision: state.revision, status: 'blocked', detail }
+    thread.application = result
+    await state.save()
+    return result
+  }
+  let asking = false
+  return async (tool: ReviewTool, args: unknown, signal: AbortSignal, confirm?: ConfirmReview) => {
+    signal.throwIfAborted()
+    if (tool === 'request_approval') {
+      reviewTools.request_approval.parse(args)
+      if (!confirm) throw new ReviewError('This review needs an interactive Codex tab to ask for approval.')
+      if (asking) throw new ReviewError('Approval or verification is already in progress in this tab.')
+      asking = true
+      try {
+        const application = await requestApproval(signal, confirm)
+        return { application, applied: wasApplied(application) }
+      } finally {
+        asking = false
+      }
+    }
     if (tool === 'read_proposal') {
       const { offset = 0 } = reviewTools.read_proposal.parse(args)
-      return locked(async ({ item, revision }, thread) => {
+      return locked(async ({ item, revision }, thread, proposer) => {
         const { patch, ...brief } = item.review
         const end = offset + 16_000
         const assessment = await project.assess(item)
@@ -168,7 +288,9 @@ export function reviewer({ host, local, link, project, exchange, waitMs = 90_000
         read.through = Math.max(read.through, end)
         return {
           ...describe(thread),
-          proposer: agent,
+          proposer,
+          project: project.name,
+          owner: 'The person in this Codex conversation',
           assessment,
           revision,
           brief,
@@ -186,7 +308,8 @@ export function reviewer({ host, local, link, project, exchange, waitMs = 90_000
       checkReviewText(final.summary, final.fixes, final.checks, final.risks)
       return locked(async (current, thread) => {
         const { item, save, revision } = current
-        if (JSON.stringify(final) === JSON.stringify(thread.final)) return { delivered: true, revision, applied: false }
+        if (JSON.stringify(final) === JSON.stringify(thread.final))
+          return { delivered: true, revision, applied: wasApplied(thread.application) }
         verifyRound(thread, final.round)
         verifyRead(current)
         const last = thread.rounds.at(-1)
@@ -204,7 +327,15 @@ export function reviewer({ host, local, link, project, exchange, waitMs = 90_000
         signal.throwIfAborted()
         thread.final = final
         await save()
-        return { delivered: true, revision, applied: false }
+        return {
+          delivered: true,
+          revision,
+          applied: false,
+          next:
+            final.recommendation === 'ready'
+              ? 'Present this recommendation in the current tab and call request_approval now. Only the owner can accept.'
+              : undefined,
+        }
       })
     }
     if (tool === 'discuss_with_agent') {

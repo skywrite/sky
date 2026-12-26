@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { Application } from './application.ts'
 import { request, version, type InvolvementRequest } from './protocol.ts'
 
 // The original evidence digest stays the thread identity. A round always refers to one
@@ -26,8 +27,12 @@ export const reviewTools = {
     checks: text,
     risks: text,
   }),
+  // The host owns the question, patch, checkout and checks. No tool argument
+  // can stand in for an answer from the person using the terminal.
+  request_approval: z.strictObject({}),
 }
 export type ReviewTool = keyof typeof reviewTools
+export type ConfirmReview = (message: string, signal: AbortSignal) => Promise<'accept' | 'decline' | 'cancel'>
 export type Findings = z.infer<typeof reviewTools.propose_final_fixes>
 export const discussionKey = z.strictObject({ version, id: z.uuid() })
 // The guest can collect only a pending message for its own registration through
@@ -63,12 +68,15 @@ export interface Round {
 export interface Discussion {
   rounds: Round[]
   final?: Findings
+  application?: Application
   /** A recoverable delivery problem. There is still only one outstanding question. */
   problem?: string
   help?: 'software' | 'security' | 'machine'
 }
-export type ReviewStage = 'discussing' | 'waiting' | 'blocked' | 'final' | 'paused'
+export type ReviewStage = 'discussing' | 'waiting' | 'blocked' | 'final' | 'paused' | 'approval' | Application['status']
 export function reviewStage(thread: Discussion, connected = true): ReviewStage {
+  if (thread.application) return thread.application.status
+  if (thread.final?.recommendation === 'ready') return 'approval'
   if (thread.final) return 'final'
   if (!connected) return 'paused'
   const last = thread.rounds.at(-1)

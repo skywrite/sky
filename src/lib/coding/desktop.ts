@@ -46,6 +46,8 @@ export interface Handoff {
 export interface Session {
   destination: Destination
   terminal: string
+  /** Older Codex tabs only have discussion tools. */
+  approval?: true
 }
 export interface CodingDesktop {
   options: () => Promise<DesktopOptions>

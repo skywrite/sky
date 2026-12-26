@@ -4,6 +4,7 @@ import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import { applicationLabel } from '#lib/involvement/application.ts'
 import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
@@ -20,6 +21,7 @@ export interface AgentWork {
 const PATIENCE_MS = 2500
 
 const reviewLabel: Record<ReviewStage, string> = {
+  ...applicationLabel,
   final: 'Codex recommendation ready',
   blocked: 'Codex review needs attention',
   waiting: 'Codex is waiting for a reply',
