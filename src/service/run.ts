@@ -225,12 +225,16 @@ if (guestMonitor) {
 agents.heartbeat = () => readHeartbeat(config)
 const inference = createAgentInference(agents, config, () => hold('agent model request'))
 agents.inference = inference
+const coding =
+  process.platform === 'darwin' && !config.HEADLESS && !agents.identity()
+    ? herdrDesktop(config.DIR_SKY_LOCAL, config.DIR_CODE)
+    : undefined
 if (process.platform === 'darwin') {
   agents.involvement = createInvolvement({
     local: (key) => config.agentRoots(key).DIR_SKY_LOCAL,
     projects: { sky: skyProject(config.DIR_CODE) },
     peer: involvementPeer,
-    desktop: config.HEADLESS ? undefined : herdrDesktop(config.DIR_SKY_LOCAL, config.DIR_CODE),
+    desktop: coding,
   })
   agents.software = createAgentSoftware(agents, config, () => hold('agent package installation'))
   agents.broker = createBrokerManager(agents, config, () => hold('agent broker request'))
@@ -244,7 +248,7 @@ const money = createMoneyStore({
   dataDir: path.join(config.DIR_USER_DATA, 'money'),
   privacy: createPrivacyConnectionHost(new KeychainSecretsProvider()),
 })
-const settings = createSettingsHost(money)
+const settings = { ...createSettingsHost(money), coding }
 const server = createServer({
   upgrading,
   port: config.PORT_SERVER as number,

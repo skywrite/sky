@@ -96,6 +96,7 @@ import { createAboutMeRoutes, type AboutMeHost } from './aboutMe.ts'
 import type { BrowserAutomationHost } from './browserAutomation/host.ts'
 import { createBrowserAutomationRoutes } from './browserAutomation/routes.ts'
 import type { AboutBuild, BuildCheck } from './build.ts'
+import { createCodingHarnessRoutes, type CodingSettingsHost } from './codingHarness.ts'
 import { type ConnectionsHost, createConnectionsRoutes } from './connections.ts'
 import { createPromptRoutes } from './prompts.ts'
 import { createUpdateRoutes } from './updates.ts'
@@ -462,6 +463,7 @@ export interface SettingsHost {
   connections?: ConnectionsHost
   /** Password manager setup only; never credential use or browser control. */
   browserAutomation?: BrowserAutomationHost
+  coding?: CodingSettingsHost
   prompts?: PromptCatalog
   writingVoice?: WritingDraftStore
   aboutMe?: AboutMeHost
@@ -771,6 +773,7 @@ export function createSettingsRoutes(options: SettingsRoutesOptions): Hono {
   if (options.connections) app.route('/connections', createConnectionsRoutes(options.connections))
   if (options.browserAutomation)
     app.route('/browser-automation', createBrowserAutomationRoutes(options.browserAutomation))
+  app.route('/coding-harness', createCodingHarnessRoutes(options.coding))
   // Retire the entire inventory API, including read/OTP and generic provider writes.
   app.all('/credentials', (c) => c.json({ message: 'The credential inventory API has been removed.' }, 410))
   app.all('/credentials/*', (c) => c.json({ message: 'The credential inventory API has been removed.' }, 410))

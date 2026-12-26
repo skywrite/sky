@@ -3,8 +3,44 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { problem } from '#lib/upgrade/fixtures.ts'
 import { assert, test } from '#test'
+import { reviewSelection } from './desktop.ts'
 import { delegation, reviewCommand } from './harness.ts'
 import { herdrDesktop } from './herdr.ts'
+
+test('Review defaults can be saved without Herdr and survive a missing harness', async () => {
+  const local = await mkdtemp(join(tmpdir(), 'review-settings-'))
+  try {
+    let installed = 'claude'
+    const desktop = () =>
+      herdrDesktop(local, '/sample', {
+        installed: async (name) => (name === installed ? name : undefined),
+        run: async () => {
+          throw new Error('No desktop commands expected')
+        },
+      })
+    const selection = { harness: 'claude', space: null, background: true } as const
+    const saved = await desktop().saveDefaults(selection)
+    installed = 'codex'
+    const missing = await problem(desktop().saveDefaults(selection))
+    const stale = await desktop().options()
+    const reset = await desktop().saveDefaults(null)
+    assert({
+      given: 'an explicit harness with no default Space, then a different installation',
+      should: 'explain how to set up Herdr and never silently change harnesses before a reset',
+      actual: [
+        saved.spaceProblem?.includes('herdr-app'),
+        reviewSelection(saved),
+        missing.includes('unavailable'),
+        reviewSelection(stale),
+        reviewSelection(reset),
+        (await desktop().options()).defaults,
+      ],
+      expected: [true, selection, true, selection, { harness: 'codex', space: null, background: false }, undefined],
+    })
+  } finally {
+    await rm(local, { recursive: true, force: true })
+  }
+})
 
 test('Reviewing code and delegating to the VM are independent harness capabilities', async () => {
   const installed = async (name: string) => (name === 'pi' ? undefined : name)

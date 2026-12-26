@@ -5,7 +5,14 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { readJson, writeJson } from '#lib/jobs/files.ts'
 import { runCommand } from '#lib/sys/command.ts'
-import { DesktopError, destination, harnesses, type CodingDesktop } from './desktop.ts'
+import {
+  DesktopError,
+  destination,
+  harnesses,
+  reviewDefaults,
+  type CodingDesktop,
+  type DesktopOptions,
+} from './desktop.ts'
 import { reviewCommand } from './harness.ts'
 
 // Herdr Desktop and the terminal multiplexer use different protocols. Only the desktop
@@ -43,6 +50,8 @@ async function installed(command: string) {
 
 export function herdrDesktop(local: string, code: string, deps = { installed, run: runCommand }): CodingDesktop {
   const preferences = join(local, 'coding', 'destination.json')
+  // A one-off launch still updates the last destination, independently of the defaults set in Settings.
+  const defaultsFile = join(local, 'coding', 'review-defaults.json')
   const command = (name: (typeof harnesses)[number]) => reviewCommand(name, code, deps.installed)
   async function call(...args: string[]) {
     const app = await deps.installed('herdr-app')
@@ -70,18 +79,36 @@ export function herdrDesktop(local: string, code: string, deps = { installed, ru
     await call('do', 'pane.focus', JSON.stringify({ terminal }))
     await deps.run('/usr/bin/open', ['-b', 'dev.herdr.app'], { timeout: 3000 })
   }
+  async function options(): Promise<DesktopOptions> {
+    const [list, preferred, defaults, available] = await Promise.all([
+      spaces().catch((error: unknown) => {
+        if (error instanceof DesktopError) return error
+        throw error
+      }),
+      readJson(preferences).then((v) => destination.safeParse(v).data),
+      readJson(defaultsFile).then((v) => reviewDefaults.safeParse(v).data),
+      Promise.all(harnesses.map(async (name) => ((await command(name)) ? name : null))),
+    ])
+    return {
+      spaces: list instanceof DesktopError ? [] : list.map(({ id, name }) => ({ id, name: name || 'Unnamed Space' })),
+      spaceProblem: list instanceof DesktopError ? list.message : undefined,
+      harnesses: available.filter((h) => h !== null),
+      preferred,
+      defaults,
+    }
+  }
   return {
-    async options() {
-      const [list, preferred, available] = await Promise.all([
-        spaces(),
-        readJson(preferences).then((v) => destination.safeParse(v).data),
-        Promise.all(harnesses.map(async (name) => ((await command(name)) ? name : null))),
-      ])
-      return {
-        spaces: list.map(({ id, name }) => ({ id, name: name || 'Unnamed Space' })),
-        harnesses: available.filter((h) => h !== null),
-        preferred,
-      }
+    options,
+    async saveDefaults(defaults) {
+      const current = await options()
+      if (defaults && !current.harnesses.includes(defaults.harness))
+        throw new DesktopError('That coding harness is unavailable. Refresh and choose an installed harness.')
+      if (defaults?.space && !current.spaces.some((s) => s.id === defaults.space))
+        throw new DesktopError(
+          current.spaceProblem ?? 'That local Space is no longer open. Refresh and choose another Space.',
+        )
+      await writeJson(defaultsFile, defaults)
+      return { ...current, defaults: defaults ?? undefined }
     },
     async open(where, handoff, foreground) {
       const { space, harness } = destination.parse(where)

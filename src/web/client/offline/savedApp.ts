@@ -37,6 +37,7 @@ const LIVE = [
   /^\/clock\//,
   /^\/service\//,
   /^\/settings\/_api\/updates/,
+  /^\/settings\/_api\/coding-harness/,
   /^\/day-review\/_api\/status$/,
   /^\/day\/[^/]+\/mi\//,
   /^\/chat$/,

@@ -170,9 +170,10 @@ test('the worker stands in for pages, the app’s files, and what pages read', (
       standIn('/day-review/_api/status'),
       standIn('/chat'),
       standIn('/import'),
+      standIn('/settings/_api/coding-harness'),
       standIn('/settings/_api/connections'),
     ],
-    expected: [null, null, null, null, null, null],
+    expected: [null, null, null, null, null, null, null],
   })
 
   assert({

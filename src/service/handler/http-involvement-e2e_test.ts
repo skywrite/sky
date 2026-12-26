@@ -7,6 +7,7 @@ import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement } from '#lib/involvement/owner.ts'
 import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
 import { fixture, note } from '#lib/upgrade/fixtures.ts'
+import { loadSkyConfig } from '#shared/config/loader.ts'
 import { env } from '#shared/sys/mod.ts'
 import { assert, test } from '#test'
 import { involvementPeer } from './agents/bridge.ts'
@@ -22,6 +23,52 @@ const brief = {
   checks: 'Reproduced the issue. The regression test now passes.',
   risks: 'Startup may take a little longer.',
 }
+
+test('Coding Harness settings only accept local review preferences', async () => {
+  await fixture(
+    async ({ install, base }) => {
+      const { app, close, commands } = await setup(install.code, install.home, base)
+      try {
+        const url = 'http://localhost/settings/_api/coding-harness'
+        const headers = {
+          Origin: 'http://localhost',
+          'Sec-Fetch-Site': 'same-origin',
+          'Content-Type': 'application/json',
+        }
+        const save = (defaults: unknown, overrides = {}) =>
+          app.request(url, {
+            method: 'POST',
+            headers: { ...headers, ...overrides },
+            body: JSON.stringify({ defaults }),
+          })
+        const choice = { harness: 'pi', space: 's2', background: false }
+        const saved = await save(choice)
+        const tailnet = { 'Tailscale-User-Login': 'owner@example.com' }
+        const statuses = [
+          (await app.request(url, { headers: tailnet })).status,
+          (await save(null, tailnet)).status,
+          (await save(null, { Origin: 'https://example.com' })).status,
+          (await save(null, { 'Sec-Fetch-Site': 'none' })).status,
+          (await save(null, { 'Content-Type': 'text/plain' })).status,
+          (await save({ ...choice, argv: ['other'] })).status,
+          (await save({ ...choice, harness: 'other' })).status,
+          (await save({ ...choice, space: 's1' })).status,
+          (await save({ ...choice, space: 'closed' })).status,
+        ]
+        const read = await app.request(url)
+        assert({
+          given: 'a saved choice, remote clients, untrusted input, and remote or closed Spaces',
+          should: 'keep the local defaults private and intact without sending a command to a tab',
+          actual: [saved.status, statuses, read.headers.get('Cache-Control'), (await read.json()).defaults, commands],
+          expected: [200, [403, 403, 403, 403, 415, 400, 400, 409, 409], 'private, no-store', choice, []],
+        })
+      } finally {
+        await close()
+      }
+    },
+    { [source]: 'export const ready = false\n' },
+  )
+})
 
 function windowFixture(local: string, code: string) {
   const commands: string[][] = []
@@ -89,7 +136,28 @@ async function setup(code: string, root: string, base: string) {
     desktop,
     peer: involvementPeer,
   }))
-  const app = createTestHttpApp([join(local, 'time')], { agents })
+  const path = join(local, 'config.jsonc')
+  const app = createTestHttpApp([join(local, 'time')], {
+    agents,
+    settings: {
+      coding: desktop,
+      load: () => ({ config: loadSkyConfig(path), home: local, path, file: null, env: {} }),
+      models: () => [],
+      builtinProfiles: () => [],
+      providers: () => [],
+      voices: () => ({ current: 'marin', groups: { male: [], female: ['marin'] } }),
+      editors: async () => [],
+      about: async () => ({ version: null, date: null }),
+      memoryNotes: async () => 0,
+      write: async () => {},
+      writeProfile: async () => {},
+      deleteProfile: async () => {},
+      writeTaskAssignment: async () => {},
+      writeToolAssignment: async () => {},
+      writeAccountCategory: async () => {},
+      reveal: async () => {},
+    },
+  })
   const close = () => new Promise<void>((resolve) => guestServer.close(() => resolve()))
   try {
     await owner.sync(agent)

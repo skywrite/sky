@@ -12,10 +12,28 @@ export const destination = z.strictObject({
   harness: z.enum(harnesses),
 })
 export type Destination = z.infer<typeof destination>
+export const reviewDefaults = z.strictObject({
+  harness: destination.shape.harness,
+  space: destination.shape.space.nullable(),
+  background: z.boolean(),
+})
+export type ReviewDefaults = z.infer<typeof reviewDefaults>
 export interface DesktopOptions {
   spaces: { id: string; name: string }[]
+  spaceProblem?: string
   harnesses: CodingHarness[]
+  /** Last successful launch, used until the owner saves explicit defaults. */
   preferred?: Destination
+  defaults?: ReviewDefaults
+}
+
+export function reviewSelection({ defaults, preferred, harnesses, spaces }: DesktopOptions): ReviewDefaults {
+  if (defaults) return defaults
+  return {
+    harness: preferred && harnesses.includes(preferred.harness) ? preferred.harness : (harnesses[0] ?? 'codex'),
+    space: spaces.find((s) => s.id === preferred?.space)?.id ?? null,
+    background: false,
+  }
 }
 
 export interface Handoff {
@@ -29,6 +47,7 @@ export interface Session {
 }
 export interface CodingDesktop {
   options: () => Promise<DesktopOptions>
+  saveDefaults: (defaults: ReviewDefaults | null) => Promise<DesktopOptions>
   open: (where: Destination, handoff: Handoff, focus: boolean) => Promise<Session>
   focus: (session: Session) => Promise<boolean>
 }
