@@ -32,12 +32,14 @@ import { deliver } from './broker/delivery.ts'
 import { receivedIndex } from './collectionSources.ts'
 import { agentHeartbeatSetup, readHeartbeat } from './heartbeat.ts'
 import { createAgentsHost } from './host.ts'
+import { failure, ModelRejection } from './inference/rejection.ts'
 import { addAgentLesson, readAgentLessonsDocument, saveAgentLessons } from './lessons.ts'
-import { operationalIssues, operationalMonitor } from './maintenance/health.ts'
+import { operationalIssues, operationalMonitor, operationStatus } from './maintenance/health.ts'
 import { guestReport } from './maintenance/report.ts'
 import { migrateAgentState } from './migrations.ts'
 import { projectWake, wakeAgentProjects } from './projectWake.ts'
 import * as activity from './software/activity.ts'
+import * as jobs from './terminal/jobs.ts'
 import * as terminal from './terminal/mod.ts'
 import { delegatedWork, verifiedCompletion, waitForGoAhead, waitForRequest } from './types.ts'
 
@@ -2330,6 +2332,287 @@ test('incoming delivered messages wake waiting assignments with untrusted framin
     })
   } finally {
     plan.mockRestore()
+    await f.close()
+  }
+})
+
+test('Heartbeat verifies the host fix and continues a failed browser mission in the same job', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const legacy = spyOn(jobs, 'legacyPublicRead').mockResolvedValue(true)
+  const shared = spyOn(sharedInference, 'sharingModels').mockReturnValue(true)
+  const connected = spyOn(sharedInference, 'modelsConnected').mockResolvedValue(true)
+  const ready = spyOn(sharedInference, 'sharedModelReady').mockResolvedValue(false)
+  const scheduled: string[] = []
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(
+    async (_mission, _signal, _progress, job) => {
+      scheduled.push(job!)
+      if (scheduled.length === 1)
+        throw new Error('Pi could not finish. Check the agent’s coding model, connection and shared usage limit.')
+      return {
+        outcome: 'completed',
+        report: 'Verified the catalog.',
+        checks: ['Checked price.'],
+        evidence: ['Desk'],
+        changes: [],
+        outstanding: [],
+      }
+    },
+  )
+  try {
+    const { id } = await acceptAssignment(
+      {
+        store: f.store,
+        now: () => day + ' 08:00',
+        planDay: async (id) => (await f.store.get(id))!,
+        setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+      },
+      { requestId: 'catalog-test', title: 'Atlas catalog', brief: 'Check the current desk price.' },
+    )
+    const grant = await f.store.getGrant(id)
+    const projects = (time: string) =>
+      scanWorkstreams({
+        ...f.runtime(),
+        now: day + ' ' + time,
+        assignmentsOnly: true,
+        draft: async (_context, signal, checks) => {
+          await checks!.terminal!.delegate({ objective: 'Check the desk.' }, signal)
+          return {
+            summary: 'Price confirmed.',
+            draft: '',
+            question: '',
+            progress: { notes: 'Continue to the next item.' },
+          }
+        },
+      })
+    let wakes = 0
+    const tick = (time: string) =>
+      runHeartbeat(f.local, day + ' ' + time, undefined, f.runtime().store, {
+        wakeProjects: async () => {
+          wakes++
+        },
+      })
+    const failed = await projects('08:01')
+    const first = await tick('08:05')
+    const second = await tick('08:10')
+    const [issue] = await operationalIssues(f.local.DIR_SKY_LOCAL, day)
+    const repair = (await f.store.get(first.id!))!
+    // A host update can resolve the problem before a proposed repair is authorized.
+    await f.store.put({ ...repair, state: 'canceled' }, repair.revision)
+    const unchanged = await projects('08:11')
+    ready.mockResolvedValue(true)
+    const fixed = await tick('08:15')
+    await tick('08:20')
+    const queued = (await f.store.get(id))!
+    const run = await projects('08:21')
+    await tick('08:25')
+    const status = await operationStatus(f.local.DIR_SKY_LOCAL, f.local.DIR_TIME, day, issue.id)
+    assert({
+      given: 'an older stopped assignment and a host that initially rejects the synthetic tool call',
+      should:
+        'diagnose once, hold until the fix, wake the same mission once and require real progress for verification',
+      actual: [
+        failed.failed,
+        !!first.id,
+        second.id,
+        issue.component,
+        issue.attempts,
+        unchanged.reviewed,
+        fixed.outcome,
+        wakes,
+        queued.assignment?.retries,
+        queued.history.at(-1)?.actor,
+        queued.sky.error,
+        (await f.store.getGrant(id)).revision === grant.revision,
+        run.reviewed,
+        scheduled.length,
+        scheduled[0] === scheduled[1],
+        legacy.mock.calls[0]?.[0] === scheduled[0],
+        status.state,
+      ],
+      expected: [
+        1,
+        true,
+        undefined,
+        'assignment',
+        1,
+        0,
+        'acted',
+        2,
+        1,
+        'sky',
+        undefined,
+        true,
+        1,
+        2,
+        true,
+        true,
+        'recovered',
+      ],
+    })
+  } finally {
+    delegate.mockRestore()
+    ready.mockRestore()
+    connected.mockRestore()
+    shared.mockRestore()
+    legacy.mockRestore()
+    plan.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('A shared model refusal survives Projects and real policy holds never trigger automatic repair', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const ready = spyOn(sharedInference, 'sharedModelReady').mockResolvedValue(false)
+  const denial = failure('external_reference', 'messages[1].content[0].source.url')
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockRejectedValue(new ModelRejection(denial))
+  try {
+    const { id } = await acceptAssignment(
+      {
+        store: f.store,
+        now: () => day + ' 08:00',
+        planDay: async (id) => (await f.store.get(id))!,
+        setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+      },
+      { requestId: 'desk-test', title: 'Atlas desk', brief: 'Check the desk.' },
+    )
+    const result = await runWorkstream({
+      store: f.store,
+      id,
+      now: day + ' 08:00',
+      trigger: 'scheduled',
+      draft: async (_context, signal, checks) => {
+        await checks!.terminal!.delegate({ objective: 'Check the desk.' }, signal)
+        throw new Error('Unexpected success.')
+      },
+    })
+    const stored = (await f.store.runs((await f.store.get(id))!))[0]
+    const rejected = await f.scan('08:05')
+    const checked = (await f.store.get(id))!
+    const quota = failure('daily_requests', 'request', 429)
+    await f.store.putRun({ ...stored, modelFailure: quota })
+    await f.scan('08:10')
+    const capped = (await f.store.get(id))!
+    ready.mockResolvedValue(true)
+    await f.scan('08:15')
+    await f.scan('08:20')
+    const recovered = (await f.store.get(id))!
+    assert({
+      given: 'an external reference denial followed by a daily budget hold',
+      should: 'preserve the rejected field, respect the denial and resume once after a positive budget check',
+      actual: [
+        result.status,
+        stored.modelFailure,
+        checked.sky.error?.includes(denial.field),
+        rejected,
+        checked.assignment?.retries,
+        capped.assignment?.retries,
+        recovered.assignment?.retries,
+        (await f.store.list()).length,
+      ],
+      expected: ['failed', denial, true, undefined, 0, 0, 1, 1],
+    })
+  } finally {
+    delegate.mockRestore()
+    ready.mockRestore()
+    plan.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
+    await f.close()
+  }
+})
+
+test('A fresh maintenance job can diagnose a failed assignment, test a fix and release one verification run', async () => {
+  const f = await fixture()
+  f.local.HEADLESS = true
+  const guest = spyOn(terminal, 'terminalGuest').mockReturnValue(true)
+  const lock = spyOn(activity, 'betweenUpdates').mockImplementation(async (run) => run())
+  const plan = spyOn(ai, 'planInitiative').mockResolvedValue(idle)
+  const mission = 'Check the desk.'
+  const attempts: string[] = []
+  const issue = failure('options', 'background')
+  const delegate = spyOn(terminal, 'delegateToTerminalAgent').mockImplementation(
+    async (request, _signal, _progress, job) => {
+      attempts.push(job!)
+      if (attempts.length === 1) throw new ModelRejection(issue)
+      const repair = attempts.length === 3
+      return {
+        outcome: 'completed',
+        report: repair ? 'Tested the local correction.' : 'Checked the request.',
+        checks: ['Validated the request.'],
+        evidence: ['Observed inline input.'],
+        changes: repair ? ['Corrected the request.'] : [],
+        rollback: repair ? 'Restore the previous adapter.' : undefined,
+        outstanding: [],
+      }
+    },
+  )
+  try {
+    const { id } = await acceptAssignment(
+      {
+        store: f.store,
+        now: () => day + ' 08:00',
+        planDay: async (id) => (await f.store.get(id))!,
+        setup: () => setupWorkstreams(f.local.DIR_AUTOMATIONS, f.store.stateDir, day),
+      },
+      { requestId: 'atlas-work', title: 'Atlas desk', brief: mission },
+    )
+    const run = (time: string) =>
+      scanWorkstreams({
+        ...f.runtime(),
+        now: day + ' ' + time,
+        assignmentsOnly: true,
+        draft: async (_context, signal, checks) => {
+          await checks!.terminal!.delegate({ objective: mission }, signal)
+          return { summary: 'Desk verified.', draft: '', question: '', progress: { notes: 'Check the lamp.' } }
+        },
+      })
+    const failed = await run('08:01')
+    const repair = (await f.scan('08:05'))!
+    const incident = (await f.store.get(repair))!.assignment!.repairIncident!
+    const first = await run('08:06')
+    const status = () => operationStatus(f.local.DIR_SKY_LOCAL, f.local.DIR_TIME, day, incident)
+    const waiting = await status()
+    const before = (await f.store.get(id))!.assignment!.retries
+    await f.scan('08:10')
+    await f.scan('08:15')
+    const retry = (await f.store.get(id))!.assignment!.retries
+    const next = await run('08:16')
+    await f.scan('08:20')
+    const after = await status()
+    assert({
+      given: 'a model request error, independent diagnosis and tested repair, then a Projects restart',
+      should: 'keep the repair isolated and verify only the successful follow-up in the original job',
+      actual: [
+        failed.failed,
+        first.reviewed,
+        waiting.state,
+        before,
+        retry,
+        next.reviewed,
+        after.state,
+        attempts.length,
+        new Set(attempts).size,
+        attempts[0] === attempts[3],
+        delegate.mock.calls[1]?.[0].context?.includes('background'),
+        delegate.mock.calls[1]?.[0].constraints?.includes('Read-only'),
+      ],
+      expected: [1, 1, 'failing', 0, 1, 1, 'recovered', 4, 3, true, true, true],
+    })
+  } finally {
+    delegate.mockRestore()
+    plan.mockRestore()
+    lock.mockRestore()
+    guest.mockRestore()
     await f.close()
   }
 })

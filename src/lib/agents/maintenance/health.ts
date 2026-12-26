@@ -6,8 +6,9 @@ import type { JobRecord } from '#lib/jobs/mod.ts'
 import { hash } from '#lib/outbox/files.ts'
 import { readDay } from '#shared/nbfs/mod.ts'
 import { epochMillisecondsNow, PlainDate } from '#universal/dates/nbdt/mod.ts'
+import { describeFailure, modelFailure } from '../inference/rejection.ts'
 
-// The service observes results. Heartbeat, the CLI and HTTP only read this file, even if the
+// The service observes scheduled operations. Heartbeat samples durable project runs, even if the
 // notebook or automation ledger is unwritable. Never put raw errors or charter text in a brief.
 export const failureThreshold = 3
 const file = (local: string) => join(local, 'agent-health.json')
@@ -18,6 +19,7 @@ const labels = {
   heartbeat: 'Running Heartbeat',
   projects: 'Running Projects',
   automation: 'Running a scheduled automation',
+  assignment: 'Doing assigned work',
 }
 export const operationalComponent = z.enum([
   'day-start',
@@ -26,7 +28,22 @@ export const operationalComponent = z.enum([
   'heartbeat',
   'projects',
   'automation',
+  'assignment',
 ])
+const problem = z.object({
+  kind: z.enum(['failed', 'terminal', 'stalled', 'inline', 'request']),
+  model: modelFailure.optional(),
+})
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+export type AssignmentProblem = z.infer<typeof problem>
+export type AssignmentObservation = {
+  subject: string
+  run: string
+  issue?: AssignmentProblem & { signature: string; attempts: number }
+  verified?: boolean
+  terminalVerified?: boolean
+  pending?: boolean
+}
 export const operationalCode = z.enum([
   'EBADF',
   'EINVAL',
@@ -54,6 +71,10 @@ const failure = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   code: operationalCode.optional(),
+  problem: problem.optional(),
+  // Hashed project and run IDs. Several projects can encounter one fault.
+  affected: z.record(digest, digest).optional(),
+  incomplete: z.literal(true).optional(),
   firstAt: z.number().int().nonnegative(),
   at: z.number().int().nonnegative(),
   attempts: z.number().int().positive(),
@@ -85,21 +106,38 @@ function incidentId({ component, source, day, firstAt, command }: Failure) {
 }
 
 function describe(item: Failure) {
-  const { source: _, command: _command, ...record } = item
+  const { source: _, command: _command, affected: _affected, incomplete: _incomplete, problem, ...record } = item
   const { component, day, firstAt, code, attempts } = record
   const label = labels[component] + (day ? ' for ' + day : '')
   const action = day ? 'Check the day page and its saved start time.' : 'Check run history in Automations.'
+  const assignment =
+    problem &&
+    {
+      failed: 'An assignment stopped before saving its result.',
+      terminal: 'A terminal mission failed or the same tool failed repeatedly.',
+      stalled: 'An assignment has repeatedly stopped or saved the same progress.',
+      inline: 'The shared model relay rejected inline browser history after a successful public page read.',
+      request: 'An assignment could not submit its model request.',
+    }[problem.kind]
   return {
     ...record,
     id: incidentId(item),
-    message: label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
-    href: day ? '/' + day : '/automations',
+    message: assignment
+      ? assignment + (problem?.model ? ' ' + describeFailure(problem.model) : '') + ' Check the failed run in Projects.'
+      : label + ' failed ' + attempts + ' times in a row' + (code ? ' (' + code + ')' : '') + '. ' + action,
+    href: day ? '/' + day : component === 'assignment' ? '/projects' : '/automations',
   }
 }
 export type OperationalIssue = ReturnType<typeof describe>
 
+function actionable(item: Failure) {
+  // A hard failure will never get a second attempt without intervention. Stalls are
+  // already filtered for repeated observations before they reach this monitor.
+  return item.component === 'assignment' || item.attempts >= failureThreshold
+}
+
 function activeIssues(saved: State, today: string) {
-  return saved.failures.filter((f) => f.attempts >= failureThreshold && (!f.day || f.day === today)).map(describe)
+  return saved.failures.filter((f) => actionable(f) && (!f.day || f.day === today)).map(describe)
 }
 
 export async function operationalIssues(local: string, today = PlainDate.today().ymd) {
@@ -128,12 +166,17 @@ export async function operationStatus(
 ): Promise<OperationStatus> {
   try {
     const saved = await read(local)
-    const active = saved.failures.find((item) => incidentId(item) === id && item.attempts >= failureThreshold)
+    const active = saved.failures.find((item) => incidentId(item) === id && actionable(item))
     if (active && (!active.day || active.day === today))
       return {
         state: 'failing',
         issue: describe(active),
-        hint: active.source && 'Match the affected automation by the SHA-256 of its name (no newline) ' + active.source,
+        hint: active.affected
+          ? 'Match the SHA-256 of the affected project ID (no newline) ' +
+            Object.keys(active.affected)[0] +
+            '. Inspect only the related failure. Never edit project records, grants, broker receipts or run history. ' +
+            'For a parent defect, reproduce it with synthetic inputs and propose a tested change. Never weaken policy.'
+          : active.source && 'Match the affected automation by the SHA-256 of its name (no newline) ' + active.source,
       }
     const receipt = saved.recoveries.find((item) => incidentId(item) === id)
     if (!receipt) return { state: 'unknown', reason: 'No successful retry was recorded for this incident.' }
@@ -202,6 +245,56 @@ export function operationalMonitor(local: string, now = epochMillisecondsNow) {
     }
   }
   return {
+    async watching() {
+      return new Set((await read(local)).failures.flatMap((item) => Object.keys(item.affected ?? {})))
+    },
+    /** Compare actual run IDs, never count polls. Retirement or a deleted project is
+     * not proof that a repair worked. Require a successful follow-up on each affected job. */
+    async assignments(samples: AssignmentObservation[]) {
+      await change((s) => {
+        const at = now()
+        const bySubject = new Map(samples.map((sample) => [sample.subject, sample]))
+        s.failures = s.failures.filter((item) => {
+          if (!item.affected) return true
+          for (const [subject, run] of Object.entries(item.affected)) {
+            const sample = bySubject.get(subject)
+            if (sample?.issue?.signature === item.command || sample?.pending) continue
+            const terminal = item.problem?.kind === 'inline' || item.problem?.kind === 'terminal'
+            if (!sample?.verified || sample.run === run || sample.issue || (terminal && !sample.terminalVerified))
+              item.incomplete = true
+            delete item.affected[subject]
+          }
+          if (Object.keys(item.affected).length) return true
+          if (!item.incomplete) s.recoveries = [...s.recoveries, { ...item, recoveredAt: at }].slice(-64)
+          return false
+        })
+        for (const { issue, subject, run } of samples) {
+          if (!issue) continue
+          let entry = s.failures.find((item) => item.affected && item.command === issue.signature)
+          if (!entry) {
+            entry = {
+              component: 'assignment',
+              command: issue.signature,
+              problem: { kind: issue.kind, model: issue.model },
+              firstAt: at,
+              at,
+              attempts: 0,
+              affected: {},
+            }
+            s.failures.push(entry)
+          }
+          if (entry.affected![subject] === run) continue
+          entry.attempts += entry.affected![subject] ? 1 : issue.attempts
+          entry.affected![subject] = run
+          entry.at = at
+        }
+      })
+      const incidents = new Map<string, string>()
+      for (const item of (await read(local)).failures) {
+        for (const subject of Object.keys(item.affected ?? {})) incidents.set(subject, incidentId(item))
+      }
+      return incidents
+    },
     async startDay(day: string, start: () => Promise<void>, started: () => Promise<boolean>) {
       try {
         await start()

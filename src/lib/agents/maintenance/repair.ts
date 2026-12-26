@@ -21,7 +21,10 @@ export async function checkRecovery(read: Status) {
 }
 
 export function waitingForRetry(status: OperationStatus, baseline: number) {
-  return status.state === 'failing' && status.issue.attempts < baseline + failureThreshold
+  return (
+    status.state === 'failing' &&
+    status.issue.attempts < baseline + (status.issue.component === 'assignment' ? 1 : failureThreshold)
+  )
 }
 
 function details(title: string, result?: TerminalResult) {

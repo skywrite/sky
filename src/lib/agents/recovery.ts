@@ -18,6 +18,8 @@ import {
   type WorkstreamRecord,
 } from '#lib/workstreams/types.ts'
 import { requestBroker } from './broker/client.ts'
+import { checkAssignments } from './maintenance/assignmentHealth.ts'
+import type { OperationalMonitor } from './maintenance/health.ts'
 import { terminalGuest } from './terminal/mod.ts'
 
 // A stable version is a reason to look again, never evidence or a grant. Null means
@@ -124,12 +126,22 @@ export async function recoverAssignments(
   now: string,
   active: () => Promise<boolean>,
   probe: ResourceProbe,
+  monitor?: OperationalMonitor,
 ) {
   const records = await store.list()
   const waiting = records.filter(recoverableQuestion)
   const queued: string[] = []
   const blocked: string[] = []
-  if (!waiting.length || !(await active())) return { queued, blocked }
+  if ((!waiting.length && !monitor) || !(await active())) return { queued, blocked }
+  if (monitor) {
+    try {
+      const results = await checkAssignments(store, records, monitor, now, active)
+      queued.push(...results.queued)
+      blocked.push(...results.blocked)
+    } catch {
+      blocked.push('Could not check failed assignments. Check guest health and storage.')
+    }
+  }
   const probes = new Map<AssignmentResource, ReturnType<ResourceProbe>>()
   const once: ResourceProbe = (kind) => {
     const result = probes.get(kind) ?? probe(kind)

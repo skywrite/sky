@@ -26,9 +26,15 @@ import { requestBroker } from './broker/client.ts'
 import { changedDocuments, digest, type SharedSource } from './collectionSources.ts'
 import { changedMessages, recentMessages, type DeliveredMessage } from './deliveredMessages.ts'
 import { readHeartbeat, type Heartbeat } from './heartbeat.ts'
+import { describeFailure, rejectionFrom } from './inference/rejection.ts'
 import { openProjects, planningNotes } from './initiativeNotebook.ts'
 import { formatLessonsPrompt, readAgentLessons, type AgentLesson } from './lessons.ts'
-import { operationalIssues, type OperationalIssue } from './maintenance/health.ts'
+import {
+  operationalIssues,
+  operationalMonitor,
+  type OperationalIssue,
+  type OperationalMonitor,
+} from './maintenance/health.ts'
 import { assignmentLimits, workPolicy } from './managedGuest.ts'
 import { migrateAgentState } from './migrations.ts'
 import { probeGuestResource, recoverAssignments, type ResourceProbe } from './recovery.ts'
@@ -154,6 +160,7 @@ export type InitiativeHost = AssignmentHost & {
   wakeProjects?: () => Promise<unknown>
   projectsActive?: () => Promise<boolean>
   probeResource?: ResourceProbe
+  monitor?: OperationalMonitor
   folderVersion?: () => Promise<string | undefined>
   notes?: () => Promise<SharedSource[]>
   issues?: () => Promise<OperationalIssue[] | undefined>
@@ -341,6 +348,7 @@ async function investigate(
       heartbeat: 'Restore Heartbeat',
       projects: 'Restore Projects',
       automation: 'Restore a failing automation',
+      assignment: 'Investigate stalled or failed work',
     }[issue.component]
     // Reuse the original message after a restart even as the consecutive failure count increases.
     const reason = pending?.message ?? issue.message
@@ -644,6 +652,7 @@ async function reviewInitiative(
     else if (incomingMessages.length) await wakeWaitingForMessages(host)
     return outcome
   } catch (error) {
+    const refusal = rejectionFrom(error)
     const sharedModelsConnecting =
       !(error instanceof WorkstreamError) &&
       !review.pending &&
@@ -656,6 +665,8 @@ async function reviewInitiative(
     if (error instanceof WorkstreamError) {
       delete review.pending
       review.summary = error.message.slice(0, 800)
+    } else if (refusal) {
+      review.summary = describeFailure(refusal)
     } else if (sharedModelsConnecting) {
       review.checks = Math.max(0, review.checks - 1)
       review.summary = 'Waiting for the shared model connection. Heartbeat will retry shortly.'
@@ -699,7 +710,7 @@ export async function scanInitiative(host: InitiativeHost, now: string): Promise
         const migrated = await migrateAgentState(host.store).catch(() => undefined)
         const { queued, blocked } =
           job.status === 'active' && host.projectsActive
-            ? await recoverAssignments(host.store, now, active, host.probeResource ?? probeGuestResource)
+            ? await recoverAssignments(host.store, now, active, host.probeResource ?? probeGuestResource, host.monitor)
             : { queued: [], blocked: [] }
         wake = queued.length > 0
         const result = await reviewInitiative(
@@ -763,6 +774,7 @@ export function runHeartbeat(
       lessons: () => readAgentLessons(config.DIR_BASE).catch(() => []),
       wakeProjects: options?.wakeProjects,
       projectsActive: async () => (await projectAutomation(config, store))?.status === 'active',
+      monitor: config.HEADLESS && terminalGuest() ? operationalMonitor(config.DIR_SKY_LOCAL) : undefined,
       probeResource: options?.probeResource,
       folderVersion: async () => {
         if (!terminalGuest()) return

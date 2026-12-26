@@ -18,6 +18,7 @@ function describe(item: Incident): MaintenanceItem {
     heartbeat: 'Heartbeat',
     projects: 'Projects',
     automation: 'A scheduled automation',
+    assignment: 'An assignment',
     watchdog: 'Sky',
     update: 'The Sky update',
     updater: 'The updater',
@@ -61,7 +62,8 @@ function describe(item: Incident): MaintenanceItem {
             : 'Sky could not confirm update' + build + '. Review the report, Heartbeat and update settings.'
   } else {
     if (state === 'blocked' && !workId) open = 'automations'
-    const failed = name + ' failed ' + attempts + ' times' + (code ? ' (' + code + ')' : '') + '.'
+    const failed =
+      name + ' failed ' + attempts + (attempts === 1 ? ' time' : ' times') + (code ? ' (' + code + ')' : '') + '.'
     message =
       failed +
       ' ' +

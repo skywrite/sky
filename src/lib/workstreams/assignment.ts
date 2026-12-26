@@ -159,6 +159,13 @@ export function continueLimit(work: Workstream, runs: WorkstreamRun[]) {
   if (work.assignment?.autonomous) return
   const latest = latestFirst(runs).slice(0, attempts)
   const action = lastOwnerAction(work)
+  // Permit one check of a tested repair. Another interruption has its own run ID
+  // and is still subject to the original limit.
+  if (
+    latest.length &&
+    work.history.some((h) => h.actor === 'sky' && h.kind === 'recheck' && h.recoveryKey && h.retryOf === latest[0].id)
+  )
+    return
   if (latest.length === attempts && latest.every((run) => cutOff(run) && run.ownerAction === action))
     return `${latest[0].summary} This assignment has now been cut off ${attempts} times in a row. Retry to continue where it left off, or cancel it and assign a smaller part.`
 }

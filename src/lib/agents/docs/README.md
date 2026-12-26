@@ -252,6 +252,12 @@ An approach hold, a pending broker action or an owner review keeps its own relea
 In a managed guest the immediate handoff starts one bounded Projects job so Heartbeat can finish during a long attempt.
 The regular Projects schedule remains responsible for recovery after a failed handoff.
 
+Heartbeat also checks the latest assignment runs in a managed guest.
+For a shared limit or the older browser-history refusal, it can test the host with a synthetic local tool call.
+This check uses no provider key or model request. Only a positive result can release the affected attempt.
+Older runs require a matching unfinished mission and a successful browser read followed by the exact relay error
+in the private Pi session. A generic terminal failure alone cannot establish the cause.
+
 Heartbeat runs every five minutes by default. An interval checks standing duties at the start of a notebook day
 and when a saved standing duty comes due. Hourly instructions also work without a planner-supplied due time.
 **Watch linked folders** polls one metadata digest across readable links that include future files.
@@ -299,6 +305,14 @@ Keep this state independent of the notebook and skip both Today links and focus 
 The failing operation can be the write to that very page.
 
 An active Heartbeat can open one repair in Projects per incident, subject to initiative settings and daily limits.
+For assignments the monitor groups matching failures across projects using digests of the affected projects and runs.
+A failed assignment can already be held indefinitely, so one hard failure can warrant diagnosis.
+Repeated tool failures, identical progress and interrupted attempts require three observations.
+Polling the same run again never contributes another observation.
+The repair has its own terminal sessions. It cannot authorize an external action, edit the original assignment,
+or change the parent installation. A parent fix can be tested separately and submitted for review.
+After a tested local repair, Heartbeat can queue one verification attempt on the original project.
+Only subsequent work on the affected assignment can verify recovery.
 It reserves that handoff separately so an earlier assignment waiting to write to Today can resume after recovery.
 Only the monitor can supply the incident ID. Existing read-only investigations keep their original scope.
 Projects checks the incident before a read-only diagnosis and again before commissioning one reversible repair.
@@ -714,11 +728,11 @@ The project saves a pending mission before starting Pi and its result before ask
 Restarts recover that evidence and rejected draft feedback. A repeated objective reuses the earlier result.
 A crash, restart, time limit or unavailable model can cut an attempt short.
 The next project check continues the mission within the daily budget.
-Older briefs still stop for **Retry** after four consecutive interruptions.
+Older briefs stop after four consecutive interruptions. A tested repair can release one verification attempt.
 After a model went away, Sky asks it for one word and starts an attempt only once it answers.
 It asks after 5, 10, 20 and 40 minutes and then every hour, because each question counts toward the shared request limit.
 After an hour the owner gets a notice, since an account that has run out looks like any other outage.
-Any other failure waits for **Retry** right away.
+Other failures stay held until a relevant resource check, a tested repair, new evidence or **Retry**.
 Canceling the assignment or changing its grant interrupts an active terminal mission.
 
 Pi saves an assignment's session as it works, in `~/.sky/terminal/` on the VM's own disk.

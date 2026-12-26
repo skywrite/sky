@@ -16,7 +16,7 @@ import { guestRequests } from '#lib/involvement/guest.ts'
 import { currentInstallation } from '#lib/upgrade/current.ts'
 
 const params = {
-  health: Flag.bool('Show recurring local failures without running a check or changing permissions.', {
+  health: Flag.bool('Show assignment and service issues without running a check or changing permissions.', {
     default: false,
   }),
   enable: Flag.bool(
@@ -55,7 +55,7 @@ export default class AgentMaintenance extends Command {
         const [issues, recovery] = await Promise.all([operationalIssues(local), readRecovery(local)])
         const message = recoveryMessage(recovery)
         if (message) context.output.log(message)
-        if (!issues.length) context.output.log('No recurring day or automation failures recorded.')
+        if (!issues.length && !message) context.output.log('No active assignment or service issues recorded.')
         for (const issue of issues) context.output.log(issue.message + ' ' + issue.href)
         return CommandResult.success({ issues, ...(message && { recovery }) })
       } catch {

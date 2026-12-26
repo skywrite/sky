@@ -35,7 +35,12 @@ const incident = z
     if (component === 'update') return !!target && !workId && !code && attempts === undefined
     if (component === 'records' || component === 'updater')
       return state === 'blocked' && !target && !workId && !code && attempts === undefined
-    return !target && attempts !== undefined && attempts >= failureThreshold && (state !== 'decision' || !!workId)
+    return (
+      !target &&
+      attempts !== undefined &&
+      attempts >= (component === 'assignment' ? 1 : failureThreshold) &&
+      (state !== 'decision' || !!workId)
+    )
   })
 export const maintenanceReport = z.strictObject({
   protocol: z.literal(1),
