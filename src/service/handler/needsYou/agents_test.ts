@@ -63,6 +63,7 @@ test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked 
         status: 'working',
         summary: 'Checked 2 items.',
         hasOpenInvitation: true,
+        openQuestion: 'Which finish should I compare?',
       },
       {
         id: 'queued-invite',
@@ -138,31 +139,31 @@ test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked 
         'direction',
         'assignment',
         false,
-        'Atlas has a question about “Office budget”.',
+        'Atlas asks about “Office budget”. Which quarter?',
         '/agents/atlas/work/plain-question',
       ],
       [
         'invitation:atlas:working-invite',
-        'review',
+        'direction',
         'page',
         false,
-        'Atlas shared a progress update on “Desk catalog” for your feedback.',
+        'Atlas asks about “Desk catalog”. Which finish should I compare?',
         '/agents/atlas/work/working-invite',
       ],
       [
         'invitation:atlas:queued-invite',
-        'review',
+        'direction',
         'page',
         false,
-        'Atlas shared a progress update on “Chair catalog” for your feedback.',
+        'Atlas has a question about “Chair catalog”.',
         '/agents/atlas/work/queued-invite',
       ],
       [
         'invitation:atlas:completed-invite',
-        'review',
+        'direction',
         'page',
         false,
-        'Atlas shared a progress update on “Lamp catalog” for your feedback.',
+        'Atlas has a question about “Lamp catalog”.',
         '/agents/atlas/work/completed-invite',
       ],
       [
@@ -198,6 +199,32 @@ test('agentRows() surfaces awaitingGoAhead, share_progress invitations, blocked 
         '/agents/atlas/settings/software',
       ],
     ],
+  })
+})
+
+test('agentRows() shows the reason for a failed assignment in the request itself', () => {
+  const assignments: AssignmentReport = {
+    agent: 'atlas',
+    protocol: 1,
+    items: [
+      {
+        id: 'availability',
+        revision: rev,
+        status: 'failed',
+        title: 'Compare schedules',
+        summary: 'Calendar unavailable.\nReconnect it before retrying.',
+      },
+    ],
+  }
+  const [row] = agentRows(sampleAgent(), { assignments, pending: [] }, NOW)
+  assert({
+    given: 'a stopped assignment with a recovery step',
+    should: 'show the affected assignment and the recovery step on both surfaces',
+    actual: row?.prompt,
+    expected: {
+      context: 'Couldn’t finish “Compare schedules”',
+      text: 'Calendar unavailable. Reconnect it before retrying.',
+    },
   })
 })
 

@@ -32,6 +32,7 @@ export async function moneyRows(store: MoneyStore): Promise<Need[]> {
       version: `${order.revision}:${order.state}`,
       kind: isUncertain ? 'direction' : isPriceChange ? 'decision' : 'review',
       via: 'Money',
+      ...(order.source.kind === 'agent' && !order.source.retired && { agent: order.source.agentKey }),
       urgent: isUncertain || isPriceChange,
       line: sentence(text, { fill: { item: order.item.product }, linkOf: () => href }),
       type: 'page',

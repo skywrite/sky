@@ -254,6 +254,7 @@ test('describe clamps >24k manually edited drafts safely and exposes enriched vi
         verificationReasons: details.verificationReasons,
         detailHasInvitation: details.hasOpenInvitation,
         listHasInvitation: listReport.items[0]?.hasOpenInvitation,
+        listQuestion: listReport.items[0]?.openQuestion,
       },
       expected: {
         draftLengthOk: true,
@@ -268,6 +269,7 @@ test('describe clamps >24k manually edited drafts safely and exposes enriched vi
         verificationReasons: ['Confirm shipping window.', 'Add pricing table.'],
         detailHasInvitation: true,
         listHasInvitation: true,
+        listQuestion: 'Should I keep the brass one?',
       },
     })
   })

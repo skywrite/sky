@@ -211,6 +211,7 @@ export function guestAssignments(projects: Projects) {
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
       // Reports stay in Work. Only an unanswered question belongs in Needs You.
       hasOpenInvitation: question ? true : undefined,
+      openQuestion: question?.preview.question?.trim().slice(0, 1000),
       waitingForAction: waitingForAction || undefined,
       invitations: invitations.length
         ? invitations.map((i) => ({ revision: i.revision, summary: i.preview.summary.slice(0, 160) }))

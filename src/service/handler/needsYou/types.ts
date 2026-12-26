@@ -90,6 +90,7 @@ export type NeedWork =
       type: 'assignment'
       agent: string
       name: string
+      registration: string
       work: string
       /** Its draft waits for approval, its question for an answer, or it stopped on a problem */
       status: 'review' | 'waiting' | 'failed'
@@ -120,7 +121,15 @@ export type NeedWork =
     }
   | { type: 'promise'; words: string; day: string; file: string; todo: string; list: string }
   /** Settled on a page Sky already has */
-  | { type: 'page'; href: string }
+  | {
+      type: 'page'
+      href: string
+      agent?: string
+      registration?: string
+      /** An explicit hold that needs the owner, independent of any deadline. */
+      blocked?: boolean
+      action?: 'Answer' | 'Review'
+    }
 
 export type Need = {
   id: string
@@ -128,6 +137,8 @@ export type Need = {
   version: string
   kind: NeedKind
   line: NeedSentence
+  /** Keep the actual ask readable separately from its source on compact screens. */
+  prompt?: { context: string; text: string }
   /** The messenger, or the part of Sky, it came from */
   via: string
   due?: NeedDue

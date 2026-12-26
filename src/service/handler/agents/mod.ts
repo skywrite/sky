@@ -52,10 +52,12 @@ export function compatibleProgress(report: AssignmentReport, query: Record<strin
     for (const item of report.items) {
       delete item.awaitingGoAhead
       delete item.hasOpenInvitation
+      delete item.openQuestion
     }
     if (report.selected) {
       const selected = report.selected
       delete selected.hasOpenInvitation
+      delete selected.openQuestion
       delete selected.todos
       delete selected.attemptCount
       delete selected.runStartedAt

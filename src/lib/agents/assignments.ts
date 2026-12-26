@@ -64,6 +64,7 @@ const Summary = z.strictObject({
     .optional(),
   awaitingGoAhead: z.boolean().optional(),
   hasOpenInvitation: z.boolean().optional(),
+  openQuestion: z.string().max(1000).optional(),
   waitingForAction: z.boolean().optional(),
 })
 export type AssignmentSummary = z.infer<typeof Summary>

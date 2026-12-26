@@ -1,4 +1,4 @@
-import type { AssignmentReport } from '#lib/agents/assignments.ts'
+import type { AssignmentReport, AssignmentSummary } from '#lib/agents/assignments.ts'
 import type { Report } from '#lib/agents/broker/protocol.ts'
 import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
@@ -18,34 +18,73 @@ export interface AgentWork {
 /** An agent runs in its own machine and can be slow to answer. The page never waits longer than this for one. */
 const PATIENCE_MS = 2500
 
+// A guest may still be running a build that only publishes the question in Work.
+// Fill a few missing summaries per pass. Never cache a draft or a mismatched revision.
+async function readQuestions(
+  host: AgentsHost,
+  key: string,
+  report: AssignmentReport,
+  previous?: AssignmentReport | null,
+) {
+  const pending: AssignmentSummary[] = []
+  const items = report.items.map((item) => {
+    if (!item.hasOpenInvitation || item.openQuestion || !['working', 'queued', 'completed'].includes(item.status))
+      return item
+    const known = previous?.items.find((old) => old.id === item.id && old.revision === item.revision)?.openQuestion
+    if (known) return { ...item, openQuestion: known }
+    if (pending.length >= 4) return item
+    const copy = { ...item }
+    pending.push(copy)
+    return copy
+  })
+  await Promise.all(
+    pending.map(async (item) => {
+      const detail = await agentRequest(host, key, undefined, item.id).catch(() => null)
+      const selected = detail?.selected
+      if (selected?.id === item.id && selected.revision === item.revision)
+        item.openQuestion = selected.preview?.question
+    }),
+  )
+  return { ...report, items }
+}
+
 /** What a running agent is working on and stopped on. One that does not answer in time keeps what it said last. */
 export function createAgentAsk(host: AgentsHost) {
   const last = new Map<string, AgentWork>()
   const asking = new Map<string, Promise<AgentWork>>()
 
-  function ask({ key }: AgentSummary): Promise<AgentWork> {
-    const active = asking.get(key)
+  function ask(key: string, identity: string): Promise<AgentWork> {
+    const active = asking.get(identity)
     if (active) return active
     const job = (async () => {
+      const previous = last.get(identity)
       const [assignments, broker] = await Promise.all([
-        agentRequest(host, key).catch(() => last.get(key)?.assignments ?? null),
+        agentRequest(host, key).catch(() => null),
         host.broker?.profile(key).catch(() => null),
       ])
-      const work = { assignments, pending: broker?.pending ?? last.get(key)?.pending ?? [] }
-      last.set(key, work)
-      return work
-    })().finally(() => asking.delete(key))
-    asking.set(key, job)
+      const work = {
+        assignments: assignments ?? previous?.assignments ?? null,
+        pending: broker?.pending ?? previous?.pending ?? [],
+      }
+      // Even a slow detail request must leave the list and broker approvals available.
+      last.set(identity, work)
+      if (!assignments) return work
+      const result = { ...work, assignments: await readQuestions(host, key, assignments, previous?.assignments) }
+      last.set(identity, result)
+      return result
+    })().finally(() => asking.delete(identity))
+    asking.set(identity, job)
     return job
   }
 
   return async (agent: AgentSummary): Promise<AgentWork | null> => {
     if (agent.status !== 'running' && agent.status !== 'degraded') return null
+    const identity = agent.key + ':' + agent.registration
     const work = await Promise.race([
-      ask(agent),
+      ask(agent.key, identity),
       new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null)),
     ])
-    return work ?? last.get(agent.key) ?? null
+    return work ?? last.get(identity) ?? null
   }
 }
 export type AgentAsk = ReturnType<typeof createAgentAsk>
@@ -91,6 +130,15 @@ const STATUS = {
   failed: { kind: 'direction', says: (title: string) => `{agent} couldn’t finish “${title}”.` },
 } as const
 
+/** The complete question or recovery instructions stay on the assignment. */
+function excerpt(value: string) {
+  const text = value.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(text)
+  if (chars.length <= 240) return text
+  const start = chars.slice(0, 239).join('')
+  return start.replace(/\s+\S{0,30}$/, '') + '…'
+}
+
 export function agentRows(
   agent: AgentSummary,
   work: AgentWork | null,
@@ -101,15 +149,26 @@ export function agentRows(
   const { key, name, registration } = agent
   const line = (template: string) =>
     sentence(template, { fill: { agent: name }, linkOf: (each) => (each === name ? `/agents/${key}` : null) })
-  const own = { via: 'agents', agent: key, name }
+  const own = { via: 'agents', agent: key, name, registration }
+  const ask = (title: string, question?: string) => {
+    const words = excerpt(question ?? '')
+    if (!words) return { line: line(STATUS.waiting.says(title)) }
+    return {
+      line: sentence('{agent} asks about “{title}”. {question}', {
+        fill: { agent: name, title, question: words },
+        linkOf: (each) => (each === name ? '/agents/' + key : null),
+      }),
+      prompt: { context: title, text: words },
+    }
+  }
   const rows: Need[] = []
   for (const request of requests) {
     rows.push({
       ...own,
-      registration,
       kind: 'review',
       type: request.kind,
       projectName: request.projectName,
+      prompt: { context: 'Code review for ' + request.projectName, text: request.title },
       urgent: false,
       reviewing: request.reviewing,
       id: `request:${key}:${registration}:${request.version}`,
@@ -132,7 +191,6 @@ export function agentRows(
         ...shared,
         id: 'folder:' + key + ':' + id,
         type: 'folder',
-        registration,
         request: id,
         folder: sender,
         change: request,
@@ -151,7 +209,6 @@ export function agentRows(
             line: line(`{agent} wants to send a message to ${request.target}.`),
             type: 'send',
             verb: 'send',
-            registration,
             request: id,
             from: sender,
             to: request.target,
@@ -163,7 +220,6 @@ export function agentRows(
             line: line(`{agent} wants to send a form to ${new URL(request.destination).host}.`),
             type: 'send',
             verb: 'submit',
-            registration,
             request: id,
             from: name,
             to: request.destination,
@@ -171,19 +227,25 @@ export function agentRows(
           },
     )
   }
-  for (const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation } of work?.assignments?.items ??
-    []) {
+  for (const item of work?.assignments?.items ?? []) {
+    const { id, revision, status, title, due, awaitingGoAhead, hasOpenInvitation } = item
     const href = `/agents/${key}/work/${encodeURIComponent(id)}`
     if (status === 'review' || status === 'waiting' || status === 'failed') {
       const waitingApproach = status === 'waiting' && Boolean(awaitingGoAhead)
+      const failure = status === 'failed' && excerpt(item.summary)
       rows.push({
         ...own,
         id: `assignment:${key}:${id}`,
         version: waitingApproach ? `${revision}:approach` : revision,
         kind: waitingApproach ? 'review' : STATUS[status].kind,
-        line: line(
-          waitingApproach ? `{agent} wants to confirm the approach for “${title}”.` : STATUS[status].says(title),
-        ),
+        ...(status === 'waiting' && !waitingApproach
+          ? ask(title, item.summary)
+          : {
+              line: line(
+                waitingApproach ? `{agent} wants to confirm the approach for “${title}”.` : STATUS[status].says(title),
+              ),
+              ...(failure && { prompt: { context: `Couldn’t finish “${title}”`, text: failure } }),
+            }),
         ...dueFields(due, now),
         urgent: pressing(due, now),
         type: 'assignment',
@@ -193,11 +255,12 @@ export function agentRows(
       })
     } else if (hasOpenInvitation && (status === 'working' || status === 'queued' || status === 'completed')) {
       rows.push({
+        ...own,
         id: `invitation:${key}:${id}`,
         version: revision,
-        kind: 'review',
-        via: 'agents',
-        line: line(`{agent} shared a progress update on “${title}” for your feedback.`),
+        kind: 'direction',
+        ...ask(title, item.openQuestion),
+        action: 'Answer',
         urgent: false,
         type: 'page',
         href,
@@ -214,10 +277,11 @@ export function agentRows(
           ? 'install system updates'
           : 'install security updates'
     rows.push({
+      ...own,
       id: `software:${key}:${item.id}`,
       version: item.id,
       kind: 'review',
-      via: 'agents',
+      action: 'Review',
       line: line(`{agent} needs your approval to ${what}.`),
       urgent: false,
       type: 'page',
@@ -227,10 +291,12 @@ export function agentRows(
   for (const update of agent.maintenance ?? []) {
     if (update.state !== 'decision' && update.state !== 'blocked') continue
     rows.push({
+      ...own,
       id: `update:${key}:${update.id}`,
       version: update.state === 'decision' ? update.id : `${update.id}:blocked`,
       kind: 'direction',
-      via: 'agents',
+      blocked: true,
+      action: update.state === 'decision' ? 'Answer' : 'Review',
       line: line(
         update.state === 'decision'
           ? '{agent} needs your answer to finish its update.'
