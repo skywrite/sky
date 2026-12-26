@@ -670,7 +670,8 @@ Only the owner’s Sky resolves a project to a checkout. Sky itself is the first
 The owner polls after verifying the VM mapping, separately from the maintenance report.
 The guest and owner keep private snapshots keyed by the content digest. The owner also scopes them to the registration.
 Repeated polling cannot reopen a settled request or move a decision to a new agent with the same name.
-The owner sends decisions back on the next successful exchange. A revision gets a fresh review.
+The owner sends decisions back on the next successful exchange.
+After **Ask for changes** closes a request, a later submission gets a fresh review.
 
 **Needs You → From Agents** and the agent's **Work** tab open the same request even while the agent is offline.
 Opening it reconstructs the text diff in a temporary bare repository and checks the current commit.
@@ -683,9 +684,30 @@ Sky keeps these defaults in `~/.sky/coding/review-defaults.json` so a one-off ch
 Before setup or after **Reset defaults**, Sky uses the last successful harness and Space from
 `~/.sky/coding/destination.json` and opens reviews in the foreground.
 Terminal assignments inside an agent’s VM continue to use Pi.
-The [launcher](../../coding/herdr.ts) passes a fixed review prompt pointing to the saved evidence.
+The [launcher](../../coding/herdr.ts) passes a fixed review prompt.
 The coding harness uses its own desktop sign-in and may send that evidence to its model provider.
-**Continue in Herdr** selects the recorded terminal. Closing the tab ends it, so a new review requires another click.
+**Continue in Herdr** selects the recorded terminal.
+Opening a replacement requires another click and revokes the previous terminal’s access to the discussion.
+
+**Review in Codex** connects that interactive tab to the proposing agent.
+An existing standalone Codex tab can start a discussion in a new tab.
+Claude Code and Pi continue to review the saved evidence independently.
+Only the owner’s launch supplies the [stdio MCP server](../../coding/reviewMcp.ts) and permission to use its
+four tools for that registration and proposal. No global Codex settings change.
+The [reviewer](../../involvement/reviewer.ts) can read the diff, ask a question or request a revision,
+wait for a reply and deliver a recommendation. The human decides whether to integrate anything.
+
+The HTTP request to the guest carries only a proposal digest and a delivery ID.
+The agent collects the outstanding question from its private broker.
+Repeated polls reuse the same receipt. Never hold the host registration lock while waiting for the agent.
+The agent uses **Agent review replies** in **Settings → AI → Models** and a disposable checkout in its VM.
+Questions get read tools. A revision request also gives Pi editing and test tools.
+The running repair and the owner’s checkout stay separate from the proposed changes.
+
+A revision during discussion is a new evidence snapshot on the same request.
+Codex must read the new diff before recommending it.
+The recommendation returns to **Needs You** and **Work**, even if the original request was set aside.
+An owner decision identifies the conversation and diff the person saw, so newer evidence requires another look.
 
 ### Repository access
 

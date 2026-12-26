@@ -1,0 +1,38 @@
+.sky-review-discussion {
+  padding: 18px 20px;
+  background: var(--sky-side);
+  border-radius: var(--mantine-radius-lg);
+  font-size: 17px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.sky-review-discussion h3 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 600;
+}
+.sky-review-discussion p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.sky-review-discussion summary,
+.sky-review-evidence summary {
+  cursor: pointer;
+  font-size: 16px;
+  color: var(--sky-accent);
+}
+.sky-review-discussion summary {
+  margin-top: 14px;
+}
+.sky-review-discussion ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sky-review-discussion strong {
+  display: block;
+  font-weight: 600;
+  color: var(--sky-text-2);
+  font-size: 15px;
+  margin-top: 14px;
+}

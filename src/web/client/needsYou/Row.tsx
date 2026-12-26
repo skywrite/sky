@@ -55,7 +55,7 @@ export function Row({
   const answers = answersOf(need)
   const source = need.line.names[0]
   const verb =
-    need.type === 'code-review' && need.reviewing
+    need.type === 'code-review' && need.reviewing && need.stage !== 'final'
       ? 'Continue'
       : need.type === 'page'
         ? (need.action ?? 'Open')

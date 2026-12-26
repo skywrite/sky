@@ -17,7 +17,7 @@ test('Agent requests share one place with their deadline or hold and belong to t
   const page = { ...base, type: 'page', href: '/agents/atlas/settings/software' } as const
   const items: Need[] = [
     { ...page, id: 'question', action: 'Answer' },
-    { ...base, id: 'proposal', type: 'code-review', projectName: 'Sky', reviewing: false },
+    { ...base, id: 'proposal', type: 'code-review', projectName: 'Sky', reviewing: false, proposal: 'one' },
     {
       ...base,
       id: 'ask',

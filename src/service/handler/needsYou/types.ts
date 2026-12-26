@@ -1,4 +1,5 @@
 import type { FolderChange } from '#lib/agents/folders/protocol.ts'
+import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { NeedsResponseItem } from '#lib/needsResponse/types.ts'
 
 /** What Needs You lists: the situations only the owner can settle, gathered from every part of Sky. */
@@ -85,6 +86,8 @@ export type NeedWork =
       name: string
       registration: string
       reviewing: boolean
+      stage?: ReviewStage
+      proposal: string
     }
   | {
       type: 'assignment'

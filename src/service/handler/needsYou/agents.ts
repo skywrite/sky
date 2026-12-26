@@ -4,6 +4,7 @@ import { describeChange } from '#lib/agents/folders/protocol.ts'
 import type { AgentsHost } from '#lib/agents/host.ts'
 import { pendingReviews, type Entry as SoftwareEntry } from '#lib/agents/software/policy.ts'
 import type { AgentSummary } from '#lib/agents/types.ts'
+import type { ReviewStage } from '#lib/involvement/discussion.ts'
 import type { PendingRequest } from '#lib/involvement/protocol.ts'
 import type { ZonedDateTime } from '#universal/dates/nbdt/mod.ts'
 import { agentRequest } from '../agents/bridge.ts'
@@ -17,6 +18,14 @@ export interface AgentWork {
 
 /** An agent runs in its own machine and can be slow to answer. The page never waits longer than this for one. */
 const PATIENCE_MS = 2500
+
+const reviewLabel: Record<ReviewStage, string> = {
+  final: 'Codex recommendation ready',
+  blocked: 'Codex review needs attention',
+  waiting: 'Codex is waiting for a reply',
+  discussing: 'In review with Codex',
+  paused: 'Codex discussion paused',
+}
 
 // A guest may still be running a build that only publishes the question in Work.
 // Fill a few missing summaries per pass. Never cache a draft or a mismatched revision.
@@ -163,16 +172,19 @@ export function agentRows(
   }
   const rows: Need[] = []
   for (const request of requests) {
+    const label = request.stage ? reviewLabel[request.stage] : 'Code review for ' + request.projectName
     rows.push({
       ...own,
       kind: 'review',
       type: request.kind,
       projectName: request.projectName,
-      prompt: { context: 'Code review for ' + request.projectName, text: request.title },
+      prompt: { context: label, text: request.title },
+      stage: request.stage,
       urgent: false,
       reviewing: request.reviewing,
       id: `request:${key}:${registration}:${request.version}`,
-      version: request.version,
+      proposal: request.version,
+      version: request.outcome ?? request.version,
       line: sentence('{agent} wants your review of “{title}” for {project}', {
         fill: { agent: name, title: request.title, project: request.projectName },
         linkOf: (each) => (each === name ? `/agents/${key}` : null),

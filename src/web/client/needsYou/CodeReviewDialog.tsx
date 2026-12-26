@@ -1,5 +1,5 @@
 import { Checkbox, NativeSelect } from '@mantine/core'
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   harnessNames,
   reviewSelection,
@@ -7,7 +7,7 @@ import {
   type ReviewDefaults,
   type Session,
 } from '#lib/coding/desktop.ts'
-import type { ReviewAction, ReviewDetails } from '#lib/involvement/owner.ts'
+import type { ReviewAction } from '#lib/involvement/owner.ts'
 import type { Decision, ReviewCheck } from '#lib/involvement/protocol.ts'
 import { reviewChoices } from '../lib/reviewChoices.ts'
 import { settingsHref } from '../settings/settingsRoutes.ts'
@@ -16,7 +16,9 @@ import { Actions, type Act } from './Actions.tsx'
 import { ask } from './api.ts'
 import { type DialogProps, tomorrow } from './dialog.ts'
 import { Quiet } from './Quiet.tsx'
+import { ReviewDiscussion } from './ReviewDiscussion.tsx'
 import { Sheet } from './Sheet.tsx'
+import { useReviewDetails } from './useReviewDetails.ts'
 import './CodeReviewDialog.css'
 
 const assessmentText: Record<ReviewCheck, string> = {
@@ -29,26 +31,10 @@ const settings = settingsHref('coding-harness')
 
 export function CodeReviewDialog(props: DialogProps<'code-review'>) {
   const { need, close, navigate, settled } = props
-  const url = `/agents/_api/${encodeURIComponent(need.agent)}/requests/${need.version}`
-  const [details, setDetails] = useState<ReviewDetails>()
+  const url = `/agents/_api/${encodeURIComponent(need.agent)}/requests/${need.proposal}`
+  const { details, error, load } = useReviewDetails(url, need.registration)
   const [draft, setDraft] = useState<ReviewDefaults>()
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const load = useCallback(async () => {
-    setError('')
-    setDetails(undefined)
-    try {
-      const result = await ask<ReviewDetails & { registration: string }>(url)
-      if (result.registration !== need.registration) throw new Error('This agent has changed. Reopen Needs You.')
-      setDetails(result)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not open this proposal.')
-    }
-  }, [url, need.registration])
-  useEffect(() => {
-    setDraft(undefined)
-    void load()
-  }, [load])
 
   const act = (input: ReviewAction) =>
     ask<{ session?: Session; closed?: boolean }>(url, { registration: need.registration, input })
@@ -57,17 +43,36 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
     settled(says)
   }
   const acts: Act[] = []
-  const { brief, assessment, desktop, session } = details ?? {}
+  const { brief, assessment, desktop, session, discussion } = details ?? {}
   const selected = draft ?? (desktop && reviewSelection(desktop))
   const choices = desktop && selected && reviewChoices(desktop, selected)
-  const canChoose = !session && assessment && desktop && desktop.harnesses.length > 0 && desktop.spaces.length > 0
+  const canChoose =
+    !session && !discussion?.final && assessment && desktop && desktop.harnesses.length > 0 && desktop.spaces.length > 0
   const desktopProblem =
     details?.desktopProblem ?? (session ? desktop?.spaceProblem : (choices?.spaceProblem ?? choices?.harnessProblem))
   if (details) {
-    if (session && desktop)
+    if (session && desktop) {
+      const legacy = session.destination.harness === 'codex' && !discussion && assessment
+      if (legacy)
+        acts.push({
+          label: 'Start discussion in Codex',
+          primary: true,
+          effect: `The existing tab can’t reach ${need.name}. Open a new Herdr tab where Codex can ask for revisions and tests directly. The original tab stays open.`,
+          run: async () => {
+            await act({
+              action: 'open',
+              destination: session.destination,
+              head: legacy.head,
+              focus: true,
+              upgradeSession: true,
+            })
+            await load()
+            setNotice('Discussion opened in Herdr.')
+          },
+        })
       acts.push({
         label: 'Continue in Herdr',
-        primary: true,
+        primary: !legacy && !discussion?.final,
         effect: notice || 'Return to the existing ' + harnessNames[session.destination.harness] + ' review.',
         run: async () => {
           const result = await act({ action: 'continue' })
@@ -77,12 +82,15 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           } else setNotice('Selected the review in Herdr.')
         },
       })
-    else if (canChoose && selected && choices?.available) {
+    } else if (canChoose && selected && choices?.available) {
       const { harness, space, background } = selected
       acts.push({
         label: 'Review in ' + harnessNames[harness],
         primary: true,
-        effect: `Shares the proposal and diff with ${harnessNames[harness]} for review in a new Herdr tab.`,
+        effect:
+          harness === 'codex'
+            ? `Opens a Herdr tab. Codex can ask ${need.name} to revise and test the change in the agent’s VM, then propose final fixes here.`
+            : `Shares the proposal and diff with ${harnessNames[harness]} for review in a new Herdr tab.`,
         run: async () => {
           if (!space) return
           const result = await act({
@@ -91,11 +99,8 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
             focus: !background,
             destination: { terminal: 'herdr', space, harness },
           })
-          if (result.closed) {
-            await load()
-            return
-          }
-          setDetails({ ...details, session: result.session })
+          await load()
+          if (result.closed) return
           setNotice(background ? 'Review tab opened in the background.' : 'Review tab opened in Herdr.')
         },
       })
@@ -147,16 +152,31 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
       )}
       {brief && details && (
         <>
-          <dl className="sky-review-brief">
-            <dt>Problem</dt>
-            <dd>{brief.problem}</dd>
-            <dt>Change</dt>
-            <dd>{brief.change}</dd>
-            <dt>Reported checks</dt>
-            <dd>{brief.checks}</dd>
-            <dt>Risks</dt>
-            <dd>{brief.risks}</dd>
-          </dl>
+          {discussion && (
+            <ReviewDiscussion
+              name={need.name}
+              agent={need.agent}
+              navigate={navigate}
+              thread={discussion}
+              connected={session?.destination.harness === 'codex'}
+            />
+          )}
+          <details className="sky-review-evidence" open={!discussion}>
+            <summary>
+              {need.name}’s{' '}
+              {discussion?.rounds.some((round) => round.answer?.revision) ? 'revised proposal' : 'proposal'}
+            </summary>
+            <dl className="sky-review-brief">
+              <dt>Problem</dt>
+              <dd>{brief.problem}</dd>
+              <dt>Change</dt>
+              <dd>{brief.change}</dd>
+              <dt>Reported checks</dt>
+              <dd>{brief.checks}</dd>
+              <dt>Risks</dt>
+              <dd>{brief.risks}</dd>
+            </dl>
+          </details>
           {assessment && details.patch && (
             <section className="sky-review-patch">
               <p>{assessmentText[assessment.check]}</p>
@@ -209,7 +229,10 @@ export function CodeReviewDialog(props: DialogProps<'code-review'>) {
           {desktopProblem && <p className="sky-ny-suggests">{desktopProblem}</p>}
           {notice && !session && <p role="status">{notice}</p>}
           <p className="sky-review-hint">
-            Decisions go back to {need.name} on the next connection. No code is applied here.
+            {discussion
+              ? `Your decision ends the review and goes back to ${need.name}.`
+              : `Decisions go back to ${need.name} on the next connection.`}{' '}
+            No code is applied here.
           </p>
         </>
       )}

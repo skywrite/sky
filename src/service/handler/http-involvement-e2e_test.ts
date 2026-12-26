@@ -14,6 +14,7 @@ import { guestRequests } from '#lib/involvement/guest.ts'
 import { createInvolvement, proposalStore } from '#lib/involvement/owner.ts'
 import { reviewer } from '#lib/involvement/reviewer.ts'
 import { skyProposal, skyProject } from '#lib/involvement/sky.ts'
+import { writeJson } from '#lib/jobs/files.ts'
 import { advance, fixture, note } from '#lib/upgrade/fixtures.ts'
 import { gitText } from '#lib/upgrade/git.ts'
 import { loadSkyConfig } from '#shared/config/loader.ts'
@@ -354,8 +355,30 @@ test(
             expected: ['paused', true],
           })
           await resumed.read()
+          const needs = 'http://localhost/needs-you/_api'
+          const report = async (): Promise<NeedsYouReport> => (await ctx.app.request(needs + '/report')).json()
+          const row = (await report()).items.find((item) => item.type === 'code-review')!
+          const hidden = await ctx.app.request(needs + '/aside', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: row.id, seen: [{ id: row.id, version: row.version }], how: 'later' }),
+          })
           await resumed.report(2)
           const final = await owner.details(agent, version, true)
+          const returned = (await report()).items.find((item) => item.id === row.id)
+          assert({
+            given: 'the owner set the initial proposal aside during review',
+            should:
+              'bring the final recommendation back under the same link without putting the private conversation in the list',
+            actual: [
+              hidden.status,
+              (await hidden.json()).items.length,
+              returned?.version,
+              returned?.prompt?.context,
+              JSON.stringify(returned).includes(recommendation.fixes),
+            ],
+            expected: [200, 0, final.seen, 'Codex recommendation ready', false],
+          })
           assert({
             given: 'a new test in a disposable checkout, a stale decision and a replacement terminal',
             should:
@@ -409,6 +432,98 @@ test(
             expected: [true, [], [], { action: 'local' }],
           })
         } finally {
+          await ctx.close()
+        }
+      },
+      { [source]: 'export const ready = false\n' },
+    )
+  },
+)
+
+test(
+  {
+    name: 'An existing Herdr review can start a live discussion and return the final recommendation to Needs You',
+    timeout: 60000,
+    ignore: env.get('SKY_BROWSER_TESTS') !== '1',
+  },
+  async () => {
+    await fixture(
+      async ({ install, base }) => {
+        const { work } = syntheticReviewer(install.code)
+        const ctx = await setup(install.code, install.home, base, work)
+        const { app, owner, local, agent, version, commands, tabs } = ctx
+        const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+        let browser
+        try {
+          const store = proposalStore(local, agent.registration)
+          const rows = await store.entries()
+          rows[0].session = { destination: where, terminal: 'original' }
+          await writeJson(store.index, rows)
+          tabs.push({ name: 'Earlier review', terminals: [{ terminal: 'original' }] })
+          const address = server.address()
+          if (!address || typeof address === 'string') throw new Error('No HTTP address')
+          const origin = 'http://127.0.0.1:' + address.port
+          browser = await launchSharedBrowser()
+          const page = await browser.newPage({ viewport: { width: 1280, height: 960 } })
+          page.setDefaultTimeout(12000)
+          const button = (name: string) => page.getByRole('button', { name, exact: true })
+          await page.goto(origin + '/agents/atlas/work')
+          await page.locator('.sky-agent-requests').getByRole('button', { name: 'Continue' }).click()
+          await button('Start discussion in Codex').waitFor()
+          const before = commands.length
+          await button('Start discussion in Codex').click()
+          const discussion = page.getByRole('region', { name: 'Codex review' })
+          await discussion.getByText('In review with Codex').waitFor()
+          const session = await reviewerFor(ctx)
+          await session.read()
+          await session.ask(0, question)
+          await session.wait()
+          await discussion.getByText('The current test misses delayed startup.').first().waitFor()
+          await maybeScreenshot(page, 'review-active.png', { animations: 'disabled' })
+          await discussion.locator('summary').click()
+          await discussion.getByText(question).waitFor()
+          await session.ask(1, revision, 'revision')
+          await session.wait()
+          await session.read()
+          await session.report(2)
+          await discussion.getByText(recommendation.fixes).waitFor()
+          await discussion.getByText(revision).waitFor()
+          await discussion.locator('summary').click()
+          await page.locator('.sky-review-patch summary').click()
+          await page.getByLabel('Proposed changes').filter({ hasText: 'testSlowStart' }).waitFor()
+          await page.locator('.sky-review-patch summary').click()
+          await maybeScreenshot(page, 'review-final.png', { animations: 'disabled' })
+          assert({
+            given: 'a prior static review and two rounds in one new tab while Work remains open',
+            should:
+              'keep the first tab, display each new message, the recommendation and latest diff without a refresh',
+            actual: [
+              before,
+              tabs.length,
+              commands.map((c) => c[1]),
+              (await owner.pending(agent))[0]?.version,
+              (await page.title()).includes(brief.title),
+            ],
+            expected: [0, 2, ['tab.new'], version, true],
+          })
+          await page.setViewportSize({ width: 390, height: 844 })
+          await page.goto(origin + '/needs-you')
+          await page.getByText('Codex recommendation ready', { exact: false }).waitFor()
+          await button('Review').click()
+          await discussion.getByText(recommendation.summary).waitFor()
+          await maybeScreenshot(page, 'review-final-phone.png', { animations: 'disabled' })
+          const fits = await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+          await button('Keep local').click()
+          await page.getByText('The fix stays with Atlas.').waitFor()
+          assert({
+            given: 'the final recommendation on a phone',
+            should: 'show the same decision, preserve the layout and leave execution to the owner',
+            actual: [fits, await owner.pending(agent), commands.length],
+            expected: [true, [], 1],
+          })
+        } finally {
+          await browser?.close()
+          await new Promise<void>((resolve) => server.close(() => resolve()))
           await ctx.close()
         }
       },
