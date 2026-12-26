@@ -21,7 +21,7 @@ import {
   openPreviews,
   latestFirst,
 } from '#lib/workstreams/assignment.ts'
-import { plannedTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
+import { plannedTodos, readyTodos, resumeHold } from '#lib/workstreams/assignmentProgress.ts'
 import { acceptAssignment, agentProfile, proposedApproach } from '#lib/workstreams/handoff.ts'
 import { workstreamNow } from '#lib/workstreams/store.ts'
 import { WorkstreamError, type WorkstreamRecord } from '#lib/workstreams/types.ts'
@@ -149,8 +149,16 @@ export function guestAssignments(projects: Projects) {
         ? openPreviews(work, runs).filter(({ preview }) => preview.question || preview.report)
         : []
     const invitations = detailed ? openInvitations : []
+    const question = openInvitations.find(({ preview }) => !!preview.question?.trim())
+    const waitingForAction =
+      status === 'queued' &&
+      !!progress?.waitForAction &&
+      !work.sky.error &&
+      !readyTodos(work, undefined, () => true).length
     const invitation =
-      sample === 'final' ? undefined : (invitations.find((i) => i.revision === sample) ?? invitations[0])
+      sample === 'final'
+        ? undefined
+        : (invitations.find((i) => i.revision === sample) ?? (detailed ? question : undefined) ?? invitations[0])
     const preview =
       invitation?.preview ?? (active && !invitations.length ? openPreviews(work, runs)[0]?.preview : undefined)
     const policy = detailed && !isHealthInvestigation(work) ? workPolicy(store.agentConfigFile) : undefined
@@ -201,7 +209,9 @@ export function guestAssignments(projects: Projects) {
       preview,
       policy,
       awaitingGoAhead: work.assignment?.awaitingGoAhead ? true : undefined,
-      hasOpenInvitation: openInvitations.length > 0 ? true : undefined,
+      // Reports stay in Work. Only an unanswered question belongs in Needs You.
+      hasOpenInvitation: question ? true : undefined,
+      waitingForAction: waitingForAction || undefined,
       invitations: invitations.length
         ? invitations.map((i) => ({ revision: i.revision, summary: i.preview.summary.slice(0, 160) }))
         : undefined,
@@ -209,7 +219,8 @@ export function guestAssignments(projects: Projects) {
       choices: invitation
         ? work.history.flatMap((h) => (h.invitation === invitation.revision && h.selection ? [h.selection] : []))
         : undefined,
-      resumeAt: status === 'queued' && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
+      resumeAt:
+        status === 'queued' && !waitingForAction && progress && resumeHold(work, now()) ? progress.resumeAt : undefined,
       todos: todoList.length ? todoList : undefined,
       attemptCount: attemptedCount > 0 ? attemptedCount : undefined,
       runStartedAt: detailed && activeRun ? activeRun.started.slice(0, 40) : undefined,

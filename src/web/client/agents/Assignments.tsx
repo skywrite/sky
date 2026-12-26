@@ -51,7 +51,11 @@ const labels = {
 function Status({ item }: { item: AssignmentSummary }) {
   return (
     <span className="sky-assignment-state" data-state={item.status}>
-      {item.status === 'queued' && item.resumeAt ? 'In progress' : labels[item.status]}
+      {item.waitingForAction
+        ? 'Waiting for a result'
+        : item.status === 'queued' && item.resumeAt
+          ? 'In progress'
+          : labels[item.status]}
     </span>
   )
 }
@@ -195,6 +199,11 @@ function Review({
             {item.preview.summary !== item.summary && <AgentMarkdown text={item.preview.summary} />}
             {item.preview.question && <AgentMarkdown text={item.preview.question} />}
           </div>
+        )}
+        {item.waitingForAction && (
+          <p className="sky-assignment-resume">
+            Sky checks the pending actions and resumes work when a result changes.
+          </p>
         )}
         {item.resumeAt && (
           <p className="sky-assignment-resume">Continues on the next check after {resumeTime(item.resumeAt)}.</p>
@@ -623,7 +632,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
             {active?.invitations && (
               <div className="sky-agent-buttons">
                 <select
-                  aria-label="Feedback requests"
+                  aria-label="Work updates"
                   style={{ minWidth: 0, maxWidth: '100%' }}
                   disabled={disabled}
                   value={active.steeringRevision ?? 'final'}
@@ -644,7 +653,7 @@ export function Assignments({ agent, ready, navigate, notebook, view, selected }
                       void submit({ action: 'dismiss', id: active.id, revision: active.steeringRevision! })
                     }
                   >
-                    Dismiss feedback request
+                    {active.preview.question ? 'Dismiss feedback request' : 'Dismiss update'}
                   </Button>
                 )}
               </div>

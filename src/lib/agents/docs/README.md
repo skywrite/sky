@@ -707,7 +707,7 @@ commission terminal work, check a draft, ask the owner a question or submit the 
 For long assignments, show a representative result early with `share_progress`.
 Each sample can include a question for the owner while independent work continues.
 The sample lives on the run so showing it never changes the project revision or makes a draft eligible for approval.
-The next turn sees the latest sample until the owner responds.
+Work retains samples across turns. Only unanswered questions and decisions appear in **Needs You**.
 An `ask_owner` question must identify its scope.
 For an item, the agent supplies the next independent step. Projects saves it as progress and shows the question
 and any partial report as a sample. Only a question that blocks the whole assignment puts it on hold.

@@ -969,7 +969,7 @@ test(
     timeout: 60000,
   },
   async () => {
-    const { owner, say, get, close, execution, calls } = await fixture()
+    const { owner, say, get, close, execution, calls, store } = await fixture()
     const { select } = simulatedModel({ ...conversation[1], reply: 'I’ll start with **two examples**.' })
     const sample =
       '**First results**\n\n- **North branch** has an opening date.\n- South branch is pending.\n\n[Source](https://example.org) ![Photo](https://example.org/pixel) <img src="/beacon">'
@@ -1036,9 +1036,14 @@ test(
       await page.keyboard.type(correction)
       await region.getByRole('button', { name: 'Send feedback' }).click()
       await region.getByText('Grouped by city.').waitFor()
+      const pending = (await store.get(first.selected!.id))!
+      pending.assignment!.progress!.waitForAction = 'example-receipt'
+      await store.put(pending, pending.revision)
       const title = await page.title()
       await region.getByRole('link', { name: 'View work · Library opening' }).click()
       const work = page.getByRole('region', { name: 'Work with Atlas' })
+      await work.getByText('Waiting for a result', { exact: true }).waitFor()
+      await work.getByText(/Sky checks the pending actions/).waitFor()
       await work.getByRole('button', { name: 'Give feedback' }).click()
       await work.getByLabel('Feedback for the next step').fill(followUp)
       await work.getByRole('button', { name: 'Send feedback' }).click()
