@@ -7,8 +7,8 @@ import sharp from 'sharp'
 import { assert, test } from '#test'
 import { samplePdf } from '#test/pdf.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
-import { createFileTools, type ReadFileOutput } from './fileTools.ts'
-import { PdfReader } from './pdfReader.ts'
+import { createFileTools, MAX_TEXT_CHARS, type ReadFileOutput } from './fileTools.ts'
+import { PDF_TEXT_CHARS, PdfReader } from './pdfReader.ts'
 
 const usage = {
   inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
@@ -27,8 +27,8 @@ test('PDF search reaches late pages and exact text resumes even inside a page', 
     ...Array.from({ length: 40 }, (_, i) => `Appendix ${i + 1}`),
     'Blue\norchid   total: 671',
   ])
-  const first = await reader.read(data, {})
-  const second = await reader.read(data, { cursor: first.nextCursor })
+  const first = await reader.read(data, { maxChars: 8000 })
+  const second = await reader.read(data, { maxChars: 8000, cursor: first.nextCursor })
   const match = await reader.read(data, { search: 'BLUE orchid' })
   const many = await reader.read(data, { search: 'Appendix' })
   const rest = await reader.read(data, { search: 'Appendix', cursor: many.nextCursor })
@@ -37,7 +37,7 @@ test('PDF search reaches late pages and exact text resumes even inside a page', 
   const stale = await reader.read(data, { search: 'Other', cursor: many.nextCursor }).catch(failure)
   const wrongPage = await reader.read(data, { page: 43 }).catch(failure)
   assert({
-    given: 'text beyond the first window, a phrase across lines and a changed version',
+    given: 'a host reading 8,000 characters at a time, a phrase across lines and a changed version',
     should: 'read the entire dense page without loss, locate the last page and refuse stale or invalid positions',
     actual: [
       !!first.nextCursor,
@@ -68,34 +68,85 @@ test('PDF search reaches late pages and exact text resumes even inside a page', 
   })
 })
 
-test('an unavailable PDF interpreter falls back to bounded text with no skipped pages or characters', async () => {
+test('a PDF that fits one read comes back whole, even with a question, and a paging host still gets a page', async () => {
   const reader = new PdfReader(noModel)
   const dense = Array.from({ length: 99 }, (_, i) => `Row ${i} ${'a'.repeat(90)}`).join('\n')
   const pages = ['Introduction', dense, 'Last paragraph']
   const data = samplePdf(pages)
-  const question = 'Which rows changed?'
-  const first = await reader.read(data, { question })
-  const second = await reader.read(data, { question, cursor: first.nextCursor })
-  const third = await reader.read(data, { question, cursor: second.nextCursor })
-  const results = [first, second, third]
+  const plain = await reader.read(data, {})
+  const asked = await reader.read(data, { question: 'Which rows changed?' })
+  const paged = await reader.read(data, { maxChars: 8000 })
+  const text = (result: typeof plain) => result.excerpts!.map((item) => item.text).join('')
   assert({
-    given: 'a failed question covering a short page, a long one and a final paragraph',
-    should: 'mark the failure and let the caller resume across both kinds of boundary',
+    given: 'three pages of text with and without a question, then a host that reads 8,000 characters at a time',
+    should: 'hand over every page in one read without calling a model, and keep the paging host to its page',
     actual: [
-      results.every((result) => result.warnings.join(' ').includes('interpretation failed')),
-      results.map((result) => [result.from, result.through]),
-      third.nextCursor,
-      results.flatMap((result) => result.excerpts!.map((item) => item.text)).join('') === pages.join(''),
+      PDF_TEXT_CHARS === MAX_TEXT_CHARS,
+      [plain, asked].map((result) => [result.from, result.through, result.nextCursor, result.reading, result.model]),
+      [plain, asked].map((result) => result.warnings),
+      [plain, asked].map((result) => text(result) === pages.join('')),
+      [paged.through, !!paged.nextCursor, text(paged)],
     ],
     expected: [
       true,
       [
-        [1, 1],
-        [2, 2],
-        [2, 3],
+        [1, 3, undefined, undefined, undefined],
+        [1, 3, undefined, undefined, undefined],
       ],
-      undefined,
+      [[], []],
+      [true, true],
+      [1, true, 'Introduction'],
+    ],
+  })
+})
+
+test('an unavailable PDF interpreter falls back to its text with no skipped pages or characters', async () => {
+  const reader = new PdfReader(noModel)
+  const dense = Array.from({ length: 99 }, (_, i) => `Row ${i} ${'a'.repeat(90)}`).join('\n')
+  const question = 'Which rows changed?'
+  const readAll = async (pages: string[], maxChars?: number) => {
+    const data = samplePdf(pages)
+    const results = [await reader.read(data, { question, maxChars })]
+    while (results.at(-1)!.nextCursor)
+      results.push(await reader.read(data, { question, maxChars, cursor: results.at(-1)!.nextCursor }))
+    return {
+      failed: results.every((result) => result.warnings.join(' ').includes('interpretation failed')),
+      spans: results.map((result) => [result.from, result.through]),
+      complete: results.flatMap((result) => result.excerpts!.map((item) => item.text)).join('') === pages.join(''),
+    }
+  }
+  const long = ['Introduction', ...Array.from({ length: 24 }, () => dense), 'Last paragraph']
+  assert({
+    given: 'a failed question about a PDF longer than one read, then a shorter one for a host reading a page at a time',
+    should: 'mark the failure and let the caller resume across page ends and inside a page',
+    actual: [
+      long.join('').length > PDF_TEXT_CHARS,
+      await readAll(long),
+      await readAll(['Introduction', dense, 'Last paragraph'], 8000),
+    ],
+    expected: [
       true,
+      {
+        failed: true,
+        spans: [
+          [1, 5],
+          [6, 9],
+          [10, 13],
+          [14, 17],
+          [18, 21],
+          [22, 26],
+        ],
+        complete: true,
+      },
+      {
+        failed: true,
+        spans: [
+          [1, 1],
+          [2, 2],
+          [2, 3],
+        ],
+        complete: true,
+      },
     ],
   })
 })
@@ -318,7 +369,7 @@ test('PDF originals send only one selected page to chat and never invoke the rea
 })
 
 test('PDF model choices reject unknown presets and mismatched continuations', async () => {
-  const data = samplePdf(Array.from({ length: 34 }, (_, i) => 'Section ' + i))
+  const data = samplePdf(Array.from({ length: 302 }, (_, i) => 'Section ' + i))
   const reader = new PdfReader(noModel)
   const question = 'Which sections are included?'
   const start = await reader.read(data, { question })
@@ -367,19 +418,17 @@ test('scan readings stay bounded and failures preserve other pages without leaki
   fail = false
   const retry = await reader.read(data, {})
   const next = await reader.read(data, { cursor: retry.nextCursor })
-  const mixed = await reader.read(
-    samplePdf([{ imageWithText: 'Figure caption and paragraphs.\n'.repeat(8) }, 'Appendix']),
-    {
-      question: 'What does the figure show?',
-    },
-  )
+  const figure = samplePdf([{ imageWithText: 'Figure caption and paragraphs.\n'.repeat(8) }, 'Appendix'])
+  const unseen = await reader.read(figure, { question: 'What does the figure show?' })
+  const mixed = await reader.read(figure, { page: 1, question: 'What does the figure show?' })
   const bad = await reader.read(new TextEncoder().encode('%PDF-invalid'), {}).catch(failure)
   const controller = new AbortController()
   const cancelled = reader.read(data, {}, controller.signal).catch(failure)
   controller.abort(new Error('Stopped'))
   assert({
     given: 'scans and text in one PDF, an unavailable model, an invalid file, then a cancelled read',
-    should: 'label search gaps, keep readable text, retry failures, and send at most three page images at once',
+    should:
+      'label search gaps, keep readable text, retry failures, send at most three page images at once, and name a picture left out of the text until its page is asked about',
     actual: [
       search.excerpts,
       search.warnings.join(' ').includes('1, 2, 3, 4'),
@@ -387,6 +436,7 @@ test('scan readings stay bounded and failures preserve other pages without leaki
       partial.excerpts,
       retry.visualPages,
       retry.reading?.uncertainties.length,
+      [unseen.through, unseen.reading, unseen.warnings.some((note) => note.includes('Pictures on page 1 '))],
       mixed.visualPages,
       !!retry.nextCursor,
       next.from,
@@ -403,6 +453,7 @@ test('scan readings stay bounded and failures preserve other pages without leaki
       [{ page: 1, text: 'Other terms' }],
       [1, 2, 3],
       2,
+      [2, undefined, true],
       [1],
       true,
       4,

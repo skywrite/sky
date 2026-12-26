@@ -241,7 +241,8 @@ export async function voiceChatTools(access: VoiceChatAccess, turns: readonly Sp
             ? { offset: Math.trunc(offset) }
             : {}),
         }
-        const valid = await validate(paged ? own : input)
+        // A PDF's text comes whole to a typed chat. Voice keeps it to a page, like any other read.
+        const valid = await validate(paged ? { ...own, maxChars: VOICE_READ_CHARS } : input)
         try {
           const output = await tool.execute!(valid, { toolCallId: callId, messages: [], abortSignal, context: {} })
           if (output && typeof output === 'object' && Symbol.asyncIterator in output)

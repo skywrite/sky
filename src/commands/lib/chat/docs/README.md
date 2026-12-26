@@ -59,10 +59,20 @@ Browser uploads and reference files put a saved path in the conversation. Only a
 The isolated browser worker keeps its own restricted file access and native inputs.
 
 A local worker extracts text and form values, searches for a phrase, and renders scans or a specific page for inspection.
-The PDF reader follows the chat that called it, including its effort, unless Settings → AI → Models → By Tool
-says otherwise.
+One read returns up to 200,000 characters of text, the room `read_file` gives any other document.
+A PDF whose text fits comes back whole, with or without a question, and no model is called.
+A longer PDF returns its first part with a cursor.
+Voice passes its own page size, so a call still reads 8,000 characters at a time.
+Pictures on a text page are left out of the text and named in a warning.
+
+The PDF reader is a model call for what the text cannot answer: scanned pages, one page's pictures or layout,
+and a question about a PDF longer than one read.
+It follows the chat that called it, including its effort, unless Settings → AI → Models → By Tool says otherwise.
 It receives only the question and a bounded set of pages, without tools, file paths or chat history.
 A quote must match the extracted text of the cited page.
+Its reply has no limit of its own.
+A 3,000-token limit also counted the model's thinking and cut a longer answer off mid-JSON.
+The read then fell back to plain text and needed a second call.
 Search covers the text layer only. Pair `page` with `question` to inspect layout and visual details.
 The next cursor belongs to the file contents and read options, so an edited copy cannot silently resume halfway through.
 An optional `model` selects a role or named preset for that call. It leaves the Read File assignment unchanged.

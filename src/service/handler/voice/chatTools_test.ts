@@ -1,9 +1,9 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { tool } from 'ai'
+import { type Tool, tool } from 'ai'
 import { z } from 'zod'
-import { createFileTools } from '#commands/lib/chat/fileTools.ts'
+import { createFileTools, type ReadFileOutput } from '#commands/lib/chat/fileTools.ts'
 import { assert, test } from '#test'
 import { samplePdf } from '#test/pdf.ts'
 import { PlainDate } from '#universal/dates/nbdt/mod.ts'
@@ -35,6 +35,24 @@ test('voice passes PDF searches to the chat reader and keeps the numbered result
       should: 'return the matching passage as JSON through the same tool',
       actual: typeof result === 'string' && JSON.parse(result).pdf.excerpts,
       expected: [{ page: 2, text: 'Delivery in September' }],
+    })
+    const dense = Array.from({ length: 99 }, (_, i) => `Row ${i} ${'a'.repeat(90)}`).join('\n')
+    await writeFile(path.join(root, 'Long.pdf'), samplePdf([dense, 'Appendix']))
+    const spoken = await tools.get('read_file')!.run({ path: 'Long.pdf' })
+    const typed = (await (shared.read_file as Tool).execute!(
+      { path: 'Long.pdf' },
+      { toolCallId: 'typed', messages: [], context: {} },
+    )) as ReadFileOutput
+    const page = typeof spoken === 'string' && JSON.parse(spoken).pdf
+    assert({
+      given: 'a PDF longer than a spoken read, opened in a call and in a typed chat',
+      should: 'give the call one page with a way to continue, and the typed chat the whole PDF',
+      actual: [
+        page.excerpts[0].text.length,
+        !!page.nextCursor,
+        typed.success && [typed.pdf?.through, typed.pdf?.nextCursor],
+      ],
+      expected: [VOICE_READ_CHARS, true, [2, undefined]],
     })
   } finally {
     await rm(root, { recursive: true, force: true })

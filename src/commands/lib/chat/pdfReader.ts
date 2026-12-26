@@ -14,8 +14,11 @@ import { runWithUsageSource } from '#shared/ai/usageLog.ts'
 import { runWorker } from '#shared/sys/worker.ts'
 import type { OriginalPage, OriginalPageRequest, PdfWindow, PdfWindowRequest } from './pdfWorker.ts'
 
-// Chat gets short excerpts. A focused question can use a larger, separate context.
-const TEXT_CHARS = 8_000
+/**
+ * One read holds as much text as read_file gives any other document (MAX_TEXT_CHARS in fileTools.ts),
+ * so a PDF whose text fits comes back whole. A question for the reader keeps a smaller batch of pages.
+ */
+export const PDF_TEXT_CHARS = 200_000
 const FOCUSED_CHARS = 48_000
 const CONTINUE = 'Partial read. Repeat read_file with the same options and cursor set to nextCursor to continue.'
 
@@ -25,6 +28,8 @@ export interface PdfRequest {
   search?: string
   cursor?: string
   model?: string
+  /** Text for one read. Set by a host that pages its reads, such as voice. Never offered to the model. */
+  maxChars?: number
 }
 
 /**
@@ -92,7 +97,7 @@ preserving headings, dates, values, units and table structure. Describe charts, 
 Distinguish estimates from exact values. Report any page that was only partially transcribed.
 For each finding copy a short supporting quote verbatim from its text layer, or use null for visual evidence.
 Do not invent text, infer that an unexamined page is empty, or claim a review of the whole document.
-Mark unreadable text [unclear] and list any gaps or uncertainty. Keep the answer within 6,000 characters.`
+Mark unreadable text [unclear] and list any gaps or uncertainty.`
 
 const normalize = (s: string) => s.replace(/\s+/gu, ' ').trim()
 
@@ -104,19 +109,19 @@ async function interpret(model: ResolvedModel, pages: PdfWindow['pages'], questi
     content.push({ type: 'text', text: JSON.stringify({ page, text }) })
     if (image) content.push({ type: 'file', mediaType: 'image/jpeg', data: image })
   }
-  const timeout = AbortSignal.timeout(90_000)
+  // The reply has the room its model gives any reply. A cap of the reader's own also counted the model's
+  // thinking, cut a longer answer off mid-JSON and left the read to fall back to plain text.
+  const timeout = AbortSignal.timeout(300_000)
   const result = await runWithUsageSource('chat:read_file', () =>
     generateText({
       ...model,
       abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      maxOutputTokens: Math.min(model.maxOutputTokens ?? 3000, 3000),
       system: instructions,
       messages: [{ role: 'user', content }],
       output: Output.object({ schema }),
     }),
   )
   const { findings, uncertainties } = result.output
-  if (JSON.stringify(result.output).length > 10_000) throw new Error('Reading too large')
   const notes = new Set(uncertainties)
   const verified: Findings['findings'] = []
   for (const finding of findings) {
@@ -174,6 +179,9 @@ export class PdfReader {
     if (search && question) throw new Error('Search for a phrase first, then ask a question about a matching page.')
     if ((question?.length ?? 0) > 2000 || (search?.length ?? 0) > 200)
       throw new Error('Limit the question to 2,000 characters or the search phrase to 200.')
+    const limit = Number.isSafeInteger(request.maxChars)
+      ? Math.min(PDF_TEXT_CHARS, Math.max(1000, request.maxChars!))
+      : PDF_TEXT_CHARS
     // A continuation is valid only for the same bytes and request, even if the source path changed.
     const digest = createHash('sha256')
       .update(data)
@@ -190,19 +198,22 @@ export class PdfReader {
       throw new Error(
         'The PDF or read options changed. Start again without cursor, or use the saved copy and the same options.',
       )
-    const input: PdfWindowRequest = {
-      data,
-      start,
-      offset,
-      single: !!page,
-      search,
-      focused: !!question,
-      maxChars: question ? FOCUSED_CHARS : TEXT_CHARS,
-    }
     // Never silently swap an invalid override for the user's default or a cached answer.
     const chosen = override ? this.resolveModel(override) : undefined
-    const window = await runPdfWorker<PdfWindow>(input, signal)
-    const { totalPages, through, pages, gaps, more } = window
+    const pagesFor = (focused: boolean) =>
+      runPdfWorker<PdfWindow>(
+        { data, start, offset, single: !!page, search, focused, maxChars: focused ? FOCUSED_CHARS : limit },
+        signal,
+      )
+    // A question about a whole PDF needs no reader when all of its text fits one read: the chat reads it itself.
+    let ask = question
+    let window: PdfWindow
+    if (question && !page && !cursor && !chosen) {
+      window = await pagesFor(false)
+      if (window.more || window.gaps.length || window.pages.some((p) => p.image)) window = await pagesFor(true)
+      else ask = undefined
+    } else window = await pagesFor(!!question)
+    const { totalPages, through, pages, gaps, figures, more } = window
     const result: PdfReading = { totalPages, from: start, through, warnings: [] }
     if (more) {
       result.nextCursor = cursorFor(more.page, more.offset)
@@ -223,9 +234,13 @@ export class PdfReader {
     const pictures = pages.filter((p) => p.image)
     if (!excerpts.length && !pictures.length)
       throw new Error(`No readable text or image on pages ${start}–${through}. Supply an image of the relevant page.`)
-    if (!question && excerpts.length) result.excerpts = excerpts
-    if (!question && !pictures.length) return result
-    const selected = question ? pages.filter((p) => p.text || p.image) : pictures
+    if (!ask && excerpts.length) result.excerpts = excerpts
+    if (!ask && figures.length)
+      result.warnings.push(
+        `Pictures on page${figures.length > 1 ? 's' : ''} ${figures.join(', ')} are not part of this text. To look at one, pass its page with a question. Do so only when the request depends on it.`,
+      )
+    if (!ask && !pictures.length) return result
+    const selected = ask ? pages.filter((p) => p.text || p.image) : pictures
     try {
       signal?.throwIfAborted()
       const model = chosen ?? this.resolveModel()
@@ -235,7 +250,7 @@ export class PdfReader {
       const cacheKey = JSON.stringify([digest, start, offset, identity, options])
       let pending = this.cache.get(cacheKey)
       if (!pending) {
-        pending = interpret(model, selected, question, signal)
+        pending = interpret(model, selected, ask, signal)
         this.cache.set(cacheKey, pending)
         if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value!)
         pending.catch(() => this.cache.delete(cacheKey))
@@ -246,11 +261,11 @@ export class PdfReader {
       signal?.throwIfAborted()
       const note = `PDF interpretation failed for pages ${start}–${through}. Try originals=true with one page, or choose an image-capable model in Settings → AI → Models → By Tool → Read File.`
       if (!excerpts.length) throw new Error(note)
-      result.warnings.push(note, 'Only extracted text is available. Read without question for the original wording.')
-      // A focused batch can be much larger than the chat excerpt. Resume at the first omitted character.
-      if (question) {
+      result.warnings.push(note, 'Only extracted text is available.')
+      // The reader's batch can hold more text than one read of a host that pages. Resume at the first omitted character.
+      if (ask) {
         result.excerpts = []
-        let room = TEXT_CHARS
+        let room = limit
         for (const { page, text } of excerpts) {
           if (text.length > room) {
             if (result.excerpts.length) room = 0

@@ -5,8 +5,8 @@
  * Apple, spreadsheet and text formats as text — see lib/documents), copies it
  * into the day's notebook attachments unless it is already a notebook
  * Markdown record, which the host records in `rel:` instead. It hands the
- * content to the model as the tool result. Full chat hosts read PDFs in bounded
- * windows and transcribe images. The private browser reader retains native file parts. From
+ * content to the model as the tool result. Full chat hosts read a PDF as its text by page,
+ * whole when it fits one read, and transcribe images. The private browser reader retains native file parts. From
  * then on its recorded findings and source reference remain available;
  * native payloads are reopened when a later question needs more detail.
  *
@@ -240,7 +240,7 @@ export function toUserContent(output: ReadFileSuccess, document: LoadedDocument)
     return [
       {
         type: 'text',
-        text: `PDF saved (${formatBytes(output.bytes)}). Contents not yet read. Use read_file ${JSON.stringify(input)} before discussing this file. Add a focused question or search for a phrase. Follow nextCursor to inspect remaining pages.`,
+        text: `PDF saved (${formatBytes(output.bytes)}). Contents not yet read. Use read_file ${JSON.stringify(input)} before discussing this file. It returns the text by page, whole when it fits one read. Follow nextCursor for the rest of a longer PDF.`,
       },
     ]
   }
@@ -468,7 +468,9 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
             ]
           : []),
         ...(pdf
-          ? ['PDFs return numbered evidence. Follow nextCursor with the same options for complete coverage.']
+          ? [
+              'PDFs return their text by page: the whole PDF when it fits one read, otherwise the first part. Follow nextCursor with the same options for the rest.',
+            ]
           : ['PDFs are attached.']),
         reader
           ? 'Images return a transcription and description. For related screenshots, pass their inputs together to read_image.'
@@ -492,7 +494,7 @@ export function createFileTools(options: FileToolsOptions, reader?: ImageReader)
                   type: 'string' as const,
                   maxLength: 2000,
                   description:
-                    'Ask the PDF reader a self-contained question. Include page to inspect its layout, charts or scans.',
+                    'A self-contained question for the PDF reader, for a PDF longer than one read. Include page to have it look at that page’s pictures, layout, charts or scans.',
                 },
                 page: {
                   type: 'integer' as const,

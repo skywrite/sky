@@ -33,14 +33,16 @@ export interface PdfWindow {
   through: number
   pages: Page[]
   gaps: number[]
+  /** Pages read as text whose pictures were left out. */
+  figures: number[]
   more?: { page: number; offset: number }
 }
 
 // Bound local work even for files with little searchable text.
+// The page limit stays above what the character budget of a read holds, so that budget decides what fits.
 const IMAGE_PAGES = 3
-const SEARCH_PAGES = 300
+const PAGES = 300
 const SEARCH_MATCHES = 24
-const READ_PAGES = 32
 
 type Pdf = Awaited<ReturnType<typeof getDocumentProxy>>
 type PdfPage = Awaited<ReturnType<Pdf['getPage']>>
@@ -109,17 +111,13 @@ async function read(request: PdfWindowRequest | OriginalPageRequest): Promise<Pd
       throw new Error(`This PDF has ${totalPages} pages. Choose a page from 1 to ${totalPages}.`)
     if ('page' in request) return await originalPage(pdf, request.page)
     const { start, single, search, focused } = request
-    const result: PdfWindow = { totalPages, through: start - 1, pages: [], gaps: [] }
+    const result: PdfWindow = { totalPages, through: start - 1, pages: [], gaps: [], figures: [] }
     let room = request.maxChars
     let pictures = 0
     const last = single ? start : totalPages
     for (let n = start; n <= last; n++) {
       const offset = n === start ? request.offset : 0
-      if (
-        n - start >= (search ? SEARCH_PAGES : READ_PAGES) ||
-        (search && result.pages.length >= SEARCH_MATCHES) ||
-        room < 500
-      ) {
+      if (n - start >= PAGES || (search && result.pages.length >= SEARCH_MATCHES) || room < 500) {
         result.more = { page: n, offset: 0 }
         break
       }
@@ -131,14 +129,15 @@ async function read(request: PdfWindowRequest | OriginalPageRequest): Promise<Pd
       }
       try {
         const text = await pageText(page).catch(() => '')
-        const needsImage =
-          !text ||
-          text.includes('�') ||
-          (focused && single) ||
-          ((focused || text.length < 160) &&
-            (await inspectPages(pdf, { pages: [n] })
-              .then(({ pages }) => (pages[0]?.imageCoverage ?? 0) > 0.15)
-              .catch(() => true)))
+        const scanned = !text || text.includes('�') || (focused && single)
+        // A search looks for pictures only where a page has almost no text of its own.
+        const pictured =
+          !scanned &&
+          (!search || text.length < 160) &&
+          (await inspectPages(pdf, { pages: [n] })
+            .then(({ pages }) => (pages[0]?.imageCoverage ?? 0) > 0.15)
+            .catch(() => true))
+        const needsImage = scanned || ((focused || text.length < 160) && pictured)
         if (search) {
           const match = passage(text, search)
           if (match.length > room) {
@@ -169,7 +168,7 @@ async function read(request: PdfWindowRequest | OriginalPageRequest): Promise<Pd
           entry.image = await render(pdf, page).catch(() => undefined)
           if (entry.image) pictures++
           else result.gaps.push(n)
-        }
+        } else if (pictured) result.figures.push(n)
         result.pages.push(entry)
         result.through = n
         room -= entry.text.length
